@@ -4,12 +4,14 @@
 import {
   forgetNote,
   openAsksNote,
+  overviewOnReturn,
   promptNudge,
   recordAnswers,
   recordPersonSeen,
   recordQuestions,
   recordSkillLoad,
   type HookInput,
+  type Overview,
 } from "@workit-dev/core/hooks";
 
 const hookInput = (root: string, sessionID: string, subagent: boolean): HookInput => ({
@@ -36,12 +38,21 @@ export const observeSkillLoad = (
     recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
 
-/** The person typed a message, a command or a `!` line (never in a child session). Never throws. */
+/**
+ * The person typed a message, a command or a `!` line (never in a child
+ * session); what to show them when they were away. Never throws.
+ */
 export const observePerson = (
   root: string,
   session: { id: string; parentID?: string },
   text: string,
-): void => recordPersonSeen(hookInput(root, session.id, session.parentID !== undefined), text);
+): Overview | null => {
+  const input = hookInput(root, session.id, session.parentID !== undefined);
+  // The agents run in this process: when it started, none of them was at work.
+  return overviewOnReturn(input, recordPersonSeen(input, text), {
+    hostStart: performance.timeOrigin,
+  });
+};
 
 /** What is open for the person, for the agent that gets their message; null when nothing is. Never throws. */
 export const openForPerson = (

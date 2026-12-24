@@ -3,12 +3,15 @@
 // Inside a host it is about the session, in a terminal about the repository.
 // `--done <id>` closes the question with that id. A position is no id: another
 // answer may have moved it, so a refused one names the ids. Guesses from the
-// text that expired are counted, and listed with `--expired`.
+// text that expired are counted, and listed with `--expired`. `--set auto|off`:
+// whether it shows by itself when the person is back (hooks/catch-up-show.ts).
 import { parseArgs } from "node:util";
 import { readCatchUp } from "@workit-dev/core/src/catch-up";
 import { readCheckout, recapLines } from "@workit-dev/core/src/catch-up-agent";
 import { personLines } from "@workit-dev/core/src/catch-up-person";
+import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
+import { isCatchUpMode, writeCatchUpMode } from "@workit-dev/core/src/core/config";
 import { parseDuration } from "@workit-dev/core/src/duration";
 import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
 import { readAsks, settleAsk, shortId, type OpenAsk } from "@workit-dev/core/src/needs-you";
@@ -16,7 +19,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { createStyle } from "../style";
 
 const USAGE =
-  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--done <id>] [--json]";
+  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--done <id>] [--set auto|off] [--json]";
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
@@ -44,6 +47,22 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
   return emit(io, ok({ closed: ask }), () => `closed: ${ask.text}`);
 };
 
+/** Whether it shows by itself when the person is back. */
+const setMode = (io: Io, mode: string): number => {
+  if (!isCatchUpMode(mode))
+    return emit(io, fail("invalid_input", `--set takes auto or off, not "${mode}"`));
+  try {
+    writeCatchUpMode(mode);
+  } catch (error) {
+    return emit(io, fail("unavailable", (error as Error).message));
+  }
+  return emit(io, ok({ catchUp: mode }), () =>
+    mode === "off"
+      ? "catch-up: shows only when you run it"
+      : "catch-up: shows by itself when you are back after 30 minutes with 20 of work, a result or a question",
+  );
+};
+
 /** `8h` ago, or a date and time as ISO 8601 (a date alone starts at local midnight); null for anything else. */
 const sinceOf = (value: string, now: number): number | null => {
   const at = /^\d{4}-\d{2}-\d{2}/u.test(value)
@@ -66,6 +85,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         since: { type: "string" },
         done: { type: "string" },
         expired: { type: "boolean" },
+        set: { type: "string" },
         json: { type: "boolean" },
       },
       allowPositionals: false,
@@ -74,6 +94,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return invalid((error as Error).message);
   }
   if (values.repo && values.session !== undefined) return invalid("--repo or --session, not both");
+  if (values.set !== undefined) return setMode(io, values.set);
   const session = values.repo ? null : values.session?.trim() || actor.session;
   if (values.done !== undefined) return closeAsk(io, actor, session, values.done);
   const now = Date.now();
@@ -81,7 +102,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (values.since !== undefined && since === null)
     return invalid(`--since takes a past time such as 8h or 2026-01-31, not "${values.since}"`);
 
-  const read = readCatchUp(io.cwd, { session, env: io.env, since, now });
+  const read = readCatchUp(io.cwd, { session, env: io.env, running: runningNow, since, now });
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const state = read.value;
   // Every one there is, also those from before the part of the ledger the view reads.

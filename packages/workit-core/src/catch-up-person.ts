@@ -1,7 +1,7 @@
 // The catch-up as the person reads it (docs/specs/catch-up.md): plain words in
 // at most 25 lines and 300 tokens, without commit ids or check names. What is
 // too long is shortened from Done on; what waits for the person goes last.
-import type { CatchUp, Trouble } from "./catch-up";
+import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
 import { timeOf, type Words } from "./catch-up-words";
 
@@ -81,13 +81,30 @@ const headLine = (state: CatchUp, words: Words): string | null => {
   const agent = away.working
     ? away.workedMs >= length * 0.8
       ? words.worked
-      : words.working(timeOf(away.workedMs, words))
+      : away.workedMs < WORKED_MS
+        ? words.shortly
+        : words.working(timeOf(away.workedMs, words))
     : when === null
       ? words.idle
       : state.needsYou.length && !state.running.length
         ? words.stoppedForYou(when)
         : words.stopped(when);
   return `${words.away(timeOf(length, words))} ${agent}`;
+};
+
+const MAX_LINE = 110;
+
+/** The absence, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
+export const returnLine = (state: CatchUp, words: Words): string => {
+  if (!state.away) return "";
+  const time = timeOf(Date.parse(state.away.to) - Date.parse(state.away.from), words);
+  const fresh = state.done.merged.filter(({ isNew }) => isNew).length;
+  const [ask, ...more] = state.needsYou;
+  const done = fresh ? ` · ${words.labels.done}: ${fresh}` : "";
+  const rest = more.length ? ` (+${more.length})` : "";
+  const start = `${words.away(time)} ${words.labels.needs}: `;
+  const room = Math.max(20, MAX_LINE - start.length - rest.length - done.length);
+  return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
 };
 
 /** What a check looks at, never its name. */

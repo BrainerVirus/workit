@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
-import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import { settleAsk, waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { lastAssistantText } from "@/packages/workit-opencode/src/v2/stop";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -143,7 +143,13 @@ const boot = async (root: string, sessions: Record<string, Facts>, instances = 1
     transform: async (fn: (editor: unknown) => void) => fn(registry),
     hook: noop,
   };
-  const host = { last: "Committed the change.", down: false, onRead: () => {} };
+  const host = {
+    last: "Committed the change.",
+    /** Messages before the last one. */
+    earlier: [] as unknown[],
+    down: false,
+    onRead: () => {},
+  };
   const resumed: Array<{ sessionID: string; text: string; delivery: string; resume: boolean }> = [];
   const queues: unknown[][] = [];
   const context = {
@@ -163,7 +169,7 @@ const boot = async (root: string, sessions: Record<string, Facts>, instances = 1
       hook: noop,
       context: async () => {
         host.onRead();
-        return [assistant(host.last)];
+        return [...host.earlier, assistant(host.last)];
       },
       synthetic: async (message: (typeof resumed)[number]) => void resumed.push(message),
     },
@@ -400,4 +406,33 @@ test("Given an answer that ends with a Needs you list, When its run ends, Then t
     ["ses_main", "Change the lab password", "today"],
     ["ses_main", "Pick a color", undefined],
   ]);
+});
+
+test("Given a run that goes on after an answer with a list, When it ends, Then that list is kept too; a list of the run before, and an item closed after it was written, are not", async () => {
+  const root = repo();
+  const busy = Date.now() - HOUR;
+  const plugin = await boot(root, {
+    ses_main: { outcome: "succeeded", time: { busy, idle: busy + 9 } },
+  });
+  const wrote = (created: number, ...texts: string[]) => ({
+    type: "assistant",
+    time: { created, completed: created + 1 },
+    content: texts.flatMap((text) => [{ type: "tool" }, { type: "text", text }]),
+  });
+  plugin.host.earlier = [
+    wrote(busy - 5, "**Needs you**\n1. Read the old plan"),
+    { type: "user", time: { created: busy }, text: "go on" },
+    wrote(busy + 1, "**Needs you**\n1. Change the lab password\n2. Pick a color", "The tests run."),
+    { type: "synthetic", time: { created: busy + 5 }, text: "a helper is done" },
+  ];
+  plugin.host.last = "The helper is done. All is pushed.";
+  await plugin.ended("ses_main");
+  const words = () => waiting(root).map(([, text]) => text);
+  expect(words()).toEqual(["Change the lab password", "Pick a color"]);
+
+  const read = waitingForPerson(root, null);
+  if (!read.ok) throw new Error(read.error);
+  settleAsk(root, { host: "cli", session: null, agentId: null }, read.value[0]);
+  await plugin.ended("ses_main");
+  expect(words()).toEqual(["Pick a color"]);
 });

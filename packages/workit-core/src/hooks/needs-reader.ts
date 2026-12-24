@@ -33,11 +33,44 @@ const ASKS =
 const QUESTION =
   /\b(?:should|shall|do|can|may|could) (?:i|we)\b|\b(?:do|would|did|are|can|could|will) you\b|want me|okay|\bok\b|which|agree|¿|\bor\b|is (?:this|that|it)/i;
 
+/** Languages of a code block that is typed into a shell. */
+const SHELL =
+  /^\s*[`~]{3,}\s*(?:sh|bash|zsh|fish|shell|console|terminal|powershell|pwsh|ps1|cmd|bat)\b/i;
+const COMMAND_MAX = 100;
+
+/** A code block that is not said to the person: whether its lines are for a shell, and its first command, whole. */
+type Block = { shell: boolean; first: string };
+
+const blockOf = (lines: readonly string[]): Block => {
+  const [fence, ...rest] = lines;
+  const own = rest.map((line) => line.trim());
+  const from = own.findIndex((line) => line && !/^(?:#|\/\/|::)/.test(line));
+  const command: string[] = [];
+  // A line that ends with a backslash goes on in the next one.
+  for (const line of from < 0 ? [] : own.slice(from)) {
+    command.push(line.replace(/\s*\\$/, ""));
+    if (!line.endsWith("\\")) break;
+  }
+  return {
+    shell: SHELL.test(fence),
+    first: command.join(" ").replace(/^(?:[$%>]|PS>) /, ""),
+  };
+};
+
+/** Cut only what is masked: the start of a secret alone would not be known as one. */
+const shortCommand = (command: string, mask: Mask): string => {
+  const letters = Array.from(mask(command));
+  return letters.length > COMMAND_MAX
+    ? `${letters.slice(0, COMMAND_MAX).join("")}…`
+    : letters.join("");
+};
+
 /**
  * The answer without code blocks and quotes: what they say is not said to the
  * person. A block that never ends would hide the rest, so its text counts.
+ * A block comes out as what an item above it needs of it.
  */
-const spoken = (text: string): string[] => {
+const spoken = function* (text: string): Generator<string | Block> {
   const all = text.split("\n").map((line) => line.replace(/\r$/, ""));
   const marks = all.map((line) => /^\s*(`{3,}|~{3,})/.exec(line)?.[1]);
   const closes = (from: number, mark: string): number => {
@@ -45,19 +78,20 @@ const spoken = (text: string): string[] => {
       if (marks[at]?.startsWith(mark) && all[at].trim() === marks[at]) return at;
     return all.length;
   };
-  const lines: string[] = [];
   let whole = true;
   for (let at = 0; at < all.length; at++) {
     const mark = marks[at];
     if (!mark) {
-      if (!/^\s*>/.test(all[at])) lines.push(all[at]);
+      if (!/^\s*>/.test(all[at])) yield all[at];
     } else if (whole) {
       const end = closes(at, mark);
       if (end === all.length) whole = false;
-      else at = end;
+      else {
+        yield blockOf(all.slice(at, end));
+        at = end;
+      }
     }
   }
-  return lines;
 };
 
 const RECOMMEND = String.raw`(?:i(?:'d)? recommend|recommended|recommendation|(?:te )?recomiendo|(?:mi )?recomendación|(?:eu )?recomendo)`;
@@ -163,6 +197,8 @@ class Listed {
   /** The first row of a table: its header, unless no rule follows. */
   private header: string | null = null;
   private inTable = false;
+  /** How many items there were when one last got its command. */
+  private told = 0;
   private readonly from: number;
   private readonly said: number;
 
@@ -231,6 +267,13 @@ class Listed {
     }
   }
 
+  /** "Then run:" says nothing without the command below it; more of the block would be too long. */
+  block({ shell, first }: Block, mask: Mask): void {
+    const item = this.open ? this.items[this.items.length - 1] : undefined;
+    if (item && first && (shell || /:\W*$/.test(item)) && this.told < this.items.length)
+      this.told = this.items.push(`${this.items.pop()} \`${shortCommand(first, mask)}\``);
+  }
+
   end(): void {
     this.tableEnds();
     this.settle();
@@ -256,6 +299,10 @@ export const readList = (text: string, mask = same): AskList | null => {
   let listed: Listed | null = null;
   let level: Level | null = null;
   for (const line of spoken(text)) {
+    if (typeof line !== "string") {
+      if (level) listed?.block(line, mask);
+      continue;
+    }
     const bare = BARE_NEEDS_YOU.test(line);
     const heading = bare ? null : HEADING.exec(line);
     const own = levelOf(line);
@@ -288,7 +335,8 @@ export const readList = (text: string, mask = same): AskList | null => {
 
 /** The sentences that ask the person something: an open question near the end, or "needs your OK". */
 export const readSentences = (text: string, mask = same): Ask[] => {
-  const paragraphs = spoken(text)
+  const paragraphs = [...spoken(text)]
+    .filter((line) => typeof line === "string")
     // "**Needs you**: nothing" is no ask; with asks under it, readList has them.
     .filter((line) => !HEADING.test(line) && !BARE_NEEDS_YOU.test(line))
     .join("\n")

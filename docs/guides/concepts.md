@@ -85,6 +85,8 @@ them, per session, in the ledger:
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).
 
+An agent repeats an item by its id, so that other words for it do not make a second one.
+
 No answer closes an item: not a newer list that leaves it out, and not one that
 says that nothing needs you. When you write, the agent gets the open items with
 their ids, so that it closes what is done: only when something was asked since it
@@ -100,7 +102,10 @@ when it is one of the options the agent offered.
 
 ## Catch up
 
-`workit catch-up` says in plain words what you have to know when you are back:
+The catch-up says in plain words what you have to know when you are back. It shows by
+itself, once, at your first message after 30 minutes in which you typed in no session
+of the repository and the agent worked 20 or more, a PR merged, a release came out or it
+asked you something (a `?` item alone does not count); `workit catch-up` prints it any time:
 
 ```text
 You were away 8 h 54 min. The agent worked the whole time.
@@ -137,6 +142,14 @@ It is never longer than 25 lines: Done gives way first. The labels follow `local
 `config.json` (English, Spanish, Portuguese); what the agent wrote stays as written.
 `workit catch-up --agent` gives an agent the same facts with ids, paths and commands,
 and `workit handoff` has their open questions, running work and failures too.
+
+By itself it costs no model turn: the agent only gets one line that says it was shown. In
+Claude Code, Codex and the OpenCode terminal you see all of it. OpenCode Desktop shows its
+first line, with the first thing that waits for you: click it and point at it for the
+rest. While the agent works, it comes after the agent's next tool call. When it cannot be
+ready in 0.3 seconds it does not show. Its Running part has no background commands; those
+are in `workit catch-up`. `workit catch-up --set off` turns it off
+([configuration](configuration.md#config-files)).
 
 It reads the ledger back to the day before you were last here, or a week when it finds no
 sign of you; when that is not far enough, Done says from when it counts. An older open

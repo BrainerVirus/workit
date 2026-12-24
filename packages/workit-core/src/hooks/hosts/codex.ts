@@ -341,7 +341,13 @@ const render = (decision: HookDecision, native: string | null) => {
       exitCode: 0,
     };
   if (decision.kind === "context")
-    return { json: output(native, { additionalContext: decision.text }), exitCode: 0 };
+    return {
+      json: {
+        ...output(native, { additionalContext: decision.text }),
+        ...(decision.userMessage ? { systemMessage: decision.userMessage } : {}),
+      },
+      exitCode: 0,
+    };
   return { json: output(native), exitCode: 0 };
 };
 

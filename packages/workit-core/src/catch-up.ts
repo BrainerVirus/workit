@@ -2,11 +2,13 @@
 // and from what runs now, for a session or for the repository. The person's
 // text (catch-up-person.ts) and the agent's (catch-up-agent.ts) both render
 // this one, so they cannot disagree on what is open, running or failed.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
-import { runningNow, type RunningItem } from "./catch-up-running";
+import type { RunningItem, RunningReader } from "./catch-up-checks";
 import { leadOf } from "./core/live-session";
-import { gitRun } from "./fanout";
+import { GIT_TIMEOUTS } from "./git/rev";
 import {
   STRONG_RESULTS,
   branchHold,
@@ -22,9 +24,11 @@ import { asksIn, byFact, type OpenAsk } from "./needs-you";
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
 export const AWAY_MS = 30 * MINUTE;
-/** One recorded step stands for work until the next, at most this long. */
+/** Less work than this while the person was away, and no result or question, is nothing to catch up on. */
+export const WORKED_MS = 20 * MINUTE;
+/** The last recorded step stands for work this long. */
 const STEP_MS = 10 * MINUTE;
-/** A helper without a step for this long is not shown as running. */
+/** Nothing recorded for this long: no work, and a helper is not shown as running. */
 const QUIET_MS = 30 * MINUTE;
 const HOUR_MS = 60 * MINUTE;
 const DAY_MS = 24 * HOUR_MS;
@@ -114,16 +118,37 @@ export const lastAbsence = (
   return null;
 };
 
-/** How much of an absence the steps that ended at `ends` cover. */
-const workIn = (ends: readonly number[], from: number, to: number) => {
+type Span = { from: number; to: number };
+
+/**
+ * How much of an absence was work: from step to step where no more than
+ * QUIET_MS lie between, and while something ran (`busy`). A longer gap is none,
+ * and none goes through one of `stops`, where all work ended.
+ */
+const workIn = (
+  ends: readonly number[],
+  { from, to }: Span,
+  busy: readonly Span[],
+  stops: readonly number[],
+) => {
+  const steps = ends.filter((each) => each > from && each <= to).toSorted((a, b) => a - b);
+  const spans = [...busy];
+  let near = false;
+  steps.forEach((end, at) => {
+    const before = steps[at - 1] ?? from;
+    near = end - before <= QUIET_MS && !stops.some((stop) => stop > before && stop <= end);
+    if (near) spans.push({ from: before, to: end });
+  });
+  const last = steps.at(-1) ?? null;
+  // The last step stands for a little more, when it was not a lone one.
+  if (last !== null && near)
+    spans.push({ from: last, to: Math.min(last + STEP_MS, ...stops.filter((at) => at > last)) });
   let worked = 0;
-  let last: number | null = null;
   let until = from;
-  for (const end of ends.filter((each) => each > from && each <= to).toSorted((a, b) => a - b)) {
-    const stop = Math.min(to, end + STEP_MS);
-    worked += stop - Math.max(end, until);
-    until = stop;
-    last = end;
+  for (const span of spans.toSorted((a, b) => a.from - b.from)) {
+    const end = Math.min(to, span.to);
+    worked += Math.max(0, end - Math.max(until, span.from));
+    until = Math.max(until, end);
   }
   return { worked, last };
 };
@@ -281,12 +306,12 @@ const readyIn = (
   });
 };
 
-/** The helpers' pieces that are not over and had a step, or a check that runs, lately. */
+/** The helpers' pieces that are not over and had a step since `alive`, or a check that runs. */
 const piecesIn = (
   rows: readonly StoredRow[],
   ended: ReadonlyMap<string, string>,
   live: readonly RunningItem[],
-  now: number,
+  alive: number,
 ): RunningItem[] => {
   const lastStep = new Map<string, number>();
   const pieces = new Map<string, StoredRow>();
@@ -299,7 +324,7 @@ const piecesIn = (
     const dir = str(row.path);
     if ((ended.get(branch) ?? "") > row.at || !dir || !fs.existsSync(dir)) return [];
     const busy = live.some((each) => each.branch === branch);
-    if (!busy && now - (lastStep.get(branch) ?? 0) > QUIET_MS) return [];
+    if (!busy && (lastStep.get(branch) ?? 0) < alive) return [];
     return [
       {
         kind: "work",
@@ -348,12 +373,19 @@ const rulesIn = (rows: readonly StoredRow[], ended: ReadonlyMap<string, string>)
 };
 
 /** The commit each branch ends at, of one git call: the local one, else origin's. */
-const branchTips = (cwd: string): Map<string, string> => {
+const branchTips = (cwd: string, until: number): Map<string, string> => {
   const format = "--format=%(objectname) %(refname)";
-  const refs = gitRun(cwd, ["for-each-ref", format, "refs/remotes/origin", "refs/heads"]);
+  const refs = spawnSync("git", ["for-each-ref", format, "refs/remotes/origin", "refs/heads"], {
+    cwd,
+    encoding: "utf8",
+    timeout: Math.max(1, Math.min(GIT_TIMEOUTS.local, until - Date.now())),
+    killSignal: "SIGKILL",
+    windowsHide: true,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   // refs/heads sorts first, and the last one set stays: so go from the end.
   return new Map(
-    refs.stdout
+    (refs.stdout ?? "")
       .split("\n")
       .toReversed()
       .flatMap((line) => {
@@ -363,11 +395,21 @@ const branchTips = (cwd: string): Map<string, string> => {
   );
 };
 
+type Scope = {
+  session: string | null;
+  since: number | null;
+  now: number;
+  /** When nobody waits for the answer any more (epoch ms). */
+  until: number;
+  /** When all work of the agents ended at once: the machine, or the host they run in, started again. */
+  stops: readonly number[];
+};
+
 const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, since, now }: { session: string | null; since: number | null; now: number },
+  { session, since, now, until, stops }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -404,7 +446,7 @@ const build = (
   let tips: Map<string, string> | null = null;
   /** Whether `branch` still ends at `head`; one that git does not have is gone. */
   const atTip = (branch: string, head: string | null): boolean => {
-    tips ??= branchTips(cwd);
+    tips ??= branchTips(cwd, until);
     return head !== null && tips.get(branch) === head;
   };
   /** A piece in words; the branch's name is the last way. */
@@ -416,7 +458,7 @@ const build = (
   };
 
   const live = processes.filter((each) => own(each.session));
-  const running = [...piecesIn(rows, ended, live, now), ...live]
+  const running = [...piecesIn(rows, ended, live, Math.max(now - QUIET_MS, ...stops)), ...live]
     .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,
@@ -431,13 +473,20 @@ const build = (
       !over(row.branch, row.at),
   );
   const replaced = new Set(rows.flatMap((row) => str(row.supersedes) ?? []));
+  const checks = read.checked.flatMap(({ from, to, session: of }) =>
+    own(of) ? [{ from, to }] : [],
+  );
   const ends = [
     ...rows.flatMap((row) =>
       row.type === "person.seen" || row.type === "check" ? [] : [ms(row.at)],
     ),
-    ...read.checkedAt,
+    ...checks.map(({ to }) => to),
   ];
-  const work = absence && workIn(ends, absence.from, absence.to);
+  const busy = [
+    ...checks,
+    ...live.flatMap((each) => (each.kind === "check" ? [{ from: ms(each.since), to: now }] : [])),
+  ];
+  const work = absence && workIn(ends, absence, busy, stops);
   return {
     view: session ? "session" : "repository",
     session,
@@ -450,7 +499,9 @@ const build = (
         lastStep: work.last === null ? null : iso(work.last),
         working:
           running.some((each) => ms(each.since) < absence.to && each.kind !== "process") ||
-          (work.last !== null && absence.to - work.last <= STEP_MS),
+          (work.last !== null &&
+            absence.to - work.last <= STEP_MS &&
+            !stops.some((at) => at > work.last! && at <= absence.to)),
       },
     ...waiting(read.asks, session),
     done: {
@@ -510,16 +561,27 @@ export type CatchUpOptions = {
   /** Null: every session of the repository. */
   session: string | null;
   env: NodeJS.ProcessEnv;
+  /** What runs now: `runningNow`, or for a hook `runningChecks`, which waits for nothing. */
+  running: RunningReader;
   /** Count from here (epoch ms) instead of the day the person was last here. */
   since?: number | null;
   now?: number;
   /** Another ledger file than the repository's own. */
   ledger?: string;
+  /** Give up at this time (epoch ms). */
+  until?: number;
+  /** When all work of the agents ended at once (epoch ms); the start of the machine when left out. */
+  stops?: readonly number[];
 };
 
-/** What the person or the agent has to know now, from one pass over the ledger. */
-export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<CatchUp> => {
-  const { session, env, since = null, now = Date.now() } = options;
+/** No agent works through a restart of the machine. */
+export const bootedAt = (): number => Date.now() - os.uptime() * 1000;
+
+type Read = { build: (session: string | null) => CatchUp };
+
+const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
+  const { env, since = null, now = Date.now(), until = Number.POSITIVE_INFINITY } = options;
+  const { stops = [bootedAt()] } = options;
   const file = options.ledger ? { ok: true as const, value: options.ledger } : ledgerPath(cwd);
   if (!file.ok) return file;
   // One more day than what is counted finds the pieces that began before it.
@@ -530,10 +592,46 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
     const here = seen.length > 0 && now - seen[0] > 2 * AWAY_MS;
     return here ? dayOf(now) - DAY_MS : now - UNSEEN_MS;
   };
-  const read = recentWork(file.value, now, wanted, byFact);
+  const read = recentWork(file.value, now, wanted, byFact, until);
   if (!read.ok) return read;
+  const running = options.running(cwd, env);
   return {
     ok: true,
-    value: build(cwd, read.value, runningNow(cwd, env), { session, since, now }),
+    value: {
+      build: (session) => build(cwd, read.value, running, { session, since, now, until, stops }),
+    },
   };
+};
+
+/** What the person or the agent has to know now, from one pass over the ledger. */
+export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<CatchUp> => {
+  const read = readWork(cwd, options);
+  return read.ok ? { ok: true, value: read.value.build(options.session) } : read;
+};
+
+/** Whether something the person has to know came while they were away; a guess alone does not count. */
+const hasNews = ({ away, done, needsYou }: CatchUp): boolean =>
+  away !== null &&
+  (away.workedMs >= WORKED_MS ||
+    [...done.merged, ...done.released].some(({ isNew }) => isNew) ||
+    needsYou.some(({ via, at }) => via !== "text" && at > away.from));
+
+/**
+ * What to show the person who just came back to `session`: null when they were
+ * not away, or nothing they have to know came meanwhile. The session's own view, or the
+ * repository's when only others have news.
+ */
+export const readReturn = (
+  cwd: string,
+  options: CatchUpOptions & { session: string },
+): LedgerResult<CatchUp | null> => {
+  const read = readWork(cwd, options);
+  if (!read.ok) return read;
+  for (const session of [options.session, null]) {
+    const state = read.value.build(session);
+    // A return some messages ago is over.
+    if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
+    if (hasNews(state)) return { ok: true, value: state };
+  }
+  return { ok: true, value: null };
 };

@@ -16,13 +16,13 @@ import { storeFileBlob } from "./core/blob-file";
 import { putStoreBlob } from "./core/blob-store";
 import { redactText } from "./forge/redact";
 
+export { tailLines, TAIL_LINES } from "./core/tail-lines";
+
 // ---------------------------------------------------------------------------
 // bounded, redacted capture
 
 /** Bytes of combined output kept for the log blob (the newest bytes win). */
 export const MAX_LOG_BYTES = 2 * 1024 * 1024;
-export const TAIL_LINES = 80;
-const MAX_LINE_CHARS = 400;
 
 /**
  * Mask secrets and strip terminal escapes from captured output with the forge
@@ -32,15 +32,6 @@ const MAX_LINE_CHARS = 400;
  * observed output.
  */
 export const redactLog = (text: string): string => redactText(text);
-
-/** The last `lines` non-empty lines, each cut to a bounded width. */
-export function tailLines(text: string, lines: number = TAIL_LINES): string[] {
-  const all = text.replace(/\r\n?/gu, "\n").split("\n");
-  while (all.length && !all.at(-1)?.trim()) all.pop();
-  return all
-    .slice(-lines)
-    .map((line) => (line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line));
-}
 
 /** Keeps the newest `max` bytes of already-redacted text. */
 export class TailBuffer {

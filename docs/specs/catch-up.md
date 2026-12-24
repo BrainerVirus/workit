@@ -1,6 +1,6 @@
 # The working record: save, recap, catch-up, away
 
-Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 3 are built; `--all` comes with slice 7.
+Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 4 are built; `--all` comes with slice 7.
 
 One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
 a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.
@@ -56,6 +56,8 @@ The rule (about 60 tokens of standing text): when something waits for the person
 
 Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`.
 An answer only adds: what a newer list leaves out stays open, since a missed line would close a real question. An id, not a position: another answer may have moved it.
+A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; nothing is guessed by likeness.
+On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
 **The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 200 tokens, 4,000 tokens in a session): close what is done, the rest stays open.
 Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
@@ -110,7 +112,7 @@ came after the last `person.seen` before the absence and stands first; the older
 | Detail | plain words, at most a PR number | ids, paths, commands, commits |
 | Size | 25 lines, 300 tokens | 4 KB (1,200 tokens) in a new session or host; 300 tokens after a compaction |
 | Language | labels in the configured locale, items as written | as recorded |
-| By itself | first typed message after 30 min with 20 min of work; a session opens | after a compaction, a switch of agent or model, in a new session |
+| By itself | first typed message after 30 min with 20 min of work or news (below); a session opens | after a compaction, a switch of agent or model, in a new session |
 
 After a compaction the summary is there, so the recap has only open questions, rules, what runs now, and facts newer than the summary; on OpenCode entries already in the summary's text
 are left out too (Claude Code gives the context back before a hook can read the summary). Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to write. Secrets are removed on write.
@@ -118,8 +120,19 @@ are left out too (Claude Code gives the context back before a hook can read the 
 | Host | To the person, no model turn |
 | --- | --- |
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once |
-| OpenCode | `session.synthetic` with `resume: false`: tried in the TUI, all lines of the `description` show at once, the model gets one short line. Desktop: **not tried**, first proof of slice 4 |
+| OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
+| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
+
+**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough): the session's own view, or the
+repository's when only others have such news. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
+Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
+Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
+Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
+nothing to show costs 0 to 4 ms.
+
+**Desktop in full: tried, not built.** A `./gui-experimental` part of the plugin (a manifest and 25 lines of JavaScript) puts the whole text above the composer as soon as the message is sent.
+It is a new part of the package, and the app asks the person to enable it, again after each change of its files.
 
 ## I am away
 

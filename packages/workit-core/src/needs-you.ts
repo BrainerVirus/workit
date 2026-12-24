@@ -85,6 +85,18 @@ const text = (value: unknown): string | undefined =>
 
 const viaOf = (value: unknown): AskedVia => (value === "list" || value === "tool" ? value : "text");
 
+export type Asked = Pick<OpenAsk, "item" | "text">;
+
+/** Every item that `rows` (oldest first) ever asked, open or not, with its newest words. */
+export const askedIn = (rows: readonly StoredRow[]): Asked[] => {
+  const items = new Map<string, Asked>();
+  for (const row of rows) {
+    const [item, words] = [text(row.item), text(row.text)];
+    if (row.type === "needs.asked" && item && words) items.set(item, { item, text: words });
+  }
+  return [...items.values()];
+};
+
 /** What is open after `rows` (oldest first), in the order it was first asked, and the guesses that expired. */
 export const asksIn = (rows: readonly StoredRow[]): Asks => {
   const expired = new Map<string, OpenAsk & { facts: string[] | null; turns: number }>();
