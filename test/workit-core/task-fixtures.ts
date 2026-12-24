@@ -13,6 +13,10 @@ import type {
   TaskStartRequest,
 } from "@/packages/workit-core/src/core/operations";
 
+// bun skips the preloads when it starts in another directory: guard the
+// checkout's store here too (#1336). A script that is no test file has no afterEach.
+if (/\.test\.tsx?$/u.test(Bun.main)) await import("@/test/shared/store-guard");
+
 const id = "00000000-0000-4000-8000-000000000001";
 
 export const scope = (overrides: Partial<Scope> = {}): Scope => ({

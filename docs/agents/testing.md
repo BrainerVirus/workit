@@ -252,6 +252,29 @@ runs into `test/timings/<leg>.json`. A file missing from the timings lands on a
 shard unweighted, which is how the Windows shards drifted twice; more than 15%
 missing fails `test/scripts/timings.test.ts`.
 
+### The checkout's own store
+
+A test never opens the store of the checkout it runs from, `<git common dir>/workit`
+(a linked worktree has its clone's), in process or through a child: a fixture task left
+there becomes the active task of a real branch (#1336). Give every call a temp repo as
+its `cwd` or root, and never point `TMPDIR` inside the checkout: a temp dir there that
+is no repo of its own resolves to the checkout's store, which is how that task got in.
+A shell fixture uses `set -e` or `git -C <repo>`, since after a
+failed `cd` a script goes on in the checkout.
+
+- `test/shared/store-guard.cjs`, the first preload, makes each call that opens, lists,
+  creates or removes something there throw. `NODE_OPTIONS` and `BUN_OPTIONS` load it into
+  every node and bun child too. `store-guard.ts` then fails the test, naming its file, the
+  call and the path, even when a hook failed open. Another live session does not load it,
+  so what that writes at the same time never fails a run.
+- In GitHub Actions `scripts/test.ts` also compares the whole store before and after each
+  tier or shard: it prints `store unchanged (<n> entries)`, or fails with the entries that
+  changed, though not the test.
+- The guard does not see `node:fs/promises`, a static `bun:sqlite` or `node:sqlite` import,
+  a worker thread, a program that is not node or bun (`cat >` in a shell), or a child whose
+  env has neither variable: spread `process.env` into a child's env. The comparison sees
+  what those write and leave there. What they only read, `Bun.file` included, neither sees.
+
 ### Timeouts
 
 `bun scripts/test.ts` (both tiers and every CI shard) passes a 15 s per-test

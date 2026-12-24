@@ -200,7 +200,8 @@ test.skipIf(!landlock)(
       const done = spawnSync(bin, args, {
         cwd: path.join(root, "world"),
         encoding: "utf8",
-        env: { ...process.env, ...linkedEnv },
+        // The store guard's preload is in this repo, which the confined child cannot read.
+        env: { ...process.env, ...linkedEnv, BUN_OPTIONS: "" },
       });
       return { status: done.status, out: `${done.stdout}${done.stderr}` };
     };
