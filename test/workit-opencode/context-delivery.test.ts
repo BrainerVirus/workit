@@ -552,7 +552,7 @@ test("Given an open question, When the person writes, Then every provider's mode
     await host.prompt(LEAD, "hello", "steer", "msg_0");
     const input = { questions: [{ question: "Tabs or one long page?", options: [] }] };
     await host.question("before", LEAD, { input });
-    const told = () => host.sent.filter((message) => message.text.includes("catch-up --done <id>"));
+    const told = () => host.sent.filter((message) => message.text.includes("`Settled: <id>`"));
     expect(told()).toEqual([]);
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
@@ -570,6 +570,30 @@ test("Given an open question, When the person writes, Then every provider's mode
     host.current.time = RUNNING;
     await host.prompt(LEAD, "and this?", "steer", "msg_5");
     expect(told()).toHaveLength(2);
+  }
+});
+
+test("Given a session that begins now and one that ran before, When their requests are built, Then the first says once what waits, to its end, and the other repeats it", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const contract = async (host: Awaited<ReturnType<typeof boot>>) => {
+      const event = await host.context(LEAD);
+      return `${event.options.claudeCodeInstructions ?? ""}${systemText(event)}`;
+    };
+    const old = await boot(root, model);
+    old.current.time = IDLE;
+    await old.prompt(LEAD);
+    expect(await contract(old)).toContain("repeating all that is still open");
+
+    const host = await boot(root, model);
+    await host.prompt(LEAD);
+    expect(await contract(host)).toContain("Workit keeps and shows it");
+    // After a run, a restart and a compaction it is the same session.
+    const later = await boot(root, model);
+    later.current.time = IDLE;
+    await later.prompt(LEAD, "again");
+    await later.compaction(LEAD);
+    expect(await contract(later)).toContain("Workit keeps and shows it");
   }
 });
 

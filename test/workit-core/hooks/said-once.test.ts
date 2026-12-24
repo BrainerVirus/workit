@@ -1,0 +1,212 @@
+// What waits for the person is said once and kept by Workit
+// (docs/specs/say-once.md): the mark a session gets when it starts, what its
+// answers then change, how an item closes, and what the agent is told.
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import {
+  claudeCodeAdapter,
+  codexAdapter,
+  dispatchHook,
+  forgetNote,
+  hookOutput,
+  markSaidOnce,
+  openAsksNote,
+  recordAnswerAsks,
+  recordPersonSeen,
+  type HookInput,
+} from "@/packages/workit-core/src/hooks/index";
+import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
+import { ONCE_TURNS, readAsks, shortId } from "@/packages/workit-core/src/needs-you";
+import { fixture, tempRoot } from "./hook-fixtures";
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+// The suite may itself run in an agent's shell (`sdk-ts`), which would silence the hook.
+const entry = process.env.CLAUDE_CODE_ENTRYPOINT;
+beforeEach(() => {
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+});
+afterEach(() => {
+  if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+  else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
+});
+
+const repo = () => {
+  const root = tempRoot("workit-said-once-");
+  roots.push(root);
+  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
+  mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
+  return root;
+};
+const inputOf = (cwd: string): HookInput => ({
+  host: "opencode",
+  cwd,
+  session: { id: "s1", agentId: null, agentType: null, parentId: null },
+  permissionMode: null,
+  transcriptPath: null,
+  event: { kind: "context.turn" },
+});
+
+const asks = (cwd: string) => {
+  const read = readAsks(cwd, null);
+  if (!read.ok) throw new Error(read.error);
+  return read.value;
+};
+const list = (...items: string[]) =>
+  `Done.\n\n**Needs you**\n${items.map((item, at) => `${at + 1}. ${item}`).join("\n")}`;
+const [BLUE, PASSWORD, TABS] = ["Blue or green button?", "Change the lab password", "Tabs?"];
+
+/** A session under the new rule, unless `old`. */
+const session = (old = false) => {
+  const input = inputOf(repo());
+  if (!old) markSaidOnce(input);
+  const open = () => asks(input.cwd).open.map(({ text }) => text);
+  return {
+    input,
+    open,
+    hidden: () => asks(input.cwd).expired.map(({ text }) => text),
+    answer: (text: string) => recordAnswerAsks(input, text),
+    /** The person writes, a minute after their last message; what the agent is told. */
+    writes: (text = "go on") => {
+      const hooks = path.join(input.cwd, ".git", "workit", "hooks");
+      for (const name of readdirSync(hooks))
+        if (name.endsWith(".seen")) rmSync(path.join(hooks, name));
+      recordPersonSeen(input, text);
+      return openAsksNote(input, text) ?? "";
+    },
+    id: (text: string) => {
+      const { open: waits, expired } = asks(input.cwd);
+      return shortId([...waits, ...expired].find((ask) => ask.text === text)!);
+    },
+  };
+};
+
+test("Given an open item, When later answers say nothing of it, list only a new one, or say that nothing waits, Then it stays open; under the older rule such a list hides it", () => {
+  for (const old of [false, true]) {
+    const { open, answer, writes } = session(old);
+    answer(list(BLUE));
+    writes();
+    answer("The tests pass.");
+    writes();
+    answer(list(PASSWORD));
+    expect(open()).toEqual(old ? [PASSWORD] : [BLUE, PASSWORD]);
+    writes();
+    writes();
+    answer("Nothing needs you right now.");
+    expect(open()).toEqual(old ? [] : [BLUE, PASSWORD]);
+  }
+});
+
+test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
+  const { open, hidden, answer, writes, id } = session();
+  answer(list(BLUE, PASSWORD, TABS));
+  // Before the person wrote, the agent cannot answer its own question.
+  answer(`Settled: ${id(BLUE)}`);
+  expect(open()).toEqual([BLUE, PASSWORD, TABS]);
+  writes("blue");
+  answer(`Done, it is blue.\n\nSettled: ${id(BLUE)}`);
+  expect(open()).toEqual([PASSWORD, TABS]);
+  expect(hidden()).toEqual([]);
+  // With a new item in the same answer, which it is no part of.
+  writes("changed");
+  answer(`${list("Merge #7?")}\nSettled: [${id(PASSWORD)}]`);
+  expect(open()).toEqual([TABS, "Merge #7?"]);
+  // Said open and settled at once: it waits.
+  writes("hm");
+  answer(`${list(`[${id(TABS)}] ${TABS}`)}\n\nSettled: ${id(TABS)}`);
+  expect(open()).toEqual([TABS, "Merge #7?"]);
+});
+
+test("Given a line that names ids, When it is read, Then only what stands first after Settled counts, never in a code block or a quote", () => {
+  for (const [line, ids] of [
+    ["Settled: a1b2c3", ["a1b2c3"]],
+    ["**Settled:** `a1b2c3`, [d4e5f6]", ["a1b2c3", "d4e5f6"]],
+    ["settled: a1b2c3 (blue) and d4e5f6 (tabs)", ["a1b2c3", "d4e5f6"]],
+    ["Settled: a1b2c3; still open: d4e5f6", ["a1b2c3"]],
+    ["Settled: none", []],
+    ["Not settled: a1b2c3", []],
+    ["Settled: a1b2c3d", []],
+    ["```\nSettled: a1b2c3\n```", []],
+    ["> Settled: a1b2c3", []],
+  ] as const)
+    expect(takeSettled(`Done.\n${line}`).ids, line).toEqual([...ids]);
+  expect(takeSettled("Done.\nSettled: a1b2c3").text).toBe("Done.");
+});
+
+test("Given an item the agent was told of, When the person writes again, Then it is not told again; with a new one it gets that one's words and only the id of the first, and all after a compaction", () => {
+  const { input, answer, writes, id } = session();
+  answer(list(BLUE));
+  const first = writes();
+  expect(first).toContain(`[${id(BLUE)}] "${BLUE}"`);
+  expect(first).toContain("Settled: <id>");
+  expect(writes()).toBe("");
+  answer(list(PASSWORD));
+  const second = writes();
+  expect(second).toContain(`[${id(PASSWORD)}] "${PASSWORD}"`);
+  expect(second).toContain(`Also open: [${id(BLUE)}]`);
+  expect(second).not.toContain(BLUE);
+  // What the agent closed itself is no news.
+  answer(`Settled: ${id(BLUE)}`);
+  expect(writes()).toBe("");
+  forgetNote(input);
+  expect(writes()).toContain(`"${PASSWORD}"`);
+});
+
+test("Given an item that nobody settles, When the person wrote past it several times, Then it is hidden and counted, the agent hears of it once, and a list opens it again", () => {
+  const { open, hidden, answer, writes } = session();
+  answer(list(BLUE));
+  for (let turn = 1; turn < ONCE_TURNS; turn++) writes();
+  expect(open()).toEqual([BLUE]);
+  const last = writes();
+  expect([open(), hidden()]).toEqual([[], [BLUE]]);
+  expect(last).toContain("nobody settled them");
+  expect(last).toContain(BLUE);
+  expect(writes()).toBe("");
+  answer(list(BLUE));
+  expect([open(), hidden()]).toEqual([[BLUE], []]);
+  // Repeated after a message, its messages count anew.
+  for (let turn = 1; turn < ONCE_TURNS; turn++) writes();
+  answer(list(BLUE));
+  writes();
+  expect(open()).toEqual([BLUE]);
+});
+
+for (const { name, adapter, file } of [
+  { name: "claude_code", adapter: claudeCodeAdapter, file: "claude-code" },
+  { name: "codex_cli", adapter: codexAdapter, file: "codex" },
+] as const)
+  test(`${name}: Given a session that began before this rule, When it is resumed or compacted, Then it keeps the older text and its lists still hide; one that starts now has the new ones to its end`, () => {
+    const cwd = repo();
+    const start = (id: string, source: string) =>
+      hookOutput(
+        dispatchHook(
+          adapter,
+          fixture(file, file === "codex" ? "session-start" : "session-start-compact", cwd, {
+            session_id: id,
+            source,
+          }),
+          {},
+        ),
+      );
+    const say = (id: string, event: string, extra: Record<string, unknown>) =>
+      dispatchHook(adapter, fixture(file, event, cwd, { session_id: id, ...extra }), {});
+    const turn = (id: string) => {
+      say(id, "stop", { last_assistant_message: list(`${BLUE} ${id}`) });
+      say(id, "user-prompt-submit", { prompt: "blue" });
+      say(id, "stop", { last_assistant_message: list(`${PASSWORD} ${id}`) });
+      return asks(cwd).open.filter(({ session: own }) => own === id).length;
+    };
+    for (const source of ["resume", "compact"])
+      expect(start("before", source), source).toContain("repeating all that is still open");
+    expect(turn("before")).toBe(1);
+    for (const source of ["startup", "resume", "compact"]) {
+      const text = start("now", source);
+      expect(text, source).toContain("Workit keeps and shows it");
+      expect(text, source).not.toContain("repeating all that is still open");
+    }
+    expect(turn("now")).toBe(2);
+  });

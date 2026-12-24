@@ -418,6 +418,27 @@ export const readList = (text: string, mask = same): AskList | null => {
   };
 };
 
+/** "Settled: a1b2c3, [d4e5f6] (blue)": the line that closes items by the ids their note gave. */
+const SETTLED = /^[\s*_]*settled[\s*_]*:[\s*_]*(.*)$/i;
+/** The next id of such a line; other words end them, so "a1b2c3, not d4e5f6" closes one. */
+const NEXT_ID = /^[\s,;&*_`[(]*(?:(?:and|y|e) )?[*_`[(]*([0-9a-f]{6})(?![\p{L}\p{N}])[*_`\])]*/iu;
+
+/** The short ids that an answer calls settled, and the answer without those lines. */
+export const takeSettled = (text: string): { ids: string[]; text: string } => {
+  if (!/settled/i.test(text)) return { ids: [], text };
+  const ids: string[] = [];
+  for (const line of spoken(text)) {
+    let rest = typeof line === "string" ? (SETTLED.exec(line)?.[1] ?? "") : "";
+    for (let id = NEXT_ID.exec(rest); id; id = NEXT_ID.exec(rest)) {
+      ids.push(id[1].toLowerCase());
+      rest = rest.slice(id[0].length).replace(/^\s*\([^)]*\)/, "");
+    }
+  }
+  if (!ids.length) return { ids, text };
+  const others = text.split("\n").filter((line) => !NEXT_ID.test(SETTLED.exec(line)?.[1] ?? ""));
+  return { ids, text: others.join("\n") };
+};
+
 /** Whether the answer says of the whole that nothing waits for the person. */
 export const saysNothing = (text: string): boolean =>
   NOTHING_WAITS.test(

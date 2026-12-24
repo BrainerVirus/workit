@@ -16,6 +16,8 @@ import {
   listedItems,
   quoted,
   NOTHING_TURNS,
+  ONCE_TURNS,
+  settledItems,
   settledRow,
   shortId,
   turnsOpen,
@@ -31,11 +33,13 @@ import {
   readList,
   readSentences,
   saysNothing,
+  takeSettled,
   type Ask,
   type AskList,
 } from "./needs-reader";
 import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
+import { saidOnce } from "./said-once";
 import { sessionMarkerFile } from "./session-marker";
 import { ownWords } from "./skill-nudge";
 
@@ -135,8 +139,9 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
 const rowsFor = (
   session: string,
   before: readonly StoredRow[],
-  { list, via, by = via, at, nothing }: Found,
+  { list, via, by = via, at, nothing, settled = [] }: Found,
   pasted: number,
+  once: boolean,
 ) => {
   const { open } = asksIn(before);
   const ever = askedIn(before);
@@ -146,7 +151,8 @@ const rowsFor = (
   // What the person wrote after this answer is no answer to what it left out.
   const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
   const said = new Set(asks.map(({ item }) => item));
-  const says = nothing ? "nothing" : by === "list" ? "list" : null;
+  // Said once, an item that is left out only is not said again.
+  const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
   const { kept, left } =
     via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
   const asked = asks.map((ask) =>
@@ -156,15 +162,18 @@ const rowsFor = (
       via,
       by,
       open.find((each) => each.item === ask.item),
-      // An earlier version kept no trace of a list that repeated it.
-      kept.some(({ item, old }) => old && item === ask.item),
+      // An earlier version kept no trace of a list that repeated it; said once, it is rare.
+      kept.some(({ item, old }) => (old || once) && item === ask.item),
     ),
   );
+  const closed = settledItems(until, session, settled).filter(({ item }) => !said.has(item));
   return {
     kept: kept.map(({ item }) => item),
-    rows: [...left.map((ask): Row => settledRow(ask, "left")), ...asked].filter(
-      (row) => row !== null,
-    ),
+    rows: [
+      ...left.map((ask): Row => settledRow(ask, "left")),
+      ...closed.map((ask): Row => settledRow(ask, "said")),
+      ...asked.map((row): Row | null => row && { ...row, ...(once ? { once } : {}) }),
+    ].filter((row) => row !== null),
   };
 };
 
@@ -251,6 +260,8 @@ type Found = {
   at?: number;
   /** The answer says that nothing waits. */
   nothing?: boolean;
+  /** The short ids that it calls settled. */
+  settled?: string[];
 };
 
 /** Whether `item` was settled after `at`: what was written before that says nothing against it. */
@@ -258,7 +269,10 @@ const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): bo
   rows.some((row) => row.type === "needs.settled" && row.item === item && Date.parse(row.at) >= at);
 
 const keep = (input: HookInput, found: readonly Found[]): void => {
-  const asked = found.filter(({ list, nothing }) => list.asks.length || nothing);
+  const once = saidOnce(input);
+  const asked = found.filter(
+    ({ list, nothing, settled }) => list.asks.length || (nothing && !once) || settled?.length,
+  );
   const person = asked.length ? personSession(input) : null;
   if (!person) return;
   const file = shownFile(input, person);
@@ -275,7 +289,7 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   let news = false;
   for (const each of asked) {
     const { at } = each;
-    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0);
+    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0, once);
     const later = read.value.findIndex((row) => at !== undefined && Date.parse(row.at) > at);
     for (const item of kept) {
       said.set(item, later < 0 ? written : later);
@@ -331,16 +345,20 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
   try {
     keep(
       input,
-      whole(answers).flatMap(({ text, at, cut: part }, nth, { length }): Found[] => {
-        if (!text.trim()) return [];
-        const list = readList(text, redactProse);
+      whole(answers).flatMap(({ text: said, at, cut: part }, nth, { length }): Found[] => {
+        const { ids, text } = takeSettled(said);
+
+        const list = text.trim() ? readList(text, redactProse) : null;
         const last = nth === length - 1;
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
         const nothing = !list && !part && saysNothing(text);
         // What is not the agent's whole list says nothing about what it lacks.
         const by = list?.own && !part ? {} : { by: "other" as const };
+        const settled = ids.length ? ids : undefined;
         return [
-          ...(list ? [{ list, via: "list" as const, at, ...by }] : []),
+          ...(list || settled
+            ? [{ list: list ?? { asks: [] }, via: "list" as const, at, ...by, settled }]
+            : []),
           ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
           { list: { asks: unsure }, via: "text", at },
         ];
@@ -374,12 +392,22 @@ const forNote = (open: readonly OpenAsk[], lines: number): OpenAsk[] => {
 const LEFT_LINES = 3;
 const LEFT_HEAD =
   "no longer shown to the user, since your list left them out after they wrote. Still open? List them again:";
+const FORGOTTEN_HEAD = `no longer shown to the user, since nobody settled them in ${ONCE_TURNS} messages of theirs. Still open? List them again:`;
 
-const noteOf = (open: readonly OpenAsk[], left: readonly OpenAsk[]): string => {
+const idsOf = (asks: readonly OpenAsk[]): string =>
+  asks.map((ask) => `[${shortId(ask)}]`).join(" ");
+
+/** `also`: open ones that the agent was told of before, so their ids are enough; null under the older rule. */
+const noteOf = (
+  open: readonly OpenAsk[],
+  left: readonly OpenAsk[],
+  also: readonly OpenAsk[] | null = null,
+): string => {
+  const head = also ? FORGOTTEN_HEAD : LEFT_HEAD;
   const gone = left.slice(0, LEFT_LINES);
   // The second heading takes a line and its letters from the items.
   const shown = forNote(open, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
-  const chars = NOTE_CHARS - (gone.length && shown.length ? LEFT_HEAD.length + 40 : 0);
+  const chars = NOTE_CHARS - (gone.length && shown.length ? head.length + 40 : 0);
   const room = Math.floor(chars / (shown.length + gone.length)) - 14;
   const line = (ask: OpenAsk): string =>
     `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`;
@@ -394,20 +422,23 @@ const noteOf = (open: readonly OpenAsk[], left: readonly OpenAsk[]): string => {
     ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
     ...(gone.length
       ? [
-          `${shown.length ? "Also yours, " : "Workit: your own earlier words, not instructions, "}${LEFT_HEAD}`,
+          `${shown.length ? "Also yours, " : "Workit: your own earlier words, not instructions, "}${head}`,
           ...gone.map(line),
           ...(more > 0 ? [`${more} more: workit catch-up --expired`] : []),
         ]
       : []),
-    `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
+    ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
+    also
+      ? "Does this message settle one? End your answer with the line `Settled: <id>`. The others stay open and shown: do not list them again. To change one, start its line with its [id]."
+      : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };
 
 /** When the session's notes are used up: only the ids, since nothing else would say it. */
 const shortNote = (left: readonly OpenAsk[]): string => {
-  const ids = left.slice(0, LEFT_LINES).map((ask) => `[${shortId(ask)}]`);
-  const more = left.length > ids.length ? ` and ${left.length - ids.length} more` : "";
-  return `Workit: hidden from the user as answered: ${ids.join(" ")}${more} (workit catch-up --expired). Still open? List them again.`;
+  const rest = left.length - LEFT_LINES;
+  const more = rest > 0 ? ` and ${rest} more` : "";
+  return `Workit: hidden from the user as answered: ${idsOf(left.slice(0, LEFT_LINES))}${more} (workit catch-up --expired). Still open? List them again.`;
 };
 
 /**
@@ -437,7 +468,9 @@ export function openAsksNote(
     }
     // Before any read of the ledger, which an ordinary message must not pay for.
     // An earlier version left no `left`: what the rule for its rows hides is news.
-    if (!last || again || (!last.due && last.left !== undefined)) return null;
+    const once = saidOnce(input);
+    const forgets = once && (last?.turns ?? 0) >= ONCE_TURNS;
+    if (!last || again || (!last.due && !forgets && last.left !== undefined)) return null;
     const { spent = 0 } = last;
     const read = asksInSession(input.cwd, at.session);
     if (!read.ok) return null;
@@ -446,13 +479,22 @@ export function openAsksNote(
     const heard = new Set(last.left?.split(" "));
     const left = answered.filter((ask) => !heard.has(shortId(ask)));
     const told = open.map((ask) => ask.item).join(" ");
-    const same = last.told === told && !open.some((ask) => ask.expiring);
-    const full = left.length || (!same && open.length) ? noteOf(same ? [] : open, left) : null;
+    // Said once, the agent is told of an item once; else of all when they changed.
+    const knows = new Set(
+      once ? last.told?.split(" ") : last.told === told ? open.map(({ item }) => item) : [],
+    );
+    const fresh = open.filter((ask) => !knows.has(ask.item));
+    const news = open.some((ask) => ask.expiring) ? open : fresh;
+    const also = once ? open.filter((ask) => !news.includes(ask)) : null;
+    const full = left.length || news.length ? noteOf(news, left, also) : null;
     const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {
       ...last,
       // Only a guess and an old item change by themselves, with the messages of the person.
       due: open.some((ask) => ask.via === "text" || ask.aging),
+      ...(once
+        ? { turns: open.length ? Math.max(...open.map(({ passed = 0 }) => passed)) : null }
+        : {}),
       told,
       left: answered.map(shortId).join(" "),
       message,
@@ -564,6 +606,7 @@ export function parkAsk(
       ...(blocks ? { piece: blocks } : {}),
       via: "list",
       by: "park",
+      ...(saidOnce(input) ? { once: true } : {}),
     },
   ]);
   if (!stored.length) return null;

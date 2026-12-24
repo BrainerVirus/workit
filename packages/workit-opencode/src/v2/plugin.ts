@@ -55,6 +55,7 @@ import {
   observePerson,
   observeQuestion,
   observeSkillLoad,
+  observeStart,
   openForPerson,
 } from "./skills";
 import { installRoleAgents } from "./agents";
@@ -314,7 +315,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
   const approvalAsks: ApprovalAsks = new Map();
-  /** Notes said once: the history offer, spawn notes and the usage-limit switch. */
+  /** The `once` notes that a session of another provider got since its last compaction. */
+  const heard = new Map<string, Set<unknown>>();
+  /** The history offer, spawn notes and the usage-limit switch. */
   const injectNotes = (session: V2Session | null, model: string | null, system: SystemPart[]) => {
     injectHistoryOffer(root, session, historyOfferSessions, system);
     if (!session) return;
@@ -380,6 +383,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
+      // No run of it ended yet, and none is under way.
+      if (session && prompt && session.idle === undefined && !session.running)
+        observeStart(root, session);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session?.undoStaged && prompt) notTold(root, session);
@@ -616,7 +622,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (claude.context(session, event)) return;
     compactions.remember(String(event.sessionID), event.system, () => {
       injectAgentContext(root, session, lifecycle.directChildren, event.system);
-      injectNotes(session, modelKey(event.model), event.system);
+      const notes: SystemPart[] = [];
+      injectNotes(session, modelKey(event.model), notes);
+      const had = heard.get(String(event.sessionID)) ?? new Set();
+      heard.set(String(event.sessionID), had);
+      for (const { text, once } of notes) {
+        if (once && had.has(text)) continue;
+        had.add(text);
+        event.system.push({ type: "text", text: String(text) });
+      }
       event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
       if (session) injectSkillNudge(root, session, event.messages, event.system);
       if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
@@ -645,6 +659,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const sessionID = String(event.sessionID);
     const session = await sessionFacts(ctx, sessionID);
     notTold(root, { id: sessionID });
+    heard.delete(sessionID);
     // The copy it has, then a fresh one: the history shrinks.
     if (claude.context(session, event)) claude.drop(sessionID);
     else if (!compactions.repeat(sessionID, event.system)) {

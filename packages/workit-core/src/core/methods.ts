@@ -5,6 +5,17 @@ import { hostFamily, workspaceFeedbackOff } from "./workspaces";
 export const FEEDBACK_LINE =
   "Workit friction: offer `workit feedback` once per problem; keep working.";
 
+/** What waits for the user is said once; Workit keeps it (docs/specs/say-once.md). */
+const NEEDS_ONCE = `- When something new waits for the user, end with a list titled exactly
+  **Needs you**, in any language: a numbered line with
+  \`(I recommend: …)\`. Only once: Workit keeps and shows it. All again only
+  if asked or nothing is left but to wait.`;
+/** For a session that began under this rule, or where Workit keeps nothing. */
+const NEEDS_REPEATED = `- When something waits for the user, end the answer with a list titled exactly
+  **Needs you**, also when you write in another language: one numbered line
+  each with \`(I recommend: …)\`, repeating all that is still open. Nothing
+  waits: no list.`;
+
 const BOOTSTRAP = `
 Workit is optional: you decide what and whether.
 Native host allow/ask/deny, sandbox and org rules stay authoritative. Never
@@ -32,10 +43,7 @@ Autonomy:
   start <v>\`, commits, \`finish\`; \`publish\` if asked.
 - Ask only for a product or preference choice, or for authority you lack, with
   your recommended answer. Facts are yours: read, run or prototype.
-- When something waits for the user, end the answer with a list titled exactly
-  **Needs you**, also when you write in another language: one numbered line
-  each with \`(I recommend: …)\`, repeating all that is still open. Nothing
-  waits: no list.
+NEEDS_YOU
 - Label claims measured (seen this session), inferred, or guess.
   Prose is a note: only a configured check the CLI ran (\`workit check <name>\`)
   satisfies a gate; an ad-hoc \`workit check -- <cmd>\` never does.
@@ -86,15 +94,16 @@ Skills: load the skill, never act from memory.
 /**
  * The session contract. With the session's `cwd` and `host`, a Claude Code
  * lead also gets one line naming every agent type's spawn model and effort,
- * so its first spawn passes them (retro 2026-11-07 R1).
+ * so its first spawn passes them (retro 2026-11-07 R1). `once`: the rule for
+ * **Needs you** that the session knows (hooks/said-once.ts).
  */
 export const invariantBootstrap = (
-  session: { cwd: string; host: string } | null = null,
+  session: { cwd: string; host: string; once?: boolean } | null = null,
 ): string => {
   const feedbackOff = session !== null && workspaceFeedbackOff(session.cwd);
   const bootstrap = BOOTSTRAP.replace("FEEDBACK_LINE\n", () =>
     feedbackOff ? "" : `${FEEDBACK_LINE}\n`,
-  );
+  ).replace("NEEDS_YOU", () => (session?.once === false ? NEEDS_REPEATED : NEEDS_ONCE));
   const table =
     session && hostFamily(session.host) === "claude_code" ? claudeSpawnTable(session.cwd) : null;
   return table ? `${bootstrap}\n${table}` : bootstrap;

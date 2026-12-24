@@ -8,8 +8,8 @@ import { askRows, sessionAskRows } from "./ledger-queries";
 /** How it was found: the answer's own list, the host's question tool, or read from its text (unsure). */
 export type AskedVia = "list" | "tool" | "text";
 
-/** The question tool returned an answer, `--done`, or a list left it out: then it is only hidden. */
-type Settled = "answered" | "done" | "left";
+/** The question tool returned an answer, `--done`, the agent's `Settled:` line, or a list left it out: then it is only hidden. */
+type Settled = "answered" | "done" | "said" | "left";
 
 export type OpenAsk = {
   /** The same for every row of one question, also when its words change. */
@@ -29,6 +29,8 @@ export type OpenAsk = {
   expiring: boolean;
   /** Left out of the agent's list after the person wrote: probably answered. */
   answered?: true;
+  /** Said once (hooks/said-once.ts): the messages of the person since it was last asked. */
+  passed?: number;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -190,6 +192,15 @@ const OLD_TURNS = { list: 2, none: 4 };
 const stale = ({ old, via, turns, later }: Tracked): boolean =>
   old && via !== "text" && turns >= (later ? OLD_TURNS.list : OLD_TURNS.none);
 
+/**
+ * An item that is said once is hidden when nobody closed or repeated it during
+ * so many messages of the person: of 242 listed items one was still repeated
+ * after 6, none after 10 (docs/specs/say-once.md).
+ */
+export const ONCE_TURNS = 6;
+const forgotten = ({ passed, via }: Tracked): boolean =>
+  via !== "text" && (passed ?? 0) >= ONCE_TURNS;
+
 const track = (rows: readonly StoredRow[]) => {
   const expired = new Map<string, Tracked>();
   const open = new Map<string, Tracked>();
@@ -205,7 +216,8 @@ const track = (rows: readonly StoredRow[]) => {
         if (ask.session !== row.actor.session) continue;
         ask.turns += 1;
         ask.personWrote = ask.turns > 0;
-        if (stale(ask)) fold(ask);
+        if (ask.passed !== undefined) ask.passed += 1;
+        if (stale(ask) || forgotten(ask)) fold(ask);
         ask.expiring = ask.via === "text" && ask.turns === UNSURE_TURNS;
         if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
         open.delete(ask.item);
@@ -245,6 +257,7 @@ const track = (rows: readonly StoredRow[]) => {
         personWrote: false,
         expiring: false,
         facts: settledBy(words),
+        ...(row.once === true ? { passed: 0 } : {}),
         turns: row.by === "park" ? -1 : 0,
         later: false,
         old: row.by === undefined,
@@ -283,6 +296,18 @@ export const NOTHING_TURNS = 2;
 export const turnsOpen = (rows: readonly StoredRow[], session: string): number | null => {
   const own = [...track(rows).open.values()].filter((ask) => ask.session === session);
   return own.length ? Math.max(...own.map(({ turns }) => turns)) : null;
+};
+
+/** The items of `session` that its `Settled:` line may close: those the person wrote after. */
+export const settledItems = (
+  rows: readonly StoredRow[],
+  session: string,
+  ids: readonly string[],
+): OpenAsk[] => {
+  const { open, expired } = track(rows);
+  return [...open.values(), ...expired.values()].filter(
+    (ask) => ask.session === session && ask.turns > 0 && ids.includes(shortId(ask)),
+  );
 };
 
 /**
