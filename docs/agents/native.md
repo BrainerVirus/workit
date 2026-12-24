@@ -2,7 +2,7 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slice 0 of #1254. One binary, `workit-native`, is built and run on six
+Status: slice 0 of #1254, and the store without a caller. One binary, `workit-native`, is built and run on six
 systems. Nothing ships it and no product path calls it. It exists to find what
 stands between a Rust binary and users before the per-user store is written in
 Rust.
@@ -12,15 +12,18 @@ Each claim below is marked **measured** (a run of `rust.yml` or a command on
 
 ## Build and test
 
-`rust-toolchain.toml` pins the compiler. With rustup, `rustup toolchain install`
-in the checkout fetches it and leaves your default alone. A C compiler is needed
-too: SQLite is compiled in.
+`rust-toolchain.toml` pins the compiler. With rustup 1.28 or newer,
+`rustup toolchain install` in the checkout fetches it and leaves your default
+alone. An older rustup wants a toolchain's name there; it fetches the pinned one
+by itself at the first `cargo` command. A C compiler is needed too: SQLite is
+compiled in. The tests also run `git` and `node`.
 
 ```bash
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo run -p workit-native -- doctor
+cargo deny check   # cargo-deny, in the version rust.yml pins
 ```
 
 The static Linux binary needs a C compiler for musl. Without one, build in a
@@ -33,23 +36,39 @@ docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
 
 `bun run check` and `ci.yml` need no Rust, and no npm package holds `crates/`.
 
+## CI
+
+`rust.yml` starts on every PR. Its job `native changes` looks for Rust among the
+changed files; without any, the builds and `cargo deny` are skipped. **`native
+gate`** always runs and needs them all: green when they passed, or when they were
+skipped for that reason, and red otherwise. It is the one name to make a required
+check; until then `workit ci wait` can pass with a red native job.
+
+A file that the native tests read goes into both lists in `rust.yml`, `paths` and
+`RUST`. `deny.toml` says which licenses, sources and double versions the
+dependencies may have. A newly published hole in one of them turns the next
+native PR red, without a change of ours.
+
 ## Layout
 
 | Path | What it holds |
 | --- | --- |
 | `crates/wk-core` | Rules without I/O: where the store is, which SQLite may write it, which file systems cannot hold it. `unsafe` is forbidden |
+| `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates and inspects the database, and tells which repository a checkout is |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
 | `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
 
 `store_dir.rs` repeats the data directory rule of
-[`workit-paths.mjs`](file-locations.md). Change both together.
+[`workit-paths.mjs`](file-locations.md). Change both together, and the cases in
+`test/fixtures/store-dir.json`: `cargo test` runs both sides against them, for
+Linux, macOS and Windows on any system.
 
 | Dependency | Why |
 | --- | --- |
 | `rusqlite`, `bundled` | The store. It compiles SQLite 3.55.0 in, so an old system library is never used; writing needs 3.51.3 or newer (`sqlite.rs`) |
 | `serde_json` | JSON output with correct escaping |
-| `rustix`, macOS only | `statfs` without `unsafe` of ours |
+| `rustix`, Linux and macOS | `statx` and `statfs` without `unsafe` of ours |
 | `windows-sys`, Windows only | The file system's name, and whether a drive is a network one |
 
 ## Commands
@@ -60,11 +79,15 @@ docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
   and removes one small file in the nearest directory that exists. Exit 1 when
   the store could not work there: not writable, a network file system, or an old
   SQLite.
+- `workit-native store doctor [--json]`: what the user's store is, without
+  changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
+  ([states](../specs/store.md#store-doctor)).
 - `workit-native store-probe <dir>`: two processes append to one WAL database.
   This one appends 1,000 rows, one transaction each, and kills the other after
   row 500. It then checks integrity, that no row the killed process reported is
   lost, and that no transaction is half applied, and prints the times as JSON.
-  Exit 1 and the database is kept when a check fails. It does not test power loss.
+  When a check or the probe itself fails, it exits 1, keeps its directory and
+  names it. It does not test power loss.
 
 ## The six systems
 

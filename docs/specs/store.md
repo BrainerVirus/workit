@@ -1,8 +1,9 @@
 # Store: one database per user
 
-Status: schema and repository identity (#1253), in Rust (`crates/wk-store`).
-No verb, hook or adapter opens it yet, so no user has this file. The per-clone
-[store.db](store-db.md) and the ledger stay in use until the import.
+Status: schema and repository identity (#1253), in Rust (`crates/wk-store`),
+and `store doctor` (#1254). No verb, hook or adapter opens it yet, so no user
+has this file. The per-clone [store.db](store-db.md) and the ledger stay in use
+until the import.
 
 One SQLite database holds every repository of a user, work and personal, and
 each repository carries its workspace (`repo.scope`).
@@ -14,6 +15,10 @@ each repository carries its workspace (`repo.scope`).
   migrated. The system drops that lock with its process.
 - Directory 0700 and files 0600, created so. Windows has no such mode; the
   files inherit the access list of the profile.
+- `<data>` is the directory of [file-locations.md](../agents/file-locations.md),
+  so `XDG_DATA_HOME` moves the store. `WORKIT_STORE_DIR` names the store's own
+  directory and wins. One fixture file, `test/fixtures/store-dir.json`, holds
+  `store_dir.rs` and `workit-paths.mjs` to the same answers.
 - WAL, `synchronous = NORMAL`, foreign keys on, 4 KB pages, incremental
   auto-vacuum, the WAL cut to 16 MB. A writer waits 5 s for another.
 - `-wal` and `-shm` stay on disk after the last close (`PERSIST_WAL`). Without
@@ -47,6 +52,61 @@ all, and a new one is made.
 
 Foreign keys are off while a migration runs, so it may make a table anew, and
 are checked before it commits.
+
+## Store doctor
+
+`workit-native store doctor [--json]` says what the store is. It makes, changes
+and removes nothing: SQLite reads with `mode=ro`, and with `readonly_shm=1` when
+the `-wal` has changes, or `immutable=1` when it has none. To learn whether the
+files can be written, it opens them for writing and writes nothing.
+
+It prints the path, the state, the schema version of the file and of this build,
+the SQLite version, the journal mode, the file system, size and mode of each
+file, and what `integrity_check` found.
+
+| State | What it means | Exit |
+| --- | --- | --- |
+| `healthy` | this build can use it; a newer one with only additions counts too | 0 |
+| `missing` | no store yet, or an empty file | 3 |
+| `damaged` | a SQLite file with wrong content | 1 |
+| `not-a-database` | another kind of file, or a store without its header | 1 |
+| `foreign` | another program's database | 1 |
+| `newer` | a newer Workit made a breaking change | 1 |
+| `read-only` | it can be read, and nothing can be recorded | 1 |
+| `exposed`, `not-a-file`, `lost`, `network`, `old-sqlite` | as in the table above | 1 |
+| `unread` | the `-wal` has changes and `-shm` is gone, so only a writer can read them; the next open does | 1 |
+| `busy`, `error` | not checked to the end; the message says why | 1 |
+
+A wrong command exits 2, and no home directory 1. `problems` in the JSON lists
+every problem, the worst first; `state` is the first one.
+
+## What a gate reads
+
+Whoever runs a command sets its variables, so a gate that followed them could be
+sent to a store with a made-up verdict. A gate therefore reads one place: the
+default directory under the home of the system's account record
+([account home](../agents/file-locations.md#the-account-home-grants)). It never
+reads `WORKIT_STORE_DIR`, `XDG_DATA_HOME`, `HOME` or `LOCALAPPDATA`. `gate_dir`
+in `store_dir.rs` is that rule and takes no variables.
+
+A verdict must be found where it was written. So for a user who sets
+`XDG_DATA_HOME`:
+
+- The store is where they want it, under `XDG_DATA_HOME`.
+- The gate journal, the small file to which each verdict, merge and decision is
+  also appended, is always written under `gate_dir`. The verb says "recorded"
+  only after that write.
+- The gate reads the journal there. A database in that directory is not needed,
+  and one from before the variable was set does not count against the journal.
+
+With `WORKIT_STORE_DIR` everything stays in the directory it names, the journal
+too: tests, benches and throwaway containers must not write into the user's
+record. No gate counts a verdict recorded there, and the verb that records it
+has to say so. **Limit:** a home on a network file system needs that variable,
+so it has no gate until the user's own config can name a place.
+
+Nothing writes a journal or reads a gate from here yet; the slices that do must
+follow this rule.
 
 ## Schema
 
@@ -123,6 +183,10 @@ port. Differences from `remoteIdentity` in `ledger.ts`:
   On any other host `git@host:/srv/x`, `git@host:srv/x` and `git@host:srv/X` are
   three, and `git@host:/srv/x` and `ssh://git@host/srv/x` are two.
   `https://host/g/p` and `git@host:g/p` are one.
+- **Limit:** so `ssh://git@host/srv/x` and `git@host:srv/x` are one too. On a
+  plain ssh server they are two folders, `/srv/x` and `srv/x` in the home of
+  `git`. The address does not tell such a server from a forge, where they are
+  one repository. Two unrelated repositories at such a pair of paths would mix.
 - With another ssh user than `git`, a relative path belongs to that user's home.
 - A path on this machine counts through that repository's own `origin`. A plain
   folder inside a repository is no address.
@@ -134,7 +198,7 @@ A folder outside git is refused; how it is named here is not decided.
 
 ## Not here yet
 
-`store doctor`, backups (also the one before a migration), the gate journal,
+Backups (also the one before a migration), the gate journal,
 the spool, the import, retention and the views for `workit sql`.
 
 The import has to know which ledgers it has read. A clone can become another

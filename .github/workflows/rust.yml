@@ -166,6 +166,7 @@ jobs:
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
             # 3: no store yet, as on every runner.
+            # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'
             report "store-probe" "$BINARY" store-probe "$RUNNER_TEMP/probe"
           } | tee -a "$GITHUB_STEP_SUMMARY"
