@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer, and the choice is kept
+- Quote an item of the panel with a comment, as in the conversation
+- `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. After your next message it stays as a chip while questions wait for you, and answered questions leave it
+
+## [4.1.0] - 2026-12-24
+
+### Added
+
 - OpenCode Desktop can show the whole catch-up in a panel above the message box. The app asks to enable it: at each start until you do, and again only when the panel's own files changed
 - The catch-up shows by itself, once, at your first message after 30 minutes away in which the agent worked 20 or more, something merged or was released, or a question came up; `workit catch-up --set off` turns it off. OpenCode keeps a **Needs you** list from the middle of a run, and an item repeated by its id stays one item (#1322)
 - The catch-up lists what an agent decided while you were away, each with a command that undoes it without dropping later work (#1323)
@@ -2490,7 +2498,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...HEAD
+[4.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...workit-dev-v4.1.0
 [4.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...workit-dev-v4.0.0
 [3.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...workit-dev-v3.3.0
 [3.2.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.0...workit-dev-v3.2.1
