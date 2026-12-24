@@ -442,25 +442,46 @@ const itemLines = (text: string): string =>
     .join("")
     .replace(/[^\S\n]+/g, " ");
 
-/** What starts a line of its own, also where the text before it was cut without its end. */
-const OWN_LINE = /^(?:#{1,6}\s|\*\*|__|[-*+•]\s|\d+[.)]\s)/;
+/** A text that ends here has its last item whole, as far as anybody can tell. */
+const ENDED = /(?:\n[ \t]*|[.?!…)\]][*_`"'”’]*[ \t]*)$/;
+
+/** Whether `rest` goes on in the middle of the line at which `text` was cut. */
+const completes = (text: string, rest: string): boolean => {
+  const [line] = rest.split("\n", 1);
+  if (!line.trim() || /:\s*$/.test(line) || /^\s*Continu/.test(line)) return false;
+  if (levelOf(line) || HEADING.test(line) || (/^\S/.test(line) && BULLET.test(line))) return false;
+  // A capital right behind a letter begins something else.
+  return !/^\p{Lu}/u.test(line) || !/[\p{L}\p{N}]$/u.test(text);
+};
 
 /**
  * An answer that the token limit cut and the one that goes on, as one text; as
- * two when the second starts a list anew. The item at the cut is left out where
- * the second says it from its start: a part of it would be an item of its own.
+ * two when the second starts a list anew. The item at the cut is kept when it
+ * ended there or the second completes it. Else it is left out: the second says
+ * it from its start, or nobody knows how it goes on (`lost`).
  */
-export const continued = (text: string, rest: string): string[] => {
-  const list = readList(rest);
-  const anew = list && (list.own || !readList(text)?.own);
+export const continued = (text: string, rest: string): { texts: string[]; lost: boolean } => {
+  const [list, before] = [readList(rest), readList(text)];
+  const anew = list !== null && (list.own || !before?.own);
   const lines = text.split("\n");
   const last = lines.findLastIndex((line) => BULLET.test(line));
-  const part = itemLines(lines.slice(Math.max(last, 0)).join("\n")).trim();
-  const items = itemLines(rest);
+  const tail = lines.slice(Math.max(last, 0));
+  const inItem = before !== null && last >= 0 && tail.every((line) => line.trim());
+  const goesOn = !anew && completes(text, rest);
+  if (goesOn || (!inItem && !anew)) {
+    const apart = !goesOn && !text.endsWith("\n");
+    return { texts: [text + (apart ? "\n" : "") + rest], lost: false };
+  }
+  const part = itemLines(tail.join("\n")).trim();
+  const items = itemLines(rest).replace(/^[^\n]*/, "");
   const said =
-    last >= 0 && part && (anew ? items.includes(`\n${part}`) : items.startsWith(`\n${part}`));
-  const start = said ? lines.slice(0, last).join("\n") : text;
-  return anew ? [start, rest] : [start + (said || OWN_LINE.test(rest) ? "\n" : "") + rest];
+    inItem && part && (anew ? items.includes(`\n${part}`) : items.startsWith(`\n${part}`));
+  const lost = inItem && !said && !ENDED.test(text);
+  const start = said || lost ? lines.slice(0, last).join("\n") : text;
+  // Without an item of its own the rest is no list, only what follows one.
+  return anew || (lost && !items)
+    ? { texts: [start, rest], lost }
+    : { texts: [`${start}\n\n${rest}`], lost };
 };
 
 /** Whether the answer says of the whole that nothing waits for the person. */

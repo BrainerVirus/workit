@@ -198,6 +198,7 @@ test("Given an answer that was cut off, When its list lacks an item, Then it add
 });
 
 test("Given an answer that was cut in an item, When the next one writes that item anew, Then its first part is no item", () => {
+  const half = list(BLUE, "Change the la");
   const cuts: [string, string, string, string[]][] = [
     ["the whole list", list(BLUE, "Change the la"), list(PASSWORD), [BLUE, PASSWORD]],
     [
@@ -215,9 +216,9 @@ test("Given an answer that was cut in an item, When the next one writes that ite
     ],
     [
       "another list at once",
-      list(BLUE, PASSWORD),
+      list(BLUE, `${PASSWORD}.`),
       "**Decisions for you**\n1. Tabs?",
-      [BLUE, PASSWORD, "Tabs?"],
+      [BLUE, `${PASSWORD}.`, "Tabs?"],
     ],
     [
       "an item of two lines",
@@ -225,14 +226,35 @@ test("Given an answer that was cut in an item, When the next one writes that ite
       list("Change the lab, only you have it"),
       [BLUE, "Change the lab, only you have it"],
     ],
-    // Nothing says it whole: it stays.
-    ["other items", list(BLUE, "Change the la"), list("Tabs?"), [BLUE, "Change the la", "Tabs?"]],
+    ["the item after a line break", half, `\n\n2. ${PASSWORD}`, [BLUE, PASSWORD]],
+    ["the item after a word", half, `Continuing:\n\n2. ${PASSWORD}`, [BLUE, PASSWORD]],
+    ["the rest in capitals", list("Read the "), "README\n2. Tabs?", ["Read the README", "Tabs?"]],
+    ["the rest in bold", list("Change the "), "**lab** password", [PASSWORD]],
+    ["a whole item, then a line break", list(BLUE), "\n2. Tabs?", [BLUE, "Tabs?"]],
+    ["a whole item, then a word", list(BLUE), "Continuing:\n2. Tabs?", [BLUE, "Tabs?"]],
+    ["a whole line", `${list(PASSWORD)}\n`, "2. Tabs?", [PASSWORD, "Tabs?"]],
+    // Nothing says it whole: half a sentence is not kept.
+    ["a line break", half, "\n3. Tabs?", [BLUE, "Tabs?"]],
+    ["a word", half, "Continuing:\n3. Tabs?", [BLUE, "Tabs?"]],
+    ["a word after a space", list(BLUE, "Change the "), "Continuing.\n\n3. Tabs?", [BLUE, "Tabs?"]],
+    ["only prose", list("Change the la"), "\n\nAll is pushed.", []],
+    ["other items", half, list("Tabs?"), [BLUE, "Tabs?"]],
   ];
   for (const [name, first, rest, items] of cuts) {
     const input = inputOf(repo());
     recordRunAsks(input, [{ text: first, cut: true, goesOn: true }, { text: rest }]);
     expect(texts(input.cwd), name).toEqual(items);
   }
+  // What was dropped may be an item that is open: it is not taken for answered.
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(PASSWORD));
+  recordPersonSeen(input, "go on");
+  const at = Date.now() + 1000;
+  recordRunAsks(input, [
+    { text: half, at, cut: true, goesOn: true },
+    { text: "\n3. Tabs?", at: at + 1 },
+  ]);
+  expect(texts(input.cwd)).toEqual([PASSWORD, BLUE, "Tabs?"]);
 });
 
 test("Given an open item, When the answer says that nothing waits, Then it is believed only after two messages of the person; an answer that says nothing about it changes nothing", () => {

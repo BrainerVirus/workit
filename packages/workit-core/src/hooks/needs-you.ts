@@ -314,17 +314,20 @@ export type Answer = { text: string; at?: number; cut?: boolean; goesOn?: boolea
 
 /** `answers` with each cut one and its continuation as one, unless that starts a list of its own. */
 const whole = (answers: readonly Answer[]): Answer[] => {
-  const joined: Answer[] = [];
+  const joined: (Answer & { lost?: boolean })[] = [];
   for (const answer of answers) {
     const before = joined.at(-1);
     if (!before?.goesOn) {
       joined.push(answer);
       continue;
     }
-    const [start, rest] = continued(before.text, answer.text);
-    const both =
-      rest === undefined ? [{ ...answer, text: start }] : [{ ...before, text: start }, answer];
-    joined.splice(-1, 1, ...both);
+    const { texts, lost } = continued(before.text, answer.text);
+    const [start, rest] = texts;
+    // A list that lost an item is not whole.
+    const less = lost || before.lost ? { cut: true, lost: true } : {};
+    joined.pop();
+    if (rest === undefined) joined.push({ ...answer, ...less, text: start });
+    else joined.push({ ...before, text: start }, answer);
   }
   return joined;
 };
