@@ -2,7 +2,7 @@
 // `event.system`; it forwards `event.options.claudeCodeInstructions` and the
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -13,6 +13,7 @@ import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/stan
 
 const teardowns: Array<() => void> = [];
 afterEach(() => {
+  setSystemTime();
   for (const stop of teardowns.splice(0)) stop();
   cleanup();
 });
@@ -566,6 +567,8 @@ test("Given an open question, When the person writes, Then every provider's mode
 
 /** The person left 100 minutes ago; since then the agent committed every five minutes and asked one thing. */
 const leftAlone = (root: string): void => {
+  // The clock stands: a slow runner must not reach the time limit of the overview.
+  setSystemTime(new Date());
   const store = path.join(root, ".git", "workit");
   const at = (ago: number) => new Date(Date.now() - ago * 60_000);
   const row = (ago: number, type: string, rest = {}) =>

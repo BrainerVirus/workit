@@ -1,6 +1,6 @@
 // The catch-up shows by itself, once, at the first message the person types
 // after 30 minutes in which the agent worked 20 or more (docs/specs/catch-up.md).
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs, { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -26,8 +26,11 @@ let home: ConfigHome;
 beforeEach(() => {
   process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
   home = useConfigHome("workit-show-home-");
+  // The clock stands: a slow runner must not reach the time limit.
+  setSystemTime(new Date());
 });
 afterEach(() => {
+  setSystemTime();
   home.restore();
   if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
   else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
