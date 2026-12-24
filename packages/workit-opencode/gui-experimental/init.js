@@ -18,7 +18,6 @@ const LOOKS = {
     strong: "text-strong",
     base: "text-strong",
     hover: "surface-hover",
-    picked: "surface-selected",
   },
   light: {
     fill: ui.hex("#FFFFFF"),
@@ -26,7 +25,6 @@ const LOOKS = {
     strong: ui.hex("#18181B"),
     base: ui.hex("#3F3F46"),
     hover: ui.hex("#F4F4F5"),
-    picked: ui.hex("#E4E4E7"),
   },
   dark: {
     fill: ui.hex("#1C1C1F"),
@@ -34,7 +32,6 @@ const LOOKS = {
     strong: ui.hex("#FAFAFA"),
     base: ui.hex("#D4D4D8"),
     hover: ui.hex("#2E2E33"),
-    picked: ui.hex("#3F3F46"),
   },
 };
 
@@ -95,6 +92,10 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   });
 
+  /**
+   * `selected` tells a screen reader, but paints the app's own faint ground over
+   * a fill: the choice has its colors, those of the panel turned round, inside.
+   */
   const schemeButton = (view, look, words, name, picked) =>
     ui.row(
       {
@@ -102,21 +103,22 @@ module.exports = plugin.defineWindow((ctx) => {
         role: "radio",
         label: words[name],
         focusable: true,
-        px: 6,
-        py: 2,
         radius: 4,
         selected: picked,
-        fill: picked ? look.picked : look.fill,
         hover: look.hover,
         onPress: view.Handler(() => scheme.Set(name)),
       },
-      [ui.text(words[name], { size: 11, color: picked ? look.strong : look.base, noWrap: true })],
+      [
+        ui.row({ px: 6, py: 2, radius: 4, ...(picked ? { fill: look.strong } : {}) }, [
+          ui.text(words[name], { size: 11, color: picked ? look.fill : look.base, noWrap: true }),
+        ]),
+      ],
     );
 
   const itemRow = (look, item) =>
     ui.row({ role: "listitem", w: "full" }, [
       item.mark
-        ? ui.text(item.mark, { w: 20, size: 13, color: look.base, noWrap: true, tabular: true })
+        ? ui.text(item.mark, { minW: 20, size: 13, color: look.base, noWrap: true, tabular: true })
         : null,
       ui.col({ grow: 1, shrink: true, minW: 0 }, [
         ui.text(item.text, { size: 13, color: look.base, wrap: true, selectable: true }),

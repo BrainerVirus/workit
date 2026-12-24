@@ -304,6 +304,26 @@ test("Given Light or Dark, Then every text and icon has a contrast of 4.5:1 or m
   }
 });
 
+test("Given each choice, Then its ground stands out 3:1 or more from the panel, inside what tells a screen reader that it is selected", () => {
+  for (const scheme of ["system", "light", "dark"]) {
+    const host = app({ scheme });
+    host.message("ses_a", DATA);
+    const root = host.draw("ses_a")!;
+    const radios = all(root).filter(({ props }) => props.role === "radio");
+    const grounds = radios.map(({ children }) => children[0].props.fill as string | undefined);
+    expect(radios.findIndex(({ props }) => props.selected)).toBe(
+      ["system", "light", "dark"].indexOf(scheme),
+    );
+    // `selected` paints over a fill of the same element, and the app shows only its own faint one.
+    for (const { props } of radios) expect(props.fill).toBeUndefined();
+    const [ground, ...others] = grounds.filter(Boolean) as string[];
+    expect(others).toEqual([]);
+    expect(grounds.indexOf(ground)).toBe(radios.findIndex(({ props }) => props.selected));
+    if (scheme === "system") expect(ground).toBe("text-strong");
+    else expect(contrast(ground, root.props.fill)).toBeGreaterThanOrEqual(3);
+  }
+});
+
 test("Given a window of any height, Then the panel takes at most 40% of it and its body scrolls and takes the keyboard", () => {
   const host = app();
   host.message("ses_a", DATA);
@@ -330,7 +350,7 @@ test("Given markup, a link or a placeholder in an item, Then it is drawn as the 
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "58bd941c21f47aeefb7dacdf9bedb4a37bd51fdeb214c56285b17b3183ee0ea4";
+const HASH = "918aae0d5cdc3ce717a021766c7d6bb1959af30077699bbec4e9aaf9023396f6";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability", () => {
   const files = readdirSync(PART).toSorted();
