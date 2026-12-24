@@ -62,14 +62,15 @@ const upgradeOutput = (argv: readonly string[], io: Io): Pick<UpgradeDeps, "out"
  * so a `--json` report stays one document. The read-only and settings forms
  * keep the flag and refuse it as they refuse any other.
  */
-const waitOption = (
+function waitOption(
   argv: string[],
   notice: (text: string) => void,
-): { argv: string[]; wait?: UpgradeDeps["wait"] } =>
-  !argv.includes("--wait") ||
-  argv.some((arg) => arg === "--check" || arg.startsWith("--set-updates"))
+): { argv: string[]; wait?: UpgradeDeps["wait"] } {
+  return !argv.includes("--wait") ||
+    argv.some((arg) => arg === "--check" || arg.startsWith("--set-updates"))
     ? { argv }
     : { argv: argv.filter((arg) => arg !== "--wait"), wait: { notice } };
+}
 
 export const run = async (argv: string[], io?: Io, deps: UpgradeVerbDeps = {}): Promise<number> => {
   const env = io?.env ?? process.env;
