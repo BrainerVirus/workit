@@ -285,7 +285,10 @@ const HOOK_ENTRIES = [
 // An answer that was cut is one with its rest (2026-12-24, Bun 1.4.5): joining the two and leaving out
 // the part of an item at the cut take core run from 758,508 B to 759,001 B (+493 B). The ceiling is
 // core run plus 2 KiB.
-const BUDGET = 761_049;
+// One question in new words is one item (2026-12-24, Bun 1.4.5): the likeness of two asks in three
+// languages (hooks/needs-likeness.ts) and an item's place in the next list take core run from
+// 760,014 B to 764,444 B (+4,430 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 766_492;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

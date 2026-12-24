@@ -17,7 +17,7 @@ import {
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { askOf, saysNothing } from "@/packages/workit-core/src/hooks/needs-reader";
-import { keepQuestions, parkAsk } from "@/packages/workit-core/src/hooks/needs-you";
+import { keepQuestions, parkAsk, recordAnswers } from "@/packages/workit-core/src/hooks/needs-you";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import {
   readable,
@@ -609,6 +609,108 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
   }
   const { user, system } = process.cpuUsage(from);
   expect((user + system) / 1000).toBeLessThan(1500);
+});
+
+const DOOR = [
+  "Repaint the front door as soon as the frame is dry, without waiting for spring? The door is shared by the shop and the flat, so this changes the shop.",
+  "Repaint the front door now, ahead of spring? It's shared, so this changes the shop.",
+  "Repaint the front door now, ahead of spring? This changes the shop.",
+];
+
+test("Given an open question, When the next whole list has it in new words instead, Then it is one item in the new words, with or without a message in between", () => {
+  for (const wrote of [false, true]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(`${DOOR[0]} (I recommend: yes)`, PASSWORD));
+    const [first] = open(cwd);
+    for (const door of DOOR.slice(1)) {
+      if (wrote) {
+        forget(cwd);
+        writes(CLAUDE, cwd);
+      }
+      answers(CLAUDE, cwd, list(PASSWORD, door));
+      expect(open(cwd)).toMatchObject([
+        { item: first.item, text: door, recommend: "yes" },
+        { text: PASSWORD },
+      ]);
+      expect(hidden(cwd)).toEqual([]);
+    }
+    // The same words again are the same item, and so are the first ones.
+    const rows = ledger(cwd).split("\n").length;
+    if (!wrote) {
+      answers(CLAUDE, cwd, list(PASSWORD, DOOR[2]));
+      expect(ledger(cwd).split("\n")).toHaveLength(rows);
+    }
+    answers(CLAUDE, cwd, list(DOOR[0], PASSWORD));
+    expect(open(cwd).map(({ item, text }) => [item, text])).toEqual([
+      [first.item, DOOR[0]],
+      [expect.any(String), PASSWORD],
+    ]);
+  }
+});
+
+test("Given an open question, When a list has another one with nearly its words, Then both stay: a number, a version, a name, an act or one word tells them apart", () => {
+  for (const [one, other] of [
+    [
+      "Merge pull request #12 with the installer fix today?",
+      "Merge pull request #13 with the installer fix today?",
+    ],
+    [
+      "Release version 2.4.0 with the installer fix?",
+      "Release version 2.5.0 with the installer fix?",
+    ],
+    ["Keep the old build logs of the installer?", "Delete the old build logs of the installer?"],
+    [
+      "Conservar los registros viejos del instalador?",
+      "Borrar los registros viejos del instalador?",
+    ],
+    [
+      "Release the installer fix with the new menu?",
+      "Release the installer fix without the new menu?",
+    ],
+    [
+      "Should the team in Lima get the new installer first?",
+      "Should the team in Quito get the new installer first?",
+    ],
+    ["Publish the docs page of the new installer?", "Publish the help page of the new installer?"],
+    ["Pick a color", "Pick a layout"],
+  ]) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, list(one));
+    answers(CLAUDE, cwd, list(other));
+    expect(texts(cwd), other).toEqual([one, other]);
+  }
+});
+
+test("Given two wordings side by side, a list under another heading or one that was cut, When it is kept, Then no item takes another's place", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(DOOR[1]));
+  answers(CLAUDE, cwd, list(DOOR[1], DOOR[2]));
+  expect(texts(cwd)).toEqual([DOOR[1], DOOR[2]]);
+  // Each new one takes one old one at most.
+  answers(CLAUDE, cwd, list(DOOR[0]));
+  expect(open(cwd)).toHaveLength(2);
+  const other = repo();
+  answers(CLAUDE, other, list(DOOR[1]));
+  answers(CLAUDE, other, `Done.\n\n**Decisions for you**\n1. ${DOOR[2]}`);
+  expect(texts(other)).toEqual([DOOR[1], DOOR[2]]);
+  const part = inputOf(repo());
+  recordAnswerAsks(part, list(DOOR[1]));
+  recordRunAsks(part, [{ text: list(DOOR[2]), cut: true }]);
+  expect(texts(part.cwd)).toEqual([DOOR[1], DOOR[2]]);
+  // Reworded, and then both side by side again.
+  const again = repo();
+  answers(CLAUDE, again, list(DOOR[1]));
+  answers(CLAUDE, again, list(DOOR[2]));
+  answers(CLAUDE, again, list(DOOR[1], DOOR[2]));
+  expect(texts(again).toSorted()).toEqual([DOOR[1], DOOR[2]].toSorted());
+  // The tool asks it in the new words: its answer settles that item too.
+  const asked = inputOf(repo());
+  recordAnswerAsks(asked, list(DOOR[1]));
+  recordAnswerAsks(asked, list(DOOR[2]));
+  const questions = { questions: [{ question: DOOR[2], options: [{ label: "Yes" }] }] };
+  keepQuestions(asked, questions);
+  recordAnswers(asked, questions, [["Yes"]]);
+  expect(texts(asked.cwd)).toEqual([]);
 });
 
 test("Given an item repeated with another case, markdown, number, small words or no recommendation, When a list has it, Then it is the same item", () => {

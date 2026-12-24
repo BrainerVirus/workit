@@ -25,6 +25,7 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
+import { likeness } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -56,18 +57,61 @@ export const cut = (text: string, max: number): string => {
 const withItems = <T extends Ask>(
   session: string,
   asks: readonly T[],
-): (T & { item: string })[] => {
-  const met = new Map<string, number>();
-  return asks.map((ask) => {
-    const key = askKey(ask.text);
-    const nth = met.get(key) ?? 0;
-    met.set(key, nth + 1);
-    const item = createHash("sha256")
-      .update([session, key, ...(nth ? [nth] : [])].join("\0"))
-      .digest("hex")
-      .slice(0, 12);
-    return { ...ask, item };
+  taken = new Set<string>(),
+): (T & { item: string })[] =>
+  asks.map((ask) => {
+    for (let nth = 0; ; nth++) {
+      const item = createHash("sha256")
+        .update([session, askKey(ask.text), ...(nth ? [nth] : [])].join("\0"))
+        .digest("hex")
+        .slice(0, 12);
+      if (taken.has(item)) continue;
+      taken.add(item);
+      return { ...ask, item };
+    }
   });
+
+const short = (text: string): string => cut(text, TEXT_MAX);
+
+/**
+ * The item of each ask of a list: the open one that has these words by now, else
+ * its own. In a whole list (`whole`) a new one takes the place of the open one
+ * that it says in other words, when the list no longer has that.
+ */
+const listed = <T extends Ask>(
+  session: string,
+  asks: readonly T[],
+  open: readonly OpenAsk[],
+  { taken, ever, whole }: { taken: Set<string>; ever: ReadonlySet<string>; whole: boolean },
+): (T & { item: string })[] => {
+  const known = asks.map((ask) => {
+    const key = askKey(short(ask.text));
+    const same = open.find(({ item, text }) => !taken.has(item) && askKey(text) === key);
+    if (same) taken.add(same.item);
+    return same?.item;
+  });
+  const own = withItems(
+    session,
+    asks.filter((_, at) => !known[at]),
+    taken,
+  );
+  const items = asks.map((ask, at) => (known[at] ? { ...ask, item: known[at] } : own.shift()!));
+  if (!whole) return items;
+  const gone = open.filter(({ item }) => !taken.has(item));
+  const alike = items
+    .filter(({ item }) => !ever.has(item))
+    .flatMap((ask) =>
+      gone.map(({ item, text }) => ({ ask, item, like: likeness(text, short(ask.text)) })),
+    )
+    .filter(({ like }) => like > 0)
+    .toSorted((a, b) => b.like - a.like);
+  const now = new Map<string, string>();
+  for (const { ask, item } of alike)
+    if (!now.has(ask.item) && !taken.has(item)) {
+      now.set(ask.item, item);
+      taken.add(item);
+    }
+  return items.map((ask) => ({ ...ask, item: now.get(ask.item) ?? ask.item }));
 };
 
 type Row = { type: string } & Record<string, unknown>;
@@ -143,11 +187,21 @@ const rowsFor = (
   const ever = askedIn(before);
   const items = new Map(ever.map((asked) => [shortId(asked), asked]));
   const { named, rest } = byId(items, list.asks);
-  const asks = [...named, ...withItems(session, rest)];
+  const says = nothing ? "nothing" : by === "list" ? "list" : null;
+  const asks = [
+    ...named,
+    // The answer to a question of the tool is found by the words alone.
+    ...(via === "tool"
+      ? withItems(session, rest)
+      : listed(session, rest, open, {
+          taken: new Set(named.map(({ item }) => item)),
+          ever: new Set(ever.map(({ item }) => item)),
+          whole: says === "list",
+        })),
+  ];
   // What the person wrote after this answer is no answer to what it left out.
   const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
   const said = new Set(asks.map(({ item }) => item));
-  const says = nothing ? "nothing" : by === "list" ? "list" : null;
   const { kept, left } =
     via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
   const asked = asks.map((ask) =>
@@ -617,19 +671,20 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     const rows = withItems(
       at.session,
       asked.filter((question) => question.text),
-    ).flatMap(({ item, given, labels }): Row[] => {
-      const ask = open.find((each) => each.item === item);
-      if (!ask || !given.length) return [];
+    ).flatMap(({ item, text, given, labels }): Row[] => {
+      if (!given.length) return [];
+      // Also the item that came to these words.
+      const asks = open.filter(
+        (each) => each.item === item || askKey(each.text) === askKey(short(text)),
+      );
       const picked = given.map((each) => chosen(String(each), labels));
       const answer = picked.every((each) => each !== null)
         ? picked.flat().map((label) => flat(label.replace(RECOMMENDED, "")))
         : [];
-      return [
-        {
-          ...settledRow(ask, "answered"),
-          ...(answer.length ? { answer: cut(answer.join(", "), TEXT_MAX) } : {}),
-        },
-      ];
+      return asks.map((ask) => ({
+        ...settledRow(ask, "answered"),
+        ...(answer.length ? { answer: short(answer.join(", ")) } : {}),
+      }));
     });
     write(input, at, rows);
   } catch {
