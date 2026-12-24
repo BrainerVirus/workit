@@ -102,3 +102,23 @@ for (const [name, before, after] of [
     expect(result.error).toBeUndefined();
     expect(readFileSync(file, "utf8")).toBe(`# Changelog\n\n## [Unreleased]\n\n${after}`);
   });
+
+test.each([
+  ["right under [Unreleased]", "", { Fixed: ["new"] }, "\n### Fixed\n\n- new\n"],
+  [
+    "behind a heading that was empty",
+    "\n### Fixed\n",
+    { Added: ["new"], Fixed: ["a fix"] },
+    "\n### Fixed\n\n- a fix\n\n### Added\n\n- new\n",
+  ],
+])("Given a new heading %s, Then a blank line stands before it", (_name, body, entries, want) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-changelog-dups-"));
+  dirs.push(dir);
+  const file = path.join(dir, "CHANGELOG.md");
+  const [head, released] = ["# Changelog\n\n## [Unreleased]\n", "## [1.0.0]\n\n- old\n"];
+  for (const eol of ["\n", "\r\n"]) {
+    writeFileSync(file, `${head}${body}${released}`.replaceAll("\n", eol));
+    expect(changelogApply({ workspace_root: dir, entries }).error).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe(`${head}${want}\n${released}`.replaceAll("\n", eol));
+  }
+});

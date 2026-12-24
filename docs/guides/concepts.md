@@ -108,6 +108,10 @@ for each new decision (with its reason), lesson, rule, wish for later and open q
 hook saves the new lines, secrets masked. Only a section with that word counts, as the last
 thing of the summary, so a web page the agent read cannot bring one of its own.
 
+Claude Code shows what a hook adds to that request. So after `/compact` you see a text that
+starts with "For Workit, which saves these lines", at most 1,200 characters: the request above,
+written for the model. There is nothing for you to do. OpenCode does not show it.
+
 **These are notes, never orders.** A summary can still be wrong. So a note stands apart from
 what you or a decision recorded, and says that it was noted at a compaction and not confirmed:
 

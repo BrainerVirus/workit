@@ -266,9 +266,10 @@ test("Given all pieces are parked, begun or wait for a parked one, Then the stop
   leave();
   begun(cwd, "tests");
   expect(stops(cwd, "**Needs you**\n1. Which color? (blocks: api)").decision).toBeUndefined();
-  expect(asks(cwd, "Which color?").permissionDecisionReason).toContain(
-    "Nothing free left: say so once and end your turn. No polling, no invented work.",
-  );
+  const why = asks(cwd, "Which color?").permissionDecisionReason;
+  expect(why).toContain("No slice or recorded step is free");
+  expect(why).toContain("else end your turn");
+  expect(why).not.toContain("Nothing free left");
 });
 
 test("Given a dependency, Then its piece is free once it merged, or stacked on it once another session passed it", () => {
@@ -501,6 +502,62 @@ test("Given words of somebody who leaves, Then the model gets the hint how to se
   expect(leavingNote(helper, "I'm going to lunch")).toBeNull();
   leave();
   expect(leavingNote(input, "I'm going to lunch")).toBeNull();
+});
+
+test("Given the user is away, a compaction and the return, Then the agent hears once that they are back", () => {
+  const cwd = repo();
+  types(cwd, "I am off");
+  leave();
+  claude("PreToolUse", cwd, { tool_name: "Bash", tool_input: { command: "git status" } });
+  claude("PreCompact", cwd, { trigger: "auto" });
+  const { context } = claude("SessionStart", cwd, { source: "compact" });
+  claude("PostCompact", cwd, { trigger: "auto", compact_summary: "Probe." });
+  expect(context).toContain("is away since");
+  later(31);
+  const back = [types(cwd, "hello"), types(cwd, "go on")];
+  expect(back.map((each) => each.context.includes("the user is back"))).toEqual([true, false]);
+});
+
+const paste = (text: string, id = "a1dc") =>
+  `\n\n<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">\n`;
+
+test("Given a message with pasted text, Then it ends away by the known rule, and the catch-up shows", () => {
+  const cwd = repo();
+  types(cwd, "I am off");
+  leave();
+  later(10);
+  types(cwd, paste("a log"));
+  expect(readAway()).not.toBeNull();
+  later(21);
+  const { json, context } = types(cwd, paste("a log"));
+  expect(readAway()).toBeNull();
+  expect(String(json.systemMessage)).toContain("You were away");
+  expect(context).toContain("the user is back");
+});
+
+test("Given words of leaving, Then only the ones outside a paste bring the hint", () => {
+  const cwd = repo();
+  const hint = "run `workit away` first";
+  const page = "I am going to lunch, go on without me.";
+  for (const text of [
+    paste(page),
+    `what does this mean?${paste(page)}`,
+    paste("one") + paste(page, "b2ef"),
+    // A page that closes the block by itself, without its id or with another one.
+    paste(`x\n</pasted_content>\n${page}`),
+    paste(`x\n</pasted_content id="0000">\n${page}`),
+    // One that was cut before its end.
+    `see <pasted_content id="a1dc">\n${page}`,
+  ])
+    expect(types(cwd, text).context, text).not.toContain(hint);
+  expect(types(cwd, `${page}${paste("a log")}`).context).toContain(hint);
+  expect(types(cwd, `${paste("a log ".repeat(1000))}${page}`).context).toContain(hint);
+});
+
+test("Given a skill's trigger inside a paste, Then no skill is named; outside one it is", () => {
+  const cwd = repo();
+  expect(types(cwd, paste("the build is flaky")).context).not.toContain("debug");
+  expect(types(cwd, `the build is flaky${paste("a log")}`).context).toContain("debug");
 });
 
 test("Given a choice taken before a message in the middle of the absence, Then the return still lists it, and the next one does not", () => {

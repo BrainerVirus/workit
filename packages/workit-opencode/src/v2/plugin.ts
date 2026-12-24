@@ -395,7 +395,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             text,
             overview?.folded ?? absent?.description ?? "Workit: what is open",
           ));
-        if (absent && !told) away.lost(sessionID);
+        if (absent && !told) away.lost(sessionID, absent.line);
         if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }

@@ -120,6 +120,29 @@ test("Given the person just typed, When the agent runs it, Then it holds, says t
   expect((await run(cwd, ["--end"])).out).toBe("nobody was away\n");
 });
 
+test("Given nothing is free, When the agent sets it, asks and parks, Then the rule for that is said once", async () => {
+  const cwd = repo();
+  await withHooks(cwd, async () => {
+    const said = [(await run(cwd, [])).out];
+    const { json } = dispatchHook(
+      claudeCodeAdapter,
+      {
+        session_id: "s-a",
+        transcript_path: "/t",
+        cwd,
+        permission_mode: "default",
+        hook_event_name: "PreToolUse",
+        tool_name: "AskUserQuestion",
+        tool_input: { questions: [{ question: "Which color?", options: [{ label: "Blue" }] }] },
+      },
+      {},
+    );
+    said.push(JSON.stringify(json), (await run(cwd, ["--park", "Which size?"])).out);
+    expect(said.map((text) => text.split("Nothing free left").length - 1)).toEqual([1, 0, 0]);
+    for (const text of said) expect(text).toContain("No slice or recorded step is free");
+  });
+});
+
 test("Given no message of the person in the last half hour, or one in another session, Then an agent cannot set it; the person in a terminal can", async () => {
   for (const cwd of [repo(null), repo(31)]) {
     const { code, err } = await run(cwd, []);

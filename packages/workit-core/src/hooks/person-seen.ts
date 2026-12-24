@@ -10,7 +10,7 @@ import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 import { resolveStore } from "../store/paths";
-import { relayedMessage } from "./skill-nudge";
+import { ownWords, relayedMessage } from "./skill-nudge";
 
 const EVERY_MS = 60_000;
 
@@ -31,16 +31,21 @@ const WORKIT_BRIEF =
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
 /**
- * A slash command counts on OpenCode, whose automations never reach the prompt
+ * Pasted text was sent by the person, so it counts; what the host wrote itself
+ * is looked for outside of it. A slash command counts on OpenCode, whose automations never reach the prompt
  * hook. Claude Code sends `/loop 20m /review` through the same event as a typed
  * `/review`, and Codex an exec prompt, with nothing that tells them apart.
  */
-const typed = (host: HookInput["host"], prompt: string): boolean =>
-  prompt.trim() !== "" &&
-  !HOST_BLOCK.test(prompt) &&
-  !WORKIT_BRIEF.test(prompt) &&
-  !relayedMessage(prompt) &&
-  (host === "opencode" || !COMMAND.test(prompt));
+const typed = (host: HookInput["host"], prompt: string): boolean => {
+  const own = ownWords(prompt);
+  return (
+    prompt.trim() !== "" &&
+    !HOST_BLOCK.test(own) &&
+    !WORKIT_BRIEF.test(prompt) &&
+    !relayedMessage(own) &&
+    (host === "opencode" || !COMMAND.test(prompt))
+  );
+};
 
 /** `claude -p` and the SDKs: a program sends the prompt. */
 const headless = (input: HookInput): boolean =>

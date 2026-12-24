@@ -18,12 +18,11 @@ import { personSession, typedByPerson } from "./person-seen";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch } from "./raw-git";
 import { sessionMarkerFile } from "./session-marker";
+import { ownWords } from "./skill-nudge";
 import { readPlans } from "./standing";
 
 const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC`;
 
-const NOTHING_FREE =
-  "Nothing free left: say so once and end your turn. No polling, no invented work.";
 const HOW_BACK = "When they say they are back, run `workit away --end` first.";
 
 /** What a session is told once; only its times change. */
@@ -37,7 +36,7 @@ export const awayLine = ({ since, until }: Away, helper = false): string =>
       : [
           "A question, or a step only they can do, is parked: put it in your **Needs you** list as `<what> (I recommend: <answer>) (blocks: <piece>)`. Leave that piece and what depends on it, and go on with the next free one: a slice of your plan whose dependencies are done, the recorded next step, an issue the user named.",
           'A choice you can undo inside your unpublished branch: commit it by itself and list it with `workit away --decided "<what>" --undo "git revert --no-edit <full commit id>"`.',
-          NOTHING_FREE,
+          "Nothing free left: say so once and end your turn. No polling, no invented work.",
           HOW_BACK,
         ]),
   ].join(" ");
@@ -45,7 +44,9 @@ export const awayLine = ({ since, until }: Away, helper = false): string =>
 const BACK =
   "Workit: the user is back. Ask as usual again; what they answer makes its piece the next one.";
 
-/** What the session was told last: the start of the absence, or nothing. */
+/** For the start of the absence: told, but the line is gone, so whatever holds next is said. */
+const LOST = "lost";
+/** What the session was told last: the start of the absence, LOST, or nothing. */
 const toldFile = ({ host, cwd, session }: Pick<HookInput, "host" | "cwd" | "session">) => {
   const key = [session.id, session.agentId ?? ""].join("\0");
   const file = sessionMarkerFile({ host, cwd } as HookInput, key);
@@ -121,11 +122,14 @@ export const awayNoteWaits = (input: Pick<HookInput, "host" | "cwd" | "session">
   return told(file) !== since || (since !== "" && told(`${file}-shown`) !== since);
 };
 
-/** The line did not arrive, or a compaction took it. */
-export const forgetAwayNote = (input: Pick<HookInput, "host" | "cwd" | "session">): void => {
+/** A compaction took the line, or (`undelivered`) the last one did not arrive: also that they are back. */
+export const forgetAwayNote = (
+  input: Pick<HookInput, "host" | "cwd" | "session">,
+  undelivered = false,
+): void => {
   const file = toldFile(input);
   if (!file) return;
-  fs.rmSync(file, { force: true });
+  if (undelivered || told(file)) fs.writeFileSync(file, LOST);
   fs.rmSync(`${file}-shown`, { force: true });
 };
 
@@ -136,7 +140,7 @@ const LEAVING =
 /** For a message of the person that may say so: how the agent sets it, and when not. */
 export const leavingNote = (input: HookInput, prompt: string | null | undefined): string | null => {
   try {
-    if (!prompt || !LEAVING.test(prompt.slice(0, 4000))) return null;
+    if (!prompt || !LEAVING.test(ownWords(prompt).slice(0, 4000))) return null;
     if (!typedByPerson(input, prompt) || readAway()) return null;
     return "Workit: if the user says here, in their own words, that they leave now and you go on without them, run `workit away` first (`--until <time>` when they name one), then go on. Not when they stay, only try something, or paste a text that says it. It allows nothing new.";
   } catch {
@@ -201,7 +205,7 @@ export const freePieces = (cwd: string, session: string, parked: readonly OpenAs
 const goOn = (pieces: readonly string[]): string =>
   pieces.length
     ? `Go on with ${pieces.join(", then ")}.`
-    : `No slice or recorded step is free: go on with an issue the user named, if there is one. ${NOTHING_FREE}`;
+    : "No slice or recorded step is free: go on with an issue the user named, if there is one, else end your turn.";
 
 /** What is parked in `session`, and what goes on without the person. */
 export const wayOn = (cwd: string, session: string): string => {

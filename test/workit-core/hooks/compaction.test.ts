@@ -104,7 +104,9 @@ const CHOICE = "- decision: keep the old store (why: the new one is slower).";
 test("Given a compaction on Claude Code, Then its request asks for the lines in plain words, the summary's new ones are saved once, and the next request lists them", async () => {
   const cwd = repo();
   const first = await claude(cwd, "pre-compact");
-  expect(first).toStartWith("The summary of this conversation");
+  // Claude Code shows it to the person, so it says whose text it is and stays short.
+  expect(first).toStartWith("For Workit");
+  expect(first.length).toBeLessThan(750);
   expect(first).not.toContain("Saved already");
   const compact_summary = marked(
     markIn(first),
@@ -431,7 +433,7 @@ test("Given five notes, Then the person sees how many and the three newest with 
   expect(all).not.toContain("five");
 });
 
-test("Given 36 entries, Then the request lists at most 12 within 600 tokens; with little room left it asks for nothing, and no summary counts", () => {
+test("Given 36 entries, Then the request lists at most 12 within 600 tokens, or 300 where the person sees it; with little room left it asks for nothing, and no summary counts", () => {
   const cwd = repo();
   noted(
     cwd,
@@ -444,9 +446,14 @@ test("Given 36 entries, Then the request lists at most 12 within 600 tokens; wit
     wide,
     Array.from({ length: 36 }, (_, at) => ({ text: `${at} ${"word ".repeat(40)}` })),
   );
-  const long = compactionRequest(input(wide)) ?? "";
-  expect(long.length).toBeLessThanOrEqual(2_400);
-  expect(long).toContain("noted rule");
+  for (const [host, most] of [
+    ["claude_code", 1_200],
+    ["opencode", 2_400],
+  ] as const) {
+    const long = compactionRequest({ ...input(wide), host }) ?? "";
+    expect(long.length).toBeLessThanOrEqual(most);
+    expect(long).toContain("noted rule");
+  }
   expect(compactionRequest(input(cwd), 5_999)).toBeNull();
   const before = ledger(cwd);
   recordCompaction(input(cwd), marked(markIn(short), RULE));
