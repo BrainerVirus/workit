@@ -528,7 +528,8 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "stop",
     group: "delivery",
-    usage: 'workit stop <id>… | --session <s> | --within <dir> | --orphans [--reason "<why>"]',
+    usage:
+      'workit stop <id>… | --session <s> | --within <dir> | --orphans | --idle [--reason "<why>"]',
     summary:
       "Stop registered background processes (the process group: SIGTERM, SIGKILL after 10 s), with a ledger row each",
     examples: [
@@ -538,7 +539,8 @@ export const VERBS: readonly VerbEntry[] = [
     ],
     notes: [
       "Naming an id stops that process even when it is kept or was started from a terminal; --session and --within skip those and say why. An agent stops only processes its own session (or its workers) started.",
-      "--orphans stops processes whose owner's host process is gone or was replaced (never judged by age); one whose owner cannot be told is listed, never stopped. `workit gc --procs` shows the same list first.",
+      "--orphans stops processes whose owner's host process is gone or was replaced (never judged by age); one whose owner cannot be told is listed, never stopped. A server goes only once nobody used it for 2 hours: its session can come back. `workit gc --procs` shows the same list first.",
+      "--idle is run by Workit's own watcher: it names the servers and stacks nobody used for 2 hours while their session did nothing, and stops them only with `idleServers: on` in config.json (`report`, the default, only says so; `off` watches nothing).",
       "Before each signal the process's start time is checked: a pid another process took is never signalled. Processes Workit did not start are never touched.",
     ],
     load: () => import("./stop"),

@@ -283,7 +283,7 @@ test("Given an agent session, When it stops another session's process by id, The
   expect(await waitFor(() => !alive(-started.data.pid))).toBe(true);
 }, 20_000);
 
-test("Given registered processes with a dead owner, a live owner, and an unregistered process, When gc --procs runs, Then only the orphan is listed, and --apply stops and records it", async () => {
+test("Given registered processes with a dead owner, a live owner, and an unregistered process, When gc --procs runs, Then only the one without an owner is listed, and --apply leaves it: its session can come back", async () => {
   const { root, env } = setup();
   const deadHost = spawn("sleep", ["60"], { stdio: "ignore" });
   const liveHost = spawn("sleep", ["60"], { stdio: "ignore" });
@@ -299,25 +299,16 @@ test("Given registered processes with a dead owner, a live owner, and an unregis
     const dry = await run(root, ["gc", "--procs"], env);
     expect(dry.code, dry.stderr).toBe(0);
     expect(dry.stdout).toContain(
-      `would stop ${orphan.data.id}: its owner's host process ${deadHost.pid} is gone`,
+      `listed ${orphan.data.id}: its owner's host process ${deadHost.pid} is gone, but its session can come back`,
     );
     expect(dry.stdout).not.toContain(owned.data.id);
     expect(alive(orphan.data.pid)).toBe(true);
 
     const applied = await run(root, ["gc", "--procs", "--apply"], env);
-    expect(applied.stdout, applied.stderr).toContain(`stopped ${orphan.data.id}`);
-    expect(await waitFor(() => !alive(-orphan.data.pid))).toBe(true);
+    expect(applied.stdout, applied.stderr).toContain(`listed ${orphan.data.id}`);
+    expect(alive(orphan.data.pid)).toBe(true);
     expect(alive(owned.data.pid)).toBe(true);
     expect(alive(stranger.pid!)).toBe(true);
-    const ledger = readLedger(root);
-    if (!ledger.ok) throw new Error(ledger.error);
-    expect(
-      ledger.value.rows.some(
-        (item) =>
-          item.type === "proc.stopped" &&
-          (item as unknown as { proc: string }).proc === orphan.data.id,
-      ),
-    ).toBe(true);
   } finally {
     for (const child of [deadHost, liveHost, stranger]) child.kill("SIGKILL");
   }

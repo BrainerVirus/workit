@@ -14,9 +14,9 @@
 //   existing `--release` push, publishes the forge release and verifies it.
 // - publish is the one path that pushes a release branch (verbs/release.ts).
 import { appendObserved, ledgerPath, withLedgerLock, type LedgerActor } from "../ledger";
-import { lastReleased, releaseRows } from "../ledger-queries";
+import { lastReleased, publishedTag, releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
-import { workitAt } from "../core/person-command";
+import { personLine, personSteps, workitAt, workitWords } from "../core/person-command";
 import { vcsConfig } from "../core/vcs-config";
 import { trackBranchName } from "../core/release-tracks";
 import { resolveChangelogPaths } from "../core/changelog-gate";
@@ -49,6 +49,8 @@ import {
   gitError,
   inProgressFailure,
   operationInProgress,
+  movedTagRefusal,
+  putTagBack,
   releaseLinesOf,
   type ReleaseLine,
 } from "./ops";
@@ -57,8 +59,10 @@ import {
   deriveForge,
   fetchRefs,
   gitCommonDir,
+  parseRemoteUrl,
   pushRemoteName,
   pushUrl,
+  redactRemote,
   remoteRefTip,
   resolveRef,
 } from "./rev";
@@ -117,8 +121,12 @@ export function unfinishedStep(
   return last?.type === `release.${step}_started` ? last : null;
 }
 
-/** `draft`: publishing a draft; `branch`: `release start`; `retag`: moving a published tag. */
-export type ReleaseStep = "draft" | "branch" | "retag";
+/**
+ * `draft`: publishing a draft; `branch`: `release start`; `retag`: moving a
+ * published tag; `tag`: a `release tag` or `release package`, from before its
+ * tag is made to its end.
+ */
+export type ReleaseStep = "draft" | "branch" | "retag" | "tag";
 
 export const recordStep = (
   cwd: string,
@@ -127,6 +135,100 @@ export const recordStep = (
   at: "started" | "done",
   row: Record<string, unknown>,
 ): void => record(cwd, actor, { ...row, type: `release.${step}_${at}` });
+
+/** The push URL of `remote` as the ledger's rows write it; null without a single one. */
+const pushUrlOf = (cwd: string, remote: string | null): string | null => {
+  const raw = remote ? pushUrl(cwd, remote) : null;
+  return raw === null ? null : redactRemote(raw);
+};
+
+/**
+ * Why a release tag the remote lacks is not made or pushed (error, unblock);
+ * null when it is new. One this repository saw published was withdrawn: it only
+ * ever goes back on its own commit. One that is only here may have been pushed
+ * and withdrawn unseen (a push cut short, a plain `git push`), so it is never
+ * gone on from; `again` is the caller's own call.
+ */
+export function standingRefusal(
+  cwd: string,
+  at: { tag: string; remote: string | null; production: string; again: readonly string[] },
+): [string, string] | null {
+  const { tag, remote, production, again } = at;
+  const last = publishedTag(cwd, tag, pushUrlOf(cwd, remote));
+  if (last?.commit === null) return movedTagRefusal(remote, tag);
+  if (last) {
+    const was = last.commit;
+    const tip = remote ? resolveRef(cwd, `refs/remotes/${remote}/${production}`) : null;
+    const back = tip !== null && git(cwd, ["merge-base", "--is-ancestor", was, tip]).ok;
+    return [
+      `tag_withdrawn: ${remote} had ${tag} at ${was.slice(0, 12)} and no longer does; a release tag names one commit for ever, so nothing was tagged or pushed${back ? ". The command puts it back on that commit; else release the next version" : ""}`,
+      back
+        ? personSteps(putTagBack(cwd, tag, was))
+        : `release the next version: the commit of ${tag} is not on ${remote}/${production}`,
+    ];
+  }
+  const here = resolveRef(cwd, `refs/tags/${tag}`);
+  return here
+    ? [
+        `tag_exists: ${tag} is here at ${here.slice(0, 12)} and ${remote ?? "no remote"} does not have it (a run stopped before its push, or it was made by hand); a release tag never moves, so nothing was tagged or pushed`,
+        personSteps([["git", "-C", path.resolve(cwd), "tag", "-d", tag], again]),
+      ]
+    : null;
+}
+
+/**
+ * The tag of a `release tag` that stopped after the remote took it, which this
+ * run finishes; null when it is not one. The checks of the run that made it
+ * stand: they were made on this very commit.
+ */
+export function resumeReleaseTag(
+  cwd: string,
+  input: {
+    tag: string;
+    version: string;
+    tagPrefix: string;
+    production: string;
+    at: string | null;
+  },
+): ForgeResult<{
+  tag: string;
+  version: string;
+  tagPrefix: string;
+  production: string;
+  remote: string;
+  at: string;
+  target: string;
+  trunkTip: string;
+  changelog: string | null;
+  changelogFiles: string[];
+  local: boolean;
+}> | null {
+  const { tag, version, tagPrefix, production } = input;
+  const here = resolveRef(cwd, `refs/tags/${tag}`);
+  const remote = pushRemoteName(cwd, production);
+  const raw = remote ? pushUrl(cwd, remote) : null;
+  if (!here || !remote || !raw) return null;
+  const trunkTip = resolveRef(cwd, `refs/remotes/${remote}/${production}`);
+  const there = remoteRefTip(cwd, raw, `refs/tags/${tag}`);
+  if (!trunkTip || !there.ok || there.sha !== here) return null;
+  if (unfinishedStep(cwd, "tag", { tag })?.head !== here) return null;
+  if (input.at && resolveRef(cwd, input.at) !== here) return null;
+  return success({
+    tag,
+    version,
+    tagPrefix,
+    production,
+    remote,
+    at: input.at ?? tag,
+    target: here,
+    trunkTip,
+    changelog: changelogSection(cwd, here, version),
+    changelogFiles: resolveChangelogPaths(cwd, workspaceChangelog(cwd).paths, here).filter(
+      (file) => git(cwd, ["cat-file", "-e", `${here}:${file}`]).ok,
+    ),
+    local: parseRemoteUrl(raw)?.protocol === "file",
+  });
+}
 
 // ---------------------------------------------------------------------------
 // start
@@ -215,6 +317,22 @@ export function releaseStart(
       `tag_exists: ${tag} already exists`,
       "start the next version instead",
     );
+  const url = pushUrlOf(cwd, pushRemoteName(cwd, line.production));
+  const last = publishedTag(cwd, tag, url);
+  if (last) {
+    const next = nextFree(cwd, line.tagPrefix, version, url);
+    return failure(
+      "blocked",
+      `tag_exists: ${tag} was published${last.commit ? ` at ${last.commit.slice(0, 12)}` : ""}; a release tag names one commit for ever, so start the next version`,
+      next
+        ? workitAt(cwd, "release start", [
+            next,
+            ...(input.hotfix ? ["--hotfix"] : []),
+            ...(input.track ? ["--track", input.track] : []),
+          ])
+        : "start the next version instead",
+    );
+  }
   // The release starts from the fetched remote base (gitBranch); local
   // commits on it that the remote lacks would silently stay out of it.
   const remote = pushRemoteName(cwd, base);
@@ -323,6 +441,8 @@ export type FinishPlan = {
   published: string | null;
   /** The commit the tag marks: the production merge, once made. */
   tagTarget: string | null;
+  /** The remote has this release's tag and this checkout does not: the finish fetches it. */
+  fetchTag: boolean;
   /** A release.merged row exists (a merge resolved by hand has none). */
   mergeRecorded: boolean;
   state: FinishState;
@@ -440,6 +560,37 @@ function locate(cwd: string, version: string | null, track: string | null): Forg
 
 const isAncestor = (cwd: string, ancestor: string, descendant: string): boolean =>
   git(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]).ok;
+
+const shas = (cwd: string, args: string[]): string[] =>
+  git(cwd, ["rev-list", ...args])
+    .stdout.split("\n")
+    .filter(Boolean);
+
+/** The commit that brought `release` into `tip`, which holds it: its merge, or itself when fast-forwarded. */
+function broughtIn(cwd: string, release: string, tip: string): string {
+  const mainline = shas(cwd, ["--first-parent", tip, `^${release}`]);
+  const after = new Set(shas(cwd, ["--ancestry-path", `${release}..${tip}`]));
+  const first = mainline.findLast((sha) => after.has(sha));
+  return !first || resolveRef(cwd, `${first}^1`) === release ? release : first;
+}
+
+/** `version` with its last number one higher; null when it does not end in one. */
+const bumped = (version: string): string | null => {
+  const last = /^(.*?)(\d+)$/u.exec(version);
+  return last ? `${last[1]}${Number(last[2]) + 1}` : null;
+};
+
+/** The next version after `version` when its tag is free (not here, never published at `url`), else null. */
+const nextFree = (
+  cwd: string,
+  prefix: string,
+  version: string,
+  url: string | null,
+): string | null => {
+  const next = bumped(version);
+  if (!next || resolveRef(cwd, `refs/tags/${prefix}${next}`)) return null;
+  return publishedTag(cwd, `${prefix}${next}`, url) ? null : next;
+};
 
 /**
  * The section for `version` in `file` at `ref`: a `## [1.4.0]`, `## 1.4.0` or
@@ -568,9 +719,18 @@ export function planReleaseFinish(
   const remote = pushRemoteName(cwd, line.production);
   if (remote) {
     const wanted = [line.production, ...mergeBack, branch];
-    for (const name of wanted)
-      fetchRefs(cwd, remote, [`+refs/heads/${name}:refs/remotes/${remote}/${name}`]);
+    for (const name of wanted) {
+      const fetched = fetchRefs(cwd, remote, [
+        `+refs/heads/${name}:refs/remotes/${remote}/${name}`,
+      ]);
+      if (fetched.ok || name !== line.production) continue;
+      // Not there yet is an answer; anything else leaves production unknown.
+      const tip = remoteRefTip(cwd, remote, `refs/heads/${name}`);
+      if (!tip.ok || tip.sha) return failure(fetched.code, `${fetched.error}; nothing was changed`);
+    }
   }
+  const finishCall = (wanted: string): string[] =>
+    workitWords(cwd, "release finish", [wanted, ...(line.track ? ["--track", line.track] : [])]);
   const branchTip = resolveRef(cwd, `refs/heads/${branch}`);
   const remoteBranch = remote ? resolveRef(cwd, `refs/remotes/${remote}/${branch}`) : null;
   const mergedRow = rows.findLast((row) => row.type === "release.merged");
@@ -584,7 +744,8 @@ export function planReleaseFinish(
   if (!releaseTip)
     return failure(
       "not_found",
-      `${branch} is gone and this ledger did not record its merge; nothing to resume`,
+      `${branch} is gone and this ledger did not record its merge; nothing to resume${line.gitflow || line.track ? "" : ". Once its release PR is merged, the command tags it"}`,
+      line.gitflow || line.track ? undefined : workitAt(cwd, "release tag", [tag]),
     );
   // Production and every merge-back branch: local, not behind the remote,
   // and ahead of it only by this release's own merges.
@@ -651,35 +812,102 @@ export function planReleaseFinish(
       `release_behind: ${remote}/${branch} has commits local ${branch} lacks`,
       `git switch ${branch} && git merge --ff-only ${remote}/${branch}`,
     );
-  const production = resolveRef(cwd, `refs/heads/${line.production}`) as string;
-  const merged = isAncestor(cwd, releaseTip, production);
+  const tips = (name: string): string[] =>
+    [
+      resolveRef(cwd, `refs/heads/${name}`),
+      // What the finish merges in first counts as there.
+      behind.includes(name) || moved.includes(name)
+        ? resolveRef(cwd, `refs/remotes/${remote}/${name}`)
+        : null,
+    ].filter((tip): tip is string => tip !== null);
+  const holder = (name: string, sha: string): string | undefined =>
+    tips(name).find((tip) => isAncestor(cwd, sha, tip));
+  const mergedIn = holder(line.production, releaseTip);
   const localTag = resolveRef(cwd, `refs/tags/${tag}`);
-  if (localTag && !(isAncestor(cwd, localTag, production) && isAncestor(cwd, releaseTip, localTag)))
+  // The next version, as commands: a release tag never names a second commit.
+  const next = nextFree(cwd, line.tagPrefix, version, pushUrlOf(cwd, remote));
+  const underNext =
+    branchTip && next
+      ? personSteps([
+          ["git", "-C", path.resolve(cwd), "branch", "-m", branch, branchFor(line, kind, next)],
+          finishCall(next),
+        ])
+      : "a release tag never moves; start and finish the next version";
+  // This release's merge: on production, or production was reset from under it.
+  const isMerge = (sha: string): boolean =>
+    isAncestor(cwd, releaseTip, sha) &&
+    (holder(line.production, sha) !== undefined ||
+      (resolveRef(cwd, `${sha}^2`) === releaseTip &&
+        holder(line.production, `${sha}^1`) !== undefined));
+  if (localTag && !isMerge(localTag))
     return failure(
       "blocked",
       `tag_exists: ${tag} (${localTag.slice(0, 12)}) is not this release's merge on ${line.production}`,
-      "a release tag never moves; finish under the next version",
+      underNext,
     );
+  const published = remote ? resolveRef(cwd, `refs/remotes/${remote}/${line.production}`) : null;
+  let remoteTag: string | null = null;
   if (remote) {
-    const remoteTag = remoteRefTip(cwd, remote, `refs/tags/${tag}`);
-    if (remoteTag.ok && remoteTag.sha && remoteTag.sha !== localTag)
+    const read = remoteRefTip(cwd, remote, `refs/tags/${tag}`);
+    if (!read.ok)
+      return failure(
+        read.code,
+        `${read.error}; whether ${remote} has ${tag} is unknown, so nothing was merged, tagged or pushed`,
+        personSteps([finishCall(version)]),
+      );
+    remoteTag = read.sha;
+    if (remoteTag && remoteTag !== localTag) {
+      const ours =
+        published !== null &&
+        isAncestor(cwd, releaseTip, remoteTag) &&
+        isAncestor(cwd, remoteTag, published);
+      if (localTag || !ours)
+        return failure(
+          "blocked",
+          `tag_exists: ${remote} already has ${tag} at ${remoteTag.slice(0, 12)}${localTag ? `, not ${localTag.slice(0, 12)}` : ""}; a release tag never moves${ours ? ", so the finish goes on from the published one, which holds this release" : ""}`,
+          ours
+            ? personSteps([["git", "-C", path.resolve(cwd), "tag", "-d", tag], finishCall(version)])
+            : underNext,
+        );
+    }
+    const last = publishedTag(cwd, tag, pushUrlOf(cwd, remote));
+    if (line.gitflow && !remoteTag && last?.commit === null)
+      return failure("blocked", movedTagRefusal(remote, tag)[0], underNext);
+    const was = last?.commit;
+    const landed = localTag !== null && published !== null && isAncestor(cwd, localTag, published);
+    // The finish pushes its branches and tag at once, so a tag missing beside
+    // its commit was taken off the remote (or never sent, by hand).
+    const commit = was ?? (landed ? localTag : null);
+    if (line.gitflow && !remoteTag && commit) {
+      const refs = [
+        ...(published && isAncestor(cwd, commit, published) ? [] : [line.production]),
+        tag,
+      ];
+      const ours = isMerge(commit);
       return failure(
         "blocked",
-        `tag_exists: ${remote} already has ${tag} at ${remoteTag.sha.slice(0, 12)}`,
-        "a release tag never moves; finish under the next version",
+        `tag_withdrawn: ${remote} ${was ? `had ${tag} at ${was.slice(0, 12)} and no longer does` : `has the commit of ${tag} but not the tag`}; a release tag names one commit for ever, so nothing was merged, tagged or pushed. The command ${ours ? "puts it back on that commit; else release the next version" : "finishes this release under the next version"}`,
+        ours
+          ? personSteps([...putTagBack(cwd, tag, commit, refs), finishCall(version)])
+          : underNext,
       );
+    }
   }
   const recordedMerge = typeof mergedRow?.merge === "string" ? mergedRow.merge : null;
-  const tagTarget = localTag ?? (merged ? (recordedMerge ?? production) : null);
+  const known = localTag ?? remoteTag;
+  const tagTarget =
+    known ??
+    (mergedIn
+      ? recordedMerge && isMerge(recordedMerge) && holder(line.production, recordedMerge)
+        ? recordedMerge
+        : broughtIn(cwd, releaseTip, mergedIn)
+      : null);
   const state: FinishState = {
-    merged,
-    tagged: localTag !== null,
+    merged:
+      mergedIn !== undefined && (known === null || holder(line.production, known) !== undefined),
+    tagged: known !== null,
     mergedBack: Object.fromEntries(
-      mergeBack.map((name) => [
-        name,
-        localTag !== null &&
-          isAncestor(cwd, localTag, resolveRef(cwd, `refs/heads/${name}`) as string),
-      ]),
+      mergeBack.map((name) => [name, known !== null && holder(name, known) !== undefined]),
     ),
     branchDeleted: branchTip === null,
   };
@@ -698,10 +926,11 @@ export function planReleaseFinish(
     releaseTip,
     published: remoteBranch,
     tagTarget,
+    fetchTag: localTag === null && remoteTag !== null,
     mergeRecorded: mergedRow !== undefined,
     state,
     tagPrefix: line.tagPrefix,
-    changelog: changelogSection(cwd, branchTip ?? production, version),
+    changelog: changelogSection(cwd, branchTip ?? tagTarget ?? releaseTip, version),
     behind,
     moved,
     notes,
@@ -748,14 +977,15 @@ const switchTo = (cwd: string, branch: string): ForgeResult<void> => {
     : failure("failed", `git switch ${branch} failed: ${gitError(switched)}`);
 };
 
-/** A --no-ff merge of `what` into the checked-out branch; a conflict stops with the resume command. */
+/** A merge of `what` into the checked-out branch (--no-ff unless `ff`); a conflict stops with the resume command. */
 const mergeNoFf = (
   cwd: string,
   what: string,
   into: string,
   version: string,
+  ff = false,
 ): ForgeResult<string> => {
-  const merged = git(cwd, ["merge", "--no-ff", "--no-edit", what], {
+  const merged = git(cwd, ["merge", ff ? "--ff" : "--no-ff", "--no-edit", what], {
     timeoutMs: 10 * 60_000,
   });
   if (!merged.ok) {
@@ -772,6 +1002,14 @@ const mergeNoFf = (
   }
   return success(git(cwd, ["rev-parse", "HEAD"]).stdout.trim());
 };
+
+/**
+ * An annotated tag, its message verbatim: a changelog's `### Fixed` is not a
+ * comment to strip. It ends in a newline, or git glues an SSH signature to the
+ * last line, where nothing finds it.
+ */
+const annotate = (cwd: string, tag: string, message: string, target: string) =>
+  git(cwd, ["tag", "-a", "--cleanup=verbatim", tag, "-m", `${message.trimEnd()}\n`, target]);
 
 /**
  * The local half of `git flow release finish`, each step skipped when the
@@ -843,32 +1081,32 @@ export function finishLocally(
   if (!plan.state.merged) {
     const on = switchTo(cwd, plan.production);
     if (!on.ok) return on;
-    const merged = mergeNoFf(cwd, plan.branch, plan.production, plan.version);
+    // Production was reset after the tag was made: the tagged merge goes back
+    // in, so the tag keeps naming the commit it was made on.
+    const tagged = plan.state.tagged ? tagTarget : null;
+    const what = tagged ?? (plan.state.branchDeleted ? plan.releaseTip : plan.branch);
+    const merged = mergeNoFf(cwd, what, plan.production, plan.version, tagged !== null);
     if (!merged.ok) return merged;
-    tagTarget = merged.data;
+    tagTarget = tagged ?? merged.data;
     ran.push("merge");
     record(cwd, actor, {
       type: "release.merged",
       ...base,
       branch: plan.production,
       head: merged.data,
-      merge: merged.data,
+      merge: tagTarget,
       releaseTip: plan.releaseTip,
     });
   }
   if (!tagTarget) return failure("failed", `cannot tell which ${plan.production} commit to tag`);
+  if (plan.fetchTag && plan.remote) {
+    const ref = `refs/tags/${plan.tag}`;
+    const fetched = fetchRefs(cwd, plan.remote, [`${ref}:${ref}`]);
+    if (!fetched.ok) return failure(fetched.code, fetched.error);
+    ran.push("fetch-tag");
+  }
   if (!plan.state.tagged) {
-    const message = plan.changelog ?? `Release ${plan.version}`;
-    // verbatim: a changelog's `### Fixed` is not a comment to strip.
-    const tagged = git(cwd, [
-      "tag",
-      "-a",
-      "--cleanup=verbatim",
-      plan.tag,
-      "-m",
-      message,
-      tagTarget,
-    ]);
+    const tagged = annotate(cwd, plan.tag, plan.changelog ?? `Release ${plan.version}`, tagTarget);
     if (!tagged.ok) return failure("failed", `git tag ${plan.tag} failed: ${gitError(tagged)}`);
     ran.push("tag");
     record(cwd, actor, {
@@ -1386,6 +1624,8 @@ export type PackageReleasePlan = {
   changelog: string | null;
   /** The package's changelog file (packageChangelogFile), null when none resolved. */
   changelogFile: string | null;
+  /** The tag a stopped run of this release made, which this one goes on from. */
+  resumed: boolean;
 };
 
 /**
@@ -1419,12 +1659,18 @@ function newestReleaseTag(
  * Preflight of `workit release package <name> <version>`: the tag
  * `<namespace><version>` on `at` (default: the newest workspace release tag
  * on the remote production branch, the main release commit), refused when the
- * tag exists here or on the remote. Nothing changes here except fetched
- * remote-tracking refs.
+ * tag exists here or on the remote, unless a stopped run of this very release
+ * made it and the remote took it (`resumed`). Nothing changes here except fetched remote-tracking refs.
  */
 export function planReleasePackage(
   cwd: string,
-  input: { name: string; version: string; at?: string | null },
+  input: {
+    name: string;
+    version: string;
+    at?: string | null;
+    /** The caller's own call, for a refusal to repeat. */
+    again?: readonly string[];
+  },
 ): ForgeResult<PackageReleasePlan> {
   const named = releasePackageNamed(cwd, input.name);
   if (!named.ok) return named;
@@ -1460,25 +1706,44 @@ export function planReleasePackage(
       );
     at = newest.data;
   }
-  const target = resolveRef(cwd, at);
+  const here = resolveRef(cwd, `refs/tags/${tag}`);
+  const stoppedAt = unfinishedStep(cwd, "tag", { tag })?.head;
+  let target = resolveRef(cwd, at);
   if (!target) return failure("not_found", `${at} is not a commit here`);
-  if (resolveRef(cwd, `refs/tags/${tag}`))
+  const again =
+    input.again ??
+    workitWords(cwd, "release package", [pkg.name, version, ...(input.at ? ["--at", at] : [])]);
+  const raw = remote ? pushUrl(cwd, remote) : null;
+  if (remote && !raw)
     return failure(
       "blocked",
-      `tag_exists: ${tag} already exists locally; a release tag never moves`,
-      `workit git push --release ${tag}  # when it is the right commit and not pushed yet; else tag the next version`,
+      `${remote} has no single push URL, so whether it has ${tag} is unknown; keep one`,
+      personLine(["git", "-C", path.resolve(cwd), "remote", "get-url", "--push", "--all", remote]),
     );
-  const raw = remote ? pushUrl(cwd, remote) : null;
+  let there: string | null = null;
   if (raw) {
     const tip = remoteRefTip(cwd, raw, `refs/tags/${tag}`);
     if (!tip.ok) return failure(tip.code, tip.error);
-    if (tip.sha)
-      return failure(
-        "blocked",
-        `tag_exists: ${remote} already has ${tag} at ${tip.sha.slice(0, 12)}; a release tag never moves`,
-        `git fetch ${remote} tag ${tag}  # tag the next version instead`,
-      );
+    there = tip.sha;
   }
+  // Published by a run that stopped after its push: a workspace release made
+  // since does not change which commit it was for.
+  if (!input.at && here && there === here && stoppedAt === here) {
+    at = tag;
+    target = here;
+  }
+  const resumed = there !== null && here === there && target === there && stoppedAt === there;
+  if (there && !resumed)
+    return failure(
+      "blocked",
+      `tag_exists: ${remote} already has ${tag} at ${there.slice(0, 12)}; a release tag never moves, so release the next version`,
+      workitAt(cwd, "release package", [
+        pkg.name,
+        nextFree(cwd, pkg.tagNamespace, version, redactRemote(raw as string)) ?? "<next version>",
+      ]),
+    );
+  const standing = there ? null : standingRefusal(cwd, { tag, remote, production, again });
+  if (standing) return failure("blocked", ...standing);
   return success({
     package: pkg.name,
     version,
@@ -1491,6 +1756,7 @@ export function planReleasePackage(
     remote,
     changelog: packageChangelogSection(cwd, target, version, pkg),
     changelogFile: packageChangelogFile(cwd, target, pkg),
+    resumed,
   });
 }
 
@@ -1509,22 +1775,30 @@ export function recordPackageStep(
   });
 }
 
-/** The annotated package tag on the plan's commit (message: its changelog section), recorded. */
+/** Whether a `type` row says the plan's tag was made on its commit. */
+export const tagRecorded = (
+  cwd: string,
+  type: string,
+  plan: { tag: string; target: string },
+): boolean =>
+  releaseRows(cwd).some(
+    (row) => row.type === type && row.tag === plan.tag && row.head === plan.target,
+  );
+
+/**
+ * The annotated package tag on the plan's commit (message: its changelog
+ * section), recorded; a resumed one is there and only its row can be missing.
+ */
 export function tagReleasePackage(
   cwd: string,
   plan: PackageReleasePlan,
   actor: LedgerActor,
 ): ForgeResult<void> {
-  const tagged = git(cwd, [
-    "tag",
-    "-a",
-    "--cleanup=verbatim",
-    plan.tag,
-    "-m",
-    plan.changelog ?? `Release ${plan.tag}`,
-    plan.target,
-  ]);
-  if (!tagged.ok) return failure("failed", `git tag ${plan.tag} failed: ${gitError(tagged)}`);
+  if (!plan.resumed) {
+    recordStep(cwd, actor, "tag", "started", { tag: plan.tag, head: plan.target });
+    const tagged = annotate(cwd, plan.tag, plan.changelog ?? `Release ${plan.tag}`, plan.target);
+    if (!tagged.ok) return failure("failed", `git tag ${plan.tag} failed: ${gitError(tagged)}`);
+  } else if (tagRecorded(cwd, "release.package_tagged", plan)) return success(undefined);
   recordPackageStep(cwd, actor, plan, {
     type: "release.package_tagged",
     head: plan.target,

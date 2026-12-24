@@ -569,6 +569,24 @@ const procNoticeFile = (env, session) =>
 const procNoticePending = (session) =>
   typeof session === "string" && !!session && existsSync(procNoticeFile(process.env, session));
 
+// What an agent does, for the idle rule of its servers: a copy of workit-core
+// core/procs-activity.ts activityFile (test/workit-claude-code/judge-launcher.test.ts
+// runs both). A lead that wakes without a prompt still reads idle, so its next
+// tool call loads the runtime, which stamps it busy.
+const activityFile = (session, agentId) => {
+  const safe = (value) => value.replace(/[^A-Za-z0-9_@+-]/gu, "-").slice(0, 120) || "none";
+  const lead = session.split(":")[0].replace(/-w-.*$/su, "") || session;
+  const agent = typeof agentId === "string" && agentId ? `a-${safe(agentId)}` : "lead";
+  return path.join(stateDir(), "procs", "idle", "sessions", safe(lead), agent);
+};
+const stampedIdle = (session, agentId) => {
+  try {
+    return readFileSync(activityFile(session, agentId), "utf8").startsWith("idle");
+  } catch {
+    return false;
+  }
+};
+
 const parsed = (() => {
   try {
     return JSON.parse(payload);
@@ -723,6 +741,7 @@ const fastAllow = (() => {
     if (namesTicket(value.tool_input)) return false;
     if (standingPending(String(value.cwd ?? "."), value.session_id, value.agent_id)) return false;
     if (procNoticePending(value.session_id)) return false;
+    if (stampedIdle(value.session_id, value.agent_id)) return false;
     // An implementer's writes are confined to its Workit worktree, a verifier's
     // or reviewer's to its scratch dir (hooks/worktree-confine.ts).
     const confined = /^workit:(?:implementer|verifier|reviewer)$/.test(value.agent_type ?? "");
@@ -828,6 +847,15 @@ const settleJudge = () => {
   }
 };
 settleJudge();
+
+// It is idle too: without this stamp, a write as small as the one above, the
+// session would look at work until its host exits.
+if (parsed?.hook_event_name === "SubagentStop" && parsed.agent_id)
+  try {
+    writeFileSync(activityFile(parsed.session_id, parsed.agent_id), `idle - - ${Date.now()}\n`);
+  } catch {
+    // No stamps: none says busy.
+  }
 
 // A finished `workit` call's unclaimed agent stamps go (copy of src/agent-stamp.ts
 // dropAgentStamps): a background call may still claim its own, so it keeps them.

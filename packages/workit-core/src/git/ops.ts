@@ -55,7 +55,13 @@ import { pushTargetIsStable } from "../core/pr-create";
 import { readReleaseTracks, recordBranchBase, trackBranchName } from "../core/release-tracks";
 import { packageOfTag, packageTagShapes, workspaceReleasePackages } from "../core/release-packages";
 import { configFilePath } from "../core/config";
-import { personStepsIn, workitAt } from "../core/person-command";
+import {
+  personLine,
+  personSteps,
+  personStepsIn,
+  workitAt,
+  workitWords,
+} from "../core/person-command";
 import { vcsConfig, type ResolvedReleaseTrack } from "../core/vcs-config";
 import {
   resolveRuntimeReleaseTracks,
@@ -88,7 +94,7 @@ import {
   swapLeft,
   type HiddenUnstaged,
 } from "./hide-unstaged";
-import { lastPushedHead } from "../ledger-queries";
+import { lastPushedHead, publishedTag } from "../ledger-queries";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -2098,6 +2104,28 @@ export type ReleasePushOutcome = {
   recorded: { id: string } | { error: string };
 };
 
+/** The refusal (error, unblock) of a withdrawn tag that a retag may have moved: it names no commit. */
+export const movedTagRefusal = (remote: string | null, tag: string): [string, string] => [
+  `tag_withdrawn: ${remote} had ${tag} and no longer does, and a retag may have moved it, so the commit it named is unknown; a release tag names one commit for ever, so nothing was tagged or pushed`,
+  "release the next version",
+];
+
+/** The steps that publish a withdrawn release tag again, on the `commit` it named; `refs` go in the same push. */
+export function putTagBack(
+  cwd: string,
+  tag: string,
+  commit: string,
+  refs: readonly string[] = [tag],
+): string[][] {
+  const here = resolveRef(cwd, `refs/tags/${tag}`);
+  const at = ["git", "-C", path.resolve(cwd), "tag"];
+  return [
+    ...(here && here !== commit ? [[...at, "-d", tag]] : []),
+    ...(here === commit ? [] : [[...at, "-a", tag, "-m", `Release ${tag}`, commit]]),
+    workitWords(cwd, "git push", ["--release", refs.join(",")]),
+  ];
+}
+
 /**
  * Push the planned release refs in one atomic push: a branch only fast
  * forward, a tag only when the remote lacks it (a release tag never moves),
@@ -2119,12 +2147,24 @@ export function executeReleasePush(
     const before = remoteRefTip(cwd, plan.rawUrl, ref.ref);
     if (!before.ok) return failure(before.code, before.error);
     previous.set(ref.ref, before.sha);
+    const last = ref.kind === "tag" && !before.sha ? publishedTag(cwd, ref.name, plan.url) : null;
+    if (last?.commit === null && last.movedTo !== ref.sha)
+      return failure("blocked", ...movedTagRefusal(plan.remote, ref.name));
+    const was = last?.commit;
+    if (was && was !== ref.sha)
+      return failure(
+        "blocked",
+        `tag_withdrawn: ${plan.remote} had ${ref.name} at ${was.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag names one commit for ever${resolveRef(cwd, was) ? ". The command puts it back there; else release the next version" : ""}`,
+        resolveRef(cwd, was)
+          ? personSteps(putTagBack(cwd, ref.name, was))
+          : `release the next version: the commit of ${ref.name} is not in this checkout`,
+      );
     if (before.sha === null || before.sha === ref.sha) continue;
     if (ref.kind === "tag")
       return failure(
         "blocked",
         `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves`,
-        `git tag -d ${ref.name}  # tag the next version instead; only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])}`,
+        `to drop the local tag, then tag the next version: ${personLine(["git", "-C", path.resolve(cwd), "tag", "-d", ref.name])}; only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])}`,
       );
     if (!git(cwd, ["merge-base", "--is-ancestor", before.sha, ref.sha]).ok)
       return failure(

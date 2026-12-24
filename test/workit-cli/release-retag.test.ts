@@ -193,7 +193,13 @@ test.skipIf(process.platform === "win32")(
       },
     ]);
     expect(retagRows(repo.cwd)).toEqual([
-      expect.objectContaining({ tag: "1.2.0", from: wrong, to: right, forgeRepointed: true }),
+      expect.objectContaining({
+        tag: "1.2.0",
+        url: "git@github.com:o/r.git",
+        from: wrong,
+        to: right,
+        forgeRepointed: true,
+      }),
     ]);
     // Again: nothing to move.
     const again = await asUser(["1.2.0", "--head"], repo.cwd, "1.2.0");

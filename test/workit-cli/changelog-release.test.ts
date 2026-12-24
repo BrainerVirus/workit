@@ -368,7 +368,7 @@ test("Given no release tags, or a shallow clone, When apply adds an entry, Then 
   const tagless = repo([{ text: SHIPPED_ON_MAIN }]);
   const out = io(tagless.dir);
   expect(await run(ADD_FIXED, out)).toBe(0);
-  expect(tagless.read()).toBe(`${SHIPPED_ON_MAIN}### Fixed\n\n- The new fix.\n`);
+  expect(tagless.read()).toBe(`${SHIPPED_ON_MAIN}\n### Fixed\n\n- The new fix.\n`);
   expect(out.out).toBe(`changelog updated: ${realpathSync(tagless.dir)}/CHANGELOG.md\n`);
   expect(out.err).toBe("");
 
@@ -437,7 +437,7 @@ test.skipIf(process.platform === "win32")(
     rmSync(path.join(r.dir, "CHANGELOG.md"));
     symlinkSync("docs-CHANGELOG.md", path.join(r.dir, "CHANGELOG.md"));
     expect(await run(ADD_FIXED, io(r.dir))).toBe(0);
-    expect(readFileSync(real, "utf8")).toBe(`${SHIPPED_ON_MAIN}### Fixed\n\n- The new fix.\n`);
+    expect(readFileSync(real, "utf8")).toBe(`${SHIPPED_ON_MAIN}\n### Fixed\n\n- The new fix.\n`);
 
     mkdirSync(path.join(r.dir, "real-docs"));
     symlinkSync("real-docs", path.join(r.dir, "docs"));

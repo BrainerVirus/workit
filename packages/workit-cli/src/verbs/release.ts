@@ -24,7 +24,12 @@
 // tags `<namespace><version>` on the workspace's release commit, pushes it
 // through `workit git push --release` and publishes its forge release from the
 // package's changelog, not Latest unless --latest.
-import { shellQuote, workitAt } from "@workit-dev/core/src/core/person-command";
+import {
+  personLine,
+  shellQuote,
+  workitAt,
+  workitWords,
+} from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
 import { languageName } from "@workit-dev/core/src/core/release-notes";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
@@ -265,8 +270,23 @@ async function finish(argv: string[], io: Io): Promise<number> {
   if (!planned.ok) return forgeFail(io, planned);
   const plan = planned.data;
   if (!plan.gitflow) {
+    const next = plan.track
+      ? `tag the merged commit ${plan.tag}, then: ${workitAt(io.cwd, "git push", ["--release", plan.tag])}`
+      : workitAt(io.cwd, "release tag", [plan.tag]);
     if (!dryRun && plan.state.branchDeleted)
-      return emit(io, fail("not_found", `${plan.branch} is gone; nothing to open a PR from`));
+      return emit(
+        io,
+        fail("not_found", `${plan.branch} is gone; nothing to open a PR from`, { unblock: next }),
+      );
+    if (!dryRun && plan.state.merged)
+      return emit(
+        io,
+        fail(
+          "blocked",
+          `release_merged: ${plan.production} already has every commit of ${plan.branch} (its PR merged, or it has none of its own); nothing to open a PR from`,
+          { unblock: next },
+        ),
+      );
     return releasePr(io, plan, dryRun);
   }
   const actor = actorFromEnv(io.env);
@@ -322,7 +342,10 @@ async function finish(argv: string[], io: Io): Promise<number> {
     io,
     `release finish ${plan.version}: merging, tagging, pushing and publishing ${plan.tag}; ${BACKGROUND_HINT}`,
   );
-  const resume = `workit release finish ${plan.version}${plan.track ? ` --track ${plan.track}` : ""}`;
+  const resume = workitAt(io.cwd, "release finish", [
+    plan.version,
+    ...(plan.track ? ["--track", plan.track] : []),
+  ]);
   const merged = progressFor(io).runSync(
     `Merging release ${plan.version} locally`,
     () => finishLocally(io.cwd, plan, actor),
@@ -347,7 +370,7 @@ async function finish(argv: string[], io: Io): Promise<number> {
       // A base moved since it was read: the push's own advice (a fast-forward)
       // cannot work on the merges made here; the finish itself merges it in.
       ...(pushed.error?.startsWith("non_fast_forward") || !pushed.unblock
-        ? { unblock: `${resume}  # goes on from here, and merges in what moved on the remote` }
+        ? { unblock: resume }
         : {}),
       data: { ...pushed.data, step: "push", resume },
     });
@@ -811,13 +834,24 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const [name, version] = flags.positionals;
   const latest = flags.booleans.has("latest");
   const dryRun = flags.booleans.has("dry-run");
-  const planned = planReleasePackage(io.cwd, { name, version, at: flags.values.at ?? null });
+  /** This very call: it goes on from a tag the remote took. */
+  const again = workitWords(io.cwd, "release package", [
+    name,
+    version,
+    ...(flags.values.at ? ["--at", flags.values.at] : []),
+    ...(latest ? ["--latest"] : []),
+  ]);
+  const planned = planReleasePackage(io.cwd, {
+    name,
+    version,
+    at: flags.values.at ?? null,
+    again,
+  });
   if (!planned.ok) return forgeFail(io, planned);
   const plan = planned.data;
   const local = isLocalRemote(io.cwd, plan.remote);
   const decision = releaseNotesDecision(io.cwd, plan);
-  // Once tagged, a rerun refuses the existing tag: the push path finishes the job.
-  const resume = `workit git push --release ${plan.tag}`;
+  const resume = personLine(again);
   const forgeStep = decision.publish
     ? `forge release ${plan.tag} (notes: ${decision.source === "draft" ? "the draft" : "built from the changelog"}; ${latest ? "Latest" : "not Latest"})`
     : `forge release ${plan.tag}: skipped (releaseNotes ${decision.mode}${decision.mode === "review" ? ": unapproved" : ""})`;
@@ -876,17 +910,19 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
     if (!untagged)
       return emit(io, {
         ...pushed,
-        unblock: `${resume}  # or drop the local tag: git tag -d ${plan.tag}`,
+        unblock: pushed.unblock ?? resume,
         data: { ...pushed.data, step: "push", resume },
       });
     return emit(io, {
       ...pushed,
       error: `${pushed.error}; deleted the local tag ${plan.tag} this run made (the remote never had it), so a rerun can tag again`,
-      unblock: `fix what the push refused, then rerun: workit release package ${plan.package} ${plan.version} --at <a commit ${plan.production} has>`,
+      unblock: `fix what the push refused, then rerun: ${pushed.error?.startsWith("tag_unreleased") ? `${workitAt(io.cwd, "release package", [plan.package, plan.version])} --at <a commit ${plan.production} has>` : resume}`,
       data: { ...pushed.data, step: "push", untagged: plan.tag },
     });
   }
   const notes: string[] = missing ? [missing] : [];
+  if (plan.resumed)
+    notes.push(`${plan.tag} was already here from a run that stopped; this run went on from it`);
   if (missing) io.stderr(`note: ${missing}\n`);
   let forgeRelease: { url: string | null; created: boolean } | null = null;
   if (!decision.publish) {
@@ -925,15 +961,16 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
     });
   }
   const verified = verifyReleased(io.cwd, { tag: plan.tag, actor }, forgeDeps.npm);
-  if (!verified.ok) return forgeFail(io, verified, { step: "verify" });
+  if (!verified.ok) return forgeFail(io, verified, { step: "verify", resume });
   if (!verified.data.delivered)
     return emit(
       io,
       fail("failed", `release_unverified: ${plan.tag} is not on ${plan.remote ?? "the remote"}`, {
-        data: { step: "verify", report: verified.data },
+        data: { step: "verify", resume, report: verified.data },
       }),
     );
   recordReleased(io.cwd, actor, { tag: plan.tag, head: plan.target });
+  recordStep(io.cwd, actor, "tag", "done", { tag: plan.tag });
   return emit(io, ok({ ...plan, latest, push: pushed.data, forgeRelease, notes }), () => [
     `tagged ${plan.tag} on ${plan.at} (${short(plan.target)}) and pushed it to ${plan.remote ?? "the remote"}; remote tag verified`,
     ...(forgeRelease

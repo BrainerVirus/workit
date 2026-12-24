@@ -331,6 +331,7 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
           kind: "stop",
           lastMessage: optionalText(value.last_assistant_message),
           stopHookActive: value.stop_hook_active === true,
+          background: Array.isArray(value.background_tasks) && value.background_tasks.length > 0,
         },
       };
   }

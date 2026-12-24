@@ -74,7 +74,13 @@ export type HookEvent =
     }
   | { kind: "prompt.submit"; prompt: string; source: string | null }
   | { kind: "compact.pre"; trigger: "manual" | "auto" }
-  | { kind: "stop"; lastMessage: string | null; stopHookActive: boolean };
+  | {
+      kind: "stop";
+      lastMessage: string | null;
+      stopHookActive: boolean;
+      /** The host says that work of this session goes on in the background. */
+      background?: boolean;
+    };
 
 export type HookEventKind = HookEvent["kind"];
 

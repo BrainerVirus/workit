@@ -198,7 +198,8 @@ nothing reads any more is named obsolete, with the removal as the fix: the
 global `timezone` in `config.json` (the setup wizard wrote it through 2.1.2; a
 work item's day comes from `youtrack.json`'s `timezone`, else `TZ`).
 
-Besides `updates`, `config.json` holds `locale` (the language of Workit's
+Besides `updates`, `config.json` holds `idleServers` (`report`, `on` or `off`:
+[idle servers](processes.md#idle-servers-and-stacks)), `locale` (the language of Workit's
 prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and

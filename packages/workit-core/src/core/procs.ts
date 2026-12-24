@@ -8,6 +8,10 @@
 //     (checked before SIGTERM and again before SIGKILL);
 //   - an orphan needs proof its owner is gone: the recorded host pid is gone or
 //     its start time changed; a row with no host pid is listed, never stopped;
+//     a server's session can come back (OpenCode restarts), so its server also
+//     has to be idle (core/procs-idle.ts) before a sweep stops it;
+//   - a server or stack nobody uses, of a session that does nothing, is
+//     reported or stopped by the same idle rule (`stopIdle`);
 //   - a row started outside any agent session, or marked keep, is stopped only
 //     by naming its id (`workit stop <id>`);
 //   - a docker row's containers go with it (core/procs-docker.ts): `compose
@@ -42,6 +46,7 @@ import { leadOf } from "./live-session";
 import {
   parseDocker,
   describeDocker,
+  runningMembers,
   sampleDocker,
   stackKey,
   stillThere,
@@ -58,6 +63,24 @@ import {
   stopGroup,
   type GroupStop,
 } from "./proc-tree";
+import {
+  blindPlan,
+  endWatch,
+  ensureWatcher,
+  firstReport,
+  idleMode,
+  idleStates,
+  lookAgain,
+  pruneActivity,
+  serverPlan,
+  stackPlan,
+  unwatchRow,
+  watchedRows,
+  watchRow,
+  type IdleMode,
+  type IdlePlan,
+  type IdleState,
+} from "./procs-idle";
 import { stateDir, userHome } from "./workit-paths.mjs";
 import { workspaceCleanup } from "./workspaces";
 
@@ -120,7 +143,11 @@ export type ProcExtra = {
   unblock: string | null;
   /** True once the RSS notice for this process was written. */
   noticed: boolean;
+  /** The other sessions `workit run --bg` handed this server to (their leads, or TERMINAL). */
+  users: string[];
 };
+/** A person's shell as a user of a server: it leaves no stamps, so the server is never due. */
+const TERMINAL = "terminal";
 
 const blankExtra = (name: string): ProcExtra => ({
   version: 1,
@@ -141,6 +168,7 @@ const blankExtra = (name: string): ProcExtra => ({
   message: null,
   unblock: null,
   noticed: false,
+  users: [],
 });
 
 export function readExtra(env: NodeJS.ProcessEnv, id: string): ProcExtra | null {
@@ -274,6 +302,7 @@ export function settleProcs(
         endReason: state === "reused" ? "found gone (pid reused)" : "found gone",
       };
     });
+    if (settled.endedAt !== null) unwatchRow(env, row.id);
     return settled.endedAt === null ? [settled] : [];
   });
 }
@@ -365,6 +394,28 @@ export function stackRow(
     }) ?? null
   );
 }
+
+/** `session` (null: a terminal) was handed the running server `row` of somebody else: it uses it too. */
+export function shareRow(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  row: ProcRow,
+  session: string | null,
+): void {
+  if (session !== null && ownsRow(session, row)) return;
+  store.write(() => {
+    const users = readExtra(env, row.id)?.users ?? [];
+    updateExtra(env, row.id, {
+      users: [...new Set([...users, session === null ? TERMINAL : leadOf(session)])],
+    });
+  });
+}
+
+/** The leads of the sessions that use `row`: its own first. */
+const usersOf = (env: NodeJS.ProcessEnv, row: ProcRow): string[] => [
+  leadOf(row.session ?? row.id),
+  ...(readExtra(env, row.id)?.users ?? []),
+];
 
 /** Another live docker row of `project`: `match` says which. */
 const otherStart = (
@@ -506,14 +557,37 @@ function dockerOrphan(env: NodeJS.ProcessEnv, row: ProcRow): string | null {
   return `${host}, but its session can come back, so its containers stay: \`workit stop ${row.id}\` stops them`;
 }
 
-/** What `workit ps` adds to a docker row that nothing will stop by itself, or null. */
-export const dockerNote = (env: NodeJS.ProcessEnv, row: ProcRow): string | null =>
+const stackNote = (env: NodeJS.ProcessEnv, row: ProcRow): string | null =>
   row.kind !== "docker" ||
-  row.endedAt !== null ||
-  isTerminalRow(row) ||
   (orphanReason(env, row) === UNKNOWN_OWNER && !readExtra(env, row.id)?.retry)
     ? null
     : dockerOrphan(env, row);
+
+const span = (seconds: number): string => {
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
+const unusedFor = (state: IdleState): string =>
+  `nobody used it for ${span(state.unused)} and its session did nothing for ${span(state.idle)}`;
+
+/** What the idle rule sees of a row: due, or why it cannot tell. */
+function idleNote(env: NodeJS.ProcessEnv, row: ProcRow): string | null {
+  const mode = idleMode(env);
+  if (mode === "off" || !idleKind(row) || row.keep) return null;
+  const blind = (why: string) =>
+    `cannot tell whether it is used (${why}), so it is never stopped as idle`;
+  if (procTree.platform !== "linux") return blind("Workit sees that on Linux only");
+  const state = idleStates(env)?.get(row.id);
+  if (state?.blind) return blind(state.blind);
+  if (!state?.due) return null;
+  return `${unusedFor(state)}: ${mode === "on" ? "it is about to be stopped" : "it would have been stopped"}, \`workit stop ${row.id}\``;
+}
+
+/** What `workit ps` adds to a session's row: a stack nothing will stop by itself, and the idle rule's word. */
+export const dockerNote = (env: NodeJS.ProcessEnv, row: ProcRow): string | null =>
+  row.endedAt !== null || isTerminalRow(row)
+    ? null
+    : [stackNote(env, row), idleNote(env, row)].filter(Boolean).join("; ") || null;
 
 /** A row started with no agent session (a plain terminal): only `workit stop <id>` stops it. */
 export const isTerminalRow = (row: ProcRow): boolean => row.host === null;
@@ -931,6 +1005,7 @@ export async function stopProc(
   const endReason =
     result.outcome === "reused" ? `${reason} (pid reused: nothing signalled)` : reason;
   endProc(store, row.id, endReason, context.now?.() ?? Date.now(), true);
+  unwatchRow(context.env, row.id);
   const row2 = appendObserved(row.cwd, {
     type: "proc.stopped",
     actor: context.actor,
@@ -1108,10 +1183,111 @@ export async function stopProcesses(
   });
 }
 
+// ---------------------------------------------------------------------------
+// the idle rule
+
+/** The rows the idle rule is about: servers and stacks, no browser. */
+const idleKind = (row: ProcRow): boolean => row.kind !== "browser";
+
+function idlePlan(env: NodeJS.ProcessEnv, row: ProcRow): IdlePlan {
+  if (row.session === null) return blindPlan("its session is not known");
+  if (row.kind !== "docker") return serverPlan(row.pgid);
+  const extra = readExtra(env, row.id);
+  if (!extra?.docker || !extra.containers)
+    return blindPlan("its containers are not known", extra?.state === "starting");
+  if (!extra.docker.settled) return blindPlan("it is still starting", true);
+  const ids = [...extra.containers, ...extra.docker.uses];
+  const members = runningMembers(procsDeps.docker, extra.docker, ids, env);
+  return members ? stackPlan(members) : blindPlan("docker could not be asked", true);
+}
+
+/**
+ * Bring what the watcher looks at up to date with the live rows, and start it
+ * when there is something to watch. Kept rows and rows from a terminal are not
+ * watched: the rule never stops them.
+ */
+export function watchIdle(store: ThreadsStore, env: NodeJS.ProcessEnv): void {
+  if (procTree.platform !== "linux") return;
+  if (idleMode(env) === "off") return endWatch(env);
+  const kept = workspaceKeeps();
+  const live = settleProcs(store, env).filter((row) => idleKind(row) && !isTerminalRow(row));
+  const rows = live.filter((row) => !row.keep && kept(row) === null);
+  for (const id of watchedRows(env)) if (!rows.some((row) => row.id === id)) unwatchRow(env, id);
+  for (const row of rows)
+    watchRow(env, row.id, {
+      sessions: usersOf(env, row),
+      log: row.kind === "docker" ? null : procLogFile(env, row.id),
+      plan: idlePlan(env, row),
+    });
+  pruneActivity(
+    env,
+    live.flatMap((row) => usersOf(env, row)),
+  );
+  ensureWatcher(env);
+}
+
+/** The rows that are due, read again now: a row whose ports changed starts its count again. */
+function dueNow(store: ThreadsStore, env: NodeJS.ProcessEnv): Map<string, IdleState> {
+  const seen = idleStates(env);
+  if (![...(seen?.values() ?? [])].some((state) => state.due)) return new Map();
+  watchIdle(store, env);
+  return new Map([...lookAgain(env)].filter(([id, state]) => state.due && seen?.get(id)?.due));
+}
+
+export type IdleReport = StopReport & {
+  mode: IdleMode;
+  /** Rows that are due: stopped when the mode is `on`, else only named. */
+  due: Array<{ id: string; cmd: string; reason: string }>;
+};
+
+/**
+ * What the watcher runs once a row is due or changed: look again, then stop it
+ * (`idleServers: on`) or only say so (`report`), and tell its session.
+ */
+export async function stopIdle(context: StopContext): Promise<IdleReport> {
+  const { env } = context;
+  const mode = idleMode(env);
+  const report: IdleReport = { mode, due: [], stopped: [], skipped: [], failed: [] };
+  return withStore(context, async (store) => {
+    const due = dueNow(store, env);
+    // Nothing was due: what changed is read all the same.
+    if (!due.size) watchIdle(store, env);
+    const rows = liveProcs(store).filter((row) => due.has(row.id));
+    for (const row of rows)
+      report.due.push({ id: row.id, cmd: row.cmd, reason: unusedFor(due.get(row.id)!) });
+    if (!rows.length || mode === "off") return report;
+    if (mode === "report") {
+      for (const row of rows) {
+        const state = due.get(row.id)!;
+        if (firstReport(env, state))
+          writeIdleNotice(
+            env,
+            row,
+            `${unusedFor(state)}. Workit left it running. Not needed any more: \`workit stop ${row.id}\`.`,
+          );
+      }
+      return report;
+    }
+    const done = await stopProcesses({ ids: rows.map((row) => row.id) }, "idle", {
+      ...context,
+      caller: null,
+      store,
+    });
+    for (const row of rows)
+      if (done.stopped.some((entry) => entry.id === row.id))
+        writeIdleNotice(
+          env,
+          row,
+          `stopped, because ${unusedFor(due.get(row.id)!)}. Start it again: \`workit run --bg --restart ${row.id}\`.`,
+        );
+    return { ...report, ...done };
+  });
+}
+
 export type OrphanReport = StopReport & {
   /** Rows whose owner is gone (stopped too when applied). */
   orphans: Array<{ id: string; cmd: string; reason: string }>;
-  /** Rows with no host pid to prove anything, and automation browsers no session owns (`pid:<pid>`): listed, never stopped. */
+  /** Rows with no host pid to prove anything, servers whose session can come back, and automation browsers no session owns (`pid:<pid>`): listed, never stopped. */
   unknown: SkippedProc[];
   apply: boolean;
 };
@@ -1128,7 +1304,8 @@ function containersGone(env: NodeJS.ProcessEnv, row: ProcRow): boolean {
 /**
  * Find registered processes whose owner is gone (ruling B) and, with
  * `apply`, stop them with reason `orphan`; containers are only listed
- * (`dockerOrphan`). Kept rows (by a decision or by
+ * (`dockerOrphan`), and so is a server until it is idle too: its host may have
+ * restarted, with its session about to go on. Kept rows (by a decision or by
  * workspace `cleanup: keep`) and rows started outside an agent session are
  * reported and left running.
  */
@@ -1147,6 +1324,9 @@ export async function reapOrphans(
   return withStore(context, async (store) => {
     report.unknown.push(...adoptBrowsers(store, context.env, context.now?.()));
     const kept = workspaceKeeps();
+    const due = dueNow(store, context.env);
+    // After a restart of the machine or an upgrade, the rows have no watcher yet.
+    if (apply) watchIdle(store, context.env);
     for (const row of settleProcs(store, context.env)) {
       if (isTerminalRow(row)) {
         report.skipped.push({
@@ -1159,9 +1339,10 @@ export async function reapOrphans(
       if (row.kind === "docker") {
         const listed = dockerOrphan(context.env, row);
         if (listed === null) continue;
-        if (apply && containersGone(context.env, row))
+        if (apply && containersGone(context.env, row)) {
           endProc(store, row.id, "found gone: its containers were removed");
-        else report.unknown.push({ id: row.id, cmd: row.cmd, reason: listed });
+          unwatchRow(context.env, row.id);
+        } else report.unknown.push({ id: row.id, cmd: row.cmd, reason: listed });
         continue;
       }
       const why = orphanReason(context.env, row);
@@ -1185,6 +1366,14 @@ export async function reapOrphans(
       const workspace = kept(row);
       if (workspace) {
         report.skipped.push({ id: row.id, cmd: row.cmd, reason: `orphan, but ${workspace}` });
+        continue;
+      }
+      if (idleKind(row) && !due.has(row.id)) {
+        report.unknown.push({
+          id: row.id,
+          cmd: row.cmd,
+          reason: `${why}, but its session can come back: it stays until nobody used it for 2 hours, or \`workit stop ${row.id}\``,
+        });
         continue;
       }
       report.orphans.push({ id: row.id, cmd: row.cmd, reason: why });
@@ -1218,6 +1407,26 @@ export function unkeepProc(store: ThreadsStore, id: string, ref: string): boolea
 // ---------------------------------------------------------------------------
 // the RSS ceiling notice
 
+/** The notices waiting in `file`. */
+const readNotices = (file: string): Array<{ id: string; idle?: string }> => {
+  try {
+    const value = JSON.parse(fs.readFileSync(file, "utf8")) as { notices?: unknown };
+    return Array.isArray(value.notices) ? value.notices : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Tell the sessions that use `row` what the idle rule did or would have done; the last word on a row stands. */
+function writeIdleNotice(env: NodeJS.ProcessEnv, row: ProcRow, idle: string): void {
+  const notice = { id: row.id, cmd: row.cmd, cwd: row.cwd, idle, at: new Date().toISOString() };
+  for (const session of usersOf(env, row)) {
+    const file = noticeFile(env, session);
+    const others = readNotices(file).filter((other) => other.id !== row.id || !other.idle);
+    writeJson(file, { version: 1, session, notices: [...others, notice] });
+  }
+}
+
 export type RssNotice = {
   id: string;
   cmd: string;
@@ -1241,15 +1450,9 @@ export function writeRssNotice(
   now = Date.now(),
 ): boolean {
   const file = noticeFile(env, row.session);
-  let notices: RssNotice[] = [];
-  try {
-    const value = JSON.parse(fs.readFileSync(file, "utf8")) as { notices?: unknown };
-    if (Array.isArray(value.notices)) notices = value.notices as RssNotice[];
-  } catch {
-    // none yet
-  }
-  if (notices.some((notice) => notice.id === row.id)) return false;
-  notices.push({
+  const notices = readNotices(file);
+  if (notices.some((notice) => notice.id === row.id && !notice.idle)) return false;
+  const notice: RssNotice = {
     id: row.id,
     cmd: row.cmd,
     cwd: row.cwd,
@@ -1257,7 +1460,7 @@ export function writeRssNotice(
     ceilingBytes,
     restart: `workit run --bg --restart ${row.id}`,
     at: new Date(now).toISOString(),
-  });
-  writeJson(file, { version: 1, session: row.session, notices });
+  };
+  writeJson(file, { version: 1, session: row.session, notices: [...notices, notice] });
   return true;
 }

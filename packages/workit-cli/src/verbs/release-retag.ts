@@ -11,7 +11,7 @@ import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
 import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
 import { recordReleased, recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
 import { planRetag, repointForgeRelease } from "@workit-dev/core/src/git/release-retag";
-import { parseRemoteUrl, resolveRef } from "@workit-dev/core/src/git/rev";
+import { parseRemoteUrl, redactRemote, resolveRef } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
 import { askOrCancel, cancelled } from "../prompt";
@@ -98,7 +98,12 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
   if (answer.trim() !== tag)
     return emit(io, fail("blocked", `retag not approved; ${tag} stays at ${short(plan.from)}`));
   // Recorded before the move: a push that lands unseen is finished by a rerun.
-  recordStep(io.cwd, actor, "retag", "started", { tag, head: plan.to, from: plan.from });
+  recordStep(io.cwd, actor, "retag", "started", {
+    tag,
+    url: redactRemote(rawUrl),
+    head: plan.to,
+    from: plan.from,
+  });
   const moved = progressFor(io).runSync(
     `Moving ${tag} to ${short(plan.to)}`,
     () =>
@@ -146,6 +151,7 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
       tag,
       version: plan.version,
       remote: plan.remote,
+      url: redactRemote(rawUrl),
       from: plan.from,
       to: plan.to,
       forgeRepointed: forge.repointed,

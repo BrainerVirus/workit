@@ -73,6 +73,11 @@
       "description": "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, off never. Set with `workit catch-up --set`.",
       "type": "string",
       "enum": ["auto", "off"]
+    },
+    "idleServers": {
+      "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
+      "type": "string",
+      "enum": ["on", "report", "off"]
     }
   },
   "additionalProperties": false

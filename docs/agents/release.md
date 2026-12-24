@@ -134,9 +134,11 @@ instead of the tagged source; the release job sets
 ## Tag rulesets
 
 The hooks refuse a raw push of tags nobody named; the server should refuse them
-too, since four test tags once reached the real origin (#1229). The owner sets
-two tag rulesets, once, signed in as an admin of the repository. An agent never runs these calls
-(the shell hook denies a ruleset change).
+too, since four test tags once reached the real origin (#1229). Two tag rulesets
+are active since 2026-12-23. The owner made them, signed in as an admin of the
+repository, with the calls below. An agent never runs these calls (the shell hook
+denies a ruleset change), and no way on that Workit prints for this repository may
+move or delete a published release tag.
 
 1. No tag outside `workit-dev-v*` can be created or moved. Nobody bypasses it,
    because agents push with the owner's own login. The release job is not
