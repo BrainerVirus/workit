@@ -208,8 +208,8 @@ Say in your own words that you leave ("I'm going to lunch, go on"), and the agen
   plan is free. When all are parked it says so once and ends.
 - **Decided for you**: a choice that can be undone inside a branch that was not pushed is
   taken, and listed with the command that undoes it. The command is the revert of one
-  commit, or puts the branch back over commits made since you left, by their
-  dates, and only while nothing came after. The agent wrote it: read it
+  commit made since you left, or puts the branch back over such commits, and only
+  while nothing came after; a commit of yours that you amended or rebased meanwhile is not one. The agent wrote it: read it
   before you run it. Everything else is parked.
 
 **It allows nothing.** No grant, gate, approval or permission reads it: what asked you before
@@ -224,7 +224,8 @@ Code at the end of the answer or at your next message, in OpenCode after the nex
 message. A headless run and a folder without git show none. Then the [catch-up](#catch-up) comes first.
 
 An agent can set it only in a session in which you typed in the last half hour, and once it ended it,
-only after another message of yours. Workit does not
+only after another message of yours, wherever it ended it. A call without a session id counts as an
+agent's, unless you type it in a terminal of your own, which is always free. Workit does not
 know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
 question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
 agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a

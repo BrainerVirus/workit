@@ -530,10 +530,6 @@ export const lastStep = (cwd: string, session: string): LedgerResult<StoredRow |
 export const lastTyped = (cwd: string, session: string): LedgerResult<StoredRow | null> =>
   newest(cwd, { types: ["person.seen"], text: session }, (row) => row.actor.session === session);
 
-/** The newest end of an absence that an agent called, not the person's message or their own terminal. */
-export const lastEndedByAgent = (cwd: string): LedgerResult<StoredRow | null> =>
-  newest(cwd, { types: ["away.ended"] }, (row) => byCli(row) && row.actor.session !== null);
-
 /** Whether `branch` was pushed from here, whatever the remote has now. */
 export const pushedRow = (cwd: string, branch: string): LedgerResult<StoredRow | null> =>
   newest(cwd, { types: ["push.verified", "pr.created"] }, (row) => row.branch === branch);

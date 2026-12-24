@@ -1,11 +1,11 @@
 // `person.seen` (docs/specs/catch-up.md): the prompt hook of each host records
 // that the person typed something to a lead session, never what it was, at
 // most once a minute per session, and always after something was asked of them
-// (hooks/needs-you.ts). Every failure records nothing: hooks fail open.
+// (hooks/needs-you.ts) or an agent ended their absence. Every failure records nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS } from "../catch-up";
-import { typedWhileAway, type Away } from "../catch-up-away";
+import { lastAgentEnd, typedWhileAway, type Away } from "../catch-up-away";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -46,10 +46,13 @@ const typed = (host: HookInput["host"], prompt: string): boolean =>
 const headless = (input: HookInput): boolean =>
   input.host === "claude_code" && process.env.CLAUDE_CODE_ENTRYPOINT?.startsWith("sdk") === true;
 
-/** How long ago `stamp` was written; null when it never was. */
+/** When `stamp` was written; null when it never was. */
+const writtenAt = (stamp: string): number | null =>
+  fs.statSync(stamp, { throwIfNoEntry: false })?.mtimeMs ?? null;
+/** How long ago that was. */
 const ageOf = (stamp: string): number | null => {
-  const last = fs.statSync(stamp, { throwIfNoEntry: false })?.mtimeMs;
-  return last === undefined ? null : Math.abs(Date.now() - last);
+  const last = writtenAt(stamp);
+  return last === null ? null : Math.abs(Date.now() - last);
 };
 
 const touch = (stamp: string): void => {
@@ -132,7 +135,12 @@ export function recordPersonSeen(
         { store: { root: at.store, shared: true } },
       );
     const stamp = stampOf(input, at);
-    if ((ageOf(stamp) ?? EVERY_MS) < EVERY_MS) return back;
+    // The first one after an agent ended away has its row at once: it may set it again.
+    if (
+      (ageOf(stamp) ?? EVERY_MS) < EVERY_MS &&
+      Math.floor(writtenAt(stamp) ?? 0) > lastAgentEnd(process.env)
+    )
+      return back;
     touch(stamp);
     appendHookObserved(
       input.cwd,
