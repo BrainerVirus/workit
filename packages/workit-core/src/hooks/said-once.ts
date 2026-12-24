@@ -76,6 +76,6 @@ export const ruleHere = (input: HookInput): string | null => {
     // Then it is said again at the next message.
   }
   return kept
-    ? "Workit keeps what waits for the user here again: under **Needs you** only what is new."
+    ? "Workit keeps what waits for the user here again: list once more what you asked elsewhere and is still open, then only what is new."
     : "Workit keeps nothing in this folder: here end each answer with all that still waits for the user, also from before, under **Needs you**.";
 };

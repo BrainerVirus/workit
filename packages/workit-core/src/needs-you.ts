@@ -308,9 +308,9 @@ const track = (rows: readonly StoredRow[]) => {
   return { open, expired, settled };
 };
 
-/** "none, all open": words that speak against the line that they stand in. "Open source" is an answer. */
+/** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
 const DOUBT =
-  /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|not|\p{L}+n['’]t|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não|ainda|faltam)(?!\p{L})/iu;
+  /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|(?:not|\p{L}+n['’]t)(?: \p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda|faltam)(?!\p{L})/iu;
 
 /**
  * Whether a closed ask is one to look at: closed since `since` (epoch ms), or by

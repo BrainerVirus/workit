@@ -25,7 +25,13 @@ import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
-import { ONCE_TURNS, readAsks, reopenAsk, shortId } from "@/packages/workit-core/src/needs-you";
+import {
+  ONCE_TURNS,
+  readAsks,
+  reopenAsk,
+  shortId,
+  worthALook,
+} from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -408,10 +414,50 @@ test("Given a session that says items once, When its directory moves to where Wo
     // In git the start of a session makes a store: from then on its items are kept there too.
     const text = start(none, "compact");
     expect(text).toContain(none === bare ? "Workit keeps it" : "repeating all that is still open");
-    expect(prompt(none === bare ? none : kept)).toContain("only what is new");
+    const back = none === bare ? none : kept;
+    say("stop", none, { last_assistant_message: list(`${TABS} ${none}`) });
+    const before = asks(back).open.length;
+    expect(prompt(back)).toContain(
+      "list once more what you asked elsewhere and is still open, then only what is new",
+    );
+    // What was asked only there is kept once it is asked again here.
+    say("stop", back, { last_assistant_message: list(`${TABS} ${none}`) });
+    expect(asks(back).open.map((ask) => ask.text)).toContain(`${TABS} ${none}`);
+    expect(asks(back).open).toHaveLength(none === bare ? before : before + 1);
     expect(prompt(kept)).not.toContain("**Needs you**");
     expect(start(kept, "compact")).toContain("Workit keeps it");
   }
+});
+
+test("Given the words of a Settled line from before, When it is counted, Then only words that say that it is open count, not an answer that turns something down", () => {
+  const { input } = session();
+  recordAnswerAsks(input, list(BLUE));
+  const [ask] = asks(input.cwd).open;
+  const counts = (settled: string) =>
+    worthALook({ ...ask, settled, settledAt: "2026-01-01T00:00:00.000Z" }, Date.now());
+  for (const open of [
+    "none, all open",
+    "not decided",
+    "the color is not yet clear",
+    "not settled",
+    "it isn't decided",
+    "hasn't been answered",
+    "still open",
+    "pendiente",
+    "no está decidido",
+    "não está decidido",
+    "aberto",
+  ])
+    expect(counts(open), open).toBe(true);
+  for (const answer of [
+    "MIT, not Apache",
+    "don't use color",
+    "no color at all",
+    "MIT, não Apache",
+    "MIT, no Apache",
+    "an open source license",
+  ])
+    expect(counts(answer), answer).toBe(false);
 });
 
 test("Given a mark that nobody can refresh, When a day went by, Then the session's rule stays", () => {
