@@ -53,7 +53,12 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 CPU of the whole app on one core, 12 s each, drawn by software in a virtual display: nothing moves 0.5 to 1.5%; `slide` 8%
 (52 frames a second); own frames 29% at 57, 19% at 28, 11% at 19. So the app moves the text, and the part only starts and ends it.
 
-MEASURED
+The finished chip, 5 minutes each, the same way: closed 0.15% of a core; small and going, with a long item among nine, 1.8%; small
+with one item 0%. The app had 206 MB in all three.
+
+Tried live with a scripted provider, from an isolated profile: light and dark, 1280 and 420 points, a subagent that starts and ends, queued
+messages, three windows on one session, another session and back, `--reduced-motion`, restarts, a real absence. Not tried: a hidden
+window (the display had no window manager; a test covers it), a screen reader, input methods, macOS and Windows.
 
 ## Limits
 
