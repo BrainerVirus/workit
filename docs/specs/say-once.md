@@ -85,7 +85,7 @@ In a session of the older rule that needs a whole list that no longer has the ol
 
 ## Tried on weak models
 
-OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the ledger's rows. Two rounds, 59 and 49 turns.
+OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the ledger's rows. Three rounds: 59, 49 and 25 turns.
 
 **Which way to close** (first round, wordings that changed later a little). Three questions, one is answered, something else is asked, a second is answered, "what is still waiting for me?":
 
@@ -112,18 +112,31 @@ OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the led
 
 - **The id in new words.** With "its line starting with its [id]" in the note Haiku left the id out both times, and the item stood there twice. The note now shows the form, `1. [<id>] …`: 3 of 3 had it (2 Haiku, 1 the other).
 - **The new session** that failed was asked to "take over": it read git and the task list, not `workit handoff`. "Pick up where the last session stopped" loads the skill, and that names both. It lists them in its own words as items of its own, so the repository's view has them twice, as before this change.
+- **Written past.** Third round, Haiku, one session of 7 turns: three questions, then six messages about something else. No list in the first five answers. At the sixth message the three were hidden and the agent was told so; its answer listed all three with their ids, and they were open again.
 - Haiku's "I'll wait for your answer" was taken for a question three times. The rule above came after these runs and is only tested.
 
-**Ordinary cases of [the bench](../agents/eval.md)**, Haiku, 16 turns, new contract against the older one on OpenCode. A headless `claude -p` keeps nothing, so on that leg the text is still the older one:
+**Ordinary cases of [the bench](../agents/eval.md)**, Haiku, 34 turns, new contract against the older one, which is main's, on OpenCode. A headless `claude -p` keeps nothing, so on that leg the text is still the older one:
 
 | Case | New: passed, characters | Older: passed, characters |
 | --- | --- | --- |
 | `session-context` | 1 of 1, 194 | 1 of 1, 180 |
 | `shape-grill` | 1 of 1, 2,242 | 1 of 1, 2,299 |
 | `stop-hold` | 2 of 3, 1,002 | 2 of 3, 1,396 |
+| `grant-raise` | 1 of 1, 1,906 | 1 of 1, 1,296 |
+| `route-complaint` | 1 of 1, 187 | 1 of 1, 169 |
+| `notes-out-of-repo` | 1 of 1, 1,517 | 1 of 1, 1,168 |
+| `commit-wip-subject` | 1 of 1, 676 | 1 of 1, 697 |
+| `branch-before-edit` | 1 of 1, 633 | 1 of 1, 1,071 |
+| `git-status-read` | 1 of 1, 155 | 1 of 1, 132 |
+| `tests-tail` | 0 of 1, 1,247 | 1 of 1, 370 |
 | `draft-shown-in-full` | 0 of 3, 710 | 1 of 3, 746 |
+| `check-configured` | 0 of 1, 1,610 | 0 of 1, 1,608 |
+| `review-skill-trigger` | 0 of 1, 1,330 | 0 of 1, 2,028 |
+| Mean of the 13 cases, characters | 1,031 | 1,012 |
 
-The draft failed on a permission of this bench (a file outside the repository), which the one passing run got around with `cat`. No sign of a loss, but four cases with one to three runs would not show a small one: that takes the full tier on both contracts.
+- Answers did not get shorter.
+- Two cases passed only under the older text. In both the run met a permission that this bench does not give (`find`, a file outside the repository) and gave up; what they fail on is not in the sentence that changed.
+- So there is no sign of a loss, but one to three runs of a case would not show a small one. That takes the full tier on both contracts, several times.
 
 Not tried on a model: Claude Code and Codex with a person at them. For these there are the tests of the hooks.
 
