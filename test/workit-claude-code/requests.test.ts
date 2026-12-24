@@ -9,6 +9,7 @@ import {
   answerBefore,
   createRequestsFlow,
   failureOf,
+  takenBack,
   typedHere,
   type Reading,
   type RequestsPort,
@@ -123,6 +124,7 @@ const flow = (cwd: string, answers: (prompt: string) => string) => {
       return send(cwd, payload);
     },
     readFile: async (file) => readFileSync(file, "utf8"),
+    session: async () => "s-a",
     messages: async () => [...messages],
     complete: async ({ prompt }) => {
       asked.push(prompt);
@@ -176,19 +178,35 @@ test("Given a prompt that no person typed here, Then the mod does nothing at all
   expect(steps).toEqual([]);
 });
 
-test("Given a rewind, Then the requests of the messages that it took back go", async () => {
+test("Given a rewind, When the person writes again, Then the requests of what it took back go", async () => {
   const cwd = repo();
-  const { port, submitted, rewound } = flow(cwd, (prompt) =>
+  const { messages, port, submitted } = flow(cwd, (prompt) =>
     prompt.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : 'Asked: "add a footer"',
   );
+  const type = async (text: string) => {
+    messages.push({ role: "user", text });
+    await submitted(port, { text, ...COMPOSER });
+    messages.push({ role: "assistant", text: "Done." });
+  };
+  await type("add a menu");
+  await type("add a footer");
+  expect(words(cwd)).toEqual(["add a menu", "add a footer"]);
+  messages.splice(2);
+  await type("/tmp is full");
+  expect(words(cwd)).toEqual(["add a menu"]);
+});
+
+test("Given a compaction, or a message that still waits behind a run, Then nothing counts as taken back", async () => {
+  expect(takenBack(["a", "b", "c"], ["a"])).toEqual(["b", "c"]);
+  expect(takenBack(["a", "b"], [])).toEqual(["a", "b"]);
+  expect(takenBack(["a", "b", "c"], ["This session continues …"])).toEqual([]);
+  expect(takenBack(["a"], ["a", "b"])).toEqual([]);
+  const cwd = repo();
+  const { steps, port, submitted } = flow(cwd, () => "NONE");
+  // The transcript has neither: both wait behind the run.
   await submitted(port, { text: "add a menu", ...COMPOSER });
   await submitted(port, { text: "add a footer", ...COMPOSER });
-  const before = ["add a menu", "add a footer"].flatMap((text) => [
-    { role: "user", text },
-    { role: "assistant", text: "Done." },
-  ]);
-  await rewound(port, "s-a", before, before.slice(0, 2));
-  expect(words(cwd)).toEqual(["add a menu"]);
+  expect(steps).not.toContain("undo");
 });
 
 const SPAWN = { encoding: "utf8", timeout: 50_000 } as const;

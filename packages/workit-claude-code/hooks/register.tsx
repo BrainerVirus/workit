@@ -50,6 +50,7 @@ const requestsPort = ($: EngineInterface): RequestsPort => ({
     return JSON.parse(ran.stdout) as Reading;
   },
   readFile: (file) => $.fs.read(file),
+  session: () => $.session.id(),
   messages: () => $.session.messages(),
   complete: (ask) => $.model.complete({ ...ask, maxTokens: 1024, timeoutMs: 30_000 }),
 });
@@ -59,16 +60,6 @@ export const register: Register = (on) => {
     const entered = await next(e);
     if (!("drop" in entered)) void requests.submitted(requestsPort($), e);
     return entered;
-  });
-
-  on("session.load", async ($, e, next) => {
-    // An id and rows together are a rewind.
-    if (!e.id || !e.messages) return next(e);
-    const [session, before] = await Promise.all([$.session.id(), $.session.messages()]);
-    const loaded = await next(e);
-    if (!loaded.skip)
-      void requests.rewound(requestsPort($), session, before, await $.session.messages());
-    return loaded;
   });
 
   on("session.start", async ($, e, next) => {

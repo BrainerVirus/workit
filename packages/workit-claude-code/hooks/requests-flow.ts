@@ -20,6 +20,7 @@ export type RequestsPort = {
   /** One step in the plugin's own process (src/requests.ts). */
   step(payload: Record<string, unknown>): Promise<Reading>;
   readFile(file: string): Promise<string>;
+  session(): Promise<string>;
   messages(): Promise<readonly Said[]>;
   complete(ask: { model: string; system?: string; prompt: string }): Promise<Completion>;
 };
@@ -59,9 +60,20 @@ export const failureOf = ({ reason, status }: { reason: string; status?: number 
 const promptsIn = (messages: readonly Said[]): string[] =>
   messages.flatMap(({ role, text }) => (role === "user" && text.trim() ? [text] : []));
 
+/**
+ * The prompts of `seen` that a rewind took back: it leaves the first ones as they
+ * were, where a compaction puts a summary first. Older hosts have no event for it.
+ */
+export const takenBack = (seen: readonly string[], now: readonly string[]): string[] =>
+  now.length < seen.length && now.every((text, at) => text === seen[at])
+    ? seen.slice(now.length)
+    : [];
+
 export const createRequestsFlow = () => {
   let config: string | undefined;
   let wasOn = false;
+  /** The prompts that stood in the transcript of `session` when it was last read. */
+  let seen: { session: string; prompts: string[] } | undefined;
   /** One message after the other, also when two come quickly. */
   let chain: Promise<void> = Promise.resolve();
 
@@ -73,6 +85,17 @@ export const createRequestsFlow = () => {
     if (wasOn && !on) await port.step({ step: "where" });
     wasOn = on;
     return on;
+  };
+
+  /** What the person had read when they wrote `prompt`, and what they took back since the last one. */
+  const look = async (port: RequestsPort, prompt: string) => {
+    if (!(await isOn(port))) return null;
+    const [session, messages] = await Promise.all([port.session(), port.messages()]);
+    const now = promptsIn(messages);
+    if (now.at(-1)?.trim() === prompt.trim()) now.pop();
+    const undone = seen?.session === session ? takenBack(seen.prompts, now) : [];
+    seen = { session, prompts: now };
+    return { answer: answerBefore(messages, prompt), undone };
   };
 
   const read = async (port: RequestsPort, prompt: string, answer: string): Promise<void> => {
@@ -97,26 +120,19 @@ export const createRequestsFlow = () => {
     /** The person sent `prompt`. Never awaited by the turn, and every failure is silent. */
     submitted: (port: RequestsPort, prompt: Prompt): Promise<void> => {
       if (!typedHere(prompt)) return chain;
-      // What they had read when they wrote, not what stands there when its turn comes.
-      const before = isOn(port)
-        .then(async (on) => (on ? answerBefore(await port.messages(), prompt.text) : null))
-        .catch(() => null);
+      // Now, not when its turn comes.
+      const before = look(port, prompt.text).catch(() => null);
       return after(async () => {
-        const answer = await before;
-        if (answer !== null) await read(port, prompt.text, answer);
+        const found = await before;
+        if (!found) return;
+        if (found.undone.length) await port.step({ step: "undo", prompts: found.undone });
+        await read(port, prompt.text, found.answer);
+        // It stands there by now; one that still waits behind a run does not, and cannot be undone yet.
+        const [session, messages] = await Promise.all([port.session(), port.messages()]);
+        const prompts = promptsIn(messages);
+        if (seen?.session === session && prompts.length > seen.prompts.length)
+          seen = { session, prompts };
       });
     },
-    /** A rewind took back all but `left` of the messages `before` it. */
-    rewound: (
-      port: RequestsPort,
-      session: string,
-      before: readonly Said[],
-      left: readonly Said[],
-    ): Promise<void> =>
-      after(async () => {
-        const prompts = promptsIn(before).slice(promptsIn(left).length);
-        if (prompts.length && (await isOn(port)))
-          await port.step({ step: "undo", session_id: session, prompts });
-      }),
   };
 };

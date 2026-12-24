@@ -80,7 +80,7 @@ and where it came from, the shape the tab "Your requests" takes. Its states are 
 
 | | How |
 | --- | --- |
-| Claude Code | the plugin's mod: `prompt.submit` with `origin` `composer` or `bridge`, `$.model.complete`; `bin/workit-hook.mjs` keeps the rows and tells where `config.json` is, since a mod cannot load `node:` modules. Off costs one such process per session and one read of the file per message. Undo: `session.load` of a rewind, by the words of the messages that went |
+| Claude Code | the plugin's mod: `prompt.submit` with `origin` `composer` or `bridge`, `$.model.complete`; `bin/workit-hook.mjs` keeps the rows and tells where `config.json` is, since a mod cannot load `node:` modules. Off costs one such process per session and one read of the file per message. Undo: at the next typed message, what a rewind left of the transcript, by the words of the messages that went (`session.load` would tell it at once, but Claude Code 2.1.288 does not load a mod that names it) |
 | OpenCode | `ctx.experimental.generate.text` with the model named, after the `prompt` hook returned. It takes no system text and no limit on the answer; a host without it reads nothing. Undo: `session.revert` at the next prompt, by the time of its message |
 | Codex | none: it has no call beside the session |
 
@@ -105,7 +105,7 @@ turn was answered by a script. Two requests in one line count as one found and o
 
 ## Limits
 
-- An undo counts at the person's next message on OpenCode. A rewind on Claude Code finds a message by its words, so not one whose words were erased; there `--drop` is the way.
+- An undo counts at the person's next message, not at once. On Claude Code it is not seen across a restart, and it finds a message by its words, so not one whose words were erased; there `--drop` is the way.
 - OpenCode does not mark pasted text. There only code fences and `>` lines are cut out; for other pastes the instructions to the model are the only guard.
 - The small model does not know the work: it can take a follow-up as something new.
 - OpenCode's call is marked experimental. Whether a provider's own bill shows it apart is not known; the session's cost does not have it.

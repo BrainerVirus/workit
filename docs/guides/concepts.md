@@ -251,7 +251,7 @@ Off by default. With `"requests": "silent"` in [`config.json`](configuration.md#
 type to a main session in Claude Code or OpenCode and takes down what you ask for, in your own words. Nothing shows in the chat, and your
 agent does not hear of it. `workit requests` lists it, `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
 was taken down, so that you can count what is missing or too much. When nothing is read, `workit requests` and `workit doctor` say why.
-Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back. Codex has no way to do this yet.
+Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back at your next message. Codex has no way to do this yet.
 
 - **What is sent, and to whom.** Your message without pasted text, code blocks and lines that start with `>`, the open requests of the repository, and the last
   600 characters of the agent's answer before it. Only to the provider your session runs on, with the same login: Haiku for Anthropic,
