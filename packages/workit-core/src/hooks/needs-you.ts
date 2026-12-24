@@ -27,6 +27,7 @@ import {
 import { isRecord } from "./hosts/fields";
 import {
   askKey,
+  continued,
   isVague,
   readList,
   readSentences,
@@ -316,9 +317,14 @@ const whole = (answers: readonly Answer[]): Answer[] => {
   const joined: Answer[] = [];
   for (const answer of answers) {
     const before = joined.at(-1);
-    if (before?.goesOn && !readList(answer.text))
-      joined.splice(-1, 1, { ...answer, text: before.text + answer.text });
-    else joined.push(answer);
+    if (!before?.goesOn) {
+      joined.push(answer);
+      continue;
+    }
+    const [start, rest] = continued(before.text, answer.text);
+    const both =
+      rest === undefined ? [{ ...answer, text: start }] : [{ ...before, text: start }, answer];
+    joined.splice(-1, 1, ...both);
   }
   return joined;
 };

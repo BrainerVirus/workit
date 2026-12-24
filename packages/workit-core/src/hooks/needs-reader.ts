@@ -418,6 +418,38 @@ export const readList = (text: string, mask = same): AskList | null => {
   };
 };
 
+/** `text` with a line break before each item, and none elsewhere. */
+const itemLines = (text: string): string =>
+  text
+    .split("\n")
+    .map((line) => {
+      const bullet = BULLET.exec(line);
+      return bullet ? `\n${bullet[2]}` : ` ${line}`;
+    })
+    .join("")
+    .replace(/[^\S\n]+/g, " ");
+
+/** What starts a line of its own, also where the text before it was cut without its end. */
+const OWN_LINE = /^(?:#{1,6}\s|\*\*|[-*+•]\s|\d+[.)]\s)/;
+
+/**
+ * An answer that the token limit cut and the one that goes on, as one text; as
+ * two when the second starts a list anew. The item at the cut is left out where
+ * the second says it from its start: a part of it would be an item of its own.
+ */
+export const continued = (text: string, rest: string): string[] => {
+  const list = readList(rest);
+  const anew = list && (list.own || !readList(text)?.own);
+  const lines = text.split("\n");
+  const last = lines.findLastIndex((line) => BULLET.test(line));
+  const part = itemLines(lines.slice(Math.max(last, 0)).join("\n")).trim();
+  const items = itemLines(rest);
+  const said =
+    last >= 0 && part && (anew ? items.includes(`\n${part}`) : items.startsWith(`\n${part}`));
+  const start = said ? lines.slice(0, last).join("\n") : text;
+  return anew ? [start, rest] : [start + (said || OWN_LINE.test(rest) ? "\n" : "") + rest];
+};
+
 /** Whether the answer says of the whole that nothing waits for the person. */
 export const saysNothing = (text: string): boolean =>
   NOTHING_WAITS.test(

@@ -194,6 +194,44 @@ test("Given an answer that was cut off, When its list lacks an item, Then it add
   expect(texts(again.cwd)).toEqual([PASSWORD, "Pick a layout"]);
 });
 
+test("Given an answer that was cut in an item, When the next one writes that item anew, Then its first part is no item", () => {
+  const cuts: [string, string, string, string[]][] = [
+    ["the whole list", list(BLUE, "Change the la"), list(PASSWORD), [BLUE, PASSWORD]],
+    [
+      "the item",
+      list(BLUE, "Change the la"),
+      `2. ${PASSWORD}\n3. Tabs?`,
+      [BLUE, PASSWORD, "Tabs?"],
+    ],
+    ["the next item", list(BLUE), `2. ${PASSWORD}`, [BLUE, PASSWORD]],
+    [
+      "another list after the rest",
+      list(BLUE, "Change the la"),
+      "b password\n\n**Decisions for you**\n1. Tabs?",
+      [BLUE, PASSWORD, "Tabs?"],
+    ],
+    [
+      "another list at once",
+      list(BLUE, PASSWORD),
+      "**Decisions for you**\n1. Tabs?",
+      [BLUE, PASSWORD, "Tabs?"],
+    ],
+    [
+      "an item of two lines",
+      `${list(BLUE, "Change the lab,")}\n   only you ha`,
+      list("Change the lab, only you have it"),
+      [BLUE, "Change the lab, only you have it"],
+    ],
+    // Nothing says it whole: it stays.
+    ["other items", list(BLUE, "Change the la"), list("Tabs?"), [BLUE, "Change the la", "Tabs?"]],
+  ];
+  for (const [name, first, rest, items] of cuts) {
+    const input = inputOf(repo());
+    recordRunAsks(input, [{ text: first, cut: true, goesOn: true }, { text: rest }]);
+    expect(texts(input.cwd), name).toEqual(items);
+  }
+});
+
 test("Given an open item, When the answer says that nothing waits, Then it is believed only after two messages of the person; an answer that says nothing about it changes nothing", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(COLOR));

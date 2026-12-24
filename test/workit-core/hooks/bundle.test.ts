@@ -282,7 +282,10 @@ const HOOK_ENTRIES = [
 // An answered question no longer waits (2026-12-24, Bun 1.4.5): what a list leaves out after the person
 // wrote, the rule for older rows, the note that names it once and the Markdown marks taken off for the
 // person take core run from 753,073 B to 756,614 B (+3,541 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 758_662;
+// An answer that was cut is one with its rest (2026-12-24, Bun 1.4.5): joining the two and leaving out
+// the part of an item at the cut take core run from 758,508 B to 759,001 B (+493 B). The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 761_049;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
