@@ -1,7 +1,8 @@
 // What an answer says is waiting for the person (docs/specs/catch-up.md): the
 // **Needs you** list at its end, else the sentences that ask. Pure text in,
 // asks out; hooks/needs-you.ts keeps them. The patterns are the ones measured
-// on 180 answers read by hand: 7 lists, 0 false; with the sentences 35 of 41 asks, 2 false.
+// on 180 answers read by hand (7 lists, 0 false; with the sentences 35 of 41 asks,
+// 2 false), then narrowed on 6,060 answers without a list (the same document).
 
 export type Ask = {
   text: string;
@@ -28,12 +29,33 @@ const NOTHING =
 /** More items than a person reads; what follows is counted, not dropped silently. */
 const MOST = 100;
 
+/** Where a clause starts that only says when, why or which: up to the next mark it asks nothing. "That needs …" is a main clause. */
+const ASIDE =
+  /(?<![\p{L}\d'’-])(?:(?:only )?if|when(?:ever)?|once|until|unless|after(?! that)|before|while|because|since|as soon as|(?<=[\p{L}\d] )(?<!\b(?:and|but|so) )that(?= (?:still |really )?(?:needs?|waits?|is)\b)|(?<!\bafter )that(?![^,;:.?!]* (?:needs|waits|waiting|your)\b)|which|who|whose|what|how|why|si|cuando|hasta|porque|que|quando|até|se)(?![\p{L}\d'’-])[^,;:.?!()—–]*/giu;
+/** What somebody else said, or a name. */
+const QUOTED = /"[^"]*"|“[^”]*”|«[^»]*»|`[^`]*`/g;
+/** "What I need from you: …", "the only thing that needs you is …": the clause is the ask. */
+const CLEFT =
+  /\bwhat you(?: still)? need to do\b|\b(?:(?:what|things?|one|step|part) (?:that )?(?:i )?(?:still )?needs? (?:from )?you(?: is\b| are\b|r?\s*:)|(?:one|two|three|only)\b[^,;:.?!]{0,40} that (?:still )?needs? you)/i;
+/** "Once you approve it, the upload starts": it waits for them. "Posts only after you approve" says how something works. */
+const WAITS =
+  /(?<!\bonly )\b(?:(?:when(?:ever)?|once|until|after|as soon as) you(?:'ve)? (?:approved?|confirm|answer|decide|give (?:the|your))|if you (?:approve|answer))\b/i;
+/** These words wait only with a step that is held beside them. */
+const HOLDS =
+  /\b(?:when|once|until|after|if|as soon as) you(?:'ve)? (?:approved?|say|tell me|confirm|answer|decide|give)\b/i;
+const HELD =
+  /\bi(?:'ll| will|'m (?:holding|not)| won't|(?: only)? \w+ (?:it|them|this|that))\b|\b(?:nothing|on hold|ready|stays?|waits?|won't)\b|^\W*no\b/i;
+/** "If it looks wrong, tell me": an offer. */
+const OFFER = /^\W*if\b[^.?!]*\btell me\b(?! (?:when|which|whether|what|if|to)\b)/i;
 const NOT_ASKED =
-  /\b(?:nothing|no one|none|not|n't|never|without|no)\b[^.?!]{0,40}\b(?:need|needs|for you|from you|waiting on you)\b|nothing (?:here )?(?:needs|for) you|if (?:it|one|something) needs you|before|yesterday/i;
+  /(?:\b(?:nothing|no one|none|not|never|without|no)|n't)\b[^.?!,;]{0,40}\b(?:need|needs|for you|from you|waiting on you)\b|\bonly need you\b|\bask (?:you )?for your\b|\byesterday\b|\b(?:as|by|keep|kept|matched|recorded|covers?) your (?:decision|approval|ok)\b|\byour (?:decision|approval|ok) (?:is recorded|was|covered)\b|\b(?:list|section|heading|panel)\b[^.?!]{0,40}\bneeds? you\b|^\W*needs you (?:is|now|only|shows?|has|lists?)\b/i;
 const ASKS =
-  /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|waiting (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|your (?:call|decision|ok|approval|go-ahead|confirmation)\b|you(?:'ll| still)? need to|(?:when|once|until|after|if) you (?:approve|say|tell me|confirm|answer|decide|'?ve (?:pushed|approved)|give)|up to you|you decide|tell me (?:when|which|if|whether|to)|your .{0,30} is still pending)/i;
+  /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|wait(?:s|ing)? (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|your (?:call|decision|ok|approval|go-ahead|confirmation)\b|you(?:'ll| still)? need to|up to you|you decide\b|your .{0,30} is still pending)|(?:^|[,;:.—–-]|\b(?:please|just|then|and|so|or|also|otherwise) )\W{0,4}(?:tell me|dime|me diga|diga-me)(?!\p{L})|(?<!\p{L})(?:(?:necesito|preciso d[ae]|esper(?:o|ando)|aguard(?:o|ando)|falta) (?:a )?(?:tu|sua|su)(?!\p{L})|(?:necesito|preciso) que )/iu;
 const QUESTION =
-  /\b(?:should|shall|do|can|may|could) (?:i|we)\b|\b(?:do|would|did|are|can|could|will) you\b|want me|okay|\bok\b|which|agree|¿|\bor\b|is (?:this|that|it)/i;
+  /\b(?:should|shall|do|can|may|could) (?:i|we)\b|\b(?:do|would|did|are|can|could|will) you\b|want me|okay|\bok\b|which|agree|¿|\bor\b|is (?:this|that|it)|(?<!\p{L})(?:posso|podemos|devo|quer|você|qual|prefere)(?!\p{L})/iu;
+/** The answer itself says that nothing waits: "nothing else" and "nothing except" say that something does. */
+const NOTHING_WAITS =
+  /\bnothing (?!else|more)(?:[^.?!,\n]{0,30} )?(?:needs (?:you|your)|(?:waits|is waiting) (?:for|on) you|(?:is )?(?:for|needed from) you)\b(?![^.?!\n]*\b(?:but|except|besides|unless)\b)|needs you\W{0,12}(?:nothing|none|nada)\b(?! (?:else|more|but|except))|(?<!\p{L})(?:no necesito nada|não preciso de nada|nada (?:te necesita|precisa de você))(?!\p{L})(?![^.?!\n]*(?<!\p{L})(?:salvo|excepto|exceto|menos)(?!\p{L}))/iu;
 
 /** Languages of a code block that is typed into a shell. */
 const SHELL =
@@ -187,10 +209,22 @@ const ends = (own: Level, next: Level): boolean => {
   return "hash" in next && next.hash <= own.hash;
 };
 
-const asking = (sentence: string, nearEnd: boolean): boolean =>
-  sentence.length > 5 &&
-  ((ASKS.test(sentence) && !NOT_ASKED.test(sentence)) ||
-    (nearEnd && /\?[*_ )]*$/.test(sentence) && QUESTION.test(sentence)));
+/** Whether the sentence itself puts something to the person: not a clause beside it, not quoted words. */
+const states = (said: string): boolean => {
+  if (CLEFT.test(said) || WAITS.test(said) || (HOLDS.test(said) && HELD.test(said))) return true;
+  if (OFFER.test(said)) return false;
+  const main = said.replace(ASIDE, "");
+  return ASKS.test(main) && !NOT_ASKED.test(main);
+};
+
+/** `open`: where a question is still one; `quiet`: the answer says that nothing waits. */
+const asking = (sentence: string, open: boolean, quiet = false): boolean => {
+  const said = plain(sentence.replace(BULLET, "$2").replace(QUOTED, "…"));
+  return (
+    said.length > 5 &&
+    ((open && /\?[_ )]*$/.test(said) && QUESTION.test(said)) || (!quiet && states(said)))
+  );
+};
 
 const sentences = (paragraph: string): string[] =>
   paragraph.split(/(?<=[.?!])\s+|\n/).map((sentence) => sentence.trim());
@@ -345,8 +379,9 @@ export const readList = (text: string, mask = same): AskList | null => {
 
 /** The sentences that ask the person something: an open question near the end, or "needs your OK". */
 export const readSentences = (text: string, mask = same): Ask[] => {
-  const paragraphs = [...spoken(text)]
-    .filter((line) => typeof line === "string")
+  const lines = [...spoken(text)].filter((line) => typeof line === "string");
+  const quiet = NOTHING_WAITS.test(lines.join("\n"));
+  const paragraphs = lines
     // "**Needs you**: nothing" is no ask; with asks under it, readList has them.
     .filter((line) => !HEADING.test(line) && !BARE_NEEDS_YOU.test(line))
     .join("\n")
@@ -354,7 +389,7 @@ export const readSentences = (text: string, mask = same): Ask[] => {
     .filter((paragraph) => paragraph.trim());
   return paragraphs.flatMap((paragraph, at) =>
     sentences(paragraph)
-      .filter((sentence) => asking(sentence, at >= paragraphs.length - 3))
+      .filter((sentence) => asking(sentence, at >= paragraphs.length - 3, quiet))
       .map((sentence) => askOf(mask(sentence.replace(BULLET, "$2")))),
   );
 };

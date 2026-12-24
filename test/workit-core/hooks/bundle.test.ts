@@ -276,7 +276,10 @@ const HOOK_ENTRIES = [
 // What the review of #1352 left (2026-12-24, Bun 1.4.5): the end that an agent called and the count of
 // the stops, both for the machine, take core run from 748,288 B to 748,925 B (+637 B). The ceiling is
 // core run plus 2 KiB.
-const BUDGET = 750_973;
+// Only what asks the person is a guess (2026-12-24, Bun 1.4.5): the clauses, quotes and waits that the
+// reader of sentences tells apart, in three languages, take core run from 749,833 B to 752,056 B
+// (+2,223 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 754_104;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

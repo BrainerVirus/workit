@@ -75,8 +75,10 @@ them, per session, in the ledger:
 - the **Needs you** list at the end of an answer (the session contract asks the
   agent for it), each line with the agent's recommendation;
 - the questions of the host's question tool (Claude Code, OpenCode);
-- in an answer without a list, the sentences that ask you something. They are
-  read from the text, so they carry a `?`.
+- in an answer without a list, the sentences that ask you something: a direct
+  question, or an order or a wait such as "I need your approval". They are read
+  from the text, so they carry a `?`. An answer that says that nothing needs you
+  gives only its direct questions.
 
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
