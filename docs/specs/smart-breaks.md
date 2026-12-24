@@ -77,6 +77,23 @@ The compaction's request asks for one more kind, a dropped approach with its rea
 `ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows two lines, both after the break: a line before it would cost a model turn, and OpenCode itself shows that it compacts.
 L: the line of `ask` waits in the session's inbox, so a `/compact` typed right after it is followed by one short model turn.
 
+## Proof
+
+Live on 2.6.7, isolated, the built plugin, scripted providers, sessions of 410,000 tokens as the provider says:
+
+| Given | Then |
+| --- | --- |
+| `auto`, a helper and a command at work | one compaction 181 s after the last typed message |
+| during it a typed message, a queued one, the end of the command and the helper's result | each delivered once, after it, those that steer first |
+| the first answer after it | the recap was in its request: both questions and both helpers with their ids |
+| the request of the compaction | its messages start with all of the last request's; so do the five requests after a compaction and the next compaction |
+| a message 150 s after the last one | it went first, no break then |
+| "go on" with a helper by its id after a compaction | the same helper went on |
+| SIGKILL during an automatic break | the whole context is back, the message sent before the crash and the one after it are delivered once, no second break |
+| `claude-agent` (its own process, a scripted API) | the same break, both lines in one notice |
+
+`test/workit-opencode/breaks.test.ts` holds the 20 requests after a break.
+
 ## The setting
 
 `breaks` in `config.json`: a mode, or a `default` and one per workspace name. `workit breaks --set ask|auto|off [--workspace]`.

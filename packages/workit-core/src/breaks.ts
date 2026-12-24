@@ -26,7 +26,7 @@ const TYPED_MS = 3 * MINUTE;
 /** So long after the last answer it is a pause. */
 const PAUSE_MS = 4 * MINUTE;
 /** The provider keeps the cached context for five minutes; later the break itself would pay for all of it. */
-const WARM_MS = 4 * MINUTE + 50_000;
+export const WARM_MS = 4 * MINUTE + 50_000;
 /** A break that leaves more than this part brought too little. */
 const LEFT = 0.7;
 /** Two breaks within so many requests: something fills the context again at once. */

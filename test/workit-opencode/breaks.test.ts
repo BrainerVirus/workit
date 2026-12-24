@@ -41,12 +41,18 @@ const used = (tokens: number) => ({
   reasoning: 0,
   cache: { read: tokens - 100, write: 0 },
 });
+const answer = (tokens: number, created: number) => ({
+  type: "assistant",
+  model: MODEL,
+  tokens: used(tokens),
+  time: { created },
+});
 /** One run of `tokens` that the person's message, `typed` ms ago, may have started. */
 const run = async (host: Host, tokens: number, typed?: number): Promise<void> => {
   const now = Date.now();
   await host.emit("session.execution.started", { sessionID: LEAD });
   if (typed !== undefined) host.state.stored.push({ type: "user", time: { created: now - typed } });
-  host.state.stored.push({ type: "assistant", tokens: used(tokens), time: { created: now } });
+  host.state.stored.push(answer(tokens, now));
   host.state.time = { created: 1, updated: now, busy: now - 5, idle: now };
   await host.emit("session.step.ended", { sessionID: LEAD, tokens: used(tokens) });
   await host.emit("session.execution.succeeded", { sessionID: LEAD });
@@ -107,7 +113,7 @@ test("Given a large session that was idle for hours when OpenCode started again,
   const { root } = standingRepo();
   const now = Date.now();
   const host = await boot(root, "auto", {
-    stored: [{ type: "assistant", tokens: used(410_000), time: { created: 1 } }],
+    stored: [answer(410_000, 1)],
     time: { created: 1, updated: 1, busy: now - 9_000_000, idle: now - 8_000_000 },
   });
   await Bun.sleep(60);
@@ -118,6 +124,24 @@ test("Given a large session that was idle for hours when OpenCode started again,
   await host.emit("session.execution.succeeded", { sessionID: LEAD });
   await Bun.sleep(60);
   expect(host.state.compacted).toHaveLength(1);
+});
+
+test("Given two instances of the plugin on one checkout, Then only one of them compacts", async () => {
+  const { root } = standingRepo();
+  const now = Date.now();
+  const known = {
+    stored: [answer(410_000, now)],
+    time: { created: 1, updated: now, busy: now - 5, idle: now },
+  };
+  const hosts = [await boot(root, "auto", known), await boot(root, null, known)];
+  await Promise.all(
+    hosts.map(async (host) => {
+      await host.emit("session.step.ended", { sessionID: LEAD, tokens: used(410_000) });
+      await host.emit("session.execution.succeeded", { sessionID: LEAD });
+    }),
+  );
+  await Bun.sleep(100);
+  expect(hosts.flatMap(({ state }) => state.compacted)).toHaveLength(1);
 });
 
 test("Given a message of the person, typed or queued, before the break began, Then it goes first and the break is dropped", async () => {

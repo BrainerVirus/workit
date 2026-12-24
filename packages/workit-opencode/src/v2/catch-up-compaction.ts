@@ -147,7 +147,8 @@ export const createCompactions = (root: string) => {
       if (!recap) return true;
       keep(recaps, session.id, recap);
       const at = all.findIndex(({ id }) => id === recap.at);
-      if (at >= 0 && recap.text)
+      // Another instance of this plugin may have put it there.
+      if (at >= 0 && recap.text && textOf(all[at + 1] ?? {}) !== recap.text)
         all.splice(at + 1, 0, { role: "user", content: [{ type: "text", text: recap.text }] });
       return made;
     },

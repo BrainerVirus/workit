@@ -13,6 +13,7 @@ import {
   landedSince,
   nextMoment,
   readBreak,
+  WARM_MS,
   writeBreak,
   type BreakFacts,
 } from "@workit-dev/core/src/breaks";
@@ -20,18 +21,22 @@ import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import type { HookInput, HostWork } from "@workit-dev/core/hooks";
 
 type Tokens = { input: number; output: number; cache: { read: number; write: number } };
+type Model = { id: string; providerID: string };
 type Stored = {
   id?: string;
   type?: string;
   /** Of a compaction; one that failed stays in the list. */
   status?: string;
   tokens?: Tokens;
+  /** Of an answer: the one it came from. */
+  model?: Model;
   time?: { created?: number };
 };
 type Session = {
   id: string;
   parentID?: string;
-  model?: { id: string; providerID: string };
+  /** Absent while the session runs on the default one (2.6.7). */
+  model?: Model;
   running?: boolean;
   outcome?: string;
   idle?: number;
@@ -91,7 +96,8 @@ export const createBreaks = (
       ctx.session.context({ sessionID: session.id }),
     ]);
     const messages = context as readonly Stored[];
-    const { model, idle } = session;
+    const { idle } = session;
+    const model = session.model ?? messages.findLast((each) => each.tokens)?.model;
     const limit = models.find(
       ({ id, providerID }) => id === model?.id && providerID === model.providerID,
     )?.limit;
@@ -139,12 +145,14 @@ export const createBreaks = (
     if (mode === "ask") {
       // Once per piece that landed, and once between two compactions without one.
       const said = `${last} ${facts.piece ?? ""}`;
-      if (state.said === said || !writeBreak(input, { ...state, said })) return;
+      if (readBreak(input).said === said || !writeBreak(input, { ...state, said })) return;
       await show(sessionID, askLine(facts.tokens, configuredLocale()));
       return;
     }
     // Written first: a crash from here on brings no second break at this moment.
-    if (!writeBreak(input, breakBegins(facts, state))) return;
+    // Read again: another instance of this plugin may have looked at the same time.
+    if (readBreak(input).idle === facts.idle || !writeBreak(input, breakBegins(facts, state)))
+      return;
     going.set(sessionID, { at: now, before: facts.tokens, piece: facts.piece });
     // `queue`: a message that comes at this very moment still goes first.
     await ctx.session.compact({ sessionID, delivery: "queue" });
@@ -191,7 +199,8 @@ export const createBreaks = (
     resume: async (): Promise<void> => {
       try {
         const { data } = await ctx.session.list({ directory: root, limit: RECENT });
-        for (const { id, parentID } of data) if (parentID === undefined) safely(String(id));
+        for (const { id, parentID, time } of data)
+          if (parentID === undefined && Date.now() - (time.idle ?? 0) < WARM_MS) safely(String(id));
       } catch {
         // No break until the next run ends.
       }

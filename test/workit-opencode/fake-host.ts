@@ -61,9 +61,9 @@ export const fakeHost = async (
     list: async () => ({ data: [] }),
     transform: async (fn: (editor: unknown) => void) => fn(registry),
   };
+  /** On the default model 2.6.7 names none here, only on each answer. */
   const session = (id: string) => ({
     id,
-    model: state.model,
     time: state.time,
     outcome: state.outcome,
     location: { directory: root },
