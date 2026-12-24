@@ -6,6 +6,7 @@
 // so `workit` calls on the Bash tool know their host. The core resends
 // per-turn task context only when it changed (descriptor turnResend on-change).
 import { appendFileSync } from "node:fs";
+import { REQUESTS_EVENT, requestsStep } from "./requests";
 import { stalePluginNotice } from "./stale-plugin";
 import { claudeCodeAdapter, hookOutput, type HostAdapter } from "@workit-dev/core/hooks";
 import {
@@ -93,6 +94,11 @@ export async function runClaudeHook(
     raw = input === null ? undefined : JSON.parse(input || "{}");
   } catch {
     raw = undefined;
+  }
+  // Asked by this plugin's own mod, not by Claude Code.
+  if (isRecord(raw) && raw.hook_event_name === REQUESTS_EVENT) {
+    stdout.write(`${JSON.stringify(requestsStep(raw))}\n`);
+    return 0;
   }
   // doctor's hook_runs; the launcher's fast path answers before this runs and is not counted.
   recordHookRun(

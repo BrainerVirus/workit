@@ -70,6 +70,7 @@ import {
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
 import { registerCommands, registerSkills } from "./registry";
+import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
@@ -96,6 +97,8 @@ type V2Session = {
   busy?: number;
   idle?: number;
   updated?: number;
+  /** When somebody last looked at it on a screen. */
+  viewed?: number;
   /** An undo the next prompt will commit, which also deletes messages sent before that. */
   undoStaged?: boolean;
 };
@@ -124,6 +127,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       busy: session.time?.busy,
       idle: session.time?.idle,
       updated: session.time?.updated,
+      viewed: session.time?.viewed,
       undoStaged: session.revert !== undefined,
     };
   } catch {
@@ -603,13 +607,27 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
-  await ctx.session.hook("prompt", (event) =>
-    updateClaude(String(event.sessionID), {
+  const generate = generateIn(ctx);
+  const requests =
+    generate &&
+    createRequests(root, {
+      session: async (sessionID) => {
+        const session = await sessionFacts(ctx, sessionID);
+        return session && sameWorkspace(root, session.directory) ? session : null;
+      },
+      models: async () => (await ctx.model.list()).data,
+      lastAnswer: async (sessionID) => lastAssistantText(await ctx.session.context({ sessionID })),
+      generate: async (prompt, model, signal) =>
+        (await generate.text({ prompt, model }, { signal })).text,
+    });
+  await ctx.session.hook("prompt", (event) => {
+    void requests?.typed(String(event.sessionID), event.prompt.text, String(event.messageID));
+    return updateClaude(String(event.sessionID), {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
-    }),
-  );
+    });
+  });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
@@ -700,6 +718,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.viewed") void requests?.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(event.data.sessionID, event.data.text);
           if (event.type === "session.shell.started") {
