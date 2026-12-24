@@ -44,11 +44,20 @@ const XDG_DEFAULTS = {
   cache: [".cache"],
 };
 
+/** The account's home on record: `os.homedir()` gives an empty $HOME back as it is. "" for an account without a record. */
+const recordedHome = () => {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return "";
+  }
+};
+
 /**
  * The user's home: $HOME, else %USERPROFILE%, else the OS record.
  * @param {NodeJS.ProcessEnv} env
  */
-export const userHome = (env) => env.HOME || env.USERPROFILE || os.homedir();
+export const userHome = (env) => env.HOME || env.USERPROFILE || os.homedir() || recordedHome();
 
 /**
  * The kind's XDG base when set to an absolute path (the spec ignores a relative one).

@@ -10,11 +10,6 @@ use wk_core::store_dir::{Platform, data_dir, gate_dir, store_dir};
 
 const FIXTURE: &str = include_str!("../../../test/fixtures/store-dir.json");
 
-/// Known fault of `userHome` in `workit-paths.mjs`: Node's `os.homedir()` gives
-/// an empty `HOME` back, so the path is relative. Remove this once it goes on to
-/// `os.userInfo().homedir`; both answers pass until then.
-const EMPTY_HOME: &str = "Linux, an empty variable counts as unset";
-
 fn cases() -> Vec<Value> {
     serde_json::from_str(FIXTURE).unwrap()
 }
@@ -82,9 +77,6 @@ fn typescript_names_the_directories_of_the_fixture() {
         } else if (platform(case) == Platform::Windows) == cfg!(windows) {
             // Node asks the system itself, which knows only its own account.
             let data = data.replace(text(case, "account_home"), text(&found, "home"));
-            if name == EMPTY_HOME && answer["data"] == ".local/share/workit" {
-                continue;
-            }
             assert_eq!(answer["data"], data, "data: {name}");
         }
     }
