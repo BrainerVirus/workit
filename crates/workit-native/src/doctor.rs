@@ -3,18 +3,25 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use wk_core::{sqlite, store_dir::store_dir};
+use wk_core::sqlite;
+use wk_core::store_dir::{self, Platform};
 use wk_store::filesystem;
 
 use crate::Failure;
 
+/// The store's directory for this process, whether it exists or not.
+pub fn store_dir() -> Result<PathBuf, Failure> {
+    let home = env::home_dir();
+    let dir = store_dir::store_dir(Platform::CURRENT, |name| env::var_os(name), home.as_deref())
+        .ok_or("no home directory: set HOME or WORKIT_STORE_DIR")?;
+    Ok(std::path::absolute(dir)?)
+}
+
 /// Prints the report; `false` when the store could not work here.
 pub fn run() -> Result<bool, Failure> {
-    let store = store_dir(|name| env::var_os(name), cfg!(windows), env::home_dir())
-        .ok_or("no home directory: set HOME or WORKIT_STORE_DIR")?;
-    let store = std::path::absolute(store)?;
+    let store = store_dir()?;
     // The store is not created here, so its nearest existing parent answers.
     let existing = store
         .ancestors()

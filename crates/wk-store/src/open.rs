@@ -21,7 +21,7 @@ const DATABASE: &str = "workit.db";
 /// with its process, so a killed one leaves nothing to clean up.
 const LOCK: &str = "workit.db.lock";
 /// How long a writer waits for another one.
-const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 
 /// The open store, at a version this build may write.
 #[derive(Debug)]
@@ -204,7 +204,7 @@ fn usable(db: &Connection, migrations: &[Migration]) -> Result<Versions, Why> {
 
 /// Keeps `-wal` and `-shm` on disk after the last close: without them a
 /// process that may only read cannot open the database at all.
-fn keep_wal(db: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn keep_wal(db: &Connection) -> rusqlite::Result<()> {
     db.file_control(None::<&str>, FileControl::PersistWal(&mut 1))
 }
 
@@ -247,7 +247,7 @@ pub(crate) fn beside(path: &Path) -> [PathBuf; 2] {
 }
 
 /// Refuses a file that SQLite would follow, share or start afresh.
-fn check_file(path: &Path) -> Result<(), Why> {
+pub(crate) fn check_file(path: &Path) -> Result<(), Why> {
     let [wal, shm] = beside(path);
     // These first: SQLite makes them only once the database has a page. So an
     // empty database beside one is a lost one, and SQLite would delete the WAL

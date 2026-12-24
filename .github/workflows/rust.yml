@@ -1,20 +1,24 @@
 name: Rust
 
-# The native crates (docs/agents/native.md). Its own workflow, and no required
-# check: `bun run check` and ci.yml need no Rust. It publishes nothing.
+# The native crates (docs/agents/native.md). `bun run check` and ci.yml need no
+# Rust. It publishes nothing. On a PR it always runs, so that "native gate" can
+# be a required check: a PR without Rust only gets `changes` and the gate.
 on:
   push:
     branches: [main]
-    paths: &paths
+    # As RUST in the job `changes`.
+    paths:
       - "crates/**"
       - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "deny.toml"
       - "rust-toolchain.toml"
+      - "test/fixtures/store-dir.json"
+      - "packages/workit-core/src/core/workit-paths.mjs"
       - ".github/workflows/rust.yml"
   pull_request:
     branches: [main]
-    paths: *paths
   workflow_dispatch:
 
 permissions: {}
@@ -26,10 +30,53 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   NODE_CURRENT: "24.22.3"
+  CARGO_DENY_VERSION: "0.22.3"
+  CARGO_DENY_SHA256: "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
 
 jobs:
+  # Fails open: only a PR whose files are known to hold no Rust skips the rest.
+  changes:
+    name: native changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          # The PR merge commit and its first parent (the base tip).
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Look for Rust among the changed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          # As `paths` of the push trigger. The store's tests run
+          # workit-paths.mjs beside the Rust that names the same directory.
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/store-dir\.json|packages/workit-core/src/core/workit-paths\.mjs|\.github/workflows/rust\.yml)$)'
+        run: |
+          set -euo pipefail
+          rust=true
+          if [[ "$EVENT" == pull_request ]]; then
+            # --no-renames lists both sides of a move; -z leaves a name that is
+            # not ASCII as it is, without quotes before `crates/`.
+            files=$(git diff -z --no-renames --name-only HEAD^1 HEAD | tr '\0' '\n')
+            printf '%s\n' "$files"
+            # 1 is "no line matches"; anything above is an error of grep.
+            found=0
+            grep -qaE "$RUST" <<<"$files" || found=$?
+            if [[ -n "$files" && "$found" == 1 ]]; then rust=false; fi
+          fi
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+
   native:
     name: native ${{ matrix.name }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -119,6 +166,9 @@ jobs:
           {
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
+            # 3: no store yet, as on every runner.
+            # shellcheck disable=SC2016
+            report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'
             report "store-probe" "$BINARY" store-probe "$RUNNER_TEMP/probe"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -151,3 +201,58 @@ jobs:
           path: ${{ env.BINARY }}
           if-no-files-found: error
           retention-days: 14
+
+  # Known holes, licenses and sources of the dependencies (deny.toml). It keeps
+  # no cache: it builds nothing.
+  deny:
+    name: native cargo deny
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - name: Install cargo-deny
+        run: |
+          set -euo pipefail
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/cargo-deny.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/${name}.tar.gz"
+          echo "${CARGO_DENY_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "${name}/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check the dependencies
+        run: cargo deny --locked check
+
+  gate:
+    name: native gate
+    needs: [changes, native, deny]
+    # Always runs, so a failed or cancelled leg fails this check instead of
+    # skipping it (a skipped check counts as passing).
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every native job
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RUST: ${{ needs.changes.outputs.rust }}
+          LEGS: ${{ needs.native.result }} ${{ needs.deny.result }}
+        run: |
+          echo "changes: $CHANGES (rust=$RUST), native and deny: $LEGS"
+          if [[ "$CHANGES" != success ]]; then exit 1; fi
+          if [[ "$LEGS" == "success success" ]]; then exit 0; fi
+          if [[ "$LEGS" == "skipped skipped" && "$RUST" == false ]]; then exit 0; fi
+          exit 1

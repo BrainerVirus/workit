@@ -1,0 +1,294 @@
+[
+  {
+    "name": "Linux, nothing set but HOME",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me"
+    },
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, no variable at all: the account's home",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {},
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, XDG_DATA_HOME moves the store and not the gate",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me",
+      "XDG_DATA_HOME": "/data/xdg"
+    },
+    "data": "/data/xdg/workit",
+    "store": "/data/xdg/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, a relative XDG_DATA_HOME is ignored",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me",
+      "XDG_DATA_HOME": "xdg"
+    },
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, a drive letter is a relative path",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me",
+      "XDG_DATA_HOME": "C:\\xdg"
+    },
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, an empty variable counts as unset",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "",
+      "XDG_DATA_HOME": "",
+      "WORKIT_STORE_DIR": ""
+    },
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, a moved HOME does not move the gate",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/tmp/fake/",
+      "USERPROFILE": "/not/used"
+    },
+    "data": "/tmp/fake/.local/share/workit",
+    "store": "/tmp/fake/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, WORKIT_STORE_DIR names the store itself",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me",
+      "XDG_DATA_HOME": "/data/xdg",
+      "WORKIT_STORE_DIR": "/mnt/store"
+    },
+    "data": "/data/xdg/workit",
+    "store": "/mnt/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux ignores LOCALAPPDATA",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me",
+      "LOCALAPPDATA": "/local"
+    },
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "macOS, nothing set but HOME: as Linux, not Library",
+    "platform": "macos",
+    "account_home": "/Users/me",
+    "env": {
+      "HOME": "/Users/me"
+    },
+    "data": "/Users/me/.local/share/workit",
+    "store": "/Users/me/.local/share/workit/store",
+    "gate": "/Users/me/.local/share/workit/store"
+  },
+  {
+    "name": "macOS, XDG_DATA_HOME moves the store and not the gate",
+    "platform": "macos",
+    "account_home": "/Users/me",
+    "env": {
+      "HOME": "/Users/me",
+      "XDG_DATA_HOME": "/Volumes/data"
+    },
+    "data": "/Volumes/data/workit",
+    "store": "/Volumes/data/workit/store",
+    "gate": "/Users/me/.local/share/workit/store"
+  },
+  {
+    "name": "macOS, WORKIT_STORE_DIR names the store itself",
+    "platform": "macos",
+    "account_home": "/Users/me",
+    "env": {
+      "WORKIT_STORE_DIR": "/Volumes/store"
+    },
+    "data": "/Users/me/.local/share/workit",
+    "store": "/Volumes/store",
+    "gate": "/Users/me/.local/share/workit/store"
+  },
+  {
+    "name": "Windows, LOCALAPPDATA in its usual place",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "LOCALAPPDATA": "C:\\Users\\me\\AppData\\Local"
+    },
+    "data": "C:\\Users\\me\\AppData\\Local\\workit",
+    "store": "C:\\Users\\me\\AppData\\Local\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, no variable at all: the account's home",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {},
+    "data": "C:\\Users\\me\\AppData\\Local\\workit",
+    "store": "C:\\Users\\me\\AppData\\Local\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, a moved LOCALAPPDATA does not move the gate",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "LOCALAPPDATA": "D:\\Local"
+    },
+    "data": "D:\\Local\\workit",
+    "store": "D:\\Local\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, HOME comes before USERPROFILE",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "HOME": "D:\\home",
+      "USERPROFILE": "C:\\Users\\me"
+    },
+    "data": "D:\\home\\AppData\\Local\\workit",
+    "store": "D:\\home\\AppData\\Local\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, XDG_DATA_HOME wins over LOCALAPPDATA",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "LOCALAPPDATA": "C:\\Users\\me\\AppData\\Local",
+      "XDG_DATA_HOME": "D:/xdg"
+    },
+    "data": "D:\\xdg\\workit",
+    "store": "D:\\xdg\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, a path from the root of the drive is absolute",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "XDG_DATA_HOME": "\\xdg"
+    },
+    "data": "\\xdg\\workit",
+    "store": "\\xdg\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, a path relative to a drive's directory is ignored",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "XDG_DATA_HOME": "D:xdg"
+    },
+    "data": "C:\\Users\\me\\AppData\\Local\\workit",
+    "store": "C:\\Users\\me\\AppData\\Local\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, WORKIT_STORE_DIR names the store itself",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "WORKIT_STORE_DIR": "E:\\store"
+    },
+    "data": "C:\\Users\\me\\AppData\\Local\\workit",
+    "store": "E:\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Linux, dots and double slashes are folded",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home//x/../me/."
+    },
+    "data": "/home/me/.local/share/workit",
+    "store": "/home/me/.local/share/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Linux, no path goes above the root",
+    "platform": "linux",
+    "account_home": "/home/me",
+    "env": {
+      "HOME": "/home/me",
+      "XDG_DATA_HOME": "/../a/../../data/"
+    },
+    "data": "/data/workit",
+    "store": "/data/workit/store",
+    "gate": "/home/me/.local/share/workit/store"
+  },
+  {
+    "name": "Windows, dots are folded",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "LOCALAPPDATA": "D:/x\\..\\.\\Local\\"
+    },
+    "data": "D:\\Local\\workit",
+    "store": "D:\\Local\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, no path goes above the drive",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "XDG_DATA_HOME": "D:\\..\\..\\data"
+    },
+    "data": "D:\\data\\workit",
+    "store": "D:\\data\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  },
+  {
+    "name": "Windows, no path goes above a share",
+    "platform": "windows",
+    "account_home": "C:\\Users\\me",
+    "env": {
+      "USERPROFILE": "C:\\Users\\me",
+      "XDG_DATA_HOME": "\\\\server\\share\\..\\data"
+    },
+    "data": "\\\\server\\share\\data\\workit",
+    "store": "\\\\server\\share\\data\\workit\\store",
+    "gate": "C:\\Users\\me\\AppData\\Local\\workit\\store"
+  }
+]
