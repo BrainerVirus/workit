@@ -676,7 +676,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         recordQuestions(input, event.questions);
       }
       if (event.agentInput && input.host === "claude_code")
-        return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
+        return spawnDecision(
+          descriptor,
+          input.cwd,
+          event.agentInput,
+          input.permissionMode,
+          input.session.id,
+        );
       return NONE;
     case "question.post":
       recordAnswers(input, event.questions, event.answers);

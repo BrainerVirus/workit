@@ -3,8 +3,9 @@
 // resets 7pm (America/Santiago)`, its 5-hour and per-model limits, OpenAI's
 // usage limit, a 429 quota or a long retry-after) marks the provider
 // exhausted until the parsed reset, else until `models.limitWindow` (default
-// 5h) has passed. A short 429 rate limit is not a usage limit. A turn that
-// began after the mark and succeeded ends it before that.
+// 5h) has passed. A short 429 rate limit is not a usage limit. What the text
+// says of its reach (one model, one Claude family, the account) goes with the
+// mark: a later answer of a model that it covers ends it (core/model-fallback.ts).
 //
 // Claude Code: the Agent hook (agent-model.ts) reads the tails of this
 // project's recent transcripts, where a dead worker's last assistant entry is
@@ -18,12 +19,14 @@ import {
   exhaustedProviders,
   firstSighting,
   liftExhausted,
+  limitScope,
   limitWindowMs,
   markExhausted,
   promptKey,
   providerOf,
   shortTime,
 } from "../core/model-fallback";
+import { redactProse } from "../forge/redact";
 
 export type UsageLimit = {
   /** The provider the text names, else null (the caller knows the model). */
@@ -186,14 +189,14 @@ export const parseUsageLimit = (text: string, now: Date = new Date()): UsageLimi
   const longRateLimit =
     RATE_LIMIT.test(text) && resetAt !== null && resetAt.getTime() - now.getTime() >= LONG_WAIT_MS;
   if (!limit && !longRateLimit) return null;
-  const family = /\b(opus|sonnet|fable|haiku) limit\b/iu.exec(text)?.[1]?.toLowerCase() ?? null;
-  return { provider: providerIn(text), family, resetAt };
+  const provider = providerIn(text);
+  return { provider, family: limitScope(text, provider ?? "").family, resetAt };
 };
 
 const QUOTE_MAX = 300;
 /** The error's first line as a note quotes it. */
 const quoted = (text: string): string => {
-  const line = text.trim().split("\n")[0] ?? "";
+  const line = redactProse(text.trim().split("\n")[0] ?? "");
   return line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line;
 };
 
@@ -226,7 +229,7 @@ export const recordUsageLimit = (
   const now = context.now ?? new Date();
   const limit =
     parseUsageLimit(text, now) ??
-    (context.quota ? { provider: providerIn(text), family: null, resetAt: null } : null);
+    (context.quota ? { provider: providerIn(text), resetAt: null } : null);
   if (!limit) return null;
   const resetAt =
     limit.resetAt ?? (context.retryAfterMs ? new Date(now.getTime() + context.retryAfterMs) : null);
@@ -235,16 +238,16 @@ export const recordUsageLimit = (
     limit.provider ??
     providerOf("", context.host);
   if (!provider) return null;
-  const family = limit.family ?? null;
-  // OpenCode's claude-agent provider runs on the same subscription limits.
-  const perFamily = provider === "anthropic" || provider === "claude-agent";
-  const key = family && perFamily ? `${provider}/${family}` : provider;
+  const { family, ...scope } = limitScope(text, provider, context.model ?? null);
+  const alone =
+    scope.covers === "model" ? context.model?.toLowerCase().replace(/^[^/]*\//u, "") : family;
+  const key = alone ? `${provider}/${alone}` : provider;
   const until =
     resetAt && resetAt.getTime() > now.getTime()
       ? resetAt
       : new Date(now.getTime() + limitWindowMs(context.cwd));
   const reason = quoted(text);
-  const entry = markExhausted(key, until, reason, now);
+  const entry = markExhausted(key, until, reason, now, undefined, scope);
   return { provider, key, until: entry.until, reason };
 };
 
@@ -329,19 +332,23 @@ const isApiError = (entry: Entry): boolean =>
 
 /**
  * The last assistant entry of a transcript tail when it is an API error
- * (its text and when it came), else null: a
+ * (its text, when it came and the model that ran), else null: a
  * worker's own report that mentions a limit is not one.
  */
-const lastApiError = (text: string): { text: string; at: number } | null => {
-  const lines = text.split("\n").filter(Boolean).toReversed();
-  for (const line of lines) {
-    const entry = parse(line);
-    if (entry?.type !== "assistant") continue;
-    return isApiError(entry)
-      ? { text: textOf(entry.message), at: Date.parse(String(entry.timestamp)) }
-      : null;
-  }
-  return null;
+const lastApiError = (text: string): { text: string; at: number; model: string | null } | null => {
+  const answers = text
+    .split("\n")
+    .map(parse)
+    .filter((entry): entry is Entry => entry?.type === "assistant");
+  const last = answers.at(-1);
+  if (!last || !isApiError(last)) return null;
+  const ran = answers.findLast((entry) => !isApiError(entry))?.message;
+  const model = (ran as { model?: unknown } | undefined)?.model;
+  return {
+    text: textOf(last.message),
+    at: Date.parse(String(last.timestamp)),
+    model: typeof model === "string" ? model : null,
+  };
 };
 
 /**
@@ -453,7 +460,12 @@ export const scanClaudeTranscripts = (
       const at = last && last.at > 0 && last.at < now.getTime() ? new Date(last.at) : now;
       if (!last || !parseUsageLimit(last.text, at)) continue;
       if (!firstSighting(`${file}:${stat.size}`, now)) continue;
-      const seen = recordUsageLimit(last.text, { cwd, host: "claude_code", now: at });
+      const seen = recordUsageLimit(last.text, {
+        cwd,
+        host: "claude_code",
+        model: last.model,
+        now: at,
+      });
       if (seen) deaths.push({ file, worker, seen });
     } catch {
       // An unreadable transcript is skipped.

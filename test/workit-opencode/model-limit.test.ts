@@ -37,14 +37,24 @@ const hearing = () => {
 
 test("Given claude-agent exhausted for 5 days, When a step sent after the mark is answered, Then the mark is gone", async () => {
   const now = Date.now();
-  markExhausted("claude-agent", new Date(now + 5 * 24 * 60 * MINUTE), "limit", new Date(now));
+  markExhausted(
+    "claude-agent",
+    new Date(now + 5 * 24 * 60 * MINUTE),
+    "You've hit your weekly limit",
+    new Date(now),
+  );
   await hearing()(now + 1);
   expect(keys()).toEqual([]);
 });
 
 test("Given that mark, When a step began before it, fails, writes no token, belongs to another message or provider, Then the mark stays", async () => {
   const now = Date.now();
-  markExhausted("claude-agent", new Date(now + 5 * 24 * 60 * MINUTE), "limit", new Date(now));
+  markExhausted(
+    "claude-agent",
+    new Date(now + 5 * 24 * 60 * MINUTE),
+    "You've hit your weekly limit",
+    new Date(now),
+  );
   const step = hearing();
   await step(now - MINUTE);
   await step(now + 1, { finish: "error" });

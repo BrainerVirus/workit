@@ -173,7 +173,10 @@ const usageReport = (cwd: string, env: NodeJS.ProcessEnv, days: number) => {
 
 type Marks = ReturnType<typeof exhaustedProviders>;
 const markLines = (marks: Marks): string[] =>
-  marks.map((one) => `  ${one.provider}: until ${shortTime(one.until)}  [${one.reason}]`);
+  marks.map(
+    (one) =>
+      `  ${one.provider}: until ${shortTime(one.until)}  [${one.reason}]${one.covers === "unknown" && one.model ? `; hit by ${one.model}` : ""}`,
+  );
 
 /** `models clear`: the limit is over, whatever its reset said. */
 const clear = (args: string[], io: Io): number => {
@@ -190,7 +193,9 @@ const clear = (args: string[], io: Io): number => {
     ...(data.cleared.length
       ? ["cleared (usage limit):", ...markLines(data.cleared)]
       : [`nothing to clear: no usage limit is marked for ${name}`]),
-    ...(data.exhausted.length ? ["still exhausted:", ...markLines(data.exhausted)] : []),
+    ...(data.exhausted.length
+      ? ["still exhausted:", ...markLines(data.exhausted)]
+      : ["still exhausted: none"]),
   ]);
 };
 

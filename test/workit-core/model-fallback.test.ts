@@ -17,8 +17,10 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import {
   claimRedispatch,
+  claimTry,
   clearExhausted,
   exhaustedProviders,
+  exhaustionFor,
   firstSighting,
   liftExhausted,
   LIMITS_FILE,
@@ -472,9 +474,9 @@ const marked = (now: Date): string[] =>
 
 test("G a provider exhausted for 5 days, W a turn that began after the mark succeeds, T the mark is gone; one that began before it changes nothing", () => {
   markExhausted("anthropic", at(120), "weekly limit", at(0));
-  expect(liftExhausted("anthropic/claude-opus-5", "opencode", at(-1), at(1))).toEqual([]);
+  liftExhausted("anthropic/claude-opus-5", "opencode", at(-1), at(1));
   expect(marked(at(1))).toEqual(["anthropic"]);
-  expect(liftExhausted("anthropic/claude-opus-5", "opencode", at(1), at(1))).toEqual(["anthropic"]);
+  liftExhausted("anthropic/claude-opus-5", "opencode", at(1), at(1));
   expect(marked(at(1))).toEqual([]);
   // The limit is hit again: a new mark counts.
   markExhausted("anthropic", at(120), "weekly limit", at(2));
@@ -499,7 +501,7 @@ test("G two sessions that hit limits hours apart, W a turn that began between th
     at(120).toISOString(),
   );
   liftExhausted("anthropic/claude-sonnet-5", "opencode", at(1), at(3));
-  expect(exhaustedProviders(at(3))).toEqual([
+  expect(exhaustedProviders(at(3))).toMatchObject([
     {
       provider: "anthropic",
       until: at(7).toISOString(),
@@ -514,7 +516,7 @@ test("G a limit that is over, W many turns succeed, T the store is written once"
   for (let turn = 1; turn < 20; turn++)
     liftExhausted("anthropic/claude-opus-5", "opencode", at(turn), at(turn));
   const text = readFileSync(path.join(state, LIMITS_FILE), "utf8");
-  expect(text.match(/"lifted"/gu)).toHaveLength(1);
+  expect(text.match(/"answered"/gu)).toHaveLength(1);
 });
 
 test("G every model of a role exhausted, W the lead spawns it again and again, T the limit is named once, and once more after a new one", () => {
@@ -563,4 +565,184 @@ test("G limits marked on two providers and one model, W workit models clear name
   await clear("anthropic");
   expect(marked(new Date())).toEqual([]);
   expect((await clear()).code).toBe(2);
+});
+
+/** A limit as a host reports it: its text and the model that ran. */
+const hit = (text: string, model: string, hours: number, host = "opencode") =>
+  recordUsageLimit(text, { cwd: state, host, model, quota: true, now: at(hours) });
+const runs = (model: string, hours: number) => exhaustionFor(model, "opencode", at(hours)) === null;
+const QUOTA = "You exceeded your current quota. Try again in 5 days.";
+
+test("G a quota of gemini-3-pro whose text does not say what it covers, W gemini-3-flash answers, T pro stays marked and flash runs; an answer of pro ends it", () => {
+  hit(QUOTA, "google/gemini-3-pro", 0);
+  expect([runs("google/gemini-3-pro", 1), runs("google/gemini-3-flash", 1)]).toEqual([
+    false,
+    false,
+  ]);
+  liftExhausted("google/gemini-3-flash", "opencode", at(1), at(1));
+  expect([runs("google/gemini-3-pro", 2), runs("google/gemini-3-flash", 2)]).toEqual([false, true]);
+  // Pro is tried and refused again: that says nothing about flash.
+  hit(QUOTA, "google/gemini-3-pro", 3);
+  expect(runs("google/gemini-3-flash", 4)).toBe(true);
+  liftExhausted("google/gemini-3-pro", "opencode", at(4), at(4));
+  expect(marked(at(4))).toEqual([]);
+});
+
+test("G limit texts of hosts and providers, W each is recorded, T the row says what is covered, by which window, and masks a secret", () => {
+  const cases: Array<[string, string, string, string, string | null]> = [
+    [
+      "Opus weekly limit reached · resets 7pm (UTC)",
+      "claude-agent/opus",
+      "claude-agent/opus",
+      "family",
+      "week",
+    ],
+    [
+      "You've hit your weekly Opus limit",
+      "claude-agent/opus",
+      "claude-agent/opus",
+      "family",
+      "week",
+    ],
+    [
+      "You've hit your weekly limit · resets 7pm (UTC)",
+      "claude-agent/opus",
+      "claude-agent",
+      "account",
+      "week",
+    ],
+    [
+      "5-hour limit reached ∙ resets 3am (UTC)",
+      "anthropic/claude-opus-5",
+      "anthropic",
+      "account",
+      "5h",
+    ],
+    [
+      "You've hit your usage limit. Try again in 2 days.",
+      "openai/gpt-5.5",
+      "openai",
+      "account",
+      null,
+    ],
+    [
+      "You've hit your usage limit for GPT-5.3-Codex-Spark.",
+      "openai/gpt-5.3-codex-spark",
+      "openai/gpt-5.3-codex-spark",
+      "model",
+      null,
+    ],
+    [
+      "You've hit your usage limit for GPT-5.3-Codex-Spark.",
+      "openai/gpt-5",
+      "openai",
+      "unknown",
+      null,
+    ],
+    ["Daily limit reached", "google/gemini-3-pro", "google", "unknown", "day"],
+  ];
+  for (const [text, model, provider, covers, window] of cases) {
+    freshState();
+    hit(text, model, 0);
+    expect(exhaustedProviders(at(0)), text).toMatchObject([{ provider, model, covers, window }]);
+  }
+  freshState();
+  hit("Quota spent for jane@example.com", "openai/gpt-5.5", 0);
+  expect(readFileSync(path.join(state, LIMITS_FILE), "utf8")).not.toContain("jane@");
+});
+
+test("G rows of an older Workit, W the store is read, T a text that says the account is ended by any answer, one that says nothing by none", () => {
+  const row = (id: string, reason: string) =>
+    `${JSON.stringify({ kind: "exhausted", id, until: at(120).toISOString(), since: at(0).toISOString(), reason })}\n`;
+  writeFileSync(
+    path.join(state, LIMITS_FILE),
+    row("claude-agent", "You've hit your weekly limit") +
+      row("openai", "quota") +
+      row("anthropic", "Opus weekly limit reached"),
+  );
+  expect([runs("openai/gpt-5.5", 1), runs("anthropic/opus", 1)]).toEqual([false, false]);
+  liftExhausted("claude-agent/sonnet", "opencode", at(1), at(1));
+  liftExhausted("openai/gpt-5-mini", "opencode", at(1), at(1));
+  liftExhausted("anthropic/sonnet", "opencode", at(1), at(1));
+  expect(marked(at(2))).toEqual(["anthropic/opus", "openai"]);
+});
+
+test("G a mark nobody ends, W spawns come in the days after, T one of them tries the first model after 1, 3, 7 and 15 hours, then once a day", () => {
+  hit(QUOTA, "openai/gpt-5.5", 0);
+  const tries: number[] = [];
+  for (let hour = 0; hour < 120; hour++) {
+    const [mark] = exhaustedProviders(at(hour));
+    // Two sessions spawn in the same hour, and a refused try marks the model again.
+    if (!mark || ![claimTry(mark, at(hour)), claimTry(mark, at(hour))].includes(true)) continue;
+    expect(claimTry(mark, at(hour))).toBe(false);
+    tries.push(hour);
+    hit(QUOTA, "openai/gpt-5.5", hour);
+  }
+  expect(tries).toEqual([1, 3, 7, 15, 31, 55, 79, 103]);
+});
+
+test("G the primary marked 2 hours ago, W three spawns come and the tried one is refused again, T one tries it and the limit is named once", () => {
+  config(VERIFIER_LIST);
+  const cwd = temp("wk-model-fallback-cwd-");
+  const mark = (ago: number) =>
+    recordUsageLimit("You exceeded your current quota. Try again in 3 days.", {
+      cwd,
+      host: "opencode",
+      model: "anthropic/claude-sonnet-5",
+      now: new Date(Date.now() - ago),
+    });
+  const choose = () =>
+    chooseSpawnModel(cwd, { role: "verifier" }, "opencode", {}, opencodeSubagentModel);
+  mark(2 * HOUR);
+  expect(choose().model).toBe("anthropic/claude-sonnet-5");
+  mark(0);
+  const next = [choose(), choose()];
+  expect(next.map((one) => one.model)).toEqual(["openai/gpt-5.5", "openai/gpt-5.5"]);
+  expect(next.map((one) => one.note?.includes("fell back past"))).toEqual([true, false]);
+});
+
+test("G two leads in one checkout and a limit, W each spawns the role twice, T each hears of the limit once", () => {
+  config(VERIFIER_LIST);
+  const cwd = temp("wk-model-fallback-cwd-");
+  markExhausted("anthropic", new Date(Date.now() + HOUR), "limit");
+  const hears = (session: string) =>
+    chooseSpawnModel(cwd, { role: "verifier" }, "opencode", {}, opencodeSubagentModel, {
+      session,
+    }).note?.includes("fell back past");
+  expect(["a", "b", "a", "b"].map(hears)).toEqual([true, true, false, false]);
+});
+
+test("G a clock that ran two days ahead, W it is set right, T clear ends the mark of that time, and neither that clear nor an answer of that time hides a new mark", () => {
+  markExhausted("openai", at(72), "You've hit your weekly limit", at(48));
+  expect(clearExhausted("openai", at(0)).map((one) => one.provider)).toEqual(["openai"]);
+  expect(marked(at(0))).toEqual([]);
+  markExhausted("openai", at(72), "You've hit your weekly limit", at(48));
+  liftExhausted("openai/gpt-5.5", "opencode", at(49), at(49));
+  expect(marked(at(0))).toEqual([]);
+  markExhausted("openai", at(5), "You've hit your weekly limit", at(0));
+  expect(marked(at(1))).toEqual(["openai"]);
+});
+
+test("G marks on claude-agent, one of its families and anthropic, W models clear claude-agent runs, T its two are gone, anthropic is left, and the output names both", async () => {
+  const until = new Date(Date.now() + HOUR);
+  const clear = async () => {
+    let stdout = "";
+    await main(["models", "clear", "claude-agent"], {
+      cwd: state,
+      env: { ...process.env, WORKIT_HOST: "", WORKIT_SESSION_ID: "" },
+      stdout: (text: string) => void (stdout += text),
+      stderr: () => {},
+    });
+    return stdout.split("still exhausted");
+  };
+  for (const key of ["claude-agent", "claude-agent/opus", "anthropic"])
+    markExhausted(key, until, "limit");
+  const [gone, left] = await clear();
+  expect(gone).toContain("  claude-agent: until");
+  expect(gone).toContain("  claude-agent/opus: until");
+  expect(gone).not.toContain("anthropic");
+  expect(left).toContain("  anthropic: until");
+  // Nothing of that name is marked any more: another provider's mark is not taken for it.
+  expect((await clear())[0]).toContain("nothing to clear");
+  expect(marked(new Date())).toEqual(["anthropic"]);
 });

@@ -31,13 +31,14 @@
 // "strict"` holds a spawn to a configured role model (unless
 // `models.allowLeadOverride` is true).
 import {
+  claimTry,
   exhaustionFor,
   firstSighting,
   parseWindow,
   promptKey,
   providerOf,
   shortTime,
-  type Exhaustion,
+  type Mark,
 } from "./model-fallback";
 import { hostFamily, modelSources } from "./workspaces";
 
@@ -217,23 +218,22 @@ export const resolveRoleModels = (
 /**
  * The first of `candidates` whose provider is not exhausted at `now`; the
  * primary when every one is (a limit already past its reset never counts).
+ * `mayTry` lets a blocked one run all the same.
  */
 export const firstAvailable = (
   candidates: RoleModel[],
   host: string | null,
   now: Date = new Date(),
+  mayTry: (mark: Mark, model: string) => boolean = () => false,
 ): AvailableRoleModel | null => {
   const [primary] = candidates;
   if (!primary) return null;
   const skipped: AvailableRoleModel["skipped"] = [];
   for (const candidate of candidates) {
-    const blocked: (Exhaustion & { provider: string }) | null = exhaustionFor(
-      candidate.model,
-      host,
-      now,
-    );
-    if (!blocked) return { ...candidate, skipped, allExhausted: false };
-    skipped.push({ model: candidate.model, ...blocked });
+    const blocked = exhaustionFor(candidate.model, host, now);
+    if (!blocked || (candidates.length > 1 && mayTry(blocked, candidate.model)))
+      return { ...candidate, skipped, allExhausted: false };
+    skipped.push({ ...blocked, model: candidate.model });
   }
   return { ...primary, skipped, allExhausted: true };
 };
@@ -415,11 +415,19 @@ const roleLabel = (selector: RoleSelector): string => {
 const unknownTierText = (word: string): string =>
   `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${MODEL_TIERS.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
 
-/** Whether this checkout has yet to hear why the role is past its models: once per limit. */
-const limitUnsaid = (cwd: string, label: string, { skipped }: AvailableRoleModel): boolean =>
+export type SpawnContext = {
+  dir?: string;
+  /** The lead's session: each hears once why a role is past its models. */
+  session?: string | null;
+  /** Only the names are read: nothing is claimed for a spawn that is not one. */
+  quiet?: boolean;
+};
+
+/** Whether this lead has yet to hear why the role is past its models: once per limit. */
+const limitUnsaid = (who: string, label: string, { skipped }: AvailableRoleModel): boolean =>
   firstSighting(
     `limit-note:${promptKey(
-      [cwd, label, ...skipped.map((one) => `${one.model} ${one.provider} ${one.since}`)].join("\n"),
+      [who, label, ...skipped.map((one) => `${one.model} ${one.provider} ${one.since}`)].join("\n"),
     )}`,
   );
 
@@ -430,7 +438,9 @@ const limitUnsaid = (cwd: string, label: string, { skipped }: AvailableRoleModel
  * `models.allowLeadOverride`.
  * `accept` maps a configured value to what the host's spawn takes (null: it
  * cannot take it, and the spawn runs as written with a note naming the fix).
- * The usage limit behind a fallback is named once (`unsaid`), not with each spawn.
+ * The usage limit behind a fallback is named once per lead session (per
+ * checkout when the host's call does not name it), and now and then one spawn
+ * tries a marked model (claimTry).
  */
 export const chooseSpawnModel = (
   cwd: string,
@@ -438,8 +448,7 @@ export const chooseSpawnModel = (
   host: string,
   given: { model?: unknown; effort?: unknown },
   accept: (model: string) => string | null,
-  dir?: string,
-  unsaid: typeof limitUnsaid = limitUnsaid,
+  { dir, session, quiet = false }: SpawnContext = {},
 ): SpawnModelChoice => {
   const none: SpawnModelChoice = {
     model: null,
@@ -459,7 +468,10 @@ export const chooseSpawnModel = (
   }
   // A list for every host may name models this host cannot take: those are passed over.
   const takes = all.filter((one) => accept(one.model));
-  const resolved = firstAvailable(takes.length ? takes : all, host);
+  // A spawn that names the marked model is one that was told to try it.
+  const mayTry = (mark: Mark, model: string): boolean =>
+    !quiet && (givenModel ? accept(givenModel) === accept(model) : claimTry(mark));
+  const resolved = firstAvailable(takes.length ? takes : all, host, new Date(), mayTry);
   if (!resolved) return none;
   const label = roleLabel(selector);
   const configured = resolved.source !== "built-in";
@@ -467,7 +479,8 @@ export const chooseSpawnModel = (
   const model = accept(resolved.model);
   const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
   const limits = fallbackText(resolved);
-  const fallback = limits && unsaid(cwd, label, resolved) ? limits : null;
+  const fallback =
+    limits && !quiet && limitUnsaid(`${session ?? ""}\n${cwd}`, label, resolved) ? limits : null;
   const why = fallback ? ` Role ${label} ${fallback}` : "";
   const basis = `role ${label}, ${resolved.source}${fallback ? `; it ${fallback}` : ""}`;
   if (!model)
@@ -510,15 +523,10 @@ export const claudeSpawnArgs = (
   dir?: string,
 ): ClaudeSpawnArgs | null => {
   // Only the names are read here: the spawn itself still has the limit to say.
-  const choice = chooseSpawnModel(
-    cwd,
-    selector,
-    "claude_code",
-    {},
-    claudeAgentModel,
+  const choice = chooseSpawnModel(cwd, selector, "claude_code", {}, claudeAgentModel, {
     dir,
-    () => false,
-  );
+    quiet: true,
+  });
   if (!choice.model) return null;
   const effort = choice.effort?.toLowerCase() ?? null;
   return {

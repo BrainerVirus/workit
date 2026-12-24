@@ -785,12 +785,24 @@ duration such as `"5h"` or `"1d 12h"`, or a number of hours; default `5h`). The 
 again once the reset passes.
 
 A limit can be lifted before its reset: the subscription was changed or reset.
-A turn on that provider that began after the mark and was answered ends the
-mark by itself, for every session. A limit of one Claude family (Opus) ends only
-when that family answers. A turn that was already running when the limit was hit
-changes nothing. To end a mark by hand, run `workit models clear <provider>`
-(all marks of the provider) or `workit models clear <provider/model>` (those
-that block that model).
+Then an answer ends the mark by itself, for every session, when its turn began
+after the mark and its model is one that the limit covers:
+
+- a limit of the whole account ("You've hit your weekly limit"): any model of
+  the provider;
+- a limit of one Claude family ("Opus weekly limit reached"): that family;
+- a limit of one model, or one whose text does not say what it covers: the
+  model that hit it. The second kind blocks the whole provider until another
+  of its models answers; from then on it blocks only the model that hit it.
+
+So that a marked model that nobody uses comes back too, one spawn tries it 1, 3,
+7, 15 and 31 hours after the limit was hit, then once a day. When the limit
+still stands, that worker dies at its start and is dispatched again on the next
+model.
+
+To end marks by hand, run `workit models clear <provider>` (all of the provider,
+those of its models too) or `workit models clear <provider/model>` (those that
+block that model). It names what it ended and what is left.
 
 ```json
 {
@@ -808,7 +820,8 @@ that block that model).
 session's own model, so a lead whose provider is exhausted gets a one-line
 notice naming the next `models.lead` model to switch to. `workit models show`
 lists the exhausted providers and their resets. The note on a spawn names the
-limit once per checkout and role, not with each spawn.
+limit once per lead session and role, not with each spawn (on OpenCode once per
+checkout and role).
 
 Per host:
 
@@ -823,8 +836,8 @@ Per host:
   plugin reads the error for a usage limit, marks the provider of the model it ran on and
   tells the lead to re-dispatch that worker; the next spawn of that role gets
   the next model in the list. This is where a list across providers pays off,
-  e.g. Anthropic, then OpenAI, then OpenCode Go. The next answered step of any
-  session on that provider ends the mark.
+  e.g. Anthropic, then OpenAI, then OpenCode Go. An answered step of any
+  session ends the marks that cover its model.
 - Codex: the agent files are written at launch, so a fallback applies from the
   next session start. No hook sees a subagent's error, so nothing marks a limit
   on Codex; `workit models show` still names the fallback for a limit another
