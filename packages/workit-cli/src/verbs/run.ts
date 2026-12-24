@@ -35,11 +35,13 @@ import {
   procName,
   readExtra,
   reserveServer,
+  shareRow,
   stackRow,
   supervisorAlive,
   stopProcesses,
   updateExtra,
   watchIdle,
+  type ProcRow,
 } from "@workit-dev/core/src/core/procs";
 import { startMode } from "@workit-dev/core/src/core/procs-docker";
 import { readProc, upsertProc } from "@workit-dev/core/src/store/threads/procs";
@@ -49,6 +51,17 @@ import { workspaceResources } from "./check";
 
 const USAGE =
   'workit run --bg [--port <n>] [--name <n>] [--restart <id>] [--no-lease --reason "<why>"] -- <cmd…>';
+
+/** The caller gets a server that runs already: it is not idle before this session is. */
+const share = (env: NodeJS.ProcessEnv, live: ProcRow, session: string | null): void => {
+  const store = openProcs(env);
+  try {
+    shareRow(store, env, live, session);
+  } finally {
+    store.close();
+  }
+  watch(env);
+};
 
 /** The server is up: the idle rule watches it from here on. */
 const watch = (env: NodeJS.ProcessEnv): void => {
@@ -419,7 +432,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     if (live) {
       const liveTop = gitDirs(live.cwd)?.top;
-      if (liveTop && top && realpath(liveTop) === top)
+      if (liveTop && top && realpath(liveTop) === top) {
+        share(env, live, agent);
         return emit(
           io,
           ok<Started>({
@@ -432,6 +446,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           }),
           startedLines,
         );
+      }
       return emit(
         io,
         fail(

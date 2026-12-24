@@ -143,7 +143,11 @@ export type ProcExtra = {
   unblock: string | null;
   /** True once the RSS notice for this process was written. */
   noticed: boolean;
+  /** The other sessions `workit run --bg` handed this server to (their leads, or TERMINAL). */
+  users: string[];
 };
+/** A person's shell as a user of a server: it leaves no stamps, so the server is never due. */
+const TERMINAL = "terminal";
 
 const blankExtra = (name: string): ProcExtra => ({
   version: 1,
@@ -164,6 +168,7 @@ const blankExtra = (name: string): ProcExtra => ({
   message: null,
   unblock: null,
   noticed: false,
+  users: [],
 });
 
 export function readExtra(env: NodeJS.ProcessEnv, id: string): ProcExtra | null {
@@ -389,6 +394,28 @@ export function stackRow(
     }) ?? null
   );
 }
+
+/** `session` (null: a terminal) was handed the running server `row` of somebody else: it uses it too. */
+export function shareRow(
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  row: ProcRow,
+  session: string | null,
+): void {
+  if (session !== null && ownsRow(session, row)) return;
+  store.write(() => {
+    const users = readExtra(env, row.id)?.users ?? [];
+    updateExtra(env, row.id, {
+      users: [...new Set([...users, session === null ? TERMINAL : leadOf(session)])],
+    });
+  });
+}
+
+/** The leads of the sessions that use `row`: its own first. */
+const usersOf = (env: NodeJS.ProcessEnv, row: ProcRow): string[] => [
+  leadOf(row.session ?? row.id),
+  ...(readExtra(env, row.id)?.users ?? []),
+];
 
 /** Another live docker row of `project`: `match` says which. */
 const otherStart = (
@@ -1188,13 +1215,13 @@ export function watchIdle(store: ThreadsStore, env: NodeJS.ProcessEnv): void {
   for (const id of watchedRows(env)) if (!rows.some((row) => row.id === id)) unwatchRow(env, id);
   for (const row of rows)
     watchRow(env, row.id, {
-      session: row.session ?? row.id,
+      sessions: usersOf(env, row),
       log: row.kind === "docker" ? null : procLogFile(env, row.id),
       plan: idlePlan(env, row),
     });
   pruneActivity(
     env,
-    live.flatMap((row) => row.session ?? []),
+    live.flatMap((row) => usersOf(env, row)),
   );
   ensureWatcher(env);
 }
@@ -1390,13 +1417,14 @@ const readNotices = (file: string): Array<{ id: string; idle?: string }> => {
   }
 };
 
-/** Tell the lead of `row`'s session what the idle rule did or would have done; the last word on a row stands. */
+/** Tell the sessions that use `row` what the idle rule did or would have done; the last word on a row stands. */
 function writeIdleNotice(env: NodeJS.ProcessEnv, row: ProcRow, idle: string): void {
-  const session = row.session && leadOf(row.session);
-  const file = noticeFile(env, session);
-  const others = readNotices(file).filter((notice) => notice.id !== row.id || !notice.idle);
   const notice = { id: row.id, cmd: row.cmd, cwd: row.cwd, idle, at: new Date().toISOString() };
-  writeJson(file, { version: 1, session, notices: [...others, notice] });
+  for (const session of usersOf(env, row)) {
+    const file = noticeFile(env, session);
+    const others = readNotices(file).filter((other) => other.id !== row.id || !other.idle);
+    writeJson(file, { version: 1, session, notices: [...others, notice] });
+  }
 }
 
 export type RssNotice = {
