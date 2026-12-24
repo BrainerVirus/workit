@@ -51,6 +51,11 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 | Asking sentences found in the text | 34, 2 false (fresh sample: 10 of 14, 0 false) | fallback, marked `?` |
 | A verb the agent calls | one tool call each, and easily forgotten | only to close or correct |
 
+**What counts as an asking sentence.** A direct question near the end, or an order or a wait in the main clause ("tell me which", "I need your approval", "once you approve it, I publish it").
+Not: a relative or conditional clause, quoted words, a sentence about the list itself, "as you decided"; and in an answer that says of the whole that nothing needs the person, only a direct question or a plain order ("I need your approval to …", "tell me which").
+Measured on 6,110 answers without a list (one machine, read by the author of the change): 1,231 guesses before, 1,270 after. 117 went, of them about 24 real asks, most in a relative clause ("the next step, which needs you to …")
+or a wait in other words ("when you say so, it goes up"); 156 came, nearly all real ("once it's done, tell me"). Wrong among 80 statements drawn at random: 13 before, 6 after.
+
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
 

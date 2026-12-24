@@ -200,6 +200,51 @@ test("Given decisions recorded on develop, When working on a feature branch cut 
   expect(turn(root)).toEqual(both);
 });
 
+test("Given a decision that was revoked and replaced, Then every host, the branch cut from it and the handoff get only the new one; view full has both", async () => {
+  const root = repo("develop");
+  const taskId = recordDecision(root, "keep the blue button");
+  const shown = () => turn(root)!.decisions.map((entry) => entry.choice);
+  expect(shown()).toEqual(["keep the blue button"]);
+  const recorded = new TaskStore(root).readTask(taskId);
+  if (!recorded.ok) throw new Error(recorded.error);
+  const revoked = coreFor(root).decision({
+    schemaVersion: 1,
+    action: "revoke",
+    taskId,
+    decisionId: recorded.data.decisions[0].id,
+    reason: "another color",
+  });
+  if (!revoked.ok) throw new Error(revoked.error);
+  // Revoked alone: nothing is in force.
+  expect(shown()).toEqual([]);
+  recordDecision(root, "use the green button");
+
+  const context = { root, capabilities: [], constraints: [], now: () => "2026-01-01T00:00:00Z" };
+  for (const host of ["claude_code", "codex_cli", "opencode"] as const) {
+    const text = sessionCompactContext(
+      new TaskStore(root),
+      { host, handle: `${host}-1` },
+      { ...context, caller: { host, actor: `${host}-1` } },
+    );
+    expect(text, host).toContain("use the green button");
+    expect(text, host).not.toContain("keep the blue button");
+  }
+  const handoff = (await cli(root, ["handoff", "--task", taskId])).json as unknown as {
+    data: { context: { decisions: Array<{ choice: string }> } };
+  };
+  expect(handoff.data.context.decisions.map((entry) => entry.choice)).toEqual([
+    "use the green button",
+  ]);
+  const full = JSON.stringify(
+    (await cli(root, ["task", "inspect", "--task", taskId, "--view", "full"])).json,
+  );
+  expect(full).toContain("keep the blue button");
+  expect(full).toContain("use the green button");
+
+  git(root, "switch", "-q", "-c", "feature/z");
+  expect(shown()).toEqual(["use the green button"]);
+});
+
 test("Given a branch cut from the remote base and created from HEAD, Then both resolve the base branch's task", () => {
   const root = repo("develop");
   recordDecision(root, "keep the API stable");

@@ -73,6 +73,73 @@ test("Given an answer without a list, When its sentences are read, Then an open 
   );
 });
 
+const guessed = (answer: string) => readSentences(answer).map((ask) => ask.text);
+
+test("Given a status sentence that only sounds like an ask, When the answer is read, Then nothing is kept", () => {
+  for (const answer of [
+    "So everything you decided this week is in, except the menu.",
+    'If you say "Later", the app goes on, but the notice returns at each launch until you accept it.',
+    "I emptied it, because that page should only list what really needs you.",
+    'What you get after the update, and that the rest goes on even if you say "Later".',
+    'That a plugin cannot draw a false "Needs you" on the page.',
+    "I only need you if the server goes down.",
+    "The box sits above the input: what needs you, what is done.",
+    "The list shows each step that needs your OK.",
+    "Needs you shows only open steps now.",
+    "It doesn't need your decision, the default is fine.",
+    "The menu keeps the old order, as you decided.",
+    "The tool posts a comment only after you approve it.",
+    "Solo te necesito si se cae el servidor.",
+    "Só preciso de você se o servidor cair.",
+  ])
+    expect(guessed(answer), answer).toEqual([]);
+});
+
+test("Given a direct question or an order in a paragraph, in three languages, When the answer is read, Then it is kept", () => {
+  for (const ask of [
+    "Should I delete the old logs?",
+    "If you agree, tell me which color to use.",
+    "I need your approval before I publish it.",
+    "The upload is ready and waiting for your answer.",
+    "The only thing that needs you is the lab password.",
+    "What I need from you: the lab password.",
+    "I publish it once you approve.",
+    "I can't move that branch, so you'll need to push the tag.",
+    "Once you approve the voice, the recording can start.",
+    'When you say "go", I\'ll publish it.',
+    "¿Borro los registros viejos?",
+    "Dime qué color prefieres.",
+    "Necesito tu aprobación para publicar.",
+    "Estoy esperando tu respuesta.",
+    "Posso apagar os registros antigos?",
+    "Me diga qual cor você prefere.",
+    "Preciso da sua aprovação para publicar.",
+    "Estou aguardando a sua resposta.",
+  ]) {
+    expect(guessed(`The menu is fixed.\n\n${ask}`), ask).toEqual([ask]);
+    expect(guessed(`Done so far:\n\n- The menu is fixed.\n- ${ask}`), ask).toEqual([ask]);
+  }
+});
+
+test("Given an answer that says that nothing needs the person, When it is read, Then its statements are no guess, a direct question is", () => {
+  const waits = "The upload is waiting for your OK.";
+  for (const nothing of [
+    "Nothing needs you right now.",
+    "**Needs you**: nothing",
+    "**Needs you**\nNothing right now.",
+    "No necesito nada de ti.",
+    "Não preciso de nada de você.",
+  ]) {
+    expect(guessed(`${waits}\n\n${nothing}`), nothing).toEqual([]);
+    expect(guessed(`${nothing}\n\n${waits} Should I delete the logs?`), nothing).toEqual([
+      "Should I delete the logs?",
+    ]);
+  }
+  // Something does.
+  for (const but of ["Nothing else needs you.", "Nothing needs you except the lab password."])
+    expect(guessed(`${waits}\n\n${but}`), but).toContain(waits);
+});
+
 const read = (...lines: string[]) => {
   const list = readList(lines.join("\n"));
   return list && list.asks.map((ask) => ask.text);
@@ -184,4 +251,87 @@ test("Given sixty thousand brackets, When the item is read, Then it is read befo
   // Quadratic, it took over ten seconds.
   const answer = `**Needs you**\n1. x (I recommend: ${")".repeat(60_000)}x`;
   expect(readList(answer)?.asks).toHaveLength(1);
+});
+
+test("Given a line of sixty thousand dashes, When the sentences are read, Then it is read before the test times out", () => {
+  // Quadratic, it took forty seconds.
+  expect(readSentences(`${"—".repeat(60_000)} done`)).toEqual([]);
+});
+
+test("Given an answer that only quotes that nothing needs the person, When it is read, Then its approval request is kept", () => {
+  const ask = "I need your approval to merge.";
+  for (const quote of ['"Nothing needs you"', "“Nothing needs you”", "`Needs you: nothing`"])
+    expect(guessed(`The panel no longer says ${quote} too early.\n\n${ask}`), quote).toEqual([ask]);
+});
+
+test("Given 100 KB of one mark, space or word, When the answer is read, Then no pattern is quadratic", () => {
+  const marks = Array.from("\"“”«»`'’*_#-–—+•()[]{}|<>~?!.,;:¿¡ \t\r1aé");
+  const words = [
+    "\n",
+    "- ",
+    "1. ",
+    "> ",
+    "a ",
+    "that ",
+    "if ",
+    "once you ",
+    "nothing ",
+    "needs you ",
+    "your ",
+  ];
+  const slow = ["", "**Needs you**\n1. ", "**Needs you**\n", "# ", "**"].flatMap((start) =>
+    [...marks, ...words].flatMap((unit) => {
+      const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
+      const from = process.cpuUsage();
+      readList(answer);
+      readSentences(answer);
+      // CPU time: a loaded machine makes the clock run on.
+      const { user, system } = process.cpuUsage(from);
+      const took = Math.round((user + system) / 1000);
+      // Under 100 ms on a quiet machine; a quadratic one takes seconds.
+      return took > 1500 ? [`${JSON.stringify(start + unit)}: ${took} ms`] : [];
+    }),
+  );
+  expect(slow).toEqual([]);
+}, 120_000);
+
+test("Given an ask behind a clause without a comma, When the answer is read, Then it is kept; an ask inside the clause is not", () => {
+  for (const ask of [
+    "Once CI ends I need your approval to merge.",
+    "When the build is done tell me which one to publish.",
+    "After step 3 you'll need to restart the app.",
+    "Cuando termine la prueba necesito tu aprobación.",
+  ])
+    expect(guessed(ask), ask).toEqual([ask]);
+  for (const answer of [
+    "If I need your approval, the page shows it.",
+    "It stops when a step needs your answer.",
+  ])
+    expect(guessed(answer), answer).toEqual([]);
+});
+
+test("Given an order in Spanish or Portuguese with que, or a choice named by its question word, When the answer is read, Then it is kept", () => {
+  for (const ask of [
+    "Necesito que apruebes el texto.",
+    "Preciso que você aprove o texto.",
+    "How we ship is your call.",
+    "Which one goes first is up to you.",
+  ])
+    expect(guessed(ask), ask).toEqual([ask]);
+  expect(guessed("No necesito que apruebes nada.")).toEqual([]);
+});
+
+test("Given a sentence that nothing needs the person, When it is about a part, Then it silences nothing; about the whole, an order still stays", () => {
+  const waits = "The upload is waiting for your OK.";
+  for (const part of ["Nothing in the docs needs you.", "Nothing needs you in the docs."])
+    expect(guessed(`${part}\n\n${waits}`), part).toEqual([waits]);
+  for (const whole of [
+    "Nothing needs you.",
+    "The tests run, and nothing needs you right now.",
+    "Nothing needs you until the release is out.",
+  ]) {
+    expect(guessed(`${whole}\n\n${waits}`), whole).toEqual([]);
+    for (const order of ["I need your approval to merge.", "Tell me which color to use."])
+      expect(guessed(`${whole}\n\n${order}`), whole).toEqual([order]);
+  }
 });
