@@ -384,6 +384,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (session && sameWorkspace(root, session.directory)) observePerson(root, session, "!");
   };
+  /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
+  const rootOf = async (sessionID: string): Promise<{ id: string; found: boolean }> => {
+    let id = sessionID;
+    for (;;) {
+      const session = await sessionFacts(ctx, id);
+      if (!session?.parentID) return { id, found: session !== null };
+      id = session.parentID;
+    }
+  };
   /**
    * Stamp what a session does, for the idle rule of its servers. A child's stamp
    * is its lead's; calls for one session wait for the same lookup, so they stay in order.
@@ -392,14 +401,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
     let family = families.get(sessionID);
     if (!family) {
-      family = sessionFacts(ctx, sessionID).then((session) => {
-        if (!session) families.delete(sessionID);
-        return (
-          session && {
-            session: session.parentID ?? sessionID,
-            agent: session.parentID ? sessionID : null,
-          }
-        );
+      family = rootOf(sessionID).then(({ id, found }) => {
+        if (!found) families.delete(sessionID);
+        return found ? { session: id, agent: id === sessionID ? null : sessionID } : null;
       });
       families.set(sessionID, family);
     }
@@ -463,8 +467,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
     await shellDomain.hook("create.before", async (event) => {
       Object.assign(event.env, opencodeShellEnv({ ...process.env, ...event.env }));
       const shellSession = await applyShellSession(pendingShells, event, async (sessionID) => {
-        const known = lifecycle.directChildren.get(sessionID);
-        return known ?? (await sessionFacts(ctx, sessionID))?.parentID;
+        const parent =
+          lifecycle.directChildren.get(sessionID) ?? (await sessionFacts(ctx, sessionID))?.parentID;
+        return parent && (await rootOf(parent)).id;
       });
       applyApprovalTicket(approvalAsks, shellSession, event);
     });
