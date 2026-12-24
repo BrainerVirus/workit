@@ -96,6 +96,7 @@ Live on 2.6.7, isolated, the built plugin, scripted providers, sessions of 410,0
 | a message 150 s after the last one | it went first, no break then |
 | "go on" with a helper by its id after a compaction | the same helper went on |
 | SIGKILL during an automatic break | the whole context is back, the message sent before the crash and the one after it are delivered once, no second break |
+| a provider that refuses every compaction, watched for 5 minutes and more, with a run of work in between | one start each: usage limit (400) 1 request, an empty summary 1, no answer for 170 s 1, a 500 11, all of them OpenCode's own retries within that one compaction |
 | `claude-agent` (its own process, a scripted API) | the same break, both lines in one notice |
 
 `test/workit-opencode/breaks.test.ts` holds the 20 requests after a break.
