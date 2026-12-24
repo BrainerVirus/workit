@@ -444,3 +444,61 @@ test("Given changelog create and no entry, When pr create runs without --changel
     "Retry as: workit pr create --base main --title 'feat: x' --body 'Why: y' --changelog 'Added: <what users can now do>'",
   );
 });
+
+/** A repo whose commits need no signing and whose push goes to the bare remote. */
+const pushable = () => {
+  const made = setup({ changelog: "create" });
+  const { repo, runner } = made;
+  const pushes: string[] = [];
+  prCreateDeps.git = async (argv, io) => {
+    if (argv[0] !== "push") return originalGit(argv, io);
+    pushes.push(repo.git("rev-parse", "HEAD"));
+    repo.git("push", "-q", path.join(repo.root, "remote.git"), "feature/x");
+    return 0;
+  };
+  repo.git("config", "user.name", "t");
+  repo.git("config", "user.email", "t@t");
+  repo.git("config", "commit.gpgsign", "false");
+  return { repo, pushes, calls: (runner as unknown as { calls: Call[] }).calls };
+};
+
+test("Given two --changelog flags, When pr create runs, Then both entries are in one pushed commit and the PR opens; a rerun with a third adds only that one", async () => {
+  const { repo, pushes, calls } = pushable();
+  const two = ["--changelog", "Added: a clear verb", "--changelog", "Fixed: x no longer crashes"];
+  const result = await create(repo, ...two);
+  expect(result.stderr).not.toContain("changelog_required");
+  expect(pushes).toEqual([repo.git("rev-parse", "HEAD")]);
+  expect(repo.git("log", "-1", "--format=%s")).toBe("docs(changelog): add the changelog entries");
+  const text = repo.git("show", "HEAD:CHANGELOG.md");
+  expect(text).toMatch(/### Added\n\n- a clear verb\n/u);
+  expect(text).toMatch(/### Fixed\n\n- x no longer crashes/u);
+  expect(result.stdout).toContain(
+    'added "Added: a clear verb", "Fixed: x no longer crashes" to CHANGELOG.md',
+  );
+  expect(opened(calls)).toHaveLength(1);
+
+  await create(repo, ...two, "--changelog", "Fixed: y is faster");
+  expect(pushes).toHaveLength(2);
+  const bullets = repo
+    .git("show", "HEAD:CHANGELOG.md")
+    .split("\n")
+    .filter((l) => l.startsWith("- "));
+  expect(bullets.toSorted()).toEqual(["- a clear verb", "- x no longer crashes", "- y is faster"]);
+});
+
+test("Given two --changelog flags and one unknown section, When pr create runs, Then it fails before anything is written, pushed or opened", async () => {
+  const { repo, pushes, calls } = pushable();
+  const before = repo.git("rev-parse", "HEAD");
+  for (const order of [
+    ["Fixed: x", "Bugs: y"],
+    ["Bugs: y", "Fixed: x"],
+  ]) {
+    const result = await create(repo, ...order.flatMap((entry) => ["--changelog", entry]));
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('(got "Bugs: y")');
+  }
+  expect(repo.git("rev-parse", "HEAD")).toBe(before);
+  expect(repo.git("status", "--porcelain")).toBe("");
+  expect(pushes).toEqual([]);
+  expect(opened(calls)).toHaveLength(0);
+});
