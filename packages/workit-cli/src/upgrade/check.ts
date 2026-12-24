@@ -15,23 +15,38 @@ import {
 } from "../update-check";
 import { createProgress } from "../progress";
 import { OPENCODE_NOT_READY } from "./opencode";
+import { type HostId } from "../admin/detect-hosts";
+import { cliInstalled } from "./cli-version";
+import { holdHosts } from "./plan";
+import { newerAdvice, newerNote, pastTarget, releaseTarget, type Part } from "./release";
 import { opencodeReading, probedRunner, runProbes } from "./probes";
 import { sources } from "./sources";
 import {
   HOSTS,
+  isPast,
   registryVersion,
   upgradePaths,
   versionAtLeast,
   type HostOutcome,
   type UpgradeDeps,
   type UpgradeHost,
+  type UpgradePlan,
 } from "./shared";
 
-type ComponentStatus = "current" | "update" | "unknown" | "unavailable" | "unreadable";
+type ComponentStatus =
+  | "current"
+  | "update"
+  | "waits"
+  | "ahead"
+  | "kept"
+  | "unknown"
+  | "unavailable"
+  | "unreadable";
 type Component = {
   component: UpgradeHost;
   package: string;
   installed: string | null;
+  /** What `workit upgrade` takes this part to now. */
   latest: string | null;
   status: ComponentStatus;
   reason?: string;
@@ -52,6 +67,9 @@ const statusOf = (installed: string | undefined, latest: string | undefined): Co
 const LABEL: Record<ComponentStatus, string> = {
   current: "current",
   update: "update available",
+  waits: "waits",
+  ahead: "ahead, not taken back",
+  kept: "pinned, kept",
   unknown: "installed version unknown",
   unavailable: "registry unavailable",
   unreadable: "could not be read",
@@ -68,7 +86,8 @@ export async function runUpdateCheck(json: boolean, deps: UpgradeDeps): Promise<
   );
   const run = probedRunner(deps, probes);
   const latest = (name: string) => registryVersion(run, name);
-  const cliLatest = latestNotOlder(latest(CLI_PACKAGE), pkg.version);
+  const cliVersion = cliInstalled(deps) ?? pkg.version;
+  const cliLatest = latestNotOlder(latest(CLI_PACKAGE), cliVersion);
   // The launch check reads this cache; a check that reached the registry refreshes it.
   if (cliLatest)
     writeUpdateCache(paths.env, {
@@ -76,22 +95,62 @@ export async function runUpdateCheck(json: boolean, deps: UpgradeDeps): Promise<
       checkedAt: Date.now(),
       latest: cliLatest,
     });
+  const failed: HostOutcome[] = [];
+  const installed = sources(paths, run, HOSTS, failed);
+  const unreadableBy = new Map(failed.map((entry) => [entry.host, entry]));
+  const versionBy = new Map<HostId, string | undefined>();
+  for (const source of installed)
+    if (!versionBy.has(source.host) || source.installedVersion)
+      versionBy.set(source.host, versionBy.get(source.host) ?? source.installedVersion);
+  // The same target and the same waits as the plan `workit upgrade` makes.
+  const kept = new Set(
+    installed.flatMap((source) =>
+      source.kind === "pinned" || source.kind === "local" ? [source.host] : [],
+    ),
+  );
+  const moving = new Map(
+    [...versionBy].flatMap(([host, version]) =>
+      kept.has(host) || unreadableBy.has(host)
+        ? []
+        : [
+            [
+              host,
+              version ?? (host === "opencode" ? opencodeReading(probes)?.version : undefined),
+            ] as const,
+          ],
+    ),
+  );
+  const plan: Pick<UpgradePlan, "release" | "waits"> = {
+    release: releaseTarget(["cli", ...moving.keys()], run, (deps.now ?? Date.now)(), cliVersion),
+  };
+  holdHosts(plan, moving, null);
+  const offered = (
+    part: Part,
+    version: string | undefined,
+    newest: string | undefined,
+  ): Pick<Component, "latest" | "status"> => {
+    const { release, waits } = plan;
+    const status = statusOf(version, newest);
+    if (!newest || !release) return { latest: newest ?? null, status };
+    if (part !== "cli" && kept.has(part))
+      return { latest: newest, status: status === "current" ? status : "kept" };
+    const reached = version !== undefined && !isPast(release.version, version);
+    if (waits && !reached) return { latest: release.version, status: "waits" };
+    if (!pastTarget(release, part)) return { latest: newest, status };
+    return {
+      latest: release.version,
+      status:
+        version && isPast(version, release.version) ? "ahead" : statusOf(version, release.version),
+    };
+  };
   const components: Component[] = [
     {
       component: "cli",
       package: CLI_PACKAGE,
-      installed: pkg.version,
-      latest: cliLatest ?? null,
-      status: statusOf(pkg.version, cliLatest),
+      installed: cliVersion,
+      ...offered("cli", cliVersion, cliLatest),
     },
   ];
-  const failed: HostOutcome[] = [];
-  const installed = sources(paths, run, HOSTS, failed);
-  const unreadableBy = new Map(failed.map((entry) => [entry.host, entry]));
-  const versionBy = new Map<string, string | undefined>();
-  for (const source of installed)
-    if (!versionBy.has(source.host) || source.installedVersion)
-      versionBy.set(source.host, versionBy.get(source.host) ?? source.installedVersion);
   for (const host of HOSTS) {
     const name = `@workit-dev/${host}`;
     const unreadable = unreadableBy.get(host);
@@ -121,23 +180,31 @@ export async function runUpdateCheck(json: boolean, deps: UpgradeDeps): Promise<
       continue;
     }
     const version = versionBy.get(host) ?? reading?.version;
-    const newest = latest(name);
-    const status = statusOf(version, newest);
+    const offer = offered(host, version, latest(name));
     components.push({
       component: host,
       package: name,
       installed: version ?? null,
-      latest: newest ?? null,
-      status: reading?.outdated && status === "current" ? "update" : status,
+      latest: offer.latest,
+      status:
+        reading?.outdated && offer.status === "current" && !pastTarget(plan.release, host)
+          ? "update"
+          : offer.status,
     });
   }
   const pending = components.some(
     (entry) => entry.status === "update" || entry.status === "unknown",
   );
+  const newer = plan.release?.newer;
+  const arriving = newer ? `${newerNote(newer)}; ${newerAdvice(newer)}` : undefined;
   const updates = readUpdatesMode(paths.env);
   if (json) {
     out.write(
-      JSON.stringify({ updates, components, apply: pending ? APPLY : null }, null, 2) + "\n",
+      JSON.stringify(
+        { updates, components, apply: pending ? APPLY : null, ...(arriving ? { arriving } : {}) },
+        null,
+        2,
+      ) + "\n",
     );
     return 0;
   }
@@ -160,11 +227,13 @@ export async function runUpdateCheck(json: boolean, deps: UpgradeDeps): Promise<
     out.write(
       `${style.warn("Could not check: registry unavailable")} for ${unchecked.map((entry) => entry.component).join(", ")}\n`,
     );
+  if (arriving) out.write(`${style.warn(arriving)}\n`);
   if (pending)
     out.write(
       `Apply with: ${style.command(APPLY)} (upgrades the CLI and every host plugin together)\n`,
     );
-  else if (!unchecked.length) out.write(`${style.ok("Everything is current.")}\n`);
+  else if (!unchecked.length && components.every((entry) => entry.status === "current"))
+    out.write(`${style.ok("Everything is current.")}\n`);
   out.write(`${style.dim("check only; nothing changed.")}\n`);
   return 0;
 }
