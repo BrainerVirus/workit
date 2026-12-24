@@ -24,7 +24,12 @@
 // tags `<namespace><version>` on the workspace's release commit, pushes it
 // through `workit git push --release` and publishes its forge release from the
 // package's changelog, not Latest unless --latest.
-import { shellQuote, workitAt } from "@workit-dev/core/src/core/person-command";
+import {
+  personLine,
+  shellQuote,
+  workitAt,
+  workitWords,
+} from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
 import { languageName } from "@workit-dev/core/src/core/release-notes";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
@@ -266,8 +271,8 @@ async function finish(argv: string[], io: Io): Promise<number> {
   const plan = planned.data;
   if (!plan.gitflow) {
     const next = plan.track
-      ? `tag the merged commit ${plan.tag}, then: workit git push --release ${plan.tag}`
-      : `workit release tag ${plan.tag}  # once its release PR is merged`;
+      ? `tag the merged commit ${plan.tag}, then: ${workitAt(io.cwd, "git push", ["--release", plan.tag])}`
+      : workitAt(io.cwd, "release tag", [plan.tag]);
     if (!dryRun && plan.state.branchDeleted)
       return emit(
         io,
@@ -826,17 +831,24 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const [name, version] = flags.positionals;
   const latest = flags.booleans.has("latest");
   const dryRun = flags.booleans.has("dry-run");
-  const planned = planReleasePackage(io.cwd, { name, version, at: flags.values.at ?? null });
+  /** This very call: it goes on from a tag the remote took. */
+  const again = workitWords(io.cwd, "release package", [
+    name,
+    version,
+    ...(flags.values.at ? ["--at", flags.values.at] : []),
+    ...(latest ? ["--latest"] : []),
+  ]);
+  const planned = planReleasePackage(io.cwd, {
+    name,
+    version,
+    at: flags.values.at ?? null,
+    again,
+  });
   if (!planned.ok) return forgeFail(io, planned);
   const plan = planned.data;
   const local = isLocalRemote(io.cwd, plan.remote);
   const decision = releaseNotesDecision(io.cwd, plan);
-  // Once tagged, this very call goes on from the tag.
-  const resume = [
-    `workit release package ${name} ${version}`,
-    ...(flags.values.at ? [`--at ${shellQuote(flags.values.at)}`] : []),
-    ...(latest ? ["--latest"] : []),
-  ].join(" ");
+  const resume = personLine(again);
   const forgeStep = decision.publish
     ? `forge release ${plan.tag} (notes: ${decision.source === "draft" ? "the draft" : "built from the changelog"}; ${latest ? "Latest" : "not Latest"})`
     : `forge release ${plan.tag}: skipped (releaseNotes ${decision.mode}${decision.mode === "review" ? ": unapproved" : ""})`;
@@ -878,8 +890,6 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
   const actor = actorFromEnv(io.env);
   const tagged = tagReleasePackage(io.cwd, plan, actor);
   if (!tagged.ok) return forgeFail(io, tagged, { step: "tag" });
-  // From here on the remote may have the tag, whatever this run gets to say.
-  recordStep(io.cwd, actor, "push", "started", { tag: plan.tag, head: plan.target });
   const pushed = await progressFor(io).run(
     `Pushing ${plan.tag}`,
     () =>
@@ -903,7 +913,7 @@ async function releasePackage(argv: string[], io: Io): Promise<number> {
     return emit(io, {
       ...pushed,
       error: `${pushed.error}; deleted the local tag ${plan.tag} this run made (the remote never had it), so a rerun can tag again`,
-      unblock: `fix what the push refused, then rerun: ${pushed.error?.startsWith("tag_unreleased") ? `workit release package ${plan.package} ${plan.version} --at <a commit ${plan.production} has>` : resume}`,
+      unblock: `fix what the push refused, then rerun: ${pushed.error?.startsWith("tag_unreleased") ? `${workitAt(io.cwd, "release package", [plan.package, plan.version])} --at <a commit ${plan.production} has>` : resume}`,
       data: { ...pushed.data, step: "push", untagged: plan.tag },
     });
   }

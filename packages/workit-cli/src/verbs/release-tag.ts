@@ -32,7 +32,7 @@ import {
   type ReleaseWorkflow,
   type WorkflowRun,
 } from "@workit-dev/core/src/core/release-tag";
-import { shellQuote } from "@workit-dev/core/src/core/person-command";
+import { personLine, shellQuote, workitWords } from "@workit-dev/core/src/core/person-command";
 import {
   recordReleased,
   recordStep,
@@ -249,23 +249,25 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       flags.values[name] ? [`--${name} ${shellQuote(flags.values[name])}`] : [],
     ),
   ].join(" ");
-  const again = wait ? `${rerun} --wait` : rerun;
+  const again = workitWords(io.cwd, "release tag", [
+    tag,
+    ...(["at", "timeout", "interval"] as const).flatMap((name) =>
+      flags.values[name] ? [`--${name}`, flags.values[name]] : [],
+    ),
+    ...(wait ? ["--wait"] : []),
+  ]);
   const planned = progressFor(io).runSync(
     "Fetching the trunk and checking the tag",
     () => {
-      const fresh = planReleaseTag(io.cwd, { tag, at });
-      if (fresh.ok) return { ok: true as const, data: { plan: fresh.data, resumed: null } };
-      // The tag of a run that stopped: go on from it, or say what clears it.
+      const fresh = planReleaseTag(io.cwd, { tag, at, again });
+      if (fresh.ok) return { ok: true as const, data: { plan: fresh.data, resumed: false } };
+      // The remote took the tag of a run that stopped: this one finishes it.
       const stopped = fresh.error.startsWith("tag_exists")
-        ? resumeReleaseTag(io.cwd, { tag, ...parsed.data, at, again })
+        ? resumeReleaseTag(io.cwd, { tag, ...parsed.data, at })
         : null;
-      if (!stopped) return fresh;
-      if (!stopped.ok) return stopped;
-      const { landed, ...plan } = stopped.data;
-      return {
-        ok: true as const,
-        data: { plan, resumed: landed ? ("pushed" as const) : ("tagged" as const) },
-      };
+      return stopped?.ok
+        ? { ok: true as const, data: { plan: stopped.data, resumed: true } }
+        : fresh;
     },
     (r) => (r.ok ? "done" : "failed"),
   );
@@ -276,7 +278,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
   // Release notes (#1030): under review nothing is tagged until the user
   // approved the current draft, as for git push --release and release finish.
   const decision = releaseTagNotes(io.cwd, plan);
-  if ("blocked" in decision && resumed !== "pushed")
+  if ("blocked" in decision && !resumed)
     return emit(
       io,
       fail("blocked", `${decision.blocked}; nothing was tagged or pushed`, {
@@ -290,7 +292,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
   let workflow: ReleaseWorkflow | null = null;
   if (resumed)
     notes.push(
-      `${tag} was already ${resumed} by a run that stopped; this run ${dryRun ? "goes" : "went"} on from it`,
+      `${tag} was already pushed by a run that stopped; this run ${dryRun ? "goes" : "went"} on from it`,
     );
   if (plan.local) notes.push(`${plan.remote} is a local path: no forge, so CI was not read`);
   else {
@@ -315,7 +317,7 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
         ),
       );
     // Its CI was read before it was pushed, and the trunk may have moved since.
-    if (resumed !== "pushed") {
+    if (!resumed) {
       const trunkCi = workspaceTrunkCi(io.cwd).mode;
       // --wait: pending (or not yet reported) CI on the target is waited out first.
       const read =
@@ -411,8 +413,6 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       head: plan.target,
       at: plan.at,
     });
-  // From here on the remote may have the tag, whatever this run gets to say.
-  recordStep(io.cwd, actor, "push", "started", { tag, head: plan.target });
   const pushed = await progressFor(io).run(
     `Pushing ${tag}`,
     () => pushTag(tag, { name: plan.remote, branch: plan.production }),
@@ -425,9 +425,9 @@ export async function releaseTag(argv: string[], io: Io, pushTag: TagPush): Prom
       ...(dropped
         ? {
             error: `${pushed.error}; deleted the local tag ${tag} this run made (the remote never had it), so a rerun can tag again`,
-            unblock: `fix what the push refused, then rerun: ${again}`,
+            unblock: `fix what the push refused, then rerun: ${personLine(again)}`,
           }
-        : { unblock: pushed.unblock ?? again }),
+        : { unblock: pushed.unblock ?? personLine(again) }),
       data: { ...pushed.data, step: "push", ...(dropped ? { untagged: tag } : {}) },
     });
   }

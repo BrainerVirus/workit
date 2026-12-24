@@ -408,6 +408,24 @@ export const releaseRows = (cwd: string): StoredRow[] => {
 export const lastReleased = (cwd: string, tag: string): LedgerResult<StoredRow | null> =>
   newest(cwd, { types: ["released"] }, (row) => row.tag === tag);
 
+/**
+ * The commit a release tag named when this repository last saw it published
+ * (a push, a retag, or a release found out), or null when it never did. It
+ * answers after the tag is gone here and on the remote.
+ */
+export const publishedTagCommit = (cwd: string, tag: string): string | null => {
+  const ref = `refs/tags/${tag}`;
+  for (const row of releaseRows(cwd).toReversed()) {
+    if (row.type === "release.retagged" && row.tag === tag && typeof row.to === "string")
+      return row.to;
+    if (row.type !== "release.pushed" || !Array.isArray(row.refs)) continue;
+    const pushed = row.refs.find((entry: { ref?: unknown } | null) => entry?.ref === ref);
+    if (typeof pushed?.sha === "string") return pushed.sha;
+  }
+  const released = lastReleased(cwd, tag);
+  return released.ok && typeof released.value?.head === "string" ? released.value.head : null;
+};
+
 // ---------------------------------------------------------------------------
 // what waits for the person
 

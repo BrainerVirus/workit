@@ -55,7 +55,13 @@ import { pushTargetIsStable } from "../core/pr-create";
 import { readReleaseTracks, recordBranchBase, trackBranchName } from "../core/release-tracks";
 import { packageOfTag, packageTagShapes, workspaceReleasePackages } from "../core/release-packages";
 import { configFilePath } from "../core/config";
-import { personStepsIn, workitAt } from "../core/person-command";
+import {
+  personLine,
+  personSteps,
+  personStepsIn,
+  workitAt,
+  workitWords,
+} from "../core/person-command";
 import { vcsConfig, type ResolvedReleaseTrack } from "../core/vcs-config";
 import {
   resolveRuntimeReleaseTracks,
@@ -88,7 +94,7 @@ import {
   swapLeft,
   type HiddenUnstaged,
 } from "./hide-unstaged";
-import { lastPushedHead } from "../ledger-queries";
+import { lastPushedHead, publishedTagCommit } from "../ledger-queries";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -2098,6 +2104,22 @@ export type ReleasePushOutcome = {
   recorded: { id: string } | { error: string };
 };
 
+/** The steps that publish a withdrawn release tag again, on the `commit` it named; `refs` go in the same push. */
+export function putTagBack(
+  cwd: string,
+  tag: string,
+  commit: string,
+  refs: readonly string[] = [tag],
+): string[][] {
+  const here = resolveRef(cwd, `refs/tags/${tag}`);
+  const at = ["git", "-C", path.resolve(cwd), "tag"];
+  return [
+    ...(here && here !== commit ? [[...at, "-d", tag]] : []),
+    ...(here === commit ? [] : [[...at, "-a", tag, "-m", `Release ${tag}`, commit]]),
+    workitWords(cwd, "git push", ["--release", refs.join(",")]),
+  ];
+}
+
 /**
  * Push the planned release refs in one atomic push: a branch only fast
  * forward, a tag only when the remote lacks it (a release tag never moves),
@@ -2119,12 +2141,19 @@ export function executeReleasePush(
     const before = remoteRefTip(cwd, plan.rawUrl, ref.ref);
     if (!before.ok) return failure(before.code, before.error);
     previous.set(ref.ref, before.sha);
+    const was = ref.kind === "tag" && !before.sha ? publishedTagCommit(cwd, ref.name) : null;
+    if (was && was !== ref.sha)
+      return failure(
+        "blocked",
+        `tag_withdrawn: ${plan.remote} had ${ref.name} at ${was.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag names one commit for ever. The command puts it back there; else release the next version`,
+        personSteps(putTagBack(cwd, ref.name, was)),
+      );
     if (before.sha === null || before.sha === ref.sha) continue;
     if (ref.kind === "tag")
       return failure(
         "blocked",
-        `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves`,
-        `git tag -d ${ref.name}  # tag the next version instead; only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])}`,
+        `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves: drop the local one and tag the next version (only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])})`,
+        personLine(["git", "-C", path.resolve(cwd), "tag", "-d", ref.name]),
       );
     if (!git(cwd, ["merge-base", "--is-ancestor", before.sha, ref.sha]).ok)
       return failure(
