@@ -292,3 +292,18 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
   );
   expect(slow).toEqual([]);
 }, 120_000);
+
+test("Given an ask behind a clause without a comma, When the answer is read, Then it is kept; an ask inside the clause is not", () => {
+  for (const ask of [
+    "Once CI ends I need your approval to merge.",
+    "When the build is done tell me which one to publish.",
+    "After step 3 you'll need to restart the app.",
+    "Cuando termine la prueba necesito tu aprobación.",
+  ])
+    expect(guessed(ask), ask).toEqual([ask]);
+  for (const answer of [
+    "If I need your approval, the page shows it.",
+    "It stops when a step needs your answer.",
+  ])
+    expect(guessed(answer), answer).toEqual([]);
+});

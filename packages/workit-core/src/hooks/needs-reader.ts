@@ -29,9 +29,9 @@ const NOTHING =
 /** More items than a person reads; what follows is counted, not dropped silently. */
 const MOST = 100;
 
-/** Where a clause starts that only says when, why or which: up to the next mark it asks nothing. "That needs …" is a main clause. */
+/** Where a clause starts that only says when, why or which: up to the next mark, or the words that ask, it asks nothing. "That needs …" is a main clause. */
 const ASIDE =
-  /(?<![\p{L}\d'’-])(?:(?:only )?if|when(?:ever)?|once|until|unless|after(?! that)|before|while|because|since|as soon as|(?<=[\p{L}\d] )(?<!\b(?:and|but|so) )that(?= (?:still |really )?(?:needs?|waits?|is)\b)|(?<!\bafter )that(?![^,;:.?!]* (?:needs|waits|waiting|your)\b)|which|who|whose|what|how|why|si|cuando|hasta|porque|que|quando|até|se)(?![\p{L}\d'’-])[^,;:.?!()—–]*/giu;
+  /(?<![\p{L}\d'’-])(?:(?:only )?if|when(?:ever)?|once|until|unless|after(?! that)|before|while|because|since|as soon as|(?<=[\p{L}\d] )(?<!\b(?:and|but|so) )that(?= (?:still |really )?(?:needs?|waits?|is)\b)|(?<!\bafter )that(?![^,;:.?!]* (?:needs|waits|waiting|your)\b)|which|who|whose|what|how|why|si|cuando|hasta|porque|que|quando|até|se)(?![\p{L}\d'’-])(?:[^,;:.?!()—–]{4,}?(?= (?:i (?:still |also )?need your?\b|tell me (?:when|which|if|whether|what|to)\b|you(?:'ll| will) need to\b|necesito (?:que|tu)\b|preciso (?:que|d[ae] sua)\b))|[^,;:.?!()—–]*)/giu;
 /** What somebody else said, or a name. */
 const QUOTED = /"[^"]*"|“[^“”]*”|«[^«»]*»|`[^`]*`/g;
 /** "What I need from you: …", "the only thing that needs you is …": the clause is the ask. */
