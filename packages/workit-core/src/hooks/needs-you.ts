@@ -139,7 +139,8 @@ const rowsFor = (
   pasted: number,
 ) => {
   const { open } = asksIn(before);
-  const items = new Map(askedIn(before).map((asked) => [shortId(asked), asked]));
+  const ever = askedIn(before);
+  const items = new Map(ever.map((asked) => [shortId(asked), asked]));
   const { named, rest } = byId(items, list.asks);
   const asks = [...named, ...withItems(session, rest)];
   // What the person wrote after this answer is no answer to what it left out.
@@ -150,7 +151,8 @@ const rowsFor = (
     via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
   const asked = asks.map((ask) =>
     askedRow(
-      ask,
+      // Said again without its recommendation, also when it was hidden or closed.
+      { ...ask, recommend: ask.recommend ?? ever.find(({ item }) => item === ask.item)?.recommend },
       via,
       by,
       open.find((each) => each.item === ask.item),

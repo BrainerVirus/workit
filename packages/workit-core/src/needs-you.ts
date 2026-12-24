@@ -155,14 +155,16 @@ const text = (value: unknown): string | undefined =>
 
 const viaOf = (value: unknown): AskedVia => (value === "list" || value === "tool" ? value : "text");
 
-export type Asked = Pick<OpenAsk, "item" | "text">;
+export type Asked = Pick<OpenAsk, "item" | "text" | "recommend">;
 
-/** Every item that `rows` (oldest first) ever asked, open or not, with its newest words. */
+/** Every item that `rows` (oldest first) ever asked, open or not, with its newest words and recommendation. */
 export const askedIn = (rows: readonly StoredRow[]): Asked[] => {
   const items = new Map<string, Asked>();
   for (const row of rows) {
     const [item, words] = [text(row.item), text(row.text)];
-    if (row.type === "needs.asked" && item && words) items.set(item, { item, text: words });
+    if (row.type !== "needs.asked" || !item || !words) continue;
+    const recommend = text(row.recommend) ?? items.get(item)?.recommend;
+    items.set(item, { item, text: words, ...(recommend ? { recommend } : {}) });
   }
   return [...items.values()];
 };
