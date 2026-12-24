@@ -338,3 +338,38 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
   }
   return lines;
 };
+
+/** `mark` stands before the text (a number, a `+`); `note` is what the agent recommends, or how to undo it. */
+type PanelItem = { text: string; mark?: string; note?: string };
+export type PersonPanel = { title: string; sections: Array<{ name: string; items: PanelItem[] }> };
+
+/** Three spaces or more set columns apart; an agent's words never hold two in a row (`plain`). */
+const COLUMNS = / {3,}/u;
+
+const panelItem = (row: string): PanelItem => {
+  const [, mark, rest] = /^(\d+\.|\+) +(.*)$/u.exec(row) ?? [];
+  const text = rest ?? row;
+  const gap = COLUMNS.exec(text);
+  const [start, end] = gap
+    ? [text.slice(0, gap.index), text.slice(gap.index + gap[0].length)]
+    : [text];
+  if (mark === undefined) return { text };
+  if (end === undefined) return { mark, text };
+  return mark === "+" ? { mark, text: `${start}: ${end}` } : { mark, text: start, note: end };
+};
+
+/**
+ * The text of `personLines` (without a width) as data, for a host that draws it
+ * itself. A label is all that ever stands at the start of a line below the title.
+ */
+export const personPanel = (text: string): PersonPanel => {
+  const [title = "", body = ""] = text.split(/\n\n([^]*)/u, 2);
+  const sections: PersonPanel["sections"] = [];
+  for (const line of body.split("\n")) {
+    const [, name, beside] = /^(\S+(?: \S+)*)(?: {2,}(.*))?$/u.exec(line) ?? [];
+    if (name) sections.push({ name, items: [] });
+    const row = (name ? (beside ?? "") : line).trim();
+    if (row) sections.at(-1)?.items.push(panelItem(row));
+  }
+  return { title, sections };
+};
