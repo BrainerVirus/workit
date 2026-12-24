@@ -382,6 +382,38 @@ const isLeftover = (worktree: string, file: string): boolean => {
   }
 };
 
+/** Where Claude Code writes type files by itself when a session runs in a plugin's checkout, and all it writes there. */
+const HOST_TYPES = /(?:^|\/)\.claude-plugin\/types\/(.*)$/u;
+const HOST_TYPE_FILES = new Set([
+  ".gitignore",
+  "tsconfig.json",
+  "claude-code/index.d.ts",
+  "claude-code-mcp/index.d.ts",
+  "claude-code-tools/index.d.ts",
+]);
+
+/**
+ * An ignored path that holds only files a host made by itself (HOST_TYPE_FILES,
+ * exact): it keeps no worktree, and goes to the trash with it. Git names a
+ * whole ignored directory, so every file in one is looked at.
+ */
+const isHostMade = (worktree: string, file: string): boolean => {
+  const name = HOST_TYPES.exec(file)?.[1];
+  if (name === undefined) return false;
+  if (name !== "" && !name.endsWith("/")) return HOST_TYPE_FILES.has(name);
+  try {
+    return fs
+      .readdirSync(path.join(worktree, file), { withFileTypes: true })
+      .every((entry) =>
+        entry.isDirectory()
+          ? isHostMade(worktree, `${file}${entry.name}/`)
+          : entry.isFile() && HOST_TYPE_FILES.has(`${name}${entry.name}`),
+      );
+  } catch {
+    return false;
+  }
+};
+
 const IGNORED_REASON = "ignored files that are not regenerable";
 
 const listed = (paths: readonly string[]): string =>
@@ -433,7 +465,8 @@ function keepReason(worktree: string, regenerable: readonly string[]): Held | nu
       (entry) =>
         entry.code === "!!" &&
         !regenerablePath(entry.file, regenerable) &&
-        !isWorkitMarkerPath(worktree, entry.file),
+        !isWorkitMarkerPath(worktree, entry.file) &&
+        !isHostMade(worktree, entry.file),
     )
     .map((entry) => entry.file);
   if (valuable.length > 0)

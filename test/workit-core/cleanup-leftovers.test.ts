@@ -89,6 +89,15 @@ const WORKSPACE_MARKER = JSON.stringify({
 });
 const MOVED_MARKER = JSON.stringify({ format: "workit-store", version: 1, createdWith: "7.7.0" });
 
+/** What a Claude Code session writes into a plugin's checkout by itself. */
+const HOST_TYPES = {
+  "packages/p/.claude-plugin/types/.gitignore": "*\n",
+  "packages/p/.claude-plugin/types/tsconfig.json": "{}\n",
+  "packages/p/.claude-plugin/types/claude-code/index.d.ts": "export {};\n",
+  "packages/p/.claude-plugin/types/claude-code-mcp/index.d.ts": "export {};\n",
+  "packages/p/.claude-plugin/types/claude-code-tools/index.d.ts": "export {};\n",
+};
+
 const LEFTOVERS = [
   { name: "an ignored bin/", files: { "bin/tool": "built\n" }, kept: null },
   { name: "an ignored target/", files: { "target/debug/x": "built\n" }, kept: null },
@@ -119,6 +128,26 @@ const LEFTOVERS = [
     name: "an untracked .workit/workspace.json with an extra field",
     files: { ".workit/workspace.json": JSON.stringify({ ...JSON.parse(WORKSPACE_MARKER), x: 1 }) },
     kept: "1 uncommitted change (.workit/workspace.json)",
+  },
+  {
+    name: "the types Claude Code writes beside a plugin manifest",
+    files: HOST_TYPES,
+    kept: null,
+  },
+  {
+    name: "those types and a file of the user's beside them",
+    files: { ...HOST_TYPES, "packages/p/.claude-plugin/types/notes.md": "mine\n" },
+    kept: "ignored files that are not regenerable",
+  },
+  {
+    name: "those types and a file of the user's in one of their folders",
+    files: { ...HOST_TYPES, "packages/p/.claude-plugin/types/claude-code/notes.md": "mine\n" },
+    kept: "ignored files that are not regenerable",
+  },
+  {
+    name: "an ignored types/ folder that is not beside a plugin manifest",
+    files: { "types/.gitignore": "*\n", "types/claude-code/index.d.ts": "mine\n" },
+    kept: "ignored files that are not regenerable",
   },
 ] as const;
 
