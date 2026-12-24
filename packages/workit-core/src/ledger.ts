@@ -3184,7 +3184,8 @@ export function summarizeRow(row: ReadRow): RowSummary {
       summary = `${text("via") === "text" ? "? " : ""}${text("text")}${text("recommend") ? ` (recommended: ${text("recommend")})` : ""}`;
       break;
     case "request.message":
-      summary = `the user wrote: ${text("text")}`;
+    case "request.undone":
+      summary = text("message");
       break;
     case "request.asked":
     case "request.changed":

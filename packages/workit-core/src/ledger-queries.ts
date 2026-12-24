@@ -484,6 +484,7 @@ const REQUEST_TYPES = [
   "request.changed",
   "request.dropped",
   "request.read",
+  "request.undone",
 ] as const;
 
 /** Those rows of every session, oldest first. */

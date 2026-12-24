@@ -466,8 +466,10 @@ export const writeConfig = (config: ToolkitConfig): void => {
 export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp ?? "auto";
 
 /** The `requests` setting and its models; off when it is missing or cannot be read. */
-export const requestsSetting = (): { mode: RequestsMode; models: Record<string, string> } => {
-  const { config } = readConfigTyped();
+export const requestsSetting = (
+  dir?: string,
+): { mode: RequestsMode; models: Record<string, string> } => {
+  const { config } = readConfigTyped(dir);
   return { mode: config?.requests ?? "off", models: config?.requestsModels ?? {} };
 };
 

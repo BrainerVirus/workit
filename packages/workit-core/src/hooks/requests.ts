@@ -8,10 +8,18 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { requestsSetting } from "../core/config";
-import { redactProse } from "../forge/redact";
+import { redactProse, talksOfSecret } from "../forge/redact";
 import { appendHookObserved, type StoredRow } from "../ledger";
 import { requestRows } from "../ledger-queries";
-import { messagesIn, requestsIn, type PersonRequest } from "../requests";
+import { messagesIn, readingBound, requestsIn, type PersonRequest } from "../requests";
+import {
+  eraseText,
+  eraseTexts,
+  keepText,
+  requestStore,
+  setUnread,
+  textOf,
+} from "../requests-texts";
 import { sameQuestion } from "./needs-likeness";
 import { isVague } from "./needs-reader";
 import { cut } from "./needs-you";
@@ -45,11 +53,12 @@ Changed [id]: "<their words>"
 Dropped [id]: "<their words>"
 Rules:
 - Copy their words unchanged, typos too, in one piece, and enough of them that the line says what it is about.
-- One line per new outcome that could be done while another stays undone. The details of one outcome (formats, values, how to do it) belong to its line.
+- One line per outcome that could be done while another stays undone. Two verbs with two results are two lines, also in one sentence: "sort the list and mail it to Ana" gives "sort the list" and "mail it to Ana". Only the details of one outcome (formats, values, how, why) belong to its line.
 - A bug report is a request, also when they only say what is wrong. So is a thing for later ("later we should look at ...") and a standing rule ("always use ...").
-- No line for a question, a remark, an approval, "go on", or a limit on how or when ("don't publish yet").
+- No line for a question, an idea they only wonder about, a remark, thanks, an answer or approval, leave to go on ("go ahead", "keep going"), giving up ("forget it") or a limit on how or when ("don't publish yet").
 - [pasted text] stands for what somebody else wrote. It asks for nothing; their own words around it may.
-- When they change or take back an open item, write Changed or Dropped with its id, never Asked. When they only ask about an open item or say it is still missing, write no line.`;
+- When they correct, change or take back an open item, write Changed or Dropped with its id and only the words about that item. What else the same message asks for is new: a line Asked of its own.
+- When they only ask about an open item or say it is still missing, write no line.`;
 
 /** Past this the message is a paste that no host marked. */
 const RAW_MAX = 100_000;
@@ -58,15 +67,9 @@ const TAIL = 1200;
 const ANSWER_MAX = 600;
 const OPEN_MAX = 20;
 const OPEN_DAYS_MS = 30 * 86_400_000;
-const WORDS_MAX = 300;
+/** The ledger has no erase: it gets the words of a request and no more. */
+const WORDS_MAX = 160;
 const LINES_MAX = 12;
-/** Bounds of the calls: one session in an hour, one repository in a day. */
-const SESSION_HOUR = 40;
-const REPO_DAY = 300;
-const HOUR_MS = 3_600_000;
-const WAIT_MAX_MS = 24 * HOUR_MS;
-/** After a used-up limit nothing is tried for so long. */
-const LIMIT_PAUSE_MS = 15 * 60_000;
 /** How long an adapter waits for the small model. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** Longer than an answer may take: a reader that died does not keep the others out. */
@@ -101,25 +104,96 @@ const write = (input: HookInput, at: PersonSession, row: Row): boolean =>
 const digest = (...parts: string[]): string =>
   createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 12);
 
-/**
- * The person typed `prompt`: it waits to be read. False when nothing has to be
- * read: the setting is off, a slash command, a program, a subagent, a paste.
- * `id` is the host's own id of the message, so two plugin instances keep it once.
- */
-export function noteRequestMessage(input: HookInput, prompt: string, id?: string): boolean {
+/** The setting is off: what was kept while it was on goes. Never throws. */
+export function endRequests(cwd: string): void {
   try {
-    if (requestsSetting().mode === "off" || COMMAND.test(prompt)) return false;
+    const store = requestsSetting().mode === "off" ? requestStore(cwd) : null;
+    if (store) eraseTexts(store);
+  } catch {
+    // The next one that sees the setting tries again.
+  }
+}
+
+/** Why the person's session is not read (`why`), or that it is, for `workit requests`. Never throws. */
+export function markUnread(input: HookInput, why: string | null): void {
+  try {
+    const at = personSession(input);
+    if (at) setUnread(at.store, input.host, why);
+  } catch {
+    // Only the reason is lost.
+  }
+}
+
+/**
+ * The person typed `prompt`: it waits to be read, under the id that comes back.
+ * Null when nothing has to be read: the setting is off, a slash command, a
+ * program, a subagent, a paste, or talk of a password or a key, of which only
+ * the fact is kept. `id` is the host's own id of the message, so two plugin
+ * instances keep it once.
+ */
+export function noteRequestMessage(input: HookInput, prompt: string, id?: string): string | null {
+  try {
+    if (requestsSetting().mode === "off" || COMMAND.test(prompt)) return null;
     const at = typedByPerson(input, prompt);
     const text = at && ownText(prompt);
-    if (!at || !text) return false;
+    if (!at || !text) return null;
     const message = digest(at.session, id ?? randomUUID());
     if (id !== undefined) {
       const rows = requestRows(input.cwd);
-      if (!rows.ok || rows.value.some((row) => row.message === message)) return false;
+      if (!rows.ok || rows.value.some((row) => row.message === message)) return null;
     }
-    return write(input, at, { type: "request.message", message, text });
+    // In doubt neither sent nor kept: no mask knows every password.
+    if (talksOfSecret(ownWords(prompt))) {
+      write(input, at, { type: "request.message", message, withheld: true });
+      return null;
+    }
+    keepText(at.store, message, text);
+    return write(input, at, { type: "request.message", message }) ? message : null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/**
+ * The person took messages back: what they asked goes, and what they changed or
+ * dropped is as it was. By the time of the first one (`since`, epoch ms), or by
+ * their words where the host tells no time (the newest with these words).
+ */
+export function undoRequests(
+  input: HookInput,
+  taken: { since: number } | { prompts: readonly string[] },
+): void {
+  try {
+    const at = personSession(input);
+    const rows = at && requestRows(input.cwd);
+    if (!at || !rows?.ok) return;
+    const gone = new Set(
+      rows.value.flatMap((row) => (row.type === "request.undone" ? [row.message] : [])),
+    );
+    const own = rows.value.filter(
+      (row) =>
+        row.type === "request.message" &&
+        row.actor.session === at.session &&
+        !gone.has(row.message),
+    );
+    const undone: unknown[] = [];
+    if ("since" in taken)
+      undone.push(
+        ...own.flatMap((row) => (Date.parse(row.at) >= taken.since ? [row.message] : [])),
+      );
+    else
+      for (const prompt of taken.prompts.toReversed()) {
+        const text = ownText(prompt);
+        const found = own.findLast(
+          ({ message }) => !undone.includes(message) && textOf(at.store, String(message)) === text,
+        );
+        if (text && found) undone.push(found.message);
+      }
+    for (const message of undone)
+      if (write(input, at, { type: "request.undone", message }))
+        eraseText(at.store, String(message));
+  } catch {
+    // Fail open: `workit requests --drop` is left.
   }
 }
 
@@ -142,14 +216,6 @@ const claim = (file: string): boolean => {
   }
 };
 
-const readsSince = (rows: readonly StoredRow[], from: number, session?: string): number =>
-  rows.filter(
-    (row) =>
-      row.type === "request.read" &&
-      Date.parse(row.at) > from &&
-      (session === undefined || row.actor.session === session),
-  ).length;
-
 /** The open requests the small model may change or drop: the session's own first, then the newest of the others. */
 const openFor = (rows: readonly StoredRow[], session: string, now: number): PersonRequest[] => {
   const open = requestsIn(rows)
@@ -162,7 +228,8 @@ const openFor = (rows: readonly StoredRow[], session: string, now: number): Pers
 };
 
 const answerEnd = (answer: string | null | undefined): string => {
-  const text = redactProse((answer ?? "").slice(-8000)).trim();
+  const end = (answer ?? "").slice(-8000);
+  const text = talksOfSecret(end) ? "" : redactProse(end).trim();
   return text.length > ANSWER_MAX ? text.slice(-ANSWER_MAX).replace(/^\S*\s/u, "... ") : text;
 };
 
@@ -180,11 +247,11 @@ const promptFor = (text: string, open: readonly PersonRequest[], answer: string)
 /**
  * The oldest message of the session that waits, and the claim on it; null when
  * none does, another reader is at work or a bound is reached. Every reading
- * ends with `takeRequests`. `answer`: the agent's last one, for the newest message.
+ * ends with `takeRequests`. `answers`: what the agent had said before a message, by its id.
  */
 export function nextRequestReading(
   input: HookInput,
-  answer?: string | null,
+  answers: ReadonlyMap<string, string | null> = new Map(),
 ): RequestReading | null {
   let claimed: string | null = null;
   try {
@@ -195,32 +262,29 @@ export function nextRequestReading(
     claimed = file;
     const rows = requestRows(input.cwd);
     const now = Date.now();
-    const waiting = rows.ok
-      ? messagesIn(rows.value).filter(
-          (each) =>
-            each.session === at.session &&
-            each.how === "waiting" &&
-            now - Date.parse(each.at) < WAIT_MAX_MS,
-        )
-      : [];
-    const bounded =
-      !rows.ok ||
-      readsSince(rows.value, now - HOUR_MS, at.session) >= SESSION_HOUR ||
-      readsSince(rows.value, now - 24 * HOUR_MS) >= REPO_DAY ||
-      rows.value.some((row) => row.why === "limit" && now - Date.parse(row.at) < LIMIT_PAUSE_MS);
-    if (bounded || !waiting.length) {
+    const [next] =
+      rows.ok && !readingBound(rows.value, at.session)
+        ? messagesIn(rows.value, at.store).filter(
+            ({ session, how }) => session === at.session && how === "waiting",
+          )
+        : [];
+    if (!rows.ok || !next?.text) {
       fs.rmSync(file, { force: true });
       return null;
     }
-    const [{ message, text }] = waiting;
+    const { message, text } = next;
     const open = openFor(rows.value, at.session, now);
-    const end = waiting.length === 1 ? answerEnd(answer) : "";
-    return { message, system: REQUESTS_SYSTEM, prompt: promptFor(text, open, end) };
+    const prompt = promptFor(text, open, answerEnd(answers.get(message)));
+    return { message, system: REQUESTS_SYSTEM, prompt };
   } catch {
     if (claimed) fs.rmSync(claimed, { force: true });
     return null;
   }
 }
+
+/** Words that let the agent go on or take something back, and ask for nothing by themselves. */
+const NO_REQUEST =
+  /^(?:(?:ok(?:ay)?|yes|yep|no|sure|please|pls|then|and|just|sí|si|sim|dale|bueno|por favor|porfa)[\s,.!]+)*(?:go (?:ahead|on|for it)|keep going|carry on|continue|proceed|do (?:it|that|so)|forget (?:it|that|about it)|never ?mind|leave it|drop it|skip (?:it|that)|adelante|sigue|contin[uú]a|hazlo|olv[ií]dalo|d[eé]jalo|pode (?:ir|seguir)|segue|esquece|deixa(?: pra lá)?|address (?:both|them|all))(?:[\s,]+(?:with (?:it|that|what you had)|then|now|please|pls|both|por favor|porfa|nom[aá]s))*[\s.!]*$/iu;
 
 const LINE =
   /^(?:[-*]\s+)?(Asked|Changed|Dropped)\s*(?:\[([0-9a-f]{6})\])?\s*:\s*["“](.+)["”]\s*$/u;
@@ -269,22 +333,20 @@ export const linesOf = (
     if (!match || !words) continue;
     const [, name, id] = match;
     const kind = name.toLowerCase() as Line["kind"];
-    if (kind === "asked" ? id !== undefined : !id || !open.has(id)) continue;
+    if (kind === "asked" ? id !== undefined || NO_REQUEST.test(words) : !id || !open.has(id))
+      continue;
     lines.push({ kind, id, words });
   }
-  const within = (some: string, all: string) => all.toLowerCase().includes(some.toLowerCase());
-  const kept = lines.filter((line, at) => {
-    const others = lines.filter((_, other) => other !== at);
-    if (line.kind !== "asked")
-      return !lines.slice(0, at).some(({ kind, id }) => kind !== "asked" && id === line.id);
-    return !others.some(
-      (other) =>
-        within(line.words, other.words) &&
-        // The same words twice: the first one stays, unless they change or drop something.
-        (other.kind !== "asked" ||
-          line.words.length < other.words.length ||
-          lines.indexOf(other) < at),
-    );
+  const low = lines.map(({ words }) => words.toLowerCase());
+  const kept = lines.filter(({ kind, id }, at) => {
+    if (kind !== "asked")
+      return !lines.slice(0, at).some((line) => line.kind !== "asked" && line.id === id);
+    return !lines.some((other, nth) => {
+      if (nth === at) return false;
+      // A correction may hold a new request in a part of its words.
+      if (other.kind !== "asked") return low[nth] === low[at];
+      return low[nth] === low[at] ? nth < at : low[nth].includes(low[at]);
+    });
   });
   const few = kept.slice(0, LINES_MAX);
   return { lines: few, refused: said.length - few.length };
@@ -358,9 +420,11 @@ export function takeRequests(
     }
     const rows = requestRows(input.cwd);
     const own = rows.ok
-      ? messagesIn(rows.value).find((each) => each.message === message && each.how === "waiting")
+      ? messagesIn(rows.value, at.store).find(
+          (each) => each.message === message && each.how === "waiting",
+        )
       : undefined;
-    if (!rows.ok || !own) return false;
+    if (!rows.ok || !own?.text) return false;
     const next = readingRows(message, result.text, own.text, rows.value, at.session);
     return next.every((row) => write(input, at, row)) && next.at(-1)?.how === "read";
   } catch {

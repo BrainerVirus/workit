@@ -1397,9 +1397,9 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "requests",
     group: "delivery",
-    usage: "workit requests [--all] | --review | --drop <id>",
+    usage: "workit requests [--all] | --review | --drop <id> | --forget",
     summary:
-      "What the user asked for in their own words, taken down by a small model beside the session (off by default: `requests` in config.json); --all adds what was dropped, --review lists the last 7 days' messages beside what was taken down, to count by hand",
+      "What the user asked for in their own words, taken down by a small model beside the session (off by default: `requests` in config.json); --all adds what was dropped, --review lists the last 7 days' messages beside what was taken down, to count by hand, --forget erases those messages",
     examples: ["workit requests", "workit requests --review", "workit requests --drop a1b2c3"],
     load: () => import("./requests"),
   },

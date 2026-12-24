@@ -608,25 +608,40 @@ const setup = async (ctx: Context): Promise<() => void> => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
   const generate = generateIn(ctx);
-  const requests =
-    generate &&
-    createRequests(root, {
-      session: async (sessionID) => {
-        const session = await sessionFacts(ctx, sessionID);
-        return session && sameWorkspace(root, session.directory) ? session : null;
-      },
-      models: async () => (await ctx.model.list()).data,
-      lastAnswer: async (sessionID) => lastAssistantText(await ctx.session.context({ sessionID })),
-      generate: async (prompt, model, signal) =>
-        (await generate.text({ prompt, model }, { signal })).text,
-    });
-  await ctx.session.hook("prompt", (event) => {
-    void requests?.typed(String(event.sessionID), event.prompt.text, String(event.messageID));
-    return updateClaude(String(event.sessionID), {
+  /** The first message that an undo takes back, which the next prompt commits. */
+  const undoneFrom = async (sessionID: string) => {
+    const { revert } = await ctx.session.get({ sessionID });
+    if (!revert) return null;
+    const messages = await ctx.session.context({ sessionID });
+    return messages.find(({ id }) => id === revert.messageID) ?? null;
+  };
+  const requests = createRequests(root, {
+    session: async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    models: async () => (await ctx.model.list()).data,
+    answerBefore: async (sessionID, messageID) => {
+      const undone = await undoneFrom(sessionID);
+      const messages = await ctx.session.context({ sessionID });
+      const at = messages.findIndex(({ id }) => id === messageID || id === undone?.id);
+      return lastAssistantText(at < 0 ? messages : messages.slice(0, at));
+    },
+    undoneSince: async (sessionID) => (await undoneFrom(sessionID))?.time.created ?? null,
+    generate:
+      generate &&
+      (async (prompt, model, signal) => (await generate.text({ prompt, model }, { signal })).text),
+  });
+  await ctx.session.hook("prompt", async (event) => {
+    const sessionID = String(event.sessionID);
+    // Only the look at an undo is waited for: the prompt commits it.
+    const seen = requests.typed(sessionID, event.prompt.text, String(event.messageID));
+    await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
     });
+    await seen;
   });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
@@ -718,7 +733,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
-          if (event.type === "session.viewed") void requests?.viewed(event.data.sessionID);
+          if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(event.data.sessionID, event.data.text);
           if (event.type === "session.shell.started") {

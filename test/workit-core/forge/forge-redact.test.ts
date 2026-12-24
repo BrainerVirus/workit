@@ -4,6 +4,7 @@ import {
   redactProse,
   redactText,
   shortBody,
+  talksOfSecret,
 } from "@/packages/workit-core/src/forge/redact";
 import {
   babysitAction,
@@ -500,7 +501,49 @@ describe("S10 redaction and verdicts", () => {
   });
 });
 
+describe("talksOfSecret", () => {
+  test("Given talk of a password, a key or a pin in three languages, Then it says so", () => {
+    for (const text of [
+      "the password is: gatito",
+      "la contraseña es: gatito",
+      "pass gatito",
+      "senha: gatito",
+      "clave gatito",
+      "my pin is gatito",
+      "the PIN of the door",
+      "my token abcd",
+      "a chave é abc",
+    ])
+      expect(talksOfSecret(text), text).toBe(true);
+  });
+
+  test("Given ordinary work, Then it does not", () => {
+    for (const text of [
+      "make the tests pass now",
+      "pass it on to the next step",
+      "the retry that passes",
+      "pin the version of react",
+      "add a shortcut key for save",
+      "count the tokens",
+      "follow $PWD after a cd",
+    ])
+      expect(talksOfSecret(text), text).toBe(false);
+  });
+});
+
 describe("redactProse", () => {
+  test("Given a colon after 'is', or another word for a password, Then the value is masked", () => {
+    for (const text of [
+      "the password is: gatito azul",
+      "la contraseña es: gatito",
+      "wifi pass: gatito",
+      "the passcode is gatito",
+      "pw: gatito",
+    ])
+      expect(redactProse(text), text).not.toContain("gatito");
+    expect(redactProse("fix(core): pass an explicit PATH key to the a/b spawn")).toContain("a/b");
+  });
+
   test("Given an agent's sentence with an address, a code in a link or a secret word's value, Then it is masked", () => {
     for (const [text, secret] of [
       ["ask ana.b+c@mail.example.com first", "ana.b"],

@@ -2,12 +2,23 @@
 // model is given, which of its lines count, and that each message is read once.
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { HookInput } from "@/packages/workit-core/src/hooks/index";
 import {
+  endRequests,
   linesOf,
+  markUnread,
   nextRequestReading,
   noteRequestMessage,
   ownText,
@@ -15,9 +26,11 @@ import {
   requestModel,
   standsIn,
   takeRequests,
+  undoRequests,
 } from "@/packages/workit-core/src/hooks/requests";
 import { listedRows } from "@/packages/workit-core/src/ledger-queries";
-import { readRequests, reviewRequests } from "@/packages/workit-core/src/requests";
+import { appendHookObserved } from "@/packages/workit-core/src/ledger";
+import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core/src/requests";
 
 const dirs: string[] = [];
 const saved = { config: process.env.WORKIT_CONFIG, entry: process.env.CLAUDE_CODE_ENTRYPOINT };
@@ -70,10 +83,17 @@ const requests = (cwd: string) => {
   if (!read.ok) throw new Error(read.error);
   return read.value;
 };
+const DAY = 86_400_000;
+const messages = (cwd: string) => path.join(cwd, ".git", "workit", "requests");
+/** The kept messages, whole. */
+const kept = (cwd: string): string[] =>
+  existsSync(messages(cwd))
+    ? readdirSync(messages(cwd)).map((name) => readFileSync(path.join(messages(cwd), name), "utf8"))
+    : [];
 /** The person types `prompt`, and the small model says `answer`. */
 const says = (cwd: string, prompt: string, answer: string, session = "ses_a") => {
   const input = at(cwd, session);
-  expect(noteRequestMessage(input, prompt)).toBe(true);
+  expect(noteRequestMessage(input, prompt)).toBeString();
   const reading = nextRequestReading(input)!;
   return takeRequests(input, reading.message, { text: answer });
 };
@@ -109,8 +129,8 @@ test("Given an open request, Then its change and its end need its id and the per
   says(cwd, "make the save button green", 'Asked: "make the save button green"');
   const [{ id }] = requests(cwd);
   const input = at(cwd);
-  noteRequestMessage(input, "blue instead of green");
-  const reading = nextRequestReading(input, "I made it green.")!;
+  const noted = noteRequestMessage(input, "blue instead of green")!;
+  const reading = nextRequestReading(input, new Map([[noted, "I made it green."]]))!;
   expect(reading.prompt).toContain(`[${id}] make the save button green`);
   expect(reading.prompt).toContain("I made it green.");
   takeRequests(input, reading.message, { text: `Changed [${id}]: "blue instead of green"` });
@@ -149,12 +169,95 @@ test("Given a secret in the message or the answer, Then neither the rows nor the
   const cwd = repo();
   const input = at(cwd);
   const token = `ghp_${"a1B2".repeat(9)}`;
-  noteRequestMessage(input, `rotate ${token} and mail ana@example.com, the password is hunter2x`);
-  const reading = nextRequestReading(input, `I used ${token}.`)!;
+  const noted = noteRequestMessage(input, `rotate ${token} and mail ana@example.com`)!;
+  const reading = nextRequestReading(input, new Map([[noted, `I used ${token}.`]]))!;
   takeRequests(input, reading.message, { text: `Asked: "rotate ${token}"\nAsked: "rotate"` });
-  for (const place of [reading.prompt, ledger(cwd)])
-    expect(place).not.toMatch(/ghp_|ana@example|hunter2x/u);
+  for (const place of [reading.prompt, ledger(cwd), ...kept(cwd)])
+    expect(place).not.toMatch(/ghp_|ana@example/u);
   expect(requests(cwd).map(({ words }) => words)).toEqual(["rotate"]);
+  const next = noteRequestMessage(input, "add a menu")!;
+  const answer = "I set the password to gatito.";
+  expect(nextRequestReading(input, new Map([[next, answer]]))!.prompt).not.toContain("gatito");
+});
+
+test("Given a message that talks of a password, a key or a pin, Then it is neither sent nor kept", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  for (const prompt of [
+    "the password is: gatito, add a menu",
+    "la contraseña es: gatito",
+    "use ana with pass gatito",
+    "senha: gatito",
+    "clave gatito",
+    "my pin is gatito",
+  ])
+    expect(noteRequestMessage(input, prompt), prompt).toBeNull();
+  expect(nextRequestReading(input)).toBeNull();
+  expect(ledger(cwd)).not.toContain("gatito");
+  expect(kept(cwd)).toEqual([]);
+  const read = reviewRequests(cwd);
+  expect(read.ok && read.value.map(({ how, text }) => [how, text])).toEqual(
+    Array.from({ length: 6 }, () => ["withheld", null]),
+  );
+});
+
+test("Given a message, Then the ledger has its request's short words alone, and the file is the user's", () => {
+  const cwd = repo();
+  const long = `add a menu that ${"very ".repeat(60)}long`;
+  says(cwd, `${long}. By the way, I am off to Lima.`, `Asked: "${long}"`);
+  expect(ledger(cwd)).not.toContain("Lima");
+  expect(requests(cwd)[0].words.length).toBeLessThanOrEqual(160);
+  expect(kept(cwd)).toEqual([`${long}. By the way, I am off to Lima.`]);
+  const [name] = readdirSync(messages(cwd));
+  if (process.platform !== "win32") {
+    expect(statSync(path.join(messages(cwd), name)).mode & 0o777).toBe(0o600);
+    expect(statSync(messages(cwd)).mode & 0o777).toBe(0o700);
+  }
+});
+
+test("Given 14 days, or the setting off, Then the messages are erased", () => {
+  const cwd = repo();
+  const start = Date.now();
+  says(cwd, "add a menu", "NONE");
+  setSystemTime(start + 13 * DAY);
+  says(cwd, "add a footer", "NONE");
+  expect(kept(cwd)).toHaveLength(2);
+  setSystemTime(start + 15 * DAY);
+  says(cwd, "add a header", "NONE");
+  expect(kept(cwd).toSorted()).toEqual(["add a footer", "add a header"]);
+  endRequests(cwd);
+  expect(kept(cwd)).toHaveLength(2);
+  configure({ requests: "off" });
+  endRequests(cwd);
+  expect(existsSync(messages(cwd))).toBe(false);
+});
+
+test("Given an undone message, Then what it asked goes and what it changed or dropped is back", () => {
+  const cwd = repo();
+  const start = Date.now();
+  setSystemTime(start);
+  says(cwd, "make the save button green", 'Asked: "make the save button green"');
+  const [{ id }] = requests(cwd);
+  setSystemTime(start + 1000);
+  says(cwd, "no, blue. and add a menu", `Changed [${id}]: "no, blue"\nAsked: "add a menu"`);
+  says(cwd, "forget the button", `Dropped [${id}]: "forget the button"`);
+  noteRequestMessage(at(cwd), "add a footer");
+  undoRequests(at(cwd), { since: start + 1000 });
+  expect(requests(cwd)).toMatchObject([
+    { id, words: "make the save button green", state: "asked" },
+  ]);
+  // One that waited is not read any more.
+  expect(nextRequestReading(at(cwd))).toBeNull();
+  expect(kept(cwd)).toEqual(["make the save button green"]);
+});
+
+test("Given a rewind that tells no time, Then the newest message with the same words goes", () => {
+  const cwd = repo();
+  says(cwd, "add a menu", 'Asked: "add a menu"');
+  says(cwd, "add a footer", 'Asked: "add a footer"');
+  says(cwd, "add a header", 'Asked: "add a header"', "ses_b");
+  undoRequests(at(cwd), { prompts: ["add a footer", "/clear", "add a header"] });
+  expect(requests(cwd).map(({ words }) => words)).toEqual(["add a menu", "add a header"]);
 });
 
 test("Given a failed, limited or nonsense answer, Then nothing is taken down and the message waits", () => {
@@ -195,12 +298,12 @@ test("Given three failures, Then the message is left alone; a limit pauses and d
 test("Given two messages quickly after each other, Then each is read once, in order, by one reader", () => {
   const cwd = repo();
   const input = at(cwd);
-  expect(noteRequestMessage(input, "add a menu", "msg_1")).toBe(true);
-  expect(noteRequestMessage(input, "add a menu", "msg_1")).toBe(false);
-  expect(noteRequestMessage(input, "remove the banner", "msg_2")).toBe(true);
-  const first = nextRequestReading(input, "the last answer")!;
+  expect(noteRequestMessage(input, "add a menu", "msg_1")).toBeString();
+  expect(noteRequestMessage(input, "add a menu", "msg_1")).toBeNull();
+  const second = noteRequestMessage(input, "remove the banner", "msg_2")!;
+  const first = nextRequestReading(input, new Map([[second, "the last answer"]]))!;
   expect(first.prompt).toContain("add a menu");
-  // It belongs to the newest message only.
+  // It was said before the second message.
   expect(first.prompt).not.toContain("the last answer");
   expect(nextRequestReading(input)).toBeNull();
   takeRequests(input, first.message, { text: "NONE" });
@@ -222,15 +325,15 @@ test("Given a reader that died, Then its claim ends after a minute", () => {
 
 test("Given the setting off, a command, a subagent, a program or a relayed message, Then no row is written", () => {
   const cwd = repo();
-  expect(noteRequestMessage(at(cwd), "/review add tests")).toBe(false);
-  expect(noteRequestMessage(at(cwd, "ses_a", "child"), "add tests")).toBe(false);
-  expect(noteRequestMessage(at(cwd), "<task-notification>add tests</task-notification>")).toBe(
-    false,
-  );
+  expect(noteRequestMessage(at(cwd), "/review add tests")).toBeNull();
+  expect(noteRequestMessage(at(cwd, "ses_a", "child"), "add tests")).toBeNull();
+  expect(
+    noteRequestMessage(at(cwd), "<task-notification>add tests</task-notification>"),
+  ).toBeNull();
   process.env.CLAUDE_CODE_ENTRYPOINT = "sdk-cli";
-  expect(noteRequestMessage({ ...at(cwd), host: "claude_code" }, "add tests")).toBe(false);
+  expect(noteRequestMessage({ ...at(cwd), host: "claude_code" }, "add tests")).toBeNull();
   configure({});
-  expect(noteRequestMessage(at(cwd), "add tests")).toBe(false);
+  expect(noteRequestMessage(at(cwd), "add tests")).toBeNull();
   expect(requestModel("anthropic")).toBeNull();
   expect(ledger(cwd)).toBe("");
 });
@@ -253,6 +356,75 @@ test("Given a session with 40 readings in an hour, Then the next message waits f
   expect(nextRequestReading(input)).toBeNull();
   setSystemTime(Date.now() + 61 * 60_000);
   expect(nextRequestReading(input)?.prompt).toContain("add a menu");
+});
+
+test("Given 300 readings in a repository within a day, Then nothing more is read until the next one", () => {
+  const cwd = repo();
+  for (let nth = 0; nth < 300; nth++)
+    appendHookObserved(cwd, {
+      type: "request.read",
+      message: `m${nth}`,
+      how: "read",
+      actor: { host: "opencode", session: `ses_${nth}`, agentId: null },
+    });
+  noteRequestMessage(at(cwd), "add a menu");
+  expect(nextRequestReading(at(cwd))).toBeNull();
+  expect(whyNotRead(cwd).join()).toContain("300 messages were read here within a day");
+  setSystemTime(Date.now() + DAY + 60_000);
+  noteRequestMessage(at(cwd), "add a footer");
+  expect(nextRequestReading(at(cwd))).not.toBeNull();
+});
+
+test("Given a message that waited for a day, Then it is no longer read, and the review says so", () => {
+  const cwd = repo();
+  const start = Date.now();
+  noteRequestMessage(at(cwd), "add a menu");
+  setSystemTime(start + DAY + 1000);
+  noteRequestMessage(at(cwd), "add a footer");
+  expect(nextRequestReading(at(cwd))?.prompt).toContain("add a footer");
+  const read = reviewRequests(cwd);
+  expect(read.ok && read.value.map(({ how }) => how)).toEqual(["expired", "waiting"]);
+});
+
+test("Given nothing is read, Then the reason is said: off, no small model, a limit, failures", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  expect(whyNotRead(cwd)).toEqual([]);
+  markUnread(input, "no small model is known for openai");
+  expect(whyNotRead(cwd)).toEqual([
+    "the last session on OpenCode is not read: no small model is known for openai",
+  ]);
+  markUnread(input, null);
+  for (let nth = 0; nth < 3; nth++) {
+    noteRequestMessage(input, `message ${nth}`);
+    takeRequests(input, nextRequestReading(input)!.message, { failed: "slow" });
+  }
+  expect(whyNotRead(cwd).join()).toContain("the last 3 readings failed (slow)");
+  takeRequests(input, nextRequestReading(input)!.message, { failed: "limit" });
+  expect(whyNotRead(cwd).join()).toContain("at its limit");
+  configure({});
+  expect(whyNotRead(cwd).join()).toContain("off: nothing is read");
+});
+
+test("Given leave to go on or a correction with something new, Then only what is new counts", () => {
+  const text = "ok go ahead. no, the title in bold, and mail the list to Ana. forget it";
+  expect(
+    linesOf(
+      'Asked: "ok go ahead"\nChanged [d4e5f6]: "no, the title in bold, and mail the list to Ana"\nAsked: "mail the list to Ana"\nAsked: "forget it"',
+      text,
+      new Set(["d4e5f6"]),
+    ),
+  ).toEqual({
+    lines: [
+      { kind: "changed", id: "d4e5f6", words: "no, the title in bold, and mail the list to Ana" },
+      { kind: "asked", id: undefined, words: "mail the list to Ana" },
+    ],
+    refused: 2,
+  });
+  // More than leave: it says what to do.
+  expect(
+    linesOf('Asked: "go ahead and add tests"', "go ahead and add tests", new Set())?.lines,
+  ).toHaveLength(1);
 });
 
 test("Given a long message, Then its start and its end are read, and a quote over the gap does not count", () => {

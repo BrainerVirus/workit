@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { createRequests, smallModelFor } from "@/packages/workit-opencode/src/v2/requests";
-import { readRequests, reviewRequests } from "@/packages/workit-core/src/requests";
+import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core/src/requests";
 
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
@@ -60,12 +60,14 @@ const boot = (
 ) => {
   const calls: { prompt: string; model: { id: string; providerID: string } }[] = [];
   const facts = { id: "ses_a", model: OPUS, viewed: 1 as number | undefined, ...session };
+  const host = { answer: "The menu is done.", undone: null as number | null };
   const requests = createRequests(
     root,
     {
       session: async () => facts,
       models: async () => MODELS,
-      lastAnswer: async () => "The menu is done.",
+      answerBefore: async () => host.answer,
+      undoneSince: async () => host.undone,
       generate: (prompt, model) => {
         calls.push({ prompt, model });
         return generate(prompt);
@@ -73,7 +75,16 @@ const boot = (
     },
     { timeoutMs },
   );
-  return { calls, facts, ...requests };
+  return {
+    calls,
+    facts,
+    host,
+    ...requests,
+    typed: async (sessionID: string, text: string, id: string) => {
+      await requests.typed(sessionID, text, id);
+      await requests.idle(sessionID);
+    },
+  };
 };
 
 test("Given a typed message, Then one request goes to the small model of the session's provider", async () => {
@@ -150,13 +161,19 @@ test("Given the setting off, a subagent or a provider without a small model, The
 
 test("Given a session no screen has shown, Then its message waits until somebody looks or writes again", async () => {
   const root = repo();
-  const { calls, typed, viewed, facts } = boot(root, async () => "NONE", { viewed: undefined });
+  const { calls, typed, viewed, facts, host } = boot(root, async () => "NONE", {
+    viewed: undefined,
+  });
   // `opencode run` ends here: nobody ever looks at it.
   await typed("ses_a", "add a menu", "msg_1");
   expect(calls).toEqual([]);
+  // Said after the message, so it is no part of its reading.
+  host.answer = "I added the menu.";
   facts.viewed = 1;
   await viewed("ses_a");
   expect(calls).toHaveLength(1);
+  expect(calls[0].prompt).toContain("The menu is done.");
+  expect(calls[0].prompt).not.toContain("I added the menu.");
   await viewed("ses_a");
   expect(calls).toHaveLength(1);
   facts.viewed = undefined;
@@ -167,23 +184,53 @@ test("Given a session no screen has shown, Then its message waits until somebody
 
 test("Given a free session, Then a paid model never reads for it, also when it is named", () => {
   configure({ requests: "silent", requestsModels: { mixed: "paid" } });
-  expect(smallModelFor({ id: "free", providerID: "mixed" }, MODELS)).toBeNull();
+  expect(smallModelFor({ id: "free", providerID: "mixed" }, MODELS)).toEqual({
+    why: "paid costs, and the session's model is free",
+  });
   configure({ requests: "silent", requestsModels: { mixed: "free" } });
   expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toEqual({
-    id: "free",
-    providerID: "mixed",
+    model: { id: "free", providerID: "mixed" },
   });
   // Another provider's model of that name is no answer.
   configure({ requests: "silent", requestsModels: { mixed: "claude-opus-5-6" } });
-  expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toBeNull();
+  expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toHaveProperty("why");
 });
 
-test("Given the plugin in a host, Then the prompt hook returns at once and no message is sent", async () => {
+test("Given a session that cannot be read, Then the reason is kept until one can", async () => {
   const root = repo();
+  const { typed, facts } = boot(root, async () => "NONE");
+  Object.assign(facts, { model: { id: "gpt", providerID: "openai" } });
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(whyNotRead(root).join()).toContain("no small model is known for openai");
+  Object.assign(facts, { model: OPUS });
+  await typed("ses_a", "add a footer", "msg_2");
+  expect(whyNotRead(root)).toEqual([]);
+});
+
+test("Given a message taken back, Then its request goes at the next prompt", async () => {
+  const root = repo();
+  const { typed, host } = boot(root, async (prompt) =>
+    prompt.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
+  );
+  const since = Date.now();
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(words(root)).toEqual(["add a menu"]);
+  host.undone = since;
+  await typed("ses_a", "thanks", "msg_2");
+  expect(words(root)).toEqual([]);
+});
+
+/** The registered plugin in a host whose events and session the test sets. */
+const host = async (root: string, generate: Generate) => {
   const hooks = new Map<string, (event: unknown) => Promise<void> | void>();
   const sent: unknown[] = [];
-  const asked: unknown[] = [];
-  let answer: (value: { text: string }) => void = () => {};
+  const asked: { prompt: string; model: unknown }[] = [];
+  const session = {
+    time: {} as { viewed?: number },
+    revert: undefined as { messageID: string } | undefined,
+    messages: [] as unknown[],
+  };
+  let deliver: (event: unknown) => void = () => {};
   const on = (domain: string) => async (name: string, fn: (event: unknown) => void) => {
     hooks.set(`${domain}.${name}`, fn);
     return { dispose: async () => {} };
@@ -199,21 +246,20 @@ test("Given the plugin in a host, Then the prompt hook returns at once and no me
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
         model: OPUS,
-        time: { viewed: 1 },
+        time: session.time,
+        revert: session.revert,
         location: { directory: root },
       }),
       hook: on("session"),
-      context: async () => [],
+      context: async () => session.messages,
       synthetic: async (message: unknown) => void sent.push(message),
     },
     model: { list: async () => ({ data: MODELS }) },
     experimental: {
       generate: {
-        text: (input: unknown) => {
+        text: async (input: { prompt: string; model: unknown }) => {
           asked.push(input);
-          return new Promise((resolve) => {
-            answer = resolve;
-          });
+          return { text: await generate(input.prompt) };
         },
       },
     },
@@ -222,20 +268,89 @@ test("Given the plugin in a host, Then the prompt hook returns at once and no me
     permission: { hook: on("permission") },
     shell: { hook: on("shell") },
     tool: { ...domain, hook: on("tool") },
-    event: { subscribe: () => (async function* () {})() },
+    event: {
+      subscribe: ({ signal }: { signal: AbortSignal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise((resolve) => {
+              deliver = (value) => resolve({ done: false, value });
+              signal.addEventListener("abort", () => resolve({ done: true, value: undefined }));
+            }),
+        }),
+      }),
+    },
   } as never);
   if (typeof stop === "function") stops.push(stop);
-  await hooks.get("session.prompt")!({
-    sessionID: "ses_a",
-    messageID: "msg_1",
-    prompt: { text: "add a menu" },
-    delivery: "steer",
-  });
-  expect(asked).toEqual([]);
-  while (!asked.length) await Bun.sleep(5);
+  return {
+    sent,
+    asked,
+    session,
+    emit: (event: unknown) => deliver(event),
+    prompt: async (text: string, messageID: string) => {
+      await hooks.get("session.prompt")!({
+        sessionID: "ses_a",
+        messageID,
+        prompt: { text },
+        delivery: "steer",
+      });
+    },
+  };
+};
+const until = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(5);
+};
+const said = (id: string, created: number, text: string) => ({
+  id,
+  type: "assistant",
+  time: { created },
+  content: [{ type: "text", text }],
+});
+
+test("Given the plugin in a host, Then the prompt hook does not wait for the small model and no message is sent", async () => {
+  const root = repo();
+  let answer: (text: string) => void = () => {};
+  const { sent, asked, session, prompt } = await host(
+    root,
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  session.time = { viewed: 1 };
+  await prompt("add a menu", "msg_1");
+  await until(() => asked.length > 0);
   expect(asked).toMatchObject([{ model: { id: "claude-haiku-5-5", providerID: "anthropic" } }]);
-  answer({ text: 'Asked: "add a menu"' });
-  while (!words(root).length) await Bun.sleep(5);
+  answer('Asked: "add a menu"');
+  await until(() => words(root).length > 0);
   expect(words(root)).toEqual(["add a menu"]);
   expect(sent).toEqual([]);
+});
+
+test("Given a new session, When the host says that somebody looks at it, Then its first message is read with what came before", async () => {
+  const root = repo();
+  const { asked, session, prompt, emit } = await host(root, async () => 'Asked: "add a menu"');
+  session.messages = [said("msg_0", 1, "Hello there.")];
+  await prompt("add a menu", "msg_1");
+  await Bun.sleep(30);
+  expect(asked).toEqual([]);
+  session.messages.push(said("msg_2", 3, "I added the menu."));
+  session.time = { viewed: 1 };
+  emit({ type: "session.viewed", data: { sessionID: "ses_a" } });
+  await until(() => words(root).length > 0);
+  expect(asked).toHaveLength(1);
+  expect(asked[0].prompt).toContain("Hello there.");
+  expect(asked[0].prompt).not.toContain("I added the menu.");
+});
+
+test("Given a staged undo in the host, When the person writes again, Then the undone request goes", async () => {
+  const root = repo();
+  const { session, prompt } = await host(root, async (text) =>
+    text.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
+  );
+  session.time = { viewed: 1 };
+  const created = Date.now();
+  await prompt("add a menu", "msg_1");
+  await until(() => words(root).length > 0);
+  session.messages = [{ id: "msg_1", type: "user", time: { created }, text: "add a menu" }];
+  session.revert = { messageID: "msg_1" };
+  await prompt("thanks", "msg_2");
+  await until(() => words(root).length === 0);
+  expect(words(root)).toEqual([]);
 });

@@ -264,18 +264,19 @@ const maskLink = (link: string): string => {
 };
 
 const SECRET_WORD =
-  "(?:passwords?|passwd|passphrase|pwd|contraseñas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
+  "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
 /** Words that follow "password" in a sentence about one. */
 const ABOUT =
   "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
 const SECRET_SAID = new RegExp(
-  String.raw`(?<![\p{L}\w-])(${SECRET_WORD}[^\S\n]+(?:(?:is|es|é|to|a|now|=)[^\S\n]+)?["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
+  String.raw`(?<![\p{L}\w-])(${SECRET_WORD}(?:[^\S\n]+(?:is|es|é|to|a|now))?(?:[^\S\n]*[:=][^\S\n]*|[^\S\n]+)["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
   "giu",
 );
-const PASSPHRASE = "(?:passwords?|passwd|passphrase|contraseñas?|clave|senhas?)";
+const PASSPHRASE =
+  "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?)";
 /** "password: four plain words": where it ends nobody knows, so the line goes. */
 const PASSPHRASE_LINE = new RegExp(
-  String.raw`(?<![\p{L}\w-])(${PASSPHRASE}["'\x60]?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
+  String.raw`(?<![\p{L}\w-])((?:${PASSPHRASE}|pass)["'\x60]?(?:[^\S\n]+(?:is|are|es|é))?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
   "giu",
 );
 /** "the password for the lab is ana/secret": one slash and no file's ending. */
@@ -295,3 +296,23 @@ export const redactProse = (value: string): string =>
     .replace(LINK, maskLink)
     .replace(SECRET_SAID, (_all, lead: string) => `${lead}${R}`)
     .replace(PASSWORD_LIKE, R);
+
+/** What only a secret is called, in three languages. */
+const NAMES_SECRET =
+  /(?<![\p{L}\w$])(?:passwords?|passwd|passphrases?|passcodes?|pwd|pw|contrase[nñ]as?|claves?|senhas?|credentials?|credenciales|credenciais|secrets?|secretos?|segredos?|otp|pin[ -]?code|(?:api|access|private|secret|ssh|gpg|licen[cs]e|encryption|signing|auth|login|recovery)[ _-]?(?:keys?|tokens?|codes?)|(?:bearer|refresh)[ _-]?tokens?)(?![\p{L}\w])/iu;
+/** "pin", "key", "token" and "pass" are also other things: only with what makes them a secret. */
+const SAYS_SECRET =
+  /(?<![\p{L}\w-])(?:(?:my|your|his|her|their|our|mi|tu|su|el|meu|minha|seu|o|door|card|sim|phone|new|nuevo) pin(?![\p{L}\w-])|pin(?:[^\S\n]+(?:is|es|é|number)(?![\p{L}\w])|[^\S\n]*[:=]|[^\S\n]+\d)|(?:key|token|llave|chave)(?:[^\S\n]+(?:is|es|é)(?![\p{L}\w])|[^\S\n]*[:=])[^\S\n]*\S|(?:my|your|mi|tu|meu|the) (?:key|token)(?![\p{L}\w-])|pass(?:[^\S\n]+(?:is|es|é)(?![\p{L}\w])|[^\S\n]*[:=]))/iu;
+/** "pass gatito", never "the tests pass" or "pass it on". */
+const PASS_WORD = new RegExp(
+  String.raw`(?<![\p{L}\w-])pass[^\S\n]+(?!(?:${ABOUT}|all|both|along|down|up|over|through|these|those|them|their|my|your|our|me|us|every|each|no|some|any|more|again|locally|without|under|also|but|when|que|rate|props?|args?|flags?|options?)(?![\p{L}\w]))[\p{L}\w]`,
+  "iu",
+);
+
+/** Whether `text` talks of a password, a key or a pin: no mask is sure to find it then. In doubt it does. */
+export const talksOfSecret = (text: string): boolean =>
+  NAMES_SECRET.test(text) ||
+  SAYS_SECRET.test(text) ||
+  PASS_WORD.test(text) ||
+  // "PIN" is one, "pin the version" is not.
+  /(?<![\p{L}\w])PIN(?![\p{L}\w])/u.test(text);

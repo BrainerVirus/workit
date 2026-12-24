@@ -2,7 +2,9 @@
 // and what is open, worked out from them at each read. The hooks write the rows
 // (hooks/requests.ts); `workit requests` shows them and drops one with `--drop`.
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
+import { requestsSetting } from "./core/config";
 import { requestRows } from "./ledger-queries";
+import { requestStore, textOf, unreadHosts } from "./requests-texts";
 
 export type PersonRequest = {
   /** What shows it and what `--drop` takes: the start of its item. */
@@ -29,24 +31,43 @@ export type ReadMessage = {
   at: string;
   host: string;
   session: string | null;
-  /** The person's words, masked and bounded. */
-  text: string;
-  /** `waiting`: not read yet; `failed`: given up after the last try. */
-  how: "read" | "waiting" | "failed";
+  /** The person's words, masked and bounded; null once they are erased, and where they were never kept. */
+  text: string | null;
+  /**
+   * `waiting`: not read yet; `failed`: given up after the last try; `expired`:
+   * nobody read it within a day; `withheld`: it talks of a password or a key.
+   */
+  how: "read" | "waiting" | "failed" | "expired" | "withheld";
   /** Lines of the small model that broke a rule and were left out. */
   refused: number;
   taken: { what: "asked" | "again" | "changed" | "dropped"; id: string; words: string }[];
 };
 
 /** So often a message is given to the small model before it is left alone. */
-export const MAX_TRIES = 3;
+const MAX_TRIES = 3;
+/** After a day a message that waits is no longer read. */
+const WAIT_MAX_MS = 86_400_000;
+/** After a used-up limit nothing is tried for so long. */
+const LIMIT_PAUSE_MS = 15 * 60_000;
+/** Bounds of the calls: one session in an hour, one repository in a day. */
+const SESSION_HOUR = 40;
+const REPO_DAY = 300;
+const HOUR_MS = 3_600_000;
 const ID_LETTERS = 6;
 const DAY_MS = 86_400_000;
+
+/** `rows` without what came from a message that the person took back. */
+const standing = (rows: readonly StoredRow[]): readonly StoredRow[] => {
+  const undone = new Set(
+    rows.flatMap((row) => (row.type === "request.undone" ? [row.message] : [])),
+  );
+  return undone.size ? rows.filter((row) => !undone.has(row.message)) : rows;
+};
 
 /** Every request that `rows` (oldest first) hold, in the order they were first asked. */
 export const requestsIn = (rows: readonly StoredRow[]): PersonRequest[] => {
   const requests = new Map<string, PersonRequest>();
-  for (const row of rows) {
+  for (const row of standing(rows)) {
     const [item, words] = [str(row.item), str(row.words)];
     if (!item) continue;
     const known = requests.get(item);
@@ -76,10 +97,11 @@ export const requestsIn = (rows: readonly StoredRow[]): PersonRequest[] => {
   return [...requests.values()];
 };
 
-/** The messages in `rows` (oldest first) and what each one gave. */
-export const messagesIn = (rows: readonly StoredRow[]): ReadMessage[] => {
+/** The messages in `rows` (oldest first) and what each one gave; their words are in `store`. */
+export const messagesIn = (rows: readonly StoredRow[], store: string | null): ReadMessage[] => {
   const messages = new Map<string, ReadMessage & { tries: number }>();
-  for (const row of rows) {
+  const now = Date.now();
+  for (const row of standing(rows)) {
     const message = str(row.message);
     if (!message) continue;
     const known = messages.get(message);
@@ -90,8 +112,8 @@ export const messagesIn = (rows: readonly StoredRow[]): ReadMessage[] => {
           at: row.at,
           host: row.actor.host,
           session: row.actor.session,
-          text: str(row.text) ?? "",
-          how: "waiting",
+          text: null,
+          how: row.withheld === true ? "withheld" : "waiting",
           refused: 0,
           taken: [],
           tries: 0,
@@ -119,7 +141,11 @@ export const messagesIn = (rows: readonly StoredRow[]): ReadMessage[] => {
       words,
     });
   }
-  return [...messages.values()].map(({ tries: _tries, ...message }) => message);
+  return [...messages.values()].map(({ tries: _tries, ...message }) => {
+    const text = textOf(store, message.message);
+    const late = text === null || now - Date.parse(message.at) >= WAIT_MAX_MS;
+    return { ...message, text, how: message.how === "waiting" && late ? "expired" : message.how };
+  });
 };
 
 /** What the person asked for in this repository, of `session` alone when it is given. */
@@ -141,7 +167,7 @@ export const reviewRequests = (
   const from = now - days * DAY_MS;
   return {
     ok: true,
-    value: messagesIn(rows.value).filter(({ at }) => Date.parse(at) >= from),
+    value: messagesIn(rows.value, requestStore(cwd)).filter(({ at }) => Date.parse(at) >= from),
   };
 };
 
@@ -152,3 +178,52 @@ export const dropRequest = (
   { item }: Pick<PersonRequest, "item">,
 ): LedgerResult<Record<string, unknown>> =>
   appendObserved(cwd, { type: "request.dropped", item, how: "cli", actor });
+
+const readsSince = (rows: readonly StoredRow[], from: number, session?: string): number =>
+  rows.filter(
+    (row) =>
+      row.type === "request.read" &&
+      Date.parse(row.at) > from &&
+      (session === undefined || row.actor.session === session),
+  ).length;
+
+/** Why nothing more is read now, in `session` when it is given; null when something may be. */
+export const readingBound = (rows: readonly StoredRow[], session?: string): string | null => {
+  const now = Date.now();
+  const limit = rows.findLast((row) => row.why === "limit");
+  const until = limit ? Date.parse(limit.at) + LIMIT_PAUSE_MS : 0;
+  if (until > now)
+    return `the small model's provider is at its limit; the next try is after ${new Date(until).toTimeString().slice(0, 5)}`;
+  if (readsSince(rows, now - 24 * HOUR_MS) >= REPO_DAY)
+    return `${REPO_DAY} messages were read here within a day, which is the bound`;
+  if (session !== undefined && readsSince(rows, now - HOUR_MS, session) >= SESSION_HOUR)
+    return `${SESSION_HOUR} messages of this session were read within an hour, which is the bound`;
+  return null;
+};
+
+const HOST_NAMES: Readonly<Record<string, string>> = {
+  claude_code: "Claude Code",
+  opencode: "OpenCode",
+};
+
+/** Each reason why nothing, or not everything, is read now; empty when all is well. */
+export const whyNotRead = (cwd: string, configDir?: string): string[] => {
+  if (requestsSetting(configDir).mode === "off")
+    return ['off: nothing is read until "requests": "silent" is in config.json'];
+  const store = requestStore(cwd);
+  if (!store) return [];
+  const rows = requestRows(cwd);
+  const all = rows.ok ? rows.value : [];
+  const bound = readingBound(all);
+  const last = all.filter((row) => row.type === "request.read").slice(-3);
+  const failing = last.length === 3 && last.every((row) => row.how === "failed");
+  return [
+    ...unreadHosts(store).map(
+      ({ host, why }) => `the last session on ${HOST_NAMES[host] ?? host} is not read: ${why}`,
+    ),
+    ...(bound ? [`nothing is read now: ${bound}`] : []),
+    ...(failing && !bound
+      ? [`the last 3 readings failed (${String(last[2].why)}); the messages are tried again`]
+      : []),
+  ];
+};

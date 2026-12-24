@@ -2,12 +2,15 @@
 // the rules): one request to a small model of the session's own provider, beside
 // the session, so no turn, no message and no title. The prompt never waits for it.
 import {
+  endRequests,
+  markUnread,
   nextRequestReading,
   noteRequestMessage,
   REQUEST_TIMEOUT_MS,
   requestFailure,
   requestModel,
   takeRequests,
+  undoRequests,
   type HookInput,
 } from "@workit-dev/core/hooks";
 import { requestsSetting } from "@workit-dev/core/src/core/config";
@@ -24,13 +27,18 @@ type Session = {
   /** When somebody last looked at it on a screen. */
   viewed?: number;
 };
-type Message = { text: string; id: string };
+/** `answer`: what the agent had said before it. */
+type Message = { text: string; id: string; answer: Promise<string | null> };
 
 export type RequestsPort = {
   session(sessionID: string): Promise<Session | null>;
   models(): Promise<readonly ModelInfo[]>;
-  lastAnswer(sessionID: string): Promise<string | null>;
-  generate(prompt: string, model: ModelRef, signal: AbortSignal): Promise<string>;
+  /** The agent's last words before the message `messageID`. */
+  answerBefore(sessionID: string, messageID: string): Promise<string | null>;
+  /** When the first message was written (epoch ms) that a staged undo takes back; null without one. */
+  undoneSince(sessionID: string): Promise<number | null>;
+  /** Null on a host that has no such call. */
+  generate: ((prompt: string, model: ModelRef, signal: AbortSignal) => Promise<string>) | null;
 };
 
 /** Older hosts have no such call: then nothing is read. */
@@ -48,18 +56,23 @@ const MAX_READINGS = 10;
 const isPaid = ({ cost = [] }: ModelInfo): boolean =>
   cost.some(({ input, output }) => input > 0 || output > 0);
 
-/** The small model for a session on `model`; null when the host does not have it, or it costs where the session's is free. */
+/** The small model for a session on `model`, or why it has none. */
 export const smallModelFor = (
   model: ModelRef | undefined,
   models: readonly ModelInfo[],
-): ModelRef | null => {
-  const id = requestModel(model?.providerID);
-  if (!model || !id) return null;
+): { model: ModelRef } | { why: string } => {
+  if (!model) return { why: "the session names no model yet" };
+  const { providerID } = model;
+  const id = requestModel(providerID);
+  if (!id)
+    return { why: `no small model is known for ${providerID}; name one in "requestsModels"` };
   const listed = (wanted: string) =>
-    models.find((each) => each.providerID === model.providerID && each.id === wanted);
+    models.find((each) => each.providerID === providerID && each.id === wanted);
   const [own, small] = [listed(model.id), listed(id)];
-  if (!own || !small || small.enabled === false || (isPaid(small) && !isPaid(own))) return null;
-  return { id, providerID: model.providerID };
+  if (!own || !small || small.enabled === false)
+    return { why: `OpenCode does not list ${own ? id : model.id} for ${providerID}` };
+  if (isPaid(small) && !isPaid(own)) return { why: `${id} costs, and the session's model is free` };
+  return { model: { id, providerID } };
 };
 
 const inputOf = (root: string, sessionID: string): HookInput => ({
@@ -88,7 +101,7 @@ export const createRequests = (
         timer = setTimeout(() => resolve({ failed: "slow" }), timeoutMs);
         timer.unref?.();
       });
-      const answer = port.generate(prompt, model, stop.signal).then(
+      const answer = port.generate!(prompt, model, stop.signal).then(
         (text) => ({ text }),
         (error: unknown) => ({ failed: requestFailure(error) }),
       );
@@ -100,16 +113,21 @@ export const createRequests = (
   };
 
   const take = async (session: Session, messages: readonly Message[]): Promise<void> => {
-    const model = smallModelFor(session.model, await port.models());
     const input = inputOf(root, session.id);
-    if (!model) return;
-    const noted = messages.filter(({ text, id }) => noteRequestMessage(input, text, id));
-    if (!noted.length) return;
-    const answer = await port.lastAnswer(session.id).catch(() => null);
-    for (let nth = 0; nth < MAX_READINGS; nth++) {
-      const next = nextRequestReading(input, answer);
+    const small = port.generate
+      ? smallModelFor(session.model, await port.models())
+      : { why: "this OpenCode has no call beside a session" };
+    markUnread(input, "why" in small ? small.why : null);
+    if ("why" in small) return;
+    const answers = new Map<string, string | null>();
+    for (const { text, id, answer } of messages) {
+      const noted = noteRequestMessage(input, text, id);
+      if (noted) answers.set(noted, await answer);
+    }
+    for (let nth = 0; answers.size && nth < MAX_READINGS; nth++) {
+      const next = nextRequestReading(input, answers);
       if (!next) return;
-      const result = await ask(`${next.system}\n\n${next.prompt}`, model);
+      const result = await ask(`${next.system}\n\n${next.prompt}`, small.model);
       if (!takeRequests(input, next.message, result)) return;
     }
   };
@@ -147,11 +165,33 @@ export const createRequests = (
   };
 
   return {
-    /** The person typed `text`: it is read behind the earlier ones. Never throws, and nothing has to wait for it. */
-    typed: (sessionID: string, text: string, id: string): Promise<void> =>
-      chain(sessionID, async () => {
-        if (requestsSetting().mode !== "off") await hear(sessionID, { text, id });
-      }),
+    /**
+     * The person typed `text`: it is read behind the earlier ones. What comes back
+     * ends once it is known whether they undid something, which the host still
+     * tells now; `idle` ends with the reading. Never throws.
+     */
+    typed: async (sessionID: string, text: string, id: string): Promise<void> => {
+      if (requestsSetting().mode === "off") {
+        void chain(sessionID, async () => endRequests(root));
+        return;
+      }
+      // Asked for now: a message that is held is read with what came before it.
+      const answer = port.answerBefore(sessionID, id).catch(() => null);
+      const undone = port.undoneSince(sessionID).catch(() => null);
+      void chain(sessionID, async () => {
+        const since = await undone;
+        if (since !== null) {
+          held.delete(sessionID);
+          undoRequests(inputOf(root, sessionID), { since });
+        }
+        await hear(sessionID, { text, id, answer });
+      });
+      await Promise.all([answer, undone]);
+    },
+    /** When all that was typed in the session so far is read or left. */
+    idle: async (sessionID: string): Promise<void> => {
+      await chains.get(sessionID);
+    },
     /** Somebody looks at the session. Never throws. */
     viewed: async (sessionID: string): Promise<void> => {
       if (held.has(sessionID)) await chain(sessionID, () => hear(sessionID));

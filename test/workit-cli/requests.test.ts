@@ -1,16 +1,26 @@
 // `workit requests`: the open ones, all of them, one dropped by its id, and the
 // messages of the last week beside what was taken down from each.
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
 
 const dirs: string[] = [];
+const saved = process.env.WORKIT_CONFIG;
+beforeEach(() => {
+  process.env.WORKIT_CONFIG = mkdtempSync(path.join(os.tmpdir(), "wk-requests-config-"));
+  dirs.push(process.env.WORKIT_CONFIG);
+  configure("silent");
+});
+const configure = (requests: string) =>
+  writeFileSync(path.join(process.env.WORKIT_CONFIG!, "config.json"), JSON.stringify({ requests }));
 afterEach(() => {
   setSystemTime();
+  if (saved === undefined) delete process.env.WORKIT_CONFIG;
+  else process.env.WORKIT_CONFIG = saved;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -29,14 +39,25 @@ const repo = (): string => {
 /** One message with two requests, one with none, one that nobody read. */
 const filled = (): string => {
   const root = repo();
-  add(root, "message", { message: "m1", text: "add a menu\nand a footer" });
-  add(root, "asked", { message: "m1", item: "a1b2c3d4e5f6", words: "add a menu" });
-  add(root, "asked", { message: "m1", item: "b1b2c3d4e5f6", words: "and a footer" });
-  add(root, "read", { message: "m1", how: "read", refused: 1 });
-  add(root, "message", { message: "m2", text: "thanks" });
-  add(root, "read", { message: "m2", how: "read" });
-  add(root, "message", { message: "m3", text: "fix the login" });
-  add(root, "read", { message: "m3", how: "failed", why: "error" });
+  const texts = path.join(root, ".git", "workit", "requests");
+  mkdirSync(texts, { recursive: true });
+  const typed = {
+    a1: "add a menu\nand a footer",
+    a2: "thanks",
+    a3: "fix the login",
+    a4: "no, red",
+  };
+  for (const [message, text] of Object.entries(typed)) {
+    writeFileSync(path.join(texts, `${message}.txt`), text);
+    add(root, "message", { message });
+  }
+  add(root, "asked", { message: "a1", item: "a1b2c3d4e5f6", words: "add a menu" });
+  add(root, "asked", { message: "a1", item: "b1b2c3d4e5f6", words: "and a footer" });
+  add(root, "read", { message: "a1", how: "read", refused: 1 });
+  add(root, "read", { message: "a2", how: "read" });
+  add(root, "read", { message: "a3", how: "failed", why: "error" });
+  add(root, "changed", { message: "a4", item: "b1b2c3d4e5f6", words: "no, red" });
+  add(root, "read", { message: "a4", how: "read" });
   return root;
 };
 const run = async (cwd: string, ...args: string[]) => {
@@ -59,14 +80,14 @@ test("Given two requests, When one is dropped, Then the list has the other and -
   const root = filled();
   const list = await run(root);
   expect(list.out).toContain("a1b2c3  ");
-  expect(list.out).toContain('"and a footer"');
-  expect(list.out).toContain('"requests": "silent"');
+  expect(list.out).toMatch(/"no, red"\n +before: "and a footer"/u);
+  expect(list.out).not.toContain("off");
   const dropped = await run(root, "--drop", "a1b2c3");
   expect(dropped).toMatchObject({ code: 0, out: 'dropped: "add a menu"\n' });
   expect((await run(root)).out).not.toContain("add a menu");
   expect((await run(root, "--all")).out).toMatch(/a1b2c3 .*"add a menu" {2}\(dropped\)/u);
   const data = JSON.parse((await run(root, "--json")).out).data;
-  expect(data.requests).toMatchObject([{ id: "b1b2c3", words: "and a footer", state: "asked" }]);
+  expect(data.requests).toMatchObject([{ id: "b1b2c3", words: "no, red", state: "asked" }]);
 });
 
 test("Given an id that names no open request, Then nothing is dropped", async () => {
@@ -84,7 +105,32 @@ test("Given a week of messages, Then --review shows each beside what was taken d
   );
   expect(out).toMatch(/2\. .*thanks\n {5}nothing taken down/u);
   expect(out).toMatch(/3\. .*fix the login\n {5}not read yet/u);
-  expect(out).toContain("3 messages, 2 requests taken down, 1 messages not read");
+  expect(out).toContain(
+    "4 messages, 2 requests taken down, 1 changed, 0 dropped, 1 messages not read",
+  );
   setSystemTime(Date.now() + 8 * 86_400_000);
   expect((await run(root, "--review")).out).toContain("0 messages");
+});
+
+test("Given a message that nobody read within a day, Then --review counts it as not read", async () => {
+  const root = filled();
+  setSystemTime(Date.now() + 86_400_000 + 60_000);
+  expect((await run(root, "--review")).out).toMatch(
+    /3\. .*fix the login\n {5}not read: nobody could read it within a day/u,
+  );
+});
+
+test("Given --forget, Then the messages go at once and the short words stay", async () => {
+  const root = filled();
+  expect((await run(root, "--forget")).out).toStartWith("erased: 4 messages.");
+  expect(existsSync(path.join(root, ".git", "workit", "requests"))).toBe(false);
+  expect((await run(root, "--review")).out).toMatch(/1\. .*\(words not kept\)\n {5}asked/u);
+  expect((await run(root)).out).toContain("add a menu");
+});
+
+test("Given the setting off, Then the list says that nothing is read, and what was kept goes", async () => {
+  const root = filled();
+  configure("off");
+  expect((await run(root)).out).toContain("off: nothing is read until");
+  expect(existsSync(path.join(root, ".git", "workit", "requests"))).toBe(false);
 });
