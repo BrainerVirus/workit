@@ -233,28 +233,41 @@ const endings = (rows: readonly StoredRow[]): Map<string, string> => {
 
 type Failure = Omit<Trouble, "inHand" | "title">;
 
-/** The newest result of each check, review and PR, where it is a failure. */
-const failuresIn = (rows: readonly StoredRow[], voided: ReadonlySet<unknown>): Failure[] => {
-  const last = new Map<string, Failure | null>();
+/**
+ * The newest result of each check, review and PR, where it is a failure that
+ * `own` accepts. A pass counts whoever ran it, and a review by somebody else
+ * that verifies the branch ends its older failed checks and reviews of any kind.
+ */
+const failuresIn = (
+  rows: readonly StoredRow[],
+  voided: ReadonlySet<unknown>,
+  own: (session: string | null) => boolean,
+): Failure[] => {
+  const last = new Map<string, Failure & { mine: boolean }>();
   const settle = (row: StoredRow, kind: Trouble["kind"], name: string, failed: boolean): void => {
     if (!row.branch || !row.head) return;
     const { branch, head, at, id, pr = null } = row;
     const key = [kind, name, kind === "ci" ? pr : branch].join("\0");
-    const since = last.get(key)?.since ?? at;
+    const before = last.get(key);
     last.delete(key);
-    last.set(key, failed ? { kind, name, branch, pr, head, at, since, id } : null);
+    if (!failed) return;
+    const mine = before?.mine || own(row.actor.session);
+    last.set(key, { kind, name, branch, pr, head, at, since: before?.since ?? at, id, mine });
   };
   for (const row of rows) {
     // A name given for one run may never come again: only a configured check has a later pass.
     if (row.type === "check" && byCli(row) && row.configured === true && str(row.name)) {
       if (row.result !== "interrupted")
         settle(row, "check", String(row.name), row.result !== "passed");
-    } else if (row.type === "verdict" && !voided.has(row.id))
+    } else if (row.type === "verdict" && !voided.has(row.id)) {
       settle(row, "review", str(row.kind) ?? "review", !passes(String(row.result)));
-    else if (row.type === "pr.status" && byCli(row) && row.pr !== undefined)
+      if (STRONG_RESULTS.has(String(row.result)) && row.self !== true)
+        for (const [key, { kind, branch }] of last)
+          if (kind !== "ci" && branch === row.branch) last.delete(key);
+    } else if (row.type === "pr.status" && byCli(row) && row.pr !== undefined)
       settle(row, "ci", "ci", row.state === "open" && row.checks === "failing");
   }
-  return [...last.values()].flatMap((each) => each ?? []).toReversed();
+  return [...last.values()].flatMap(({ mine, ...each }) => (mine ? [each] : [])).toReversed();
 };
 
 /** On the trunk a failure is over with the next commit, release or passing review. */
@@ -536,7 +549,7 @@ const build = (
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
     },
     running,
-    trouble: failuresIn(rows, voided)
+    trouble: failuresIn(read.rows, voided, own)
       .filter(
         (each) =>
           !over(each.branch, each.at) &&

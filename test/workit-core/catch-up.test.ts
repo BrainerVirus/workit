@@ -413,6 +413,98 @@ test("Given a failure and a later pass of the same thing, or its merge, Then it 
   expect(trouble(verdict(HOUR, "failed"), verdict(MINUTE, "verified"))).toEqual([]);
 });
 
+test("Given trouble of a branch, When it is merged, closed or gone, or a later review by somebody passes, Then it is over, whichever session did it", () => {
+  const check = (ago: number, result: string, session = LEAD): Row => ({
+    type: "check",
+    ago,
+    name: "test",
+    result,
+    branch: "fix/a",
+    configured: true,
+    session,
+  });
+  const review = (kind: string, extra = {}): Row => ({
+    ...verdict(MINUTE, "verified"),
+    kind,
+    session: "s-reviewer",
+    ...extra,
+  });
+  const status = (state: string): Row => ({
+    type: "pr.status",
+    ago: MINUTE,
+    branch: "fix/a",
+    pr: 5,
+    state,
+    session: "s-other",
+  });
+  const left = (session: string | null, ...rows: Row[]) =>
+    stateOf(repo(rows), session === null ? {} : { session }).trouble.map(({ kind }) => kind);
+  const failed = [check(HOUR, "failed"), verdict(HOUR, "failed")];
+  for (const session of [LEAD, null]) {
+    const view = session ?? "repository";
+    expect(left(session, ...failed), view).toEqual(["review", "check"]);
+    const ends: Record<string, Row> = {
+      merged: { ...merge(MINUTE, 5, "fix: a"), branch: "fix/a", session: "s-other" },
+      "found merged": status("merged"),
+      closed: status("closed"),
+      reviewed: review("live"),
+      "reviewed in another way": review("review"),
+    };
+    const after = Object.entries(ends).map(([name, row]) => [name, left(session, ...failed, row)]);
+    expect(Object.fromEntries(after), view).toEqual(
+      Object.fromEntries(Object.keys(ends).map((name) => [name, []])),
+    );
+    // Its own tests do not answer somebody's review.
+    expect(left(session, ...failed, review("unit", { self: true })), view).toEqual([
+      "review",
+      "check",
+    ]);
+    expect(left(session, check(HOUR, "failed"), check(MINUTE, "passed", "s-other")), view).toEqual(
+      [],
+    );
+  }
+  // Another session's failure is not this one's.
+  expect(left(LEAD, check(HOUR, "failed", "s-other"))).toEqual([]);
+  const gone = repo(failed);
+  spawnSync("git", ["-C", gone.root, "update-ref", "-d", "refs/heads/fix/a"], { timeout: 30_000 });
+  expect(stateOf(gone).trouble).toEqual([]);
+});
+
+test("Given a helper's piece with a check that runs, Then the person reads one line for it, the one that says what runs; the agent has all", () => {
+  const place = repo([]);
+  const state = stateOf(place);
+  const item = (
+    kind: "check" | "work" | "process",
+    ago: number,
+    name: string,
+    branch = "fix/a",
+  ) => ({
+    kind,
+    name,
+    branch,
+    session: LEAD,
+    since: new Date(NOW - ago).toISOString(),
+    ref: name,
+    cwd: place.root,
+    title: branch === "main" ? null : "the menu",
+  });
+  const running = [
+    item("check", 28 * MINUTE, "test"),
+    item("check", HOUR, "lint", "main"),
+    item("process", 2 * HOUR, "dev"),
+    item("process", 3 * HOUR, "docs", "main"),
+    item("work", 6 * HOUR, "menu"),
+    item("work", 7 * HOUR, "other", "fix/b"),
+  ];
+  const shown = person({ ...state, running });
+  expect(shown).toContain(
+    "Running    the menu: tests · 28 min\n           code checks · 1 h\n           docs (in the background) · 3 h\n           the menu · 7 h",
+  );
+  const panel = personPanel({ ...state, running }, wordsFor("en"));
+  expect(panel?.sections.find(({ name }) => name === "Running")?.items).toHaveLength(4);
+  expect(recapLines({ ...state, running }).join("\n")).toContain("work menu");
+});
+
 test("Given a check, a background command and a dead one of each, Then Running has the live ones with their time", () => {
   const place = repo([]);
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
