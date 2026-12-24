@@ -391,7 +391,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
-      const panel = overview && panelData(overview.text);
+      const panel = overview && panelData(overview);
       const recap = point === "hold" ? null : compactions.recap(session, asks === null);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);

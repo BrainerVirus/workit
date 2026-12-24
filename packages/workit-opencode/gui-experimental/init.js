@@ -118,7 +118,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const itemRow = (look, item) =>
     ui.row({ role: "listitem", w: "full" }, [
       item.mark
-        ? ui.text(item.mark, { minW: 20, size: 13, color: look.base, noWrap: true, tabular: true })
+        ? ui.text(item.mark, { minW: 24, size: 13, color: look.base, noWrap: true, tabular: true })
         : null,
       ui.col({ grow: 1, shrink: true, minW: 0 }, [
         ui.text(item.text, { size: 13, color: look.base, wrap: true, selectable: true }),

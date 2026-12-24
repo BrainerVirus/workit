@@ -58,7 +58,7 @@ const textOf = (state: CatchUp, locale = "en"): string =>
     .join("\n");
 
 test("Given a catch-up with every section, Then its data have them in the order of the text, with marks, recommendations and undo commands apart", () => {
-  const { title, sections } = personPanel(textOf(FULL));
+  const { title, sections } = personPanel(FULL, wordsFor("en"))!;
   expect(title).toStartWith("You were away 1 h 40 min. The agent worked");
   expect(sections.map(({ name }) => name)).toEqual([
     "Needs you",
@@ -91,13 +91,55 @@ test("Given any locale, Then no word of the text is lost in the data", () => {
   const words = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
   for (const locale of ["en", "es", "pt"]) {
     const text = textOf(FULL, locale);
-    const { title, sections } = personPanel(text);
+    const { title, sections } = personPanel(FULL, wordsFor(locale))!;
     const all = sections.flatMap(({ name, items }) => [
       name,
       ...items.flatMap(({ mark = "", text: own, note = "" }) => [mark, own, note]),
     ]);
     expect(words([title, ...all].join(" "))).toEqual(words(text));
   }
+});
+
+test("Given more than a screen holds, Then the panel has each question whole, at most 30 lines a section and 16 KB, and counts the rest", () => {
+  const long = "a sentence that goes on about many things ".repeat(7).trim();
+  const many = (count: number, text: string) => ({
+    ...FULL,
+    needsYou: Array.from({ length: count }, (_, at) => ({ item: `${at}`, text, via: "list" })),
+    noted: Array.from({ length: count }, (_, at) => ({ ...FULL.noted[0], item: `n${at}` })),
+  });
+  const itemsOf = (state: unknown, name = "Needs you") => {
+    const data = panelData({ state: state as CatchUp, locale: "en" })!;
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(16_384);
+    return data.workitCatchUp.sections.find((section) => section.name === name)!.items;
+  };
+  expect(itemsOf(many(12, long)).map(({ text }) => text)).toEqual(Array(12).fill(long));
+  for (const name of ["Needs you", "Noted"]) {
+    const items = itemsOf(many(45, "short"), name);
+    expect(items).toHaveLength(30);
+    expect(items.at(-1)).toEqual({ text: name === "Noted" ? "17 more" : "16 more" });
+  }
+  const huge = itemsOf(many(45, "ñ".repeat(3000)));
+  expect(huge.length).toBeLessThan(30);
+  expect(huge.at(-1)!.text).toBe(`${45 - huge.length + 1} more`);
+  // An undo command is never cut: too much of it means no panel, and the line stays.
+  const undo = "x".repeat(20_000);
+  const state = { ...FULL, decided: [{ ...FULL.decided[0], undo }] };
+  expect(panelData({ state, locale: "en" })).toBeUndefined();
+});
+
+test("Given commit ids, markup and control characters in what an agent wrote, Then the panel has them as the text does", () => {
+  const text = "Merge at 0123abc4567 the <b>fix</b>\u0007 now";
+  const state = {
+    ...FULL,
+    needsYou: [{ ...FULL.needsYou[0], text }],
+    next: { ...FULL.next!, text },
+  };
+  const { sections } = personPanel(state, wordsFor("en"))!;
+  expect(textOf(state)).toContain("Merge the ‹b›fix‹/b› now");
+  for (const name of ["Needs you", "Next"])
+    expect(sections.find((section) => section.name === name)!.items[0].text).toBe(
+      "Merge the ‹b›fix‹/b› now",
+    );
 });
 
 type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
@@ -183,7 +225,7 @@ const press = (node: Node | null, label: string): void =>
   all(node)
     .find(({ props }) => props.label === label && props.onPress)!
     .props.onPress();
-const DATA = panelData(textOf(FULL));
+const DATA = panelData({ state: FULL, locale: "en" })!;
 
 test("Given a message with a catch-up, Then its session shows all of it and no other session does; the same event again after Close shows nothing", () => {
   const host = app();
@@ -222,6 +264,10 @@ test("Given an open panel, When the person sends the next message there or press
 test("Given no data, damaged data or a version the part does not know, Then it shows nothing and does not throw", () => {
   const host = app();
   const good = DATA.workitCatchUp;
+  // A later field is no new version.
+  host.message("ses_a", { workitCatchUp: { ...good, later: 1 } });
+  expect(host.draw("ses_a")).not.toBeNull();
+  host.fire("submitted", { sessionId: "ses_a" });
   for (const data of [
     null,
     "text",
@@ -350,7 +396,7 @@ test("Given markup, a link or a placeholder in an item, Then it is drawn as the 
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "918aae0d5cdc3ce717a021766c7d6bb1959af30077699bbec4e9aaf9023396f6";
+const HASH = "25b4a51cacb2955bca0f77cf086ff963c1220bd049d7becc9ee315c305d03ff0";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability", () => {
   const files = readdirSync(PART).toSorted();
