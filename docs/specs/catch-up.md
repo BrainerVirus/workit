@@ -32,7 +32,7 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | Kind | Saved by | Leaves the views when |
 | --- | --- | --- |
 | merged (with title), released, failed, running, next step | the verbs, leases and `handoff`; the title and the release row are missing today | computed each time; a failure when a later run passes |
-| `person.seen` | the prompt hook, typed messages only | the next one |
+| `person.seen` | the prompt hook, typed messages only, pasted text included | the next one |
 | question or to-do, with the recommendation | the question tool's hook, the stop hook | answered, see below |
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |

@@ -207,6 +207,14 @@ export const relayedMessage = (prompt: string): boolean =>
     prompt,
   );
 
+/**
+ * What the person wrote themselves: Claude Code (2.1.358) puts pasted text in
+ * `<pasted_content id="…">` blocks. Only the tag with the same id closes one,
+ * so a pasted page cannot; one without an end goes on to the end.
+ */
+export const ownWords = (prompt: string): string =>
+  prompt.replace(/<pasted_content(?=[\s>])([^>]*)>[^]*?(?:<\/pasted_content\1>|$)/g, " ");
+
 /** A main session's prompt in a Workit workspace: one advisory line naming the skill it asks for. */
 export function promptNudge(input: HookInput, prompt: string | null | undefined): string | null {
   try {
@@ -218,7 +226,7 @@ export function promptNudge(input: HookInput, prompt: string | null | undefined)
       recordSkillLoad(input, loads, "slash");
       return null;
     }
-    const hit = promptTrigger(prompt);
+    const hit = promptTrigger(ownWords(prompt));
     if (!hit || !inWorkitWorkspace(input.cwd)) return null;
     return nudgeOnce(
       input,
