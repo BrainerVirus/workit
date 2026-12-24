@@ -422,8 +422,8 @@ const dropPrior = (config: Json, host: JsonHost): void => {
 /** Drop the retired rules Workit itself wrote (its record names them); a user's same entry stays. */
 const dropRetired = (config: Json, previous: OwnedEntries | undefined): void => {
   for (const [dotted, entries] of Object.entries(RETIRED_CLAUDE)) {
-    const owned = ownedList(previous, dotted);
-    const retired = new Set(entries.filter((entry) => owned.includes(entry)));
+    const owned = new Set(ownedList(previous, dotted));
+    const retired = new Set(entries.filter((entry) => owned.has(entry)));
     const at = valueAt(config, dotted);
     const list = at?.parent[at.key];
     if (at && retired.size && Array.isArray(list))

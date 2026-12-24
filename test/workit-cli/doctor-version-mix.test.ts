@@ -107,6 +107,21 @@ for (const only of [undefined, "upgrade"] as const)
     },
   );
 
+test("Given no more than one part, Then there is nothing to compare and no row", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "wk-doctor-mix-none-"));
+  homes.push(home);
+  const { checks } = runDoctor({
+    host: "cli",
+    home,
+    cwd: home,
+    workspaceRoot: home,
+    configDir: path.join(home, ".config/workit"),
+    stateDir: path.join(home, ".local/state/workit"),
+    env: { HOME: home, PATH: home },
+  });
+  expect(checks.some((check) => check.id === "version_mix")).toBe(false);
+});
+
 test.skipIf(process.platform === "win32")(
   "Given all parts on one version, Then the check passes",
   () => {

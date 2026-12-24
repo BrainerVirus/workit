@@ -3750,11 +3750,13 @@ const installedParts = (res: Resolved): { part: string; version: string }[] => {
  * The CLI and the plugins on different versions: an upgrade that ran while a
  * release was still being published, or that stopped half way. A plugin newer
  * than the CLI is always a mix. One that is older is a mix unless it is its
- * package's newest: a release publishes only the packages it changed.
+ * package's newest: a release publishes only the packages it changed. With
+ * fewer than two parts there is nothing to compare, and no row.
  */
-const checkVersionMix = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
+const checkVersionMix = (res: Resolved): (DoctorCheck & { registryProbed?: boolean }) | null => {
   const id = "version_mix" as const;
   const parts = installedParts(res);
+  if (parts.length < 2) return null;
   const newest = parts.reduce<string | null>(
     (best, { version }) => (best && semverAtLeast(best, version) ? best : version),
     null,
@@ -3765,7 +3767,7 @@ const checkVersionMix = (res: Resolved): DoctorCheck & { registryProbed?: boolea
     return {
       id,
       status: "pass",
-      detail: parts.length ? `all parts on one version (${listed})` : "no installed parts found",
+      detail: `all parts on one version (${listed})`,
     };
   const cli = behind.find(({ part }) => part === "cli");
   let registryProbed = false;
