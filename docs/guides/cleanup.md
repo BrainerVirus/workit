@@ -99,14 +99,15 @@ Some things are always kept, and the merge output says why:
   commit.
 - A worker's scratch dir that holds a file named `KEEP`, at any depth (inside
   `node_modules` and `.git` does not count). That dir is not in the worktree: it
-  is `<state>/scratch/<repo>/<slice>`, and it is deleted, not trashed, when its
-  worktree goes (only a real directory you own there, never through a symlink).
+  is `<state>/scratch/<repo>/<slice>`, and it goes to the
+  [trash](#the-trash) with its worktree (only a real directory you own there,
+  never through a symlink).
   With a `KEEP` file the worktree goes, the whole
   scratch dir stays, and the output names it. Put a `KEEP` file there when a
   handoff needs those files, and delete the dir yourself afterwards. On Linux a
   scratch dir some process has as its working directory stays too. This holds
   for merges and `workit gc --worktrees`; `workit fanout worktree release`
-  still removes the scratch dir.
+  still deletes the scratch dir at once.
 - A worktree that runs a registered process this session may not stop:
   another session's, one started from a plain terminal, or one kept by a
   decision or by workspace `cleanup: keep`. The output names the process and
@@ -155,6 +156,12 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   bring them back, nor anything else kept in such a directory.
 - When something else took the old place, the restore changes nothing and names
   it.
+- The slice's worker scratch dirs wait in `<state>/scratch/<repo>/.trash/<name>`
+  and count for the size limit. A restore puts them back; when a later slice has
+  that place, the old one stays in the trash and the output says where. A `KEEP`
+  file in one, or a process, keeps the entry from being purged. A worktree whose
+  directory you deleted by hand has no entry, so its scratch is deleted when its
+  stale registration goes.
 - Every branch cleanup deletes keeps its commit under `refs/workit/trash/`, so
   its name works with `--restore` too. Workit never pushes or fetches these
   refs.

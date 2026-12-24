@@ -1168,6 +1168,20 @@ export function removeWorkerScratch(dir: string, env: NodeJS.ProcessEnv = proces
   return true;
 }
 
+/**
+ * Where cleanup puts the scratch dir `dir` with the trash entry `name`:
+ * `<state>/scratch/<repo>/.trash/<name>/<its own name>`, or null when it is not
+ * there or not one removeWorkerScratch would touch.
+ */
+export const trashedScratchOf = (
+  dir: string,
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null =>
+  scratchProblem(dir, env) || !fs.existsSync(dir)
+    ? null
+    : path.join(path.dirname(path.resolve(dir)), ".trash", name, path.basename(dir));
+
 /** Remove the node_modules a cut short install left: ignored directories only, never a tracked one. */
 function dropModules(cwd: string, tree: string, token: string): void {
   for (const file of untracked(tree, "--ignored", "--exclude-standard"))

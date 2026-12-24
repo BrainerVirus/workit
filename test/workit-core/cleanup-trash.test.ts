@@ -7,6 +7,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -507,4 +508,81 @@ test("Given a second entry that an older Workit named x-2, Then it is listed und
   const other = trashed(world, "y");
   git(world.main, "worktree", "move", "--force", "--force", other.path, `${other.path}-2`);
   expect(purgeTrash(world.main, -1, world.env).purged).toMatchObject([{ name: "y-2" }]);
+});
+
+/** The scratch dir of slice `name`, with one file in it. */
+const scratchOf = (world: World, name: string) => {
+  const dir = path.join(world.state, "scratch", "proj", name);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(dir, "repro.sh"), `${name}\n`);
+  return dir;
+};
+const scratchTrash = (world: World) => path.join(world.state, "scratch", "proj", ".trash");
+
+for (const by of ["a merge", "gc"])
+  test(`Given a slice with a worker scratch and one of its race attempts, When ${by} trashes its worktree, Then both wait in the trash and a restore brings them back`, async () => {
+    const world = setup();
+    const item = slice(world, "x");
+    const dirs = [scratchOf(world, "x"), scratchOf(world, "x+try1")];
+    const other = scratchOf(world, "y");
+    if (by === "gc") {
+      git(world.main, "fetch", "-q", "origin");
+      expect(sweep(world).removedScratch).toEqual(dirs);
+    } else expect((await merged(world, item, world.main)).scratchRemoved).toEqual(dirs);
+    for (const dir of dirs) expect(existsSync(dir)).toBe(false);
+    expect(readFileSync(path.join(scratchTrash(world), "x", "x", "repro.sh"), "utf8")).toBe("x\n");
+
+    expect(restoreTrash(world.main, "x")).toEqual({
+      path: item.dir,
+      branch: "feature/x",
+      notes: dirs.map((dir) => `its worker scratch is back in ${dir}`),
+    });
+    expect(readFileSync(path.join(dirs[0], "repro.sh"), "utf8")).toBe("x\n");
+    expect(readFileSync(path.join(dirs[1], "repro.sh"), "utf8")).toBe("x+try1\n");
+    expect(existsSync(scratchTrash(world))).toBe(false);
+    expect(existsSync(other)).toBe(true);
+  });
+
+test("Given a trashed scratch whose place a later slice took, When its worktree is restored, Then neither scratch is lost and the note says where the old one is", () => {
+  const world = setup();
+  const dir = scratchOf(world, "x");
+  trashed(world);
+  scratchOf(world, "x");
+  writeFileSync(path.join(dir, "repro.sh"), "the later one\n");
+  const old = path.join(scratchTrash(world), "x", "x");
+  const back = restoreTrash(world.main, "x");
+  expect(back).toMatchObject({ notes: [`its worker scratch stays in ${old}: ${dir} is taken`] });
+  expect(readFileSync(path.join(dir, "repro.sh"), "utf8")).toBe("the later one\n");
+  expect(readFileSync(path.join(old, "repro.sh"), "utf8")).toBe("x\n");
+});
+
+test("Given trash entries of 15 days with a scratch, When they are purged, Then the scratch goes too, but a KEEP file or a process in one keeps its entry", () => {
+  const world = setup();
+  for (const name of ["x", "y", "z"]) scratchOf(world, name);
+  for (const name of ["x", "y", "z"]) trashed(world, name);
+  for (const name of ["x", "y", "z"]) age(world, name, 15);
+  const at = (name: string) => path.join(scratchTrash(world), name, name);
+  writeFileSync(path.join(at("y"), "KEEP"), "");
+  processes.table = [{ pid: 4242, name: "node", cwd: at("z") }];
+  const purge = purgeTrash(world.main, 14, world.env);
+  expect(purge.purged.map((entry) => entry.name)).toEqual(["x"]);
+  expect(purge.kept.filter(({ name }) => !name.includes("/"))).toEqual([
+    { name: "y", reason: `its worker scratch ${at("y")} holds a KEEP file` },
+    { name: "z", reason: `its worker scratch ${at("z")}: a process runs in it (node, pid 4242)` },
+  ]);
+  expect(existsSync(at("x"))).toBe(false);
+  for (const name of ["y", "z"]) expect(existsSync(path.join(at(name), "repro.sh"))).toBe(true);
+  rmSync(path.join(at("y"), "KEEP"));
+  processes.table = [];
+  expect(purgeTrash(world.main, 14, world.env).purged).toHaveLength(2);
+  expect(existsSync(scratchTrash(world))).toBe(false);
+});
+
+test("Given a scratch that is most of an entry's size, Then the size limit counts it", () => {
+  const world = setup();
+  writeFileSync(path.join(scratchOf(world, "x"), "big.bin"), Buffer.alloc(200_000));
+  trashed(world);
+  age(world, "x", 2);
+  const purge = purgeTrash(world.main, 14, world.env, { bytes: 100_000 });
+  expect(purge.purged).toEqual([expect.objectContaining({ name: "x", early: true })]);
 });
