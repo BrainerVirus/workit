@@ -4,6 +4,8 @@
 // on 180 answers read by hand (7 lists, 0 false; with the sentences 35 of 41 asks,
 // 2 false), then narrowed on 6,110 answers without a list (the same document).
 
+import { unemphasized } from "../needs-you";
+
 export type Ask = {
   text: string;
   /** The agent's own answer to it, when it gave one. */
@@ -131,6 +133,14 @@ const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** One line without emphasis, nor a `**` whose partner went with a bullet; code as the agent wrote it. */
+const tidy = (text: string): string =>
+  unemphasized(
+    text.replace(/\s+/g, " ").trim(),
+    (inner, ticks) => ticks + inner + ticks,
+    (rest) => rest.replace(/(?<=[\p{L}\p{N}.?!:)\]"'\uE000])\*\*(?=[\s.,:;!?]|$)/gu, ""),
+  ).trim();
+
 /** Where the bracket open before `from` closes; the end of the text when it never does. */
 const closing = (text: string, from: number): number => {
   let depth = 1;
@@ -146,7 +156,7 @@ const BLOCKS = /\s*[([]\s?blocks\s?:\s?[`'"]?([\w./#-]{1,80})[`'"]?\s?[)\]]/i;
 
 /** An item's words, the recommendation in or behind them, and the piece it blocks. */
 export const askOf = (raw: string): Ask => {
-  const said = plain(raw);
+  const said = tidy(raw);
   const piece = BLOCKS.exec(said)?.[1];
   const ask = advised(piece ? said.replace(BLOCKS, "").trim() : said);
   return piece && ask.text ? { ...ask, piece } : ask;
@@ -158,12 +168,15 @@ const advised = (text: string): Ask => {
   if (!found) return { text };
   const from = found.index + found[0].length;
   const to = inside ? closing(text, from) : text.length;
-  const recommend = text.slice(from, to).trim();
+  const mark = /[*_](?=\p{L})/u.exec(found[0])?.[0];
+  const advice = text.slice(from, to).trim();
+  // "*I recommend: A*" gave its first mark away.
+  const recommend = mark && advice.endsWith(mark) ? advice.slice(0, -1) : advice;
   // The mark that ends the question belongs to it, not to the recommendation.
   const before = text.slice(0, found.index + (/^[.?!]/.test(found[0]) ? 1 : 0));
   const after = text.slice(to + 1).trimStart();
   // "A or B? (I recommend: A)." has one mark too many without its brackets.
-  const kept = plain(
+  const kept = tidy(
     /^[.,;:!?]/.test(after)
       ? before.trimEnd() + (/[.,;:!?]\s*$/.test(before) ? after.slice(1) : after)
       : `${before} ${after}`,

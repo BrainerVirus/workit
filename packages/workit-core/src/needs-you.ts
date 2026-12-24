@@ -44,24 +44,70 @@ export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0,
 export const quoted = (text: string): string =>
   text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
 
-/** Words for the person's eyes: no Markdown marks, no space before the mark that ends a sentence. Code keeps its own stars. */
-export const readable = (text: string): string => {
-  const parts = text.split(/`+/);
-  return parts
-    .map((part, at) =>
-      at % 2 && at < parts.length - 1
-        ? part
-        : part
-            .replace(/\*\*|__|~~/g, "")
-            .replace(
-              /(?<![^\s(["'])[*_](?=[^\s*_])|(?<=[\p{L}\d.?!,;:)\]"'…])[*_](?![\p{L}\d*_])/gu,
-              "",
-            )
-            .replace(/\[([^\][]{1,200})\]\((https?:[^\s()]{1,500})\)/g, "$1 ($2)"),
-    )
-    .join("")
-    .replace(/(?<=\S) ([.,;!?])(?=\s|$)/g, "$1");
+/** `text` in its pieces: what stands between two equal runs of backticks is `code`. */
+const withCode = (text: string): { code: boolean; text: string; ticks: string }[] => {
+  const parts = text.split(/(`+)/);
+  const last = new Map(parts.map((part, at) => [at % 2 ? part : "", at]));
+  const pieces: { code: boolean; text: string; ticks: string }[] = [];
+  for (let at = 0; at < parts.length; at++) {
+    const ticks = at % 2 ? parts[at] : "";
+    const end = ticks && last.get(ticks)! > at ? parts.indexOf(ticks, at + 1) : -1;
+    if (end > 0) pieces.push({ code: true, text: parts.slice(at + 1, end).join(""), ticks });
+    else pieces.push({ code: false, text: parts[at], ticks: "" });
+    if (end > 0) at = end;
+  }
+  return pieces;
 };
+
+/** Stands for a piece of code or an address while the words around it change. */
+const HELD = "\uE000";
+const ADDRESS = /\uE000|https?:\/\/[^\s)<>"]*[^\s)<>"*.,;:!?]/g;
+/** A mark at a word's edge and its partner; what is between them has none of its kind. */
+const EMPHASIS =
+  /(?<![^\s*_~([{"'“‘¿¡—–:,;/])(\*{1,3}|_{1,2}|~~)(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–/])(?!\.[\p{L}\d])/gu;
+/** One word with such marks is a name (`__init__`), and one with a slash or a dot a path. */
+const isName = (mark: string, inner: string): boolean =>
+  !/\s/.test(inner) && (mark === "__" || /[/\\.]\S/.test(inner));
+
+/**
+ * `text` without its emphasis. Code, addresses, globs, paths and names stay as
+ * they are; `code` says how a piece of code comes back, `words` changes the rest.
+ */
+export const unemphasized = (
+  text: string,
+  code: (inner: string, ticks: string) => string,
+  words: (rest: string) => string = (rest) => rest,
+): string => {
+  const held: string[] = [];
+  const hold = (piece: string): string => {
+    held.push(piece);
+    return HELD;
+  };
+  // In one pass, so that what is held comes back in its order.
+  let rest = withCode(text)
+    .map((piece) =>
+      piece.code ? hold(code(piece.text, piece.ticks)) : piece.text.replace(ADDRESS, hold),
+    )
+    .join("");
+  // The second pass has what stood inside another one.
+  for (let pass = 0; pass < 2; pass++)
+    rest = rest.replace(EMPHASIS, (all, mark: string, inner: string) =>
+      isName(mark, inner) ? all : inner,
+    );
+  let nth = 0;
+  return words(rest).replaceAll(HELD, () => held[nth++] ?? "");
+};
+
+/** Words for the person's eyes: no Markdown marks, and code as it was typed, without its backticks. */
+export const readable = (text: string, words?: (rest: string) => string): string =>
+  unemphasized(
+    text,
+    (inner) => inner,
+    (rest) => {
+      const linked = rest.replace(/\[([^\][]{1,200})\]\(\uE000\)/g, `$1 (${HELD})`);
+      return words ? words(linked) : linked;
+    },
+  );
 
 /** After this many messages of the person that no answer met with it again, a guess from the text is hidden at the next one. */
 const UNSURE_TURNS = 2;

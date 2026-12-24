@@ -858,7 +858,14 @@ test("Given an answered item that a list left out, When the state is shown, Then
   const state = stateOf(
     repo([
       { ...ask(5 * HOUR, "a1a1a1a1a1a1", "Blue or green?"), by: "list" },
-      { ...ask(5 * HOUR, "b1b1b1b1b1b1", "Run `make *.md` and **approve** it ."), by: "list" },
+      {
+        ...ask(
+          5 * HOUR,
+          "b1b1b1b1b1b1",
+          "Run `git add .` at `abc1234` and **approve** `git show abc1234`",
+        ),
+        by: "list",
+      },
       { ...ask(5 * HOUR, "c1c1c1c1c1c1", "Post it?"), via: "text", by: "text" },
       ...[4, 3, 2].map((ago) => seen(ago * HOUR)),
       { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
@@ -868,11 +875,11 @@ test("Given an answered item that a list left out, When the state is shown, Then
   const words = wordsFor("en");
   const line = "1 probably answered and 1 older guess hidden: workit catch-up --expired";
   expect(personPanel(state, words)?.sections[0].items).toEqual([
-    { mark: "1.", text: "Run make *.md and approve it." },
+    { mark: "1.", text: "Run git add . and approve git show abc1234" },
     { text: line },
   ]);
   const text = person(state);
-  expect(text).toContain("  1. Run make *.md and approve it.\n");
+  expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
   expect(text).toContain(line);
   for (const use of ["full", "compacted", "brief"] as const)
     expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");

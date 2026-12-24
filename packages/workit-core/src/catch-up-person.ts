@@ -51,11 +51,13 @@ const cut = (text: string, max: number): string => {
 /** An agent's words in one line, without commit ids, tags, Markdown marks or control characters. */
 const plain = (text: string, max: number): string =>
   cut(
-    readable(text)
-      .replaceAll(
+    // A commit id alone in backticks is one too.
+    readable(text.replace(/`([0-9a-f]{7,40})`/g, "$1"), (rest) =>
+      rest.replaceAll(
         /(?:\s*\b(?:at|head|commit|en|em))?\s*[(@`]*\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b[`)]*/giu,
         "",
-      )
+      ),
+    )
       .replaceAll(/[\s\p{Cc}]+/gu, " ")
       .replaceAll("<", "‹")
       .replaceAll(">", "›")

@@ -325,15 +325,35 @@ test("Given a recommendation in brackets before the mark that ends the line, Whe
     expect(askOf(line).text, line).toBe(text);
 });
 
-test("Given Markdown in an item, When the person reads it, Then its marks are gone and what is code or a name keeps its own", () => {
+test("Given Markdown in an item, When the person reads it, Then only emphasis with its partner is gone; code, globs, paths, names and links keep every sign", () => {
   for (const [text, shown] of [
-    ["Run `make *.md` and **then** say *done*", "Run make *.md and then say done"],
-    ["Approve [the run](https://x.test/r/1) .", "Approve the run (https://x.test/r/1)."],
-    ["Keep snake_case and 2 * 3 as they are", "Keep snake_case and 2 * 3 as they are"],
-    ["Start ./lab with .env ?", "Start ./lab with .env?"],
-    ["yes, but it isn't urgent*", "yes, but it isn't urgent"],
+    ["Run `git add .` , then **push** it", "Run git add . , then push it"],
+    ["Run `make  *.md  __x__` and *say* _done_", "Run make  *.md  __x__ and say done"],
+    ["**Run `rm **/*.log` now**: ***really***", "Run rm **/*.log now: really"],
+    ["``a ` b`` and ~~old~~ new", "a ` b and old new"],
+    ["Lint *.ts and src/* or **/*.js", "Lint *.ts and src/* or **/*.js"],
+    ["Open https://x.test/a_b_/c_ and *go*", "Open https://x.test/a_b_/c_ and go"],
+    ["**See https://x.test/a_b_/c**", "See https://x.test/a_b_/c"],
+    ["Approve [the run](https://x.test/_r_/1).", "Approve the run (https://x.test/_r_/1)."],
+    ["Fix __init__.py, __init__ and _lib/x_", "Fix __init__.py, __init__ and _lib/x_"],
+    ["Keep snake_case, 2 * 3 * 4 and .env ?", "Keep snake_case, 2 * 3 * 4 and .env ?"],
+    ["A lone ` or * or yes* stays", "A lone ` or * or yes* stays"],
   ])
     expect(readable(text), text).toBe(shown);
+});
+
+test("Given an item with a command, When it is kept, Then what stands in backticks is as the agent wrote it", () => {
+  const cwd = repo();
+  answers(
+    CLAUDE,
+    cwd,
+    list("**Run** `rm **/*.log __x__` (I recommend: `git add .`).", "**2. Pick it**"),
+  );
+  expect(open(cwd)).toMatchObject([
+    { text: "Run `rm **/*.log __x__`.", recommend: "`git add .`" },
+    { text: "2. Pick it" },
+  ]);
+  expect(askOf("Tabs or spaces? *I recommend: tabs*").recommend).toBe("tabs");
 });
 
 test("Given 100 KB of any mark, When it is read, Then each pattern takes well under a second in all", () => {
