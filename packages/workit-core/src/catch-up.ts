@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
+import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
 import { GIT_TIMEOUTS } from "./git/rev";
@@ -89,7 +90,7 @@ export type CatchUp = {
     cut: boolean;
     /** Oldest first. */
     merged: Merged[];
-    released: { tag: string; at: string; isNew: boolean }[];
+    released: { tag: string; at: string; head: string | null; isNew: boolean }[];
     commits: number;
   };
   /** Newest first. `title`: what the piece is about, in words; null on the trunk. */
@@ -108,6 +109,8 @@ export type CatchUp = {
   decided: (Note & { undo: string; isNew: boolean })[];
   /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
   noted: (KeptNote & { isNew: boolean })[];
+  /** What the ledger says of the PRs of that time, whichever session's; for links. */
+  prs: PrFact[];
 };
 
 const ms = (at: string): number => Date.parse(at);
@@ -576,7 +579,7 @@ const build = (
         .map((each) => ({ ...each, isNew: isNew(each.at) })),
       released: rows.flatMap((row) =>
         row.type === "released" && counted(row.at) && str(row.tag)
-          ? [{ tag: String(row.tag), at: row.at, isNew: isNew(row.at) }]
+          ? [{ tag: String(row.tag), at: row.at, head: str(row.head), isNew: isNew(row.at) }]
           : [],
       ),
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
@@ -627,6 +630,7 @@ const build = (
       )
       .toReversed()
       .flatMap((row) => noteOf(row, row.what, row.why)),
+    prs: prFactsIn(read.rows),
   };
 };
 

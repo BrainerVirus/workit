@@ -1,30 +1,40 @@
-// The catch-up as a panel above the message box of OpenCode Desktop
-// (docs/specs/catch-up-panel.md): whole, or as a chip that shows an item at a
-// time; an item can be quoted. It draws what the message brings and holds no
-// words and no rules of Workit: the app asks the person again after each change
-// here, which is also why no formatter touches this file.
+// The catch-up as a panel right above the message box of OpenCode Desktop
+// (docs/specs/catch-up-panel.md): tabs at its foot, their content above them, or
+// small, the same bar alone, with one text after the other beside the tabs. It
+// draws what the message brings and holds no words and no rules of Workit: the
+// app asks the person again after each change here, which is also why no
+// formatter touches this file.
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 /** The data this file can draw; for another version the app's own line stays the only notice. */
-const VERSION = 1;
-/** The panel's share of the window's height; what is longer scrolls. */
-const SHARE = 0.4;
+const VERSION = 2;
 
-// The chip: as high as the app's own ("2 subagents"), in the strip that the app
-// keeps free for those above the message box, and short enough to leave them the
-// left half and its button to the newest message the middle.
 // Times are in seconds, lengths in points.
-const ROW = 32;
-const SHARE_OF_ROW = "45%";
-/** From the strip to the message box. */
-const GAP = 10;
-/** How long an item stands at least, and the letters a person reads in a second. */
+const BAR = 40;
+const TAB = 28;
+const SIDE = 6;
+const RADIUS = 10;
+/** The content's height at most, and its share of the window's; what is longer scrolls. */
+const TALL = 264;
+const SHARE = 0.4;
+/** A window less wide than this has closer tabs and no words beside them. */
+const NARROW = 560;
+/** How long the panel takes to its new height, the light to a tab, and a sign to fill. */
+const GROW = 0.24;
+const LIGHT = 0.1;
+const FILL_UP = 0.24;
+/** Without a word of the app on the height it stands at once. */
+const NO_WORD = 0.3;
+/** Opened after this, it asks for the newest. */
+const OLD = 30;
+
+/** How long a text stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
 const LETTERS = 15;
-/** A text longer than the chip: how fast it goes by, and how long its start and its end stand. */
-const SPEED = 80;
-const REST = 1.5;
+/** A text longer than its room: how fast it goes by, and how long its start and its end stand. */
+const SPEED = 40;
+const REST = 1.3;
 /** So often each long text goes by; a moving text costs the battery, so later it stands, cut. */
 const ROUNDS = 2;
 /** The app's `slide` starts again when it is over; it is taken off at this part of it, 0.4% before the end. */
@@ -33,46 +43,42 @@ const CUT = 0.96;
 const MOVER = 100;
 /** Without movement a long text goes on by what is in view, less this. */
 const OVERLAP = 40;
+/** Wider and higher than any room: how far it scrolls tells how large the room is. */
 const RULER = 4000;
-/** Less room than this shows no text worth moving: a narrow window has the place alone. */
+/** Less room than this shows no text worth moving. */
 const LEGIBLE = 60;
-const FADE = 14;
+const FADE = 16;
 const QUOTE_WIDTH = 320;
-
-// The app's own colors: the panel follows its theme, also while it is open.
-const FILL = "surface-1";
-const INK = "text-strong";
 
 const isText = (value) => typeof value === "string" && value !== "";
 const isMaybeText = (value) => value === undefined || typeof value === "string";
-const isItem = (item) => isText(item?.text) && isMaybeText(item.mark) && isMaybeText(item.note);
-const isSection = (section) =>
-  isText(section?.name) && Array.isArray(section.items) && section.items.every(isItem);
-
-/** Data of 4.1.0 have no words for the chip: they are drawn whole. */
-const canFold = ({ words, sections }) =>
-  [words.fold, words.unfold, words.pause, words.resume].every(isText) &&
-  sections.some(({ items }) => items.length > 0);
-/** Nor words for a quote: `from` stands on its card, and `source` tells the model. */
-const canQuote = ({ words }) =>
-  [words.quote, words.comment, words.attach, words.from, words.source].every(isText);
-
-const itemKey = (section, nth) => `item-${section}-${nth}`;
-
-/** What the chip shows, one after the other: every item of every section, in the panel's order. */
-const rowsOf = (data) =>
-  data.sections.flatMap(({ name, items }, section) =>
-    items.map(({ mark, text, note }, nth) => ({
-      section,
-      nth,
-      name,
-      place: `${nth + 1}/${items.length}`,
-      // The place says the number already.
-      text: [mark?.replace(/^\d+\.\s*/u, ""), text, note && `· ${note}`]
-        .filter(Boolean)
-        .join(" "),
-    })),
-  );
+const isMaybeList = (value, isOne) =>
+  value === undefined || (Array.isArray(value) && value.every(isOne));
+const isAct = (act) => isText(act?.label) && isText(act.say);
+const isItem = (item) =>
+  isText(item?.id) &&
+  isText(item.text) &&
+  [item.sign, item.note, item.meta, item.quote].every(isMaybeText) &&
+  isMaybeList(item.acts, isAct);
+const isTab = (tab) =>
+  [tab?.id, tab?.name, tab?.none].every(isText) &&
+  [tab.count, tab.more].every(isMaybeText) &&
+  Array.isArray(tab.items) &&
+  tab.items.every(isItem) &&
+  Array.isArray(tab.roll) &&
+  tab.roll.every((each) => isText(each?.text));
+const WORDS = [
+  "small",
+  "open",
+  "pause",
+  "resume",
+  "reply",
+  "takeBack",
+  "comment",
+  "attach",
+  "from",
+  "source",
+];
 
 /** The catch-up in the data, or null: damaged or unknown data show nothing. */
 const readPanel = (metadata) => {
@@ -80,11 +86,30 @@ const readPanel = (metadata) => {
   const known =
     data?.version === VERSION &&
     isText(data.title) &&
-    isText(data.words?.close) &&
-    Array.isArray(data.sections) &&
-    data.sections.every(isSection);
+    isText(data.away) &&
+    WORDS.every((word) => isText(data.words?.[word])) &&
+    Array.isArray(data.tabs) &&
+    data.tabs.length > 0 &&
+    data.tabs.every(isTab);
   return known ? data : null;
 };
+
+/** A link to a page of the repository's own forge, or null: nothing else is ever opened. */
+const linkOf = ({ link }, { forge }) =>
+  isText(link?.label) &&
+  isText(link.url) &&
+  isText(forge) &&
+  /^https?:\/\/[^\s\\@/]+\/$/iu.test(forge) &&
+  link.url.startsWith(forge) &&
+  !/[\s\\@]/u.test(link.url)
+    ? link
+    : null;
+
+const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
+const rowsOf = ({ tabs }) =>
+  tabs.flatMap(({ id, roll }) => roll.map(({ text }) => ({ tab: id, text })));
+/** The same texts but for their numbers: a time that went on is nothing new. */
+const gist = (rows) => rows.map(({ text }) => text.replace(/\d+/gu, "")).join("\n");
 
 // The only words here: the app lists the command before any data came.
 const COMMAND = {
@@ -97,19 +122,18 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Composer = ctx.GetService("Composer");
   const Store = ctx.GetService("Store");
-  // In memory and shared by the app's windows: closed in one, the others drop it when next drawn.
+  const App = ctx.GetService("App");
+  // In memory and shared by the app's windows.
   const open = Store.Memory("open", {});
   const seen = Store.Memory("seen", []);
-  /** Saved with the app: the person's choice holds for every panel until they change it. */
+  /** Saved with the app: small or not, it stays as the person left it. */
   const small = Store.Value("small", false);
   const changed = ctx.CreateSignal();
+  const still = () => App.ReducedMotion();
   let windowHeight = 800;
+  let windowWidth = 1280;
 
-  const close = (sessionId) => {
-    if (!sessionId || !open.Get()[sessionId]) return;
-    const { [sessionId]: _closed, ...others } = open.Get();
-    open.Set(others);
-  };
+  const put = (sessionId, data) => open.Set({ ...open.Get(), [sessionId]: data });
 
   Server.OnEvent("session.inbox.enqueued").Connect((event) => {
     const { sessionID, inboxID: id, item } = event.data ?? {};
@@ -117,44 +141,61 @@ module.exports = plugin.defineWindow((ctx) => {
     const data = item?.type === "synthetic" ? readPanel(item.payload?.metadata) : null;
     if (!data || !isText(sessionID) || !isText(id) || seen.Get().includes(id)) return;
     seen.Set([...seen.Get(), id]);
-    open.Set({ ...open.Get(), [sessionID]: { ...data, id } });
-  });
-  const isSmall = (data) => canFold(data) && (data.small ?? small.Get());
-  /** The item to show in the panel that the chip opens: the `id` of the panel and the item's key. */
-  let target = null;
-  const put = (sessionId, data) => open.Set({ ...open.Get(), [sessionId]: data });
-  // `small`: this panel alone, whatever the person chose for all.
-  Composer.Submitted.Connect(({ sessionId }) => {
-    const data = open.Get()[sessionId];
-    if (!data) return;
-    if (data.waiting > 0 && canFold(data)) put(sessionId, { ...data, small: true, sent: true });
-    else close(sessionId);
+    put(sessionID, { ...data, id, since: Date.now() });
   });
 
-  // The server part says what is open now: all of it for the command, and what
-  // is left of an open panel when a turn ended.
+  // The server part says what is open now: all of it for the command, and the
+  // newest of the panel that is there when a turn ended or the person looks.
   const Sessions = ctx.GetService("Sessions");
   const ask = async (sessionID, left) => {
     const directory = Sessions.Get(sessionID)?.directory;
     const answer = await Server.RpcAsync("workit", "catchUp", { sessionID, left }, { directory });
     return answer.ok ? readPanel(answer.json?.output ?? answer.json) : null;
   };
+  const renew = async (sessionId) => {
+    const asked = open.Get()[sessionId]?.id;
+    if (!asked) return;
+    const next = await ask(sessionId, true);
+    const last = open.Get()[sessionId];
+    // Another panel came meanwhile.
+    if (next && last?.id === asked) put(sessionId, { ...last, ...next, since: Date.now() });
+  };
   const busy = {};
   Sessions.Changed.Connect(async ({ id, busy: works }) => {
     const ended = busy[id] && !works;
     busy[id] = works;
-    const asked = open.Get()[id]?.id;
-    if (!ended || !asked) return;
-    const next = await ask(id, true);
-    const last = open.Get()[id];
-    // Closed meanwhile, or another panel came.
-    if (!next || last?.id !== asked) return;
-    if (last.sent && isSmall(last) && !(next.waiting > 0)) return close(id);
-    // Its items move up: the one that was pointed out may be another now.
-    target = null;
-    put(id, { ...last, ...next });
+    if (ended) await renew(id);
   });
-  const command = COMMAND[ctx.GetService("App").Locale().slice(0, 2)] ?? COMMAND.en;
+  const look = (sessionId) => {
+    if (Date.now() - open.Get()[sessionId].since > OLD * 1000) void renew(sessionId);
+  };
+
+  // What of a panel is in the message now, by item: the card's id. The app does
+  // not tell when the person takes a card out again, so a point stays there,
+  // struck through, until the message is sent, and can be taken back.
+  const given = {};
+  const keyOf = (sessionId, item) => `${sessionId}\n${item}`;
+  Composer.Submitted.Connect(({ sessionId }) => {
+    const data = open.Get()[sessionId];
+    if (!data) return;
+    const isSent = (item) => given[keyOf(sessionId, item)]?.main === true;
+    const tabs = data.tabs.map((tab) => {
+      const sent = tab.items.filter(({ id }) => isSent(id)).length;
+      return sent === 0
+        ? tab
+        : {
+            ...tab,
+            count: String(Math.max(0, Number.parseInt(tab.count, 10) - sent) || ""),
+            items: tab.items.filter(({ id }) => !isSent(id)),
+            roll: tab.roll.filter(({ item }) => !isSent(item)),
+          };
+    });
+    for (const key of Object.keys(given))
+      if (key.startsWith(keyOf(sessionId, ""))) delete given[key];
+    put(sessionId, { ...data, tabs });
+  });
+
+  const command = COMMAND[App.Locale().slice(0, 2)] ?? COMMAND.en;
   ctx.AddCommand({
     id: "catch-up",
     title: command.title,
@@ -166,37 +207,30 @@ module.exports = plugin.defineWindow((ctx) => {
       const id = Sessions.Routed()?.id;
       if (!id) return;
       const data = await ask(id, false);
-      if (data) put(id, { ...data, id: `asked-${Date.now()}`, small: false });
-      else ctx.GetService("Toast").Info(command.failed);
+      if (!data) return ctx.GetService("Toast").Info(command.failed);
+      const now = Date.now();
+      put(id, { ...data, id: `asked-${now}`, since: now, asked: true });
+      if (small.Get()) unfold(id);
     },
   });
 
-  // Messages that wait stand between the strip and the chip's own place.
-  const inbox = ctx.CreateSignal();
-  Server.OnEvent("session.inbox.").Connect((event) => {
-    if (open.Get()[event.data?.sessionID]) inbox.Fire();
-  });
-  const queued = (sessionId) =>
-    Server.Resource(`/api/session/${sessionId}/inbox`, inbox.Version()).json?.data?.some?.(
-      ({ delivery }) => delivery === "queue",
-    ) === true;
-
-  // The only slot that says how high the window is; it draws nothing.
+  // The only slot that says how large the window is; it draws nothing.
   ctx.AddSlot({
-    id: "height",
+    id: "size",
     at: "window.overlay",
-    render: (_view, props) => {
-      if (props.height && props.height !== windowHeight) {
-        windowHeight = props.height;
+    render: (_view, { width = windowWidth, height = windowHeight }) => {
+      if (height !== windowHeight || width !== windowWidth) {
+        windowHeight = height;
+        windowWidth = width;
         task.defer(() => changed.Fire());
       }
       return null;
     },
   });
 
-  // What the chip shows. `over`: how much of the text does not fit; `gone`: how
-  // much of that went by. One timer at most, and none while it stands still.
-  const App = ctx.GetService("App");
+  // Small, the bar shows one text after the other. `over`: how much of it does
+  // not fit; `gone`: how much of that went by. One timer at most, and none while
+  // it stands still.
   const start = (id, rows, panel) => ({
     id,
     rows,
@@ -209,7 +243,7 @@ module.exports = plugin.defineWindow((ctx) => {
     run: null,
   });
   let line = start("", []);
-  let width = 0;
+  let room = 0;
   let timer = null;
   let drawn = false;
   const halts = { pointer: false, person: false, hidden: false, inactive: false };
@@ -220,28 +254,22 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const go = (at) => {
     const { rows, turn } = line;
-    line = {
-      ...line,
-      at: (at + rows.length) % rows.length,
-      turn: turn + 1,
-      over: 0,
-      gone: 0,
-      run: null,
-    };
+    line = { ...line, at: at % rows.length, turn: turn + 1, over: 0, gone: 0, run: null };
   };
-  const tight = () => width > 0 && width < LEGIBLE;
-  const calm = () => line.rounds >= ROUNDS && !App.ReducedMotion();
+  const narrow = () => windowWidth < NARROW;
+  const tight = () => narrow() || (room > 0 && room < LEGIBLE);
+  const calm = () => line.rounds >= ROUNDS && !still();
   /** Seconds until the next step; null when there is none. */
   const wait = () => {
     const { rows, at, rounds, over, run } = line;
     if (!rows.length || Object.values(halts).some(Boolean)) return null;
     if (run) return run.seconds;
     if (tight() || calm()) return rows.length < 2 ? null : LEAST;
-    // One item alone goes by once if it is long, and then stands.
+    // One text alone goes by once if it is long, and then stands.
     if (rows.length < 2 && (over === 0 || rounds > 0)) return null;
-    if (over > 0 && !App.ReducedMotion()) return REST;
+    if (over > 0 && !still()) return REST;
     const letters = rows[at].text.length;
-    const shown = over > 0 && width > 0 ? width / (width + over) : 1;
+    const shown = over > 0 && room > 0 ? room / (room + over) : 1;
     return Math.max(LEAST, (letters * shown) / LETTERS);
   };
   const plan = () => {
@@ -251,7 +279,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const step = () => {
     timer = null;
-    // Nobody sees the chip now: another page or session. Drawing it goes on from here.
+    // Nobody sees the bar now: another page or session. Drawing it goes on from here.
     if (!drawn) return;
     drawn = false;
     const { at, over, gone, run } = line;
@@ -261,8 +289,8 @@ module.exports = plugin.defineWindow((ctx) => {
       go(at + 1);
       line = { ...line, rounds };
     }
-    else if (App.ReducedMotion())
-      line = { ...line, gone: Math.min(over, gone + Math.max(OVERLAP, width - OVERLAP)) };
+    else if (still())
+      line = { ...line, gone: Math.min(over, gone + Math.max(OVERLAP, room - OVERLAP)) };
     else
       line = { ...line, run: { seconds: Math.max(1, (over - gone) / SPEED), since: Date.now() } };
     changed.Fire();
@@ -279,6 +307,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const halt = (why, value) => {
     if (halts[why] === value) return;
     halts[why] = value;
+    // Big, nothing rolls.
+    if (!small.Get()) return;
     const { over, gone, run } = line;
     if (value && run) {
       // `slide` goes slowly at both ends; the text stays where it is now.
@@ -293,31 +323,130 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.FocusChanged.Connect((active) => halt("inactive", !active));
   App.ReducedMotionChanged.Connect(() => {
     line = { ...line, gone: 0, run: null };
-    plan();
+    if (small.Get()) plan();
     changed.Fire();
   });
-  const choose = (sessionId, value) => {
-    const { small: _own, ...data } = open.Get()[sessionId];
-    put(sessionId, data);
-    small.Set(value);
+  const roll = (data) => {
+    const rows = rowsOf(data);
+    const id = `${data.id}:${JSON.stringify(rows)}`;
+    if (line.id !== id) {
+      cancel();
+      if (line.panel === data.id) {
+        // The same panel, newer: the person reads on where they are.
+        const { rows: before, at, rounds } = line;
+        const same = rows.findIndex(({ text }) => text === before[at]?.text);
+        line = { ...line, id, rows, rounds: gist(rows) === gist(before) ? rounds : 0 };
+        if (same < 0) go(0);
+        else line = { ...line, at: same };
+      } else {
+        // Nor does the last one's pointer or pause hold this one.
+        Object.assign(halts, { pointer: false, person: false });
+        line = start(id, rows, data.id);
+      }
+    }
+    drawn = true;
+    // Only when there is a step to come: a deferred call draws again.
+    if (!timer && wait() !== null) task.defer(plan);
   };
-  const fold = (sessionId) => {
-    target = null;
-    choose(sessionId, true);
+
+  /** Own frames, for what the app does not move by itself: `draw` gets 0 to 1, soon near the end. */
+  const frames = (seconds, draw, done) =>
+    task.spawn(async () => {
+      for (let part = 0; part < 1; part += (await task.wait()) / seconds) {
+        if (draw(1 - (1 - part) ** 4) === false) return;
+        changed.Fire();
+      }
+      done();
+      changed.Fire();
+    });
+
+  // The panel's height while it changes; null: as high as what is in it. The
+  // app says how high the new content is once it is drawn (`tall`).
+  let moving = null;
+  let body = 0;
+  const glide = (to) => {
+    const own = moving;
+    const from = own.height;
+    own.waits = false;
+    frames(
+      GROW,
+      (part) => {
+        if (moving !== own) return false;
+        own.height = from + (to - from) * part;
+        own.part = part;
+        return true;
+      },
+      () => {
+        moving = null;
+      },
+    );
+  };
+  /** From the height it has now to that of what comes: to the bar alone, or `opens` from there. */
+  const move = (from, { folds = false, opens = false } = {}) => {
+    if (still() || (folds && body === 0)) {
+      moving = null;
+      return;
+    }
+    const own = { height: from, folds, turns: folds || opens, part: 0, waits: true };
+    moving = own;
+    if (folds) glide(BAR);
+    else
+      task.delay(NO_WORD, () => {
+        if (moving !== own || !own.waits) return;
+        moving = null;
+        changed.Fire();
+      });
+  };
+  const height = () => moving?.height ?? (small.Get() ? BAR : body + BAR);
+  const tall = (found) => {
+    if (found <= 0) return;
+    body = found;
+    if (moving?.waits) glide(found + BAR);
+  };
+
+  /** The tab that each session's panel shows: the person's choice, or the first one with something in it. */
+  const chosen = {};
+  let way = 1;
+  const tabOf = (data, sessionId) => {
+    const own = chosen[sessionId];
+    const { tabs } = data;
+    return (
+      (own?.panel === data.id && tabs.find(({ id }) => id === own.tab)) ||
+      tabs.find(({ items }) => items.length > 0) ||
+      tabs[0]
+    );
+  };
+  const choose = (sessionId, tab) => {
+    const data = open.Get()[sessionId];
+    const at = (id) => data.tabs.findIndex((each) => each.id === id);
+    way = at(tab) < at(tabOf(data, sessionId).id) ? -1 : 1;
+    chosen[sessionId] = { panel: data.id, tab };
+  };
+  const fold = () => {
+    move(height(), { folds: true });
+    halts.pointer = false;
+    small.Set(true);
     // The person goes on typing.
     Composer.Focus();
   };
-  const unfold = (sessionId) => {
+  const unfold = (sessionId, tab) => {
     cancel();
-    halts.pointer = false;
-    const { section, nth } = line.rows[line.at];
-    target = { panel: line.panel, key: itemKey(section, nth) };
-    choose(sessionId, false);
-    task.spawn(async () => {
-      await task.wait();
-      ctx.GetService("Layout").Focus(itemKey(section, nth));
-    });
+    if (tab) choose(sessionId, tab);
+    move(height(), { opens: true });
+    small.Set(false);
+    changed.Fire();
   };
+  const pick = (sessionId, tab) => {
+    if (small.Get()) unfold(sessionId, tab);
+    else if (tabOf(open.Get()[sessionId], sessionId).id !== tab) {
+      choose(sessionId, tab);
+      move(height());
+      changed.Fire();
+    }
+    look(sessionId);
+  };
+  /** The tabs of which the person wants to see all. */
+  const whole = {};
 
   /** The theme in use: what is drawn keeps its colors until the memo's version changes. */
   const themeKey = () => {
@@ -328,117 +457,92 @@ module.exports = plugin.defineWindow((ctx) => {
       return "";
     }
   };
+  const isDark = () => themeKey().endsWith(":true");
+  /** The ground of the app's own message box and chips, which stand out from the dark. */
+  const ground = () => (isDark() ? "surface-1" : "bg-base");
 
-  /** The ground of the app's own chips, which stand out from the dark. */
-  const ground = () => (themeKey().endsWith(":true") ? "surface-1" : "bg-base");
-
-  const icon = (name) => ui.icon(name, { size: 14, color: INK });
-  /** The app has no icon for these two. */
-  const glyph = (...shapes) =>
+  // The signs of the app's own todo list: a ring, half full, full (16 points).
+  const RING = { kind: "circle", center: [8, 8], radius: 6.5, strokeWidth: 1 };
+  const HALF = "M8 4a4 4 0 0 0 0 8V4Z";
+  /** A disc of 4 points, so much of it, from the top on. */
+  const disc = (part) => {
+    if (part >= 1) return { kind: "circle", center: [8, 8], radius: 4 };
+    const angle = 2 * Math.PI * part - Math.PI / 2;
+    const [x, y] = [8 + 4 * Math.cos(angle), 8 + 4 * Math.sin(angle)];
+    return { kind: "path", d: `M8 8V4A4 4 0 ${part > 0.5 ? 1 : 0} 1 ${x} ${y}Z` };
+  };
+  const drawnSign = (color, ...fills) =>
     ui.canvas({
-      w: 14,
-      h: 14,
-      viewBox: [14, 14],
-      shapes: shapes.map((shape) => ({ ...shape, fill: INK })),
+      w: 16,
+      h: 16,
+      shrink: false,
+      viewBox: [16, 16],
+      shapes: [{ ...RING, stroke: color }, ...fills.map((shape) => ({ ...shape, fill: color }))],
     });
-  const PAUSE = [
-    { kind: "rect", rect: [4, 3, 2, 8] },
-    { kind: "rect", rect: [8, 3, 2, 8] },
-  ];
-  const RESUME = [{ kind: "polygon", points: [[5, 3], [11, 7], [5, 11]] }];
+  const signOf = ({ sign }, part) => {
+    if (part !== undefined) return drawnSign("icon-weak", ...(part > 0 ? [disc(part)] : []));
+    if (sign === "run") return ui.icon("run", { size: 16, color: "icon-base" });
+    if (sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
+    if (sign === "done") return drawnSign("icon-weak", disc(1));
+    if (sign === "bad")
+      return drawnSign(
+        "status-danger",
+        { kind: "rect", rect: [7.4, 4.6, 1.2, 4.2] },
+        { kind: "rect", rect: [7.4, 10, 1.2, 1.2] },
+      );
+    if (sign === "open") return drawnSign("icon-weaker");
+    return ui.box({ w: 16, h: 16, shrink: false });
+  };
 
-  const control = (key, sign, label, onPress, place = {}) =>
-    ui.row(
-      {
-        key,
-        role: "button",
-        label,
-        help: label,
-        focusable: true,
-        center: true,
-        w: 22,
-        h: 22,
-        radius: 4,
-        hover: "surface-hover",
-        onPress,
-        ...place,
-      },
-      [sign],
-    );
-
-  const itemRow = (item, key, aimed, quote) =>
-    ui.row(
-      {
-        key,
-        role: "listitem",
-        w: "full",
-        hoverGroup: true,
-        ...(aimed ? { focusable: true, radius: 4, fill: "surface-hover" } : {}),
-      },
-      [
-        item.mark
-          ? ui.text(item.mark, { minW: 24, size: 13, color: INK, noWrap: true, tabular: true })
-          : null,
-        ui.col({ grow: 1, shrink: true, minW: 0, pr: quote ? 26 : 0 }, [
-          ui.text(item.text, { size: 13, color: INK, wrap: true, selectable: true }),
-          item.note
-            ? ui.text(item.note, {
-                size: 13,
-                color: INK,
-                weight: "semibold",
-                wrap: true,
-                selectable: true,
-              })
-            : null,
-        ]),
-        quote,
-      ],
-    );
-
-  /** Its name in a column of its own, the items beside it. */
-  const sectionRow = ({ name, items }, section, aim, quoted) =>
-    ui.row({ w: "full", gap: 12 }, [
-      ui.text(name, {
-        role: "heading",
-        w: 116,
-        size: 13,
-        weight: "semibold",
-        color: INK,
-        wrap: true,
-      }),
-      ui.col(
-        { role: "list", label: name, grow: 1, shrink: true, minW: 0, gap: 3 },
-        items.map((item, nth) => {
-          const key = itemKey(section, nth);
-          return itemRow(item, key, key === aim, quoted(item, section, nth));
-        }),
-      ),
-    ]);
-
-  // The app has no word on what is selected, so an item is quoted as a whole. The
-  // box is made like the one that the app opens for a selection in the
-  // conversation. The app's quote card takes no comment from a plugin; its note
-  // card does, so with a comment the quote stands under it on one of those.
+  // An item is quoted as a whole. The app's quote card takes no comment from a
+  // plugin; its note card does, so with a comment the quote stands under it.
   const Popover = ctx.GetService("Popover");
   const comment = ctx.CreateEditor("");
   comment.KeyPressed.Connect(() => Popover.Close());
-  const attach = ({ text, words }) => {
+  const quoteText = ({ quote, text, note }) => quote ?? [text, note].filter(Boolean).join("\n");
+  const attach = (own, text, words) =>
+    Composer.AttachNote({
+      title: words.source,
+      text: `${own}\n\n${text.replace(/^/gmu, "> ")}`,
+    });
+  const reply = ({ text, words }) => {
     const own = comment.Text().trim();
     Popover.Close();
-    if (own)
-      Composer.AttachNote({
-        title: words.source,
-        text: `${own}\n\n${text.replace(/^/gmu, "> ")}`,
-      });
+    if (own) attach(own, text, words);
     else Composer.AttachQuote({ text, label: words.from, source: words.source });
     comment.SetText("");
     task.defer(() => Composer.Focus());
+  };
+  /** Into the message, never sent: the words of the button above the quote of the item. */
+  const give = (sessionId, item, { say, main }, words) => {
+    const card = attach(say, quoteText(item), words);
+    if (!card) return;
+    const own = { card, main: main === true, part: still() ? 1 : 0 };
+    given[keyOf(sessionId, item.id)] = own;
+    if (!still())
+      frames(
+        FILL_UP,
+        (part) => {
+          own.part = part;
+        },
+        () => {
+          own.part = 1;
+        },
+      );
+    changed.Fire();
+    Composer.Focus();
+  };
+  const takeBack = (sessionId, item) => {
+    const key = keyOf(sessionId, item.id);
+    Composer.DetachAttachment(given[key].card);
+    delete given[key];
+    changed.Fire();
   };
   ctx.AddPopover({
     id: "quote",
     width: QUOTE_WIDTH,
     render: (view, { data }) => {
-      const done = view.Handler(() => attach(data));
+      const done = view.Handler(() => reply(data));
       return ui.col(
         {
           w: QUOTE_WIDTH,
@@ -475,147 +579,303 @@ module.exports = plugin.defineWindow((ctx) => {
               grow: 1,
               onSubmit: done,
             }),
-            control("attach", icon("check"), data.words.attach, done),
+            ui.iconButton({
+              key: "attach",
+              icon: "check",
+              size: "small",
+              label: data.words.attach,
+              help: data.words.attach,
+              onPress: done,
+            }),
           ]),
         ],
       );
     },
   });
-  const quoteOf = (view, data) =>
-    canQuote(data) && Composer.Quotable()
-      ? ({ text, note }, section, nth) =>
-          control(
-            `quote-${section}-${nth}`,
-            icon("comment"),
-            data.words.quote,
-            view.Handler(() => {
-              comment.SetText("");
-              Popover.Open({
-                id: "quote",
-                anchorKey: itemKey(section, nth),
-                triggerKey: `quote-${section}-${nth}`,
-                align: "end",
-                gap: 4,
-                data: { text: [text, note].filter(Boolean).join("\n"), words: data.words },
-              });
-            }),
-            { pin: { top: -3, right: 0 }, revealOnHover: true },
-          )
-      : () => null;
 
-  const closer = (words, onPress) =>
-    control("close", icon("close"), words.close, onPress, words.back ? { help: words.back } : {});
-
-  const panel = (view, data, dismiss, sessionId) =>
-    ui.frame(
+  const linkNode = (view, link) =>
+    ui.row(
       {
-        key: "whole",
-        role: "region",
-        label: data.title,
-        w: "full",
-        maxH: Math.round(windowHeight * SHARE),
-        mb: 8,
-        fill: FILL,
-        border: "border-base",
-        radius: 8,
-        clip: 8,
-        keys: ["Escape"],
-        onKey: view.Handler(dismiss),
+        key: "link",
+        role: "link",
+        label: `${link.label}. ${link.help ?? ""}`,
+        help: isText(link.help) ? link.help : link.url,
+        focusable: true,
+        cursor: "pointer",
+        shrink: false,
+        px: 5,
+        my: -2,
+        mr: -5,
+        py: 2,
+        radius: 4,
+        hover: "surface-hover",
+        hoverGroup: true,
+        onPress: view.Handler(() => ctx.GetService("System").OpenExternal(link.url)),
       },
       [
-        ui.row({ w: "full", px: 12, py: 8, gap: 8, align: "center" }, [
-          ui.text(data.title, {
-            role: "heading",
-            size: 13,
-            weight: "semibold",
-            color: INK,
-            wrap: true,
-            grow: 1,
-            shrink: true,
-          }),
-          canFold(data)
-            ? control("fold", icon("collapse"), data.words.fold, view.Handler(() => fold(sessionId)))
-            : null,
-          closer(data.words, view.Handler(dismiss)),
-        ]),
-        data.sections.length === 0 ? null : ui.col(
-          {
-            shrink: true,
-            scrollY: true,
-            focusable: true,
-            mx: 3,
-            mb: 3,
-            px: 9,
-            pt: 2,
-            pb: 9,
-          },
-          [
-            // One stop of the Tab key; the arrows go from item to item.
-            ui.frame(
-              { role: "list", label: data.title, w: "full", gap: 10, focusGroup: true },
-              data.sections.map((section, at) =>
-                sectionRow(
-                  section,
-                  at,
-                  target?.panel === data.id ? target.key : null,
-                  quoteOf(view, data),
-                ),
-              ),
-            ),
-          ],
-        ),
+        ui.text(link.label, {
+          size: 13,
+          lineHeight: 16,
+          color: "text-muted",
+          hoverGroupColor: "text-interactive",
+          tabular: true,
+          noWrap: true,
+        }),
       ],
     );
 
-  /** The text in the chip: it stands, goes by, or stands where it was stopped. */
-  const moving = ({ rows, at, over, gone, run, turn }) => {
-    const text = ui.text(rows[at].text, { key: "text", size: 13, color: INK, noWrap: true });
-    if (calm())
-      return ui.text(rows[at].text, {
-        key: "cut",
-        w: "full",
-        size: 13,
-        color: INK,
-        noWrap: true,
-        truncate: true,
+  /** What can be done with an item: its own buttons and a reply, or only a sign for a reply. */
+  const actsOf = (view, item, data, sessionId, mark) => {
+    const { words } = data;
+    if (mark)
+      return ui.button({
+        key: "back",
+        text: words.takeBack,
+        size: "small",
+        variant: "ghost",
+        onPress: view.Handler(() => takeBack(sessionId, item)),
       });
-    if (gone === 0 && !run) return text;
-    const slide = run && {
-      loop: `slide:${run.seconds / CUT}:${(gone - over) / MOVER}:0`,
-    };
-    return ui.row({ key: "gone", w: MOVER, shrink: false, offset: { x: -gone, y: 0 } }, [
-      ui.row({ key: `run${turn}:${gone}`, w: MOVER, shrink: false, ...slide }, [text]),
-    ]);
+    if (!Composer.Quotable() || item.sign === "none") return null;
+    const answer = view.Handler(() => {
+      comment.SetText("");
+      Popover.Open({
+        id: "quote",
+        anchorKey: `item-${item.id}`,
+        triggerKey: `reply-${item.id}`,
+        align: "end",
+        gap: 4,
+        data: { text: quoteText(item), words },
+      });
+    });
+    const acts = item.acts ?? [];
+    const always = item.quote !== undefined && acts.every(({ main }) => main);
+    const buttons = [
+      ...acts.map((act, nth) =>
+        ui.button({
+          key: `act-${nth}-${item.id}`,
+          text: act.label,
+          size: "small",
+          ...(act.main ? {} : { variant: "ghost" }),
+          onPress: view.Handler(() => give(sessionId, item, act, words)),
+        }),
+      ),
+      always
+        ? ui.button({
+            key: `reply-${item.id}`,
+            text: words.reply,
+            size: "small",
+            variant: "ghost",
+            onPress: answer,
+          })
+        : ui.iconButton({
+            key: `reply-${item.id}`,
+            icon: "comment",
+            size: "small",
+            label: words.reply,
+            help: words.reply,
+            onPress: answer,
+          }),
+    ];
+    return ui.row(
+      { gap: 4, my: -4, shrink: false, align: "center", ...(always ? {} : { revealOnHover: true }) },
+      buttons,
+    );
   };
 
-  /** How wide the text's part is, read off something that is wider. */
-  const ruler = (handlers) =>
+  const WORDS_OF = { size: 13, lineHeight: 16, wrap: true, selectable: true };
+  const itemRow = (view, item, data, sessionId) => {
+    const mark = given[keyOf(sessionId, item.id)];
+    const over = item.struck === true || mark?.main === true;
+    const link = linkOf(item, data);
+    const plainInk = item.sign === "none" ? "text-faint" : "text-chrome";
+    const struck = (more) =>
+      ui.rich([{ text: item.text, strike: true }], { ...WORDS_OF, color: "text-faint", ...more });
+    return ui.row(
+      {
+        key: `item-${item.id}`,
+        role: "listitem",
+        w: "full",
+        gap: 10,
+        px: 8,
+        py: 7,
+        radius: 6,
+        hover: "surface-hover",
+        hoverGroup: true,
+      },
+      [
+        signOf(item, mark?.main ? mark.part : undefined),
+        ui.col({ grow: 1, shrink: true, minW: 0, gap: 3 }, [
+          over
+            ? struck({ key: "over", ...(mark && !still() ? { enter: "fade spring:0.28" } : {}) })
+            : ui.text(item.text, { ...WORDS_OF, key: "text", color: plainInk }),
+          item.note
+            ? ui.text(item.note, { ...WORDS_OF, color: over ? "text-faint" : "text-muted" })
+            : null,
+        ]),
+        actsOf(view, item, data, sessionId, mark),
+        item.meta
+          ? ui.text(item.meta, {
+              size: 13,
+              lineHeight: 16,
+              color: "text-faint",
+              tabular: true,
+              noWrap: true,
+            })
+          : null,
+        link ? linkNode(view, link) : null,
+      ],
+    );
+  };
+
+  /** Off the screen: tells how wide or how high the room is that it lies in. */
+  const ruler = (view, key, axis, onFound) =>
     ui.row(
       {
-        key: "ruler",
-        pin: { left: 0, right: 0, bottom: 0 },
-        h: 1,
+        key,
         opacity: 0,
-        scrollX: true,
-        onScroll: handlers.Handler(({ maxX }) => {
-          const found = RULER - maxX;
-          if (found === width) return;
-          width = found;
-          plan();
-          changed.Fire();
-        }),
+        ...(axis === "x"
+          ? { pin: { left: 0, right: 0, bottom: 0 }, h: 1, scrollX: true }
+          : { pin: { top: 0, bottom: 0, left: 0 }, w: 1, scrollY: true }),
+        onScroll: view.Handler(({ maxX, maxY }) => onFound(RULER - (axis === "x" ? maxX : maxY))),
       },
-      [ui.box({ w: RULER, h: 1, shrink: false })],
+      [ui.box({ w: axis === "x" ? RULER : 1, h: axis === "x" ? 1 : RULER, shrink: false })],
     );
 
-  /** A text that goes on beyond the chip fades there; without the color it is cut. */
+  const content = (view, data, sessionId, tab) => {
+    const key = `${data.id}-${tab.id}`;
+    const cut = tab.first > 0 && isText(tab.more) && whole[key] !== true;
+    const items = cut ? tab.items.slice(0, tab.first) : tab.items;
+    return ui.box(
+      {
+        key: `view-${tab.id}`,
+        w: "full",
+        ...(still()
+          ? {}
+          : {
+              enter: `fade ${way > 0 ? "slide-left" : "slide-right"} spring:0.14`,
+              exit: "fade spring:0.07",
+            }),
+      },
+      [
+        ui.col(
+          {
+            key: "scroll",
+            w: "full",
+            maxH: Math.max(BAR, Math.min(TALL, Math.round(windowHeight * SHARE) - BAR)),
+            scrollY: true,
+            focusable: true,
+            px: SIDE,
+            pt: SIDE,
+            pb: 4,
+          },
+          [
+            items.length === 0
+              ? ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted", px: 10, py: 8 })
+              : ui.frame(
+                  // One stop of the Tab key; the arrows go from one button to the next.
+                  { role: "list", label: tab.name, w: "full", focusGroup: true },
+                  items.map((item) => itemRow(view, item, data, sessionId)),
+                ),
+            cut
+              ? ui.row({ pl: 26, pt: 2, pb: 4 }, [
+                  ui.button({
+                    key: "more",
+                    text: tab.more,
+                    size: "small",
+                    variant: "ghost",
+                    onPress: view.Handler(() => {
+                      whole[key] = true;
+                      move(height());
+                      changed.Fire();
+                    }),
+                  }),
+                ])
+              : null,
+          ],
+        ),
+        ruler(view, `tall-${tab.id}-${cut}`, "y", tall),
+      ],
+    );
+  };
+
+  const LABEL = { size: 13, lineHeight: 16, noWrap: true };
+  /**
+   * The tabs, with a light that goes to the one that is shown. The app draws what
+   * moves so over all that came before it: so the light lies in a row of its
+   * own, as wide by the same words, unseen, and the tabs come after it, raised.
+   */
+  const tabBar = (view, data, sessionId, lit) => {
+    const glides = !still() && !narrow();
+    const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, gap: 6, align: "center" };
+    const name = (text, own) =>
+      ui.text(text, {
+        ...LABEL,
+        weight: "medium",
+        color: own ? "text-chrome" : "text-muted",
+        hoverGroupColor: "text-chrome",
+      });
+    const COUNT = { ...LABEL, color: "text-faint", tabular: true };
+    const under = data.tabs.map(({ id, name: text, count }) =>
+      ui.row({ ...place, key: `under-${id}`, role: "none" }, [
+        id === lit
+          ? ui.box({
+              key: "light",
+              pin: { left: 0, right: 0, top: 0, bottom: 0 },
+              radius: 6,
+              fill: isDark() ? "surface-2" : "surface-1",
+              ...(isDark() ? {} : { border: "border-weak" }),
+              ...(glides
+                ? { matched: "workit-light", enter: `spring:${LIGHT}`, exit: `spring:${LIGHT}` }
+                : {}),
+            })
+          : null,
+        ui.row({ gap: 6, opacity: 0 }, [name(text, false), count ? ui.text(count, COUNT) : null]),
+      ]),
+    );
+    const tabs = data.tabs.map(({ id, name: text, count }) =>
+      ui.row(
+        {
+          ...place,
+          key: `tab-${id}`,
+          role: "tab",
+          label: count ? `${text} ${count}` : text,
+          focusable: true,
+          radius: 6,
+          hoverGroup: true,
+          onPress: view.Handler(() => pick(sessionId, id)),
+        },
+        [
+          name(text, id === lit),
+          count
+            ? ui.text(count, {
+                ...COUNT,
+                key: `count-${count}`,
+                ...(still() ? {} : { enter: "fade slide-up spring:0.2" }),
+              })
+            : null,
+        ],
+      ),
+    );
+    return ui.box(
+      { key: "tabs", h: TAB, shrink: true, minW: 0, ...(narrow() ? { scrollX: true } : {}) },
+      [
+        ui.row({ key: "under" }, under),
+        ui.frame(
+          { key: "over", direction: "row", focusGroup: true, raise: true, pin: { left: 0, top: 0 } },
+          tabs,
+        ),
+      ],
+    );
+  };
+
+  /** A text that goes on beyond its room fades there; without the color it is cut. */
   const fade = (side, angle) => {
     try {
       const color = ctx.GetService("Theme").Resolve(ground()).slice(0, 7);
       return ui.box({
         key: side,
         w: FADE,
-        h: ROW - 6,
+        h: TAB,
         pin: { [side]: 0, top: 0 },
         gradient: [ui.hex(color), ui.hex(`${color}00`)],
         angle,
@@ -624,166 +884,186 @@ module.exports = plugin.defineWindow((ctx) => {
       return null;
     }
   };
-
-  const HEAD = { size: 13, weight: "semibold", color: INK };
-  const chip = (view, data, dismiss, sessionId) => {
+  /** The text in the small bar: it stands, goes by, or stands where it was stopped. */
+  const rollingText = ({ rows, at, over, gone, run, turn }) => {
+    const STYLE = { size: 13, lineHeight: 16, color: "text-muted", noWrap: true };
+    if (calm()) return ui.text(rows[at].text, { ...STYLE, key: "cut", w: "full", fadeOut: true });
+    const text = ui.text(rows[at].text, { ...STYLE, key: "text" });
+    if (gone === 0 && !run) return text;
+    const slide = run && { loop: `slide:${run.seconds / CUT}:${(gone - over) / MOVER}:0` };
+    return ui.row({ key: "gone", w: MOVER, shrink: false, offset: { x: -gone, y: 0 } }, [
+      ui.row({ key: `run${turn}:${gone}`, w: MOVER, shrink: false, ...slide }, [text]),
+    ]);
+  };
+  const rolling = (view, data, sessionId) => {
     const { rows, at, turn, over, gone, run } = line;
-    const { name, place, text } = rows[at];
-    const still = App.ReducedMotion();
-    const tall = (node) => ui.row({ h: ROW, center: true }, [node]);
-    return ui.frame(
+    const moves = !tight() && !calm();
+    return ui.row(
       {
-        key: "chip",
-        role: "region",
-        label: data.title,
-        w: "full",
-        h: ROW,
-        fill: ground(),
-        shadow: "raised",
-        radius: 8,
-        keys: ["Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
-        onKey: view.Handler(({ keyName }) => {
-          if (keyName === "Escape") return dismiss();
-          go(at + (keyName === "ArrowUp" || keyName === "ArrowLeft" ? -1 : 1));
-          // Whoever goes by hand reads on; the pause button lets it go on.
-          halts.person = true;
-          line = { ...line, rounds: 0 };
+        key: "roll",
+        role: "button",
+        label: rows[at].text,
+        help: data.words.open,
+        grow: 1,
+        shrink: true,
+        w: 0,
+        minW: 0,
+        h: TAB,
+        ml: 10,
+        clip: true,
+        exit: "none",
+        onPress: view.Handler(() => pick(sessionId, rows[at].tab)),
+      },
+      [
+        ui.row(
+          {
+            key: `text${turn}`,
+            w: "full",
+            h: TAB,
+            align: "center",
+            ...(still() ? {} : { enter: "fade slide-up spring:0.22" }),
+            ...(calm()
+              ? {}
+              : { scrollX: true, onScroll: view.Handler(({ maxX }) => measured(turn, maxX)) }),
+          },
+          [tight() ? null : rollingText(line)],
+        ),
+        ruler(view, "room", "x", (found) => {
+          if (found === room) return;
+          room = found;
           plan();
           changed.Fire();
         }),
-        onHover: view.Handler(({ entered }) => halt("pointer", entered === true)),
+        moves && (run || gone > 0) ? fade("left", 90) : null,
+        moves && (run || gone < over) ? fade("right", 270) : null,
+      ],
+    );
+  };
+
+  /** The app has no icon for these two. */
+  const PAUSE = [
+    { kind: "rect", rect: [5.4, 5, 1.6, 6] },
+    { kind: "rect", rect: [9, 5, 1.6, 6] },
+  ];
+  const RESUME = [{ kind: "polygon", points: [[6, 4.5], [11.5, 8], [6, 11.5]] }];
+  const pauseButton = (view, words) => {
+    const name = halts.person ? words.resume : words.pause;
+    return ui.row(
+      {
+        key: "pause",
+        role: "button",
+        label: name,
+        help: name,
+        focusable: true,
+        center: true,
+        shrink: false,
+        w: TAB,
+        h: TAB,
+        radius: 6,
+        hover: "surface-hover",
+        press: "surface-press",
+        onPress: view.Handler(() => {
+          line = { ...line, rounds: 0 };
+          halt("person", !halts.person);
+        }),
       },
       [
-        ui.row({ key: "in", w: "full", h: ROW, pr: 5, align: "start" }, [
-          ui.row(
-            {
-              key: "line",
-              role: "button",
-              label: `${name} ${place}: ${text}`,
-              help: data.words.unfold,
-              focusable: true,
-              grow: 1,
-              shrink: true,
-              minW: 0,
-              h: ROW - 6,
-              m: 3,
-              px: 7,
-              radius: 5,
-              onPress: view.Handler(() => unfold(sessionId)),
-            },
-            [
-              ui.row(
-                {
-                  key: `item${turn}`,
-                  w: "full",
-                  clip: true,
-                  h: ROW - 6,
-                  gap: 8,
-                  align: "center",
-                  ...(still ? {} : { enter: "fade slide-up spring:0.4" }),
-                },
-                [
-                  // The place stays, however narrow it gets.
-                  ui.row({ shrink: true, minW: 0, gap: 4 }, [
-                    ui.text(name, { ...HEAD, shrink: true, minW: 0, truncate: true }),
-                    ui.text(place, { ...HEAD, noWrap: true, tabular: true }),
-                  ]),
-                  ui.row({ key: "part", w: 0, grow: 1, shrink: true, minW: 0, h: ROW - 6 }, [
-                    ui.row(
-                      {
-                        key: "view",
-                        w: "full",
-                        h: ROW - 6,
-                        align: "center",
-                        ...(calm()
-                          ? {}
-                          : {
-                              scrollX: true,
-                              onScroll: view.Handler(({ maxX }) => measured(turn, maxX)),
-                            }),
-                      },
-                      [tight() ? null : moving(line)],
-                    ),
-                    ruler(view),
-                    !tight() && (run || gone > 0) ? fade("left", 90) : null,
-                    !tight() && (run || gone < over) ? fade("right", 270) : null,
-                  ]),
-                ],
-              ),
-            ],
-          ),
-          tall(
-            control(
-              "pause",
-              glyph(...(halts.person ? RESUME : PAUSE)),
-              halts.person ? data.words.resume : data.words.pause,
-              view.Handler(() => {
-                line = { ...line, rounds: 0 };
-                halt("person", !halts.person);
-              }),
-            ),
-          ),
-          tall(closer(data.words, view.Handler(dismiss))),
+        ui.canvas({
+          w: 16,
+          h: 16,
+          viewBox: [16, 16],
+          shapes: (halts.person ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
+        }),
+      ],
+    );
+  };
+
+  const bar = (view, data, sessionId, lit) => {
+    const isSmall = small.Get();
+    const { words } = data;
+    // The arrow turns while the panel moves.
+    const turned = moving?.turns ? moving.part : 1;
+    const toggles = isSmall ? words.open : words.small;
+    return ui.row({ key: "bar", w: "full", h: BAR, px: SIDE, align: "center" }, [
+      tabBar(view, data, sessionId, lit),
+      isSmall && line.rows.length > 0 ? rolling(view, data, sessionId) : ui.spacer({ key: "gap" }),
+      isSmall || narrow()
+        ? null
+        : ui.text(data.away, {
+            key: "away",
+            size: 13,
+            lineHeight: 16,
+            mx: 6,
+            shrink: true,
+            minW: 0,
+            truncate: true,
+            color: "text-faint",
+            help: data.title,
+          }),
+      isSmall && line.rows.length > 0 && !tight() ? pauseButton(view, words) : null,
+      ui.iconButton({
+        key: "size",
+        icon: "chevron-down",
+        label: toggles,
+        help: toggles,
+        shrink: false,
+        onPress: view.Handler(() => {
+          if (!small.Get()) return fold();
+          unfold(sessionId, line.rows[line.at]?.tab);
+          look(sessionId);
+        }),
+        rotate: 180 * (isSmall ? turned : 1 - turned),
+      }),
+    ]);
+  };
+
+  const panel = (view, data, sessionId) => {
+    const isSmall = small.Get();
+    const tab = tabOf(data, sessionId);
+    const lit = isSmall && line.rows.length > 0 ? line.rows[line.at].tab : tab.id;
+    return ui.frame(
+      {
+        key: "panel",
+        role: "region",
+        label: data.title,
+        w: "full",
+        fill: ground(),
+        radius: RADIUS,
+        shadow: "raised",
+        onHover: view.Handler(({ entered }) => halt("pointer", entered === true)),
+        // Small, the key goes on to the app.
+        ...(isSmall ? {} : { keys: ["Escape"], onKey: view.Handler(fold) }),
+      },
+      [
+        // Its foot stays where it is: what is cut while it moves is the top.
+        ui.box({ key: "frame", w: "full", clip: RADIUS, ...(moving ? { h: moving.height } : {}) }, [
+          ui.col({ key: "in", ...(moving ? { pin: { left: 0, right: 0, bottom: 0 } } : { w: "full" }) }, [
+            // What goes when another tab comes may be higher: not over the bar.
+            ui.box({ key: "views", w: "full", clip: true }, [
+              isSmall && !moving?.folds ? null : content(view, data, sessionId, tab),
+            ]),
+            bar(view, data, sessionId, lit),
+          ]),
         ]),
       ],
     );
   };
 
-  /** In the app's strip, without a height of its own; under messages that wait, in a row of its own. */
-  const inStrip = (waits, node) =>
-    ui.row({ key: "small", w: "full", h: waits ? ROW : 0, ...(waits ? { mt: 20, mb: 8 } : {}) }, [
-      ui.row({ key: "place", w: SHARE_OF_ROW, h: ROW, pin: { right: 0, bottom: waits ? 0 : GAP } }, [
-        node,
-      ]),
-    ]);
-
   ctx.AddSlot({
     id: "catch-up",
     at: "composer.before",
-    render: (view, props) => {
-      const data = open.Get()[props.sessionId];
-      const dismiss = () => {
-        cancel();
-        close(props.sessionId);
-      };
-      const folded = data !== undefined && isSmall(data);
-      if (folded) {
-        const id = `${data.id}:${JSON.stringify(data.sections)}`;
-        if (line.id !== id) {
-          cancel();
-          const rows = rowsOf(data);
-          if (line.panel === data.id) {
-            // The same panel with less in it: the person reads on where they are.
-            const text = line.rows[line.at]?.text;
-            const at = rows.findIndex((each) => each.text === text);
-            line = { ...line, id, rows, rounds: 0 };
-            if (at < 0) go(0);
-            else line = { ...line, at };
-          } else {
-            // Nor does the last chip's pointer or pause hold this one.
-            Object.assign(halts, { pointer: false, person: false });
-            line = start(id, rows, data.id);
-          }
-        }
-        drawn = true;
-        // Only when there is a step to come: a deferred call draws again.
-        if (!timer && wait() !== null) task.defer(plan);
-      } else {
-        // A chip that goes from under the pointer does not say that it left.
-        halts.pointer = false;
-      }
-      const waits = folded && queued(props.sessionId);
-      const version = [props.sessionId, themeKey(), open, small, changed]
+    render: (view, { sessionId }) => {
+      const data = open.Get()[sessionId];
+      // Nothing to show yet: no bar, but for the person who asked.
+      const shows = data !== undefined && (data.asked === true || !isEmpty(data));
+      if (shows && small.Get()) roll(data);
+      // A panel that goes from under the pointer does not say that it left.
+      else if (!shows) halts.pointer = false;
+      const version = [sessionId, themeKey(), open, small, changed]
         .map((each) => each?.Version?.() ?? each)
-        .concat(waits, Composer.Quotable())
+        .concat(Composer.Quotable())
         .join(":");
-      return view.Memo("catch-up", version, () =>
-        !data
-          ? null
-          : folded
-            ? inStrip(waits, chip(view, data, dismiss, props.sessionId))
-            : panel(view, data, dismiss, props.sessionId),
-      );
+      return view.Memo("catch-up", version, () => (shows ? panel(view, data, sessionId) : null));
     },
   });
 });
