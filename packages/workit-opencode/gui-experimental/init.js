@@ -89,11 +89,11 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   Server.OnEvent("session.inbox.enqueued").Connect((event) => {
-    const { sessionID, item } = event.data ?? {};
+    const { sessionID, inboxID: id, item } = event.data ?? {};
     const data = readPanel(item);
-    if (!data || !isText(sessionID) || seen.Get().includes(item.id)) return;
-    seen.Set([...seen.Get(), item.id]);
-    open.Set({ ...open.Get(), [sessionID]: { ...data, id: item.id } });
+    if (!data || !isText(sessionID) || !isText(id) || seen.Get().includes(id)) return;
+    seen.Set([...seen.Get(), id]);
+    open.Set({ ...open.Get(), [sessionID]: { ...data, id } });
   });
   Composer.Submitted.Connect((event) => close(event.sessionId));
 
@@ -141,8 +141,9 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   };
   /** Seconds until the next step; null when there is none. */
-  const pause = () => {
+  const wait = () => {
     const { rows, at, turn, over, run } = line;
+    if (!rows.length || Object.values(halts).some(Boolean)) return null;
     if (run) return run.seconds;
     // One item alone goes by once if it is long, and then stands.
     if (rows.length < 2 && (over === 0 || turn > 0)) return null;
@@ -153,8 +154,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const plan = () => {
     cancel();
-    if (!line.rows.length || Object.values(halts).some(Boolean)) return;
-    const seconds = pause();
+    const seconds = wait();
     if (seconds !== null) timer = task.delay(seconds, step);
   };
   const step = () => {
@@ -274,7 +274,7 @@ module.exports = plugin.defineWindow((ctx) => {
         role: "listitem",
         w: "full",
         hoverGroup: true,
-        ...(aimed ? { key: "target", focusable: true } : {}),
+        ...(aimed ? { key: "target", focusable: true, radius: 4, fill: "surface-hover" } : {}),
       },
       [
         item.mark
@@ -503,20 +503,20 @@ module.exports = plugin.defineWindow((ctx) => {
                     noWrap: true,
                     tabular: true,
                   }),
-                  ui.row(
-                    {
-                      key: "view",
-                      grow: 1,
-                      shrink: true,
-                      minW: 0,
-                      h: ROW - 6,
-                      align: "center",
-                      scrollX: true,
-                      onScroll: view.Handler(({ maxX }) => measured(turn, maxX)),
-                    },
-                    [moving(line)],
-                  ),
-                  still ? ruler(view) : null,
+                  ui.row({ key: "part", grow: 1, shrink: true, minW: 0, h: ROW - 6 }, [
+                    ui.row(
+                      {
+                        key: "view",
+                        w: "full",
+                        h: ROW - 6,
+                        align: "center",
+                        scrollX: true,
+                        onScroll: view.Handler(({ maxX }) => measured(turn, maxX)),
+                      },
+                      [moving(line)],
+                    ),
+                    still ? ruler(view) : null,
+                  ]),
                 ],
               ),
             ],
@@ -547,9 +547,13 @@ module.exports = plugin.defineWindow((ctx) => {
       };
       const folded = data !== undefined && canFold(data) && small.Get();
       if (folded) {
-        if (line.id !== data.id) line = start(data.id, rowsOf(data));
+        if (line.id !== data.id) {
+          cancel();
+          line = start(data.id, rowsOf(data));
+        }
         drawn = true;
-        if (!timer) task.defer(plan);
+        // Only when there is a step to come: a deferred call draws again.
+        if (!timer && wait() !== null) task.defer(plan);
       }
       const version = [props.sessionId, themeKey(), open, small, changed]
         .map((each) => each?.Version?.() ?? each)
