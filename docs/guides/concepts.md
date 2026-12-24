@@ -203,10 +203,12 @@ Say in your own words that you leave ("I'm going to lunch, go on"), and the agen
   question goes to **Needs you** with the agent's recommendation and the piece it blocks.
   That piece and what depends on it wait; the agent goes on with the next free one: a slice
   of its plan, the recorded next step, an issue you named.
-- **An agent that stops too early goes on**, once for each parked item, while a piece of its
+- **An agent that stops too early goes on**, once for each parked item, only if it made a commit or
+  began a piece since the last time, and at most five times in one absence, while a piece of its
   plan is free. When all are parked it says so once and ends.
 - **Decided for you**: a choice that can be undone inside a branch that was not pushed is
-  taken, and listed with the command that undoes it. The agent wrote that command: read it
+  taken, and listed with the command that undoes it. The command is the revert of one
+  commit, or puts the branch back only while nothing came after. The agent wrote it: read it
   before you run it. Everything else is parked.
 
 **It allows nothing.** No grant, gate, approval or permission reads it: what asked you before
@@ -214,15 +216,18 @@ still asks, and what was refused still is. So a command your host asks about wai
 too, `workit away` itself included when no rule of yours allows it. Workit keeps only when you
 left and when you said you would be back, not what you said.
 
-It ends with your first message after 30 minutes without one, or when you say you are back
-(`workit away --end`). A message earlier than that does not end it, and neither does the time you
-named. Then the [catch-up](#catch-up) comes first.
+It ends with your first message later than 30 minutes after you left, or when you say you are
+back: the agent then runs `workit away --end`, and you can too. An earlier message does not end
+it, and neither does the time you named. One line on your screen says that it is on: in Claude
+Code at the end of the answer or at your next message, in OpenCode after the next tool call or
+message. A headless run and a folder without git show none. Then the [catch-up](#catch-up) comes first.
 
 An agent can set it only in a session in which you typed in the last half hour. Workit does not
 know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
 question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
-agent gets the line and the stop goes on; nothing is refused. In a repository without a Workit
-store only a new session hears of it, and a message there does not end it.
+agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a
+repository where Workit keeps nothing yet, a question cannot be kept for you, so it is asked as
+usual; only a new session there hears that you are away.
 
 ## Daily workflow
 
