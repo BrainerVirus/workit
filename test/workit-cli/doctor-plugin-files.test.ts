@@ -78,7 +78,7 @@ test.each([
   },
 );
 
-test("G `workit upgrade` ends verified, W doctor runs with only: upgrade, T it runs the version, asset, agent, permission, native-deny and grant-seal checks and nothing else", () => {
+test("G `workit upgrade` ends verified, W doctor runs with only: upgrade, T it runs the version, version-mix, asset, agent, permission, native-deny and grant-seal checks and nothing else", () => {
   const doctor = doctorFor("upgrade-only");
   const report = runDoctor({
     host: "cli",
@@ -102,6 +102,7 @@ test("G `workit upgrade` ends verified, W doctor runs with only: upgrade, T it r
       "plugin_files",
       "stale_pin",
       "stale_install",
+      "version_mix",
       "claude_permissions",
       "codex_permissions",
       "claude_grant_rules",

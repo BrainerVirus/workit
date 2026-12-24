@@ -146,7 +146,13 @@ import {
   YTRACK_UPGRADE,
   ytrackSkillCommand,
 } from "@workit-dev/core/src/core/ytrack-skill";
-import { describeInstall, listInstalls, type FoundInstall } from "../install/discover";
+import {
+  describeInstall,
+  hostLauncherOf,
+  listInstalls,
+  pathWorkits,
+  type FoundInstall,
+} from "../install/discover";
 import {
   isLegacyClaudePlugin,
   LEGACY_SCOPE,
@@ -160,6 +166,7 @@ import { readUpdateCache, readUpdatesMode } from "../update-settings";
 import {
   CODEX_AGENT_MARKER,
   CODEX_LEGACY_MARKETPLACE,
+  CODEX_MARKETPLACE,
   codexHomeDir,
   codexPluginDoubt,
   codexWorkitPlugins,
@@ -191,6 +198,7 @@ type DoctorCheckId =
   | "hook_issued_sessions"
   | "workit_on_path"
   | "cli_installs"
+  | "version_mix"
   | "legacy_scope"
   | "assets"
   | "launcher"
@@ -1488,7 +1496,19 @@ const isFloatingOpenCodeNpmPin = (entry: string): boolean => {
   return s === OPENCODE_NPM_PIN || s === `${OPENCODE_NPM_PIN}@latest`;
 };
 
+/** One lookup per package and doctor run: several checks compare the same package. */
+const registryLatests = new WeakMap<Resolved, Map<string, string | null>>();
 const registryLatestVersion = (res: Resolved, pkgName: string): string | null => {
+  const seen = registryLatests.get(res) ?? new Map<string, string | null>();
+  registryLatests.set(res, seen);
+  const known = seen.get(pkgName);
+  if (known !== undefined) return known;
+  const latest = lookUpLatest(res, pkgName);
+  seen.set(pkgName, latest);
+  return latest;
+};
+
+const lookUpLatest = (res: Resolved, pkgName: string): string | null => {
   const seam = res.env.WORKIT_DOCTOR_STALE_REGISTRY_VERSION;
   if (typeof seam === "string" && seam) {
     return /^\d+(?:\.\d+){1,2}$/.test(seam) ? seam : null;
@@ -3697,6 +3717,84 @@ const checkCliInstalls = (res: Resolved): DoctorCheck => {
   };
 };
 
+/** The parts `workit upgrade` moves together (registered from npm, not pinned), with the version each has. */
+const installedParts = (res: Resolved): { part: string; version: string }[] => {
+  // As a login shell finds it: past a package runner's cache and a host plugin's own launcher.
+  const bin = pathWorkits(res.env).find((file) => !hostLauncherOf(realpathOr(file)));
+  const cli =
+    (bin && workitVersionAt(bin, res.env).version) ?? ownedVersion({ ...res.env, HOME: res.home });
+  const pin = pluginEntries(readJson(res.opencodeConfig))[0];
+  const found = [
+    { part: "cli", version: cli },
+    ...claudeWorkitInstalls(res.home, res.env, null)
+      .filter((install) => !isLegacyClaudePlugin(install.installPath))
+      .map((install) => ({ part: "claude-code", version: install.version })),
+    {
+      part: "opencode",
+      version:
+        pin && isFloatingOpenCodeNpmPin(pin)
+          ? (installedOpenCodeCache(res)?.version ?? null)
+          : null,
+    },
+    ...codexWorkitInstalls(res)
+      .filter((install) => install.marketplace === CODEX_MARKETPLACE)
+      .map((install) => ({ part: "codex", version: install.version })),
+  ];
+  return found.filter(
+    (entry): entry is { part: string; version: string } =>
+      typeof entry.version === "string" && /^\d+\.\d+\.\d+$/.test(entry.version),
+  );
+};
+
+/**
+ * The CLI and the plugins on different versions: an upgrade that ran while a
+ * release was still being published, or that stopped half way. A plugin newer
+ * than the CLI is always a mix. One that is older is a mix unless it is its
+ * package's newest: a release publishes only the packages it changed.
+ */
+const checkVersionMix = (res: Resolved): DoctorCheck & { registryProbed?: boolean } => {
+  const id = "version_mix" as const;
+  const parts = installedParts(res);
+  const newest = parts.reduce<string | null>(
+    (best, { version }) => (best && semverAtLeast(best, version) ? best : version),
+    null,
+  );
+  const listed = parts.map(({ part, version }) => `${part} ${version}`).join(", ");
+  const behind = parts.filter(({ version }) => version !== newest);
+  if (!newest || behind.length === 0)
+    return {
+      id,
+      status: "pass",
+      detail: parts.length ? `all parts on one version (${listed})` : "no installed parts found",
+    };
+  const cli = behind.find(({ part }) => part === "cli");
+  let registryProbed = false;
+  const older = behind.filter(({ part, version }) => {
+    if (part === "cli" || cli) return true;
+    const latest = registryLatestVersion(res, `@workit-dev/${part}`);
+    registryProbed ||= latest !== null;
+    return latest === null || !semverAtLeast(version, latest);
+  });
+  if (older.length === 0)
+    return {
+      id,
+      status: "pass",
+      registryProbed,
+      detail: `${listed}; the older ones are the newest their packages have`,
+    };
+  // The new CLI is installed, and PATH runs another copy: upgrading again does not change that.
+  const shadowed = cli && ownedVersion({ ...res.env, HOME: res.home }) === newest;
+  return {
+    id,
+    status: "warn",
+    registryProbed,
+    detail: `mixed versions: ${listed}; ${older.map(({ part }) => part).join(", ")} ${older.length === 1 ? "is" : "are"} behind ${newest}`,
+    fix:
+      (shadowed ? checkCliInstalls(res).fix : undefined) ??
+      "workit upgrade (while a release is still being published it says so and changes nothing: run it again in some minutes)",
+  };
+};
+
 /**
  * Installs still on the pre-1.0.0 npm scope (legacy-scope.ts). Their 14.x versions
  * are never compared with a @workit-dev 1.x release (that reads as newer than
@@ -3799,6 +3897,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkHookIssuedSessions,
   checkWorkitOnPath,
   checkCliInstalls,
+  checkVersionMix,
   checkLegacyScope,
   checkAssets,
   checkLauncher,
@@ -3852,6 +3951,8 @@ const UPGRADE_CHECKS = new Set<(res: Resolved) => DoctorCheck | null>([
   checkPluginFiles,
   checkStalePin,
   checkStaleInstall,
+  // An upgrade is whole only when every part is on one version.
+  checkVersionMix,
   // An upgrade may be what starts the seal fallback (#819): say so after it.
   checkGrantSeal,
   // An upgrade refreshes the native deny rules with the permission block (#820).
