@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { hostCommandRefusal, mkdtempSync, rmSync, writeFileSync } from "./admin/guarded-fs";
+import { hostCommandRefusal, writeFileSync } from "./admin/guarded-fs";
 import pkg from "../package.json" with { type: "json" };
 import { type HostId } from "./admin/detect-hosts";
 import { hostCommand, type HostInstallCommand } from "./admin/host-install";
@@ -24,6 +23,7 @@ import { planCli, previewUpgrade, probedRunner } from "./upgrade/plan";
 import { runProbes } from "./upgrade/probes";
 import { askConfirm, summary, table } from "./upgrade/report";
 import { retireHosts } from "./upgrade/retired-hosts";
+import { withScratch } from "./upgrade/scratch";
 import { retireYtrackSkillCopies } from "./upgrade/ytrack-skill";
 import {
   HOSTS,
@@ -215,9 +215,8 @@ async function upgradeOnce(
   const handoff = async (cli: HostOutcome): Promise<number | undefined> => {
     if (!reexec || (deps.cliOnDisk ?? (() => cliVersionOnDisk(cliEntry)))() !== plan.cli?.latest)
       return undefined;
-    const scratch = mkdtempSync(path.join(os.tmpdir(), "workit-upgrade-"));
-    const rowsFile = path.join(scratch, "rows.json");
-    try {
+    return withScratch("workit-upgrade-", async (scratch) => {
+      const rowsFile = path.join(scratch, "rows.json");
       const code = await reexec(
         [
           ...(legacy ? ["--apply", "--confirm"] : ["--yes"]),
@@ -234,9 +233,7 @@ async function upgradeOnce(
       const back = handedBack(readText(rowsFile));
       deps.onResult?.(back?.rows.length ? back.rows : [cli]);
       return back?.code ?? code;
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
+    });
   };
   const result = await applyUpgrade(
     plan,
