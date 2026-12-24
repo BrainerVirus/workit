@@ -110,19 +110,13 @@ export function planRetag(
 }
 
 /**
- * Whether a move that failed with `error` surely moved nothing: the push is
- * over (no timeout, no lost answer) and the remote tag still has the value read
- * before it. Anything else may have landed, or may still land.
+ * Whether a move that failed with `error` (ops.moveReleaseTag) surely moved
+ * nothing: the server answered that it refused the ref (its line in `git push
+ * --porcelain`, or a stale lease), or the push never started. A lost connection
+ * is not that, whatever the remote shows now: the server may still be at work.
  */
-export const retagNeverMoved = (
-  cwd: string,
-  plan: Pick<RetagPlan, "rawUrl" | "tag" | "previous">,
-  error: string,
-): boolean => {
-  if (/timed out|push sent|push_unverified|failed to report status/u.test(error)) return false;
-  const now = remoteTagValue(cwd, plan.rawUrl, plan.tag);
-  return now.ok && now.data?.sha === plan.previous;
-};
+export const retagNeverMoved = (error: string): boolean =>
+  /^(?:could not write |tag_moved: )|^\s*!\s.*\[remote rejected\]/mu.test(error);
 
 export type ForgeRepoint = {
   /** The forge release now names the new commit. */

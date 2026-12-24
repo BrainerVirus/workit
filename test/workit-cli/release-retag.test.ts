@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
@@ -343,3 +343,51 @@ for (const [why, args] of [
       expect(publishedTag(repo.cwd, "1.2.0", url)).toEqual({ commit: right });
     },
   );
+
+test.skipIf(process.platform === "win32")(
+  "Given a connection that drops while the server still works on the push, When the tag moves after that, Then the retag is unfinished, not failed, and a rerun re-points the forge release",
+  async () => {
+    const { repo, right } = wrongTag();
+    const replay = forge();
+    const ssh = path.join(repo.root, "fake-ssh");
+    const good = readFileSync(ssh, "utf8");
+    // The answer never comes and the tag moves only after the client gave up.
+    const later = path.join(repo.root, "later");
+    writeFileSync(
+      ssh,
+      good.replace(/exec (git receive-pack '[^']+')/u, `touch '${later}'; exit 128`),
+    );
+    expect((await asUser(["1.2.0", right], repo.cwd, "1.2.0")).code).not.toBe(0);
+    writeFileSync(ssh, good);
+    expect(existsSync(later)).toBe(true);
+    expect(unfinishedStep(repo.cwd, "retag", { tag: "1.2.0" })?.head).toBe(right);
+    repo.git("push", "-q", "-f", repo.bare, `${right}:refs/tags/1.2.0`);
+    const again = await asUser(["1.2.0", right], repo.cwd, "not asked");
+    expect(again.code, JSON.stringify(again.json())).toBe(0);
+    expect(again.json().data).toMatchObject({ to: right, moved: true });
+    expect(replay.inputs).toHaveLength(1);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given a tag that somebody moves between the plan and the push, When the lease refuses the retag, Then it is recorded as failed",
+  async () => {
+    const { repo, right } = wrongTag();
+    forge();
+    const hook = path.join(repo.root, "hooks", "pre-push");
+    mkdirSync(path.dirname(hook), { recursive: true });
+    const base = repo.git("rev-parse", "1.1.0");
+    writeFileSync(hook, `#!/bin/sh\ngit -C '${repo.bare}' update-ref refs/tags/1.2.0 ${base}\n`, {
+      mode: 0o755,
+    });
+    const hooks = repo.git("rev-parse", "--git-path", "hooks");
+    const own = path.resolve(repo.cwd, hooks, "pre-push");
+    if (own !== hook) {
+      mkdirSync(path.dirname(own), { recursive: true });
+      writeFileSync(own, readFileSync(hook), { mode: 0o755 });
+    }
+    const out = await asUser(["1.2.0", right], repo.cwd, "1.2.0");
+    expect(out.code).not.toBe(0);
+    expect(unfinishedStep(repo.cwd, "retag", { tag: "1.2.0" })).toBeNull();
+  },
+);

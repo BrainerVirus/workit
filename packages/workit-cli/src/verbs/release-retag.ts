@@ -123,8 +123,7 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
   );
   if (!moved.ok) {
     // Else the start above leaves the tag's commit unknown for good.
-    if (retagNeverMoved(io.cwd, { rawUrl, tag, previous }, moved.error))
-      recordStep(io.cwd, actor, "retag", "failed", { tag });
+    if (retagNeverMoved(moved.error)) recordStep(io.cwd, actor, "retag", "failed", { tag });
     return forgeFail(io, moved, { tag });
   }
   return finishRetag();
