@@ -22,8 +22,10 @@ const HEADING =
 /** Of these only the list that the contract asks for, which has all that is open. */
 const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
-const BARE_NEEDS_YOU =
-  /^[\W_]{0,20}(?:needs you|te necesita|precisa de você)[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
+const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
+/** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
+const BARE_OTHER =
+  /^[^\p{L}\p{N}?¿*+•-]{0,20}(?:te necesita|precisa de você)[^\p{L}\p{N}?]{0,20}(?:\d+[^\p{L}\p{N}?]{0,20})?$/iu;
 const BULLET =
   /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+)(.*)$/;
 const CHECKBOX = /^\[ \]\s+/;
@@ -225,8 +227,10 @@ type Level = { hash: number } | { bold: true };
 const levelOf = (line: string): Level | null => {
   const hash = /^\s{0,3}(#{1,6})\s*\S/.exec(line);
   if (hash) return { hash: hash[1].length };
-  // "**1. Pick a color**" is an item.
-  return /^\s{0,3}(\*\*|__)(?!\d+[.)])[^*]{2,70}\1:?\s*$/.test(line) ? { bold: true } : null;
+  // "**1. Pick a color**" is an item, and "__init__" a name.
+  return /^\s{0,3}(\*\*|__(?![a-z\d_]+__))(?!\d+[.)])[^*]{2,70}\1:?\s*$/.test(line)
+    ? { bold: true }
+    : null;
 };
 
 /** Does `next` end the list under `own`? A bold line ranks below every #, and above ### under a bold one. */
@@ -383,12 +387,19 @@ export const readList = (text: string, mask = same): AskList | null => {
     all.end();
     own ||= from !== null && all.items.slice(from).some(real);
   };
-  for (const line of spoken(text)) {
+  const lines = [...spoken(text)];
+  const aboveItems = (at: number): boolean => {
+    const next = lines
+      .slice(at + 1, at + 4)
+      .find((line) => typeof line !== "string" || line.trim());
+    return typeof next === "string" && (BULLET.test(next) || TABLE_ROW.test(next));
+  };
+  for (const [at, line] of lines.entries()) {
     if (typeof line !== "string") {
       if (level) listed?.block(line, mask);
       continue;
     }
-    const bare = BARE_NEEDS_YOU.test(line);
+    const bare = BARE_NEEDS_YOU.test(line) || (BARE_OTHER.test(line) && aboveItems(at));
     const heading = bare ? null : HEADING.exec(line);
     const next = levelOf(line);
     if (level && listed && next && !ends(level, next)) listed.line(line);

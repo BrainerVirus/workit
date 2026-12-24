@@ -60,6 +60,28 @@ test("Given a line that introduces the list, or another heading of its kind, Whe
   ).toEqual({ asks: [{ text: "Tabs or one page?" }] });
 });
 
+test("Given Te necesita or Precisa de você without marks, When no items follow at once or it is a question, Then it is prose; Needs you stays as it was", () => {
+  for (const line of ["Te necesita:", "Te necesita", "¿Te necesita?", "Precisa de você:"])
+    expect(readList(`El panel.\n\n${line}\n\nEs el texto.\n\n- Una prueba`), line).toBeNull();
+  for (const line of ["¿Te necesita?", "Te necesita?", "Precisa de você?", "- Te necesita"])
+    expect(readList(`${line}\n- Pick a color`), line).toBeNull();
+  // Prose inside a list ends it for nobody.
+  expect(readList("**Needs you**\n1. Pick a color\n\n¿Te necesita?\n\n2. Tabs?")?.asks).toEqual([
+    { text: "Pick a color" },
+    { text: "Tabs?" },
+  ]);
+  for (const heading of ["Needs you:", "**Te necesita**", "## Te necesita"])
+    expect(readList(`${heading}\nPick a color`)?.asks, heading).toEqual([{ text: "Pick a color" }]);
+});
+
+test("Given a line that is only a name such as __init__, When it stands in a list, Then the list goes on after it", () => {
+  for (const name of ["__init__", "__my_name2__"])
+    expect(
+      readList(`**Needs you**\n1. Rename this?\n\n${name}\n\n2. Pick a color`)?.asks,
+      name,
+    ).toEqual([{ text: "Rename this?" }, { text: "Pick a color" }]);
+});
+
 test("Given a list of nothing, a quoted or fenced list, or no list, When it is read, Then there is none", () => {
   for (const answer of [
     "**Needs you**: nothing",
