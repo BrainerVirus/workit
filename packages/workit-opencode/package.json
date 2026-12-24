@@ -25,13 +25,15 @@
   "files": [
     "dist/",
     "assets/",
+    "gui-experimental/",
     "index.ts"
   ],
   "type": "module",
   "main": "./dist/plugin.js",
   "exports": {
     ".": "./dist/plugin.js",
-    "./tui": "./dist/tui.js"
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./gui-experimental/plugin.toml"
   },
   "publishConfig": {
     "access": "public"

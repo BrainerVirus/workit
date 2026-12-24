@@ -116,9 +116,10 @@ const listed = (names: readonly string[], max: number, words: Words): string =>
     ", ",
   );
 
-const groupLine = (group: Group, areas: number, words: Words): string => {
+const groupLine = (group: Group, areas: number, words: Words, letters: number): string => {
   if (areas === 0) return "";
-  const texts = (max: number): string[] => group.texts.slice(0, max).map((text) => plain(text, 60));
+  const texts = (max: number): string[] =>
+    group.texts.slice(0, max).map((text) => plain(text, letters));
   if (group.count <= (group.kind === "other" ? 3 : 2)) return texts(3).join("; ");
   const shown = group.areas.slice(0, areas);
   // No area at all: a number alone says nothing.
@@ -130,7 +131,16 @@ const groupLine = (group: Group, areas: number, words: Words): string => {
   ].join(", ");
 };
 
-const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
+/** One line of Done under the count: what came since the person left has `isNew`; `name`: a group's. */
+type DoneRow = { text: string; name?: string; isNew?: true };
+
+/** `count` is null when there is only a release. */
+const doneRows = (
+  state: CatchUp,
+  room: Pick<Room, "areas" | "done">,
+  words: Words,
+  { title = 90, name = MAX_NAME } = {},
+): { count: string | null; rows: DoneRow[] } => {
   const { merged, released, commits, since, cut: late } = state.done;
   const marked = state.away !== null;
   const fresh = marked ? merged.filter(({ isNew }) => isNew) : merged;
@@ -141,60 +151,76 @@ const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
   const older = marked ? merged.length - fresh.length : 0;
   const days = daysAgo(since, state.now);
   const when = late && days <= 1 ? words.sinceClock(clockOf(since)) : words.since(days);
-  const sign = marked ? "+ " : "";
-  const out: string[] = [];
+  const rows: DoneRow[] = [];
+  let count: string | null = null;
   if (merged.length) {
     const news = !marked
       ? []
       : fresh.length === 0
         ? [words.nothingNew]
         : [older ? words.someNew(fresh.length) : words.allNew];
-    out.push([`${merged.length} ${when}`, ...news].join(", "));
-  } else if (released.length) out.push("");
-  else out.push(commits ? words.noMerge(commits) : words.nothing);
+    count = [`${merged.length} ${when}`, ...news].join(", ");
+  } else if (!released.length) count = commits ? words.noMerge(commits) : words.nothing;
   const newTags = tags(true);
-  if (newTags.length) out.push(`  ${sign}${words.released(listed(newTags, 3, words))}`);
+  if (newTags.length) rows.push({ text: words.released(listed(newTags, 3, words)), isNew: true });
   if (room.done === "all" && fresh.length <= MAX_TITLES)
-    out.push(...fresh.toReversed().map((each) => `  ${sign}${plain(readTitle(each).text, 90)}`));
-  else if (room.done !== "count") {
-    const groups = groupMerges(fresh).map((group) => ({
-      name: `${String(group.count).padStart(2)} ${words.kinds[group.kind][group.count === 1 ? 0 : 1]}`,
-      text: groupLine(group, room.areas, words),
-    }));
-    const width = Math.max(0, ...groups.map(({ name }) => name.length));
-    out.push(
-      ...groups.map(({ name, text }) => `  ${sign}${name.padEnd(width)}    ${text}`.trimEnd()),
+    rows.push(
+      ...fresh
+        .toReversed()
+        .map((each) => ({ text: plain(readTitle(each).text, title), isNew: true as const })),
     );
-  }
+  else if (room.done !== "count")
+    rows.push(
+      ...groupMerges(fresh).map((group) => ({
+        name: `${String(group.count).padStart(2)} ${words.kinds[group.kind][group.count === 1 ? 0 : 1]}`,
+        text: groupLine(group, room.areas, words, name),
+        isNew: true as const,
+      })),
+    );
   const before = [
     ...(older ? [words.merged(older)] : []),
     ...(marked && tags(false).length ? [words.released(listed(tags(false), 3, words))] : []),
   ];
-  if (before.length) out.push(`  ${words.earlier}: ${before.join(", ")}`);
-  // Only a release: it stands beside the label.
-  return out[0] === "" ? out.slice(1).map((line, at) => (at ? line : line.trim())) : out;
+  if (before.length) rows.push({ text: `${words.earlier}: ${before.join(", ")}` });
+  return { count, rows };
 };
 
-const runningLine = (item: CatchUp["running"][number], now: string, words: Words): string => {
-  const name = item.title && plain(item.title, MAX_NAME);
+const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
+  const { count, rows } = doneRows(state, room, words);
+  const sign = state.away ? "+ " : "";
+  const width = Math.max(0, ...rows.map(({ name = "" }) => name.length));
+  const lines = rows.map(({ name, text, isNew }) =>
+    `  ${isNew ? sign : ""}${name === undefined ? "" : `${name.padEnd(width)}    `}${text}`.trimEnd(),
+  );
+  // Only a release: it stands beside the label.
+  return count === null ? lines.map((line, at) => (at ? line : line.trim())) : [count, ...lines];
+};
+
+const runningLine = (
+  item: CatchUp["running"][number],
+  now: string,
+  words: Words,
+  max = MAX_NAME,
+): string => {
+  const name = item.title && plain(item.title, max);
   const what =
     item.kind === "process"
-      ? words.command(plain(item.name, MAX_NAME))
+      ? words.command(plain(item.name, max))
       : item.kind === "check"
         ? [name, checkWord(item.name, words)].filter(Boolean).join(": ")
-        : (name ?? plain(item.name, MAX_NAME));
+        : (name ?? plain(item.name, max));
   const time = Date.parse(now) - Date.parse(item.since);
   return `${what} · ${timeOf(time, words)}`;
 };
 
-const troubleLine = (item: Trouble, now: string, words: Words): string => {
+const troubleLine = (item: Trouble, now: string, words: Words, max = MAX_NAME): string => {
   const what =
     item.kind === "check"
       ? words.failed.check(checkWord(item.name, words))
       : words.failed[item.kind];
   const time = Date.parse(now) - Date.parse(item.since);
   return [
-    `${plain(item.title, MAX_NAME)}: ${what}`,
+    `${plain(item.title, max)}: ${what}`,
     ...(time > HOUR_MS ? [words.failingFor(timeOf(time, words))] : []),
     item.inHand ? words.inHand : words.untouched,
   ].join(" · ");
@@ -213,7 +239,15 @@ const nextLines = (state: CatchUp, room: Room, words: Words): string[] => {
 
 const MAX_NOTED = 3;
 
-/** How many a compaction noted, and the new ones; a `?` is one that only the person may confirm. */
+/** A `?` is one that only the person may confirm. */
+const notedLine = (
+  { item, kind, text, forPerson }: CatchUp["noted"][number],
+  words: Words,
+  max: number,
+): string =>
+  `${shortId({ item })} ${forPerson ? "? " : ""}${words.notes[kind]}: ${plain(text, max)}`;
+
+/** How many a compaction noted, and the new ones. */
 const notedRows = ({ noted }: CatchUp, room: Room, words: Words): string[] => {
   if (!noted.length) return [];
   const fresh = noted.filter(({ isNew }) => isNew);
@@ -221,10 +255,7 @@ const notedRows = ({ noted }: CatchUp, room: Room, words: Words): string[] => {
     words.noted(noted.length, fresh.length),
     ...fresh
       .slice(0, Math.min(MAX_NOTED, room.items))
-      .map(
-        ({ item, kind, text, forPerson }) =>
-          `  ${shortId({ item })} ${forPerson ? "? " : ""}${words.notes[kind]}: ${plain(text, Math.min(90, room.text))}`,
-      ),
+      .map((note) => `  ${notedLine(note, words, Math.min(90, room.text))}`),
   ];
 };
 
@@ -337,4 +368,117 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
     if (lines.length <= MAX_LINES && size <= MAX_CHARS) break;
   }
   return lines;
+};
+
+/** `mark` stands before the text (a number, a `+`); `note` is what the agent recommends, or how to undo it. */
+type PanelItem = { text: string; mark?: string; note?: string };
+export type PersonPanel = { title: string; sections: { name: string; items: PanelItem[] }[] };
+
+const MAX_PANEL_BYTES = 16_000;
+/** Lines in a section and letters in a text; the next step when all of it is over the bytes. */
+const PANEL_ROOMS = [
+  [30, 1000],
+  [15, 500],
+  [8, 300],
+  [4, 160],
+  [2, 80],
+] as const;
+
+/** At most `max` items, the last of them the count of what is left out. */
+const upTo = (items: readonly PanelItem[], max: number, words: Words): PanelItem[] =>
+  items.length > max
+    ? [...items.slice(0, max - 1), { text: words.more(items.length - max + 1) }]
+    : [...items];
+
+/** The sections of `personLines` in the same order and words, not shortened to a screen's 25 lines. */
+const panelSections = (
+  state: CatchUp,
+  words: Words,
+  max: number,
+  letters: number,
+): PersonPanel["sections"] => {
+  const { labels } = words;
+  const texts = (lines: readonly string[]): PanelItem[] =>
+    upTo(
+      [...new Set(lines)].map((text) => ({ text })),
+      max,
+      words,
+    );
+  const asks = state.needsYou.map(({ text, via, piece, recommend }, at) => ({
+    mark: `${at + 1}.`,
+    text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
+    ...(recommend ? { note: words.recommend(plain(recommend, letters)) } : {}),
+  }));
+  const hidden = state.expired.length ? [{ text: words.hidden(state.expired.length) }] : [];
+  const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
+  const running = state.running.map((item) => runningLine(item, state.now, words, letters));
+  const decided = state.decided.filter(({ isNew }) => isNew);
+  const noted = state.noted.filter(({ isNew }) => isNew);
+  return [
+    {
+      name: labels.needs,
+      items: [
+        ...(asks.length ? upTo(asks, max - hidden.length, words) : [{ text: words.nothing }]),
+        ...hidden,
+      ],
+    },
+    {
+      name: labels.done,
+      items: [
+        ...(done.count === null ? [] : [{ text: done.count }]),
+        ...done.rows.map(({ name, text, isNew }) => ({
+          ...(isNew ? { mark: "+" } : {}),
+          text: [name?.trim(), text].filter(Boolean).join(": "),
+        })),
+      ],
+    },
+    { name: labels.running, items: texts(running.length ? running : [words.nothing]) },
+    {
+      name: labels.trouble,
+      items: texts(state.trouble.map((item) => troubleLine(item, state.now, words, letters))),
+    },
+    {
+      name: labels.next,
+      items: texts(
+        state.next
+          ? [plain(state.next.text, letters)]
+          : state.ready.map(({ pr, title }) => words.ready(plain(title, letters), pr)),
+      ),
+    },
+    {
+      name: words.decided,
+      items: upTo(
+        decided.map(({ text, undo }, at) => ({
+          mark: `${at + 1}.`,
+          text: plain(text, letters),
+          note: words.undo(undo),
+        })),
+        max,
+        words,
+      ),
+    },
+    {
+      name: labels.noted,
+      items: state.noted.length
+        ? [
+            { text: words.noted(state.noted.length, noted.length) },
+            ...upTo(
+              noted.map((note) => ({ text: notedLine(note, words, letters) })),
+              max - 1,
+              words,
+            ),
+          ]
+        : [],
+    },
+  ].filter(({ items }) => items.length > 0);
+};
+
+/** The catch-up as data, for a host that draws it itself; null when it cannot be made small enough. */
+export const personPanel = (state: CatchUp, words: Words): PersonPanel | null => {
+  const title = headLine(state, words) ?? "";
+  for (const [max, letters] of PANEL_ROOMS) {
+    const panel = { title, sections: panelSections(state, words, max, letters) };
+    if (Buffer.byteLength(JSON.stringify(panel)) <= MAX_PANEL_BYTES) return panel;
+  }
+  return null;
 };

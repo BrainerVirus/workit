@@ -20,6 +20,7 @@ import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
+import { panelData, type PanelData } from "./catch-up-panel";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -188,9 +189,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     childrenOf: (sessionID) => childrenOf(ctx, sessionID),
     lastAnswer: async (sessionID) => lastAssistantText(await ctx.session.context({ sessionID })),
   });
-  const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
-    ctx.session.synthetic(message),
-  );
+  /** The panel of an overview that the session's next claude-agent update brings. */
+  const panels = new Map<string, PanelData>();
+  const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) => {
+    const panel = panels.get(message.sessionID);
+    panels.delete(message.sessionID);
+    return ctx.session.synthetic({ ...message, metadata: { ...message.metadata, ...panel } });
+  });
   const compactions = createCompactions(root);
   const away = createAway(root);
   const contextTool = createContextTool();
@@ -347,12 +352,18 @@ const setup = async (ctx: Context): Promise<() => void> => {
     return waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting : undefined;
   };
   /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
-  const tell = async (sessionID: string, text: string, description: string): Promise<boolean> => {
+  const tell = async (
+    sessionID: string,
+    text: string,
+    description: string,
+    metadata?: PanelData,
+  ): Promise<boolean> => {
     const sent = ctx.session
       .synthetic({
         sessionID,
         text,
         description,
+        metadata,
         delivery: "steer",
         resume: false,
       })
@@ -380,6 +391,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
+      const panel = overview && panelData(overview);
       const recap = point === "hold" ? null : compactions.recap(session, asks === null);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
@@ -394,6 +406,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             sessionID,
             text,
             overview?.folded ?? absent?.description ?? "Workit: what is open",
+            panel,
           ));
         if (absent && !told) away.lost(sessionID, absent.line);
         if (asks && !(told && point === "prompt")) notTold(root, session);
@@ -405,6 +418,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       injectNotes(session, modelKey(session.model), notes);
       if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
       injectStaleWarning(notes);
+      if (panel) panels.set(sessionID, panel);
       await claude.update(session, notes, point, overview?.folded ?? absent?.description);
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
