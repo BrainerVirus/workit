@@ -331,7 +331,9 @@ PR and builds only when the Rust files change; `native gate` is its one result, 
 required check yet. `bun run check` and `ci.yml` need no Rust.
 How to build and what the workflow proves: [native.md](native.md). The store's tests
 (`crates/wk-store/tests/`) make git repositories and run `workit-paths.mjs`, so `cargo test`
-needs `git` and `node` on PATH.
+needs `git` and `node` on PATH. A test that opens the store sets `WORKIT_STORE_DIR`:
+moving only `HOME` or `XDG_DATA_HOME` would write verdicts to the user's real gate journal
+once the gates exist ([store.md](../specs/store.md#what-a-gate-reads)).
 
 ## CI-only checks
 

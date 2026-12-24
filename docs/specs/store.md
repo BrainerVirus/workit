@@ -18,7 +18,8 @@ each repository carries its workspace (`repo.scope`).
 - `<data>` is the directory of [file-locations.md](../agents/file-locations.md),
   so `XDG_DATA_HOME` moves the store. `WORKIT_STORE_DIR` names the store's own
   directory and wins. One fixture file, `test/fixtures/store-dir.json`, holds
-  `store_dir.rs` and `workit-paths.mjs` to the same answers.
+  `store_dir.rs` and `workit-paths.mjs` to the same answers. An empty variable
+  counts as unset, and `..` is folded without looking at links.
 - WAL, `synchronous = NORMAL`, foreign keys on, 4 KB pages, incremental
   auto-vacuum, the WAL cut to 16 MB. A writer waits 5 s for another.
 - `-wal` and `-shm` stay on disk after the last close (`PERSIST_WAL`). Without
@@ -101,6 +102,10 @@ A verdict must be found where it was written. So for a user who sets
   only after that write.
 - The gate reads the journal there. A database in that directory is not needed,
   and one from before the variable was set does not count against the journal.
+
+**A test or a script that opens the store sets `WORKIT_STORE_DIR`.** Another
+`HOME` or `XDG_DATA_HOME` is not enough: the journal would still be written
+under the account's own home, into the user's real record.
 
 With `WORKIT_STORE_DIR` everything stays in the directory it names, the journal
 too: tests, benches and throwaway containers must not write into the user's
