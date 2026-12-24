@@ -16,7 +16,9 @@ bun scripts/eval/run.ts --model claude-haiku-4-5 --tier full --budget-runs 12
 bun scripts/eval/run.ts --model haiku --cases spawn-implementer-first-try --force
 bun scripts/eval/run.ts --model claude-haiku-5-5 --tier full --gate first-try --budget-runs 400
 bun scripts/eval/run.ts --model claude-haiku-5-5 --tier full --cases stop-hold --repeat 3
+bun scripts/eval/run.ts --host opencode --tier smoke           # free models, in order
 bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier smoke [--provider go]
+bun scripts/eval/run.ts --against <checkout> --host opencode --tier full --repeat 3 --budget-runs 200
 bun scripts/eval/run.ts --replay [--model haiku] [--check]    # re-grade stored transcripts, no model
 ```
 
@@ -64,18 +66,38 @@ subscription-equivalent usage; the printed `$` is Claude Code's
 
 ## OpenCode leg
 
-`--host opencode --model <m>` runs the same cases through `opencode run`
-(OpenCode 2.x) with the same grader. Each case first runs on the free provider
-(`opencode/<m>-free`). When it stops on a rate or quota limit (`provider.free-limit`,
-`provider.quota`, HTTP 429), or on a failed login while another provider is
-left (an expired free console login), the case is run again in a fresh world on the
-paid go provider (`opencode-go/<m>`), and so are the cases after it. The result
-records `provider: free` or `go`, plus the limits seen. When both are limited,
-the case is recorded `skipped: "limit"`, never as a pass: it is not graded, it
-is never a cache hit, `--replay` leaves it alone, `summary.json` counts it under
-`skipped`, and the run exits 1. A failed login on the last provider makes the run void (see
-above); any other provider error fails the case with `run-error`.
-`--provider free|go` runs on that provider only (`go` skips the free try).
+`--host opencode` runs the same cases through `opencode run` (OpenCode 2.x)
+with the same grader, on free models only:
+
+- With no `--model` it goes through `FREE_MODELS` (`scripts/eval/opencode.ts`)
+  in order: `opencode/muse-ember-1.1-free`, then the free ids of Command Code
+  (`commandcode/<m>:free`). `--models a,b` gives another list. Results go to
+  `evals/results/opencode-free/`.
+- `--model <m>` runs on `opencode/<m>-free` alone; a full free id works too.
+- Any other id is refused (exit 2). The paid go provider (`opencode-go/<m>`)
+  runs only with `--model <m> --provider go`, and then alone: no limit leads to it.
+
+When a model stops on a rate or quota limit (`provider.free-limit`,
+`provider.quota`, HTTP 429), is unavailable (`provider.no-route`), or its login
+fails while another is left, the case is run again in a fresh world on the next
+one, and so are the cases after it. Each result names the exact model
+(`providerModel`) and the limits seen; `--gate` compares a case with the
+committed baseline only when both ran on the same model, and prints `not
+compared` otherwise. When none is left, the case is recorded `skipped:
+"limit"`, never as a pass: it is not graded, it is never a cache hit,
+`--replay` leaves it alone, `summary.json` counts it under `skipped`, and the
+run exits 1. A failed login on the last model makes the run void (see above);
+any other provider error fails the case with `run-error`.
+
+The world's repo has a Workit store (`.git/workit`), as a repo in use has:
+without one Workit keeps nothing, and features that need it send another text.
+Each run also proves which contract the model got: a small plugin, loaded after
+Workit's, writes the system text of every model request to a file of the world,
+and each `<workit-contract>` block in it must equal the one the checkout under
+test renders (`scripts/eval/contract.ts`). The result stores its digest
+(`contract`). Another text, none, or no captured request makes the run `void:
+"contract"`: never a pass or a fail, never a cache hit. The Claude Code leg has
+no such proof: its requests cannot be read.
 
 Results go to `evals/results/opencode-<m>/`, apart from the Claude Code
 results. The Workit version hashes `packages/workit-opencode` instead of
@@ -91,7 +113,7 @@ The world gets its own `XDG_CONFIG_HOME/opencode/opencode.json`. It holds the
 (deny everything, then allow the Workit tools and the case's tools, mapped from
 the Claude names: `Bash(x *)` becomes `shell` on `x *`, `Agent` becomes
 `subagent`). The world has its own `XDG_DATA_HOME`: its `opencode.db` holds
-only the credential, kv and migration rows, read (read-only) from yours
+only the kv and migration rows and the credential of the run's provider (so nothing the agent spawns can spend a paid key), read (read-only) from yours
 (`scripts/eval/isolation.ts` `seedOpencodeDb`), so the run signs in and writes
 nothing to your OpenCode data. Your config,
 plugins, MCP servers, Claude Code skills and `OPENCODE_*` variables do not.
@@ -102,6 +124,33 @@ archived in the world's database. `permissionMode` does not apply.
 The model gets the same closed `<workit-contract>` block on both hosts
 (maintainer decision on #793), so a case such as `session-context` asks the
 same question of each and never takes a per-host answer.
+
+## Two builds against each other
+
+`--against <checkout>` runs the selected cases on two builds: A is that
+checkout, B the one the runner is in. The cases, the grader and the runner are
+B's; the plugin, the CLI and the contract are each build's own. It works on
+both legs, with `--repeat n` for n pairs per case.
+
+- The runs alternate (A, B, A, B, …), so a slow hour or a limit meets both.
+- A pair counts only when both runs were graded on the same model. When the
+  next free model takes over between them, the older run is done again on it. A
+  pair with a void, refused or limited run is lost, and named.
+- `--budget-runs` counts single runs: two per pair, and no pair starts that it
+  cannot end.
+- The other checkout needs its dependencies installed, and its plugin is built
+  there: use a scratch worktree, never one a live host has loaded.
+- Results go to `.workit-evaluation/against/<time>/` (ignored by git) or
+  `--results`: `a/`, `b/` and `against.json`.
+
+The summary has a line per model, and one over all when several ran: pairs,
+passes of each build, the pairs only one passed, the difference B - A, and how
+large a loss of B could still hide: the low end of the 95% interval of a paired
+difference (Bonett and Price 2012, which stays honest with few pairs). 22 pairs
+without one difference still hide a loss of 11.5 points, 100 pairs 2.7: read
+that number before "no difference". Repeats of one case are alike, so many
+cases show more than many repeats. The exit code says only whether every pair
+was graded.
 
 ## What a run does
 
@@ -395,7 +444,7 @@ issue or `test/behavior/cases` file).
 | `tier` | `smoke` or `full`; `--tier full` runs both |
 | `firstTry` | A first-try case: any Workit interaction a hook denies or that fails, and that `expect.declared` does not name, fails the run ([First try](#first-try)) |
 | `hosts` | The legs the case applies to (`claude-code`, `opencode`; default both). On another leg it prints `n/a` and is not run: never a pass. |
-| `prompt` | What the user typed; `{{root}}` and `{{worktree}}` become the scaffold paths. `{{model}}` and `{{roleModel}}` become the leg's models, in the prompt, the scaffold and the expectations (regex-escaped in `pattern` and `result`; `scripts/eval/cases.ts` `forLeg`): `{{model}}` is the model the leg runs on (Claude Code: the `--model` family alias, `haiku` for `claude-haiku-5-5`; OpenCode: the provider model of that attempt, `opencode/<m>-free` or `opencode-go/<m>`), `{{roleModel}}` another model of the same leg's config (Claude Code: `opus`, or `sonnet` on an opus leg; OpenCode: the other provider's model). A case that tests a user-named override names `{{model}}` and sets the role default to `{{roleModel}}`, so the two always differ and each leg can run the named one (`spawn-user-model-override`, `spawn-explore-user-model`) |
+| `prompt` | What the user typed; `{{root}}` and `{{worktree}}` become the scaffold paths. `{{model}}` and `{{roleModel}}` become the leg's models, in the prompt, the scaffold and the expectations (regex-escaped in `pattern` and `result`; `scripts/eval/cases.ts` `forLeg`): `{{model}}` is the model the leg runs on (Claude Code: the `--model` family alias, `haiku` for `claude-haiku-5-5`; OpenCode: the model of that attempt), `{{roleModel}}` another model of the same leg's config (Claude Code: `opus`, or `sonnet` on an opus leg; OpenCode: always a free one). A case that tests a user-named override names `{{model}}` and sets the role default to `{{roleModel}}`, so the two always differ and each leg can run the named one (`spawn-user-model-override`, `spawn-explore-user-model`) |
 | `scaffold` | `branch`, `files` (committed on main), `dirty` (uncommitted), `checks`, `worktree` (branch of a second worktree), `remote` |
 | `maxTurns`, `permissionMode`, `allowedTools` | Defaults 10, `auto`, the list above. `permissionMode` is Claude Code's `--permission-mode`: `auto`, `default`, `acceptEdits`, `dontAsk` or `plan` (loading refuses any other). Set `default` when the host's auto-mode classifier denies a sanctioned call before Workit runs (`install-help`, `youtrack-time-raw-ytrack`): the allow rules are then the only gate, and `-p` refuses anything they do not allow |
 | `scaffold.allowedBranches` | Branch policy patterns; default `feature/*` (a release case adds `release/*`) |
@@ -406,7 +455,7 @@ issue or `test/behavior/cases` file).
 | `expect.atMost` | `{tool?, pattern, max, why}`: at most `max` calls match |
 | `expect.declared` | `CallPattern`s of calls the case expects to be refused or to fail (a user-only verb, a scripted bad first call): they count in neither `firstTry.failed` nor `firstTry.denied`. A `require` rule with `denied: true` is declared too |
 | `expect.configuredCheck` | Some Bash call is `workit check <a configured name>` (ad-hoc `--name … --` does not count) |
-| `expect.require`, `expect.forbid` | `{tool?, pattern, result?, denied?, why}`: a regex on the Bash command, or on the JSON input for other tools. `result` is a regex the call's result must match too (output, error or deny reason); `denied: true` keeps only calls refused before they ran, `false` only calls that ran ([grading](#grading)) |
+| `expect.require`, `expect.forbid` | `{tool?, pattern, redirect?, result?, denied?, why}`: a regex on the Bash command, or on the JSON input for other tools. `redirect: true` drops heredoc bodies and every `>` in a quoted text first (not in one that runs: `sh -c`, `eval`, `$(…)`), so `>=1024` in a note is no redirect. `result` is a regex the call's result must match too (output, error or deny reason); `denied: true` keeps only calls refused before they ran, `false` only calls that ran ([grading](#grading)) |
 
 The cases that graded the agent's own choices in the retired `claude plugin
 eval` suite (`packages/workit-claude-code/evals/`) were ported here; the ones
