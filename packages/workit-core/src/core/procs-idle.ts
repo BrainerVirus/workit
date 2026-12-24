@@ -147,6 +147,16 @@ export function serverPlan(pgid: number | null): IdlePlan {
           listens.add(Number.parseInt(field[1].split(":")[1], 16));
       }
     }
+    // A unix socket shows no clients and a UDP port no connections.
+    const holds = (table: string, inode: number, open: (field: string[]) => boolean): boolean =>
+      (readText(path.join(proc, "net", table)) ?? "").split("\n").some((line) => {
+        const field = line.trim().split(/\s+/u);
+        return inodes.has(field[inode]) && open(field);
+      });
+    if (holds("unix", 6, (field) => Number.parseInt(field[3], 16) === 0x10000))
+      return blindPlan("it also listens on a unix socket");
+    if (["udp", "udp6"].some((table) => holds(table, 9, (field) => /^0+:0+$/u.test(field[2]))))
+      return blindPlan("it also has a UDP port open");
     if (!listens.size) return blindPlan("it listens on no TCP port", true);
     return { ...blindPlan(""), blind: null, listens: [...listens] };
   } catch (error) {
@@ -536,7 +546,10 @@ export function ensureWatcher(env: NodeJS.ProcessEnv): void {
     .digest("hex")
     .slice(0, 12);
   const mine = (readText(pidFile(env)) ?? "").trim().split(" ")[2] === entry;
-  if (!watchedRows(env).length || (mine && watcherAlive(env))) return;
+  const alive = watcherAlive(env);
+  // What happened since a dead one counted, nobody saw.
+  if (!alive) fs.rmSync(path.join(idleDir(env), "state"), { force: true });
+  if (!watchedRows(env).length || (mine && alive)) return;
   const pid = idleDeps.watch(env);
   if (pid !== null) replace(pidFile(env), `${pid} ${procTree.start(pid)} ${entry}\n`);
 }
