@@ -416,22 +416,40 @@ const sameRemote = (a: string, b: string): boolean => {
   return left && right ? left === right : redactRemote(a) === redactRemote(b);
 };
 
+/** `commit`: null when a retag may have moved it, to `movedTo`, and no row says it did so here. */
+export type PublishedTag = { commit: string } | { commit: null; movedTo: string | null };
+
 /**
- * The commit a release tag named when this checkout last pushed or retagged it
- * on the remote at `url`, or null when it never did (or `url` is null). It
- * answers after the tag is gone here and there. Another remote's rows, and rows
- * that name no URL, say nothing about this one.
+ * What this checkout knows of a release tag it pushed or retagged on the
+ * remote at `url`; null when it never did (or `url` is null). It answers after
+ * the tag is gone here and there. Rows of another remote say nothing about
+ * this one, nor does a push that names no URL. A newer retag that names none,
+ * or that never got its `release.retagged` row, leaves the commit unknown.
  */
-export const publishedTagCommit = (cwd: string, tag: string, url: string | null): string | null => {
+export const publishedTag = (cwd: string, tag: string, url: string | null): PublishedTag | null => {
   if (url === null) return null;
   const ref = `refs/tags/${tag}`;
+  let unsure: { movedTo: string | null } | null = null;
+  // The start of a retag whose end was read just before (newest first).
+  let ended = false;
+  const known = (commit: string): PublishedTag =>
+    unsure ? { commit: null, ...unsure } : { commit };
   for (const row of releaseRows(cwd).toReversed()) {
-    if (typeof row.url !== "string" || !sameRemote(row.url, url)) continue;
-    if (row.type === "release.retagged" && row.tag === tag && typeof row.to === "string")
-      return row.to;
-    if (row.type !== "release.pushed" || !Array.isArray(row.refs)) continue;
-    const pushed = row.refs.find((entry: { ref?: unknown } | null) => entry?.ref === ref);
-    if (typeof pushed?.sha === "string") return pushed.sha;
+    const here = typeof row.url === "string" ? sameRemote(row.url, url) : null;
+    const retag = row.tag === tag && row.type;
+    if (retag === "release.retagged") {
+      ended = true;
+      const to = typeof row.to === "string" ? row.to : null;
+      if (here && to) return known(to);
+      if (here !== false) unsure ??= { movedTo: to };
+    } else if (retag === "release.retag_started") {
+      if (!ended && here !== false)
+        unsure ??= { movedTo: typeof row.head === "string" ? row.head : null };
+      ended = false;
+    } else if (here && row.type === "release.pushed" && Array.isArray(row.refs)) {
+      const pushed = row.refs.find((entry: { ref?: unknown } | null) => entry?.ref === ref);
+      if (typeof pushed?.sha === "string") return known(pushed.sha);
+    }
   }
   return null;
 };

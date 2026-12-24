@@ -94,7 +94,7 @@ import {
   swapLeft,
   type HiddenUnstaged,
 } from "./hide-unstaged";
-import { lastPushedHead, publishedTagCommit } from "../ledger-queries";
+import { lastPushedHead, publishedTag } from "../ledger-queries";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -2104,6 +2104,12 @@ export type ReleasePushOutcome = {
   recorded: { id: string } | { error: string };
 };
 
+/** The refusal (error, unblock) of a withdrawn tag that a retag may have moved: it names no commit. */
+export const movedTagRefusal = (remote: string | null, tag: string): [string, string] => [
+  `tag_withdrawn: ${remote} had ${tag} and no longer does, and a retag may have moved it, so the commit it named is unknown; a release tag names one commit for ever, so nothing was tagged or pushed`,
+  "release the next version",
+];
+
 /** The steps that publish a withdrawn release tag again, on the `commit` it named; `refs` go in the same push. */
 export function putTagBack(
   cwd: string,
@@ -2141,8 +2147,10 @@ export function executeReleasePush(
     const before = remoteRefTip(cwd, plan.rawUrl, ref.ref);
     if (!before.ok) return failure(before.code, before.error);
     previous.set(ref.ref, before.sha);
-    const was =
-      ref.kind === "tag" && !before.sha ? publishedTagCommit(cwd, ref.name, plan.url) : null;
+    const last = ref.kind === "tag" && !before.sha ? publishedTag(cwd, ref.name, plan.url) : null;
+    if (last?.commit === null && last.movedTo !== ref.sha)
+      return failure("blocked", ...movedTagRefusal(plan.remote, ref.name));
+    const was = last?.commit;
     if (was && was !== ref.sha)
       return failure(
         "blocked",

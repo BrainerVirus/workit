@@ -14,7 +14,7 @@
 //   existing `--release` push, publishes the forge release and verifies it.
 // - publish is the one path that pushes a release branch (verbs/release.ts).
 import { appendObserved, ledgerPath, withLedgerLock, type LedgerActor } from "../ledger";
-import { lastReleased, publishedTagCommit, releaseRows } from "../ledger-queries";
+import { lastReleased, publishedTag, releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { personLine, personSteps, workitAt, workitWords } from "../core/person-command";
 import { vcsConfig } from "../core/vcs-config";
@@ -49,6 +49,7 @@ import {
   gitError,
   inProgressFailure,
   operationInProgress,
+  movedTagRefusal,
   putTagBack,
   releaseLinesOf,
   type ReleaseLine,
@@ -153,8 +154,10 @@ export function standingRefusal(
   at: { tag: string; remote: string | null; production: string; again: readonly string[] },
 ): [string, string] | null {
   const { tag, remote, production, again } = at;
-  const was = publishedTagCommit(cwd, tag, pushUrlOf(cwd, remote));
-  if (was) {
+  const last = publishedTag(cwd, tag, pushUrlOf(cwd, remote));
+  if (last?.commit === null) return movedTagRefusal(remote, tag);
+  if (last) {
+    const was = last.commit;
     const tip = remote ? resolveRef(cwd, `refs/remotes/${remote}/${production}`) : null;
     const back = tip !== null && git(cwd, ["merge-base", "--is-ancestor", was, tip]).ok;
     return [
@@ -315,12 +318,12 @@ export function releaseStart(
       "start the next version instead",
     );
   const url = pushUrlOf(cwd, pushRemoteName(cwd, line.production));
-  const was = publishedTagCommit(cwd, tag, url);
-  if (was) {
+  const last = publishedTag(cwd, tag, url);
+  if (last) {
     const next = nextFree(cwd, line.tagPrefix, version, url);
     return failure(
       "blocked",
-      `tag_exists: ${tag} was published at ${was.slice(0, 12)}; a release tag names one commit for ever, so start the next version`,
+      `tag_exists: ${tag} was published${last.commit ? ` at ${last.commit.slice(0, 12)}` : ""}; a release tag names one commit for ever, so start the next version`,
       next
         ? workitAt(cwd, "release start", [
             next,
@@ -586,7 +589,7 @@ const nextFree = (
 ): string | null => {
   const next = bumped(version);
   if (!next || resolveRef(cwd, `refs/tags/${prefix}${next}`)) return null;
-  return publishedTagCommit(cwd, `${prefix}${next}`, url) ? null : next;
+  return publishedTag(cwd, `${prefix}${next}`, url) ? null : next;
 };
 
 /**
@@ -867,7 +870,10 @@ export function planReleaseFinish(
             : underNext,
         );
     }
-    const was = publishedTagCommit(cwd, tag, pushUrlOf(cwd, remote));
+    const last = publishedTag(cwd, tag, pushUrlOf(cwd, remote));
+    if (line.gitflow && !remoteTag && last?.commit === null)
+      return failure("blocked", movedTagRefusal(remote, tag)[0], underNext);
+    const was = last?.commit;
     const landed = localTag !== null && published !== null && isAncestor(cwd, localTag, published);
     // The finish pushes its branches and tag at once, so a tag missing beside
     // its commit was taken off the remote (or never sent, by hand).

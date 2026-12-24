@@ -7,7 +7,7 @@ import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { grantsHome } from "@/packages/workit-core/src/autonomy";
 import { appendObserved, branchHold, readLedger } from "@/packages/workit-core/src/ledger";
-import { publishedTagCommit } from "@/packages/workit-core/src/ledger-queries";
+import { publishedTag } from "@/packages/workit-core/src/ledger-queries";
 import { fixture, replayRunner, replyError, type Reply } from "@/test/shared/helpers/forge-replay";
 import {
   makeRemoteRepo,
@@ -702,9 +702,9 @@ posix(
     rmSync(repo.bare, { recursive: true });
     commit(repo, "later.txt", "later\n");
     pushedRow(repo, "v9.0.0", at, repo.bare);
-    expect(publishedTagCommit(repo.cwd, "v9.0.0", repo.bare)).toBe(at);
-    expect(publishedTagCommit(repo.cwd, "v9.0.0", fresh)).toBeNull();
-    expect(publishedTagCommit(repo.cwd, "v9.0.0", null)).toBeNull();
+    expect(publishedTag(repo.cwd, "v9.0.0", repo.bare)).toEqual({ commit: at });
+    expect(publishedTag(repo.cwd, "v9.0.0", fresh)).toBeNull();
+    expect(publishedTag(repo.cwd, "v9.0.0", null)).toBeNull();
   },
 );
 
@@ -777,6 +777,67 @@ posix(
     });
     const refused = await run(TAG, repo.cwd);
     expect(refused.json().error).toContain(`had v1.2.3 at ${at.slice(0, 12)}`);
+  },
+);
+
+for (const trace of ["retagged without a URL", "retag_started and nothing after"])
+  posix(
+    `Given a tag pushed at A, moved to B with only a row ${trace}, and withdrawn, When a release verb runs, Then none names a commit or a way back; git push --release takes it on B only`,
+    async () => {
+      const { repo, at: a } = trunkRepo();
+      expect((await run(TAG, repo.cwd)).code).toBe(0);
+      const b = commit(repo, "right.txt", "right\n");
+      repo.git("push", "-q", "origin", "main");
+      const actor = { session: "author-1", host: null, source: "test" } as never;
+      const moved = { actor, tag: "v1.2.3", from: a };
+      appendObserved(repo.cwd, { type: "release.retag_started", ...moved, head: b });
+      if (trace === "retagged without a URL")
+        appendObserved(repo.cwd, { type: "release.retagged", ...moved, to: b });
+      withdraw(repo, "v1.2.3");
+      const refusals = [await run(TAG, repo.cwd)];
+      const raw = await run(["git", "push", "--release", "v1.2.3"], repo.cwd);
+      refusals.push(raw);
+      repo.git("tag", "-d", "v1.2.3");
+      refusals.push(await run(TAG, repo.cwd), await run([...TAG, "--at", a], repo.cwd));
+      refusals.push(await run(["release", "start", "1.2.3"], repo.cwd));
+      for (const refused of refusals) {
+        expect(refused.code, refused.text).toBe(3);
+        const said = `${refused.json().error} ${refused.json().unblock}`;
+        for (const sha of [a, b]) expect(said).not.toContain(sha.slice(0, 12));
+        expect(said).not.toMatch(/git push|tag -a|tag -d/u);
+      }
+      for (const refused of refusals.slice(0, 4))
+        expect(refused.json().unblock).toStartWith("release the next version");
+      expect(remoteTag(repo, "v1.2.3")).toBeNull();
+
+      repo.git("tag", "-a", "v1.2.3", "-m", "Release v1.2.3", b);
+      const back = await run(["git", "push", "--release", "v1.2.3"], repo.cwd);
+      expect(back.code, back.text).toBe(0);
+      expect(remoteTag(repo, "v1.2.3")).toBe(b);
+      // That push is newer than the trace: withdrawn again, B is known.
+      withdraw(repo, "v1.2.3");
+      expect((await run(TAG, repo.cwd)).json().error).toContain(`at ${b.slice(0, 12)}`);
+    },
+  );
+
+posix(
+  "Given a stopped finish whose tag was then moved without a URL and withdrawn, When finish runs again, Then it names no commit and no way back",
+  async () => {
+    const repo = await releaseRepo();
+    const a = repo.git("rev-parse", "main");
+    pushedRow(repo, "v1.0.0", a, repo.bare);
+    appendObserved(repo.cwd, {
+      type: "release.retag_started",
+      actor: { session: "author-1", host: null, source: "test" } as never,
+      tag: "v1.0.0",
+      from: a,
+      head: repo.git("rev-parse", "develop"),
+    });
+    const refused = await run(["release", "finish"], repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain("tag_withdrawn: origin had v1.0.0");
+    expect(refused.json().error).not.toContain(a.slice(0, 12));
+    expect(refused.json().unblock).not.toMatch(/git push|tag -a/u);
   },
 );
 

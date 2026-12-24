@@ -98,7 +98,12 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
   if (answer.trim() !== tag)
     return emit(io, fail("blocked", `retag not approved; ${tag} stays at ${short(plan.from)}`));
   // Recorded before the move: a push that lands unseen is finished by a rerun.
-  recordStep(io.cwd, actor, "retag", "started", { tag, head: plan.to, from: plan.from });
+  recordStep(io.cwd, actor, "retag", "started", {
+    tag,
+    url: redactRemote(rawUrl),
+    head: plan.to,
+    from: plan.from,
+  });
   const moved = progressFor(io).runSync(
     `Moving ${tag} to ${short(plan.to)}`,
     () =>

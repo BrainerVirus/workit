@@ -178,7 +178,10 @@ two print a command that goes on, for this checkout, from any directory:
 - `tag_withdrawn`: this checkout pushed or retagged the tag on this remote, and the
   remote no longer has it. Workit reads the commit it named from its ledger: no
   verb publishes it on another one, or again by itself. The command puts it back on
-  its own commit; when that commit is not here, release the next version.
+  its own commit. When that commit is not here, or a retag may have moved the tag
+  (it stopped before its record, or an older Workit made it), Workit names no
+  commit: release the next version. `workit git push --release` then takes the tag
+  only on the commit that retag moved it to.
   `release start` refuses such a version too. Workit knows the remote by its push
   URL (the ssh and https forms of one repository are the same): a renamed
   repository or a new remote starts clean.
