@@ -2,7 +2,7 @@
 // **Needs you** list at its end, else the sentences that ask. Pure text in,
 // asks out; hooks/needs-you.ts keeps them. The patterns are the ones measured
 // on 180 answers read by hand (7 lists, 0 false; with the sentences 35 of 41 asks,
-// 2 false), then narrowed on 6,060 answers without a list (the same document).
+// 2 false), then narrowed on 6,110 answers without a list (the same document).
 
 export type Ask = {
   text: string;

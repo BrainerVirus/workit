@@ -78,7 +78,7 @@ them, per session, in the ledger:
 - in an answer without a list, the sentences that ask you something: a direct
   question, or an order or a wait such as "I need your approval". They are read
   from the text, so they carry a `?`. An answer that says that nothing needs you
-  gives only its direct questions.
+  gives only its direct questions and plain orders.
 
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
