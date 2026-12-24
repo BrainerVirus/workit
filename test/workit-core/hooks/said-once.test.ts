@@ -148,15 +148,20 @@ test("Given an open item, When a list has only a new one in nearly its words, Th
 test("Given an open item, When an answer says only that it waits for the answer, Then that is no second item; a sentence that names anything is an ask", () => {
   const asked = (...answers: string[]) => {
     const { open, answer, writes } = session();
-    answer(list(BLUE));
+    answer(list(BLUE, PASSWORD));
     writes();
     for (const each of answers) answer(each);
-    return open().slice(1);
+    return open().slice(2);
   };
   for (const waits of [
     "Name is set.\n\nI'll wait for your answer on that.",
     "I’ll wait for your answers to those.",
     "Espero tu respuesta.",
+    "The button is still open, so I'll wait for your answer on that.",
+    "I'll wait for your answers on the button and the password.",
+    "Both are still open: the lab password and the button.",
+    "I'll do nothing else until you decide the button and the lab password.",
+    "Understood — I’ll wait for your decisions on the remaining items.",
   ])
     expect(asked(waits), waits).toEqual([]);
   for (const own of [
@@ -164,6 +169,11 @@ test("Given an open item, When an answer says only that it waits for the answer,
     "Tell me your choice for the font.",
     "The deploy waits for your answer about the server region.",
     "I need your approval to publish it.",
+    // Words of the open items, for something else.
+    "I need your decision on the password.",
+    "I'll wait for your answer on the button password.",
+    "I'll wait for your answer on the lab server.",
+    "I'll do nothing else until you decide the server region.",
     "Should I wait for your answer on that?",
   ])
     expect(asked(own), own).toEqual([own]);

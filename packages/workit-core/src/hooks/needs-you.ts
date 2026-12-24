@@ -185,25 +185,57 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
   return { named: [...named.values()], rest };
 };
 
-/**
- * "I'll wait for your answer on that": where items are said once and one is
- * open, that is about it. Only a sentence of these words alone, so one that names
- * anything ("your decision on the database name") is an ask of its own.
- */
+/** The words of a sentence that only waits. */
 const NAMES_NOTHING = new Set(
   (
-    "i i'll i'm will am wait waiting waits need for on about to of your you answer answers reply decision decisions choice choices that this it them those these is are still open and so then until before now the a an can go continue " +
-    "espero esperando necesito tu tus su sus respuesta respuestas decisión sobre eso esto ello ellas ellos sigue siguen abierta abierto y así que para seguir continuar quedo a de la el " +
-    "aguardo preciso sua suas resposta respostas decisão isso isto ainda está aberta aberto e então da do"
+    "i i'll i'm will am wait waiting waits need for on about to of your you answer answers reply decision decisions choice choices that this it them those these is are still open and so then until before now the a an can go continue both all two three you've have has understood okay ok do nothing else anything more decide decided remaining rest other others item items question questions " +
+    "espero esperando necesito tu tus su sus respuesta respuestas decisión sobre eso esto ello ellas ellos sigue siguen abierta abierto abiertas abiertos y así que para seguir continuar quedo a de la el las los entendido nada más hasta decidas resto pendientes preguntas " +
+    "aguardo preciso sua suas resposta respostas decisão isso isto ainda está aberta aberto e então da do nada mais até decidir restante restantes perguntas"
   ).split(" "),
 );
-const namesNothing = (text: string): boolean =>
-  !/[?？]/.test(text) &&
+/** It says that it waits, and not that it needs something. */
+const WAITS =
+  /(?<!\p{L})(?:wait(?:s|ing)?|still open|nothing (?:else|more) until|nada más hasta|nada mais até|espero|esperando|sigue[n]? abiert[oa]s?|aguardo|ainda (?:está |estão )?abert[oa]s?)(?!\p{L})/iu;
+const wordsIn = (text: string): string[] =>
   text
     .toLowerCase()
     .replaceAll("’", "'")
     .split(/[^\p{L}\p{N}']+/u)
-    .every((word) => !word || NAMES_NOTHING.has(word));
+    .filter(Boolean);
+/** "name" and "named" are one word. */
+const alike = (a: string, b: string): boolean =>
+  a === b ||
+  (Math.min(a.length, b.length) > 3 &&
+    Math.abs(a.length - b.length) < 3 &&
+    (a.startsWith(b) || b.startsWith(a)));
+
+/**
+ * "I'll wait for your answers on the name and the color": where items are said
+ * once, that is about the open ones. Each thing that such a sentence names has to
+ * be in the words of one of them; one that needs something may name nothing at
+ * all. In doubt it is an ask of its own.
+ */
+const onlyWaits = (text: string, open: readonly OpenAsk[]): boolean => {
+  if (/[?？]/.test(text)) return false;
+  const waits = WAITS.test(text);
+  const items = open.map((ask) => wordsIn(ask.text));
+  // What stands together is one thing: "database name" is not a database and a name.
+  let named: string[] = [];
+  for (const word of [...wordsIn(text.replace(/[,;:.]/g, " and ")), "and"]) {
+    if (!NAMES_NOTHING.has(word)) {
+      named.push(word);
+      continue;
+    }
+    const thing = named;
+    if (
+      thing.length &&
+      !(waits && items.some((own) => thing.every((each) => own.some((w) => alike(each, w)))))
+    )
+      return false;
+    named = [];
+  }
+  return true;
+};
 
 /** The rows of what `list`, found in `via`, asks and leaves out of what `before` left open. */
 const rowsFor = (
@@ -219,7 +251,7 @@ const rowsFor = (
   const told = once && via === "text" && open.some((ask) => ask.via !== "text");
   const { named, rest } = byId(
     items,
-    told ? list.asks.filter(({ text }) => !namesNothing(text)) : list.asks,
+    told ? list.asks.filter(({ text }) => !onlyWaits(text, open)) : list.asks,
   );
   // Said once, an item that is left out only is not said again.
   const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
@@ -533,7 +565,7 @@ const noteOf = (
       : []),
     ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
     also
-      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each. The others stay open and shown: list one again only if it changes or they ask, its line starting with its id: `1. [<id>] …`."
+      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each. Do not list the others again: they stay open, and the user sees them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };

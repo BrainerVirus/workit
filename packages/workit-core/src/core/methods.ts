@@ -9,7 +9,7 @@ export const FEEDBACK_LINE =
 const NEEDS_ONCE = `- When something new waits for the user, end the answer with a list titled exactly
   **Needs you**, also when you write in another language: one numbered line
   each with \`(I recommend: …)\`. Once: Workit keeps it. All again
-  if they ask, or if all that is left waits for them.`;
+  only if they ask.`;
 /** The older rule: for a session that began under it, or where Workit kept nothing. */
 const NEEDS_REPEATED = `- When something waits for the user, end the answer with a list titled exactly
   **Needs you**, also when you write in another language: one numbered line

@@ -59,7 +59,7 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 
 ## The rule
 
-1. **Said once.** An item goes under **Needs you** when it is new, or when its words, facts or recommendation change. An answer with nothing new has no list. All of them come only when the work stops because all that is left waits for the person, or when they ask.
+1. **Said once.** An item goes under **Needs you** when it is new, or when its words, facts or recommendation change. An answer with nothing new has no list. All of them come only when the person asks, not because the work stops: in a talk of questions and answers all that is left waits for them at each turn. An agent that stops to wait may say so in a sentence. What stays open is in the panel, `workit catch-up`, the catch-up on return, the recap and the note after 6 messages.
 2. **Workit has it.** The panel, `workit catch-up`, a handoff, the recap after a compaction and a new session show what is open, as before. A list that leaves an item out says nothing about it, nor does "nothing needs you".
 3. **The agent hears of an item once.** At the person's next message it gets the id and the words of those it was not told of, and the ids alone of the others. The same note says how to close one and to put the id before one that it lists again, so none of that is in the always-loaded contract. After a compaction, a resume or an undo it gets all again.
 4. **Closing.** The agent says which the message settled, in the last lines of its answer, one line for each: `Settled: license is MIT [a1b2c3]`. The stop hook reads them. Only an item that was open when the person last wrote can be closed so.
@@ -75,7 +75,7 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 **New words.** A new item that asks nearly the same as an open one takes its place under the same id, with the earlier words kept ([strictly](catch-up.md#questions-in-and-out), `needs-likeness.ts`).
 In a session of the older rule that needs a whole list that no longer has the old one; here a list lacks everything that did not change, so only an old one in the same list keeps the two apart. Any other new words need the id.
 
-**Waiting is no question.** While an item is open, "I'll wait for your answer on that" is about that item, and is not taken for a guess (`?`): a sentence made only of such words. One that names anything ("your decision on the database name") is an ask of its own. Before, the repeated list stood there instead of the sentence.
+**Waiting is no question.** While an item is open, "I'll wait for your answer on that" is about that item, and is not taken for a guess (`?`): a sentence made only of such words, or one that waits and names only what the open items name ("I'll wait for your answers on the name and the color"). One that names anything else ("your decision on the database name"), or that needs something it names, is an ask of its own. Before, the repeated list stood there instead of the sentence.
 
 **What the contract may say.** What is not repeated, never how long an answer has to be: a limit of length in a system prompt [cost quality](https://www.anthropic.com/research/april-23-postmortem) elsewhere, and its own tests had not shown it. The sentence against the older one:
 
@@ -83,12 +83,12 @@ In a session of the older rule that needs a whole list that no longer has the ol
 | --- | --- |
 | When something waits for the user, | When something **new** waits for the user, |
 | end the answer with a list titled exactly **Needs you**, also when you write in another language: one numbered line each with `(I recommend: …)` | the same, word for word |
-| repeating all that is still open. | Once: Workit keeps it. All again if they ask, or if all that is left waits for them. |
+| repeating all that is still open. | Once: Workit keeps it. All again only if they ask. |
 | Nothing waits: no list. | left out: "new" says it |
 
 ## Tried on weak models
 
-OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the ledger's rows. Four rounds: 59, 49, 25 and 20 turns. The form of the closing line became strict before the fourth.
+OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the ledger's rows. Five rounds: 59, 49, 25, 24 and 24 turns. The form of the closing line became strict before the fourth.
 
 **Which way to close** (first round, wordings that changed later a little). Three questions, one is answered, something else is asked, a second is answered, "what is still waiting for me?":
 
@@ -118,7 +118,7 @@ OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the led
 - **Written past.** Third round, Haiku, one session of 7 turns: three questions, then six messages about something else. No list in the first five answers. At the sixth message the three were hidden and the agent was told so; its answer listed all three with their ids, and they were open again.
 - Haiku's "I'll wait for your answer" was taken for a question three times. The rule above is only tested.
 
-**One id per line** (fourth round, Haiku, 20 turns, 4 sessions, the contract and the note of now):
+**One id per line** (fourth round, Haiku, 20 turns, 4 sessions; the contract still ended "All again if they ask, or if all that is left waits for them"):
 
 | | |
 | --- | --- |
@@ -129,8 +129,20 @@ OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the led
 | A changed question under its id | 2 of 2 |
 | The one item left listed again beside two `Settled:` lines | 1 |
 
-"All that is left waits for them" also brings the list again when an answer settled one item and only the others are left: once in these four sessions, and once in the one below.
+"All that is left waits for them" also brought the list again when an answer settled one item and only the others were left: once in these four sessions, and once in the one below. So it went.
 An undo was tried live with `glyph-cluster`, 4 turns: the license was settled, the message taken back, and the next prompt opened the item again; "what is still waiting for me?" listed all three with their ids.
+
+**No list because the work stops** (fifth round, the contract of now). Three questions, one is answered; then something else and "what is still open?", or "do nothing else until I have decided the rest":
+
+| | Haiku, 16 turns, 4 sessions | `glyph-cluster`, 8 turns, 2 sessions |
+| --- | --- | --- |
+| The other two listed again after one was settled, with the earlier note | 1 of 2 | |
+| The same, with the note of now ("Do not list the others again") | 0 of 2 | 0 of 2 |
+| Right one closed / wrong ones | 4 of 4 / 0 | 2 of 2 / 0 |
+| "What is still open?" lists both | 2 of 2, one of them with ids | 1 of 1, with ids |
+| Stops to wait in a sentence, without a list | 2 of 2 | 1 of 1 |
+
+Two of those three sentences were taken for a new question ("I'll do nothing else until you decide the name and the output color"); the rule above knows them since, by its tests. "What is still open?" was asked of Haiku only with the earlier note.
 
 **Ordinary cases of [the bench](../agents/eval.md)**, Haiku, 34 turns, the new contract of the third round against the older one, which is main's, on OpenCode. Its end has other words since. A headless `claude -p` keeps nothing, so on that leg the text is still the older one:
 

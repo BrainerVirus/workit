@@ -74,7 +74,7 @@ them, per session, in the ledger:
 
 - the **Needs you** list at the end of an answer (the session contract asks the
   agent for it), each line with the agent's recommendation. An item is listed once, when it is
-  new or changes, and all of them when you ask or when nothing is left to do but wait for you;
+  new or changes, and all of them only when you ask;
 - the questions of the host's question tool (Claude Code, OpenCode);
 - in an answer without a list, the sentences that ask you something: a direct
   question, or an order or a wait such as "I need your approval". They are read
