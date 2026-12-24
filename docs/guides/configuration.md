@@ -784,6 +784,14 @@ limit text. A limit text with no reset time lasts `models.limitWindow` (a
 duration such as `"5h"` or `"1d 12h"`, or a number of hours; default `5h`). The primary model runs
 again once the reset passes.
 
+A limit can be lifted before its reset: the subscription was changed or reset.
+A turn on that provider that began after the mark and was answered ends the
+mark by itself, for every session. A limit of one Claude family (Opus) ends only
+when that family answers. A turn that was already running when the limit was hit
+changes nothing. To end a mark by hand, run `workit models clear <provider>`
+(all marks of the provider) or `workit models clear <provider/model>` (those
+that block that model).
+
 ```json
 {
   "models": {
@@ -799,7 +807,8 @@ again once the reset passes.
 `models.lead` takes the same list form. No host lets Workit switch a running
 session's own model, so a lead whose provider is exhausted gets a one-line
 notice naming the next `models.lead` model to switch to. `workit models show`
-lists the exhausted providers and their resets.
+lists the exhausted providers and their resets. The note on a spawn names the
+limit once per checkout and role, not with each spawn.
 
 Per host:
 
@@ -807,16 +816,20 @@ Per host:
   written in the last 30 minutes for a usage-limit error (5-hour and weekly
   limits, per Opus and Sonnet). Claude Code runs only Anthropic models, so a
   role falls back only to another Claude family on a per-family limit. The
-  note on that spawn tells the lead to re-dispatch the dead worker once.
+  note on that spawn tells the lead to re-dispatch the dead worker once. The
+  same look at the transcripts, and the end of each answer of the main session,
+  show an answer that ends a mark.
 - OpenCode: when a background subagent's run fails, or its launch does, the
   plugin reads the error for a usage limit, marks the provider of the model it ran on and
   tells the lead to re-dispatch that worker; the next spawn of that role gets
   the next model in the list. This is where a list across providers pays off,
-  e.g. Anthropic, then OpenAI, then OpenCode Go.
+  e.g. Anthropic, then OpenAI, then OpenCode Go. The next answered step of any
+  session on that provider ends the mark.
 - Codex: the agent files are written at launch, so a fallback applies from the
   next session start. No hook sees a subagent's error, so nothing marks a limit
   on Codex; `workit models show` still names the fallback for a limit another
-  host recorded.
+  host recorded. Its hooks do not say when a turn began either, so an answer on
+  Codex ends no mark: use `workit models clear openai`.
 
 ### Feedback
 

@@ -3,18 +3,21 @@
 // resets 7pm (America/Santiago)`, its 5-hour and per-model limits, OpenAI's
 // usage limit, a 429 quota or a long retry-after) marks the provider
 // exhausted until the parsed reset, else until `models.limitWindow` (default
-// 5h) has passed. A short 429 rate limit is not a usage limit.
+// 5h) has passed. A short 429 rate limit is not a usage limit. A turn that
+// began after the mark and succeeded ends it before that.
 //
 // Claude Code: the Agent hook (agent-model.ts) reads the tails of this
 // project's recent transcripts, where a dead worker's last assistant entry is
-// the limit text. OpenCode: the plugin hands a failed subagent
+// the limit text; it and the Stop hook also read which turns succeeded. OpenCode: the plugin hands a failed subagent
 // call's error here, and a background subagent's `session.execution.failed`.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   claimRedispatch,
+  exhaustedProviders,
   firstSighting,
+  liftExhausted,
   limitWindowMs,
   markExhausted,
   promptKey,
@@ -245,6 +248,10 @@ export const recordUsageLimit = (
   return { provider, key, until: entry.until, reason };
 };
 
+/** Whether the limit still stands: no later turn has ended its mark. */
+const stillHeld = (seen: LimitSeen, now: Date): boolean =>
+  exhaustedProviders(now).some((one) => one.provider === seen.key);
+
 /**
  * The note for the lead when a worker died on a usage limit: re-dispatch it
  * once with the same prompt (its role now runs on the next model), or, when
@@ -255,16 +262,20 @@ export const redispatchNote = (
   worker: { label: string; prompt: string | null },
   now: Date = new Date(),
 ): string => {
-  const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${seen.key} is marked exhausted until ${shortTime(seen.until)}.`;
+  const held = stillHeld(seen, now);
+  const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${held ? `${seen.key} is marked exhausted until ${shortTime(seen.until)}` : `the limit of ${seen.key} is over by now`}.`;
   if (worker.prompt && !claimRedispatch(promptKey(worker.prompt), now))
     return `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; check \`workit models show\` and wait for the reset or add a model of another provider to its role.`;
+  if (!held) return `${opening} Re-dispatch it once with the same prompt.`;
   return `${opening} Re-dispatch it once with the same prompt: its role now runs on the next model in its list (\`workit models show\` names it).`;
 };
 
 const TAIL_BYTES = 16_384;
+/** Read only while a limit is marked: one tool result can take 50 KB. */
+const TURNS_BYTES = 512 * 1024;
 
-const tail = (file: string, size: number): string => {
-  const length = Math.min(size, TAIL_BYTES);
+const tail = (file: string, size: number, bytes = TAIL_BYTES): string => {
+  const length = Math.min(size, bytes);
   const buffer = Buffer.alloc(length);
   const fd = openSync(file, "r");
   try {
@@ -310,21 +321,78 @@ const textOf = (message: unknown): string => {
     .join("\n");
 };
 
+/** Claude Code writes an API error as a synthetic assistant message. */
+const isApiError = (entry: Entry): boolean =>
+  entry.isApiErrorMessage === true ||
+  !!entry.error ||
+  (entry.message as { model?: unknown } | undefined)?.model === "<synthetic>";
+
 /**
  * The last assistant entry of a transcript tail when it is an API error
- * (Claude Code writes one as a synthetic assistant message), else null: a
+ * (its text and when it came), else null: a
  * worker's own report that mentions a limit is not one.
  */
-const lastApiError = (text: string): string | null => {
+const lastApiError = (text: string): { text: string; at: number } | null => {
   const lines = text.split("\n").filter(Boolean).toReversed();
   for (const line of lines) {
     const entry = parse(line);
     if (entry?.type !== "assistant") continue;
-    const model = (entry.message as { model?: unknown } | undefined)?.model;
-    const apiError = entry.isApiErrorMessage === true || !!entry.error || model === "<synthetic>";
-    return apiError ? textOf(entry.message) : null;
+    return isApiError(entry)
+      ? { text: textOf(entry.message), at: Date.parse(String(entry.timestamp)) }
+      : null;
   }
   return null;
+};
+
+/**
+ * When the request behind an answer was sent: the time of the prompt or tool
+ * result it replies to, up the chain of entries. Null when the tail does not
+ * reach it: such an answer proves nothing.
+ */
+const requestTime = (answer: Entry, byId: Map<unknown, Entry>): Date | null => {
+  const seen = new Set<Entry>();
+  let entry: Entry | undefined = answer;
+  while (entry && entry.type !== "user" && !seen.has(entry)) {
+    seen.add(entry);
+    entry = byId.get(entry.parentUuid);
+  }
+  const at = entry?.type === "user" ? Date.parse(String(entry.timestamp)) : Number.NaN;
+  return at > 0 ? new Date(at) : null;
+};
+
+/**
+ * End the marks that a later answer in this Claude Code transcript disproves:
+ * the newest answer of each model, by the time its request was sent.
+ */
+const liftByTranscript = (file: string, size: number, now: Date): void => {
+  const entries = tail(file, size, TURNS_BYTES)
+    .split("\n")
+    .map(parse)
+    .filter((entry): entry is Entry => entry !== null);
+  const byId = new Map<unknown, Entry>(entries.map((entry) => [entry.uuid, entry]));
+  const done = new Set<string>();
+  for (const entry of entries.toReversed()) {
+    if (entry.type !== "assistant" || isApiError(entry)) continue;
+    const { model, usage } = (entry.message ?? {}) as {
+      model?: unknown;
+      usage?: { output_tokens?: unknown };
+    };
+    if (typeof model !== "string" || done.has(model) || usage?.output_tokens === 0) continue;
+    const began = requestTime(entry, byId);
+    if (!began) continue;
+    done.add(model);
+    liftExhausted(model, "claude_code", began, now);
+  }
+};
+
+/** Claude Code's Stop: the session that just answered shows that a limit is over. Never throws. */
+export const observeClaudeAnswer = (transcript: string | null, now: Date = new Date()): void => {
+  try {
+    if (transcript && exhaustedProviders(now).length)
+      liftByTranscript(transcript, statSync(transcript).size, now);
+  } catch {
+    // The next spawn reads the transcripts again.
+  }
 };
 
 /** The first user prompt of a subagent transcript (its spawn prompt), or null. */
@@ -352,7 +420,8 @@ const SCAN_MS = 30 * 60_000;
 /**
  * Claude Code (#655): read this project's transcripts written in the last 30
  * minutes; each whose last assistant entry is a usage limit marks Anthropic
- * (or the model family) exhausted, once per transcript state. Returns a note
+ * (or the model family) exhausted, once per transcript state, and each later
+ * answer ends such a mark. Returns a note
  * per worker that died on it and a switch notice when the lead itself did.
  */
 export const scanClaudeTranscripts = (
@@ -365,7 +434,8 @@ export const scanClaudeTranscripts = (
     "projects",
   );
   const project = path.join(projects, claudeProjectSlug(cwd));
-  const notes: string[] = [];
+  const deaths: Array<{ file: string; worker: boolean; seen: LimitSeen }> = [];
+  const recent: Array<{ file: string; size: number; mtimeMs: number }> = [];
   const files = listDir(project).flatMap((entry) =>
     entry.endsWith(".jsonl")
       ? [{ file: entry, worker: false }]
@@ -377,25 +447,34 @@ export const scanClaudeTranscripts = (
     try {
       const stat = statSync(file);
       if (now.getTime() - stat.mtimeMs > SCAN_MS) continue;
+      recent.push({ file, size: stat.size, mtimeMs: stat.mtimeMs });
       const last = lastApiError(tail(file, stat.size));
-      if (!last || !parseUsageLimit(last, now)) continue;
+      // The limit counts from when it was hit, not from this look at it.
+      const at = last && last.at > 0 && last.at < now.getTime() ? new Date(last.at) : now;
+      if (!last || !parseUsageLimit(last.text, at)) continue;
       if (!firstSighting(`${file}:${stat.size}`, now)) continue;
-      const seen = recordUsageLimit(last, { cwd, host: "claude_code", now });
-      if (!seen) continue;
-      notes.push(
-        worker
-          ? redispatchNote(
-              seen,
-              {
-                label: `worker ${path.basename(file, ".jsonl")}`,
-                prompt: firstPrompt(file),
-              },
-              now,
-            )
-          : `Workit: this session hit a usage limit (${seen.reason}); ${seen.key} is marked exhausted until ${shortTime(seen.until)}. Claude Code runs only Anthropic models: Workit cannot switch this session, so continue on another host or after the reset.`,
-      );
+      const seen = recordUsageLimit(last.text, { cwd, host: "claude_code", now: at });
+      if (seen) deaths.push({ file, worker, seen });
     } catch {
       // An unreadable transcript is skipped.
     }
-  return notes;
+  for (const { file, size, mtimeMs } of recent)
+    try {
+      // Nothing written since the first mark: no answer in it is later.
+      if (exhaustedProviders(now).some((one) => Date.parse(one.since) < mtimeMs))
+        liftByTranscript(file, size, now);
+    } catch {
+      // As above.
+    }
+  return deaths.flatMap(({ file, worker, seen }) => {
+    if (worker)
+      return redispatchNote(
+        seen,
+        { label: `worker ${path.basename(file, ".jsonl")}`, prompt: firstPrompt(file) },
+        now,
+      );
+    return stillHeld(seen, now)
+      ? `Workit: this session hit a usage limit (${seen.reason}); ${seen.key} is marked exhausted until ${shortTime(seen.until)}. Claude Code runs only Anthropic models: Workit cannot switch this session, so continue on another host or after the reset.`
+      : [];
+  });
 };

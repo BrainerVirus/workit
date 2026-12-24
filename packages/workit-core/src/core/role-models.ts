@@ -32,7 +32,9 @@
 // `models.allowLeadOverride` is true).
 import {
   exhaustionFor,
+  firstSighting,
   parseWindow,
+  promptKey,
   providerOf,
   shortTime,
   type Exhaustion,
@@ -71,6 +73,7 @@ export type AvailableRoleModel = RoleModel & {
     model: string;
     provider: string;
     until: string;
+    since: string;
     reason: string;
   }>;
   /** Every candidate is exhausted: the primary runs anyway. */
@@ -412,6 +415,14 @@ const roleLabel = (selector: RoleSelector): string => {
 const unknownTierText = (word: string): string =>
   `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${MODEL_TIERS.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
 
+/** Whether this checkout has yet to hear why the role is past its models: once per limit. */
+const limitUnsaid = (cwd: string, label: string, { skipped }: AvailableRoleModel): boolean =>
+  firstSighting(
+    `limit-note:${promptKey(
+      [cwd, label, ...skipped.map((one) => `${one.model} ${one.provider} ${one.since}`)].join("\n"),
+    )}`,
+  );
+
 /**
  * The model and effort a spawn for `selector` runs on: a spawn that names no
  * model gets the role's; one that names another model keeps it, except under
@@ -419,6 +430,7 @@ const unknownTierText = (word: string): string =>
  * `models.allowLeadOverride`.
  * `accept` maps a configured value to what the host's spawn takes (null: it
  * cannot take it, and the spawn runs as written with a note naming the fix).
+ * The usage limit behind a fallback is named once (`unsaid`), not with each spawn.
  */
 export const chooseSpawnModel = (
   cwd: string,
@@ -427,6 +439,7 @@ export const chooseSpawnModel = (
   given: { model?: unknown; effort?: unknown },
   accept: (model: string) => string | null,
   dir?: string,
+  unsaid: typeof limitUnsaid = limitUnsaid,
 ): SpawnModelChoice => {
   const none: SpawnModelChoice = {
     model: null,
@@ -453,7 +466,8 @@ export const chooseSpawnModel = (
   if (givenModel && (!configured || yields)) return none;
   const model = accept(resolved.model);
   const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
-  const fallback = fallbackText(resolved);
+  const limits = fallbackText(resolved);
+  const fallback = limits && unsaid(cwd, label, resolved) ? limits : null;
   const why = fallback ? ` Role ${label} ${fallback}` : "";
   const basis = `role ${label}, ${resolved.source}${fallback ? `; it ${fallback}` : ""}`;
   if (!model)
@@ -495,7 +509,16 @@ export const claudeSpawnArgs = (
   selector: RoleSelector,
   dir?: string,
 ): ClaudeSpawnArgs | null => {
-  const choice = chooseSpawnModel(cwd, selector, "claude_code", {}, claudeAgentModel, dir);
+  // Only the names are read here: the spawn itself still has the limit to say.
+  const choice = chooseSpawnModel(
+    cwd,
+    selector,
+    "claude_code",
+    {},
+    claudeAgentModel,
+    dir,
+    () => false,
+  );
   if (!choice.model) return null;
   const effort = choice.effort?.toLowerCase() ?? null;
   return {

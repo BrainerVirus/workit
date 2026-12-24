@@ -149,6 +149,7 @@ export const SUBCOMMAND_IDS = [
   "ask",
   "retag",
   "risk",
+  "clear",
 ] as const;
 
 /** The envelope codes (packages/workit-cli/src/output.ts EnvelopeCode); 1: other. */

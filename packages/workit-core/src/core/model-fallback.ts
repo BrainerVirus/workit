@@ -3,11 +3,13 @@
 // marked exhausted until its reset, per user, in `model-limits.jsonl` under the
 // state dir. A role whose `models.roles` value is an ordered list then runs on
 // the first model whose provider is not exhausted (core/role-models.ts), and
-// on its primary again once the reset passes.
+// on its primary again once the reset passes, or earlier, once a turn that began
+// after the mark succeeds: the limit was lifted then (liftExhausted).
 //
 // A limit makes many hook processes write at the same moment, so a record is
 // one appended line and nothing is read, changed and written back: no mark is
-// lost, no lock is waited for, and the first line of a claim wins it.
+// lost, no lock is waited for, and the first line of a claim wins it. A mark and
+// its end are compared by their times, so the order of their lines does not count.
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
@@ -34,6 +36,8 @@ export type Exhaustion = { until: string; since: string; reason: string };
 type ClaimKind = "seen" | "redispatched";
 type Line =
   | ({ kind: "exhausted"; id: string } & Exhaustion)
+  /** Every mark of `id` recorded before `at` is over. */
+  | { kind: "lifted"; id: string; at: string }
   | { kind: ClaimKind; id: string; at: string; by: string };
 
 const FAMILIES = ["fable", "opus", "sonnet", "haiku"] as const;
@@ -159,23 +163,36 @@ const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boole
   return !first || (first.kind === kind && first.by === mine.by);
 };
 
-/** The latest reset on record for each key. */
-const exhaustions = (stateDir?: string): Map<string, Exhaustion> => {
-  const latest = new Map<string, Exhaustion>();
-  for (const line of readLines(stateDir)) {
-    if (line.kind !== "exhausted" || !(Date.parse(line.until) > 0)) continue;
+const timeOf = (iso: string): number => Date.parse(iso) || 0;
+
+/**
+ * What holds at `now` for each key: the latest reset of its marks that no
+ * later turn ended, and since when the first of them was seen.
+ */
+const exhaustions = (now: Date, stateDir?: string): Map<string, Exhaustion> => {
+  const lines = readLines(stateDir);
+  const lifted = new Map<string, number>();
+  for (const line of lines)
+    if (line.kind === "lifted")
+      lifted.set(line.id, Math.max(lifted.get(line.id) ?? 0, timeOf(line.at)));
+  const held = new Map<string, Exhaustion>();
+  for (const line of lines) {
+    if (line.kind !== "exhausted" || timeOf(line.until) <= now.getTime()) continue;
     const { id, until, since, reason } = line;
-    const previous = latest.get(id);
-    if (!previous || Date.parse(until) > Date.parse(previous.until))
-      latest.set(id, { until, since, reason });
+    if (timeOf(since) < (lifted.get(id) ?? 0)) continue;
+    const other = held.get(id);
+    const latest = other && timeOf(other.until) >= timeOf(until) ? other : { until, reason };
+    const first = other && timeOf(other.since) <= timeOf(since) ? other.since : since;
+    held.set(id, { until: latest.until, since: first, reason: latest.reason });
   }
-  return latest;
+  return held;
 };
 
 /**
  * Mark `key` (a provider, or `provider/family` for a per-model limit such as
  * Claude's Opus limit) exhausted until `until`; a later reset already on
- * record is kept.
+ * record still counts. The mark is written even then: a turn that began between
+ * the two ends only the older one.
  */
 export const markExhausted = (
   key: string,
@@ -184,15 +201,60 @@ export const markExhausted = (
   now: Date = new Date(),
   stateDir?: string,
 ): Exhaustion => {
-  const previous = exhaustions(stateDir).get(key);
-  if (previous && Date.parse(previous.until) >= until.getTime()) return previous;
   const entry = {
     until: until.toISOString(),
     since: now.toISOString(),
     reason: reason.slice(0, 200),
   };
+  const previous = exhaustions(now, stateDir).get(key);
   append({ kind: "exhausted", id: key, ...entry }, stateDir);
-  return entry;
+  return previous && timeOf(previous.until) >= until.getTime() ? previous : entry;
+};
+
+/** The marks that can block `model`: its provider's, and its own family's. */
+const keysOf = (model: string, host: string | null): string[] => {
+  const provider = providerOf(model, host);
+  const family = modelFamily(model);
+  return provider ? [provider, ...(family ? [`${provider}/${family}`] : [])] : [];
+};
+
+/**
+ * A turn on `model` that began at `began` succeeded: each mark that would have
+ * blocked it and is older than that turn is over, for every session. A mark
+ * recorded while the turn ran stays, and so does one of another model.
+ */
+export const liftExhausted = (
+  model: string,
+  host: string | null,
+  began: Date,
+  now: Date = new Date(),
+  stateDir?: string,
+): string[] => {
+  const held = exhaustions(now, stateDir);
+  const over = keysOf(model, host).filter(
+    (key) => timeOf(held.get(key)?.since ?? "") < began.getTime() && held.has(key),
+  );
+  for (const id of over) append({ kind: "lifted", id, at: began.toISOString() }, stateDir);
+  return over;
+};
+
+/**
+ * The person says that a limit is over (`workit models clear`): a provider's
+ * name ends all its marks, a model's (`anthropic/opus`, `opus`) those that block it.
+ */
+export const clearExhausted = (
+  name: string,
+  now: Date = new Date(),
+  stateDir?: string,
+): Array<Exhaustion & { provider: string }> => {
+  const word = name.trim().toLowerCase();
+  const keys = keysOf(word, null);
+  const over = exhaustedProviders(now, stateDir).filter(({ provider }) =>
+    keys.length ? keys.includes(provider) : provider.split("/")[0] === word,
+  );
+  // One past `now`, so a mark of this very millisecond ends too.
+  const at = new Date(now.getTime() + 1).toISOString();
+  return over.filter(({ provider }) => append({ kind: "lifted", id: provider, at }, stateDir));
 };
 
 /** Providers (or `provider/family` keys) exhausted at `now`, soonest reset first. */
@@ -200,8 +262,7 @@ export const exhaustedProviders = (
   now: Date = new Date(),
   stateDir?: string,
 ): Array<Exhaustion & { provider: string }> =>
-  [...exhaustions(stateDir)]
-    .filter(([, entry]) => Date.parse(entry.until) > now.getTime())
+  [...exhaustions(now, stateDir)]
     .map(([provider, entry]) => ({ provider, ...entry }))
     .toSorted((a, b) => Date.parse(a.until) - Date.parse(b.until));
 
@@ -212,11 +273,8 @@ export const exhaustionFor = (
   now: Date = new Date(),
   stateDir?: string,
 ): (Exhaustion & { provider: string }) | null => {
-  const provider = providerOf(model, host);
-  if (!provider) return null;
-  const family = modelFamily(model);
-  const keys = new Set([provider, ...(family ? [`${provider}/${family}`] : [])]);
-  return exhaustedProviders(now, stateDir).find((entry) => keys.has(entry.provider)) ?? null;
+  const keys = keysOf(model, host);
+  return exhaustedProviders(now, stateDir).find((entry) => keys.includes(entry.provider)) ?? null;
 };
 
 /** Record a piece of limit evidence once; false when it was already counted. */
