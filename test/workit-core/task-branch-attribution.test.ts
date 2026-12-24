@@ -220,7 +220,7 @@ test("Given a decision that was revoked and replaced, Then every host, the branc
   recordDecision(root, "use the green button");
 
   const context = { root, capabilities: [], constraints: [], now: () => "2026-01-01T00:00:00Z" };
-  for (const host of ["claude_code", "codex", "opencode"] as const) {
+  for (const host of ["claude_code", "codex_cli", "opencode"] as const) {
     const text = sessionCompactContext(
       new TaskStore(root),
       { host, handle: `${host}-1` },
