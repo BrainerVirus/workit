@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import type { EvalCase } from "./cases";
 import { runErrorOf } from "./grade";
+import { passed } from "./isolation";
 import type { World } from "./scaffold";
 
 export type Provider = { name: "free" | "go"; model: string };
@@ -86,6 +87,13 @@ const LIMIT =
 
 /** OpenCode has no such model now (withdrawn, or its plugin is missing): passed over like a limited one. */
 const UNAVAILABLE = /provider\.no-route/u;
+
+/** OpenCode serves no free model of its own to an account that has its Go plan (seen on 2.6.7). */
+const GO_ACTIVE = /provider\.go-active|OpenCode Go is active/iu;
+
+/** Why a model was passed over, for a person: the cause first, then the provider's words. */
+export const passedOver = (limit: { provider: string; model?: string; error: string }): string =>
+  `${limit.model ?? limit.provider}: ${GO_ACTIVE.test(limit.error) ? "this account has OpenCode Go, and OpenCode gives such an account no free models: " : ""}${limit.error}`;
 
 /** The rate or quota limit a run stopped on (or that its model is unavailable), or null. */
 export const limitOf = (transcript: string, stderr: string): string | null => {
@@ -180,16 +188,7 @@ export const opencodeArgs = (provider: Provider): string[] => [
 ];
 
 /**
- * What of the shell's environment a host needs to run. Everything else stays
- * out, by name and not by looking for secrets: OpenCode takes a provider's key
- * from dozens of variables, and one it finds makes that provider's paid models
- * callable.
- */
-const PASSED =
-  /^(?:PATH|HOME|PWD|USER|LOGNAME|SHELL|LANG|LANGUAGE|TZ|TERM|COLORTERM|NO_COLOR|TMPDIR|TMP|TEMP|LC_\w+|XDG_\w+|WORKIT_\w+|YTRACK_\w+|NODE_PATH|NODE_PRESERVE_SYMLINKS|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|(?:https?|all|no)_proxy)$/iu;
-
-/**
- * The host's environment: the names above, and nothing of your config, Claude
+ * The host's environment: what every host gets (isolation.ts `passed`), and nothing of your config, Claude
  * Code skills, provider keys or parent session. The one login a run has is the
  * copy of its provider's credential (isolation.ts). OpenCode takes its project
  * dir from PWD, and the plugin would put an installed Workit CLI first on
@@ -201,7 +200,7 @@ export const opencodeEnv = (
   world: World,
 ): Record<string, string> => {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(base)) if (PASSED.test(key)) env[key] = value;
+  for (const [key, value] of Object.entries(base)) if (passed(key)) env[key] = value;
   env.PWD = world.repo;
   env.WORKIT_INSTALL_ROOT = path.join(world.dir, "install");
   env.XDG_CONFIG_HOME = configHome;

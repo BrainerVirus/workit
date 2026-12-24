@@ -200,6 +200,18 @@ export const carryBack = (home: string, host: Host, realHome: string): string[] 
   return written;
 };
 
+/** What of the shell's environment a host needs to run; `FAKE_…` is how the tests steer their fake hosts. */
+const PASSED =
+  /^(?:PATH|HOME|PWD|USER|LOGNAME|SHELL|LANG|LANGUAGE|TZ|TERM|COLORTERM|NO_COLOR|TMPDIR|TMP|TEMP|LC_\w+|XDG_\w+|WORKIT_\w+|YTRACK_\w+|NODE_PATH|NODE_PRESERVE_SYMLINKS|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|FAKE_\w+|(?:https?|all|no)_proxy)$/iu;
+
+/**
+ * Whether a host gets this variable. Everything else stays out, by name and
+ * not by looking for secrets: a host takes a key, another endpoint or another
+ * way to pay (`CLAUDE_CODE_USE_BEDROCK`, `ANTHROPIC_BASE_URL`, `AWS_PROFILE`)
+ * from dozens of them, and then the run is not billed as the bench says.
+ */
+export const passed = (name: string): boolean => PASSED.test(name);
+
 /** The world HOME and XDG bases for a child env: no Workit path falls back to the real home. */
 export const isolateHome = (env: Record<string, string>, home: string): void => {
   env.HOME = home;

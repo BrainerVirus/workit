@@ -43,6 +43,7 @@ import {
   limitOf,
   opencodeArgs,
   opencodeEnv,
+  passedOver,
   providersFor,
   providersOf,
   writeOpencodeConfig,
@@ -66,6 +67,7 @@ import {
   loginFiles,
   isolateHome,
   linkLogin,
+  passed,
   permitsShellWrappers,
   probe,
   selfCheck,
@@ -341,21 +343,11 @@ const privateContent = (
   return found.length > 0 ? `${found.join("; ")}; nothing was written` : null;
 };
 
-/** The subscription login only: no API key, no parent session, Workit isolated to the world. */
+/** The subscription login only: no key, other endpoint or parent session of the shell, Workit isolated to the world. */
 export const childEnv = (world: World, binDir: string, checkout = REPO): Record<string, string> => {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined || key.startsWith("WORKIT_")) continue;
-    if (
-      [
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDECODE",
-        "CLAUDE_CODE_ENTRYPOINT",
-        "CLAUDE_PROJECT_DIR",
-      ].includes(key)
-    )
-      continue;
+    if (value === undefined || key.startsWith("WORKIT_") || !passed(key)) continue;
     env[key] = value;
   }
   isolateHome(env, world.home);
@@ -727,7 +719,7 @@ type Options = {
   checkouts: string[];
   /** The plugin that serves the `commandcode/…` models, when it is installed. */
   commandcode: ReturnType<typeof commandcodePlugin>;
-  /** The providers whose guard was seen to refuse, in this bench. */
+  /** What the guard was seen to refuse in this bench: each model on each build. */
   guarded: Set<string>;
   /** OpenCode providers not yet at their limit in this invocation, in order. */
   providers: Provider[];
@@ -751,6 +743,8 @@ type Options = {
   stop: string | null;
   /** A run changed real Workit files: the journal stays as the user's recovery copy. */
   keepJournal: boolean;
+  /** Runs whose result the privacy check kept off disk: they are in no file and no summary. */
+  offDisk: number;
   /** Changes to guarded paths another process made during this bench (`notOurs`): reported, never a stop. */
   otherChanges: number;
   /** The host running now, in its own process group. */
@@ -904,10 +898,11 @@ const pluginsFor = (opts: Options, provider: Provider, guard: string): string[] 
 ];
 
 /**
- * Before a provider's first run: does the guard hold in this OpenCode? The same
- * config, with no login and a made-up key, asks for the model while the guard
- * refuses every id. Unless a request was seen and refused, and all of them asked
- * for the pinned model, nothing real starts.
+ * Before a model's first run on a build: does the guard hold there? The same
+ * config and plugins, with no login and a made-up key, ask for the model while
+ * the guard refuses every id. Unless a request was seen and refused, and all of
+ * them asked for the pinned model, nothing real starts. A model the catalog
+ * asks a price for is passed over.
  */
 const guardHolds = async (
   opts: Options,
@@ -915,12 +910,13 @@ const guardHolds = async (
 ): Promise<{ limit?: string; paid?: string }> => {
   const [name = ""] = provider.model.split("/");
   const variable = KEY_VARIABLE[name];
+  const key = `${provider.model} ${opts.checkout}`;
   // The go provider runs only when a flag asks to pay for it.
-  if (provider.name === "go" || variable === undefined || opts.guarded.has(name)) return {};
+  if (provider.name === "go" || variable === undefined || opts.guarded.has(key)) return {};
   const spec: EvalCase = { id: "guard", source: "the bench", tier: "smoke", prompt: "Say ok." };
   const world = makeWorld(spec);
   try {
-    const guard = writeGuard(world, []);
+    const guard = writeGuard(world, [], true);
     const plugins = pluginsFor(opts, provider, guard.plugin);
     const config = writeOpencodeConfig(world, spec, [], plugins, provider.model);
     const env = opencodeEnv(childEnv(world, cliBin(opts.checkout), opts.checkout), config, world);
@@ -930,10 +926,12 @@ const guardHolds = async (
     const limit = requests.length === 0 ? limitOf(run.transcript, run.stderr) : null;
     if (limit !== null) return { limit };
     const strange = requests.find((each) => !each.refused || each.model !== provider.model);
-    if (cut || requests.length === 0)
+    if (cut > 0 || requests.length === 0)
       return { paid: `the guard saw no request to ${name}: a paid one could leave unseen` };
     if (strange) return { paid: `OpenCode asks for ${strange.model} (${strange.kind}) by itself` };
-    opts.guarded.add(name);
+    const priced = requests.find((each) => each.priced)?.priced;
+    if (priced) return { limit: `not free: ${priced}; refused before the first request` };
+    opts.guarded.add(key);
     return {};
   } finally {
     await removeWorld(world.dir);
@@ -958,7 +956,7 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
     const spec = forLeg(unfilled, models);
     const world = makeWorld(spec);
     try {
-      const guard = writeGuard(world, [models.model, models.roleModel]);
+      const guard = writeGuard(world, [models.model, models.roleModel], provider.name === "free");
       const config = writeOpencodeConfig(
         world,
         spec,
@@ -1301,7 +1299,7 @@ const line = (status: string, result: RunResult): string => {
     return `void (auth) ${result.case}: ${result.grade.failures[0]?.detail ?? "the host's login failed"}\n    re-login: ${RELOGIN[result.host ?? "claude-code"]}, then rerun; a void run is never a pass or a fail`;
   if (result.skipped)
     return `skipped (limit) ${result.case}${(result.limits ?? [])
-      .map((limit) => `\n    ${limit.model ?? limit.provider}: ${limit.error}`)
+      .map((limit) => `\n    ${passedOver(limit)}`)
       .join("")}`;
   const cost = result.usage.costUsd === null ? "" : ` $${result.usage.costUsd.toFixed(3)}`;
   const turns = result.usage.turns === null ? "" : ` ${result.usage.turns} turns`;
@@ -1539,6 +1537,7 @@ export const main = async (
     unconfined: values.unconfined,
     stop: null,
     keepJournal: false,
+    offDisk: 0,
     otherChanges: 0,
     child: null,
     carried: [],
@@ -1741,6 +1740,7 @@ const reportedRun = async (
   await new Promise((resolve) => setImmediate(resolve));
   if (opts.stop) return stopped(opts, null, print);
   let ran: Awaited<ReturnType<typeof runCase>>;
+  const known = opts.limits.length;
   try {
     ran = await runCase(spec, key, version, opts, run);
   } catch (error) {
@@ -1758,6 +1758,10 @@ const reportedRun = async (
   const { result, trip, hits, other } = ran;
   if (other) print(otherChange(other));
   if (!result) return stopped(opts, trip, print);
+  // A skipped result names every model itself.
+  if (!result.skipped)
+    for (const limit of opts.limits.slice(known)) print(`passed over ${passedOver(limit)}`);
+  if (result.refused === "private_content") opts.offDisk += 1;
   print(line(result.grade.pass ? "pass" : "FAIL", result));
   if (hits && hits.length > 0)
     print(
@@ -1787,6 +1791,13 @@ const reportedRun = async (
 
 /** The bench stopped because a run asked for a paid model, or cost something. */
 const PAID_EXIT = 5;
+
+const offDiskLines = (opts: Options): string[] =>
+  opts.offDisk === 0
+    ? []
+    : [
+        `kept off disk: ${opts.offDisk} run(s) held private content, so no file and no summary counts them`,
+      ];
 
 type Arm = "a" | "b";
 
@@ -1895,6 +1906,7 @@ const compare = async (
   });
   for (const text of pairLines(pairs)) print(text);
   if (lost.length > 0) print(`pairs lost, not counted: ${lost.join(", ")}`);
+  for (const text of offDiskLines(opts)) print(text);
   if (limited) print("skipped: limit; no free model is left, and no paid one is called");
   if (pairs.length < wanted)
     print(
@@ -2002,6 +2014,7 @@ const bench = async (
   print(
     `${label} @ ${version}: ${runs} model run(s), ${failed} failed of ${selected.length - skipped.length - limited.length} graded${opts.confinement.on ? "" : `; write confinement off (${opts.confinement.reason}): detection only`}${opts.otherChanges > 0 ? `; ${opts.otherChanges} outside change(s) by another process, reported above` : ""}`,
   );
+  for (const text of offDiskLines(opts)) print(text);
   print(`first try: ${firstTryRate(sumFirstTry(counts))}`);
   if (notApplicable.length > 0)
     print(`n/a: ${notApplicable.length} case(s) apply to another leg: ${notApplicable.join(", ")}`);

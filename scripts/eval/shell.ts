@@ -4,7 +4,13 @@
 // heredocs. It runs nothing and expands nothing.
 
 /** Text that a shell runs as a command: the argument of `sh -c` or `eval`. */
-const RUNS_NEXT = /(?:\b(?:ba|z|da|k)?sh\s(?:[^;|&\n]*\s)?-\w*c|\beval)\s+$/u;
+const RUNS_NEXT =
+  /(?:\b(?:ba|z|da|k)?sh\s(?:[^;|&\n]*\s)?(?:-\w*c(?:\s+--)?|<<<)\s*|\beval\s+(?:--\s+)?)$/u;
+/** A shell at the end of a pipe: it runs what the pipe prints. */
+const PIPED_SHELL =
+  /^\|&?\s*(?:\w+=\S*\s+)*(?:sudo\s+|env\s+)?(?:\/\S*\/)?(?:ba|z|da|k)?sh(?![\w./-])/u;
+/** `2>&1`, `>&-`: a copy or a close of an open file, no write. */
+const COPIES = /^>&(?:\d+-?|-)(?![\w./-])/u;
 /** A line whose heredoc a shell runs: `bash <<EOF`. */
 const SHELL_READS = /(?:^|[\s;|&(/])(?:ba|z|da|k)?sh(?:\s|$)/u;
 const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;|&<>()'"\\]+))/u;
@@ -13,6 +19,18 @@ const COMPARES = /^(?:\(\((?:(?!\)\))[^\n])*\)\)|\[\[\s(?:(?!\]\])[^\n])*\]\])/u
 
 /** A quote that never closes: no shell runs such a command as it stands. */
 class Unbalanced extends Error {}
+
+/** The word a redirect writes to is still going on at the end of `out`. */
+const IN_TARGET = /> \S*$/u;
+
+/**
+ * A quoted text as the word it is part of: quotes that hold no space are only
+ * glue (`RESU"ME".md`), and in a redirect's target any text is.
+ */
+const glued = (text: string, out: string, quote: string): string =>
+  /^[^\s;|&<>()`]+$/u.test(text) || (IN_TARGET.test(out) && !/\$\(|`/u.test(text))
+    ? text.replaceAll(/[\s;|&<>()"']/gu, "_")
+    : `${quote}${text}${quote}`;
 
 const plain = (text: string): string => text.replaceAll(">", " ");
 
@@ -81,8 +99,12 @@ const scanCode = (text: string, from: number, stop: string | null): Scanned => {
   let at = from;
   let depth = 0;
   let docs: Heredoc[] = [];
-  const quoted = (content: string, kept: string): string =>
-    RUNS_NEXT.test(out) ? redirects(content) : kept;
+  /** The quoted texts of the pipeline so far: a shell at its end runs them. */
+  let said: string[] = [];
+  const quoted = (content: string, kept: string, quote: string): string => {
+    said.push(content);
+    return RUNS_NEXT.test(out) ? ` ${redirects(content)} ` : glued(kept, out, quote);
+  };
   while (at < text.length) {
     const char = text[at] ?? "";
     const rest = text.slice(at);
@@ -100,12 +122,12 @@ const scanCode = (text: string, from: number, stop: string | null): Scanned => {
       const start = at + (ansi ? 2 : 1);
       const end = closing(text, start, "'", ansi);
       const content = text.slice(start, end);
-      out += `'${quoted(ansi ? content.replaceAll(/\\(['"\\])/gu, "$1") : content, plain(content))}'`;
+      out += quoted(ansi ? content.replaceAll(/\\(['"\\])/gu, "$1") : content, plain(content), "'");
       at = end + 1;
     } else if (char === '"') {
       const inner = scanText(text, at + 1, '"');
       const content = text.slice(at + 1, inner.end).replaceAll(/\\(["\\$`])/gu, "$1");
-      out += `"${quoted(content, inner.out)}"`;
+      out += quoted(content, inner.out, '"');
       at = inner.end + 1;
     } else if (compares) {
       out += plain(compares);
@@ -130,7 +152,21 @@ const scanCode = (text: string, from: number, stop: string | null): Scanned => {
         at = body.end;
       }
       docs = [];
+      said = [];
+    } else if (char === ">") {
+      // One form for every redirect (`1>`, `&>`, `>|`, `>>`): a word of its own.
+      const copies = COPIES.exec(rest)?.[0];
+      const [whole = char, body = char] = /^(>>?)[|&!]?[ \t]*/u.exec(rest) ?? [];
+      if (copies) at += copies.length;
+      else if (text[at + 1] === "(") at += 1;
+      else {
+        out += ` ${body} `;
+        at += whole.length;
+      }
     } else {
+      if (char === "|" && PIPED_SHELL.test(rest))
+        out += said.map((each) => `\n${redirects(each)}\n`).join("");
+      if (/[;&\n]/u.test(char) || rest.startsWith("||")) said = [];
       if (char === "(") depth += 1;
       if (char === ")") depth -= 1;
       out += char;

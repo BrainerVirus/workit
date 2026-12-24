@@ -50,7 +50,7 @@ export const contractProof = (
   const other = blocks.flatMap(({ held }) => held).find((block) => block !== expected);
   const without = lead.filter(({ held }) => held.length === 0).length;
   const fault = (): string | null => {
-    if (cut) return "a captured model request is cut: what the model got is not known";
+    if (cut > 0) return "a captured model request is cut: what the model got is not known";
     if (contexts.length === 0) return "no model request was captured";
     if (requests.length === 0) return "no model request went through the guard";
     if (other !== undefined)

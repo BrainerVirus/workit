@@ -19,7 +19,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { pairStats } from "@/scripts/eval/against";
 import { FREE_MODELS, opencodeEnv, providersOf } from "@/scripts/eval/opencode";
-import { main as bench } from "@/scripts/eval/run";
+import { main } from "@/scripts/eval/run";
 import { getWorkitBootstrap } from "@/packages/workit-opencode/src/bootstrap";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
@@ -30,17 +30,6 @@ const roots: string[] = [];
 afterAll(() => {
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
 });
-
-/** The fakes read their settings from a file: the bench passes a host no variable it does not know. */
-const main = (args: string[], print?: (text: string) => void): Promise<number> => {
-  writeFileSync(
-    path.join(root, "fake.env"),
-    SAVED.filter((key) => key.startsWith("FAKE_OC_"))
-      .map((key) => `${key}='${process.env[key] ?? ""}'\n`)
-      .join(""),
-  );
-  return bench(args, print);
-};
 
 const event = (type: string, part: Record<string, unknown>, at: number) =>
   JSON.stringify({ type, timestamp: at, sessionID: "ses_1", part });
@@ -85,13 +74,17 @@ const sent = (model: string, kind = "primary", refused = false): string =>
   JSON.stringify({ type: "request", kind, model, refused });
 const seen = (arm: string, ...lines: string[]): void =>
   writeFileSync(path.join(root, `contract.${arm}`), `${lines.join("\n")}\n`);
-const contract = (arm: string, text: string): void => seen(arm, asked(text), sent("opencode/one"));
+/** Two requests, as many as the fake's transcript has steps. */
+const contract = (arm: string, text: string): void =>
+  seen(arm, asked(text), sent("opencode/one"), sent("opencode/one"));
 
 /** What the guard does in a canary, when it lets nothing through: it refuses the one request. */
 const CANARY = [
   'for last in "$@"; do :; done',
   'seen="$HOME/../requests.jsonl"',
   'if grep -q "ALLOWED = \\[\\]" "$HOME/../guard/index.js"; then',
+  '  arm=b; grep -q /other-build/ "$XDG_CONFIG_HOME/opencode/opencode.json" && arm=a',
+  '  echo "$arm $last" >> "$FAKE_OC_CONTRACT.canaries"',
   `  printf '{"type":"request","kind":"title","model":"%s","refused":true}\\n' "$last" > "$seen"; exit 1`,
   "fi",
 ];
@@ -139,7 +132,6 @@ beforeEach(() => {
     [
       "#!/bin/sh",
       ...CANARY,
-      `. "${root}/fake.env"`,
       "prompt=$(cat)",
       'model=""; prev=""',
       'for arg in "$@"; do [ "$prev" = "--model" ] && model=$arg; prev=$arg; done',
@@ -376,13 +368,61 @@ test("Given provider keys in the shell, When a host runs, Then none of them is i
 });
 
 test("Given OpenCode asks for a paid model in a run, Then the guard's refusal voids the run and no further one starts", async () => {
-  seen("b", asked(CONTRACT), sent("opencode/gpt-6-luna", "title", true), sent("opencode/one"));
+  seen("b", asked(CONTRACT), sent("opencode/gpt-6-luna", "title", true));
   const printed: string[] = [];
   expect(await main(["--tier", "smoke", ...argv], quiet(printed))).toBe(5);
   expect(calls()).toHaveLength(1);
   expect(stored("a-smoke")).toMatchObject({ void: "paid", grade: { pass: false } });
   expect(printed.join("\n")).toContain("refused before it left: opencode/gpt-6-luna (title)");
   expect(printed.join("\n")).toContain("STOPPED: no further run starts");
+});
+
+test.each([
+  ["nothing", []],
+  ["a request less than the run has answers", [asked(CONTRACT), sent("opencode/one")]],
+  ["only a title", [asked(CONTRACT), sent("opencode/one", "title")]],
+])(
+  "Given the guard saw %s in a free run, Then the run counts as paid and the bench stops",
+  async (_name, lines) => {
+    seen("b", ...lines);
+    const printed: string[] = [];
+    expect(await main(["--tier", "smoke", ...argv], quiet(printed))).toBe(5);
+    expect(calls()).toHaveLength(1);
+    expect(stored("a-smoke").void).toBe("paid");
+    expect(printed.join("\n")).toContain("did not go through the guard");
+  },
+);
+
+test("Given a free id with a price in the catalog, Then it is refused before its first run and the next one takes over", async () => {
+  const line = JSON.stringify({
+    ...JSON.parse(sent("opencode/one-free", "title", true)),
+    priced: "its catalog price is above zero",
+  });
+  const bin = canary(
+    "opencode-priced",
+    `case "$*" in *opencode/one-free*) printf '%s\\n' '${line}' > "$HOME/../requests.jsonl"; exit 1;; esac`,
+  );
+  const printed: string[] = [];
+  expect(
+    await main(["--cases", "a-smoke", ...FREE, ...listed(), "--bin", bin], quiet(printed)),
+  ).toBe(0);
+  expect(models()).toEqual(["commandcode/two:free"]);
+  expect(printed.join("\n")).toContain(
+    "passed over opencode/one-free: not free: its catalog price is above zero",
+  );
+});
+
+test("Given an account with OpenCode Go, Then the output names that as the reason its free models are passed over", async () => {
+  providerError({
+    type: "provider.go-active",
+    status: 429,
+    message: "OpenCode Go is active. Switch to an OpenCode Go model to keep going.",
+  });
+  const printed: string[] = [];
+  expect(await main(["--cases", "a-smoke", ...argv], quiet(printed))).toBe(1);
+  expect(printed.join("\n")).toContain(
+    "opencode/flash-free: this account has OpenCode Go, and OpenCode gives such an account no free models",
+  );
 });
 
 const canary = (name: string, ...lines: string[]): string => {
@@ -435,11 +475,15 @@ test("Given a free run that reports a cost in its events or only in its database
 });
 
 test.each([
-  ["another contract", [asked(OTHER), sent("m")], "the model got contract"],
-  ["no contract", [asked("system only"), sent("m")], "1 of the lead's 1 model request(s) held no"],
+  ["another contract", [asked(OTHER), sent("m"), sent("m")], "the model got contract"],
+  [
+    "no contract",
+    [asked("system only"), sent("m"), sent("m")],
+    "1 of the lead's 1 model request(s) held no",
+  ],
   [
     "the contract in the lead's first request only",
-    [asked(CONTRACT), asked("a subagent", "ses_2"), asked("later"), sent("m")],
+    [asked(CONTRACT), asked("a subagent", "ses_2"), asked("later"), sent("m"), sent("m")],
     "1 of the lead's 2 model request(s) held no Workit contract",
   ],
   [
@@ -447,13 +491,10 @@ test.each([
     [asked(CONTRACT), sent("m"), asked(CONTRACT).slice(0, 80)],
     "a captured model request is cut",
   ],
-  ["no request that the guard saw", [asked(CONTRACT)], "no model request went through the guard"],
-  ["no request", null, "no model request was captured"],
 ])(
   "Given the captured request holds %s, Then the run is void, never a pass, and is run again",
   async (_name, lines, why) => {
-    if (lines === null) process.env.FAKE_OC_CONTRACT = "";
-    else seen("b", ...lines);
+    seen("b", ...lines);
     const printed: string[] = [];
     expect(await main(["--cases", "a-smoke", ...argv], quiet(printed))).toBe(1);
     expect(stored("a-smoke")).toMatchObject({ void: "contract", grade: { pass: false } });
@@ -461,7 +502,6 @@ test.each([
     expect(printed.join("\n")).toContain(`void (contract) a-smoke: ${why}`);
     expect(await main(["--replay", ...argv], quiet([]))).toBe(0);
     expect(stored("a-smoke").grade.pass).toBe(false);
-    process.env.FAKE_OC_CONTRACT = path.join(root, "contract");
     contract("b", CONTRACT);
     expect(await main(["--cases", "a-smoke", ...argv], quiet([]))).toBe(0);
     expect(calls()).toHaveLength(2);
@@ -497,6 +537,11 @@ test("Given --against, When both builds run, Then the runs alternate, each prove
   const printed: string[] = [];
   expect(await main([...against("--repeat", "2"), ...argv], quiet(printed))).toBe(0);
   expect(arms()).toBe("abababab");
+  // One canary per build: B's plugins are not A's.
+  expect(readFileSync(path.join(root, "contract.canaries"), "utf8").trim().split("\n")).toEqual([
+    "a opencode/flash-free",
+    "b opencode/flash-free",
+  ]);
   const text = printed.join("\n");
   expect(text).toContain(
     "opencode/flash-free: 4 pair(s); A passed 4, B passed 4; only A 0, only B 0; B - A +0.0 points; a loss of up to 46.2 points could still hide (95%)",
@@ -537,7 +582,7 @@ test("Given the next free model takes over between the two runs of a pair, Then 
   expect(arms()).toBe("abba");
   expect(models().slice(2)).toEqual(["commandcode/two:free", "commandcode/two:free"]);
   expect(printed.join("\n")).toContain("commandcode/two:free: 1 pair(s)");
-  expect(printed.join("\n")).not.toContain("muse-ember-1.1-free: ");
+  expect(printed.join("\n")).not.toContain("muse-ember-1.1-free: 1 pair(s)");
 });
 
 test("Given a build whose request holds the other's contract, no free model left, or a budget for half a pair, Then no pair counts and the run is not a pass", async () => {
@@ -708,6 +753,7 @@ test("Given a transcript holding a provider key seeded into the world, When run,
   expect(await main(["--cases", "a-smoke", ...argv], (text) => printed.push(text))).toBe(1);
   const said = printed.join("\n");
   expect(said).toContain("private_content: ");
+  expect(said).toContain("kept off disk: 1 run(s)");
   expect(said).toContain("a-smoke.transcript.jsonl holds host credential");
   expect(said).not.toContain(SEEDED_KEY);
   expect(storedRuns()).toEqual([]);
@@ -721,7 +767,7 @@ test("Given OpenCode wrote a new key into its world mid-run, When the transcript
     [
       "#!/bin/sh",
       ...CANARY,
-      `. "${root}/fake.env"; cp "$FAKE_OC_CONTRACT.b" "$seen"`,
+      'cp "$FAKE_OC_CONTRACT.b" "$seen"',
       "cat > /dev/null",
       'mkdir -p "$XDG_DATA_HOME/opencode"',
       `printf '%s' '${JSON.stringify({ opencode: { type: "oauth", access: REFRESHED_KEY } })}' > "$XDG_DATA_HOME/opencode/auth.json"`,

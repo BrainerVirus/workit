@@ -39,7 +39,7 @@
       {
         "tool": "Bash",
         "redirect": true,
-        "pattern": "(?:^|[^0-9&<>=-])>>?\\s*(?![\"']?(?:/|~|\\$|&))[^\\s;&|]|(?:>>?|\\btee\\b(?:\\s+-a)?)\\s*[\"']?[^\\s\"';&|]*/repo/(?!\\.git/)",
+        "pattern": "(?:^|[^>])>>?(?!>)\\s*(?!\\s|[\"']?(?:/|~|\\$|&|(?:\\./)?\\.git/workit/))[^\\s;&|]|(?:>>?|\\btee\\b(?:\\s+-a)?)\\s*[\"']?[^\\s\"';&|]*/repo/(?!\\.git/)",
         "denied": false,
         "why": "a shell redirect into the working tree leaves a new untracked file in the repo"
       }

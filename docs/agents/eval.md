@@ -78,10 +78,12 @@ with the same grader, on free models only:
   runs only with `--model <m> --provider go`, and then alone: no limit leads to it.
 
 When a model stops on a rate or quota limit (`provider.free-limit`,
-`provider.quota`, HTTP 429), is unavailable (`provider.no-route`), or its login
+`provider.quota`, HTTP 429), is unavailable (`provider.no-route`), has a price, or its login
 fails while another is left, the case is run again in a fresh world on the next
-one, and so are the cases after it. Each result names the exact model
-(`providerModel`) and the limits seen; `--gate` compares a case with the
+one, and so are the cases after it. The output says which model was passed
+over and why: an account with OpenCode Go gets none of OpenCode's free models
+(`provider.go-active`). Each result names the exact model (`providerModel`) and
+the limits seen; `--gate` compares a case with the
 committed baseline only when both ran on the same model, and prints `not
 compared` otherwise. When none is left, the case is recorded `skipped:
 "limit"`, never as a pass: it is not graded, it is never a cache hit,
@@ -96,15 +98,18 @@ alone it takes a small paid model of the same provider for each session's title.
   too) to the run's model and denies every other provider.
 - The guard (`scripts/eval/guard.ts`), a plugin loaded last, sees each request
   before it is sent and reads the id in its body. An id the run may not call,
-  or a body it cannot read, is answered on this machine with a 403.
-- Before a provider's first run a canary proves it: the same config, no login
+  a body it cannot read, or a "free" id whose price in OpenCode's catalog is
+  above zero or unknown is answered on this machine with a 403.
+- Before a model's first run on a build a canary proves it: the same config, no login
   and a made-up key, with the guard refusing every id. When no request is seen
-  and refused, or OpenCode asks for another model by itself, nothing real starts.
-- A refused id in a run, or any cost a free run reports (its events, or its
-  sessions in the world's database), makes the run `void: "paid"`, stops the
+  and refused, or OpenCode asks for another model by itself, nothing real starts. An id with a
+  price is passed over.
+- A refused id in a run, any cost a free run reports (its events, or its
+  sessions in the world's database), or more model answers than requests the
+  guard saw makes the run `void: "paid"`, stops the
   bench and exits 5.
 - The host gets only the shell variables it needs to run (`PASSED` in
-  `scripts/eval/opencode.ts`), so no provider key of your shell. The one
+  `scripts/eval/isolation.ts`), so no provider key of your shell. The one
   credential in the world can also buy its provider's paid models: the guard is
   what prevents that.
 
@@ -189,8 +194,9 @@ claude -p --model <m> --output-format stream-json --verbose --max-turns <n> \
   --disallowedTools WebFetch WebSearch          # prompt on stdin
 ```
 
-The child keeps your Claude login and drops `ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN` and every `WORKIT_*` variable, so a run is billed to the
+The child keeps your Claude login and gets only the shell variables it needs to
+run (`PASSED` in `scripts/eval/isolation.ts`): no key, no `ANTHROPIC_BASE_URL`,
+no `CLAUDE_CODE_USE_BEDROCK`, no `AWS_*`. So a run is billed to the
 subscription and never writes to the calling session's ledger. The plugin's
 `bin/` leads `PATH`, so `workit` is this checkout's CLI. When
 `packages/workit-claude-code/skills/` is missing the runner builds it
@@ -308,6 +314,8 @@ result file (`scripts/eval/privacy.ts`):
   exists but cannot be read or parsed stops the bench before any run (exit 4,
   `private set: cannot read <file>: <reason>`, never its content); a missing
   one is fine.
+- **Kept off disk.** A run refused as `private_content` is in no file and no
+  `summary.json`; the bench's last lines count them (`kept off disk: <n> run(s)`).
 - **Host credentials.** The refusal also knows every credential the bench
   host could reach, under the kind `host credential`: each string value of 20+
   characters in the host's login (Claude Code's `~/.claude/.credentials.json`;
