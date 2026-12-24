@@ -90,7 +90,7 @@ them, per session, in the ledger:
 An agent repeats an item by its id, so that other words for it do not make a second one.
 
 What you answer in the chat is **probably answered** once you wrote and the agent's
-next list leaves it out, or once you wrote twice and the agent says that nothing
+next **Needs you** list leaves it out, or once you wrote twice and the agent says that nothing
 needs you. It is no longer shown as waiting, but nothing is lost: `workit catch-up`
 counts such items, `--expired` lists them, `--done` closes one, and the agent hears
 of each once, so that it can list it again. As long as you wrote nothing, a list
