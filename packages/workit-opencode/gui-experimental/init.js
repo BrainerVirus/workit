@@ -29,6 +29,10 @@ const NO_WORD = 0.3;
 /** Opened after this, it asks for the newest. */
 const OLD = 30;
 
+/** A server part that does not answer at the start is asked so many times, so far apart. */
+const TRIES = 4;
+const AGAIN = 5;
+
 /** How long a text stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
 const LETTERS = 15;
@@ -54,7 +58,7 @@ const isText = (value) => typeof value === "string" && value !== "";
 const isMaybeText = (value) => value === undefined || typeof value === "string";
 const isMaybeList = (value, isOne) =>
   value === undefined || (Array.isArray(value) && value.every(isOne));
-const isAct = (act) => isText(act?.label) && isText(act.say);
+const isAct = (act) => isText(act?.label) && isText(act.say) && isMaybeText(act.card);
 const isItem = (item) =>
   isText(item?.id) &&
   isText(item.text) &&
@@ -76,6 +80,7 @@ const WORDS = [
   "takeBack",
   "comment",
   "attach",
+  "mine",
   "from",
   "source",
 ];
@@ -106,7 +111,7 @@ const linkOf = ({ link }, { forge }) =>
     : null;
 
 const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
-const rowsOf = ({ tabs }) =>
+const rowsOf = (tabs) =>
   tabs.flatMap(({ id, roll }) => roll.map(({ text }) => ({ tab: id, text })));
 /** The same texts but for their numbers: a time that went on is nothing new. */
 const gist = (rows) => rows.map(({ text }) => text.replace(/\d+/gu, "")).join("\n");
@@ -160,6 +165,17 @@ module.exports = plugin.defineWindow((ctx) => {
     // Another panel came meanwhile.
     if (next && last?.id === asked) put(sessionId, { ...last, ...next, since: Date.now() });
   };
+  // After a start of the app nothing is in memory: a session that is opened gets
+  // back what there is to show. The server part may not be there yet.
+  const sought = {};
+  const seek = async (sessionId, left = TRIES) => {
+    const data = await ask(sessionId, true).catch(() => null);
+    if (open.Get()[sessionId]) return;
+    if (data && !isEmpty(data)) {
+      const now = Date.now();
+      put(sessionId, { ...data, id: `back-${now}`, since: now });
+    } else if (!data && left > 1) task.delay(AGAIN, () => void seek(sessionId, left - 1));
+  };
   const busy = {};
   Sessions.Changed.Connect(async ({ id, busy: works }) => {
     const ended = busy[id] && !works;
@@ -175,21 +191,26 @@ module.exports = plugin.defineWindow((ctx) => {
   // struck through, until the message is sent, and can be taken back.
   const given = {};
   const keyOf = (sessionId, item) => `${sessionId}\n${item}`;
-  Composer.Submitted.Connect(({ sessionId }) => {
-    const data = open.Get()[sessionId];
-    if (!data) return;
-    const isSent = (item) => given[keyOf(sessionId, item)]?.main === true;
-    const tabs = data.tabs.map((tab) => {
-      const sent = tab.items.filter(({ id }) => isSent(id)).length;
-      return sent === 0
+  const isAgreed = (sessionId, item) => given[keyOf(sessionId, item)]?.main === true;
+  /** The tabs with what is still open in their counts and texts: a question that was agreed to is not. */
+  const openTabs = ({ tabs }, sessionId) =>
+    tabs.map((tab) => {
+      const agreed = tab.items.filter(({ id }) => isAgreed(sessionId, id)).length;
+      return agreed === 0
         ? tab
         : {
             ...tab,
-            count: String(Math.max(0, Number.parseInt(tab.count, 10) - sent) || ""),
-            items: tab.items.filter(({ id }) => !isSent(id)),
-            roll: tab.roll.filter(({ item }) => !isSent(item)),
+            count: String(Math.max(0, Number.parseInt(tab.count, 10) - agreed) || ""),
+            roll: tab.roll.filter(({ item }) => !isAgreed(sessionId, item)),
           };
     });
+  Composer.Submitted.Connect(({ sessionId }) => {
+    const data = open.Get()[sessionId];
+    if (!data) return;
+    const tabs = openTabs(data, sessionId).map((tab) => ({
+      ...tab,
+      items: tab.items.filter(({ id }) => !isAgreed(sessionId, id)),
+    }));
     for (const key of Object.keys(given))
       if (key.startsWith(keyOf(sessionId, ""))) delete given[key];
     put(sessionId, { ...data, tabs });
@@ -332,7 +353,7 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
   });
   const roll = (data, sessionId) => {
-    const rows = rowsOf(data);
+    const rows = rowsOf(openTabs(data, sessionId));
     const id = `${data.id}:${JSON.stringify(rows)}`;
     if (line.id !== id) {
       cancel();
@@ -507,22 +528,19 @@ module.exports = plugin.defineWindow((ctx) => {
   const comment = ctx.CreateEditor("");
   comment.KeyPressed.Connect(() => Popover.Close());
   const quoteText = ({ quote, text, note }) => quote ?? [text, note].filter(Boolean).join("\n");
-  const attach = (own, text, words) =>
-    Composer.AttachNote({
-      title: words.source,
-      text: `${own}\n\n${text.replace(/^/gmu, "> ")}`,
-    });
+  /** The app's card shows the start of the text, and the title under it. */
+  const attach = (text, title) => Composer.AttachNote({ title, text });
   const reply = ({ text, words }) => {
     const own = comment.Text().trim();
     Popover.Close();
-    if (own) attach(own, text, words);
+    if (own) attach(`${text}\n\n${words.mine}: ${own}`, words.source);
     else Composer.AttachQuote({ text, label: words.from, source: words.source });
     comment.SetText("");
     task.defer(() => Composer.Focus());
   };
-  /** Into the message, never sent: the words of the button above the quote of the item. */
-  const give = (sessionId, item, { say, main }, words) => {
-    const card = attach(say, quoteText(item), words);
+  /** Into the message, never sent: the item, and under it what the button says. */
+  const give = (sessionId, item, { label, card: name, say, main }, words) => {
+    const card = attach(`${item.text}\n${say}`, `${name ?? label} · ${words.from}`);
     if (!card) return;
     const own = { card, main: main === true, part: still() ? 1 : 0 };
     given[keyOf(sessionId, item.id)] = own;
@@ -825,7 +843,8 @@ module.exports = plugin.defineWindow((ctx) => {
         hoverGroupColor: "text-chrome",
       });
     const COUNT = { ...LABEL, color: "text-faint", tabular: true };
-    const under = data.tabs.map(({ id, name: text, count }) =>
+    const all = openTabs(data, sessionId);
+    const under = all.map(({ id, name: text, count }) =>
       ui.row({ ...place, key: `under-${id}`, role: "none" }, [
         id === lit
           ? ui.box({
@@ -842,7 +861,7 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.row({ gap: 6, opacity: 0 }, [name(text, false), count ? ui.text(count, COUNT) : null]),
       ]),
     );
-    const tabs = data.tabs.map(({ id, name: text, count }) =>
+    const tabs = all.map(({ id, name: text, count }) =>
       ui.row(
         {
           ...place,
@@ -1069,6 +1088,10 @@ module.exports = plugin.defineWindow((ctx) => {
     at: "composer.before",
     render: (view, { sessionId }) => {
       const data = open.Get()[sessionId];
+      if (sessionId && !data && !sought[sessionId]) {
+        sought[sessionId] = true;
+        task.defer(() => void seek(sessionId));
+      }
       // Nothing to show yet: no bar, but for the person who asked.
       const shows = data !== undefined && (data.asked === true || !isEmpty(data));
       if (shows && small.Get()) roll(data, sessionId);

@@ -19,11 +19,15 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
 - **No close.** Escape in the big panel makes it small and does nothing in the small one. `/workit-catch-up`, or the command palette, opens it big with
   what is open now, without a message and without a turn. Small or big stays as the person left it, also after a restart; news never opens it.
   With no item in any tab there is no bar, except when the person asked.
+- **Back after a start.** The first time a session is opened, the part asks the server part, without a turn and without a message, and the bar comes back small or big as it was left,
+  of the same absence while the server part still runs, else of now. No answer yet: four tries, 5 s apart. A session of its own with nothing to show gets none.
 - **Always the newest.** When a turn in its session ends, and when the person opens it or a tab 30 s or more after the last answer, the part asks the server part:
   what was answered goes, what is new comes, counted since the same absence.
-- **Agree** puts the recommended answer above the quote of the question into the message: "Agreed: …". **Reply** opens the quote with an empty comment;
-  Enter adds it, Escape does not. Undo, Keep as rule and Drop do the same with their own words and the command as it was written. Nothing is sent by a button.
-  The point is filled and struck through, and stays, with "Take back", until the message is sent; then it goes, and comes back at the end of the turn if it is still open.
+- **Agree** puts the question into the message, and under it "Agreed with the recommendation: …", on a card named "Agreed · Workit". The app makes the card's first line from the start of the
+  text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
+  Undo, Keep as rule and Drop do as Agree does, with their own words and the command as it was written. Nothing is sent by a button.
+  An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
+  It comes back at the end of the turn if it is still open.
 - **Links.** A point shows its pull request (`#214`) or, once a release has its merge commit, the version (`2.3.0`); its state is in the tooltip, a press opens the browser.
   Only from the ledger: the address as the forge gave it when the PR was opened, or that of another PR of the same repository with the recorded number.
   Never from an agent's words. The server part drops an address on another host than the origin's; the window part opens only `http(s)` that starts with that host.
@@ -98,7 +102,8 @@ hardware.
 
 ## Limits
 
-- After a restart of the app the bar comes with the next return or with the command. A card stays in the message box over a restart; its question then shows as open again.
+- A card stays in the message box over a restart of the app; its question then shows as open again.
+- After a restart of the server too, What's new counts from the start of the day, not from the absence.
 - A question answered in another session goes when the next turn in the panel's own session ends, or when the person opens the panel.
 - A pull request that was opened by hand has a link only when another one of the same repository was opened by Workit in the time that is read.
 - The first release that has a commit is looked for in the releases Workit recorded in that time, 2000 commits back.

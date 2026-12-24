@@ -18,8 +18,8 @@ import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
 import { shortId } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
-/** A button of an item: it puts `say` above the quote of the item into the message. */
-type PanelAct = { label: string; say: string; main?: true };
+/** A button of an item: it puts the item with `say` under it into the message, on a card named `card`. */
+type PanelAct = { label: string; say: string; card?: string; main?: true };
 export type PanelItem = {
   /** The same as long as it is about the same thing. */
   id: string;
@@ -81,7 +81,8 @@ const EN = {
   },
   guess: "Maybe not a question for you",
   agree: "Agree",
-  agreed: (advice: string) => `Agreed: ${advice}`,
+  agreed: "Agreed",
+  agreedTo: (advice: string) => `Agreed with the recommendation: ${advice}`,
   next: (step: string) => `Next: ${step}`,
   ready: "Ready to merge",
   out: (version: string) => `${version} is released`,
@@ -129,7 +130,8 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     },
     guess: "Quizás no es una pregunta para ti",
     agree: "De acuerdo",
-    agreed: (advice) => `De acuerdo: ${advice}`,
+    agreed: "Aceptado",
+    agreedTo: (advice) => `Acepto la recomendación: ${advice}`,
     next: (step) => `Sigue: ${step}`,
     ready: "Listo para integrar",
     out: (version) => `${version} está publicada`,
@@ -175,7 +177,8 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     },
     guess: "Talvez não seja uma pergunta para você",
     agree: "De acordo",
-    agreed: (advice) => `De acordo: ${advice}`,
+    agreed: "Aceito",
+    agreedTo: (advice) => `Aceito a recomendação: ${advice}`,
     next: (step) => `A seguir: ${step}`,
     ready: "Pronto para integrar",
     out: (version) => `${version} foi publicada`,
@@ -273,7 +276,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] =>
       ...(note.length ? { note: note.join(" · ") } : {}),
       ...(advice
         ? {
-            acts: [{ label: own.agree, say: own.agreed(advice), main: true }],
+            acts: [{ label: own.agree, say: own.agreedTo(advice), card: own.agreed, main: true }],
             quote: `${asked}\n${words.recommend(advice)}`,
           }
         : { quote: asked }),

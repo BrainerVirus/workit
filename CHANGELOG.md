@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
 - Quote an item of the panel with a comment, as in the conversation
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
+- The panel has tabs right above the message box: **Needs you**, **Now** and **What's new**. **Agree** puts a question with its recommended answer into your message and **Reply** opens it for your own words; nothing is sent before you send it. A point links to its pull request, or to the release that brought it
+- The panel can no longer be closed, but made small: a bar with the tabs in the same place, beside which the points show one after the other. It stays small or big as you left it, also when the app starts again, and is gone while there is nothing to show. The app asks once more to enable the panel
 
 ### Fixed
 

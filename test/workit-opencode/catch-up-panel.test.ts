@@ -25,7 +25,7 @@ beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), "wk-panel-"));
   git("init", "-q");
   git("remote", "add", "origin", "git@github.com:example/made-up.git");
-});
+}, 60_000);
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const NOW = "2026-03-04T15:00:00.000Z";
@@ -131,7 +131,14 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
       sign: "open",
       text: "Release 2.4.0?",
       note: "yes, today",
-      acts: [{ label: "Agree", say: "Agreed: yes, today", main: true }],
+      acts: [
+        {
+          label: "Agree",
+          say: "Agreed with the recommendation: yes, today",
+          card: "Agreed",
+          main: true,
+        },
+      ],
       quote: "Release 2.4.0?\nI recommend: yes, today",
     },
     {
@@ -801,8 +808,8 @@ test("Given a question with a recommendation, When the person agrees, Then both 
     [
       "note",
       {
-        title: "the Workit catch-up",
-        text: "Agreed: yes, today\n\n> Release 2.4.0?\n> I recommend: yes, today",
+        title: "Agreed · Workit",
+        text: "Release 2.4.0?\nAgreed with the recommendation: yes, today",
       },
     ],
     ["focus the message box"],
@@ -810,11 +817,19 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   const struck = () =>
     all(host.draw("ses_a")).flatMap((node) => (node.props.strike ? node.text : []));
   expect(struck()).toEqual(["Release 2.4.0?"]);
-  expect(shown(host)).toContain("Needs you | 2 |");
+  // It counts no more, and the small bar leaves it out.
+  expect(shown(host)).toContain("Needs you | 1 |");
+  go(host, "size");
+  await settle();
+  expect(rolls(host)[1]).toBe("Change the lab password");
+  go(host, "size");
+  await settle();
+  host.did.splice(0);
   // Taken back, its card leaves the message.
   press(host.draw("ses_a"), "Take back");
   expect(host.did.splice(0)).toEqual([["take out", "card-1"]]);
   expect(struck()).toEqual([]);
+  expect(shown(host)).toContain("Needs you | 2 |");
   press(host.draw("ses_a"), "Agree");
   void host.fire("submitted", { sessionId: "ses_b" });
   expect(struck()).toEqual(["Release 2.4.0?"]);
@@ -842,10 +857,8 @@ test("Given what the agent decided or noted, When a button of it is pressed, The
     press(host.draw("ses_a"), label);
     return (host.did.splice(0)[0] as [string, { text: string }])[1].text;
   };
-  expect(said("Undo")).toBe(
-    "Undo this: `git revert --no-edit abc`\n\n> Kept the old name\n> undo: git revert --no-edit abc",
-  );
-  expect(said("Drop")).toStartWith("Drop this note: `workit catch-up --done c1b2c3`\n\n> No work");
+  expect(said("Undo")).toBe("Kept the old name\nUndo this: `git revert --no-edit abc`");
+  expect(said("Drop")).toBe("No work on a Friday\nDrop this note: `workit catch-up --done c1b2c3`");
   // It stays: nothing says yet that it is done.
   void host.fire("submitted", { sessionId: "ses_a" });
   expect(shown(host)).toContain("Kept the old name | Decided for you | Undo");
@@ -877,7 +890,7 @@ test("Given any item, When the person replies, Then its quote opens with an empt
       "note",
       {
         title: "the Workit catch-up",
-        text: "not before Monday\n\n> Release 2.4.0?\n> I recommend: yes, today",
+        text: "Release 2.4.0?\nI recommend: yes, today\n\nMy reply: not before Monday",
       },
     ],
     ["focus the message box"],
@@ -1173,6 +1186,55 @@ test("Given a panel older than half a minute, When the person opens it or anothe
   expect(shown(host)).toContain("Now | 2");
 });
 
+test("Given an app that starts again, When a session is opened, Then its bar comes back as it was left, small or big, without the person's doing; one with nothing to show has none", async () => {
+  for (const isSmall of [true, false]) {
+    const host = app({ small: isSmall });
+    host.server.answer = dataOf();
+    expect(host.draw("ses_a")).toBeNull();
+    await settle();
+    expect(shown(host).includes("Agree")).toBe(!isSmall);
+    expect(shown(host)).toContain("Needs you | 2 |");
+    expect(host.server.asked).toEqual([
+      ["workit", "catchUp", { sessionID: "ses_a", left: true }, { directory: "/work" }],
+    ]);
+    expect(host.did).toEqual([]);
+  }
+  const empty = app();
+  empty.server.answer = dataOf(NONE);
+  empty.draw("ses_a");
+  await settle();
+  empty.pass(60);
+  await settle();
+  expect(empty.draw("ses_a")).toBeNull();
+  expect(empty.server.asked).toHaveLength(1);
+});
+
+test("Given a server part that is not there yet at the start, Then it is asked again a few times and no more, and a panel that came meanwhile stays", async () => {
+  const wait = async (host: Host): Promise<void> => {
+    host.draw("ses_a");
+    for (let round = 0; round < 8; round += 1) {
+      await settle();
+      host.pass(6);
+    }
+  };
+  const never = app();
+  await wait(never);
+  expect(never.server.asked).toHaveLength(4);
+  const late = app();
+  late.draw("ses_a");
+  await settle();
+  late.server.answer = dataOf();
+  await wait(late);
+  expect(shown(late)).toContain("Needs you | 2 |");
+  const other = app();
+  other.draw("ses_a");
+  await settle();
+  other.message("ses_a", dataOf({ needsYou: [] }));
+  other.server.answer = dataOf();
+  await wait(other);
+  expect(shown(other)).not.toContain("Release 2.4.0?");
+});
+
 test("Given no panel, When the person asks for it, Then the server part says what is open now and it shows big; without an answer a short notice says so", async () => {
   const host = app({ small: true });
   const [command] = host.commands;
@@ -1201,8 +1263,8 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     const panels = createPanels(own);
     const ask = (left: boolean) =>
       (panels.answer({ sessionID: "s", left }) as ReturnType<typeof dataOf>).workitCatchUp;
-    // Nothing was shown yet.
-    expect(panels.answer({ sessionID: "s", left: true })).toEqual({});
+    // Nothing was shown yet, as after a restart: then it is all of now.
+    expect(ask(true).tabs.map(({ items }) => items)).toEqual([[], [], []]);
     expect(ask(false).tabs.map(({ items }) => items)).toEqual([[], [], []]);
     const file = path.join(own, ".git/workit/ledger/ledger.jsonl");
     mkdirSync(path.dirname(file), { recursive: true });
@@ -1242,7 +1304,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "d0142ce46c5894395e2b47d7aa1e39de56f32f468d25977f3567994fdfe7d65f";
+const HASH = "6ba6c51050e0065db405846d3ee84c8e88dcb48d56ab8216446e1e52f7a07a42";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

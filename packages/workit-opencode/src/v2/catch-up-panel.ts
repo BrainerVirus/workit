@@ -26,6 +26,7 @@ const EN = {
   takeBack: "Take back",
   comment: "Add an optional comment…",
   attach: "Add to the message",
+  mine: "My reply",
 };
 type PanelWords = typeof EN;
 const WORDS: Readonly<Record<string, PanelWords>> = {
@@ -38,6 +39,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     takeBack: "Quitar",
     comment: "Agrega un comentario opcional…",
     attach: "Agregar al mensaje",
+    mine: "Mi respuesta",
   },
   pt: {
     small: "Deixar menor",
@@ -48,6 +50,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     takeBack: "Retirar",
     comment: "Adicione um comentário opcional…",
     attach: "Adicionar à mensagem",
+    mine: "Minha resposta",
   },
 };
 
@@ -102,12 +105,11 @@ export const createPanels = (root: string) => {
       void shown.set(sessionID, { away, view }),
     /**
      * `left`: the newest of the one that is there, with what is new since the same
-     * absence; otherwise all of now. Empty when it cannot be told.
+     * absence; otherwise, and when none is known here, all of now. Empty when it cannot be told.
      */
     answer: (input: unknown): PanelData | Record<string, never> => {
       const { sessionID, left } = input as { sessionID: string; left?: boolean };
-      const last = left ? shown.get(sessionID) : null;
-      if (last === undefined) return {};
+      const last = left ? shown.get(sessionID) : undefined;
       const read = readCatchUp(root, {
         session: last?.view === "repository" ? null : sessionID,
         env: process.env,

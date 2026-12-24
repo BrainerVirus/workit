@@ -634,11 +634,14 @@ test("Given a person who is back, When they type, Then one message before the pr
     // What the panel in OpenCode Desktop draws; the model does not get it.
     expect(message.metadata).toMatchObject({
       workitCatchUp: {
-        version: 1,
+        version: 2,
         title: expect.stringContaining("You were away 1 h 40 min."),
-        words: { close: "Close" },
-        sections: expect.arrayContaining([
-          { name: "Needs you", items: [{ mark: "1.", text: "Pick a color" }] },
+        words: { reply: "Reply" },
+        tabs: expect.arrayContaining([
+          expect.objectContaining({
+            name: "Needs you",
+            items: [expect.objectContaining({ text: "Pick a color" })],
+          }),
         ]),
       },
     });
