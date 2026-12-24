@@ -22,6 +22,22 @@ const safeName = (value: string): string =>
 export const activityDir = (env: NodeJS.ProcessEnv, session: string): string =>
   path.join(idleDir(env), "sessions", safeName(leadOf(session)));
 
+const activityFile = (env: NodeJS.ProcessEnv, session: string, agent: string | null): string =>
+  path.join(activityDir(env, session), agent ? `a-${safeName(agent)}` : "lead");
+
+/** Whether the stamp says idle, so the next tool call begins a run nobody announced (a lead that woke by itself). */
+export function stampedIdle(
+  env: NodeJS.ProcessEnv,
+  session: string,
+  agent: string | null,
+): boolean {
+  try {
+    return fs.readFileSync(activityFile(env, session, agent), "utf8").startsWith("idle");
+  } catch {
+    return false;
+  }
+}
+
 export type Activity = {
   session: string;
   /** The subagent or child session; null for the lead itself. */
@@ -57,8 +73,7 @@ const freshlyBusy = (file: string): boolean => {
 /** Write one stamp. Never throws: a session that cannot be stamped keeps its servers. */
 export function stampActivity(env: NodeJS.ProcessEnv, at: Activity): void {
   try {
-    const dir = activityDir(env, at.session);
-    const file = path.join(dir, at.agent ? `a-${safeName(at.agent)}` : "lead");
+    const file = activityFile(env, at.session, at.agent);
     if (at.busy && typeof at.pid === "function" && freshlyBusy(file)) return;
     const pid = !at.busy ? null : typeof at.pid === "function" ? at.pid() : at.pid;
     const start = pid === null ? null : startOf(pid);
@@ -67,11 +82,20 @@ export function stampActivity(env: NodeJS.ProcessEnv, at: Activity): void {
     try {
       fs.writeFileSync(file, line, { mode: 0o600 });
     } catch {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
       fs.writeFileSync(file, line, { mode: 0o600 });
     }
   } catch {
     // Nothing to say it to.
+  }
+}
+
+/** What ran for `agent` is over and leaves no stamp: a background command, not an agent that may go on. */
+export function dropStamp(env: NodeJS.ProcessEnv, session: string, agent: string): void {
+  try {
+    fs.rmSync(activityFile(env, session, agent), { force: true });
+  } catch {
+    // It stays busy until the host process ends.
   }
 }
 

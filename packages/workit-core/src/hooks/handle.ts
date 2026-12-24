@@ -318,7 +318,10 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
     if (event.source === "compact") return;
     forgetActivity(process.env, session.id);
   }
-  const busy = !RUN_OVER.has(event.kind) || decision.kind === "continue";
+  const busy =
+    !RUN_OVER.has(event.kind) ||
+    decision.kind === "continue" ||
+    (event.kind === "stop" && event.background === true);
   stampActivity(process.env, {
     session: session.id,
     agent: "agentId" in event ? event.agentId : session.agentId,

@@ -478,6 +478,10 @@ proc=$2 step=$3 pause=$4 look=$5 spaces=spaces turn=0
 shift 5
 while sleep "$pause"; do
   read -r pid rest <watch.pid && [ "$pid" = "$$" ] || exit 0
+  # Uninstalled, or moved by an upgrade: nothing could act on a count.
+  for file in "$1" "$2"; do
+    case $file in /*) [ -e "$file" ] || { rm -f watch.pid state; exit 0; } ;; esac
+  done
   for plan in rows/*/plan; do break; done
   [ -e "$plan" ] || { rm -f watch.pid state; exit 0; }
   # A container that came since can hide a use for 5 minutes at most.

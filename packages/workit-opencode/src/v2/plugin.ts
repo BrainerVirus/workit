@@ -35,7 +35,7 @@ import {
   settleShellApproval,
   type ApprovalAsks,
 } from "./approvals";
-import { stampActivity } from "@workit-dev/core/src/core/procs-activity";
+import { dropStamp, stampActivity } from "@workit-dev/core/src/core/procs-activity";
 import { childSessionId } from "@workit-dev/core/src/host-session";
 import { childDenial, childMayInspect, childMayRecord, childTaskMissing } from "./child-identity";
 import { observeShellBefore, observeShellResult, type ShellWorkdirs } from "./shell";
@@ -417,6 +417,27 @@ const setup = async (ctx: Context): Promise<() => void> => {
     "session.execution.failed": false,
     "session.execution.interrupted": false,
   };
+  /** The session of each shell that runs: until it exits, the session is at work. */
+  const shells = new Map<string, string>();
+  const stampShell = async (event: { type: string; data?: unknown }): Promise<void> => {
+    if (event.type === "shell.created") {
+      const { info } = event.data as {
+        info?: { id?: unknown; metadata?: { sessionID?: unknown } };
+      };
+      const [id, sessionID] = [info?.id, info?.metadata?.sessionID];
+      if (typeof id !== "string" || typeof sessionID !== "string") return;
+      shells.set(id, sessionID);
+      const { id: session, found } = await rootOf(sessionID);
+      // It may have ended meanwhile.
+      if (found && shells.has(id))
+        stampActivity(process.env, { session, agent: id, busy: true, pid: process.pid });
+    } else if (event.type === "shell.exited" || event.type === "shell.deleted") {
+      const { id } = event.data as { id: string };
+      const sessionID = shells.get(id);
+      shells.delete(id);
+      if (sessionID) dropStamp(process.env, (await rootOf(sessionID)).id, id);
+    }
+  };
   /** Whether the session is a child; null when it is not this checkout's. */
   const askedByChild = async (sessionID: string): Promise<boolean | null> => {
     const session = await sessionFacts(ctx, sessionID);
@@ -569,6 +590,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
           const data = event.data as { sessionID?: unknown } | undefined;
           if (event.type in RUNS && typeof data?.sessionID === "string")
             void stampSession(data.sessionID, RUNS[event.type]);
+          void stampShell(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
           void observeChildLimit(root, event, sessionPort, spawnNotes);
           try {
