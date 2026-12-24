@@ -16,6 +16,8 @@ export type OpenAsk = {
   item: string;
   /** When it was first asked. */
   at: string;
+  /** When it was asked again, the last time. */
+  saidAt?: string;
   host: string;
   session: string | null;
   text: string;
@@ -280,6 +282,7 @@ const track = (rows: readonly StoredRow[]) => {
       open.set(item, {
         item,
         at: known?.at ?? row.at,
+        ...(known ? { saidAt: row.at } : {}),
         host: known?.host ?? row.actor.host,
         session: text(row.session) ?? row.actor.session,
         text: words,

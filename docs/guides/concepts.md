@@ -93,6 +93,10 @@ them, per session, in the ledger:
   another answer may have moved it).
 
 An agent changes an item by its id, so that other words for it do not make a second one.
+When it leaves the id out, there may be two. Questions of a session that may be about one thing
+stand in one row: the newest words, and under them each id and the other wordings, so that you can
+see whether they are. `workit catch-up --done <id>` in your own terminal closes the whole row,
+`--reopen <id>` opens one of it again. An agent closes only the id that it names.
 
 An answer that does not name an item says nothing about it: it stays open. One that nobody
 settled or repeated during six of your messages is **probably answered**. It is no longer

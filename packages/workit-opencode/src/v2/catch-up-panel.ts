@@ -8,6 +8,7 @@ import { readCatchUp, type CatchUp } from "@workit-dev/core/src/catch-up";
 import { runningChecks } from "@workit-dev/core/src/catch-up-checks";
 import { personPanel, type PersonPanel } from "@workit-dev/core/src/catch-up-person";
 import { clockOf, configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
+import { twinsOf } from "@workit-dev/core/src/hooks/needs-likeness";
 import { readAsks } from "@workit-dev/core/src/needs-you";
 import type { Overview } from "@workit-dev/core/hooks";
 
@@ -92,7 +93,7 @@ export const panelData = ({
     workitCatchUp: {
       version: PANEL_VERSION,
       words: { ...(WORDS[languageOf(locale)] ?? EN), ...ORIGIN },
-      waiting: state.needsYou.length,
+      waiting: twinsOf(state.needsYou).length,
       title: panel.title,
       sections: panel.sections.map(({ name, items }) => ({ name, items: items.map(signed) })),
     },

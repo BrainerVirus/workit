@@ -2,7 +2,10 @@
 // (docs/specs/catch-up.md). In doubt they are two: a wrong yes would melt two
 // questions into one, a wrong no only shows one twice. So what is asked has to
 // be the same but for how it begins, articles, "now" and forms of a word; only
-// what is said around it may be more in one of them.
+// what is said around it may be more in one of them. What the person reads is
+// looser (`twinsOf`): there nothing melts, it only stands together.
+
+import type { OpenAsk } from "../needs-you";
 
 /** "Should I merge", "ok to merge" and "merge" ask the same. */
 const LEAD =
@@ -83,9 +86,9 @@ const LABEL = /^([^:?.!]{2,40}?)(?::| [—–-]) +(?=\S)/u;
 /** Ways to ask that say nothing of what is asked. "You" stays: "can you delete it" and "can I" are two. */
 const MANNER =
   /(?<!\p{L})(?:(?:do|would) you (?:want|like|prefer)(?: me to| to)?|(?:what|which)(?:'s| is)|(?:quieres|prefieres|te gustaría)(?: que)?|você (?:quer|prefere)(?: que)?)(?!\p{L})/gu;
-/** Where the thing stands that is asked for. */
-const PLACE =
-  /(?<!\p{L})(?:above|below|(?:from|in) my (?:earlier|last|previous) (?:message|answer))(?!\p{L})/gu;
+/** An order for an answer: "give me the name" and "choose the name" want the same. */
+const GIVE =
+  /^(?:give|choose|pick|select|decide|tell|send|dame|dime|elige|escoge|escolha|escolhe|diga)(?: me)?(?: on)? /u;
 const ASKING = new Set(
   "what which should shall would be for of please support qué cuál debería debe ser qual quais deve deveria".split(
     " ",
@@ -115,9 +118,7 @@ const toldOf = (text: string): Told => {
   const asked = asking.length ? asking : sentences.slice(0, 1);
   const own = asked
     .flatMap((each) =>
-      wordsOf(
-        each.replace(/^[¿¡]/u, "").replace(LEAD, "").replace(MANNER, " ").replace(PLACE, " "),
-      ),
+      wordsOf(each.replace(/^[¿¡]/u, "").replace(LEAD, "").replace(GIVE, "").replace(MANNER, " ")),
     )
     .filter((word) => !ASKING.has(word))
     .map((word) => (NAMED.has(word) ? "name" : word));
@@ -159,52 +160,50 @@ const toldAgain = (before: string, now: string): boolean => {
   );
 };
 
-/** "Run the block above" for "Run the block above, or give me the permission": the first way of two. */
-const firstWay = (before: string, now: string): boolean => {
-  const [first, ...rest] = before.split(/,? or /iu);
-  const [a, b] = [toldOf(first), toldOf(now)];
-  return (
-    rest.length > 0 &&
-    !/ or /iu.test(now) &&
-    !a.points &&
-    !b.points &&
-    a.asks.length >= LEAST &&
-    a.asks.join(" ") === b.asks.join(" ") &&
-    b.said.size === 0
-  );
+/** What an item is about: what stands before its first mark, when that is short. */
+const TITLE = /^(.{1,40}?)(?:[:.?](?=\s|$)|(?= [—–] ))/u;
+const titleOf = (text: string): string[] =>
+  wordsOf((TITLE.exec(text.normalize("NFC").replaceAll("’", "'").trim())?.[1] ?? "").toLowerCase());
+/** "Color" and "colored" by their first five letters. */
+const START = 5;
+const akin = (a: string, b: string): boolean =>
+  a === b ||
+  (/^\p{L}{5,}$/u.test(a) && /^\p{L}{5,}$/u.test(b) && a.slice(0, START) === b.slice(0, START));
+const names = (some: readonly string[], all: readonly string[]): boolean =>
+  some.length > 0 && some.every((word) => all.some((other) => akin(word, other)));
+
+/** Whether two items may be about one thing: told again, or one's title is in the other's. */
+const twins = (a: string, b: string): boolean => {
+  if (toldAgain(a, b) || toldAgain(b, a)) return true;
+  const [one, two] = [titleOf(a), titleOf(b)];
+  return names(one, two) || names(two, one);
 };
 
+type Listed = Pick<OpenAsk, "text" | "session" | "via" | "at" | "saidAt">;
+
 /**
- * Which open item (`gone`: those that a list does not name as they are) each of
- * its new items (`fresh`) tells again, by index. Only where one fits one alone,
- * from both sides: two that fit, on either side, stay items of their own. The
- * shortest form counts only as the last one left of a list that names all the
- * others, at least two (`named`: how many it names by id or words).
+ * The open items as the rows that the person reads: those of one session that may
+ * be about one thing stand together, the newest words first. Only the view is
+ * loose. Each keeps its own id and closes by it, so two different questions in a
+ * row are both there to read and none is lost. A guess stands alone.
  */
-export const toldAgainIn = (
-  gone: readonly string[],
-  fresh: readonly string[],
-  named: number,
-): Map<number, number> => {
-  const pairs = new Map<number, number>();
-  const fits = fresh.map((now) =>
-    gone.flatMap((before, at) => (toldAgain(before, now) ? [at] : [])),
-  );
-  fits.forEach((olds, at) => {
-    const [old] = olds;
-    if (olds.length === 1 && fits.filter((each) => each.includes(old)).length === 1)
-      pairs.set(at, old);
-  });
-  const taken = new Set(pairs.values());
-  const left = gone.flatMap((_, at) => (taken.has(at) ? [] : [at]));
-  const open = fresh.flatMap((_, at) => (pairs.has(at) ? [] : [at]));
-  const [old, now] = [left[0], open[0]];
-  if (
-    left.length === 1 &&
-    open.length === 1 &&
-    named + pairs.size > 1 &&
-    firstWay(gone[old], fresh[now])
-  )
-    pairs.set(now, old);
-  return pairs;
+export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
+  const rows: T[][] = [];
+  for (const ask of open) {
+    const row =
+      ask.via === "text"
+        ? undefined
+        : rows.find((each) =>
+            each.some(
+              (other) =>
+                other.via !== "text" &&
+                other.session === ask.session &&
+                twins(other.text, ask.text),
+            ),
+          );
+    if (row) row.unshift(ask);
+    else rows.push([ask]);
+  }
+  const said = ({ saidAt, at }: Listed): string => saidAt ?? at;
+  return rows.map((row) => row.toSorted((a, b) => said(b).localeCompare(said(a))));
 };

@@ -75,14 +75,20 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 **New words.** A new item that asks nearly the same as an open one takes its place under the same id, with the earlier words kept ([strictly](catch-up.md#questions-in-and-out), `needs-likeness.ts`).
 In a session of the older rule that needs a whole list that no longer has the old one; here a list lacks everything that did not change, so only an old one in the same list keeps the two apart.
 
-**Told again without the id.** Asked what is open, a weak model lists the items in its own words and leaves the ids out. So here a list is compared with the open items as a whole, one to one, and a new item takes an open one's place when it asks the same words in the same order but for the manner of asking:
+**Told again without the id.** Asked what is open, a weak model lists the items in its own words and leaves the ids out. Then Workit keeps a second item. Nothing melts it into the first: a rule that is loose enough for all such wordings also takes "above 90%?" for "below 90%?", and a swallowed question is a loss.
 
-- "Name: what name do you want?" and "Name: what should the tool be called?" are one: the label says what it is about, and "which", "should it be" or "called" add nothing to it. The labels have to be the same.
-- What is said behind the question may get shorter, or grow when all of it is still there; behind a label, what the agent will check counts for nothing.
-- An order may shorten to the first way of two ("run the block above, or open the port"), only as the last one left of a list that names all the others, at least two.
-- Any other word on one side makes two: a number, a version, a name, "not", "keep" for "delete", one more choice, "you" for "I". So does a tie: when two open ones fit, or two new ones, all stay. A doubled item is a nuisance, a swallowed question is a loss.
+So what is kept is strict, and what is **shown** is loose (`twinsOf` in `needs-likeness.ts`). Open items of one session stand in one row
 
-On 406 real lists of 30 days none of 1,094 pairs that stood side by side is taken for one; of 500 pairs of an item that went and one that came 3 are, all rightly. Any other new words need the id.
+- when they ask the same words but for the manner of asking ("what name do you want", "what should it be called", "choose the name"), or
+- when all words of one's title are in the other's: what stands before the first `:`, `.`, `?` or ` —`, up to 40 characters, a word also by its first five letters ("Color", "Colored output").
+
+A guess (`?`) always stands alone. A row has the newest words first, and every id and the other wordings under them. It never says that they are one question, since nobody knows: "License: for the CLI?" and "License: for the server?" stand in one row too, and both can be read. The counts of **Needs you** are rows. In the agent's note a row is one line, `[a1b2c3] [d4e5f6] "…"`.
+
+A `Settled:` line closes the one id that it names, and so does `--done <id>` from an agent. `--done` in the person's own terminal closes the row: they read it and act on it, and `--reopen <id>` undoes it.
+
+**The bar for a trial.** Blocking are a question lost, one wrongly closed, and two different questions under one id: 0 each. One question in two rows where the person reads is a nuisance: at most 1 session in 8. Two rows in the ledger for one question are only reported.
+
+**The limit.** Other words without a common title stay two rows ("Give me the port" and "Where does it listen?"). And the note shows only the newest words of a row, so an agent that answers for all of its ids could close a different question with them; `--expired` has it then.
 
 **Waiting is no question.** While an item is open, "I'll wait for your answer on that" is about that item, and is not taken for a guess (`?`): a sentence made only of such words, or one that waits and names only what one open item names ("I'll wait for your answer on the color"). Words of two items may be a third question ("the color of the license"), so it counts as one, although "the name and the color" then does too. One that names anything else ("your decision on the database name"), or that needs something it names, is an ask of its own. Before, the repeated list stood there instead of the sentence.
 
@@ -186,9 +192,15 @@ Two of those three sentences were taken for a new question ("I'll do nothing els
 | Questions lost / wrongly closed | 0 / 0 | 0 / 0 |
 | Talks in which a question stood twice | 4 of 8, 7 items too many | 0 of 8 |
 
-All 7 were told again without their id: 5 with other words behind the same label, 1 with a grown explanation, 1 order shortened to its first way. The rule "told again without the id" came from them; the same talks read with it have none.
-Live with that rule, the same talk of 8 turns: Haiku, 5 talks, nothing lost or wrongly closed, one item twice (the agent's promise to check it in other words); the rule about such a promise came after it, and the same talk read again has none.
-`glyph-cluster` with that too, 2 whole talks: none twice, lost or wrongly closed; two more were cut by a time limit of the driver and not read.
+All 7 were told again without their id: 5 with other words behind the same label, 1 with a grown explanation, 1 order shortened to its first way.
+
+A looser match in what is kept came next (`a75db85d`) and failed a second bench of 8 talks on Haiku and 7 on free models: a question stood twice in 4 of the 8, and "fire above 90%?" was swallowed by "fire below 90%?" in a test. Nothing was lost or wrongly closed in the talks. That match is gone; the rows above came instead:
+
+| | |
+| --- | --- |
+| The stored talks of that bench (8 on Haiku, 6 on `glyph-cluster`), read through the rows | 0 of 14 with a question in two rows |
+| 406 real lists of 30 days: pairs of items of one list that stand in one row | 0 of 547 |
+| One talk of 8 turns on Haiku, live | nothing lost or wrongly closed; one question in two rows ("Give the command name …", "Choose the command name …"). Such a verb is manner of asking since; the same talk read again has one row |
 
 Not tried on a model: Claude Code and Codex with a person at them. For these there are the tests of the hooks.
 

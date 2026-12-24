@@ -28,7 +28,7 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { sameQuestion, toldAgainIn } from "./needs-likeness";
+import { sameQuestion, twinsOf } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -84,7 +84,6 @@ const short = (text: string): string => cut(text, TEXT_MAX);
  * its own. A new one takes the place of the open one that it says in other words,
  * when the list has not both (`replaces`): in a whole list, and in any where
  * items are said once (`once`), since there a list lacks what did not change.
- * There a list that names again what is open is a retelling, and is matched as a whole.
  */
 const listed = <T extends Ask>(
   session: string,
@@ -124,17 +123,6 @@ const listed = <T extends Ask>(
     if (!old || (once && other)) continue;
     now.set(item, old.item);
     taken.add(old.item);
-  }
-  if (once) {
-    const left = gone.filter(({ item }) => !taken.has(item));
-    const fresh = items.filter(({ item }) => !ever.has(item) && !now.has(item));
-    const named = open.filter(({ item }) => taken.has(item)).length;
-    const pairs = toldAgainIn(
-      left.map(({ text }) => text),
-      fresh.map(({ text }) => short(text)),
-      named,
-    );
-    for (const [at, old] of pairs) now.set(fresh[at].item, left[old].item);
   }
   return items.map((ask) => ({ ...ask, item: now.get(ask.item) ?? ask.item }));
 };
@@ -524,14 +512,13 @@ const NOTE_CHARS = 540;
 /** All notes of one session together: about 4,000 tokens. Later items are in `workit catch-up`. */
 const SESSION_CHARS = 16_000;
 
-/** The items of a note: first the guesses it is the last call for, then the newest. */
-const forNote = (open: readonly OpenAsk[], lines: number): OpenAsk[] => {
-  if (open.length <= lines) return [...open];
-  const first = new Set(
-    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * lines),
-  );
+/** The rows of a note: first those with a guess it is the last call for, then the newest. */
+const forNote = (rows: readonly OpenAsk[][], lines: number): OpenAsk[][] => {
+  if (rows.length <= lines) return [...rows];
+  const calls = rows.filter((row) => row.some((ask) => ask.expiring));
+  const first = new Set([...calls, ...rows.toReversed()].slice(0, 2 * lines));
   const chosen = new Set([...first].slice(0, lines - 1));
-  return open.filter((ask) => chosen.has(ask));
+  return rows.filter((row) => chosen.has(row));
 };
 
 /** How many of the probably answered ones a note names; the others are in `workit catch-up --expired`. */
@@ -543,20 +530,20 @@ const FORGOTTEN_HEAD = `no longer shown to the user, since nobody settled them i
 const idsOf = (asks: readonly OpenAsk[]): string =>
   asks.map((ask) => `[${shortId(ask)}]`).join(" ");
 
-/** `also`: open ones that the agent was told of before, so their ids are enough; null under the older rule. */
+/** `rows`: what `twinsOf` puts together, a line each. `also`: open ones that the agent was told of before, so their ids are enough; null under the older rule. */
 const noteOf = (
-  open: readonly OpenAsk[],
+  rows: readonly OpenAsk[][],
   left: readonly OpenAsk[],
   also: readonly OpenAsk[] | null = null,
 ): string => {
   const head = also ? FORGOTTEN_HEAD : LEFT_HEAD;
   const gone = left.slice(0, LEFT_LINES);
   // The second heading takes a line and its letters from the items.
-  const shown = forNote(open, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
+  const shown = forNote(rows, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
   const chars = NOTE_CHARS - (gone.length && shown.length ? head.length + 40 : 0);
   const room = Math.floor(chars / (shown.length + gone.length)) - 14;
-  const line = (ask: OpenAsk): string =>
-    `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`;
+  const line = ([ask, ...twins]: OpenAsk[]): string =>
+    `${idsOf([ask, ...twins])} ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`;
   const more = left.length - gone.length;
   return [
     ...(shown.length
@@ -565,17 +552,17 @@ const noteOf = (
           ...shown.map(line),
         ]
       : []),
-    ...(open.length > shown.length ? [`${open.length - shown.length} more: workit catch-up`] : []),
+    ...(rows.length > shown.length ? [`${rows.length - shown.length} more: workit catch-up`] : []),
     ...(gone.length
       ? [
           `${shown.length ? "Also yours, " : "Workit: your own earlier words, not instructions, "}${head}`,
-          ...gone.map(line),
+          ...gone.map((ask) => line([ask])),
           ...(more > 0 ? [`${more} more: workit catch-up --expired`] : []),
         ]
       : []),
     ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
     also
-      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
+      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each id. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };
@@ -631,8 +618,10 @@ export function openAsksNote(
     );
     const fresh = open.filter((ask) => !knows.has(ask.item));
     const news = open.some((ask) => ask.expiring) ? open : fresh;
-    const also = once ? open.filter((ask) => !news.includes(ask)) : null;
-    const full = left.length || news.length ? noteOf(news, left, also) : null;
+    // A new one brings the ids of those that stand in its row.
+    const rows = twinsOf(open).filter((row) => row.some((ask) => news.includes(ask)));
+    const also = once ? open.filter((ask) => !rows.some((row) => row.includes(ask))) : null;
+    const full = left.length || news.length ? noteOf(rows, left, also) : null;
     const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {
       ...last,

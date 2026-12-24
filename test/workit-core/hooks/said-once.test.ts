@@ -24,6 +24,7 @@ import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
+import { twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
 import {
   ONCE_TURNS,
@@ -190,8 +191,7 @@ test("Given an open item, When an answer says only that it waits for the answer,
   expect(alone.open()).toHaveLength(1);
 });
 
-test("Given open items, When a list tells them again without their ids, Then each keeps its id, has the new words and recommendation, and none stands twice", () => {
-  const RUN = "Run the upload block above, or open the port so I can run it.";
+test("Given open items, When a list tells them again without their ids, Then each keeps its own id and words, and the person reads one row for each", () => {
   for (const [name, asked, again] of [
     [
       "the question behind a label in other words",
@@ -234,15 +234,6 @@ test("Given open items, When a list tells them again without their ids, Then eac
         "Is a cabin meant to be built for this trip? The plan currently only has the `mast` and `keel` drawings, and I'm assuming the cabin is still to come.",
       ],
     ],
-    [
-      "the first way of two, in a list of all the others",
-      ["Boat name: what name do you want?", "Sail color: red?", RUN],
-      [
-        "Boat name: which name do you want?",
-        "Sail color: red?",
-        "Run the upload block from my earlier message.",
-      ],
-    ],
   ] as const) {
     const { input, answer, writes } = session();
     answer(list(...asked.map((each) => `${each} (I recommend: one)`)));
@@ -251,21 +242,24 @@ test("Given open items, When a list tells them again without their ids, Then eac
     answer(list(...again.map((each) => `${each} (I recommend: two)`)));
     const { open } = asks(input.cwd);
     expect(
-      open.map(({ item }) => item),
+      open.slice(0, before.length).map(({ item }) => item),
       name,
     ).toEqual(before);
+    expect(new Set(open.map(({ item }) => item)).size, name).toBe(asked.length + again.length);
+    const rows = twinsOf(open);
     expect(
-      open.map(({ text }) => text),
+      rows.map((row) => row.map(({ text }) => text)),
       name,
-    ).toEqual([...again]);
-    expect(
-      open.every(({ recommend }) => recommend === "two"),
-      name,
-    ).toBe(true);
-    expect(
-      open.flatMap(({ before: words = [] }) => words),
-      name,
-    ).toEqual(asked.filter((each) => !(again as readonly string[]).includes(each)));
+    ).toEqual(asked.map((each, at) => [again[at], each]));
+    const note = writes("and now?");
+    for (const row of rows)
+      expect(note, name).toContain(`${row.map((ask) => `[${shortId(ask)}]`).join(" ")} "`);
+    // One line closes one of them.
+    const [[newest, older]] = rows;
+    answer(`Settled: it is one [${shortId(newest)}]`);
+    const left = asks(input.cwd).open.map(({ item }) => item);
+    expect(left, name).not.toContain(newest.item);
+    expect(left, name).toContain(older.item);
   }
 });
 
@@ -325,6 +319,67 @@ test("Given an open item, When a list has another question that is like it, or n
   ways.writes();
   ways.answer(list("Boat name: what should the boat be called?"));
   expect(ways.open()).toHaveLength(3);
+});
+
+test("Given an open question, When a list has another one that differs in a word, a place, a number or an order, Then no id is shared, whichever comes first", () => {
+  for (const [one, two] of [
+    ["Should the retry limit be 3?", "Should the retry limit be 5?"],
+    ["Should I release version 2.0.0?", "Should I release version 2.1.0?"],
+    ["Should the command be called wk?", "Should the command be called wkit?"],
+    ["Should the toolbar go above the chart?", "Should the toolbar go below the chart?"],
+    ["Should the alert fire above 90%?", "Should the alert fire below 90%?"],
+    ["Should I run the block above?", "Should I run the block below?"],
+    ["Alert: fire above 90%?", "Alert: fire below 90%?"],
+    ["Should I delete the logs?", "Should I not delete the logs?"],
+    ["Should staging deploy before production?", "Should production deploy before staging?"],
+    ["Should we support deletes?", "Should we delete?"],
+    ["Do you want to support export?", "Do you want to export?"],
+    ["Should I call the service?", "Should I name the service?"],
+    ["Should we go with option A?", "Should we go with option?"],
+    ["Branch: should I delete it?", "Branch: should I delete them?"],
+    ["License: which one for the CLI?", "License: which one for the server?"],
+    ["License: which one? It covers the CLI.", "License: which one? It covers the server."],
+    ["Name: what should it be?", "Name: what should the folder be?"],
+    ["Port: which should it use?", "Port: which should they use?"],
+    ["Should I use Postgres?", "Should I use Postgres or SQLite?"],
+    ["Should I write tests for the parser?", "Should I write tests of the parser?"],
+    ["Should I keep the old API?", "Should I delete the old API?"],
+    ["Is the door for the harbor?", "Is the door the harbor?"],
+    ["¿El límite debe ser 3?", "¿El límite debe ser 5?"],
+    ["¿Borro los registros?", "¿No borro los registros?"],
+    ["¿Pongo el menú arriba de la tabla?", "¿Pongo el menú abajo de la tabla?"],
+    ["¿Usamos MIT o Apache?", "¿Usamos MIT y Apache?"],
+    ["¿Publico la versión 1 o 2?", "¿Publico la versión 1 2?"],
+    ["¿Envío el informe a Ana?", "¿Envío el informe de Ana?"],
+    ["¿Despliego pruebas antes que producción?", "¿Despliego producción antes que pruebas?"],
+    ["Licencia: ¿cuál para la CLI?", "Licencia: ¿cuál para el servidor?"],
+    ["¿El comando debe llamarse wk?", "¿El comando debe llamarse kit?"],
+    ["¿Quieres que llame al cliente?", "¿Quieres que name al cliente?"],
+    ["O limite deve ser 3?", "O limite deve ser 5?"],
+    ["Apago os registros?", "Não apago os registros?"],
+    ["Coloco o menu acima da tabela?", "Coloco o menu abaixo da tabela?"],
+    ["Usamos MIT ou Apache?", "Usamos MIT e Apache?"],
+    ["Publico o servidor antes do cliente?", "Publico o cliente antes do servidor?"],
+    ["O comando deve chamar wk?", "O comando deve chamar kit?"],
+    ["Should I delete the old database, or archive it?", "Should I delete the old database?"],
+    ["Should I push to main, or open a PR?", "Should I push to main?"],
+    ["Merge the release branch now, or wait for the tests?", "Merge the release branch now?"],
+    ["Should I keep the config, or drop it?", "Should I keep the config?"],
+  ])
+    for (const [first, then] of [
+      [one, two],
+      [two, one],
+    ]) {
+      const { input, answer, writes } = session();
+      answer(list(`${first} (I recommend: yes)`, "Which font?"));
+      writes();
+      answer(list(`${then} (I recommend: no)`, "Which font?"));
+      const { open } = asks(input.cwd);
+      expect(new Set(open.map(({ item }) => item)).size, `${first} / ${then}`).toBe(3);
+      expect(open.map(({ text }) => text).toSorted(), `${first} / ${then}`).toEqual(
+        [first, then, "Which font?"].toSorted(),
+      );
+    }
 });
 
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {

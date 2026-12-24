@@ -1,7 +1,7 @@
 // Whether two asks are one question in other words. Made-up pairs in the
 // shapes of real ones; in doubt they are two.
 import { expect, test } from "bun:test";
-import { sameQuestion } from "@/packages/workit-core/src/hooks/needs-likeness";
+import { sameQuestion, twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 
 const both = (one: string, other: string): boolean[] => [
   sameQuestion(one, other),
@@ -88,4 +88,63 @@ test("Given a question that comes back with an explanation it did not have, Then
     expect(sameQuestion("Restart the mail server?", `Restart the mail server? ${more}`), more).toBe(
       false,
     );
+});
+
+const item = (text: string, at: number, more = {}) => ({
+  text,
+  session: "s1" as string | null,
+  via: "list" as const,
+  at: `2026-01-01T00:00:0${at}.000Z`,
+  ...more,
+});
+const rowsOf = (...items: { text: string }[]) =>
+  twinsOf(items as ReturnType<typeof item>[]).map((row) => row.map(({ text }) => text));
+
+test("Given open items under one title or told again, When they are put in rows, Then those stand together, the newest first, and nothing is left out", () => {
+  for (const [older, newer] of [
+    [
+      "Boat name. Tell me the family name, since the plan says demo.",
+      "Boat name. You're not sure yet.",
+    ],
+    ["Color: always, never, or windy-only?", "Colored sails: always, never, or windy-only?"],
+    ["Hora de salida: ¿cuándo se zarpa?", "Hora de salida: ¿cuándo se zarpa del puerto?"],
+    [
+      "Which name do you want for the boat in the harbor of the town?",
+      "What name do you want for the boat in the harbor of the town?",
+    ],
+    [
+      "Harbor — which one do we use for the first long trip of the year?",
+      "Harbor? It has to be deep enough.",
+    ],
+    [
+      "Give the boat name, or send a few candidates for me to check.",
+      "Choose the boat name, or send a few candidates for me to check.",
+    ],
+    // Not one question: both can be read.
+    ["License: for the CLI?", "License: for the server?"],
+  ])
+    expect(rowsOf(item(older, 1), item(newer, 2)), older).toEqual([[newer, older]]);
+  // Asked again later, the older item has the newest words.
+  expect(
+    rowsOf(
+      item("Boat name: which one?", 1, { saidAt: "2026-01-01T00:00:09.000Z" }),
+      item("Boat name. Not sure yet.", 2),
+    ),
+  ).toEqual([["Boat name: which one?", "Boat name. Not sure yet."]]);
+});
+
+test("Given open items about different things, a guess, or two sessions, When they are put in rows, Then each has its own", () => {
+  for (const [one, two] of [
+    ["Boat name: which one?", "Sail color: which one?"],
+    ["Release 2.4?", "Release 2.5?"],
+    ["Should the horn sound above 90 meters?", "Should the horn sound below 90 meters?"],
+    ["Should I keep the branch?", "Should I delete the branch?"],
+    ["Choose the boat name for the trip.", "Choose the sail color for the trip."],
+    ["Give the crew the boat name.", "Tell the harbor the boat name."],
+    ["Is the product ready for the first sale of the year in the harbor?", "Boat name: which one?"],
+  ])
+    expect(rowsOf(item(one, 1), item(two, 2)), one).toEqual([[one], [two]]);
+  const name = "Boat name: which one?";
+  expect(rowsOf(item(name, 1), item(name, 2, { via: "text" }))).toHaveLength(2);
+  expect(rowsOf(item(name, 1), item(name, 2, { session: "s2" }))).toHaveLength(2);
 });

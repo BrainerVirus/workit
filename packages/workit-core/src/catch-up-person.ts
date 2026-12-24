@@ -3,7 +3,8 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
-import { readable, shortId } from "./needs-you";
+import { twinsOf } from "./hooks/needs-likeness";
+import { readable, shortId, type OpenAsk } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
 export const MAX_LINES = 25;
@@ -88,6 +89,34 @@ const headLine = (state: CatchUp, words: Words): string | null => {
   return `${words.away(timeOf(length, words))} ${agent}`;
 };
 
+/** So many of a row's other wordings; the ids are all there. */
+const MAX_WORDINGS = 5;
+
+/**
+ * What stands under a row of more than one item: every id, the newest first, and
+ * the other wordings. It says only that they stand together, which is all that is
+ * known.
+ */
+export const underRow = (
+  [ask, ...others]: readonly OpenAsk[],
+  words: Words,
+  max: number,
+): string | null =>
+  others.length
+    ? `${[ask, ...others].map((each) => `[${shortId(each)}]`).join(" ")} ${others
+        .slice(0, MAX_WORDINGS)
+        .map(({ text, recommend }) =>
+          [
+            plain(text, max),
+            ...(recommend && recommend !== ask.recommend
+              ? [words.recommend(plain(recommend, max / 2))]
+              : []),
+          ].join(" "),
+        )
+        .concat(others.length > MAX_WORDINGS ? [words.more(others.length - MAX_WORDINGS)] : [])
+        .join(" · ")}`
+    : null;
+
 const MAX_LINE = 110;
 
 /** The absence, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
@@ -95,7 +124,7 @@ export const returnLine = (state: CatchUp, words: Words): string => {
   if (!state.away) return "";
   const time = timeOf(Date.parse(state.away.to) - Date.parse(state.away.from), words);
   const fresh = state.done.merged.filter(({ isNew }) => isNew).length;
-  const [ask, ...more] = state.needsYou;
+  const [[ask] = [], ...more] = twinsOf(state.needsYou);
   const done = fresh ? ` · ${words.labels.done}: ${fresh}` : "";
   const rest = more.length ? ` (+${more.length})` : "";
   const start = `${words.away(time)} ${words.labels.needs}: `;
@@ -346,14 +375,20 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       text: "",
     });
   }
-  const asks = state.needsYou.slice(0, room.asks).map((ask, at) => {
+  const rows = twinsOf(state.needsYou);
+  const asks = rows.slice(0, room.asks).flatMap((row, at) => {
+    const [ask] = row;
     const advice = ask.recommend
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
     const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
-    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}${piece}`;
+    const under = underRow(row, words, room.text);
+    return [
+      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}${piece}`,
+      ...(under ? [`     ${under}`] : []),
+    ];
   });
-  const rest = state.needsYou.length - asks.length;
+  const rest = Math.max(0, rows.length - room.asks);
   part(
     labels.needs,
     [
@@ -429,11 +464,18 @@ const panelSections = (
       max,
       words,
     );
-  const asks = state.needsYou.map(({ text, via, piece, recommend }, at) => ({
-    mark: `${at + 1}.`,
-    text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
-    ...(recommend ? { note: words.recommend(plain(recommend, letters)) } : {}),
-  }));
+  const asks = twinsOf(state.needsYou).map((row, at) => {
+    const [{ text, via, piece, recommend }] = row;
+    const note = [
+      recommend && words.recommend(plain(recommend, letters)),
+      underRow(row, words, letters),
+    ].filter(Boolean);
+    return {
+      mark: `${at + 1}.`,
+      text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
+      ...(note.length ? { note: note.join(" · ") } : {}),
+    };
+  });
   const hidden = hiddenLine(state, words).map((text) => ({ text }));
   const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
   const running = piecesOf(state.running).map((item) =>

@@ -1,10 +1,11 @@
 // `workit catch-up`: the session's view inside a host and the repository's in a
 // terminal, both outputs, their flags, and `--done <id>`.
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { terminalDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
 
@@ -243,6 +244,35 @@ test("Given an item that an agent's answer settled, When --expired runs, Then it
   expect((await run(root, "s-a", ["--reopen", "ffffff"])).err).toContain("--reopen takes the id");
   expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
   expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
+});
+
+test("Given two questions under one title, When catch-up runs, Then they stand in one row with every id and wording; the person's --done closes the row, an agent's one id", async () => {
+  const root = repo();
+  ask(root, "s-a", "c1b2c3d4e5f6", { text: "License: for the CLI?", recommend: "MIT" });
+  ask(root, "s-a", "d1b2c3d4e5f6", { text: "License: for the server?" });
+  const { out } = await run(root, "s-a", []);
+  expect(out).toContain(
+    "  3. License: for the server?\n     [d1b2c3] [c1b2c3] License: for the CLI? I recommend: MIT\n",
+  );
+  expect(out).not.toContain("4. ");
+  const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
+  expect(data.needsYou).toHaveLength(4);
+  expect(data.needsYouRows).toEqual([["a1b2c3"], ["a2b2c3"], ["d1b2c3", "c1b2c3"]]);
+  expect((await run(root, "s-a", ["--done", "d1b2c3"])).out).toBe(
+    "closed: License: for the server?\n",
+  );
+  expect((await run(root, "s-a", [])).out).toContain("3. License: for the CLI?");
+  await run(root, "s-a", ["--reopen", "d1b2c3"]);
+  ask(root, "s-a", "d1b2c3d4e5f6", { text: "License: for the server?" });
+  const typed = spyOn(terminalDeps, "interactive").mockReturnValue(true);
+  try {
+    expect((await run(root, null, ["--done", "c1b2c3"])).out).toBe(
+      "closed: [c1b2c3] License: for the CLI?\nclosed: [d1b2c3] License: for the server?\n",
+    );
+  } finally {
+    typed.mockRestore();
+  }
+  expect((await run(root, "s-a", [])).out).not.toContain("License");
 });
 
 test("Given items that an agent's answers settled, When catch-up runs, Then it counts those of its own time and an older one whose words say that it is open, and --expired has all", async () => {

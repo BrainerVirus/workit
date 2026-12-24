@@ -17,6 +17,7 @@ import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
 import { isCatchUpMode, writeCatchUpMode } from "@workit-dev/core/src/core/config";
 import { parseDuration } from "@workit-dev/core/src/duration";
+import { twinsOf } from "@workit-dev/core/src/hooks/needs-likeness";
 import { forgetNote } from "@workit-dev/core/src/hooks/needs-you";
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
@@ -31,6 +32,7 @@ import {
 } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 import { createStyle } from "../style";
+import { byPerson } from "./away";
 
 const USAGE =
   "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--reopen <id>] [--set auto|off] [--json]";
@@ -82,9 +84,22 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
       }),
     );
   const [ask] = named;
-  const row = settleAsk(io.cwd, actor, ask);
-  if (!row.ok) return emit(io, fail(row.code, row.error));
-  return emit(io, ok({ closed: ask }), () => `closed: ${readable(ask.text)}`);
+  // Their own act on the row that they read; an agent closes what it names.
+  const row = byPerson(io, actor) ? twinsOf(open).find((each) => each.includes(ask)) : undefined;
+  const closing = [ask, ...(row ?? []).filter((each) => each !== ask)];
+  for (const each of closing) {
+    const written = settleAsk(io.cwd, actor, each);
+    if (!written.ok) return emit(io, fail(written.code, written.error));
+  }
+  return emit(
+    io,
+    ok({ closed: ask, ...(closing.length > 1 ? { row: closing.map(withId) } : {}) }),
+    () =>
+      closing.map(
+        (each) =>
+          `closed: ${closing.length > 1 ? `[${shortId(each)}] ` : ""}${readable(each.text)}`,
+      ),
+  );
 };
 
 /** What an agent closed, or what was hidden, waits again. */
@@ -193,6 +208,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const data = {
     ...rest,
     needsYou: needsYou.map(withId),
+    /** The ids of each row that the person reads. */
+    needsYouRows: twinsOf(needsYou).map((row) => row.map(shortId)),
     expired: hidden?.length ?? expired.length,
     settled: closedByAgent.length,
     ...(hidden ? { expiredGuesses: hidden.map(withId), settledAsks: settled.map(withId) } : {}),

@@ -107,7 +107,11 @@ test("Given more than a screen holds, Then the panel has each question whole, at
   const long = "a sentence that goes on about many things ".repeat(7).trim();
   const many = (count: number, text: string) => ({
     ...FULL,
-    needsYou: Array.from({ length: count }, (_, at) => ({ item: `${at}`, text, via: "list" })),
+    needsYou: Array.from({ length: count }, (_, at) => ({
+      ...FULL.needsYou[0],
+      item: `${at}`,
+      text: `${at} ${text}`,
+    })),
     noted: Array.from({ length: count }, (_, at) => ({ ...FULL.noted[0], item: `n${at}` })),
   });
   const itemsOf = (state: unknown, name = "Needs you") => {
@@ -115,7 +119,9 @@ test("Given more than a screen holds, Then the panel has each question whole, at
     expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(16_384);
     return data.workitCatchUp.sections.find((section) => section.name === name)!.items;
   };
-  expect(itemsOf(many(12, long)).map(({ text }) => text)).toEqual(Array(12).fill(long));
+  expect(itemsOf(many(12, long)).map(({ text }) => text)).toEqual(
+    Array.from({ length: 12 }, (_, at) => `${at} ${long}`),
+  );
   for (const name of ["Needs you", "Noted"]) {
     const items = itemsOf(many(45, "short"), name);
     expect(items).toHaveLength(30);

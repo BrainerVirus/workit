@@ -56,7 +56,7 @@ const hookInput = (io: Io, actor: LedgerActor): HookInput => ({
 });
 
 /** The person's own terminal, not a shell of an agent that has lost its session id. */
-const byPerson = (io: Io, actor: LedgerActor): boolean =>
+export const byPerson = (io: Io, actor: LedgerActor): boolean =>
   !actor.session && atTerminal(io, terminalDeps);
 
 const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
