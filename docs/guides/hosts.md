@@ -72,7 +72,7 @@ workit setup --hosts=codex,opencode --yes
 
 It allows only the delivery and state verbs `git`, `pr`, `ci`, `stack`,
 `release`, `task`, `ledger`, `finding`, `decision`, `worker`,
-`verify-delivery`, `doctor`, `help`, `ps`, `stop` and
+`verify-delivery`, `doctor`, `help`, `ps`, `stop`, `away` and
 `workit --version`, plus `workit check test|lint|typecheck|build|format|docs`
 and `workit lock status|wait`. Never any other `check` or `lock run` (they
 run any command), `grant` (authority), `fanout`,

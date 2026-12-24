@@ -5,7 +5,8 @@
 // the OpenCode plugin's ask-to-allow.
 //
 // `ps` and `stop` (the process registry, #328) list and stop only the
-// processes this session's family owns. Never listed: verbs that run an
+// processes this session's family owns. `away` allows nothing: no gate reads
+// it, and a prompt for it would come just as the person leaves. Never listed: verbs that run an
 // arbitrary command (`check -- <cmd>`, `lock run -- <cmd>`, `run --bg -- <cmd>`,
 // `test-audit`, `fanout check`), change authority
 // (`grant`), install or remove host config (`init`, `upgrade`, `setup`,
@@ -33,6 +34,7 @@ export const WORKIT_ALLOWED_VERBS = [
   "help",
   "ps",
   "stop",
+  "away",
 ] as const;
 
 /**
