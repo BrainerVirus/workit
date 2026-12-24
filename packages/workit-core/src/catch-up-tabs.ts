@@ -219,7 +219,7 @@ const ROOMS = [
   [2, 80],
 ] as const;
 /** So many texts of a tab roll through the small bar, of so many letters. */
-const MAX_ROLL = 5;
+const MAX_ROLL = { needs: 5, now: 3, news: 3 } as const;
 const ROLL_LETTERS = 200;
 /** Of what is over, so many requests stand there at first. */
 const OVER_AT_FIRST = 2;
@@ -396,10 +396,10 @@ const upTo = (items: readonly PanelItem[], max: number, words: Words): PanelItem
       ]
     : [...items];
 
-const rolled = (items: readonly PanelItem[]): PanelTab["roll"] =>
+const rolled = (items: readonly PanelItem[], max: number): PanelTab["roll"] =>
   items
     .filter(({ sign }) => sign !== "none")
-    .slice(0, MAX_ROLL)
+    .slice(0, max)
     .map(({ id, sign, text, note, meta }) => {
       const more = [meta && `, ${meta}`, sign === "bad" && note && `. ${note}`];
       return { item: id, text: plain([text, ...more].filter(Boolean).join(""), ROLL_LETTERS) };
@@ -469,7 +469,7 @@ export const personTabs = (
       count: String(all.filter(isCounted).length || ""),
       none: own.none[id],
       items: [...upTo(all, max, words), ...after],
-      roll: rolled(all),
+      roll: rolled(all, MAX_ROLL[id]),
     });
     const hidden = hiddenLine(state.expired, words).map((text): PanelItem => ({
       id: "hidden",

@@ -18,7 +18,7 @@ const RADIUS = 10;
 /** The content's height at most, and its share of the window's; what is longer scrolls. */
 const TALL = 264;
 const SHARE = 0.4;
-/** A window less wide than this has closer tabs and no words beside them. */
+/** A window less wide than this has closer tabs and nothing beside them. */
 const NARROW = 560;
 /** How long the panel takes to its new height, the light to a tab, and a sign to fill. */
 const GROW = 0.24;
@@ -33,10 +33,10 @@ const OLD = 30;
 const LEAST = 4;
 const LETTERS = 15;
 /** A text longer than its room: how fast it goes by, and how long its start and its end stand. */
-const SPEED = 40;
+const SPEED = 80;
 const REST = 1.3;
-/** So often each long text goes by; a moving text costs the battery, so later it stands, cut. */
-const ROUNDS = 2;
+/** So many rounds with motion, which costs the battery: later a long text stands, cut, and each comes at once. */
+const ROUNDS = 1;
 /** The app's `slide` starts again when it is over; it is taken off at this part of it, 0.4% before the end. */
 const CUT = 0.96;
 /** `slide` counts in widths of what it moves. */
@@ -222,7 +222,10 @@ module.exports = plugin.defineWindow((ctx) => {
       if (height !== windowHeight || width !== windowWidth) {
         windowHeight = height;
         windowWidth = width;
-        task.defer(() => changed.Fire());
+        task.defer(() => {
+          plan();
+          changed.Fire();
+        });
       }
       return null;
     },
@@ -257,12 +260,14 @@ module.exports = plugin.defineWindow((ctx) => {
     line = { ...line, at: at % rows.length, turn: turn + 1, over: 0, gone: 0, run: null };
   };
   const narrow = () => windowWidth < NARROW;
-  const tight = () => narrow() || (room > 0 && room < LEGIBLE);
+  const tight = () => room > 0 && room < LEGIBLE;
+  /** A narrow window has no room for the texts: nothing rolls, and the light stays. */
+  const rolls = () => small.Get() && line.rows.length > 0 && !narrow();
   const calm = () => line.rounds >= ROUNDS && !still();
   /** Seconds until the next step; null when there is none. */
   const wait = () => {
     const { rows, at, rounds, over, run } = line;
-    if (!rows.length || Object.values(halts).some(Boolean)) return null;
+    if (!rolls() || Object.values(halts).some(Boolean)) return null;
     if (run) return run.seconds;
     if (tight() || calm()) return rows.length < 2 ? null : LEAST;
     // One text alone goes by once if it is long, and then stands.
@@ -326,7 +331,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (small.Get()) plan();
     changed.Fire();
   });
-  const roll = (data) => {
+  const roll = (data, sessionId) => {
     const rows = rowsOf(data);
     const id = `${data.id}:${JSON.stringify(rows)}`;
     if (line.id !== id) {
@@ -339,9 +344,10 @@ module.exports = plugin.defineWindow((ctx) => {
         if (same < 0) go(0);
         else line = { ...line, at: same };
       } else {
-        // Nor does the last one's pointer or pause hold this one.
-        Object.assign(halts, { pointer: false, person: false });
-        line = start(id, rows, data.id);
+        // Nor does the last one's pause hold this one, or a pointer on another session's.
+        halts.person = false;
+        if (line.sessionId !== undefined && line.sessionId !== sessionId) halts.pointer = false;
+        line = { ...start(id, rows, data.id), sessionId };
       }
     }
     drawn = true;
@@ -363,6 +369,7 @@ module.exports = plugin.defineWindow((ctx) => {
   // The panel's height while it changes; null: as high as what is in it. The
   // app says how high the new content is once it is drawn (`tall`).
   let moving = null;
+  let moves = 0;
   let body = 0;
   const glide = (to) => {
     const own = moving;
@@ -383,6 +390,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** From the height it has now to that of what comes: to the bar alone, or `opens` from there. */
   const move = (from, { folds = false, opens = false } = {}) => {
+    moves += 1;
     if (still() || (folds && body === 0)) {
       moving = null;
       return;
@@ -399,9 +407,9 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const height = () => moving?.height ?? (small.Get() ? BAR : body + BAR);
   const tall = (found) => {
-    if (found <= 0) return;
-    body = found;
-    if (moving?.waits) glide(found + BAR);
+    if (found <= BAR) return;
+    body = found - BAR;
+    if (moving?.waits) glide(found);
   };
 
   /** The tab that each session's panel shows: the person's choice, or the first one with something in it. */
@@ -424,7 +432,6 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const fold = () => {
     move(height(), { folds: true });
-    halts.pointer = false;
     small.Set(true);
     // The person goes on typing.
     Composer.Focus();
@@ -603,6 +610,7 @@ module.exports = plugin.defineWindow((ctx) => {
         focusable: true,
         cursor: "pointer",
         shrink: false,
+        h: 20,
         px: 5,
         my: -2,
         mr: -5,
@@ -749,8 +757,9 @@ module.exports = plugin.defineWindow((ctx) => {
       {
         key: `view-${tab.id}`,
         w: "full",
+        // Left out, the app takes a fade of its own, with reduced motion too.
         ...(still()
-          ? {}
+          ? { enter: "none", exit: "none" }
           : {
               enter: `fade ${way > 0 ? "slide-left" : "slide-right"} spring:0.14`,
               exit: "fade spring:0.07",
@@ -793,7 +802,6 @@ module.exports = plugin.defineWindow((ctx) => {
               : null,
           ],
         ),
-        ruler(view, `tall-${tab.id}-${cut}`, "y", tall),
       ],
     );
   };
@@ -805,7 +813,9 @@ module.exports = plugin.defineWindow((ctx) => {
    * own, as wide by the same words, unseen, and the tabs come after it, raised.
    */
   const tabBar = (view, data, sessionId, lit) => {
-    const glides = !still() && !narrow();
+    const glides = !still() && !narrow() && !(small.Get() && calm());
+    // Raised and cut parts are drawn apart, which a text that goes by pays with each frame.
+    const raised = glides && !(small.Get() && (line.run || line.gone > 0));
     const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, gap: 6, align: "center" };
     const name = (text, own) =>
       ui.text(text, {
@@ -861,7 +871,7 @@ module.exports = plugin.defineWindow((ctx) => {
       [
         ui.row({ key: "under" }, under),
         ui.frame(
-          { key: "over", direction: "row", focusGroup: true, raise: true, pin: { left: 0, top: 0 } },
+          { key: "over", direction: "row", focusGroup: true, raise: raised, pin: { left: 0, top: 0 } },
           tabs,
         ),
       ],
@@ -897,7 +907,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const rolling = (view, data, sessionId) => {
     const { rows, at, turn, over, gone, run } = line;
-    const moves = !tight() && !calm();
+    const glides = !tight() && !calm();
     return ui.row(
       {
         key: "roll",
@@ -921,7 +931,8 @@ module.exports = plugin.defineWindow((ctx) => {
             w: "full",
             h: TAB,
             align: "center",
-            ...(still() ? {} : { enter: "fade slide-up spring:0.22" }),
+            enter: still() || calm() ? "none" : "fade slide-up spring:0.2",
+            exit: "none",
             ...(calm()
               ? {}
               : { scrollX: true, onScroll: view.Handler(({ maxX }) => measured(turn, maxX)) }),
@@ -934,8 +945,8 @@ module.exports = plugin.defineWindow((ctx) => {
           plan();
           changed.Fire();
         }),
-        moves && (run || gone > 0) ? fade("left", 90) : null,
-        moves && (run || gone < over) ? fade("right", 270) : null,
+        glides && (run || gone > 0) ? fade("left", 90) : null,
+        glides && (run || gone < over) ? fade("right", 270) : null,
       ],
     );
   };
@@ -986,7 +997,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const toggles = isSmall ? words.open : words.small;
     return ui.row({ key: "bar", w: "full", h: BAR, px: SIDE, align: "center" }, [
       tabBar(view, data, sessionId, lit),
-      isSmall && line.rows.length > 0 ? rolling(view, data, sessionId) : ui.spacer({ key: "gap" }),
+      rolls() ? rolling(view, data, sessionId) : ui.spacer({ key: "gap" }),
       isSmall || narrow()
         ? null
         : ui.text(data.away, {
@@ -1000,7 +1011,7 @@ module.exports = plugin.defineWindow((ctx) => {
             color: "text-faint",
             help: data.title,
           }),
-      isSmall && line.rows.length > 0 && !tight() ? pauseButton(view, words) : null,
+      rolls() && !tight() ? pauseButton(view, words) : null,
       ui.iconButton({
         key: "size",
         icon: "chevron-down",
@@ -1009,7 +1020,7 @@ module.exports = plugin.defineWindow((ctx) => {
         shrink: false,
         onPress: view.Handler(() => {
           if (!small.Get()) return fold();
-          unfold(sessionId, line.rows[line.at]?.tab);
+          unfold(sessionId, rolls() ? line.rows[line.at].tab : undefined);
           look(sessionId);
         }),
         rotate: 180 * (isSmall ? turned : 1 - turned),
@@ -1020,7 +1031,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const panel = (view, data, sessionId) => {
     const isSmall = small.Get();
     const tab = tabOf(data, sessionId);
-    const lit = isSmall && line.rows.length > 0 ? line.rows[line.at].tab : tab.id;
+    const lit = rolls() ? line.rows[line.at].tab : tab.id;
+    const cuts = isSmall && !moving ? {} : { clip: RADIUS };
     return ui.frame(
       {
         key: "panel",
@@ -1036,13 +1048,16 @@ module.exports = plugin.defineWindow((ctx) => {
       },
       [
         // Its foot stays where it is: what is cut while it moves is the top.
-        ui.box({ key: "frame", w: "full", clip: RADIUS, ...(moving ? { h: moving.height } : {}) }, [
+        ui.box({ key: "frame", w: "full", ...cuts, ...(moving ? { h: moving.height } : {}) }, [
           ui.col({ key: "in", ...(moving ? { pin: { left: 0, right: 0, bottom: 0 } } : { w: "full" }) }, [
             // What goes when another tab comes may be higher: not over the bar.
-            ui.box({ key: "views", w: "full", clip: true }, [
+            ui.box({ key: "views", w: "full", ...(cuts.clip ? { clip: true } : {}) }, [
               isSmall && !moving?.folds ? null : content(view, data, sessionId, tab),
             ]),
             bar(view, data, sessionId, lit),
+            // As high as both: the app tells nothing of a box of which it draws no part,
+            // nor a second time of one that is as high as before, so each has its own key.
+            isSmall ? null : ruler(view, `tall-${moves}`, "y", tall),
           ]),
         ]),
       ],
@@ -1056,7 +1071,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const data = open.Get()[sessionId];
       // Nothing to show yet: no bar, but for the person who asked.
       const shows = data !== undefined && (data.asked === true || !isEmpty(data));
-      if (shows && small.Get()) roll(data);
+      if (shows && small.Get()) roll(data, sessionId);
       // A panel that goes from under the pointer does not say that it left.
       else if (!shows) halts.pointer = false;
       const version = [sessionId, themeKey(), open, small, changed]

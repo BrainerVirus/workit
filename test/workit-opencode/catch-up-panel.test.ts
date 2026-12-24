@@ -778,6 +778,10 @@ test("Given windows of any size, Then the content takes at most 264 points and t
   expect(shown(host)).toEndWith("Needs you | 2 | Now | 4 | What’s new | 5");
   go(host, "size");
   expect(shown(host)).toBe("Needs you | 2 | Now | 4 | What’s new | 5");
+  expect(host.waits()).toBe(0);
+  // Wider again, the texts are back.
+  host.size({ width: 900 });
+  expect(shown(host)).toEndWith("5 | Release 2.4.0?");
 });
 
 test("Given markup, a link or a placeholder in an item, Then it is drawn as the text it is", () => {
@@ -908,6 +912,14 @@ const measure = (host: Host, over: number, width = 200): void => {
   keyed(drawn, "room").props.onScroll({ maxX: 4000 - width });
   keyed(drawn, "roll").children[0].props.onScroll({ x: 0, maxX: over });
 };
+const moving = (host: Host): Node[] =>
+  all(host.draw("ses_a")).filter(
+    ({ props }) =>
+      props.loop ||
+      props.matched ||
+      // A count comes with a roll only when it is another one.
+      (!props.key?.startsWith("count-") && (props.enter ?? "none") !== "none"),
+  );
 const looped = (host: Host): string | undefined =>
   all(host.draw("ses_a")).find(({ props }) => props.loop)?.props.loop;
 
@@ -944,16 +956,16 @@ test("Given the small bar, When a tab, the text or its button is pressed, Then t
 
 test("Given a text longer than its room, Then it stands, goes by once to its end, stands, and the next one comes", () => {
   const host = small(LONG_FIRST());
-  measure(host, 400);
+  measure(host, 800);
   expect(looped(host)).toBeUndefined();
   host.pass(1.4);
-  // 40 points a second; the app counts in widths of a box of 100, and stops it itself.
+  // 80 points a second; the app counts in widths of a box of 100, and stops it itself.
   const [, seconds, across] = looped(host)!.split(":").map(Number);
   expect(seconds).toBeGreaterThan(10);
-  expect(across).toBe(-4);
+  expect(across).toBe(-8);
   host.pass(10);
   expect(looped(host)).toBeUndefined();
-  expect(keyed(host.draw("ses_a"), "gone").props.offset.x).toBe(-400);
+  expect(keyed(host.draw("ses_a"), "gone").props.offset.x).toBe(-800);
   host.pass(1.3);
   expect(rolls(host)[1]).toBe("short");
 });
@@ -975,7 +987,7 @@ test("Given the pointer, a pause, a hidden window or one that is not the active 
   };
   for (const [name, [stop, start]] of Object.entries(halts)) {
     const host = small(LONG_FIRST());
-    measure(host, 400);
+    measure(host, 800);
     host.pass(1.3 + 5);
     expect(looped(host), name).toBeDefined();
     stop(host);
@@ -983,8 +995,8 @@ test("Given the pointer, a pause, a hidden window or one that is not the active 
     expect(looped(host), name).toBeUndefined();
     // About half of the way after half of the time.
     const { x } = keyed(host.draw("ses_a"), "gone").props.offset;
-    expect(x, name).toBeLessThan(-150);
-    expect(x, name).toBeGreaterThan(-250);
+    expect(x, name).toBeLessThan(-300);
+    expect(x, name).toBeGreaterThan(-500);
     host.pass(60);
     expect(keyed(host.draw("ses_a"), "gone").props.offset.x, name).toBe(x);
     start(host);
@@ -995,22 +1007,21 @@ test("Given the pointer, a pause, a hidden window or one that is not the active 
   }
 });
 
-test("Given two rounds, Then a long text goes by no more but stands, cut, also when only a time went on; new words and a pause that ends start two rounds anew", async () => {
+test("Given one round, Then a long text goes by no more but stands, cut, also when only a time went on; new words and a pause that ends start anew", async () => {
   const later = () => {
     const host = small(LONG_FIRST());
-    for (const round of [1, 2]) {
-      measure(host, 40);
-      host.pass(1.3);
-      expect(looped(host), `round ${round}`).toBeDefined();
-      host.pass(1 + 1.3 + 4.01);
-    }
+    measure(host, 40);
+    host.pass(1.3);
+    expect(looped(host)).toBeDefined();
+    host.pass(1 + 1.3 + 4.01);
     return host;
   };
   const cut = (host: Host) => keyed(host.draw("ses_a"), "cut");
   const host = later();
-  for (let round = 3; round < 6; round += 1) {
+  for (let round = 2; round < 5; round += 1) {
     expect(cut(host).props.fadeOut).toBe(true);
-    expect(looped(host)).toBeUndefined();
+    // Nothing of it moves any more.
+    expect(moving(host)).toEqual([]);
     host.pass(4);
     expect(rolls(host)[1]).toBe("short");
     host.pass(4);
@@ -1031,33 +1042,36 @@ test("Given reduced motion, Then a long text goes on by what is in view, and not
   const host = small(LONG_FIRST());
   host.is.reduced = true;
   void host.fire("reduced", true);
-  const moves = () =>
-    all(host.draw("ses_a")).filter(
-      ({ props }) => props.loop || props.matched || (props.enter ?? "none") !== "none",
-    );
   measure(host, 300, 200);
   const at: number[] = [];
   while (rolls(host)[1] !== "short") {
-    expect(moves()).toEqual([]);
+    expect(moving(host)).toEqual([]);
     at.push(-(keyed(host.draw("ses_a"), "gone")?.props.offset.x ?? 0));
     host.pass(5);
   }
   // Each step leaves something of the last one in view.
   expect([...new Set(at)]).toEqual([0, 160, 300]);
   go(host, "size");
-  expect(moves()).toEqual([]);
+  expect(moving(host)).toEqual([]);
   expect(keyed(host.draw("ses_a"), "frame").props.h).toBeUndefined();
 });
 
 test("Given a bar that opens, folds or gets another tab, Then its height goes from the one it has to the one the app tells, and is the content's own afterwards", async () => {
   const host = small();
   const height = () => keyed(host.draw("ses_a"), "frame").props.h;
-  const tell = (tab: string, high: number) =>
-    keyed(host.draw("ses_a"), `tall-${tab}-false`).props.onScroll({ maxY: 4000 - high });
+  /** The app tells the height of a box once: of the one that was there before it says nothing. */
+  const told = new Set<string>();
+  const tell = (high: number) => {
+    const { key, onScroll } = all(host.draw("ses_a")).find(({ props }) =>
+      props.key?.startsWith("tall-"),
+    )!.props;
+    if (!told.has(key)) onScroll({ maxY: 4000 - high });
+    told.add(key);
+  };
   expect(height()).toBeUndefined();
   go(host, "size");
   expect(height()).toBe(40);
-  tell("needs", 108);
+  tell(148);
   await settle();
   expect(height()).toBeUndefined();
   go(host, "tab-now");
@@ -1071,6 +1085,24 @@ test("Given a bar that opens, folds or gets another tab, Then its height goes fr
   await settle();
   expect(height()).toBeUndefined();
   expect(shown(host)).not.toContain("the chart | 4 min");
+  // Opened again, it glides again.
+  go(host, "size");
+  expect(height()).toBe(40);
+  tell(148);
+  await settle();
+  expect(height()).toBeUndefined();
+});
+
+test("Given the pointer on the panel, When it is made small under it, Then the text stands until the pointer goes", () => {
+  const host = big(SHORT());
+  keyed(host.draw("ses_a"), "panel").props.onHover({ entered: true });
+  host.is.reduced = true;
+  go(host, "size");
+  host.pass(20);
+  expect(rolls(host)[1]).toBe("Change the lab password");
+  keyed(host.draw("ses_a"), "panel").props.onHover({ entered: false });
+  host.pass(4);
+  expect(rolls(host)[0]).toBe("now");
 });
 
 test("Given one text alone, Then no timer waits; a long one goes by once", () => {
@@ -1082,7 +1114,7 @@ test("Given one text alone, Then no timer waits; a long one goes by once", () =>
   host.pass(1.4);
   expect(looped(host)).toBeDefined();
   host.pass(60);
-  measure(host, 80);
+  host.draw("ses_a");
   expect(host.waits()).toBe(0);
   expect(keyed(host.draw("ses_a"), "gone")).toBeUndefined();
 });
@@ -1210,7 +1242,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "42c180774206495ab640828f94fb2038819003206c54158bc20adc6683b6c5c4";
+const HASH = "d0142ce46c5894395e2b47d7aa1e39de56f32f468d25977f3567994fdfe7d65f";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
