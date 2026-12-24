@@ -392,6 +392,34 @@ export const editConfigFile = <T>(file: string, edit: (open: OpenConfigFile) => 
   }
 };
 
+/**
+ * Every key config.json may have, as its schema says (core/config-schemas.ts; a
+ * test holds both equal): a rewrite keeps each one it does not set.
+ */
+export const CONFIG_KEYS = [
+  "$schema",
+  "locale",
+  "localeOptions",
+  "branchPolicy",
+  "commitPolicy",
+  "updates",
+  "catchUp",
+  "idleServers",
+] as const;
+
+/** What `raw` has of CONFIG_KEYS, in that order; nothing of a file that cannot be read. */
+const knownKeys = (raw: string | null): Record<string, unknown> => {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw ?? "{}");
+  } catch {
+    return {};
+  }
+  if (!isConfigObject(data)) return {};
+  const file = data as Record<string, unknown>;
+  return Object.fromEntries(CONFIG_KEYS.flatMap((key) => (key in file ? [[key, file[key]]] : [])));
+};
+
 /** A rewrite keeps the file's `"$schema"` first (setup writes it; core/config-schemas.ts). */
 export const writeConfig = (config: ToolkitConfig): void => {
   const file = path.join(configDir(), "config.json");
@@ -403,13 +431,7 @@ export const writeConfig = (config: ToolkitConfig): void => {
       if (current.status === "malformed") throw new Error(current.error);
       next = mergeConfigValues(input, current.config ?? DEFAULTS);
     }
-    let schema: unknown;
-    try {
-      schema = (JSON.parse(raw ?? "{}") as { $schema?: unknown }).$schema;
-    } catch {
-      schema = undefined;
-    }
-    const document = schema === undefined ? next : { $schema: schema, ...next };
+    const document = { ...knownKeys(raw), ...next };
     write(JSON.stringify(document, null, 2) + "\n");
   });
 };

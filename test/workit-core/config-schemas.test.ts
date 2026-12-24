@@ -2,9 +2,15 @@
 // packages/workit-core/schemas/, stricter than the lenient readers so an
 // editor underlines what Workit would warn about and ignore.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import Ajv from "ajv";
+import {
+  CONFIG_KEYS,
+  mergeConfigValues,
+  readConfig,
+  writeConfig,
+} from "@/packages/workit-core/src/core/config";
 import {
   CONFIG_SCHEMA_FILES,
   SCHEMA_KEYWORDS,
@@ -14,6 +20,7 @@ import {
   withSchemaRef,
 } from "@/packages/workit-core/src/core/config-schemas";
 import { validateWorkspacesDocument } from "@/packages/workit-core/src/core/workspaces";
+import { useConfigHome } from "@/test/shared/grant-home";
 
 const SCHEMAS_DIR = path.join(import.meta.dir, "../../packages/workit-core/schemas");
 const URL = "https://unpkg.com/@workit-dev/core/schemas/workspaces.json";
@@ -239,4 +246,28 @@ describe("withSchemaRef", () => {
     expect(Object.keys(out)).toEqual(["$schema", "provider"]);
     expect(out.$schema).toBe("./my-schema.json");
   });
+});
+
+test("Given every key the config.json schema knows, When a setting is written, Then each one is still there", () => {
+  const home = useConfigHome("workit-config-keys-");
+  try {
+    const { properties } = JSON.parse(renderConfigSchema("config.json")) as {
+      properties: Record<string, unknown>;
+    };
+    expect([...CONFIG_KEYS].toSorted()).toEqual(Object.keys(properties).toSorted());
+    const file = path.join(home.configDir, "config.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ $schema: "x", locale: "en", idleServers: "off", catchUp: "off" }),
+    );
+    writeConfig(mergeConfigValues({ locale: "es-CL" }, readConfig()));
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+      $schema: "x",
+      locale: "es-CL",
+      idleServers: "off",
+      catchUp: "off",
+    });
+  } finally {
+    home.restore();
+  }
 });
