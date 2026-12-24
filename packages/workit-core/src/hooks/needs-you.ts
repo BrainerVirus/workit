@@ -403,12 +403,20 @@ const noteOf = (open: readonly OpenAsk[], left: readonly OpenAsk[]): string => {
   ].join("\n");
 };
 
+/** When the session's notes are used up: only the ids, since nothing else would say it. */
+const shortNote = (left: readonly OpenAsk[]): string => {
+  const ids = left.slice(0, LEFT_LINES).map((ask) => `[${shortId(ask)}]`);
+  const more = left.length > ids.length ? ` and ${left.length - ids.length} more` : "";
+  return `Workit: hidden from the user as answered: ${ids.join(" ")}${more} (workit catch-up --expired). Still open? List them again.`;
+};
+
 /**
  * What the agent is told when the person writes: the open items with their ids,
  * in at most ten lines and 800 characters, and once those that it left out after
  * the person wrote. Only when the open set is another one than at the last note, a
  * guess is about to expire, or the agent lost that note (`forgetNote`), and only
- * until the session's notes reach SESSION_CHARS.
+ * until the session's notes reach SESSION_CHARS; then a hidden item still gets
+ * its one line.
  * `message` is the host's id of the message, so two plugin instances tell it once.
  */
 export function openAsksNote(
@@ -431,7 +439,6 @@ export function openAsksNote(
     // An earlier version left no `left`: what the rule for its rows hides is news.
     if (!last || again || (!last.due && last.left !== undefined)) return null;
     const { spent = 0 } = last;
-    if (spent >= SESSION_CHARS) return null;
     const read = asksInSession(input.cwd, at.session);
     if (!read.ok) return null;
     const { open, expired } = read.value;
@@ -440,7 +447,8 @@ export function openAsksNote(
     const left = answered.filter((ask) => !heard.has(shortId(ask)));
     const told = open.map((ask) => ask.item).join(" ");
     const same = last.told === told && !open.some((ask) => ask.expiring);
-    const note = left.length || (!same && open.length) ? noteOf(same ? [] : open, left) : null;
+    const full = left.length || (!same && open.length) ? noteOf(same ? [] : open, left) : null;
+    const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {
       ...last,
       // Only a guess and an old item change by themselves, with the messages of the person.

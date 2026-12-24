@@ -275,6 +275,72 @@ test("Given an item that an answer left out, When the person writes, Then the ag
   expect(open(input.cwd)[1]).toMatchObject({ item, text: "Blue or green?" });
 });
 
+test("Given a hidden or a closed item, When it is said again without its recommendation, Then it keeps the old one; a new one replaces it", () => {
+  const input = inputOf(repo());
+  const again = (...items: string[]) => {
+    recordAnswerAsks(input, list(...items));
+    return open(input.cwd).find(({ text }) => text === BLUE)?.recommend;
+  };
+  expect(again(COLOR)).toBe("blue");
+  recordPersonSeen(input, "later");
+  expect(again(PASSWORD)).toBeUndefined();
+  expect(again(PASSWORD, BLUE)).toBe("blue");
+  const ask = open(input.cwd).find(({ text }) => text === BLUE);
+  if (ask) settleAsk(input.cwd, { host: "cli", session: null, agentId: null }, ask);
+  expect(again(PASSWORD, BLUE)).toBe("blue");
+  expect(again(PASSWORD, `${BLUE} (I recommend: green)`)).toBe("green");
+});
+
+/** What an earlier version left beside its marker: no list of what was hidden. */
+const oldNote = (input: HookInput) => {
+  recordAnswerAsks(input, list("Something"));
+  openAsksNote(input, "go on");
+  const hooks = path.join(input.cwd, ".git", "workit", "hooks");
+  const name = readdirSync(hooks).find((each) => each.endsWith(".asks"));
+  fs.writeFileSync(
+    path.join(hooks, String(name)),
+    JSON.stringify({ due: false, told: "", spent: 9 }),
+  );
+};
+
+test("Given items of an earlier version that get hidden, When no other note is due, Then the agent hears of each once, also of one that a later message hides", () => {
+  const input = inputOf(repo());
+  oldNote(input);
+  oldLedger(input.cwd, ["Alpha?", null, null, null, null, "Bravo?", null]);
+  const first = openAsksNote(input, "go on") ?? "";
+  expect(first).toContain('"Alpha?"');
+  expect(first).toContain("left them out");
+  for (let turn = 0; turn < 3; turn++) {
+    expect(openAsksNote(input, "go on") ?? "").not.toContain("Alpha");
+    oldLedger(input.cwd, [null]);
+  }
+  expect(openAsksNote(input, "go on")).toContain('"Bravo?"');
+  expect(reads(() => expect(openAsksNote(input, "go on")).toBeNull())).toBeLessThanOrEqual(1);
+  expect(reads(() => openAsksNote(input, "go on"))).toBe(0);
+});
+
+test("Given a session whose notes are used up, When an item is hidden, Then the agent still hears of it once, in one short line", () => {
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(COLOR, PASSWORD));
+  openAsksNote(input, "go on");
+  const hooks = path.join(input.cwd, ".git", "workit", "hooks");
+  const file = path.join(hooks, String(readdirSync(hooks).find((name) => name.endsWith(".asks"))));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), spent: 16_000 }),
+  );
+  const [{ item }] = open(input.cwd);
+  recordPersonSeen(input, "blue");
+  recordAnswerAsks(input, list(PASSWORD));
+  const note = openAsksNote(input, "and now?") ?? "";
+  expect(note).toContain(`[${item.slice(0, 6)}]`);
+  expect(note).not.toContain("\n");
+  expect(note.length).toBeLessThan(200);
+  expect(openAsksNote(input, "and now?")).toBeNull();
+  recordAnswerAsks(input, list(PASSWORD, "Pick a layout"));
+  expect(openAsksNote(input, "and now?")).toBeNull();
+});
+
 test("Given many open items and many left out, When the person writes, Then the note has at most ten lines and 800 characters", () => {
   const input = inputOf(repo());
   const many = (word: string) =>
