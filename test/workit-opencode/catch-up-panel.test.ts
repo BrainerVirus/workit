@@ -201,7 +201,6 @@ const app = (saved: Saved = {}) => {
     },
     Composer: {
       Submitted: signal("submitted"),
-      FocusChanged: signal("composer-focus"),
       Quotable: () => is.quotable,
       Focus: note("focus the message box"),
       AttachQuote: note("quote"),
@@ -262,6 +261,7 @@ const app = (saved: Saved = {}) => {
       return { Fire: () => void version++, Version: () => version };
     },
     CreateEditor: () => ({
+      KeyPressed: signal("comment-key"),
       Text: () => editor.text,
       SetText: (text: string) => void (editor.text = text),
     }),
@@ -550,16 +550,12 @@ test("Given an item longer than the chip, Then it stands, goes by once to its en
   expect(shown(host)).toBe("Needs you 2/2 short");
 });
 
-test("Given the pointer, the keyboard, a pause or a hidden window, Then the chip stands where it is and no timer waits, and goes on afterwards", () => {
+test("Given the pointer, a pause or a hidden window, Then the chip stands where it is and no timer waits, and goes on afterwards", () => {
   const chip = (host: ReturnType<typeof app>) => keyed(host.draw("ses_a"), "chip").props;
   const halts: Record<string, [(host: ReturnType<typeof app>) => void, typeof chip]> = {
     pointer: [
       (host) => chip(host).onHover({ entered: true }),
       (host) => chip(host).onHover({ entered: false }),
-    ],
-    keyboard: [
-      (host) => keyed(host.draw("ses_a"), "row0").props.onScroll({ y: 0, maxY: 1 }),
-      (host) => host.fire("composer-focus", true) as never,
     ],
     pause: [
       (host) => press(host.draw("ses_a"), "Stop here"),
@@ -592,9 +588,24 @@ test("Given the pointer, the keyboard, a pause or a hidden window, Then the chip
   }
 });
 
-test("Given the first drawing, where the box of the chip is scrolled to its end, Then that is not the keyboard", () => {
-  const host = small(SHORT);
-  keyed(host.draw("ses_a"), "row0").props.onScroll({ y: 1, maxY: 1 });
+test("Given a paused chip, When a turn takes an answered question off, Then it stays paused at its item; an arrow key pauses too, and a new panel goes", async () => {
+  const host = app({ small: true });
+  host.message("ses_a", SHORT);
+  host.pass(4);
+  press(host.draw("ses_a"), "Stop here");
+  const [needs, done] = SHORT.workitCatchUp.sections as { name: string; items: object[] }[];
+  host.server.answer = panelOf([{ ...needs, items: needs.items.slice(1) }, done], { waiting: 1 });
+  await host.fire("session-changed", { id: "ses_a", busy: true });
+  await host.fire("session-changed", { id: "ses_a", busy: false });
+  expect(shown(host)).toBe("Needs you 1/1 A color?");
+  expect(host.waits()).toBe(0);
+  press(host.draw("ses_a"), "Go on");
+  expect(host.waits()).toBe(1);
+  keyed(host.draw("ses_a"), "chip").props.onKey({ keyName: "ArrowRight" });
+  expect(shown(host)).toBe("Done 1/1 + a chart");
+  expect(host.waits()).toBe(0);
+  host.message("ses_a", SHORT);
+  expect(shown(host)).toStartWith("Needs you 1/2");
   expect(host.waits()).toBe(1);
 });
 
@@ -707,6 +718,11 @@ test("Given an item, When it is quoted, Then it goes whole and without marks to 
     ],
     ["focus the message box"],
   ]);
+  // One Escape closes the box: the field hands it over instead of taking it.
+  const box = host.popover({ text: "x", words });
+  expect(keyed(box, "comment").props.keys).toEqual(["Escape"]);
+  void host.fire("comment-key", "Escape");
+  expect(host.did.splice(0)).toEqual([["close"]]);
   expect(host.draw("ses_a")).not.toBeNull();
   host.is.quotable = false;
   expect(keyed(host.draw("ses_a"), "quote-0-0")).toBeUndefined();
@@ -802,7 +818,7 @@ test("Given a question that may be none, Then its sign stands with the marks, wh
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "6c27ba740ae307d5aa6b637a7b2f43dc43f124e50a5247d4529581951755f34f";
+const HASH = "87879d501dc0943800b6278d890d63982acb3c8be3a86d570dc6fa94b204abcd";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART).toSorted();

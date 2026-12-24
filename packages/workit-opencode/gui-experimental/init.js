@@ -186,15 +186,21 @@ module.exports = plugin.defineWindow((ctx) => {
   // What the chip shows. `over`: how much of the text does not fit; `gone`: how
   // much of that went by. One timer at most, and none while it stands still.
   const App = ctx.GetService("App");
-  const start = (id, rows) => ({ id, rows, at: 0, turn: 0, over: 0, gone: 0, run: null });
+  const start = (id, rows, panel) => ({
+    id,
+    rows,
+    panel,
+    at: 0,
+    turn: 0,
+    over: 0,
+    gone: 0,
+    run: null,
+  });
   let line = start("", []);
   let width = 0;
   let timer = null;
   let drawn = false;
-  const halts = { pointer: false, focus: false, person: false, hidden: false };
-  /** Whether `focusCatcher` was scrolled; it starts anew, with the next number, when the person types again. */
-  let scrolled = false;
-  let visits = 0;
+  const halts = { pointer: false, person: false, hidden: false };
   /** The item to show in the panel that the chip opens. */
   let target = null;
 
@@ -274,14 +280,6 @@ module.exports = plugin.defineWindow((ctx) => {
     plan();
     changed.Fire();
   });
-  Composer.FocusChanged.Connect((focused) => {
-    if (!focused || !scrolled) return;
-    scrolled = false;
-    visits += 1;
-    changed.Fire();
-    halt("focus", false);
-  });
-
   const choose = (sessionId, value) => {
     const { small: _own, ...data } = open.Get()[sessionId];
     put(sessionId, data);
@@ -290,13 +288,12 @@ module.exports = plugin.defineWindow((ctx) => {
   const fold = (sessionId) => {
     target = null;
     choose(sessionId, true);
-    // The person goes on typing; the chip would stand still while it had the keyboard.
+    // The person goes on typing.
     Composer.Focus();
   };
   const unfold = (sessionId) => {
     cancel();
     halts.pointer = false;
-    halts.focus = false;
     target = itemKey(line.rows[line.at].section, line.rows[line.at].nth);
     choose(sessionId, false);
     task.spawn(async () => {
@@ -404,6 +401,7 @@ module.exports = plugin.defineWindow((ctx) => {
   // card does, so with a comment the quote stands under it on one of those.
   const Popover = ctx.GetService("Popover");
   const comment = ctx.CreateEditor("");
+  comment.KeyPressed.Connect(() => Popover.Close());
   const attach = ({ text, words }) => {
     const own = comment.Text().trim();
     Popover.Close();
@@ -450,6 +448,8 @@ module.exports = plugin.defineWindow((ctx) => {
               key: "comment",
               editor: comment,
               variant: "bare",
+              // Of its own the field only gives up the keyboard, and the box stays.
+              keys: ["Escape"],
               label: data.words.comment,
               placeholder: data.words.comment,
               grow: 1,
@@ -589,32 +589,6 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   };
 
-  /**
-   * The app tells nobody that the keyboard came to an element, but it scrolls to
-   * it. So the chip stands one point too low in a box of its own, and a scroll
-   * is the keyboard. A wheel does it too, but only under the pointer.
-   */
-  const focusCatcher = (view, children) =>
-    ui.col(
-      {
-        key: `row${visits}`,
-        w: "full",
-        h: ROW,
-        ...(halts.focus ? {} : { scrollY: true, stickBottom: true }),
-        onScroll: view.Handler(({ y, maxY }) => {
-          if (y >= maxY) return;
-          scrolled = true;
-          if (!halts.pointer) halt("focus", true);
-        }),
-      },
-      [
-        ui.row(
-          { key: "in", w: "full", h: ROW + 1, pt: 1, pr: 5, shrink: false, align: "start" },
-          children,
-        ),
-      ],
-    );
-
   const HEAD = { size: 13, weight: "semibold", color: INK };
   const chip = (view, data, dismiss, sessionId) => {
     const { rows, at, turn, over, gone, run } = line;
@@ -635,13 +609,15 @@ module.exports = plugin.defineWindow((ctx) => {
         onKey: view.Handler(({ keyName }) => {
           if (keyName === "Escape") return dismiss();
           go(at + (keyName === "ArrowUp" || keyName === "ArrowLeft" ? -1 : 1));
+          // Whoever goes by hand reads on; the pause button lets it go on.
+          halts.person = true;
           plan();
           changed.Fire();
         }),
         onHover: view.Handler(({ entered }) => halt("pointer", entered === true)),
       },
       [
-        focusCatcher(view, [
+        ui.row({ key: "in", w: "full", h: ROW, pr: 5, align: "start" }, [
           ui.row(
             {
               key: "line",
@@ -731,9 +707,19 @@ module.exports = plugin.defineWindow((ctx) => {
         const id = `${data.id}:${JSON.stringify(data.sections)}`;
         if (line.id !== id) {
           cancel();
-          // Nor does the last chip's pointer or pause hold this one.
-          Object.assign(halts, { pointer: false, focus: false, person: false });
-          line = start(id, rowsOf(data));
+          const rows = rowsOf(data);
+          if (line.panel === data.id) {
+            // The same panel with less in it: the person reads on where they are.
+            const text = line.rows[line.at]?.text;
+            const at = rows.findIndex((each) => each.text === text);
+            line = { ...line, id, rows };
+            if (at < 0) go(0);
+            else line = { ...line, at };
+          } else {
+            // Nor does the last chip's pointer or pause hold this one.
+            Object.assign(halts, { pointer: false, person: false });
+            line = start(id, rows, data.id);
+          }
         }
         drawn = true;
         // Only when there is a step to come: a deferred call draws again.
