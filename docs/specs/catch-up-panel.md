@@ -20,6 +20,8 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | The pointer is on it | yes | `onHover` |
 | The keyboard is on it | **no event** | `Composer.FocusChanged` tells only about the message box. Found: the app scrolls a scroll box to what gets the keyboard. So the row stands one point too low in such a box, and the scroll is the sign |
 | A value over restarts | yes | `Store.Value`, named under `[[stores]]`; asks for no capability |
+| A chip in the row of the app's own chips ("2 subagents") | in part | `AddComposerPill`: the app places it right of its own pill, or at the left when alone, and draws it: one label, cut with "…" at 280 points, an icon, a click or a menu. No own drawing in it, so no rolling text; no event for the pointer or the keyboard |
+| An own chip floated into that row | in part | from `composer.before`, with height 0 and `pin: { bottom: 10 }`. Nothing tells how wide the app's pills are, so it cannot be set right beside them |
 | What is selected in a text | **no** | `selectable` lets the person copy; no event and no reading, for one text or for several |
 | A quote for the message | yes | `Composer.AttachQuote({ text, label, source })` puts the app's own card into the message box, and the keyboard after it. A click on the card opens the app's field for a comment. The part cannot open that field, nor put it beside the item. `Composer.Quotable()` says whether a quote is possible |
 
