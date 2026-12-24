@@ -1,12 +1,12 @@
 // #1336: a test that opens the store of the checkout it runs from fails,
 // named. Each case is an inner `bun test` run with this repo's preloads, aimed
 // at the store of a throwaway "checkout", so the real one is never touched.
-import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { comparingStore } from "@/scripts/test";
+import { bunTest, comparingStore } from "@/scripts/test";
 import { storeOf } from "@/test/shared/store-dir";
 import { spawnHeavyTimeout, windowsScaled } from "@/test/shared/timeouts";
 
@@ -158,6 +158,52 @@ test("Given another session that writes to the same store during the run, Then t
   }
 });
 
+test.each([
+  ["bun-sqlite", `new (process.getBuiltinModule("bun:sqlite").Database)(FILE)`],
+  ["bun-write", `void Bun.write(FILE, "x")`],
+  ["bun-file", `void Bun.write(Bun.file(FILE), "x")`],
+  [
+    "node-sqlite",
+    `spawnSync("node", ["-e", "new (process.getBuiltinModule('node:sqlite').DatabaseSync)(process.argv[1])", FILE], { env: process.env, timeout: 20_000 })`,
+  ],
+])(
+  "Given a test that opens a file of the store without node:fs (%s), Then its run fails and names it",
+  (name, call) => {
+    const body = `const FILE = ${js(path.join(store, "store.db"))}; try { ${call}; } catch {}`;
+    expectNamed(name, inner(name, body));
+  },
+);
+
+test("Given a tier in GitHub Actions whose test writes the store through a child without the guard, Then bunTest fails; elsewhere it does not compare", () => {
+  const code = `require("node:fs").mkdirSync(${js(store)}, { recursive: true })`;
+  const file = path.join(dir, "tier.test.ts");
+  writeFileSync(
+    file,
+    `import { expect, test } from "bun:test";
+     import { spawnSync } from "node:child_process";
+     test("inner", () => {
+       const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot };
+       expect(spawnSync(process.execPath, ["-e", ${js(code)}], { env, timeout: 20_000 }).status).toBe(0);
+     }, 60_000);\n`,
+  );
+  const before = process.env.GITHUB_ACTIONS;
+  const tier = (actions: string) => {
+    process.env.GITHUB_ACTIONS = actions;
+    try {
+      return bunTest([file], () => store);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  };
+  try {
+    expect(tier("true")).toBe(1);
+    expect(tier("false")).toBe(0);
+  } finally {
+    if (before === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = before;
+  }
+});
+
 test("Given a CI tier that changes the store, Then the comparison fails it; an unchanged store keeps the tier's status", () => {
   const compared = path.join(dir, "compared");
   expect(comparingStore(compared, () => 0)).toBe(0);
@@ -168,7 +214,13 @@ test("Given a CI tier that changes the store, Then the comparison fails it; an u
   };
   expect(comparingStore(compared, () => write("a"))).toBe(1);
   expect(comparingStore(compared, () => write("longer"))).toBe(1);
-  expect(comparingStore(compared, () => 0)).toBe(0);
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect(comparingStore(compared, () => 0)).toBe(0);
+    expect(log.mock.calls).toEqual([["store unchanged (3 entries)"]]);
+  } finally {
+    log.mockRestore();
+  }
   expect(comparingStore(compared, () => 3)).toBe(3);
 });
 

@@ -267,9 +267,13 @@ failed `cd` a script goes on in the checkout.
   every node and bun child too. `store-guard.ts` then fails the test, naming its file, the
   call and the path, even when a hook failed open. Another live session does not load it,
   so what that writes at the same time never fails a run.
-- A child whose env has neither variable escapes it: spread `process.env` into a
-  child's env. In GitHub Actions `scripts/test.ts` also compares the whole store
-  before and after each tier or shard, and fails with the entries that changed.
+- In GitHub Actions `scripts/test.ts` also compares the whole store before and after each
+  tier or shard: it prints `store unchanged (<n> entries)`, or fails with the entries that
+  changed, though not the test.
+- The guard does not see `node:fs/promises`, a static `bun:sqlite` or `node:sqlite` import,
+  a worker thread, a program that is not node or bun (`cat >` in a shell), or a child whose
+  env has neither variable: spread `process.env` into a child's env. The comparison sees
+  what those write and leave there. What they only read, `Bun.file` included, neither sees.
 
 ### Timeouts
 

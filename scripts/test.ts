@@ -73,28 +73,34 @@ const LEGS = {
 /**
  * Runs `run` and fails it when an entry of `store` changed meanwhile: in CI
  * nothing but the tests can write there. This sees what the preload
- * (test/shared/store-guard.ts) cannot, a child whose env dropped it.
+ * (test/shared/store-guard.ts) cannot, such as a child whose env dropped it.
  */
 export const comparingStore = (store: string, run: () => number): number => {
   const before = storeFiles(store);
   const status = run();
-  const changed = changedStoreFiles(before, storeFiles(store));
-  if (changed.length === 0) return status;
+  const after = storeFiles(store);
+  const changed = changedStoreFiles(before, after);
+  if (changed.length === 0) {
+    console.log(`store unchanged (${after.size} entries)`);
+    return status;
+  }
   console.error(
     [
       `The tests changed ${changed.length} entries of this checkout's store ${store}:`,
       ...changed.slice(0, 20).map((file) => `  ${file}`),
-      "A child process got this checkout as its cwd and an env without NODE_OPTIONS or BUN_OPTIONS (docs/agents/testing.md#the-checkouts-own-store).",
+      "The preload did not see it: most likely a child with this checkout as its cwd and an env without NODE_OPTIONS or BUN_OPTIONS (docs/agents/testing.md#the-checkouts-own-store).",
     ].join("\n"),
   );
   return status || 1;
 };
 
-export const bunTest = (args: string[]): number => {
+const ownStore = (): string => storeOf(path.resolve(import.meta.dir, ".."));
+
+export const bunTest = (args: string[], store = ownStore): number => {
   const run = () => spawnSync("bun", ["test", ...args], { stdio: "inherit" }).status ?? 1;
   // Not `CI`, which `workit check` also sets on a machine with live sessions.
   if (process.env.GITHUB_ACTIONS !== "true") return run();
-  return comparingStore(storeOf(path.resolve(import.meta.dir, "..")), run);
+  return comparingStore(store(), run);
 };
 
 // bun picks this shard's files, balanced by the per-file durations in

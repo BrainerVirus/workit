@@ -87,5 +87,12 @@ if (!fs[INSTALLED]) {
     wrap(`${name}Sync`, paths);
   }
   wrapSqlite();
+  if (typeof Bun !== "undefined") {
+    const write = Bun.write;
+    Bun.write = function (target, ...rest) {
+      check("Bun.write", target?.name ?? target); // a BunFile has its path as its name
+      return Reflect.apply(write, this, [target, ...rest]);
+    };
+  }
   require("node:module").syncBuiltinESMExports?.(); // named imports see it too
 }
