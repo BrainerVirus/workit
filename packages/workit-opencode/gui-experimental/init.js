@@ -1,5 +1,5 @@
 // The catch-up as a panel above the message box of OpenCode Desktop
-// (docs/specs/catch-up-panel.md): whole, or as one row that shows an item at a
+// (docs/specs/catch-up-panel.md): whole, or as a chip that shows an item at a
 // time; an item can be quoted. It draws what the message brings and holds no
 // words and no rules of Workit: the app asks the person again after each change
 // here, which is also why no formatter touches this file.
@@ -11,12 +11,18 @@ const VERSION = 1;
 /** The panel's share of the window's height; what is longer scrolls. */
 const SHARE = 0.4;
 
-// The row. Times are in seconds, lengths in points.
+// The chip: as high as the app's own ("2 subagents"), in the strip that the app
+// keeps free for those above the message box, and short enough to leave them the
+// left half and its button to the newest message the middle.
+// Times are in seconds, lengths in points.
 const ROW = 32;
+const SHARE_OF_ROW = "45%";
+/** From the strip to the message box. */
+const GAP = 10;
 /** How long an item stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
 const LETTERS = 15;
-/** A text longer than the row: how fast it goes by, and how long its start and its end stand. */
+/** A text longer than the chip: how fast it goes by, and how long its start and its end stand. */
 const SPEED = 80;
 const REST = 1.5;
 /** The app's `slide` starts again when it is over; it is taken off at this part of it, 0.4% before the end. */
@@ -26,10 +32,14 @@ const MOVER = 100;
 /** Without movement a long text goes on by what is in view, less this. */
 const OVERLAP = 40;
 const RULER = 4000;
+/** Less room than this shows no text worth moving: a narrow window has the place alone. */
+const LEGIBLE = 60;
+const QUOTE_WIDTH = 320;
 
 // The app's own colors: the panel follows its theme, also while it is open.
 const FILL = "surface-1";
 const INK = "text-strong";
+const CHIP = "bg-base";
 
 const isText = (value) => typeof value === "string" && value !== "";
 const isMaybeText = (value) => value === undefined || typeof value === "string";
@@ -37,12 +47,17 @@ const isItem = (item) => isText(item?.text) && isMaybeText(item.mark) && isMaybe
 const isSection = (section) =>
   isText(section?.name) && Array.isArray(section.items) && section.items.every(isItem);
 
-/** Data of 4.1.0 have no words for the row: they are drawn whole. */
-const canFold = ({ words }) => [words.fold, words.unfold, words.pause, words.resume].every(isText);
-/** Nor words for a quote: `quote` names the control, `from` the card, and `source` tells the model. */
-const canQuote = ({ words }) => [words.quote, words.from, words.source].every(isText);
+/** Data of 4.1.0 have no words for the chip: they are drawn whole. */
+const canFold = ({ words, sections }) =>
+  [words.fold, words.unfold, words.pause, words.resume].every(isText) &&
+  sections.some(({ items }) => items.length > 0);
+/** Nor words for a quote: `from` stands on its card, and `source` tells the model. */
+const canQuote = ({ words }) =>
+  [words.quote, words.comment, words.attach, words.from, words.source].every(isText);
 
-/** What the row shows, one after the other: every item of every section, in the panel's order. */
+const itemKey = (section, nth) => `item-${section}-${nth}`;
+
+/** What the chip shows, one after the other: every item of every section, in the panel's order. */
 const rowsOf = (data) =>
   data.sections.flatMap(({ name, items }, section) =>
     items.map(({ mark, text, note }, nth) => ({
@@ -97,6 +112,16 @@ module.exports = plugin.defineWindow((ctx) => {
   });
   Composer.Submitted.Connect((event) => close(event.sessionId));
 
+  // Messages that wait stand between the strip and the chip's own place.
+  const inbox = ctx.CreateSignal();
+  Server.OnEvent("session.inbox.").Connect((event) => {
+    if (open.Get()[event.data?.sessionID]) inbox.Fire();
+  });
+  const queued = (sessionId) =>
+    Server.Resource(`/api/session/${sessionId}/inbox`, inbox.Version()).json?.data?.some?.(
+      ({ delivery }) => delivery === "queue",
+    ) === true;
+
   // The only slot that says how high the window is; it draws nothing.
   ctx.AddSlot({
     id: "height",
@@ -110,7 +135,7 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   });
 
-  // What the row shows. `over`: how much of the text does not fit; `gone`: how
+  // What the chip shows. `over`: how much of the text does not fit; `gone`: how
   // much of that went by. One timer at most, and none while it stands still.
   const App = ctx.GetService("App");
   const start = (id, rows) => ({ id, rows, at: 0, turn: 0, over: 0, gone: 0, run: null });
@@ -122,7 +147,7 @@ module.exports = plugin.defineWindow((ctx) => {
   /** Whether `focusCatcher` was scrolled; it starts anew, with the next number, when the person types again. */
   let scrolled = false;
   let visits = 0;
-  /** The item to show in the panel that the row opens. */
+  /** The item to show in the panel that the chip opens. */
   let target = null;
 
   const cancel = () => {
@@ -140,11 +165,13 @@ module.exports = plugin.defineWindow((ctx) => {
       run: null,
     };
   };
+  const tight = () => width > 0 && width < LEGIBLE;
   /** Seconds until the next step; null when there is none. */
   const wait = () => {
     const { rows, at, turn, over, run } = line;
     if (!rows.length || Object.values(halts).some(Boolean)) return null;
     if (run) return run.seconds;
+    if (tight()) return rows.length < 2 ? null : LEAST;
     // One item alone goes by once if it is long, and then stands.
     if (rows.length < 2 && (over === 0 || turn > 0)) return null;
     if (over > 0 && !App.ReducedMotion()) return REST;
@@ -159,12 +186,12 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const step = () => {
     timer = null;
-    // Nobody sees the row now: another page or session. Drawing it goes on from here.
+    // Nobody sees the chip now: another page or session. Drawing it goes on from here.
     if (!drawn) return;
     drawn = false;
     const { at, over, gone, run } = line;
     if (run) line = { ...line, gone: over, run: null };
-    else if (gone >= over) go(at + 1);
+    else if (gone >= over || tight()) go(at + 1);
     else if (App.ReducedMotion())
       line = { ...line, gone: Math.min(over, gone + Math.max(OVERLAP, width - OVERLAP)) };
     else
@@ -209,18 +236,18 @@ module.exports = plugin.defineWindow((ctx) => {
   const fold = () => {
     target = null;
     small.Set(true);
-    // The person goes on typing; the row would stand still while it had the keyboard.
+    // The person goes on typing; the chip would stand still while it had the keyboard.
     Composer.Focus();
   };
   const unfold = () => {
     cancel();
     halts.pointer = false;
     halts.focus = false;
-    target = line.rows[line.at] ?? null;
+    target = itemKey(line.rows[line.at].section, line.rows[line.at].nth);
     small.Set(false);
     task.spawn(async () => {
       await task.wait();
-      ctx.GetService("Layout").Focus("target");
+      ctx.GetService("Layout").Focus(target);
     });
   };
 
@@ -268,13 +295,14 @@ module.exports = plugin.defineWindow((ctx) => {
       [sign],
     );
 
-  const itemRow = (item, aimed, quote) =>
+  const itemRow = (item, key, quote) =>
     ui.row(
       {
+        key,
         role: "listitem",
         w: "full",
         hoverGroup: true,
-        ...(aimed ? { key: "target", focusable: true, radius: 4, fill: "surface-hover" } : {}),
+        ...(key === target ? { focusable: true, radius: 4, fill: "surface-hover" } : {}),
       },
       [
         item.mark
@@ -309,27 +337,91 @@ module.exports = plugin.defineWindow((ctx) => {
       }),
       ui.col(
         { role: "list", label: name, grow: 1, shrink: true, minW: 0, gap: 3 },
-        items.map((item, nth) =>
-          itemRow(item, target?.section === section && target.nth === nth, quoted(item)),
-        ),
+        items.map((item, nth) => itemRow(item, itemKey(section, nth), quoted(item, section, nth))),
       ),
     ]);
 
-  /** The app has no word on what is selected, so an item is quoted as a whole. */
-  const quoteOf = (view, { words }) =>
-    canQuote({ words }) && Composer.Quotable()
-      ? (item) =>
+  // The app has no word on what is selected, so an item is quoted as a whole. The
+  // box is made like the one that the app opens for a selection in the
+  // conversation. The app's quote card takes no comment from a plugin; its note
+  // card does, so with a comment the quote stands under it on one of those.
+  const Popover = ctx.GetService("Popover");
+  const comment = ctx.CreateEditor("");
+  const attach = ({ text, words }) => {
+    const own = comment.Text().trim();
+    Popover.Close();
+    if (own)
+      Composer.AttachNote({
+        title: words.source,
+        text: `${own}\n\n${text.replace(/^/gmu, "> ")}`,
+      });
+    else Composer.AttachQuote({ text, label: words.from, source: words.source });
+    comment.SetText("");
+    task.defer(() => Composer.Focus());
+  };
+  ctx.AddPopover({
+    id: "quote",
+    width: QUOTE_WIDTH,
+    render: (view, { data }) => {
+      const done = view.Handler(() => attach(data));
+      return ui.col(
+        {
+          w: QUOTE_WIDTH,
+          px: 12,
+          pt: 12,
+          pb: 8,
+          gap: 8,
+          fill: CHIP,
+          radius: 8,
+          shadow: "floating",
+        },
+        [
+          ui.row({ w: "full", gap: 10 }, [
+            ui.box({ w: 2, radius: 1, fill: "border-base" }),
+            ui.text(data.text.replaceAll("\n", " "), {
+              grow: 1,
+              shrink: true,
+              minW: 0,
+              size: 13,
+              color: "text-base",
+              wrap: true,
+              maxLines: 2,
+            }),
+          ]),
+          ui.row({ w: "full", gap: 8, align: "center" }, [
+            ui.field({
+              key: "comment",
+              editor: comment,
+              variant: "bare",
+              label: data.words.comment,
+              placeholder: data.words.comment,
+              grow: 1,
+              onSubmit: done,
+            }),
+            control("attach", icon("check"), data.words.attach, done),
+          ]),
+        ],
+      );
+    },
+  });
+  const quoteOf = (view, data) =>
+    canQuote(data) && Composer.Quotable()
+      ? ({ text, note }, section, nth) =>
           control(
-            "quote",
+            `quote-${section}-${nth}`,
             icon("comment"),
-            words.quote,
-            view.Handler(() =>
-              Composer.AttachQuote({
-                text: [item.text, item.note].filter(Boolean).join("\n"),
-                label: words.from,
-                source: words.source,
-              }),
-            ),
+            data.words.quote,
+            view.Handler(() => {
+              comment.SetText("");
+              Popover.Open({
+                id: "quote",
+                anchorKey: itemKey(section, nth),
+                triggerKey: `quote-${section}-${nth}`,
+                align: "end",
+                gap: 4,
+                data: { text: [text, note].filter(Boolean).join("\n"), words: data.words },
+              });
+            }),
             { pin: { top: -3, right: 0 }, revealOnHover: true },
           )
       : () => null;
@@ -388,7 +480,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ],
     );
 
-  /** The text in the row: it stands, goes by, or stands where it was stopped. */
+  /** The text in the chip: it stands, goes by, or stands where it was stopped. */
   const moving = ({ rows, at, over, gone, run, turn }) => {
     const text = ui.text(rows[at].text, { key: "text", size: 13, color: INK, noWrap: true });
     if (gone === 0 && !run) return text;
@@ -400,7 +492,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   };
 
-  /** How wide the text's part is, read off something that is wider: what steps without movement. */
+  /** How wide the text's part is, read off something that is wider. */
   const ruler = (handlers) =>
     ui.row(
       {
@@ -410,7 +502,10 @@ module.exports = plugin.defineWindow((ctx) => {
         opacity: 0,
         scrollX: true,
         onScroll: handlers.Handler(({ maxX }) => {
-          width = RULER - maxX;
+          const found = RULER - maxX;
+          if (found === width) return;
+          width = found;
+          plan();
         }),
       },
       [ui.box({ w: RULER, h: 1, shrink: false })],
@@ -418,7 +513,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   /**
    * The app tells nobody that the keyboard came to an element, but it scrolls to
-   * it. So the row stands one point too low in a box of its own, and a scroll
+   * it. So the chip stands one point too low in a box of its own, and a scroll
    * is the keyboard. A wheel does it too, but only under the pointer.
    */
   const focusCatcher = (view, children) =>
@@ -436,26 +531,27 @@ module.exports = plugin.defineWindow((ctx) => {
       },
       [
         ui.row(
-          { key: "in", w: "full", h: ROW + 1, pr: 5, shrink: false, align: "start" },
+          { key: "in", w: "full", h: ROW + 1, pt: 1, pr: 5, shrink: false, align: "start" },
           children,
         ),
       ],
     );
 
-  const row = (view, data, dismiss) => {
+  const HEAD = { size: 13, weight: "semibold", color: INK };
+  const chip = (view, data, dismiss) => {
     const { rows, at, turn } = line;
     const { name, place, text } = rows[at];
     const still = App.ReducedMotion();
     const tall = (node) => ui.row({ h: ROW, center: true }, [node]);
     return ui.frame(
       {
-        key: "small",
+        key: "chip",
         role: "region",
         label: data.title,
         w: "full",
-        mb: 8,
-        fill: FILL,
-        border: "border-base",
+        h: ROW,
+        fill: CHIP,
+        shadow: "raised",
         radius: 8,
         keys: ["Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
         onKey: view.Handler(({ keyName }) => {
@@ -473,14 +569,14 @@ module.exports = plugin.defineWindow((ctx) => {
               key: "line",
               role: "button",
               label: `${name} ${place}: ${text}`,
-              help: data.title,
+              help: data.words.unfold,
               focusable: true,
               grow: 1,
               shrink: true,
               minW: 0,
               h: ROW - 6,
               m: 3,
-              px: 9,
+              px: 7,
               radius: 5,
               onPress: view.Handler(unfold),
             },
@@ -496,14 +592,12 @@ module.exports = plugin.defineWindow((ctx) => {
                   ...(still ? {} : { enter: "fade slide-up spring:0.4" }),
                 },
                 [
-                  ui.text(`${name} ${place}`, {
-                    size: 13,
-                    weight: "semibold",
-                    color: INK,
-                    noWrap: true,
-                    tabular: true,
-                  }),
-                  ui.row({ key: "part", grow: 1, shrink: true, minW: 0, h: ROW - 6 }, [
+                  // The place stays, however narrow it gets.
+                  ui.row({ shrink: true, minW: 0, gap: 4 }, [
+                    ui.text(name, { ...HEAD, shrink: true, minW: 0, truncate: true }),
+                    ui.text(place, { ...HEAD, noWrap: true, tabular: true }),
+                  ]),
+                  ui.row({ key: "part", w: 0, grow: 1, shrink: true, minW: 0, h: ROW - 6 }, [
                     ui.row(
                       {
                         key: "view",
@@ -515,7 +609,7 @@ module.exports = plugin.defineWindow((ctx) => {
                       },
                       [moving(line)],
                     ),
-                    still ? ruler(view) : null,
+                    ruler(view),
                   ]),
                 ],
               ),
@@ -529,12 +623,19 @@ module.exports = plugin.defineWindow((ctx) => {
               view.Handler(() => halt("person", !halts.person)),
             ),
           ),
-          tall(control("unfold", icon("expand"), data.words.unfold, view.Handler(unfold))),
           tall(control("close", icon("close"), data.words.close, view.Handler(dismiss))),
         ]),
       ],
     );
   };
+
+  /** In the app's strip, without a height of its own; under messages that wait, in a row of its own. */
+  const inStrip = (waits, node) =>
+    ui.row({ key: "small", w: "full", h: waits ? ROW : 0, ...(waits ? { mt: 20, mb: 8 } : {}) }, [
+      ui.row({ key: "place", w: SHARE_OF_ROW, h: ROW, pin: { right: 0, bottom: waits ? 0 : GAP } }, [
+        node,
+      ]),
+    ]);
 
   ctx.AddSlot({
     id: "catch-up",
@@ -549,18 +650,25 @@ module.exports = plugin.defineWindow((ctx) => {
       if (folded) {
         if (line.id !== data.id) {
           cancel();
+          // Nor does the last chip's pointer or pause hold this one.
+          Object.assign(halts, { pointer: false, focus: false, person: false });
           line = start(data.id, rowsOf(data));
         }
         drawn = true;
         // Only when there is a step to come: a deferred call draws again.
         if (!timer && wait() !== null) task.defer(plan);
       }
+      const waits = folded && queued(props.sessionId);
       const version = [props.sessionId, themeKey(), open, small, changed]
         .map((each) => each?.Version?.() ?? each)
-        .concat(Composer.Quotable())
+        .concat(waits, Composer.Quotable())
         .join(":");
       return view.Memo("catch-up", version, () =>
-        data ? (folded ? row : panel)(view, data, dismiss) : null,
+        !data
+          ? null
+          : folded
+            ? inStrip(waits, chip(view, data, dismiss))
+            : panel(view, data, dismiss),
       );
     },
   });

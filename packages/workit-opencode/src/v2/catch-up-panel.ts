@@ -11,33 +11,39 @@ const PANEL_VERSION = 1;
 
 /** A later word that the panel can do without keeps the version: the panel of 4.1.0 reads only `close`. */
 type PanelWords = Readonly<
-  Record<"close" | "fold" | "unfold" | "pause" | "resume" | "quote", string>
+  Record<"close" | "fold" | "unfold" | "pause" | "resume" | "quote" | "comment" | "attach", string>
 >;
 
 const EN: PanelWords = {
   close: "Close",
-  fold: "Make it one line",
+  fold: "Make it small",
   unfold: "Show everything",
-  pause: "Stop the line",
-  resume: "Let the line go on",
+  pause: "Stop here",
+  resume: "Go on",
   quote: "Quote in the message",
+  comment: "Add an optional comment…",
+  attach: "Add to the message",
 };
 const WORDS: Readonly<Record<string, PanelWords>> = {
   es: {
     close: "Cerrar",
-    fold: "Reducir a una línea",
+    fold: "Hacer más pequeño",
     unfold: "Mostrar todo",
-    pause: "Detener la línea",
-    resume: "Continuar la línea",
+    pause: "Detener aquí",
+    resume: "Continuar",
     quote: "Citar en el mensaje",
+    comment: "Agrega un comentario opcional…",
+    attach: "Agregar al mensaje",
   },
   pt: {
     close: "Fechar",
-    fold: "Reduzir a uma linha",
+    fold: "Deixar menor",
     unfold: "Mostrar tudo",
-    pause: "Parar a linha",
-    resume: "Continuar a linha",
+    pause: "Parar aqui",
+    resume: "Continuar",
     quote: "Citar na mensagem",
+    comment: "Adicione um comentário opcional…",
+    attach: "Adicionar à mensagem",
   },
 };
 
