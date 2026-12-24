@@ -6,10 +6,10 @@ export const FEEDBACK_LINE =
   "Workit friction: offer `workit feedback` once per problem; keep working.";
 
 /** What waits for the user is said once; Workit keeps it (docs/specs/say-once.md). */
-const NEEDS_ONCE = `- When something new waits for the user, end with a list titled exactly
-  **Needs you**, in any language: a numbered line with
-  \`(I recommend: …)\`. Only once: Workit keeps and shows it. All again only
-  if asked or nothing is left but to wait.`;
+const NEEDS_ONCE = `- When something new waits for the user, end the answer with a list titled exactly
+  **Needs you**, also when you write in another language: one numbered line
+  each with \`(I recommend: …)\`. Once: Workit keeps it. All again if
+  asked or blocked.`;
 /** For a session that began under this rule, or where Workit keeps nothing. */
 const NEEDS_REPEATED = `- When something waits for the user, end the answer with a list titled exactly
   **Needs you**, also when you write in another language: one numbered line

@@ -44,6 +44,9 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 
 ### Questions: in and out
 
+Since 2026-12-24 a session that starts says each item once, and its lists hide nothing: [said once](say-once.md). What is below about repeating all, "nothing needs you" and
+**probably answered** holds for the sessions that began before that, and where Workit keeps nothing.
+
 | Way in | On 41 real asks in 180 answers read by hand | Verdict |
 | --- | --- | --- |
 | The host's question tool, seen by a hook | exact; 144 calls beside about 800 answers with an ask in the text | take it |

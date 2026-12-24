@@ -587,13 +587,13 @@ test("Given a session that begins now and one that ran before, When their reques
 
     const host = await boot(root, model);
     await host.prompt(LEAD);
-    expect(await contract(host)).toContain("Workit keeps and shows it");
+    expect(await contract(host)).toContain("Workit keeps it");
     // After a run, a restart and a compaction it is the same session.
     const later = await boot(root, model);
     later.current.time = IDLE;
     await later.prompt(LEAD, "again");
     await later.compaction(LEAD);
-    expect(await contract(later)).toContain("Workit keeps and shows it");
+    expect(await contract(later)).toContain("Workit keeps it");
   }
 });
 

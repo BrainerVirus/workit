@@ -429,7 +429,7 @@ const noteOf = (
       : []),
     ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
     also
-      ? "Does this message settle one? End your answer with the line `Settled: <id>`. The others stay open and shown: do not list them again. To change one, start its line with its [id]."
+      ? "If this message settles one, end your answer with the line `Settled: <id>`. The others stay open and shown: list one again only if it changes or they ask, its line starting with its [id]."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };

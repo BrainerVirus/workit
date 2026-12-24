@@ -17,6 +17,10 @@ import {
   recordPersonSeen,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
+import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
+import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
 import { ONCE_TURNS, readAsks, shortId } from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
@@ -98,6 +102,26 @@ test("Given an open item, When later answers say nothing of it, list only a new 
     writes();
     answer("Nothing needs you right now.");
     expect(open()).toEqual(old ? [] : [BLUE, PASSWORD]);
+  }
+});
+
+test("Given an item that later answers do not repeat, When the person, a handoff or a new session looks, Then each still has it", () => {
+  const { input, answer, writes } = session();
+  answer(list(BLUE));
+  for (let turn = 1; turn < ONCE_TURNS; turn++) {
+    writes();
+    answer("The tests pass.");
+  }
+  for (const own of ["s1", null]) {
+    const state = readCatchUp(input.cwd, { session: own, env: {}, running: () => [] });
+    if (!state.ok) throw new Error(state.error);
+    expect(
+      personLines(state.value, wordsFor("en"))
+        .map(({ text }) => text)
+        .join("\n"),
+    ).toContain(BLUE);
+    expect(recapLines(state.value, "brief").join("\n")).toContain(BLUE);
+    expect(recapLines(state.value).join("\n")).toContain(BLUE);
   }
 });
 
@@ -205,7 +229,7 @@ for (const { name, adapter, file } of [
     expect(turn("before")).toBe(1);
     for (const source of ["startup", "resume", "compact"]) {
       const text = start("now", source);
-      expect(text, source).toContain("Workit keeps and shows it");
+      expect(text, source).toContain("Workit keeps it");
       expect(text, source).not.toContain("repeating all that is still open");
     }
     expect(turn("now")).toBe(2);
