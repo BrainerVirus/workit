@@ -138,13 +138,22 @@ const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** One line without emphasis, nor a first `**` that closes: its partner went with a bullet. Code as the agent wrote it. */
+/** Without a first `**` that closes: its partner went with a bullet. One pattern for it all is slow on a long text. */
+const unpaired = (text: string): string => {
+  const at = text.indexOf("**");
+  return at > 0 &&
+    /[\p{L}\p{N}.?!:)\]"'\uE000]$/u.test(text.slice(Math.max(0, at - 2), at)) &&
+    /^(?:[\s.,:;!?]|$)/.test(text.slice(at + 2, at + 3))
+    ? text.slice(0, at) + text.slice(at + 2)
+    : text;
+};
+
+/** One line without emphasis; code as the agent wrote it. */
 const tidy = (text: string): string =>
   unemphasized(
     text.replace(/\s+/g, " ").trim(),
     (inner, ticks) => ticks + inner + ticks,
-    (rest) =>
-      rest.replace(/^((?:(?!\*\*)[^])*[\p{L}\p{N}.?!:)\]"'\uE000])\*\*(?=[\s.,:;!?]|$)/u, "$1"),
+    unpaired,
   ).trim();
 
 /** Where the bracket open before `from` closes; the end of the text when it never does. */
