@@ -20,7 +20,7 @@ import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
-import { panelData, type PanelData } from "./catch-up-panel";
+import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -192,6 +192,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   });
   /** The panel of an overview that the session's next claude-agent update brings. */
   const panels = new Map<string, PanelData>();
+  const shownPanels = createPanels(root);
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) => {
     const panel = panels.get(message.sessionID);
     panels.delete(message.sessionID);
@@ -398,6 +399,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
       const panel = overview && panelData(overview);
+      if (overview && panel) shownPanels.sent(sessionID, overview);
       const recap = point === "hold" ? null : compactions.recap(session, asks === null);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
@@ -669,6 +671,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (session && sameWorkspace(root, session.directory))
       compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
   });
+  try {
+    await ctx.rpc.register(PANEL_RPC, {
+      catchUp: async (input) => shownPanels.answer(input),
+    });
+  } catch {
+    // An older host has no RPC: the panel cannot be asked for again there.
+  }
   const registeredSkills = await registerSkills(ctx as never);
   await registerCommands(ctx as never, registeredSkills);
   const sessionPort = {

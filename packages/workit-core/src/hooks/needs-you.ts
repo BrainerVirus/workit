@@ -27,8 +27,10 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
+import { sameQuestion } from "./needs-likeness";
 import {
   askKey,
+  continued,
   isVague,
   readList,
   readSentences,
@@ -59,18 +61,62 @@ export const cut = (text: string, max: number): string => {
 const withItems = <T extends Ask>(
   session: string,
   asks: readonly T[],
-): (T & { item: string })[] => {
-  const met = new Map<string, number>();
-  return asks.map((ask) => {
-    const key = askKey(ask.text);
-    const nth = met.get(key) ?? 0;
-    met.set(key, nth + 1);
-    const item = createHash("sha256")
-      .update([session, key, ...(nth ? [nth] : [])].join("\0"))
-      .digest("hex")
-      .slice(0, 12);
-    return { ...ask, item };
+  taken = new Set<string>(),
+): (T & { item: string })[] =>
+  asks.map((ask) => {
+    for (let nth = 0; ; nth++) {
+      const item = createHash("sha256")
+        .update([session, askKey(ask.text), ...(nth ? [nth] : [])].join("\0"))
+        .digest("hex")
+        .slice(0, 12);
+      if (taken.has(item)) continue;
+      taken.add(item);
+      return { ...ask, item };
+    }
   });
+
+const short = (text: string): string => cut(text, TEXT_MAX);
+
+/**
+ * The item of each ask of a list: the open one that has these words by now, else
+ * its own. A new one takes the place of the open one that it says in other words,
+ * when the list has not both (`replaces`): in a whole list, and in any where
+ * items are said once, since there a list lacks what did not change.
+ */
+const listed = <T extends Ask>(
+  session: string,
+  asks: readonly T[],
+  open: readonly OpenAsk[],
+  { taken, ever, replaces }: { taken: Set<string>; ever: ReadonlySet<string>; replaces: boolean },
+): (T & { item: string })[] => {
+  const known = asks.map((ask) => {
+    const key = askKey(short(ask.text));
+    const same = open.find(({ item, text }) => !taken.has(item) && askKey(text) === key);
+    if (same) taken.add(same.item);
+    return same?.item;
+  });
+  const own = withItems(
+    session,
+    asks.filter((_, at) => !known[at]),
+    taken,
+  );
+  const items = asks.map((ask, at) => (known[at] ? { ...ask, item: known[at] } : own.shift()!));
+  if (!replaces) return items;
+  const gone = open.filter(({ item }) => !taken.has(item));
+  const now = new Map<string, string>();
+  for (const { item, text } of items) {
+    if (ever.has(item)) continue;
+    // Also what it said at first: else one id goes from question to question.
+    const old = gone.find(
+      (ask) =>
+        !taken.has(ask.item) &&
+        [ask.text, ask.before?.[0] ?? ask.text].every((words) => sameQuestion(words, short(text))),
+    );
+    if (!old) continue;
+    now.set(item, old.item);
+    taken.add(old.item);
+  }
+  return items.map((ask) => ({ ...ask, item: now.get(ask.item) ?? ask.item }));
 };
 
 type Row = { type: string } & Record<string, unknown>;
@@ -83,11 +129,12 @@ const askedRow = (
   via: AskedVia,
   by: AskSource,
   known?: OpenAsk,
-  again = false,
+  { again = false, anew = false } = {},
 ): Row | null => {
   const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
   const text = cut(next.text, TEXT_MAX);
-  const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : known?.recommend;
+  const kept = anew ? undefined : known?.recommend;
+  const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : kept;
   const piece = ask.piece ?? known?.piece;
   const told =
     known?.text === text &&
@@ -102,6 +149,7 @@ const askedRow = (
     text,
     ...(recommend ? { recommend } : {}),
     ...(piece ? { piece } : {}),
+    ...(anew ? { anew } : {}),
     via: next.via,
     by,
   };
@@ -147,25 +195,38 @@ const rowsFor = (
   const ever = askedIn(before);
   const items = new Map(ever.map((asked) => [shortId(asked), asked]));
   const { named, rest } = byId(items, list.asks);
-  const asks = [...named, ...withItems(session, rest)];
+  // Said once, an item that is left out only is not said again.
+  const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
+  const asks = [
+    ...named,
+    // The answer to a question of the tool is found by the words alone.
+    ...(via === "tool"
+      ? withItems(session, rest)
+      : listed(session, rest, open, {
+          taken: new Set(named.map(({ item }) => item)),
+          ever: new Set(ever.map(({ item }) => item)),
+          replaces: says === "list" || (once && via === "list"),
+        })),
+  ];
   // What the person wrote after this answer is no answer to what it left out.
   const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
   const said = new Set(asks.map(({ item }) => item));
-  // Said once, an item that is left out only is not said again.
-  const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
   const { kept, left } =
     via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
-  const asked = asks.map((ask) =>
-    askedRow(
+  const asked = asks.map((ask) => {
+    const old = ever.find(({ item }) => item === ask.item);
+    // A recommendation is for the words it came with.
+    const anew = old !== undefined && askKey(old.text) !== askKey(short(ask.text));
+    return askedRow(
       // Said again without its recommendation, also when it was hidden or closed.
-      { ...ask, recommend: ask.recommend ?? ever.find(({ item }) => item === ask.item)?.recommend },
+      { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },
       via,
       by,
       open.find((each) => each.item === ask.item),
       // An earlier version kept no trace of a list that repeated it; said once, it is rare.
-      kept.some(({ item, old }) => (old || once) && item === ask.item),
-    ),
-  );
+      { again: kept.some(({ item, old: early }) => (early || once) && item === ask.item), anew },
+    );
+  });
   const closed = settledItems(until, session, settled).filter(({ item }) => !said.has(item));
   return {
     kept: kept.map(({ item }) => item),
@@ -327,12 +388,20 @@ export type Answer = { text: string; at?: number; cut?: boolean; goesOn?: boolea
 
 /** `answers` with each cut one and its continuation as one, unless that starts a list of its own. */
 const whole = (answers: readonly Answer[]): Answer[] => {
-  const joined: Answer[] = [];
+  const joined: (Answer & { lost?: boolean })[] = [];
   for (const answer of answers) {
     const before = joined.at(-1);
-    if (before?.goesOn && !readList(answer.text))
-      joined.splice(-1, 1, { ...answer, text: before.text + answer.text });
-    else joined.push(answer);
+    if (!before?.goesOn) {
+      joined.push(answer);
+      continue;
+    }
+    const { texts, lost } = continued(before.text, answer.text);
+    const [start, rest] = texts;
+    // A list that lost an item is not whole.
+    const less = lost || before.lost ? { cut: true, lost: true } : {};
+    joined.pop();
+    if (rest === undefined) joined.push({ ...answer, ...less, text: start });
+    else joined.push({ ...before, text: start }, answer);
   }
   return joined;
 };
@@ -429,7 +498,7 @@ const noteOf = (
       : []),
     ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
     also
-      ? "If this message settles one, end your answer with the line `Settled: <id>`. The others stay open and shown: list one again only if it changes or they ask, its line starting with its [id]."
+      ? "If this message settles one, end your answer with the line `Settled: <what> [<id>]`. The others stay open and shown: list one again only if it changes or they ask, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };
@@ -651,19 +720,20 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     const rows = withItems(
       at.session,
       asked.filter((question) => question.text),
-    ).flatMap(({ item, given, labels }): Row[] => {
-      const ask = open.find((each) => each.item === item);
-      if (!ask || !given.length) return [];
+    ).flatMap(({ item, text, given, labels }): Row[] => {
+      if (!given.length) return [];
+      // Also the item that came to these words.
+      const asks = open.filter(
+        (each) => each.item === item || askKey(each.text) === askKey(short(text)),
+      );
       const picked = given.map((each) => chosen(String(each), labels));
       const answer = picked.every((each) => each !== null)
         ? picked.flat().map((label) => flat(label.replace(RECOMMENDED, "")))
         : [];
-      return [
-        {
-          ...settledRow(ask, "answered"),
-          ...(answer.length ? { answer: cut(answer.join(", "), TEXT_MAX) } : {}),
-        },
-      ];
+      return asks.map((ask) => ({
+        ...settledRow(ask, "answered"),
+        ...(answer.length ? { answer: short(answer.join(", ")) } : {}),
+      }));
     });
     write(input, at, rows);
   } catch {

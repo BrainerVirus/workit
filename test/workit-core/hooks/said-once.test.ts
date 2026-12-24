@@ -125,6 +125,22 @@ test("Given an item that later answers do not repeat, When the person, a handoff
   }
 });
 
+test("Given an open item, When a list has only a new one in nearly its words, Then that takes its place under the same id; another question is an item of its own", () => {
+  const { input, open, answer, writes } = session();
+  answer(list("Should I merge the panel change now?", BLUE));
+  writes();
+  answer(
+    list("OK to merge the panel change as soon as it is ready?", "Merge the search change now?"),
+  );
+  expect(open().toSorted()).toEqual([
+    BLUE,
+    "Merge the search change now?",
+    "OK to merge the panel change as soon as it is ready?",
+  ]);
+  const { before } = asks(input.cwd).open.find(({ text }) => text.startsWith("OK"))!;
+  expect(before).toEqual(["Should I merge the panel change now?"]);
+});
+
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
   const { open, hidden, answer, writes, id } = session();
   answer(list(BLUE, PASSWORD, TABS));
@@ -154,6 +170,13 @@ test("Given a line that names ids, When it is read, Then only what stands first 
     ["Settled: none", []],
     ["Not settled: a1b2c3", []],
     ["Settled: a1b2c3d", []],
+    ["Settled: button color [a1b2c3]", ["a1b2c3"]],
+    ["- **Settled:** open source license [a1b2c3] and the name [`d4e5f6`].", ["a1b2c3", "d4e5f6"]],
+    ["Resuelto: licencia [a1b2c3]; el nombre [d4e5f6]", ["a1b2c3", "d4e5f6"]],
+    ["Settled: license [a1b2c3]. Still open: name [d4e5f6]", ["a1b2c3"]],
+    ["Settled: license [a1b2c3] (the name [d4e5f6] waits)", ["a1b2c3"]],
+    ["Settled: license [a1b2c3], but not the name [d4e5f6]", ["a1b2c3"]],
+    ["Settled: the license", []],
     ["```\nSettled: a1b2c3\n```", []],
     ["> Settled: a1b2c3", []],
   ] as const)
@@ -166,7 +189,7 @@ test("Given an item the agent was told of, When the person writes again, Then it
   answer(list(BLUE));
   const first = writes();
   expect(first).toContain(`[${id(BLUE)}] "${BLUE}"`);
-  expect(first).toContain("Settled: <id>");
+  expect(first).toContain("Settled: <what> [<id>]");
   expect(writes()).toBe("");
   answer(list(PASSWORD));
   const second = writes();

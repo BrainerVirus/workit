@@ -552,7 +552,8 @@ test("Given an open question, When the person writes, Then every provider's mode
     await host.prompt(LEAD, "hello", "steer", "msg_0");
     const input = { questions: [{ question: "Tabs or one long page?", options: [] }] };
     await host.question("before", LEAD, { input });
-    const told = () => host.sent.filter((message) => message.text.includes("`Settled: <id>`"));
+    const told = () =>
+      host.sent.filter((message) => message.text.includes("`Settled: <what> [<id>]`"));
     expect(told()).toEqual([]);
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");

@@ -99,11 +99,27 @@ export const lastAssistantText = (messages: readonly unknown[]): string | null =
 const WHOLE: ReadonlySet<unknown> = new Set([undefined, null, "stop", "tool-calls"]);
 
 /**
+ * What OpenCode itself says after an answer that the token limit cut (2.6.7). It
+ * writes it straight into the session, so it has no description and no metadata,
+ * which `ctx.session.synthetic` can set. A plugin may leave them out too, so the
+ * words count as well.
+ */
+const isLimitNotice = (message: unknown): boolean => {
+  const { type, text, description, metadata } = record(message);
+  return (
+    type === "synthetic" &&
+    description === undefined &&
+    metadata === undefined &&
+    /output token limit/i.test(String(text))
+  );
+};
+
+/**
  * What the agent wrote in the run that began at `busy`, oldest first, and when
  * it was done with each. A run goes on after an answer when a background result
  * or a message comes in, so its last answer is not its only one. Only the last
  * message when the host does not say when the run began. One that the token limit
- * cut goes on in the next message, unless somebody else wrote in between.
+ * cut goes on in the next message, unless somebody but the host wrote in between.
  */
 const answersOf = (messages: readonly unknown[], busy = Number.POSITIVE_INFINITY): Answer[] => {
   const spoken = messages.filter((message) =>
@@ -120,7 +136,8 @@ const answersOf = (messages: readonly unknown[], busy = Number.POSITIVE_INFINITY
     // Each text by itself: what follows a list after a tool call is not part of it.
     const texts = textsOf(message);
     const cut = !WHOLE.has(finish) || Boolean(error);
-    const goesOn = finish === "length" && !error && record(spoken[at + 1]).type === "assistant";
+    const next = spoken[isLimitNotice(spoken[at + 1]) ? at + 2 : at + 1];
+    const goesOn = finish === "length" && !error && record(next).type === "assistant";
     return texts.map((text, nth) => ({
       text,
       at: done || Date.now(),

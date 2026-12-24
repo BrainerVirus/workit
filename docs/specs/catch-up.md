@@ -64,7 +64,7 @@ The rule (about 60 tokens of standing text): when something waits for the person
 
 Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`. An id, not a position: another answer may have moved it.
 In between: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
-A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; nothing is guessed by likeness.
+A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; without it only nearly the same words count, below.
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
 **The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 200 tokens, 4,000 tokens in a session): close what is done, the rest stays open.
@@ -79,8 +79,11 @@ Only when the open set changed since the last note, a `?` item is about to expir
 - Without a message in between nothing changes (in real lists 4 of 6 items vanished so, at least one still open). A background result, a relayed message and a pasted text alone are none; the first message after `workit away` parked an item is none either: it was not read yet.
 - Hidden means: not under Needs you in the panel, the terminal, the notes and recaps to the agent and away's list. One line counts it, `--expired` lists it, `--done` closes it. The agent hears of it once, also when the session's 4,000 tokens of notes are used up (then one line with the ids); a line with its words or its id opens it again, with its old recommendation.
 - Only a whole list under the agent's own heading hides: "Needs you", also in Spanish or Portuguese. One under "Decisions for you" or "Questions" adds and hides nothing.
-- An answer that was cut off (OpenCode: `finish: "length"`, an error, an abort) adds and hides nothing; with the message that goes on it is one list. Claude Code sends no `Stop` for a turn that an API error or the output limit ended (`StopFailure`, not read), and its `Stop` does not say whether an earlier message of the turn was cut. Codex's `Stop` has the last message and no word on how it ended: a cut list there counts as whole.
-- One question in new words is a new item; the old words go by this rule. Nothing is guessed by likeness.
+- An answer that was cut off (OpenCode: `finish: "length"`, an error, an abort) adds and hides nothing; with the message that goes on it is one list, also with OpenCode's own message about the limit between them; any other one keeps them two. An item that was cut and is written anew counts once. One of which nobody can tell how it goes on (the rest starts with "Continuing:"; a line break there means that it had ended) is dropped, and that list hides nothing. Claude Code sends no `Stop` for a turn that an API error or the output limit ended (`StopFailure`, not read), and its `Stop` does not say whether an earlier message of the turn was cut. Codex's `Stop` has the last message and no word on how it ended: a cut list there counts as whole.
+- **One question in new words is one item**, with or without a message in between: when a whole "Needs you" list leaves an open item out and brings a new one that says nearly the same, the new words take its place under the same id (`needs-likeness.ts`).
+  Nearly the same is strict, since a wrong match melts two questions: what is asked must be the same word for word, but for how it begins ("Should I", "ok to"), articles, "now" (also "as soon as it passes review", "without waiting for" for "ahead of") and a last "s". A sentence that explains ("It's shared, …") may go, but not come: a new one may say another place or thing.
+  The new words are compared with the item's first ones too, so that one id cannot go from question to question. Other words bring their own recommendation or none, also behind the id. `--expired` lists the earlier words under the item (`before: …`). Items side by side in one list stay apart, and each new one takes one old one at most.
+  Measured on 913 real lists of one machine: of 466 pairs of an item that went and one that came, 1 counts as one, rightly; none of 303 pairs that stood side by side, nor any of 680 made from 245 real items with a word changed or a condition added. So most rewordings still show twice, until the person writes or the agent uses the id.
 - A list that only repeats writes no ledger row: the session's small file beside its marker has when that was. A stop on a ledger of 43 MB takes 2 to 7% longer.
 - **Items of 4.0 and 4.1.** A repeated item left no trace there, so the proof is weaker: hidden when a later list of the session and two messages came after it, or four messages. What is first asked in the last answer stays; one that the last answers only repeated may be hidden by mistake (7 of 1,598 in the replay below). The agent hears of these once too, at its next message, so it can list them again.
 
@@ -153,35 +156,23 @@ are left out too (Claude Code gives the context back before a hook can read the 
 repository's when only others have such news. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
 Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
+Running has one line a piece (branch): the check that runs in it, else its helper; the agent's recap has all of them. The trunk is no piece.
+Trouble ends with a newer pass of the same check, or with a review of the same kind that comes after it in the way the merge gate orders them (the same function: not by the session that failed it on that commit or wrote it), with its merge, a closed PR or a deleted branch, whichever session did it. A result for another commit than the branch's last one changes nothing.
+No trouble does not mean that the gate lets it merge. It reads more than a prompt can wait for: a failed review still counts there after a rebase, an amended message or an empty commit, and a pass by a session that Workit did not issue does not.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
 
 ### The panel in OpenCode Desktop
 
-All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin (a manifest and one JavaScript file) that the app asks the person to enable, and again after each change of its files.
-What the app's window API (contract 1.22, OpenCode Desktop 2.6.7) can do for it, tried in the real app:
+All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin that the app asks the person to enable, and again after each change of its files.
+How it looks, closes and comes back, its small form and its quotes, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
 
-| Need | Can | How, and the limit |
-| --- | --- | --- |
-| The app's colors | yes | a color is a token of the app's theme, which follows light and dark live; for another theme the panel is drawn again, since the theme is in the version of its `view.Memo`. |
-| Data beside the text | yes | `metadata` of the synthetic message arrives in `session.inbox.enqueued`; the model does not get it |
-| Keyboard, screen reader | yes | `role`, `label`, `focusable` and `keys` on what the panel draws; the app draws the focus ring |
-| Scroll inside, 40% of the window | yes | `maxH` takes points only and the composer's slot does not say how high the window is; the `window.overlay` slot does |
-| Take the line in the conversation away | no | a part cannot hide a notice, and the server cannot know whether the part is on: the line stays beside the panel |
-
-The rules of the panel:
-
-- **Data, no words.** The message carries `metadata.workitCatchUp`: `version`, `title`, `words` (its close button) and `sections` with `items` (`text`, `mark`, `note`). They are built from the state of the text, by the same functions (`personPanel`), but not shortened to 25 lines: at most 30 lines a section and 16 KB, the rest counted.
+- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the `title`, the words of its buttons and `sections` with `items` (`text`, `mark`, `note`). They are built from the state of the text, by the same functions (`personPanel`), but not shortened to 25 lines: at most 30 lines a section and 16 KB, the rest counted.
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
-- **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone, as before.
-- **Who can send one.** Only a synthetic message brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
-- **Once.** Only in its session; closed (button or Escape) or answered with the next message it does not come back, nor after a restart of the app. A second window on the same session drops it too, but only when it is next drawn (a pointer over it is enough): the app does not wake an idle window for a change in another one.
+- **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone.
+- **The line in the conversation stays** beside the panel: a part cannot hide a notice, and the server cannot know whether the part is on.
+- **Who can send one.** Of the messages only a synthetic one brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
 - **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). All text has the app's strong text color: 9.6:1 or more in OpenCode's own theme, light and dark, measured; another theme has its own.
-- **The next wishes, and what they need.** No change of the files: a new section or another order, any mark or sign, longer notes, other words or languages, a PR by its number, a field that the part does not read (no new version).
-  A change of the files, which asks everybody again: a link to press, a color for one section, a button that does something. None of them is prepared for.
-- **Small windows.** At 700 and 420 px wide the title wraps beside the close button; at 500 px high the panel has 200. One word wider than the panel is cut at its edge, and can still be selected and copied.
-
-Tried in OpenCode Desktop 2.6.7 from the packed package, with a scripted provider. Not tried: a change of the operating system's theme (the app's own setting was changed), a screen reader, macOS and Windows.
 
 ## I am away
 

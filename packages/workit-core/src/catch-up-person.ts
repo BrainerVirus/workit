@@ -204,6 +204,19 @@ const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
   return count === null ? lines.map((line, at) => (at ? line : line.trim())) : [count, ...lines];
 };
 
+/**
+ * One line for each piece: what runs in it says more than that somebody is at
+ * work there, or that a command stands beside it. The trunk is no piece.
+ */
+const piecesOf = (running: CatchUp["running"]): CatchUp["running"] => {
+  const lines = new Map<string | null, CatchUp["running"][number]>();
+  for (const kind of ["check", "work"])
+    for (const item of running)
+      if (item.title !== null && item.kind === kind && !lines.has(item.branch))
+        lines.set(item.branch, item);
+  return running.filter((item) => item.title === null || (lines.get(item.branch) ?? item) === item);
+};
+
 const runningLine = (
   item: CatchUp["running"][number],
   now: string,
@@ -348,7 +361,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     3,
   );
   part(labels.done, doneLines(state, room, words), 2);
-  const running = state.running.map((item) => runningLine(item, state.now, words));
+  const running = piecesOf(state.running).map((item) => runningLine(item, state.now, words));
   part(labels.running, running.length ? capped(running, room.items, words) : [words.nothing]);
   if (state.trouble.length)
     part(
@@ -419,7 +432,9 @@ const panelSections = (
   }));
   const hidden = hiddenLine(state.expired, words).map((text) => ({ text }));
   const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
-  const running = state.running.map((item) => runningLine(item, state.now, words, letters));
+  const running = piecesOf(state.running).map((item) =>
+    runningLine(item, state.now, words, letters),
+  );
   const decided = state.decided.filter(({ isNew }) => isNew);
   const noted = state.noted.filter(({ isNew }) => isNew);
   return [
