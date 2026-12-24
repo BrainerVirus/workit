@@ -73,7 +73,8 @@ it, and:
   `claude`, `codex` and `opencode` always install the newest;
 - if such a host is still below the target, no part changes, the CLI included.
 
-Run `workit upgrade` again some minutes later and every part takes the new version. A plugin is
+Run `workit upgrade` again some minutes later and every part takes the new version, or use
+`workit upgrade --wait`, which waits up to 20 minutes for it. A plugin is
 never taken past the CLI: when the CLI install fails, or `--hosts=codex` runs beside an older
 CLI, the plugin waits, and `workit upgrade` takes both. A release publishes only the packages it
 changed, so an hour after a version came out, a plugin that does not have it counts as current

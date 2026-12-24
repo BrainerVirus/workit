@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { runUpgradeCommand, type UpgradeDeps } from "@/packages/workit-cli/src/upgrade";
 import { run as upgradeVerb } from "@/packages/workit-cli/src/verbs/upgrade";
+import { main } from "@/packages/workit-cli/src/main";
 import { codexInventoryAnswer } from "./codex-fake";
 
 const PARTS = ["cli", "claude-code", "opencode", "codex"] as const;
@@ -384,4 +385,15 @@ test("Given a prerelease published for some parts, Then the target is the newest
   });
   expect(text).toContain("4.0.0 is still being published");
   expect(text).not.toContain("beta");
+});
+
+test("Given the command line, Then `workit upgrade` takes --wait", async () => {
+  let err = "";
+  const m = machine(all("3.3.0"));
+  const code = await main(["upgrade", "--wait", "--hosts=none", "--preview"], {
+    env: { ...m.deps.env, HOME: m.home },
+    stdout: () => {},
+    stderr: (text) => void (err += text),
+  });
+  expect(code, err).toBe(0);
 });
