@@ -31,6 +31,10 @@ test("Given the heading's other spellings, When the list is read, Then it is fou
     "Needs you:",
     "### 🔔 Needs you (2)",
     "**Necesito de ti**",
+    "__Needs you__",
+    "__Needs you:__",
+    "Te necesita:",
+    "Precisa de você:",
   ])
     expect(
       readList(`${heading}\n\n- Pick a color\n- Approve the text\n\nI go on with the tests.`),
@@ -39,7 +43,15 @@ test("Given the heading's other spellings, When the list is read, Then it is fou
   expect(readList("**Needs you**\n1. Pick a color\n\n**Next**\n1. The tests")?.asks).toEqual([
     { text: "Pick a color" },
   ]);
-  expect(readList("**Needs you**: approve the text")?.asks).toEqual([{ text: "approve the text" }]);
+  for (const mark of ["**", "__"]) {
+    expect(
+      readList(`${mark}Needs you${mark}\n1. Pick a color\n\n${mark}Next${mark}\n1. The tests`)
+        ?.asks,
+    ).toEqual([{ text: "Pick a color" }]);
+    expect(readList(`${mark}Needs you${mark}: approve the text`)?.asks).toEqual([
+      { text: "approve the text" },
+    ]);
+  }
 });
 
 test("Given a line that introduces the list, or another heading of its kind, When it is read, Then the line is no ask", () => {
@@ -57,6 +69,9 @@ test("Given a list of nothing, a quoted or fenced list, or no list, When it is r
     "> **Needs you**\n> 1. Pick a color",
     "```\n**Needs you**\n1. Pick a color\n```",
     "This needs you to be patient.",
+    "__Needs you__: nothing",
+    "Te necesita: nada",
+    "Te necesita el equipo:\n1. Pick a color",
   ])
     expect(readList(answer), answer).toBeNull();
 });
@@ -127,6 +142,9 @@ test("Given an answer that says that nothing needs the person, When it is read, 
     "Nothing needs you right now.",
     "**Needs you**: nothing",
     "**Needs you**\nNothing right now.",
+    "__Needs you__: nothing",
+    "Te necesita: nada",
+    "Precisa de você: nada",
     "No necesito nada de ti.",
     "Não preciso de nada de você.",
   ]) {

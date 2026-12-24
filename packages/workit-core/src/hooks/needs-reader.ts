@@ -18,11 +18,12 @@ export type Ask = {
 export type AskList = { asks: Ask[]; own?: true; unsure?: Ask[] };
 
 const HEADING =
-  /^\s*(?:#{1,6}\s*|\*\*)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*\n]{0,40})\W{0,20}?(?:\*\*)?:?/i;
+  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?) for you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/i;
 /** Of these only the list that the contract asks for, which has all that is open. */
 const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
-const BARE_NEEDS_YOU = /^\W{0,20}needs you\W{0,20}(?:\d+\W{0,20})?$/i;
+const BARE_NEEDS_YOU =
+  /^[\W_]{0,20}(?:needs you|te necesita|precisa de você)[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
 const BULLET =
   /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+)(.*)$/;
 const CHECKBOX = /^\[ \]\s+/;
@@ -62,7 +63,7 @@ const ORDER =
   /\bi (?:still |also )?need your?\b|(?:^|[,;:.—–-] ?|\b(?:please|just|then|and|so|or|also) )tell me\b|(?<!\p{L})(?:dime|me diga|diga-me|necesito (?:que|tu)|preciso (?:que|d[ae] sua))(?!\p{L})/iu;
 /** The answer says of the whole that nothing waits; "nothing else", "nothing in the docs" and "nothing except" do not. */
 const NOTHING_WAITS =
-  /(?:^|[.!?,;:)\n—–-]|\b(?:and|so|y|e) )[\s*_]{0,4}(?:nothing (?:needs you|waits for you|is waiting (?:for|on) you|is needed from you|for you)|no necesito nada(?: de ti)?|não preciso de nada(?: de você)?|nada (?:te necesita|precisa de você))(?: (?:right now|now|yet|today|for now|at the moment|until (?!you\b)[^.?!,;\n]{1,60}|por ahora|ahora|de momento|agora|por enquanto))?[*_]{0,2}(?=\s{0,2}(?:[.!;:)\n—–-]|$)|,(?! (?:but|except|besides|unless|salvo|excepto|exceto|menos)\b))|needs you\W{0,12}(?:nothing|none|nada)\b(?! (?:else|more|but|except))/iu;
+  /(?:^|[.!?,;:)\n—–-]|\b(?:and|so|y|e) )[\s*_]{0,4}(?:nothing (?:needs you|waits for you|is waiting (?:for|on) you|is needed from you|for you)|no necesito nada(?: de ti)?|não preciso de nada(?: de você)?|nada (?:te necesita|precisa de você))(?: (?:right now|now|yet|today|for now|at the moment|until (?!you\b)[^.?!,;\n]{1,60}|por ahora|ahora|de momento|agora|por enquanto))?[*_]{0,2}(?=\s{0,2}(?:[.!;:)\n—–-]|$)|,(?! (?:but|except|besides|unless|salvo|excepto|exceto|menos)\b))|(?:needs you|te necesita|precisa de você)[\W_]{0,12}(?:nothing|none|nada)\b(?! (?:else|more|but|except))/iu;
 
 /** Languages of a code block that is typed into a shell. */
 const SHELL =
@@ -224,7 +225,7 @@ const levelOf = (line: string): Level | null => {
   const hash = /^\s{0,3}(#{1,6})\s*\S/.exec(line);
   if (hash) return { hash: hash[1].length };
   // "**1. Pick a color**" is an item.
-  return /^\s{0,3}\*\*(?!\d+[.)])[^*]{2,70}\*\*:?\s*$/.test(line) ? { bold: true } : null;
+  return /^\s{0,3}(\*\*|__)(?!\d+[.)])[^*]{2,70}\1:?\s*$/.test(line) ? { bold: true } : null;
 };
 
 /** Does `next` end the list under `own`? A bold line ranks below every #, and above ### under a bold one. */
@@ -362,7 +363,7 @@ class Listed {
 const behind = (line: string, heading: RegExpExecArray): string => {
   if (line.trimStart().startsWith("#") && !heading[1].includes(":")) return "";
   const [title] = heading[1].split(":");
-  return line.slice(line.indexOf(title) + title.length).replace(/^[\s*:]+/, "");
+  return line.slice(line.indexOf(title) + title.length).replace(/^(?:[\s*:]|__)+/, "");
 };
 
 /** Masks secrets in one ask, before it is taken apart. */
@@ -430,7 +431,7 @@ const itemLines = (text: string): string =>
     .replace(/[^\S\n]+/g, " ");
 
 /** What starts a line of its own, also where the text before it was cut without its end. */
-const OWN_LINE = /^(?:#{1,6}\s|\*\*|[-*+•]\s|\d+[.)]\s)/;
+const OWN_LINE = /^(?:#{1,6}\s|\*\*|__|[-*+•]\s|\d+[.)]\s)/;
 
 /**
  * An answer that the token limit cut and the one that goes on, as one text; as

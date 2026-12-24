@@ -143,6 +143,9 @@ test("Given an answered item, When a list leaves it out, Then only one under the
     "Needs you:",
     "**Te necesita**",
     "### Precisa de você",
+    "__Needs you__",
+    "Te necesita:",
+    "Precisa de você:",
   ])
     expect(under(own), own).toEqual([PASSWORD]);
   for (const other of [
