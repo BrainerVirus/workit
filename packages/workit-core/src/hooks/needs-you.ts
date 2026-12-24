@@ -28,7 +28,7 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { sameQuestion } from "./needs-likeness";
+import { sameQuestion, toldAgainIn } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -83,13 +83,19 @@ const short = (text: string): string => cut(text, TEXT_MAX);
  * The item of each ask of a list: the open one that has these words by now, else
  * its own. A new one takes the place of the open one that it says in other words,
  * when the list has not both (`replaces`): in a whole list, and in any where
- * items are said once, since there a list lacks what did not change.
+ * items are said once (`once`), since there a list lacks what did not change.
+ * There a list that names again what is open is a retelling, and is matched as a whole.
  */
 const listed = <T extends Ask>(
   session: string,
   asks: readonly T[],
   open: readonly OpenAsk[],
-  { taken, ever, replaces }: { taken: Set<string>; ever: ReadonlySet<string>; replaces: boolean },
+  {
+    taken,
+    ever,
+    replaces,
+    once,
+  }: { taken: Set<string>; ever: ReadonlySet<string>; replaces: boolean; once: boolean },
 ): (T & { item: string })[] => {
   const known = asks.map((ask) => {
     const key = askKey(short(ask.text));
@@ -109,14 +115,26 @@ const listed = <T extends Ask>(
   for (const { item, text } of items) {
     if (ever.has(item)) continue;
     // Also what it said at first: else one id goes from question to question.
-    const old = gone.find(
+    const [old, other] = gone.filter(
       (ask) =>
         !taken.has(ask.item) &&
         [ask.text, ask.before?.[0] ?? ask.text].every((words) => sameQuestion(words, short(text))),
     );
-    if (!old) continue;
+    // Two open ones fit: nobody can tell which it is.
+    if (!old || (once && other)) continue;
     now.set(item, old.item);
     taken.add(old.item);
+  }
+  if (once) {
+    const left = gone.filter(({ item }) => !taken.has(item));
+    const fresh = items.filter(({ item }) => !ever.has(item) && !now.has(item));
+    const named = open.filter(({ item }) => taken.has(item)).length;
+    const pairs = toldAgainIn(
+      left.map(({ text }) => text),
+      fresh.map(({ text }) => short(text)),
+      named,
+    );
+    for (const [at, old] of pairs) now.set(fresh[at].item, left[old].item);
   }
   return items.map((ask) => ({ ...ask, item: now.get(ask.item) ?? ask.item }));
 };
@@ -255,6 +273,7 @@ const rowsFor = (
           taken: new Set(named.map(({ item }) => item)),
           ever: new Set(ever.map(({ item }) => item)),
           replaces: says === "list" || (once && via === "list"),
+          once,
         })),
   ];
   // What the person wrote after this answer is no answer to what it left out.

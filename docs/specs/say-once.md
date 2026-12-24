@@ -73,7 +73,16 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 **Notes.** One whose text the session's history still holds is not sent again. Only a `claude-agent` session of OpenCode has notes in its history; for another provider they are a part of the one request after the event, no history has them, and each event sends its own. It is for notes that state something (the model of a spawn, the offer of old tasks, the switch after a usage limit), never for events ("the user is back"): the same words can be news.
 
 **New words.** A new item that asks nearly the same as an open one takes its place under the same id, with the earlier words kept ([strictly](catch-up.md#questions-in-and-out), `needs-likeness.ts`).
-In a session of the older rule that needs a whole list that no longer has the old one; here a list lacks everything that did not change, so only an old one in the same list keeps the two apart. Any other new words need the id.
+In a session of the older rule that needs a whole list that no longer has the old one; here a list lacks everything that did not change, so only an old one in the same list keeps the two apart.
+
+**Told again without the id.** Asked what is open, a weak model lists the items in its own words and leaves the ids out. So here a list is compared with the open items as a whole, one to one, and a new item takes an open one's place when it asks the same words in the same order but for the manner of asking:
+
+- "Name: what name do you want?" and "Name: what should the tool be called?" are one: the label says what it is about, and "which", "should it be" or "called" add nothing to it. The labels have to be the same.
+- What is said behind the question may get shorter, or grow when all of it is still there; behind a label, what the agent will check counts for nothing.
+- An order may shorten to the first way of two ("run the block above, or open the port"), only as the last one left of a list that names all the others, at least two.
+- Any other word on one side makes two: a number, a version, a name, "not", "keep" for "delete", one more choice, "you" for "I". So does a tie: when two open ones fit, or two new ones, all stay. A doubled item is a nuisance, a swallowed question is a loss.
+
+On 406 real lists of 30 days none of 1,094 pairs that stood side by side is taken for one; of 500 pairs of an item that went and one that came 3 are, all rightly. Any other new words need the id.
 
 **Waiting is no question.** While an item is open, "I'll wait for your answer on that" is about that item, and is not taken for a guess (`?`): a sentence made only of such words, or one that waits and names only what one open item names ("I'll wait for your answer on the color"). Words of two items may be a third question ("the color of the license"), so it counts as one, although "the name and the color" then does too. One that names anything else ("your decision on the database name"), or that needs something it names, is an ask of its own. Before, the repeated list stood there instead of the sentence.
 
@@ -167,6 +176,20 @@ Two of those three sentences were taken for a new question ("I'll do nothing els
 - Two cases passed only under the older text. In both the run met a permission that this bench does not give (`find`, a file outside the repository) and gave up; what they fail on is not in the sentence that changed.
 - So there is no sign of a loss, but one to three runs of a case would not show a small one. That takes the full tier on both contracts, several times.
 
+**The larger bench** (at `dd22e215a`, by an independent session, against main):
+
+| | New | Main |
+| --- | --- | --- |
+| Ordinary cases passed, Haiku and a free model, 46 pairs in all without a case that fails on both | 38 of 42 | 34 of 42 |
+| Blind comparison of 46 pairs of answers | 5 better, 38 the same | 3 better |
+| Eight talks of 8 turns on Haiku: lists with nothing new | 1 | 46 |
+| Questions lost / wrongly closed | 0 / 0 | 0 / 0 |
+| Talks in which a question stood twice | 4 of 8, 7 items too many | 0 of 8 |
+
+All 7 were told again without their id: 5 with other words behind the same label, 1 with a grown explanation, 1 order shortened to its first way. The rule "told again without the id" came from them; the same talks read with it have none.
+Live with that rule, the same talk of 8 turns: Haiku, 5 talks, nothing lost or wrongly closed, one item twice (the agent's promise to check it in other words); the rule about such a promise came after it, and the same talk read again has none.
+`glyph-cluster` with that too, 2 whole talks: none twice, lost or wrongly closed; two more were cut by a time limit of the driver and not read.
+
 Not tried on a model: Claude Code and Codex with a person at them. For these there are the tests of the hooks.
 
 ## Left for later, by cost
@@ -177,4 +200,5 @@ Not tried on a model: Claude Code and Codex with a person at them. For these the
 4. Standing orders: a change sends all orders since the start again, not only the new one.
 5. After a compaction on Claude Code the recap has the open items, and the note at the next message has them again.
 6. A new session that takes over asks the open items anew instead of under their ids.
-7. The bench of the repository asks one prompt per case. A case of several turns would keep the table above true.
+7. The note names items that the agent was told of before by their ids alone. An id with three or four words of the item may help a weak model; not measured, since no talk above came to that note.
+8. The bench of the repository asks one prompt per case. A case of several turns would keep the table above true.

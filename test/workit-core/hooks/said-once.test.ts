@@ -190,6 +190,143 @@ test("Given an open item, When an answer says only that it waits for the answer,
   expect(alone.open()).toHaveLength(1);
 });
 
+test("Given open items, When a list tells them again without their ids, Then each keeps its id, has the new words and recommendation, and none stands twice", () => {
+  const RUN = "Run the upload block above, or open the port so I can run it.";
+  for (const [name, asked, again] of [
+    [
+      "the question behind a label in other words",
+      [
+        "Boat name: what name do you want?",
+        "Sail color: always, windy-only with STORM_FLAG support, or never?",
+      ],
+      [
+        "Boat name: which name do you want?",
+        "Sail color: always, windy-only with STORM_FLAG, or never?",
+      ],
+    ],
+    [
+      "called, and one word more",
+      [
+        "Boat name: what name do you want?",
+        "Sail color: always, never, or windy-only with STORM_FLAG?",
+      ],
+      [
+        "Boat name: what should the boat be called?",
+        "Sail color: always, never, or windy-only with STORM_FLAG support?",
+      ],
+    ],
+    [
+      "what should it be",
+      ["Boat name: what should it be?"],
+      ["Boat name: what should the boat be called?"],
+    ],
+    [
+      "what the agent will check, in other words",
+      ["Boat name: what is the family name? Once you give it, I'll check that it is free."],
+      ["Boat name: what is the family name? I'll check whether it's taken in the harbor."],
+    ],
+    [
+      "newer facts behind the same question",
+      [
+        "Is a cabin meant to be built for this trip? The plan currently only has the `mast` drawing, and I'm assuming the cabin is still to come.",
+      ],
+      [
+        "Is a cabin meant to be built for this trip? The plan currently only has the `mast` and `keel` drawings, and I'm assuming the cabin is still to come.",
+      ],
+    ],
+    [
+      "the first way of two, in a list of all the others",
+      ["Boat name: what name do you want?", "Sail color: red?", RUN],
+      [
+        "Boat name: which name do you want?",
+        "Sail color: red?",
+        "Run the upload block from my earlier message.",
+      ],
+    ],
+  ] as const) {
+    const { input, answer, writes } = session();
+    answer(list(...asked.map((each) => `${each} (I recommend: one)`)));
+    const before = asks(input.cwd).open.map(({ item }) => item);
+    writes("What is open?");
+    answer(list(...again.map((each) => `${each} (I recommend: two)`)));
+    const { open } = asks(input.cwd);
+    expect(
+      open.map(({ item }) => item),
+      name,
+    ).toEqual(before);
+    expect(
+      open.map(({ text }) => text),
+      name,
+    ).toEqual([...again]);
+    expect(
+      open.every(({ recommend }) => recommend === "two"),
+      name,
+    ).toBe(true);
+    expect(
+      open.flatMap(({ before: words = [] }) => words),
+      name,
+    ).toEqual(asked.filter((each) => !(again as readonly string[]).includes(each)));
+  }
+});
+
+test("Given an open item, When a list has another question that is like it, or nobody can tell which is meant, Then both stand", () => {
+  for (const [open, now] of [
+    ["Which color for the logo?", "Which color for the chart?"],
+    ["Should I publish release 2.4?", "Should I publish release 2.5?"],
+    ["Release: publish 2.4?", "Release: publish 2.5?"],
+    ["Should I delete the branch?", "Should I keep the branch?"],
+    ["Branch: delete it?", "Branch: keep it?"],
+    ["Branch: should I delete it?", "Branch: should I not delete it?"],
+    ["Can I delete the branch?", "Can you delete the branch?"],
+    ["Deploy: to staging?", "Deploy: to staging and production?"],
+    ["Merge the panel into the search?", "Merge the search into the panel?"],
+    ["Server: which one do you want?", "Server: what should it be called?"],
+    ["Boat name: what should it be?", "Sail name: what should it be?"],
+    [
+      "Restart the web server? It's the staging one.",
+      "Restart the web server? It's the production one.",
+    ],
+    ["Restart the web server?", "Restart the web server? It's the production one."],
+    ["Should I merge it?", "Can I merge that?"],
+    ["Server: restart it? It's the staging one.", "Server: restart it? It's the production one."],
+    ["Server: restart it?", "Server: restart it? I'll restart the production one."],
+    ["Restart the server?", "Restart the server? I'll check the production one."],
+    // The first way of two, but the list does not name the others.
+    [
+      "Run the upload block above, or open the port.",
+      "Run the upload block from my earlier message.",
+    ],
+  ]) {
+    const { input, answer, writes } = session();
+    answer(list(open));
+    writes();
+    answer(list(now));
+    expect(
+      asks(input.cwd).open.map(({ text }) => text),
+      now,
+    ).toEqual([open, now]);
+  }
+  // Two open ones that one new item fits, and two new ones that fit one: never one for two.
+  const two = session();
+  two.answer(
+    list(
+      "Boat name: what should it be?",
+      "Boat name: which name do you want for the boat in the harbor?",
+    ),
+  );
+  two.writes();
+  two.answer(
+    list("Boat name: what should the boat be called?", "Boat name: what name do you want?"),
+  );
+  expect(two.open()).toHaveLength(4);
+  const ways = session();
+  ways.answer(list("Boat name: what should it be?", "Boat name: which name do you want?"));
+  expect(ways.open()).toHaveLength(2);
+  ways.writes();
+  ways.answer(list("Boat name: what should the boat be called?"));
+  expect(ways.open()).toHaveLength(3);
+});
+
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
   const { open, hidden, answer, writes, id } = session();
   answer(list(BLUE, PASSWORD, TABS));
