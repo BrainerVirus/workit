@@ -7,6 +7,8 @@
 // ones. One that answers with StoredRows reads the newest lines first and knows
 // neither, which is why it is cheap: use it where the row itself is the answer.
 import fs from "node:fs";
+import { remoteKey } from "./core/remotes";
+import { redactRemote } from "./git/rev";
 import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
 import {
   HOLD_DECIDERS,
@@ -407,6 +409,50 @@ export const releaseRows = (cwd: string): StoredRow[] => {
 /** The newest `released` row of a release tag: the one that counts after a retag. */
 export const lastReleased = (cwd: string, tag: string): LedgerResult<StoredRow | null> =>
   newest(cwd, { types: ["released"] }, (row) => row.tag === tag);
+
+/** Whether two URLs name one repository: by their keys, else (one cannot be read) by their redacted text. */
+const sameRemote = (a: string, b: string): boolean => {
+  const [left, right] = [remoteKey(a), remoteKey(b)];
+  return left && right ? left === right : redactRemote(a) === redactRemote(b);
+};
+
+/** `commit`: null when a retag may have moved it, to `movedTo`, and no row says it did so here. */
+export type PublishedTag = { commit: string } | { commit: null; movedTo: string | null };
+
+/**
+ * What this checkout knows of a release tag it pushed or retagged on the
+ * remote at `url`; null when it never did (or `url` is null). It answers after
+ * the tag is gone here and there. Rows of another remote say nothing about
+ * this one, nor does a push that names no URL. A newer retag that names none,
+ * or that never got its `release.retagged` row, leaves the commit unknown.
+ */
+export const publishedTag = (cwd: string, tag: string, url: string | null): PublishedTag | null => {
+  if (url === null) return null;
+  const ref = `refs/tags/${tag}`;
+  let unsure: { movedTo: string | null } | null = null;
+  // The start of a retag whose end was read just before (newest first).
+  let ended = false;
+  const known = (commit: string): PublishedTag =>
+    unsure ? { commit: null, ...unsure } : { commit };
+  for (const row of releaseRows(cwd).toReversed()) {
+    const here = typeof row.url === "string" ? sameRemote(row.url, url) : null;
+    const retag = row.tag === tag && row.type;
+    if (retag === "release.retagged") {
+      ended = true;
+      const to = typeof row.to === "string" ? row.to : null;
+      if (here && to) return known(to);
+      if (here !== false) unsure ??= { movedTo: to };
+    } else if (retag === "release.retag_started") {
+      if (!ended && here !== false)
+        unsure ??= { movedTo: typeof row.head === "string" ? row.head : null };
+      ended = false;
+    } else if (here && row.type === "release.pushed" && Array.isArray(row.refs)) {
+      const pushed = row.refs.find((entry: { ref?: unknown } | null) => entry?.ref === ref);
+      if (typeof pushed?.sha === "string") return known(pushed.sha);
+    }
+  }
+  return null;
+};
 
 // ---------------------------------------------------------------------------
 // what waits for the person

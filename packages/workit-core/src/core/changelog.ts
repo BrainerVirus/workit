@@ -171,6 +171,11 @@ function mergeSections(
       let section = first[category];
       if (section === undefined) {
         section = { heading: `### ${category}\n`, category, body: ["\n"] };
+        // A blank line before the heading, whatever the text above it ends with.
+        const above = rendered.at(-1)?.body ?? preamble;
+        const last = above.at(-1);
+        if (last && !last.endsWith("\n")) above[above.length - 1] = `${last}\n`;
+        if (above.at(-1)?.trim() !== "") above.push("\n");
         rendered.push(section);
         first[category] = section;
       }

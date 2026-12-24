@@ -12,7 +12,13 @@ import { apiJson, apiWrite } from "../forge/exec";
 import type { ResolvedForge } from "../forge/resolve";
 import { failure, success, type ForgeResult, type RefChecks } from "../forge/types";
 import { git, gitError, releaseLinesOf, remoteTagValue } from "../git/ops";
-import { changelogSection, releaseNotesDecision, type ReleaseNotesDecision } from "../git/release";
+import {
+  changelogSection,
+  releaseNotesDecision,
+  standingRefusal,
+  type ReleaseNotesDecision,
+} from "../git/release";
+import { workitWords } from "./person-command";
 import {
   fetchRefs,
   parseRemoteUrl,
@@ -237,7 +243,12 @@ export function planPublishDraft(cwd: string, tag: string): ForgeResult<DraftPub
  */
 export function planReleaseTag(
   cwd: string,
-  input: { tag: string; at?: string | null },
+  input: {
+    tag: string;
+    at?: string | null;
+    /** The caller's own call, for a refusal to repeat. */
+    again?: readonly string[];
+  },
 ): ForgeResult<ReleaseTagPlan> {
   const tag = input.tag.trim();
   const parsed = releaseTagVersion(cwd, tag);
@@ -285,13 +296,15 @@ export function planReleaseTag(
       `tag_exists: ${remote} already has ${tag} at ${tip.sha.slice(0, 12)}; a release tag never moves`,
       `tag the next version instead: workit release tag ${tagPrefix}<next version>`,
     );
-  const local12 = resolveRef(cwd, `refs/tags/${tag}`)?.slice(0, 12);
-  if (local12)
-    return failure(
-      "blocked",
-      `tag_exists: ${tag} is here at ${local12} and ${remote} does not have it (a run stopped before its push, or it was made by hand); a release tag never moves, so nothing was tagged or pushed`,
-      `git tag -d ${tag} && workit release tag ${tag}`,
-    );
+  const standing = standingRefusal(cwd, {
+    tag,
+    remote,
+    production,
+    again:
+      input.again ??
+      workitWords(cwd, "release tag", [tag, ...(input.at?.trim() ? ["--at", at] : [])]),
+  });
+  if (standing) return failure("blocked", ...standing);
   const settings = workspaceChangelog(cwd);
   const ws = settings.workspace ?? "<workspace>";
   const configured = resolveChangelogPaths(cwd, settings.paths, target);
@@ -758,7 +771,8 @@ export function createReleaseTag(
     "-a",
     "--cleanup=verbatim",
     "-m",
-    plan.changelog ? `${plan.tag}\n\n${plan.changelog}` : `Release ${plan.tag}`,
+    // The last newline keeps an SSH signature on a line of its own, where git finds it.
+    plan.changelog ? `${plan.tag}\n\n${plan.changelog.trimEnd()}\n` : `Release ${plan.tag}\n`,
     "--",
     plan.tag,
     plan.target,

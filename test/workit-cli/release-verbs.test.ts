@@ -208,17 +208,40 @@ test("Given a finish interrupted after the merge into main (merged, not tagged),
   expect(remoteTag(repo, "v1.0.0")).toBe(merged);
 });
 
+/** Every push fails, though the remote can be read, until the returned call. */
+const refusePush = (repo: RemoteRepo) => {
+  const hook = path.join(repo.root, "hooks", "pre-push");
+  writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  return () => rmSync(hook);
+};
+
+test("Given a remote that cannot be read, When finish runs, Then it is refused before it merges or tags", async () => {
+  const repo = flowRepo();
+  workspace(repo, GRANTED);
+  await run(["release", "start", "1.0.0"], repo.cwd);
+  bump(repo, "1.0.0");
+  const before = repo.git("rev-parse", "main");
+  repo.git("remote", "set-url", "origin", path.join(repo.root, "missing.git"));
+  const refused = await run(["release", "finish", "--json"], repo.cwd);
+  expect(refused.code).not.toBe(0);
+  expect(refused.json().error).toContain("nothing was changed");
+  expect(repo.git("rev-parse", "main")).toBe(before);
+  expect(repo.git("tag", "-l")).toBe("");
+});
+
 test("Given a finish interrupted at the push (tagged, not pushed), When finish runs again, Then it pushes without re-merging or re-tagging", async () => {
   const repo = flowRepo();
   workspace(repo, GRANTED);
   await run(["release", "start", "1.0.0"], repo.cwd);
   bump(repo, "1.0.0");
-  // The remote is unreachable for the first attempt.
-  repo.git("remote", "set-url", "origin", path.join(repo.root, "missing.git"));
+  const allow = refusePush(repo);
   const first = await run(["release", "finish", "--json"], repo.cwd);
   expect(first.code).not.toBe(0);
-  expect(first.json().data).toMatchObject({ step: "push", resume: "workit release finish 1.0.0" });
-  repo.git("remote", "set-url", "origin", repo.bare);
+  expect(first.json().data).toMatchObject({
+    step: "push",
+    resume: `workit release finish --cwd ${repo.cwd} 1.0.0`,
+  });
+  allow();
   const tagObject = repo.git("rev-parse", "v1.0.0");
   const develop = repo.git("rev-parse", "develop");
   const second = await run(["release", "finish", "1.0.0", "--json"], repo.cwd);
@@ -401,11 +424,11 @@ test("Given a production conflict resolved by hand and a failed push, When finis
   repo.git("add", "clash.txt");
   repo.git("-c", "core.editor=true", "merge", "--continue");
   const merge = repo.git("rev-parse", "main");
-  repo.git("remote", "set-url", "origin", path.join(repo.root, "missing.git"));
+  const allow = refusePush(repo);
   const failed = await run(["release", "finish", "--json"], repo.cwd);
   expect(failed.json().data).toMatchObject({ step: "push" });
   expect(repo.git("branch", "--list", "release/*")).toBe("");
-  repo.git("remote", "set-url", "origin", repo.bare);
+  allow();
   const resumed = await run(["release", "finish", "1.0.0", "--json"], repo.cwd);
   expect(resumed.code, resumed.stdout + resumed.stderr).toBe(0);
   expect(repo.remoteTip("main")).toBe(merge);

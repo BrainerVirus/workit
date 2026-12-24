@@ -404,7 +404,7 @@ test.skipIf(process.platform === "win32")(
       run(["release", "package", "pkg-a", "0.1.0", "--json"], repo.cwd),
     );
     expect(again.code).toBe(3);
-    expect(again.json().error).toContain("tag_exists: pkg-a@0.1.0");
+    expect(again.json().error).toContain("tag_exists: origin already has pkg-a@0.1.0");
 
     const latest = await withHome(configHome.home, () =>
       run(["release", "package", "pkg-a", "0.1.1", "--latest", "--json"], repo.cwd),

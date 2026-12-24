@@ -153,21 +153,20 @@ test.skipIf(process.platform === "win32")(
     expect(dry.code, dry.stdout).toBe(0);
     expect(dry.json().data.releaseNotes).toBe("review");
     expect(dry.json().data.steps[0]).toContain("the user approved the current draft");
-    const done = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
-    expect(done.code, done.stdout + done.stderr).toBe(0);
-    expect(tagged(repo, "v1.2.3")).toEqual({ local: true, remote: true });
-
-    // A draft edited after the approval: the next tag waits again.
+    // A draft edited after the approval: the tag waits again.
     writeFileSync(
       draftPath(repo),
       `## Highlights\n\n- edited\n\n${readFileSync(draftPath(repo), "utf8")}`,
     );
-    repo.git("push", "-q", "origin", ":refs/tags/v1.2.3");
-    repo.git("tag", "-d", "v1.2.3");
     const edited = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
     expect(edited.code, edited.stdout).toBe(3);
     expect(edited.json().error).toContain("changed after the user approved it");
     expect(tagged(repo, "v1.2.3")).toEqual({ local: false, remote: false });
+
+    expect(await approve(repo.cwd, "1.2.3")).toBe(0);
+    const done = await run(["release", "tag", "v1.2.3", "--json"], repo.cwd);
+    expect(done.code, done.stdout + done.stderr).toBe(0);
+    expect(tagged(repo, "v1.2.3")).toEqual({ local: true, remote: true });
   },
 );
 
