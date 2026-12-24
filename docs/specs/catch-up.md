@@ -112,7 +112,7 @@ came after the last `person.seen` before the absence and stands first; the older
 | Detail | plain words, at most a PR number | ids, paths, commands, commits |
 | Size | 25 lines, 300 tokens | 4 KB (1,200 tokens) in a new session or host; 300 tokens after a compaction |
 | Language | labels in the configured locale, items as written | as recorded |
-| By itself | first typed message after 30 min with 20 min of work; a session opens | after a compaction, a switch of agent or model, in a new session |
+| By itself | first typed message after 30 min with 20 min of work or news (below); a session opens | after a compaction, a switch of agent or model, in a new session |
 
 After a compaction the summary is there, so the recap has only open questions, rules, what runs now, and facts newer than the summary; on OpenCode entries already in the summary's text
 are left out too (Claude Code gives the context back before a hook can read the summary). Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to write. Secrets are removed on write.
@@ -124,8 +124,8 @@ are left out too (Claude Code gives the context back before a hook can read the 
 | OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
 
-**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them: the session's own view, or the
-repository's when only others worked. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
+**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough): the session's own view, or the
+repository's when only others have such news. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
 Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;

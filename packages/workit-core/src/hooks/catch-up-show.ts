@@ -1,6 +1,6 @@
 // The catch-up shows by itself (docs/specs/catch-up.md): once, at the first
 // message the person types after 30 minutes in which the agent worked 20 or
-// more. No model turn: the host puts the text on the screen, and the model gets
+// more, a PR merged, a release came out or a question was added. No model turn: the host puts the text on the screen, and the model gets
 // one line. `catchUp: "off"` in config.json turns it off. The prompt waits for
 // it, so it has a time limit after which it shows nothing: hooks fail open.
 import fs from "node:fs";

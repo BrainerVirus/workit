@@ -1,7 +1,7 @@
 // The catch-up as the person reads it (docs/specs/catch-up.md): plain words in
 // at most 25 lines and 300 tokens, without commit ids or check names. What is
 // too long is shortened from Done on; what waits for the person goes last.
-import type { CatchUp, Trouble } from "./catch-up";
+import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
 import { timeOf, type Words } from "./catch-up-words";
 
@@ -81,7 +81,9 @@ const headLine = (state: CatchUp, words: Words): string | null => {
   const agent = away.working
     ? away.workedMs >= length * 0.8
       ? words.worked
-      : words.working(timeOf(away.workedMs, words))
+      : away.workedMs < WORKED_MS
+        ? words.shortly
+        : words.working(timeOf(away.workedMs, words))
     : when === null
       ? words.idle
       : state.needsYou.length && !state.running.length

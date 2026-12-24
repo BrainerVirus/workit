@@ -104,7 +104,8 @@ when it is one of the options the agent offered.
 
 The catch-up says in plain words what you have to know when you are back. It shows by
 itself, once, at your first message after 30 minutes in which you typed in no session
-of the repository and the agent worked 20 or more; `workit catch-up` prints it any time:
+of the repository and the agent worked 20 or more, a PR merged, a release came out or it
+asked you something (a `?` item alone does not count); `workit catch-up` prints it any time:
 
 ```text
 You were away 8 h 54 min. The agent worked the whole time.

@@ -59,7 +59,7 @@ const setMode = (io: Io, mode: string): number => {
   return emit(io, ok({ catchUp: mode }), () =>
     mode === "off"
       ? "catch-up: shows only when you run it"
-      : "catch-up: shows by itself when you are back after 30 minutes in which the agent worked 20 or more",
+      : "catch-up: shows by itself when you are back after 30 minutes with 20 of work, a result or a question",
   );
 };
 

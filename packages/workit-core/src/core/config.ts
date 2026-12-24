@@ -33,7 +33,7 @@ export type ToolkitConfig = {
   catchUp?: CatchUpMode;
 };
 
-/** `auto`: at the first message after 30 minutes away in which the agent worked 20; `off`: never. */
+/** `auto`: at the first message after 30 minutes away with 20 of work, a result or a question; `off`: never. */
 export type CatchUpMode = "auto" | "off";
 export const CATCH_UP_MODES = ["auto", "off"] as const satisfies readonly CatchUpMode[];
 export const isCatchUpMode = (value: unknown): value is CatchUpMode =>

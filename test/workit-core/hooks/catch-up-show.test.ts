@@ -142,6 +142,36 @@ test("Given ten minutes away, silence without work, or 15 minutes of work, When 
     expect(types(repo(rows)).screen).toBeUndefined();
 });
 
+const merged = (ago: number, session = "s-a"): Row => ({
+  type: "pr.merged",
+  ago,
+  session,
+  pr: 7,
+  title: "fix(report): the last day counts",
+});
+
+test("Given little work and a merge, a release or a listed question during the absence, When the person types, Then it shows; a guess, an older one or ten minutes away show nothing", () => {
+  const release = { ...merged(50), type: "released", tag: "v2.4.0" };
+  const guess = { ...ask(50, "Pick a color?"), via: "text" };
+  for (const [name, rows, shown] of [
+    ["merge", [seen(100), merged(50)], true],
+    ["release", [seen(100), release], true],
+    ["question", [seen(100), ask(50, "Pick a color")], true],
+    ["another session's merge", [seen(100), merged(50, "s-b")], true],
+    ["guess", [seen(100), guess], false],
+    ["older", [merged(150), ask(140, "Pick a color"), seen(100)], false],
+    ["ten minutes", [seen(10), merged(5), ask(5, "Pick a color")], false],
+  ] as const)
+    expect(types(repo(rows)).screen !== undefined, name).toBe(shown);
+});
+
+test("Given a night of short steps forty minutes apart with merges, Then it shows, and its first line claims no more work than that", () => {
+  const night = Array.from({ length: 12 }, (_, at) => ({ ...merged(5 + at * 40), pr: at + 1 }));
+  const { screen = "" } = types(repo([seen(480), ...night]));
+  expect(screen).toStartWith("You were away 8 h. The agent worked for short times.\n");
+  expect(screen).toContain("12 ");
+});
+
 test("Given two sessions, When the person comes back to one, Then only that one shows it; to type in the other one was to be here", () => {
   const cwd = repo(AWAY);
   expect(types(cwd, "s-b").screen).toContain("You were away 1 h 40 min.");

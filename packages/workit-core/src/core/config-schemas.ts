@@ -337,7 +337,7 @@ const configFileSchema = z
       .enum(CATCH_UP_MODES)
       .optional()
       .describe(
-        "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, off never. Set with `workit catch-up --set`.",
+        "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, a PR merged, a release came out or it asked you something, off never. Set with `workit catch-up --set`.",
       ),
     idleServers: z
       .enum(IDLE_MODES)

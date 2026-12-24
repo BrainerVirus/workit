@@ -24,7 +24,7 @@ import { asksIn, byFact, type OpenAsk } from "./needs-you";
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
 export const AWAY_MS = 30 * MINUTE;
-/** Less work than this while the person was away is nothing to catch up on. */
+/** Less work than this while the person was away, and no result or question, is nothing to catch up on. */
 export const WORKED_MS = 20 * MINUTE;
 /** The last recorded step stands for work this long. */
 const STEP_MS = 10 * MINUTE;
@@ -609,10 +609,17 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
   return read.ok ? { ok: true, value: read.value.build(options.session) } : read;
 };
 
+/** Whether something the person has to know came while they were away; a guess alone does not count. */
+const hasNews = ({ away, done, needsYou }: CatchUp): boolean =>
+  away !== null &&
+  (away.workedMs >= WORKED_MS ||
+    [...done.merged, ...done.released].some(({ isNew }) => isNew) ||
+    needsYou.some(({ via, at }) => via !== "text" && at > away.from));
+
 /**
  * What to show the person who just came back to `session`: null when they were
- * not away, or too little was done meanwhile. The session's own view, or the
- * repository's when only others worked.
+ * not away, or nothing they have to know came meanwhile. The session's own view, or the
+ * repository's when only others have news.
  */
 export const readReturn = (
   cwd: string,
@@ -624,7 +631,7 @@ export const readReturn = (
     const state = read.value.build(session);
     // A return some messages ago is over.
     if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
-    if (state.away.workedMs >= WORKED_MS) return { ok: true, value: state };
+    if (hasNews(state)) return { ok: true, value: state };
   }
   return { ok: true, value: null };
 };
