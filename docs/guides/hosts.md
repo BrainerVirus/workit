@@ -430,9 +430,9 @@ panel's files, because Workit brings a part that draws in the app's window: it s
 line in the conversation and the app asks again at its next start; to switch the panel off, use its switch in
 **Settings > Extensions > Plugins**, which leaves the rest of Workit on.
 
-The panel goes when you close it (the button, or Escape inside it) or send your next message. System, Light and Dark
-in its corner are for the panel alone: System, the default, follows the app. It was tried with
-OpenCode Desktop 2.6.7 (plugin contract 1.22); an app that does not know the part shows the one line.
+The panel goes when you close it (the button, or Escape inside it) or send your next message. It has the
+colors of the app and follows them. It was tried with OpenCode Desktop 2.6.7 (plugin contract 1.22); an app
+that does not know the part shows the one line.
 
 ## Codex CLI / desktop
 

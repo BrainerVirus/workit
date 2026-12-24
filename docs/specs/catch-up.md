@@ -142,23 +142,22 @@ What the app's window API (contract 1.22, OpenCode Desktop 2.6.7) can do for it,
 
 | Need | Can | How, and the limit |
 | --- | --- | --- |
-| A theme of its own | yes | a color is a token of the app's theme or a literal `ui.hex`. System takes the tokens, which follow the app live; Light and Dark take literal colors. The app's own buttons know only the app's theme, so the panel draws its controls itself. `Theme.SetScheme` would change the whole app and is not used |
-| Keep the choice | yes | `Store.Value`, saved in the app's database, shared by its windows, in memory before the part starts |
+| The app's colors | yes | a color is a token of the app's theme, which follows it live, also while the panel is open. |
 | Data beside the text | yes | `metadata` of the synthetic message arrives in `session.inbox.enqueued`; the model does not get it |
-| Keyboard, screen reader | yes | `role`, `label`, `focusable` and `focusGroup` on what the panel draws; the app draws the focus ring |
+| Keyboard, screen reader | yes | `role`, `label`, `focusable` and `keys` on what the panel draws; the app draws the focus ring |
 | Scroll inside, 40% of the window | yes | `maxH` takes points only and the composer's slot does not say how high the window is; the `window.overlay` slot does |
 | Take the line in the conversation away | no | a part cannot hide a notice, and the server cannot know whether the part is on: the line stays beside the panel |
 
-So all three choices are built. The rules of the panel:
+The rules of the panel:
 
-- **Data, no words.** The message carries `metadata.workitCatchUp`: `version`, `title`, `words` (its controls) and `sections` with `items` (`text`, `mark`, `note`). They are built from the state of the text, by the same functions (`personPanel`), but not shortened to 25 lines: at most 30 lines a section and 16 KB, the rest counted.
+- **Data, no words.** The message carries `metadata.workitCatchUp`: `version`, `title`, `words` (its close button) and `sections` with `items` (`text`, `mark`, `note`). They are built from the state of the text, by the same functions (`personPanel`), but not shortened to 25 lines: at most 30 lines a section and 16 KB, the rest counted.
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
 - **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone, as before.
 - **Once.** Only in its session; closed (button or Escape) or answered with the next message it does not come back, nor after a restart of the app.
-- **Contrast.** Light and Dark: a test holds 4.5:1 for each text, also under the pointer. System has only the app's strong text color: 9.6:1 or more in OpenCode's own theme, measured; another theme has its own.
+- **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). All text has the app's strong text color: 9.6:1 or more in OpenCode's own theme, light and dark, measured; another theme has its own.
 - **The next wishes, and what they need.** No change of the files: a new section or another order, any mark or sign, longer notes, other words or languages, a PR by its number, a field that the part does not read (no new version).
   A change of the files, which asks everybody again: a link to press, a color for one section, a button that does something. None of them is prepared for.
-- **Small windows.** At 700 and 420 px wide the title wraps beside the controls; at 500 px high the panel has 200. One word wider than the panel is cut at its edge, and can still be selected and copied.
+- **Small windows.** At 700 and 420 px wide the title wraps beside the close button; at 500 px high the panel has 200. One word wider than the panel is cut at its edge, and can still be selected and copied.
 
 Tried in OpenCode Desktop 2.6.7 from the packed package, with a scripted provider. Not tried: a change of the operating system's theme (the app's own setting was changed), a screen reader, macOS and Windows.
 

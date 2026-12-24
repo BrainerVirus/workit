@@ -636,7 +636,7 @@ test("Given a person who is back, When they type, Then one message before the pr
       workitCatchUp: {
         version: 1,
         title: expect.stringContaining("You were away 1 h 40 min."),
-        words: { close: "Close", system: "System" },
+        words: { close: "Close" },
         sections: expect.arrayContaining([
           { name: "Needs you", items: [{ mark: "1.", text: "Pick a color" }] },
         ]),

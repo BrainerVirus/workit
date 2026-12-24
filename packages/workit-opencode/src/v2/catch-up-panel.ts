@@ -9,30 +9,12 @@ import type { Overview } from "@workit-dev/core/hooks";
 /** Raise it only for data the shipped panel cannot draw: it shows nothing for a version it does not know. */
 const PANEL_VERSION = 1;
 
-type PanelWords = Record<"close" | "theme" | "system" | "light" | "dark", string>;
+type PanelWords = { close: string };
 
-const EN: PanelWords = {
-  close: "Close",
-  theme: "Colors of this panel",
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
+const EN: PanelWords = { close: "Close" };
 const WORDS: Readonly<Record<string, PanelWords>> = {
-  es: {
-    close: "Cerrar",
-    theme: "Colores de este panel",
-    system: "Sistema",
-    light: "Claro",
-    dark: "Oscuro",
-  },
-  pt: {
-    close: "Fechar",
-    theme: "Cores deste painel",
-    system: "Sistema",
-    light: "Claro",
-    dark: "Escuro",
-  },
+  es: { close: "Cerrar" },
+  pt: { close: "Fechar" },
 };
 
 export type PanelData = { workitCatchUp: PersonPanel & { version: number; words: PanelWords } };

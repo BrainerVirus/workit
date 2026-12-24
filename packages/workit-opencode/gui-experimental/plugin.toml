@@ -4,6 +4,3 @@ version = "1.0.0"
 contract = "1.22"
 entry = "init.js"
 description = "Shows what happened while you were away, above the message box"
-
-[[stores]]
-name = "scheme"

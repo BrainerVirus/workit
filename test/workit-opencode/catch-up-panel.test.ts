@@ -146,10 +146,9 @@ type Node = { kind: string; props: Record<string, any>; children: Node[]; text?:
 type Listener = (event: any) => void;
 
 /** The app: its services as far as the part uses them, and what it draws. */
-const app = (stored: Record<string, unknown> = {}) => {
+const app = () => {
   const listeners: Record<string, Listener[]> = {};
   const slots: Record<string, (view: unknown, props: unknown) => Node | null> = {};
-  const saved: Record<string, unknown> = stored;
   const signal = (name: string) => ({
     Connect: (fn: Listener) => (listeners[name] ??= []).push(fn),
   });
@@ -161,7 +160,7 @@ const app = (stored: Record<string, unknown> = {}) => {
   const services: Record<string, unknown> = {
     Server: { OnEvent: signal },
     Composer: { Submitted: signal("submitted") },
-    Store: { Value: value(saved), Memory: value({}) },
+    Store: { Memory: value({}) },
   };
   const node =
     (kind: string) =>
@@ -171,7 +170,6 @@ const app = (stored: Record<string, unknown> = {}) => {
       children: children.filter((child) => child !== null),
     });
   const ui = {
-    hex: (color: string) => color,
     text: (text: string, props = {}): Node => ({ kind: "text", props, children: [], text }),
     icon: (name: string, props = {}): Node => ({
       kind: "icon",
@@ -205,7 +203,6 @@ const app = (stored: Record<string, unknown> = {}) => {
   const draw = (sessionId?: string): Node | null => slots["composer.before"](view, { sessionId });
   let count = 0;
   return {
-    saved,
     draw,
     fire: (name: string, event: unknown) => listeners[name]?.forEach((fn) => fn(event)),
     /** The event of a message with `metadata`, as the 2.6.7 server sends it. */
@@ -274,6 +271,7 @@ test("Given no data, damaged data or a version the part does not know, Then it s
     { ...good, version: 2 },
     { ...good, title: 7 },
     { ...good, words: undefined },
+    { ...good, words: { close: 1 } },
     { ...good, sections: { name: "Done" } },
     { ...good, sections: [null] },
     { ...good, sections: [{ name: "Done", items: [{ text: { html: "<b>" } }] }] },
@@ -289,85 +287,22 @@ test("Given no data, damaged data or a version the part does not know, Then it s
   expect(host.draw("ses_a")).toBeNull();
 });
 
-test("Given no choice, Then the panel has the app's own colors; Light and Dark change it alone and hold after a restart; a damaged choice is System", () => {
+test("Given an open panel, Then all its colors are the app's own, which follow its theme, and it has one control: Close", () => {
   const host = app();
   host.message("ses_a", DATA);
-  const fill = (from = host) => from.draw("ses_a")!.props.fill as string;
-  const radios = () => all(host.draw("ses_a")).filter(({ props }) => props.role === "radio");
-  expect(radios().map(({ props }) => [props.label, props.selected])).toEqual([
-    ["System", true],
-    ["Light", false],
-    ["Dark", false],
+  const nodes = all(host.draw("ses_a"));
+  const colors = nodes.flatMap(({ props: { fill, border, hover, color } }) =>
+    [fill, border, hover, color].filter((each) => each !== undefined),
+  );
+  expect(new Set(colors)).toEqual(
+    new Set(["surface-1", "border-base", "text-strong", "surface-hover"]),
+  );
+  // Text without a color of its own would take the weaker default.
+  for (const { kind, props } of nodes)
+    if (kind === "text" || kind === "icon") expect(props.color).toBe("text-strong");
+  expect(nodes.filter(({ props }) => props.onPress).map(({ props }) => props.label)).toEqual([
+    "Close",
   ]);
-  expect(fill()).toBe("surface-1");
-  press(host.draw("ses_a"), "Dark");
-  const dark = fill();
-  expect(dark).toStartWith("#");
-  expect(host.saved).toEqual({ scheme: "dark" });
-  const restarted = app({ ...host.saved });
-  restarted.message("ses_a", DATA);
-  expect(fill(restarted)).toBe(dark);
-  press(host.draw("ses_a"), "Light");
-  expect(fill()).not.toBe(dark);
-  press(host.draw("ses_a"), "System");
-  expect(fill()).toBe("surface-1");
-  const damaged = app({ scheme: { a: 1 } });
-  damaged.message("ses_a", DATA);
-  expect(fill(damaged)).toBe("surface-1");
-});
-
-const light = (hex: string): number => {
-  const [r, g, b] = [1, 3, 5].map((at) => {
-    const part = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
-    return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
-const contrast = (a: string, b: string): number => {
-  const [low, high] = [light(a), light(b)].toSorted((x, y) => x - y);
-  return (high + 0.05) / (low + 0.05);
-};
-
-test("Given Light or Dark, Then every text and icon has a contrast of 4.5:1 or more, also under the pointer", () => {
-  for (const scheme of ["light", "dark"]) {
-    const host = app({ scheme });
-    host.message("ses_a", DATA);
-    let checked = 0;
-    const walk = (node: Node, behind: string[]): void => {
-      const { fill, hover, color } = node.props;
-      const own = [...(fill ? [fill] : behind), ...(hover ? [hover] : [])] as string[];
-      if (node.kind === "text" || node.kind === "icon")
-        for (const back of own) {
-          expect(contrast(color, back), `${scheme} ${color} on ${back}`).toBeGreaterThanOrEqual(
-            4.5,
-          );
-          checked += 1;
-        }
-      for (const child of node.children) walk(child, own);
-    };
-    walk(host.draw("ses_a")!, []);
-    expect(checked).toBeGreaterThan(20);
-  }
-});
-
-test("Given each choice, Then its ground stands out 3:1 or more from the panel, inside what tells a screen reader that it is selected", () => {
-  for (const scheme of ["system", "light", "dark"]) {
-    const host = app({ scheme });
-    host.message("ses_a", DATA);
-    const root = host.draw("ses_a")!;
-    const radios = all(root).filter(({ props }) => props.role === "radio");
-    const grounds = radios.map(({ children }) => children[0].props.fill as string | undefined);
-    expect(radios.findIndex(({ props }) => props.selected)).toBe(
-      ["system", "light", "dark"].indexOf(scheme),
-    );
-    // `selected` paints over a fill of the same element, and the app shows only its own faint one.
-    for (const { props } of radios) expect(props.fill).toBeUndefined();
-    const [ground, ...others] = grounds.filter(Boolean) as string[];
-    expect(others).toEqual([]);
-    expect(grounds.indexOf(ground)).toBe(radios.findIndex(({ props }) => props.selected));
-    if (scheme === "system") expect(ground).toBe("text-strong");
-    else expect(contrast(ground, root.props.fill)).toBeGreaterThanOrEqual(3);
-  }
 });
 
 test("Given a window of any height, Then the panel takes at most 40% of it and its body scrolls and takes the keyboard", () => {
@@ -396,7 +331,7 @@ test("Given markup, a link or a placeholder in an item, Then it is drawn as the 
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "25b4a51cacb2955bca0f77cf086ff963c1220bd049d7becc9ee315c305d03ff0";
+const HASH = "fb5a9e4b68352195cee46cd457b76b2fa78bea96019506dac1e3372b138ba65e";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability", () => {
   const files = readdirSync(PART).toSorted();
