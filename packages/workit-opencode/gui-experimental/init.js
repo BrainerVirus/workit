@@ -117,6 +117,9 @@ module.exports = plugin.defineWindow((ctx) => {
     seen.Set([...seen.Get(), id]);
     open.Set({ ...open.Get(), [sessionID]: { ...data, id } });
   });
+  const isSmall = (data) => canFold(data) && (data.small ?? small.Get());
+  /** The item to show in the panel that the chip opens: the `id` of the panel and the item's key. */
+  let target = null;
   const put = (sessionId, data) => open.Set({ ...open.Get(), [sessionId]: data });
   // `small`: this panel alone, whatever the person chose for all.
   Composer.Submitted.Connect(({ sessionId }) => {
@@ -138,12 +141,16 @@ module.exports = plugin.defineWindow((ctx) => {
   Sessions.Changed.Connect(async ({ id, busy: works }) => {
     const ended = busy[id] && !works;
     busy[id] = works;
-    if (!ended || !open.Get()[id]) return;
+    const asked = open.Get()[id]?.id;
+    if (!ended || !asked) return;
     const next = await ask(id, true);
     const last = open.Get()[id];
-    if (!next || !last) return;
-    if (last.sent && last.small && !(next.waiting > 0)) close(id);
-    else put(id, { ...last, ...next });
+    // Closed meanwhile, or another panel came.
+    if (!next || last?.id !== asked) return;
+    if (last.sent && isSmall(last) && !(next.waiting > 0)) return close(id);
+    // Its items move up: the one that was pointed out may be another now.
+    target = null;
+    put(id, { ...last, ...next });
   });
   const command = COMMAND[ctx.GetService("App").Locale().slice(0, 2)] ?? COMMAND.en;
   ctx.AddCommand({
@@ -151,6 +158,8 @@ module.exports = plugin.defineWindow((ctx) => {
     title: command.title,
     slash: { name: "workit-catch-up" },
     requiresSession: true,
+    // A subagent's session has no message box, so no place for the panel.
+    enabled: () => Composer.Active(),
     run: async () => {
       const id = Sessions.Routed()?.id;
       if (!id) return;
@@ -201,8 +210,6 @@ module.exports = plugin.defineWindow((ctx) => {
   let timer = null;
   let drawn = false;
   const halts = { pointer: false, person: false, hidden: false };
-  /** The item to show in the panel that the chip opens. */
-  let target = null;
 
   const cancel = () => {
     if (timer) task.cancel(timer);
@@ -294,11 +301,12 @@ module.exports = plugin.defineWindow((ctx) => {
   const unfold = (sessionId) => {
     cancel();
     halts.pointer = false;
-    target = itemKey(line.rows[line.at].section, line.rows[line.at].nth);
+    const { section, nth } = line.rows[line.at];
+    target = { panel: line.panel, key: itemKey(section, nth) };
     choose(sessionId, false);
     task.spawn(async () => {
       await task.wait();
-      ctx.GetService("Layout").Focus(target);
+      ctx.GetService("Layout").Focus(itemKey(section, nth));
     });
   };
 
@@ -349,14 +357,14 @@ module.exports = plugin.defineWindow((ctx) => {
       [sign],
     );
 
-  const itemRow = (item, key, quote) =>
+  const itemRow = (item, key, aimed, quote) =>
     ui.row(
       {
         key,
         role: "listitem",
         w: "full",
         hoverGroup: true,
-        ...(key === target ? { focusable: true, radius: 4, fill: "surface-hover" } : {}),
+        ...(aimed ? { focusable: true, radius: 4, fill: "surface-hover" } : {}),
       },
       [
         item.mark
@@ -379,7 +387,7 @@ module.exports = plugin.defineWindow((ctx) => {
     );
 
   /** Its name in a column of its own, the items beside it. */
-  const sectionRow = ({ name, items }, section, quoted) =>
+  const sectionRow = ({ name, items }, section, aim, quoted) =>
     ui.row({ w: "full", gap: 12 }, [
       ui.text(name, {
         role: "heading",
@@ -391,7 +399,10 @@ module.exports = plugin.defineWindow((ctx) => {
       }),
       ui.col(
         { role: "list", label: name, grow: 1, shrink: true, minW: 0, gap: 3 },
-        items.map((item, nth) => itemRow(item, itemKey(section, nth), quoted(item, section, nth))),
+        items.map((item, nth) => {
+          const key = itemKey(section, nth);
+          return itemRow(item, key, key === aim, quoted(item, section, nth));
+        }),
       ),
     ]);
 
@@ -533,7 +544,14 @@ module.exports = plugin.defineWindow((ctx) => {
             // One stop of the Tab key; the arrows go from item to item.
             ui.frame(
               { role: "list", label: data.title, w: "full", gap: 10, focusGroup: true },
-              data.sections.map((section, at) => sectionRow(section, at, quoteOf(view, data))),
+              data.sections.map((section, at) =>
+                sectionRow(
+                  section,
+                  at,
+                  target?.panel === data.id ? target.key : null,
+                  quoteOf(view, data),
+                ),
+              ),
             ),
           ],
         ),
@@ -702,7 +720,7 @@ module.exports = plugin.defineWindow((ctx) => {
         cancel();
         close(props.sessionId);
       };
-      const folded = data !== undefined && canFold(data) && (data.small ?? small.Get());
+      const folded = data !== undefined && isSmall(data);
       if (folded) {
         const id = `${data.id}:${JSON.stringify(data.sections)}`;
         if (line.id !== id) {
@@ -724,6 +742,9 @@ module.exports = plugin.defineWindow((ctx) => {
         drawn = true;
         // Only when there is a step to come: a deferred call draws again.
         if (!timer && wait() !== null) task.defer(plan);
+      } else {
+        // A chip that goes from under the pointer does not say that it left.
+        halts.pointer = false;
       }
       const waits = folded && queued(props.sessionId);
       const version = [props.sessionId, themeKey(), open, small, changed]

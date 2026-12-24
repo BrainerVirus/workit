@@ -154,7 +154,11 @@ const app = (saved: Saved = {}) => {
   const listeners: [string, Listener][] = [];
   const slots: Record<string, (view: unknown, props: unknown) => Node | null> = {};
   const popovers: Record<string, (view: unknown, props: unknown) => Node> = {};
-  const commands: { slash: { name: string }; run: () => Promise<void> }[] = [];
+  const commands: {
+    slash: { name: string };
+    enabled: () => boolean;
+    run: () => Promise<void>;
+  }[] = [];
   const signal = (name: string) => ({
     Connect: (fn: Listener) => void listeners.push([name, fn]),
   });
@@ -171,7 +175,12 @@ const app = (saved: Saved = {}) => {
     (name: string) =>
     (...args: unknown[]) =>
       void did.push([name, ...structuredClone(args)]);
-  const is = { reduced: false, quotable: true, inbox: [] as { delivery: string }[] };
+  const is = {
+    reduced: false,
+    quotable: true,
+    composer: true,
+    inbox: [] as { delivery: string }[],
+  };
   /** What the server part answers; undefined: it is not there. */
   const server = { answer: undefined as unknown, asked: [] as unknown[] };
   const editor = { text: "" };
@@ -202,6 +211,7 @@ const app = (saved: Saved = {}) => {
     Composer: {
       Submitted: signal("submitted"),
       Quotable: () => is.quotable,
+      Active: () => is.composer,
       Focus: note("focus the message box"),
       AttachQuote: note("quote"),
       AttachNote: note("note"),
@@ -753,11 +763,57 @@ test("Given questions that wait, When the person sends a message, Then the panel
   expect(host.draw("ses_a")).toBeNull();
 });
 
+test("Given the item that the chip opened, Then the next panel does not point it out", async () => {
+  const host = small(SHORT);
+  const aimed = () =>
+    all(host.draw("ses_a")).filter(({ props }) => props.role === "listitem" && props.focusable);
+  keyed(host.draw("ses_a"), "line").props.onPress();
+  expect(aimed()).toHaveLength(1);
+  host.message("ses_a", SHORT);
+  expect(aimed()).toHaveLength(0);
+});
+
+test("Given an answer of the server part that comes after a new panel, Then the new one stays as it is", async () => {
+  const host = app();
+  host.message("ses_a", SHORT);
+  host.server.answer = panelOf([{ name: "Done", items: [{ text: "old" }] }]);
+  await host.fire("session-changed", { id: "ses_a", busy: true });
+  const answered = host.fire("session-changed", { id: "ses_a", busy: false });
+  host.message("ses_a", LONG_FIRST);
+  await answered;
+  expect(shown(host)).toContain(LONG);
+});
+
+test("Given a sent message and a panel that the person made small by hand, When a turn ends with nothing open, Then it goes too", async () => {
+  const host = app();
+  host.message("ses_a", DATA);
+  void host.fire("submitted", { sessionId: "ses_a" });
+  keyed(host.draw("ses_a"), "line").props.onPress();
+  press(host.draw("ses_a"), "Make it small");
+  host.server.answer = IDLE;
+  await host.fire("session-changed", { id: "ses_a", busy: true });
+  await host.fire("session-changed", { id: "ses_a", busy: false });
+  expect(host.draw("ses_a")).toBeNull();
+});
+
+test("Given the pointer on the chip, When another session is shown and then this one again, Then the chip goes on", () => {
+  const host = small(SHORT);
+  keyed(host.draw("ses_a"), "chip").props.onHover({ entered: true });
+  expect(host.waits()).toBe(0);
+  host.draw("ses_b");
+  host.draw("ses_a");
+  expect(host.waits()).toBe(1);
+});
+
 test("Given no panel, When the person asks for it, Then the server part says what is open now and it shows whole; without an answer a short notice says so", async () => {
   const host = app({ small: true });
   const [command] = host.commands;
   expect(command.slash.name).toBe("workit-catch-up");
   expect(words.back).toContain("/workit-catch-up");
+  // A subagent's session has no message box, above which it would stand.
+  expect(command.enabled()).toBe(true);
+  host.is.composer = false;
+  expect(command.enabled()).toBe(false);
   await command.run();
   expect(host.did).toEqual([["toast", "Workit cannot tell now what is open."]]);
   host.server.answer = SHORT;
@@ -818,7 +874,7 @@ test("Given a question that may be none, Then its sign stands with the marks, wh
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "87879d501dc0943800b6278d890d63982acb3c8be3a86d570dc6fa94b204abcd";
+const HASH = "87823813bf1962d0c32f8652ccdddf6bcd78965a237114c84eceef83c4b57416";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART).toSorted();
