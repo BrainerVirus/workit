@@ -64,9 +64,12 @@ const withCode = (text: string): { code: boolean; text: string; ticks: string }[
 /** Stands for a piece of code or an address while the words around it change. */
 const HELD = "\uE000";
 const ADDRESS = /\uE000|https?:\/\/[^\s)<>"]*[^\s)<>"*.,;:!?]/g;
-/** A mark at a word's edge and its partner; what is between them has none of its kind. */
+/**
+ * A mark at a word's edge and its partner; what is between them has none of its
+ * kind. A word with a slash before or after them is a path (`/tmp/_work_/x`).
+ */
 const EMPHASIS =
-  /(?<![^\s*_~([{"'“‘¿¡—–:,;/])(\*{1,3}|_{1,2}|~~)(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–/])(?!\.[\p{L}\d])/gu;
+  /(?<![^\s*_~([{"'“‘¿¡—–:,;])(\*{1,3}|_{1,2}|~~)(?<!\/\S{0,99})(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–])(?!\.[\p{L}\d])(?!\S{0,99}\/)/gu;
 /** One word with such marks is a name (`__init__`), and one with a slash or a dot a path. */
 const isName = (mark: string, inner: string): boolean =>
   !/\s/.test(inner) && (mark === "__" || /[/\\.]\S/.test(inner));

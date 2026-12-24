@@ -505,6 +505,11 @@ test("Given Markdown in an item, When the person reads it, Then only emphasis wi
     ["**See https://x.test/a_b_/c**", "See https://x.test/a_b_/c"],
     ["Approve [the run](https://x.test/_r_/1).", "Approve the run (https://x.test/_r_/1)."],
     ["Fix __init__.py, __init__ and _lib/x_", "Fix __init__.py, __init__ and _lib/x_"],
+    [
+      "Read /tmp/_work_/x, _a_/b, x/(_y_) and a/**b**.",
+      "Read /tmp/_work_/x, _a_/b, x/(_y_) and a/**b**.",
+    ],
+    ["**Read /tmp/_work_/x** or *a/b now*, _then_ go", "Read /tmp/_work_/x or a/b now, then go"],
     ["Keep snake_case, 2 * 3 * 4 and .env ?", "Keep snake_case, 2 * 3 * 4 and .env ?"],
     ["A lone ` or * or yes* stays", "A lone ` or * or yes* stays"],
   ])
@@ -523,6 +528,7 @@ test("Given an item with a command, When it is kept, Then what stands in backtic
     { text: "2. Pick it" },
   ]);
   expect(askOf("Tabs or spaces? *I recommend: tabs*").recommend).toBe("tabs");
+  expect(askOf("**Delete** /tmp/_work_/x?").text).toBe("Delete /tmp/_work_/x?");
 });
 
 test("Given 100 KB of any mark, When it is read, Then each pattern takes well under a second in all", () => {
@@ -541,6 +547,8 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
     "(",
     "needs you ",
     "\n",
+    "_a_,",
+    "/_a",
   ]) {
     const text = mark.repeat(Math.ceil(100_000 / mark.length));
     readable(text);
