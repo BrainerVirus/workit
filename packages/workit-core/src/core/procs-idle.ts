@@ -9,8 +9,9 @@
 //     and none says `busy` for a host process that lives.
 //   - A server is used by a connection on a port it listens on, open or closed
 //     less than a minute ago (TIME_WAIT lasts 60 s), and by a line in its log.
-//     A stack is used by a connection on a port it publishes, seen on the host
-//     or in the container; what its own containers say to each other is not.
+//     A stack is used by a connection on a port it publishes, by one between a
+//     container of its own and any other client, on any port, and by a shell in
+//     one (`docker exec`); what its own containers say to each other is not.
 //   - Whoever closes a connection keeps its TIME_WAIT, so a proxy in a container
 //     leaves the only trace in its own network: every container is looked into.
 //   - Used while its session was idle, it is used by somebody else, a person
@@ -56,6 +57,7 @@ const LOOK_SECONDS = 30;
 /** Seams for tests: the proc filesystem, and how the watcher starts. */
 export const idleDeps = {
   proc: "/proc",
+  cgroup: "/sys/fs/cgroup",
   /** Start the watcher and return its pid; a test run (WORKIT_TEST_RUN) starts none. */
   watch: (env: NodeJS.ProcessEnv): number | null =>
     env.WORKIT_TEST_RUN === undefined ? startWatcher(env) : null,
@@ -67,11 +69,10 @@ export type IdlePlan = {
   listens: number[];
   /** Host ports its containers publish. */
   publishes: number[];
-  /** The containers behind them: the process whose network they are in, and the port there. */
-  nets: Array<{ pid: number; start: string; port: number }>;
-  /** IPv4 addresses of the stack's own containers, and their processes. */
+  /** The stack's containers: the first process of each, and the cgroup directory all its processes are in. */
+  nets: Array<{ pid: number; start: string; cgroup: string }>;
+  /** The IPv4 addresses of those containers. */
   peers: string[];
-  members: number[];
   /** Why its use cannot be seen; null when it can. */
   blind: string | null;
   /** Worth another look soon: it is starting, or it changed. */
@@ -82,7 +83,6 @@ export const blindPlan = (why: string, retry = false): IdlePlan => ({
   publishes: [],
   nets: [],
   peers: [],
-  members: [],
   blind: why,
   retry,
 });
@@ -100,9 +100,8 @@ const planText = (plan: IdlePlan): string => {
   const lines = [
     ...plan.listens.map((port) => `listen ${hexPort(port)}`),
     ...plan.publishes.map((port) => `port ${hexPort(port)}`),
-    ...plan.nets.map((net) => `net ${net.pid} ${net.start} ${hexPort(net.port)}`),
+    ...plan.nets.map((net) => `net ${net.pid} ${net.start} ${net.cgroup}`),
     ...plan.peers.map((peer) => `peer ${hexAddress(peer)}`),
-    ...plan.members.map((pid) => `member ${pid}`),
     ...(plan.blind === null ? [] : [`blind ${plan.blind}`]),
   ].toSorted();
   const rev = createHash("sha256").update(lines.join("\n")).digest("hex").slice(0, 12);
@@ -160,32 +159,36 @@ export function serverPlan(pgid: number | null): IdlePlan {
 export type StackMember = {
   id: string;
   pid: number;
-  ports: Array<{ container: number; host: number; protocol: string }>;
+  /** Commands that `docker exec` runs in it now. */
+  execs: number;
+  ports: Array<{ host: number; protocol: string }>;
   addresses: string[];
 };
 
 /** The published ports of a stack, on the host and in the containers behind them. */
 export function stackPlan(members: readonly StackMember[]): IdlePlan {
   const plan: IdlePlan = { ...blindPlan(""), blind: null };
-  for (const { id, pid, ports, addresses } of members) {
-    plan.members.push(pid);
-    plan.peers.push(...addresses.filter((address) => /^\d+(?:\.\d+){3}$/u.test(address)));
-    if (!ports.length) continue;
+  for (const { id, pid, execs, ports, addresses } of members) {
+    if (execs) return blindPlan("a command runs in one of its containers", true);
+    const own = addresses.filter((address) => /^\d+(?:\.\d+){3}$/u.test(address));
+    // The network of the host or of another container: its traffic is not told from theirs.
+    if (!own.length) return blindPlan("one of its containers has no network of its own");
+    plan.peers.push(...own);
     if (ports.some(({ protocol }) => protocol !== "tcp"))
       return blindPlan("it publishes a port that is not TCP");
     let start: string | null = null;
+    let cgroup = "";
     try {
       // A daemon elsewhere (a VM, another host) names pids that are somebody else's here.
-      if (fs.readFileSync(path.join(idleDeps.proc, String(pid), "cgroup"), "utf8").includes(id))
-        start = procTree.start(pid);
+      const text = fs.readFileSync(path.join(idleDeps.proc, String(pid), "cgroup"), "utf8");
+      cgroup = /^0::(\/\S+)$/mu.exec(text)?.[1] ?? "";
+      if (cgroup.includes(id)) start = procTree.start(pid);
     } catch {
       // Gone, or not ours to read.
     }
     if (start === null) return blindPlan("its containers cannot be seen from this machine", true);
-    for (const port of ports) {
-      plan.publishes.push(port.host);
-      plan.nets.push({ pid, start, port: port.container });
-    }
+    plan.publishes.push(...ports.map((port) => port.host));
+    plan.nets.push({ pid, start, cgroup: path.join(idleDeps.cgroup, cgroup) });
   }
   return plan.publishes.length ? plan : blindPlan("it publishes no port");
 }
@@ -300,11 +303,25 @@ export function firstReport(env: NodeJS.ProcessEnv, state: IdleState): boolean {
 const LOOK = String.raw`
 function short(x) { return substr(x, 1, 24) == "0000000000000000FFFF0000" ? substr(x, 25) : x }
 function loop(x) { return x == "00000000000000000000000001000000" || (length(x) == 8 && x ~ /7F$/) }
-function lives(pid, start,  file, s, f) {
+# The fields of a process after its name: f[2] its parent, f[5] its terminal, f[20] its start.
+function process(pid, f,  file, s) {
   file = proc "/" pid "/stat"; s = ""
   if ((getline s < file) <= 0) s = ""
-  close(file); sub(/^.*\) /, "", s); split(s, f, " ")
-  return s != "" && f[20] == start
+  close(file); sub(/^.*\) /, "", s)
+  return split(s, f, " ") > 20
+}
+function lives(pid, start,  f) { return process(pid, f) && f[20] == start }
+# Does somebody have a shell in the container of process pid? 2: that cannot be told.
+# What docker exec starts is no child of the first process but its sibling.
+function entered(pid, dir,  file, p, f, parent, found, seen) {
+  if (process(pid, f)) parent = f[2]
+  file = dir "/cgroup.procs"
+  while ((getline p < file) > 0) {
+    seen = 1
+    if (p != pid && process(p, f) && f[2] == parent && f[5] != 0) found = 1
+  }
+  close(file)
+  return seen ? found : 2
 }
 function decimal(hex,  i, n) {
   for (i = 1; i <= length(hex); i++) n = n * 16 + index("0123456789ABCDEF", substr(hex, i, 1)) - 1
@@ -331,8 +348,8 @@ function closing(pid,  file, s, f, n) {
   return n > 0
 }
 # The connections of a network: of the machine (pid 1) or of a container, by its
-# first process. near: who talks to a local port; far: whom it talks to. A table
-# costs the kernel milliseconds, so each is read once.
+# first process. near: who talks to which local port; far: whom it talks to. A
+# table costs the kernel milliseconds, so each is read once.
 function sockets(pid,  dir, t, file, s, f, a, b, lines) {
   if (pid in read) return read[pid]
   read[pid] = 1; dir = proc (pid == 1 ? "" : "/" pid) "/net"
@@ -341,12 +358,12 @@ function sockets(pid,  dir, t, file, s, f, a, b, lines) {
     while ((getline s < file) > 0) {
       if (!lines++) continue
       split(s, f, " "); split(f[2], a, ":"); split(f[3], b, ":")
-      if (f[4] == "0A") { if (pid == 1) listening[a[2]] = 1; continue }
+      if (f[4] == "0A") { listening[pid, a[2]] = 1; continue }
       if (f[4] == "07") continue
       a[1] = short(a[1]); b[1] = short(b[1])
       if (pid == 1) open[a[2]] = 1
-      else near[pid, a[2]] = near[pid, a[2]] " " b[1]
-      far[pid, b[1], b[2]] = 1
+      else near[pid] = near[pid] " " a[2] ":" b[1]
+      far[pid, b[1]] = 1
       # To this machine; an IPv6 address may be its own, so it is taken for that.
       if (pid == 1 ? loop(b[1]) || a[1] == b[1] : !loop(b[1]) && (length(b[1]) > 8 || dotted(b[1]) in here)) far[pid, "here", b[2]] = 1
     }
@@ -382,9 +399,8 @@ BEGIN {
       split(s, f, " "); if (!(id in rev)) ids[++n] = id
       if (f[1] == "rev") rev[id] = f[2]
       else if (f[1] == "listen" || f[1] == "port") { ports[id] = ports[id] " " f[2]; if (f[1] == "listen") serves[id] = 1 }
-      else if (f[1] == "net") nets[id] = nets[id] " " f[2] ":" f[3] ":" f[4]
+      else if (f[1] == "net") { nets[id] = nets[id] " " f[2]; began[f[2]] = f[3]; group[f[2]] = f[4]; member[id, f[2]] = 1 }
       else if (f[1] == "peer") { peer[id, f[2]] = 1; peers[id] = peers[id] " " f[2] }
-      else if (f[1] == "member") member[id, f[2]] = 1
       else if (f[1] == "blind") why[id] = substr(s, 7)
       else if (f[1] == "retry") retry[id] = 1
     }
@@ -399,20 +415,26 @@ BEGIN {
     for (j = 1; j <= k; j++) {
       if (p[j] in open) used[id] = 1
       for (l = 1; l <= m; l++) if (!((id, spaces[l]) in member) && ((spaces[l], "here", p[j]) in far)) used[id] = 1
-      if (serves[id] && readable && !(p[j] in listening)) { retry[id] = 1; if (why[id] == "") why[id] = "its port is closed" }
+      if (serves[id] && readable && !((1, p[j]) in listening)) { retry[id] = 1; if (why[id] == "") why[id] = "its port is closed" }
     }
+    k = split(peers[id], p, " ")
+    for (j = 1; j <= k; j++) for (l = 1; l <= m; l++)
+      if (!((id, spaces[l]) in member) && ((spaces[l], p[j]) in far)) used[id] = 1
     k = split(nets[id], p, " ")
     for (j = 1; j <= k; j++) {
-      split(p[j], a, ":"); q = split(peers[id], b, " ")
-      for (l = 1; l <= m; l++) if (!((id, spaces[l]) in member))
-        for (r = 1; r <= q; r++) if ((spaces[l], b[r], a[3]) in far) used[id] = 1
-      if (!lives(a[1], a[2])) { retry[id] = 1; if (why[id] == "") why[id] = "its containers changed" }
+      if (!lives(p[j], began[p[j]])) { retry[id] = 1; if (why[id] == "") why[id] = "its containers changed" }
       # Nothing closed there: an open connection is still seen every fourth look, and on the last one.
-      else if (turn % 4 == 0 || closing(a[1])) {
-        if (!sockets(a[1]) && why[id] == "") why[id] = "the sockets of its containers cannot be read"
-        q = split(near[a[1], a[3]], b, " ")
-        for (r = 1; r <= q; r++) if (!loop(b[r]) && !((id, b[r]) in peer)) used[id] = 1
+      else if (turn % 4 == 0 || closing(p[j])) {
+        if (!sockets(p[j]) && why[id] == "") why[id] = "the sockets of its containers cannot be read"
+        q = split(near[p[j]], b, " ")
+        for (r = 1; r <= q; r++) {
+          split(b[r], a, ":")
+          if (((p[j], a[1]) in listening) && !loop(a[2]) && !((id, a[2]) in peer)) used[id] = 1
+        }
       }
+      shell = entered(p[j], group[p[j]])
+      if (shell == 1) used[id] = 1
+      if (shell == 2 && why[id] == "") why[id] = "the processes in its containers cannot be seen"
     }
     known = split(old[id], o, " ") >= 10 && o[2] == rev[id]
     if (!known) { o[3] = 0; o[4] = 0; o[7] = 0; o[9] = 0; if (o[8] == "") o[8] = 0 }

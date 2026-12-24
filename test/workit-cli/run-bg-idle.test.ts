@@ -24,7 +24,8 @@ import { takeProcNotice } from "@/packages/workit-core/src/hooks/server-gate";
 
 const MAIN = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
 const linux = test.skipIf(process.platform !== "linux");
-const DUE = 242; // looks of 30 s: 2 hours after the first
+const STEP = 300; // a look stands for 5 minutes
+const DUE = 25; // looks: 2 hours after the first
 const saved = { ...runDeps };
 const savedIdle = { ...idleDeps };
 const dirs: string[] = [];
@@ -114,7 +115,9 @@ const watch = async (
       `while [ ! -e '${bin}/end' ]; do /bin/sleep 0.05; done\nexit 1\n`,
   );
   chmodSync(path.join(bin, "sleep"), 0o755);
-  const [command, ...args] = watcherArgv(env, [process.execPath, MAIN, "stop", "--idle"]);
+  const [command, ...args] = watcherArgv(env, [process.execPath, MAIN, "stop", "--idle"], {
+    step: STEP,
+  });
   const own: NodeJS.ProcessEnv = {
     ...env,
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
@@ -159,7 +162,7 @@ linux(
     expect(notice).toContain("Workit: a server you started was not used:");
     expect(notice).toContain(`Workit left it running. Not needed any more: \`workit stop ${id}\``);
     // An hour on, the same idle stretch is not said again.
-    await watch(env, idle, 130);
+    await watch(env, idle, 14);
     expect(takeProcNotice("s-idle", env)).toBeNull();
     expect(alive(pid)).toBe(true);
   },

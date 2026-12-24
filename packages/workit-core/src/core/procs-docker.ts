@@ -565,6 +565,7 @@ const MEMBER = [
   "{{.Id}}",
   "{{.State.Running}}",
   "{{.State.Pid}}",
+  "{{json .ExecIDs}}",
   "{{json .NetworkSettings.Ports}}",
   "{{json .NetworkSettings.Networks}}",
 ].join("\t");
@@ -587,14 +588,14 @@ export function runningMembers(
       .filter((line) => line.trim())
       .map((line) => line.split("\t"))
       .filter(([, running]) => running !== "false")
-      .map(([id, , pid, ports, networks]) => ({
+      .map(([id, , pid, execs, ports, networks]) => ({
         id,
         pid: Number(pid),
+        execs: ((JSON.parse(execs) ?? []) as unknown[]).length,
         ports: Object.entries(
           (JSON.parse(ports) ?? {}) as Record<string, Array<{ HostPort: string }> | null>,
         ).flatMap(([name, bound]) =>
           (bound ?? []).map(({ HostPort }) => ({
-            container: Number.parseInt(name, 10),
             host: Number(HostPort),
             protocol: name.split("/")[1] ?? "tcp",
           })),

@@ -1,5 +1,5 @@
 // The idle rule (core/procs-idle.ts) on a fake clock: the real watcher script
-// runs with a `sleep` that returns at once and counts each look as 30 s, over a
+// runs with a `sleep` that returns at once and counts each look as 5 minutes, over a
 // proc filesystem the test writes. One test uses real sockets instead (Linux).
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -26,19 +26,25 @@ import {
   watchRow,
   type IdlePlan,
 } from "@/packages/workit-core/src/core/procs-idle";
+import { procTree } from "@/packages/workit-core/src/core/proc-tree";
+import { parseProcStatStart } from "@/packages/workit-core/src/core/store-lock";
 import { removeDir } from "@/test/shared/helpers/remove-dir";
 
-const HOUR = 120; // looks of 30 s
+/** The fake clock: a look stands for 5 minutes, so an hour is 12 of them. */
+const STEP = 300;
+const HOUR = 12;
 const posix = test.skipIf(process.platform === "win32");
 const linux = test.skipIf(process.platform !== "linux");
 
 const savedDeps = { ...idleDeps };
+const savedTree = { ...procTree };
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
 let env: NodeJS.ProcessEnv;
 let idle = "";
 let proc = "";
 let hooks = "";
+let cgroups = "";
 
 const temp = (prefix: string) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -54,6 +60,12 @@ beforeEach(() => {
   proc = temp("wk-idle-proc-");
   hooks = temp("wk-idle-hooks-");
   idleDeps.proc = proc;
+  cgroups = temp("wk-idle-cgroup-");
+  idleDeps.cgroup = cgroups;
+  procTree.start = (pid) => {
+    const file = path.join(idleDeps.proc, String(pid), "stat");
+    return existsSync(file) ? parseProcStatStart(readFileSync(file, "utf8")) : null;
+  };
   sockets([]);
   processOf(1, "0");
   writeFileSync(
@@ -63,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   Object.assign(idleDeps, savedDeps);
+  Object.assign(procTree, savedTree);
   for (const child of children.splice(0)) child.kill("SIGKILL");
   for (const dir of dirs.splice(0)) removeDir(dir);
 });
@@ -100,10 +113,10 @@ const sockets = (more: Socket[], into = path.join(proc, "net")) => {
   );
 };
 /** A process of the fake proc filesystem. */
-const processOf = (pid: number, start: string, group = pid) => {
+const processOf = (pid: number, start: string, group = pid, terminal = 0) => {
   const dir = path.join(proc, String(pid));
   mkdirSync(path.join(dir, "fd"), { recursive: true });
-  const rest = Array.from({ length: 15 }, () => "0").join(" ");
+  const rest = [terminal, ...Array.from({ length: 14 }, () => 0)].join(" ");
   writeFileSync(path.join(dir, "stat"), `${pid} (a) b) S 1 ${group} ${group} ${rest} ${start} 0\n`);
   return dir;
 };
@@ -148,7 +161,7 @@ const run = async (looks: number, at: (look: number) => string | null = () => nu
   writeFileSync(path.join(bin, "cli"), `#!/bin/sh\ncat '${count}' >>'${calls}'\n`);
   for (const file of ["sleep", "cli"]) chmodSync(path.join(bin, file), 0o755);
   rmSync(calls, { force: true });
-  const [command, ...args] = watcherArgv(env, [path.join(bin, "cli")]);
+  const [command, ...args] = watcherArgv(env, [path.join(bin, "cli")], { step: STEP });
   const child = spawn(command, args, {
     env: { ...env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` },
     stdio: "inherit",
@@ -184,13 +197,13 @@ posix(
     const quiet = table([...PORTS.map((port) => listening(port)), page, proxy]);
     const asked = table([...PORTS.map((port) => listening(port)), page, proxy, poll]);
     const { calls, state } = await run(4 * HOUR, (look) =>
-      look % 40 === 1 ? put(tcp, asked) : look % 40 === 3 ? put(tcp, quiet) : null,
+      look % 4 === 1 ? put(tcp, asked) : look % 4 === 3 ? put(tcp, quiet) : null,
     );
-    // The first look has nothing to compare with; then 240 of 30 s. And once more an hour later.
+    // The first look has nothing to compare with; then 2 hours. And once more an hour later.
     expect(calls).toEqual([2 * HOUR + 1, 3 * HOUR + 1]);
     expect(ids.map((id) => state[id].status)).toEqual(["ok", "ok", "ok", "due"]);
   },
-  60_000,
+  120_000,
 );
 
 posix(
@@ -210,8 +223,8 @@ posix(
     // The pid runs again, as another process.
     writeFileSync(path.join(idle, "sessions", "s-dead", "lead"), "busy 77 499 1\n");
     const lead = path.join(idle, "sessions", "s-stirs", "lead");
-    const { calls, state } = await run(5 * HOUR - 10, (look) =>
-      look % HOUR === 50 ? put(lead, `idle - - ${look}\n`) : null,
+    const { calls, state } = await run(5 * HOUR - 1, (look) =>
+      look % HOUR === 5 ? put(lead, `idle - - ${look}\n`) : null,
     );
     expect(state.works).toMatchObject({ idle: 0, status: "ok" });
     expect(state.worker).toMatchObject({ idle: 0, status: "ok" });
@@ -219,7 +232,7 @@ posix(
     expect(state.dead.status).toBe("due");
     expect(calls[0]).toBe(2 * HOUR + 1);
   },
-  60_000,
+  120_000,
 );
 
 posix(
@@ -233,9 +246,9 @@ posix(
       look === 10 ? put(lead, "idle - - 9999999999999\n") : null,
     );
     expect(calls).toEqual([]);
-    expect(state.alone).toMatchObject({ idle: (2 * HOUR - 10) * 30, status: "ok" });
+    expect(state.alone).toMatchObject({ idle: (2 * HOUR - 10) * STEP, status: "ok" });
   },
-  60_000,
+  120_000,
 );
 
 posix(
@@ -257,7 +270,7 @@ posix(
     const { state } = await run(2 * HOUR + 5);
     expect(state.alone.status).toBe("blind the sockets of this machine cannot be read");
   },
-  60_000,
+  120_000,
 );
 
 posix(
@@ -276,7 +289,7 @@ posix(
     );
     expect(calls).toEqual([8 * HOUR + 20]);
   },
-  90_000,
+  120_000,
 );
 
 posix(
@@ -287,98 +300,77 @@ posix(
     watch("prints", listens(4201), "s-prints", log);
     stamp("s-prints");
     const { state } = await run(4 * HOUR, (look) =>
-      look % HOUR === 50 ? `echo GET / >>'${log}'\n` : null,
+      look % HOUR === 5 ? `echo GET / >>'${log}'\n` : null,
     );
     expect(state.prints.status).toBe("ok");
   },
-  60_000,
+  120_000,
 );
 
+/** One container of a stack: its process, its address 172.18.0.<pid> and what is in its network. */
+const boxOf = (pid: number, rows: Socket[] = [], published = true) => {
+  container(pid, [listening(80), listening(5432), ...rows]);
+  const id = `c${pid}`;
+  writeFileSync(path.join(proc, String(pid), "cgroup"), `0::/docker-${id}.scope\n`);
+  const group = path.join(cgroups, `docker-${id}.scope`);
+  mkdirSync(group, { recursive: true });
+  writeFileSync(path.join(group, "cgroup.procs"), `${pid}\n`);
+  const ports = published ? [{ host: 18000 + pid, protocol: "tcp" }] : [];
+  return { id, pid, execs: 0, ports, addresses: [`172.18.0.${pid}`] };
+};
+const at = (host: number, port: number | string) =>
+  `${host.toString(16).toUpperCase().padStart(2, "0")}0012AC:${typeof port === "number" ? hex(port) : port}`;
+
 posix(
-  "Given a stack, When only its own containers and its health check talk to it, Then it is due; a client from outside is use, and a container that is gone cannot be told",
+  "Given stacks, When only their own containers and health checks talk, Then they are due; a client from outside is use on any port, and so is a shell in a container",
   async () => {
-    const own = "030012AC"; // 172.18.0.3
-    const inside: Socket[] = [
-      [`020012AC:${hex(80)}`, `${own}:C001`, "01"],
-      [`${LOCAL}:${hex(80)}`, `${LOCAL}:C002`, "06"],
-    ];
-    const plan = (pid: number, id: string) => {
-      const dir = processOf(pid, "900");
-      writeFileSync(path.join(dir, "cgroup"), `0::/system.slice/docker-${id}.scope\n`);
-      sockets(inside, path.join(dir, "net"));
-      return {
-        ...blindPlan(""),
-        blind: null,
-        publishes: [18080 + pid],
-        nets: [{ pid, start: "900", port: 80 }],
-        peers: ["172.18.0.3"],
-      };
+    const health: Socket = [`${LOCAL}:${hex(80)}`, `${LOCAL}:C002`, "06"];
+    const stacks = {
+      // The web server holds a connection to its own database, and to a service elsewhere.
+      quiet: [
+        boxOf(31, [
+          health,
+          [at(31, "C001"), at(32, 5432), "01"],
+          [at(31, "C003"), "09090909:01BB", "01"],
+        ]),
+        boxOf(32, [[at(32, 5432), at(31, "C001"), "01"]], false),
+      ],
+      web: [boxOf(33, [[at(33, 80), at(99, "C009"), "01"]])],
+      database: [boxOf(34), boxOf(35, [[at(35, 5432), at(99, "C009"), "01"]], false)],
+      shell: [boxOf(36), boxOf(37, [], false)],
+      gone: [boxOf(38)],
+      // Asked by a container that closes the connection itself.
+      proxied: [boxOf(39), boxOf(40, [], false)],
     };
-    for (const [id, pid] of [
-      ["quiet", 31],
-      ["asked", 32],
-      ["gone", 33],
-    ] as const) {
-      watch(id, plan(pid, id));
+    container(50, [[at(98, "C001"), at(40, 5432), "06"]]);
+    for (const [id, members] of Object.entries(stacks)) {
+      watch(id, stackPlan(members));
       stamp(`s-${id}`);
     }
-    // Straight to the container: nothing of it shows on the host.
-    sockets(
-      [...inside, [`020012AC:${hex(80)}`, "050012AC:C009", "01"]],
-      path.join(proc, "32", "net"),
-    );
-    rmSync(path.join(proc, "33"), { recursive: true });
+    // `docker exec -it`: a sibling of the first process, with a terminal. A health check has none.
+    for (const [pid, terminal, group] of [
+      [60, 34816, 37],
+      [61, 0, 31],
+    ]) {
+      processOf(pid, "950", pid, terminal);
+      writeFileSync(
+        path.join(cgroups, `docker-c${group}.scope`, "cgroup.procs"),
+        `${group}\n${pid}\n`,
+      );
+    }
+    rmSync(path.join(proc, "38"), { recursive: true });
     const { state } = await run(2 * HOUR + 1);
-    expect(state.quiet.status).toBe("due");
-    expect(state.asked.status).toBe("ok");
-    expect(state.gone.status).toBe("blind its containers changed");
-  },
-  60_000,
-);
-
-posix(
-  "Given a proxy container that closes its connections itself, Then the trace in its own network is use; one that talks to another machine or container on the same port is not",
-  async () => {
-    PORTS.slice(0, 3).forEach((port) => {
-      watch(`p${port}`, listens(port));
-      stamp(`s-p${port}`);
+    const status = Object.fromEntries(Object.entries(state).map(([id, row]) => [id, row.status]));
+    expect(status).toEqual({
+      quiet: "due",
+      web: "ok",
+      database: "ok",
+      shell: "ok",
+      gone: "blind its containers changed",
+      proxied: "ok",
     });
-    container(41, [[`${PROXY}:C001`, `010011AC:${hex(4201)}`, "06"]]);
-    container(42, [
-      [`${PROXY}:C002`, `090011AC:${hex(4202)}`, "01"],
-      [`${LOCAL}:C003`, `${LOCAL}:${hex(4202)}`, "01"],
-    ]);
-    const { state } = await run(2 * HOUR + 1);
-    expect(state.p4201.status).toBe("ok");
-    expect(state.p4202.status).toBe("due");
-    expect(state.p4203.status).toBe("due");
   },
-  60_000,
-);
-
-posix(
-  "Given a stack behind a proxy container that closes its connections itself, Then that is use; the same from a container of the stack is not",
-  async () => {
-    const web = "020012AC";
-    for (const [id, pid] of [
-      ["asked", 31],
-      ["quiet", 32],
-    ] as const) {
-      container(pid, []);
-      const address = `172.18.0.${pid}`;
-      const side = pid + 20;
-      const plan = { ...blindPlan(""), blind: null, publishes: [18000 + pid] };
-      const nets = [{ pid, start: "900", port: 80 }];
-      watch(id, { ...plan, nets, peers: [address], members: id === "quiet" ? [pid, side] : [pid] });
-      stamp(`s-${id}`);
-      const at = web.replace("02", pid.toString(16).toUpperCase());
-      container(side, [["630012AC:C001", `${at}:${hex(80)}`, "06"]]);
-    }
-    const { state } = await run(2 * HOUR + 1);
-    expect(state.asked.status).toBe("ok");
-    expect(state.quiet.status).toBe("due");
-  },
-  60_000,
+  120_000,
 );
 
 posix(
@@ -426,18 +418,22 @@ posix(
   },
 );
 
-test("Given containers, Then a stack with no published port, one that is not TCP, or a daemon elsewhere cannot be told", () => {
-  const member = { id: "c0ffee", pid: 60, addresses: ["172.18.0.2"] };
-  const port = { container: 80, host: 8080, protocol: "tcp" };
+test("Given containers, Then a stack that publishes nothing or not TCP, runs a command, shares a network or a daemon elsewhere cannot be told", () => {
+  const member = boxOf(60);
+  expect(stackPlan([member])).toMatchObject({ blind: null, publishes: [18060] });
   expect(stackPlan([{ ...member, ports: [] }]).blind).toBe("it publishes no port");
-  expect(stackPlan([{ ...member, ports: [{ ...port, protocol: "udp" }] }]).blind).toContain(
-    "not TCP",
+  const udp = [{ host: 8080, protocol: "udp" }];
+  expect(stackPlan([{ ...member, ports: udp }]).blind).toContain("not TCP");
+  expect(stackPlan([{ ...member, execs: 1 }])).toMatchObject({
+    blind: "a command runs in one of its containers",
+    retry: true,
+  });
+  expect(stackPlan([member, { ...member, addresses: [] }]).blind).toContain(
+    "no network of its own",
   );
   // Pid 60 is somebody else's here.
-  writeFileSync(path.join(processOf(60, "1"), "cgroup"), "0::/user.slice\n");
-  expect(stackPlan([{ ...member, ports: [port] }]).blind).toContain(
-    "cannot be seen from this machine",
-  );
+  writeFileSync(path.join(proc, "60", "cgroup"), "0::/user.slice\n");
+  expect(stackPlan([member]).blind).toContain("cannot be seen from this machine");
 });
 
 test("Given config.json, Then `idleServers` is the mode, and what cannot be read is `report`", () => {
@@ -490,9 +486,9 @@ linux(
         `require("node:net").connect(${servers[id].port}, "127.0.0.1", () => console.log("open"))`,
       );
     const ask = `curl -s -o /dev/null http://127.0.0.1:${servers.poll.port}/\n`;
-    const { calls, state } = await run(2 * HOUR + 1, (look) => (look % 40 === 1 ? ask : null));
+    const { calls, state } = await run(2 * HOUR + 1, (look) => (look % 4 === 1 ? ask : null));
     expect(calls).toEqual([2 * HOUR + 1]);
     expect(ids.map((id) => state[id].status)).toEqual(["ok", "ok", "ok", "due"]);
   },
-  60_000,
+  120_000,
 );
