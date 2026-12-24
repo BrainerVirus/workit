@@ -512,6 +512,12 @@ describe("redactProse", () => {
       ["cambia la contraseña zebra ya", "zebra"],
       ["use token abcdef here", "abcdef"],
       ["log in with admin / Hunter2! there", "Hunter2"],
+      ["the password: correct horse battery staple", "horse battery staple"],
+      ["Passphrase = zebra lamp river", "lamp river"],
+      ["contraseña: caballo azul grande", "azul grande"],
+      ["the lab password ana/hunter works", "hunter"],
+      ["the password for the lab is ana/hunter", "hunter"],
+      ["la contraseña de prueba es ana/zebra", "zebra"],
     ])
       expect(redactProse(text), text).not.toContain(secret);
   });
@@ -521,6 +527,7 @@ describe("redactProse", () => {
       "Change the lab password today?",
       "Change the password for the lab, then restart",
       "Reset the password on server2",
+      "The password page is in docs/setup.md",
       "Is the token expired?",
       "Open https://x.test/docs/setup?page=2&tab=install#first-steps",
       "Look at https://x.test/o/r/commit/3f2504e04f8911d39a0c0305e82c33013f2504e0",
