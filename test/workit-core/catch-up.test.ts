@@ -410,10 +410,12 @@ test("Given a failure and a later pass of the same thing, or its merge, Then it 
   });
   expect(trouble(ci(HOUR, "failing"))).toEqual(["ci ci"]);
   expect(trouble(ci(HOUR, "failing"), ci(MINUTE, "passing"))).toEqual([]);
-  expect(trouble(verdict(HOUR, "failed"), verdict(MINUTE, "verified"))).toEqual([]);
+  expect(
+    trouble(verdict(HOUR, "failed"), { ...verdict(MINUTE, "verified"), session: "s-reviewer" }),
+  ).toEqual([]);
 });
 
-test("Given trouble of a branch, When it is merged, closed or gone, or a later review by somebody passes, Then it is over, whichever session did it", () => {
+test("Given trouble of a branch, When it is merged, closed or gone, or the same check or kind of review passes, Then it is over, whichever session did it", () => {
   const check = (ago: number, result: string, session = LEAD): Row => ({
     type: "check",
     ago,
@@ -443,16 +445,19 @@ test("Given trouble of a branch, When it is merged, closed or gone, or a later r
   for (const session of [LEAD, null]) {
     const view = session ?? "repository";
     expect(left(session, ...failed), view).toEqual(["review", "check"]);
-    const ends: Record<string, Row> = {
-      merged: { ...merge(MINUTE, 5, "fix: a"), branch: "fix/a", session: "s-other" },
-      "found merged": status("merged"),
-      closed: status("closed"),
-      reviewed: review("live"),
-      "reviewed in another way": review("review"),
+    const ends: Record<string, [Row, string[]]> = {
+      merged: [{ ...merge(MINUTE, 5, "fix: a"), branch: "fix/a", session: "s-other" }, []],
+      "found merged": [status("merged"), []],
+      closed: [status("closed"), []],
+      reviewed: [review("live"), ["check"]],
+      "reviewed in another way": [review("review"), ["review", "check"]],
     };
-    const after = Object.entries(ends).map(([name, row]) => [name, left(session, ...failed, row)]);
+    const after = Object.entries(ends).map(([name, [row]]) => [
+      name,
+      left(session, ...failed, row),
+    ]);
     expect(Object.fromEntries(after), view).toEqual(
-      Object.fromEntries(Object.keys(ends).map((name) => [name, []])),
+      Object.fromEntries(Object.entries(ends).map(([name, [, kinds]]) => [name, kinds])),
     );
     // Its own tests do not answer somebody's review.
     expect(left(session, ...failed, review("unit", { self: true })), view).toEqual([
@@ -463,6 +468,34 @@ test("Given trouble of a branch, When it is merged, closed or gone, or a later r
       [],
     );
   }
+  // What an older commit gives says nothing about the last one, a pass or a failure.
+  const old = { head: "b".repeat(40), session: "s-reviewer" };
+  for (const result of ["passed", "failed"])
+    expect(
+      left(
+        null,
+        ...failed,
+        { ...check(MINUTE, result), ...old },
+        { ...verdict(MINUTE, result === "passed" ? "verified" : "failed"), ...old },
+      ),
+      result,
+    ).toEqual(["review", "check"]);
+  // As the merge gate has it: who failed it on this commit, or wrote it, does not pass it.
+  expect(left(null, verdict(HOUR, "failed"), verdict(MINUTE, "verified"))).toEqual(["review"]);
+  // Unless it takes its own review back.
+  expect(
+    left(
+      null,
+      { ...verdict(HOUR, "failed"), id: "v1" },
+      { ...verdict(MINUTE, "verified"), supersedes: "v1" },
+    ),
+  ).toEqual([]);
+  const commit = { type: "commit.recorded", ago: 2 * HOUR, branch: "fix/a", subject: "a" };
+  const writer = { ...review("live"), session: "s-writer" };
+  expect(left(null, { ...commit, session: "s-writer" }, verdict(HOUR, "failed"), writer)).toEqual([
+    "review",
+  ]);
+  expect(left(null, verdict(HOUR, "failed"), writer)).toEqual([]);
   // Another session's failure is not this one's.
   expect(left(LEAD, check(HOUR, "failed", "s-other"))).toEqual([]);
   const gone = repo(failed);

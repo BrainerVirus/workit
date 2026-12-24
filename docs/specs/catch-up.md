@@ -154,7 +154,7 @@ repository's when only others have such news. The model gets one line that says 
 Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
 Running has one line a piece (branch): the check that runs in it, else its helper; the agent's recap has all of them. The trunk is no piece.
-Trouble ends with a newer pass of the same check or review, a later review by somebody else that verifies the branch (any kind; it ends failed checks too), its merge, a closed PR or a deleted branch, whichever session did it.
+Trouble ends with a newer pass of the same check, or a review of the same kind that the merge gate takes too (the same function: not by the session that failed it on that commit or wrote it), with its merge, a closed PR or a deleted branch, whichever session did it. A result for another commit than the branch's last one changes nothing.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
 

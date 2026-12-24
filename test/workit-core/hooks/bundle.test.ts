@@ -287,7 +287,8 @@ const HOOK_ENTRIES = [
 // core run plus 2 KiB.
 // One question in new words is one item (2026-12-24, Bun 1.4.5): the likeness of two asks in three
 // languages (hooks/needs-likeness.ts) and an item's place in the next list take core run from
-// 760,014 B to 764,444 B (+4,430 B). The ceiling is core run plus 2 KiB.
+// 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
+// merge gate's rule for what ends a failed review stayed under it.
 const BUDGET = 766_492;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }

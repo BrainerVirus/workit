@@ -1436,7 +1436,7 @@ function withIntegrity(cwd: string, rows: readonly ReadRow[]): readonly ReadRow[
 const untrusted = (reasons: readonly RejectReason[]): boolean =>
   reasons.some((reason) => TRUST_REASONS.has(reason));
 
-const independenceReasons = (row: ReadRow, authors: Set<string>): RejectReason[] => {
+export const independenceReasons = (row: StoredRow, authors: Set<string>): RejectReason[] => {
   const reasons: RejectReason[] = [];
   if (!row.actor.session) reasons.push("no_session");
   else if (authoredBy(authors, row.actor.session)) reasons.push("author_session");
@@ -1454,13 +1454,13 @@ const independenceReasons = (row: ReadRow, authors: Set<string>): RejectReason[]
  * not a carry or restack of the failed code) is a re-review of the fix and
  * replaces it.
  */
-function effectiveOf(
-  rows: readonly ReadRow[],
-  reasonsOf: (row: ReadRow) => RejectReason[],
-  sameCode: (failed: ReadRow, row: ReadRow) => boolean,
-  isCurrent: (row: ReadRow) => boolean,
-): ReadRow | null {
-  let effective: ReadRow | null = null;
+export function effectiveOf<Row extends StoredRow>(
+  rows: readonly Row[],
+  reasonsOf: (row: Row) => RejectReason[],
+  sameCode: (failed: Row, row: Row) => boolean,
+  isCurrent: (row: Row) => boolean,
+): Row | null {
+  let effective: Row | null = null;
   for (const row of rows) {
     if (!effective) {
       effective = row;
