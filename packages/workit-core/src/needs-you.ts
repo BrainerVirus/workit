@@ -19,6 +19,8 @@ export type OpenAsk = {
   host: string;
   session: string | null;
   text: string;
+  /** What it said before, the first words first. */
+  before?: string[];
   recommend?: string;
   /** The piece of work that waits for the answer: a slice, a branch or an issue. */
   piece?: string;
@@ -175,7 +177,7 @@ export const askedIn = (rows: readonly StoredRow[]): Asked[] => {
   for (const row of rows) {
     const [item, words] = [text(row.item), text(row.text)];
     if (row.type !== "needs.asked" || !item || !words) continue;
-    const recommend = text(row.recommend) ?? items.get(item)?.recommend;
+    const recommend = text(row.recommend) ?? (row.anew ? undefined : items.get(item)?.recommend);
     items.set(item, { item, text: words, ...(recommend ? { recommend } : {}) });
   }
   return [...items.values()];
@@ -236,6 +238,9 @@ const track = (rows: readonly StoredRow[]) => {
       const recommend = text(row.recommend);
       const known = open.get(item) ?? expired.get(item);
       const piece = text(row.piece) ?? known?.piece;
+      const before = [known?.before ?? [], known ? known.text : []]
+        .flat()
+        .filter((old, at, all) => old !== words && all.indexOf(old) === at);
       expired.delete(item);
       if (row.via === "list" && (row.by ?? "list") === "list")
         for (const ask of open.values())
@@ -249,6 +254,7 @@ const track = (rows: readonly StoredRow[]) => {
         host: row.actor.host,
         session: row.actor.session,
         text: words,
+        ...(before.length ? { before } : {}),
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
         via: viaOf(row.via),

@@ -612,7 +612,7 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
 });
 
 const DOOR = [
-  "Repaint the front door as soon as the frame is dry, without waiting for spring? The door is shared by the shop and the flat, so this changes the shop.",
+  "Repaint the front door as soon as it passes inspection, without waiting for spring? The door is shared by the shop and the flat, so this changes the shop.",
   "Repaint the front door now, ahead of spring? It's shared, so this changes the shop.",
   "Repaint the front door now, ahead of spring? This changes the shop.",
 ];
@@ -628,10 +628,9 @@ test("Given an open question, When the next whole list has it in new words inste
         writes(CLAUDE, cwd);
       }
       answers(CLAUDE, cwd, list(PASSWORD, door));
-      expect(open(cwd)).toMatchObject([
-        { item: first.item, text: door, recommend: "yes" },
-        { text: PASSWORD },
-      ]);
+      expect(open(cwd)).toMatchObject([{ item: first.item, text: door }, { text: PASSWORD }]);
+      // What the agent recommended was for the other words.
+      expect(open(cwd)[0].recommend).toBeUndefined();
       expect(hidden(cwd)).toEqual([]);
     }
     // The same words again are the same item, and so are the first ones.
@@ -679,6 +678,30 @@ test("Given an open question, When a list has another one with nearly its words,
     answers(CLAUDE, cwd, list(other));
     expect(texts(cwd), other).toEqual([one, other]);
   }
+});
+
+test("Given an item in new words, When it is said again, Then it has the recommendation given with these words, and its earlier words stay to be seen", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(`${DOOR[1]} (I recommend: yes)`));
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  expect(open(cwd)).toMatchObject([{ text: DOOR[2], before: [DOOR[1]] }]);
+  expect(open(cwd)[0].recommend).toBeUndefined();
+  answers(CLAUDE, cwd, list(`${DOOR[2]} (I recommend: no)`));
+  const [{ item }] = open(cwd);
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] Paint it red?`));
+  expect(open(cwd)).toMatchObject([
+    { item, text: "Paint it red?", recommend: "no", before: [DOOR[1], DOOR[2]] },
+  ]);
+});
+
+test("Given an item whose words changed by its id, When a list has nearly the last ones, Then it is a new item: they are not nearly the first ones too", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list("Restart the mail server?"));
+  const [{ item }] = open(cwd);
+  answers(CLAUDE, cwd, list(`[${item.slice(0, 6)}] ${DOOR[1]}`));
+  answers(CLAUDE, cwd, list(DOOR[2]));
+  expect(texts(cwd)).toEqual([DOOR[1], DOOR[2]]);
 });
 
 test("Given two wordings side by side, a list under another heading or one that was cut, When it is kept, Then no item takes another's place", () => {

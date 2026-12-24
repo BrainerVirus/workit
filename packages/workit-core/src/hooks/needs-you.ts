@@ -25,7 +25,7 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { likeness } from "./needs-likeness";
+import { sameQuestion } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -98,19 +98,19 @@ const listed = <T extends Ask>(
   const items = asks.map((ask, at) => (known[at] ? { ...ask, item: known[at] } : own.shift()!));
   if (!whole) return items;
   const gone = open.filter(({ item }) => !taken.has(item));
-  const alike = items
-    .filter(({ item }) => !ever.has(item))
-    .flatMap((ask) =>
-      gone.map(({ item, text }) => ({ ask, item, like: likeness(text, short(ask.text)) })),
-    )
-    .filter(({ like }) => like > 0)
-    .toSorted((a, b) => b.like - a.like);
   const now = new Map<string, string>();
-  for (const { ask, item } of alike)
-    if (!now.has(ask.item) && !taken.has(item)) {
-      now.set(ask.item, item);
-      taken.add(item);
-    }
+  for (const { item, text } of items) {
+    if (ever.has(item)) continue;
+    // Also what it said at first: else one id goes from question to question.
+    const old = gone.find(
+      (ask) =>
+        !taken.has(ask.item) &&
+        [ask.text, ask.before?.[0] ?? ask.text].every((words) => sameQuestion(words, short(text))),
+    );
+    if (!old) continue;
+    now.set(item, old.item);
+    taken.add(old.item);
+  }
   return items.map((ask) => ({ ...ask, item: now.get(ask.item) ?? ask.item }));
 };
 
@@ -124,11 +124,12 @@ const askedRow = (
   via: AskedVia,
   by: AskSource,
   known?: OpenAsk,
-  again = false,
+  { again = false, anew = false } = {},
 ): Row | null => {
   const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
   const text = cut(next.text, TEXT_MAX);
-  const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : known?.recommend;
+  const kept = anew ? undefined : known?.recommend;
+  const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : kept;
   const piece = ask.piece ?? known?.piece;
   const told =
     known?.text === text &&
@@ -143,6 +144,7 @@ const askedRow = (
     text,
     ...(recommend ? { recommend } : {}),
     ...(piece ? { piece } : {}),
+    ...(anew ? { anew } : {}),
     via: next.via,
     by,
   };
@@ -204,17 +206,22 @@ const rowsFor = (
   const said = new Set(asks.map(({ item }) => item));
   const { kept, left } =
     via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
-  const asked = asks.map((ask) =>
-    askedRow(
+  const byName = new Set(named.map(({ item }) => item));
+  const asked = asks.map((ask) => {
+    const old = ever.find(({ item }) => item === ask.item);
+    // A recommendation is for the words it came with.
+    const anew =
+      old !== undefined && !byName.has(ask.item) && askKey(old.text) !== askKey(short(ask.text));
+    return askedRow(
       // Said again without its recommendation, also when it was hidden or closed.
-      { ...ask, recommend: ask.recommend ?? ever.find(({ item }) => item === ask.item)?.recommend },
+      { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },
       via,
       by,
       open.find((each) => each.item === ask.item),
       // An earlier version kept no trace of a list that repeated it.
-      kept.some(({ item, old }) => old && item === ask.item),
-    ),
-  );
+      { again: kept.some(({ item, old: early }) => early && item === ask.item), anew },
+    );
+  });
   return {
     kept: kept.map(({ item }) => item),
     rows: [...left.map((ask): Row => settledRow(ask, "left")), ...asked].filter(

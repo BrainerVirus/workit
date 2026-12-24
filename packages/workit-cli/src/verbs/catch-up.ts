@@ -35,6 +35,9 @@ const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
   `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${readable(ask.text)}${ask.recommend ? `  (recommended: ${readable(ask.recommend)})` : ""}`;
 
+const beforeOf = ({ before = [] }: OpenAsk): string[] =>
+  before.map((words) => `          before: ${readable(words)}`);
+
 /** Every note a compaction made, a `?` before one that only the person may confirm. */
 const notedList = ({ noted }: CatchUp): string[] =>
   noted.length
@@ -157,11 +160,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const listed = hidden?.length
       ? [
           "Hidden: a line in the agent's next list opens one again, --done <id> closes it",
-          ...hidden.map(
-            (ask) => `${lineOf(ask)}  (${ask.answered ? "probably answered" : "expired guess"})`,
-          ),
+          ...hidden.flatMap((ask) => [
+            `${lineOf(ask)}  (${ask.answered ? "probably answered" : "expired guess"})`,
+            ...beforeOf(ask),
+          ]),
         ]
       : [];
+    const reworded = hidden ? needsYou.filter(({ before }) => before) : [];
+    if (reworded.length)
+      listed.push(
+        "Open, in new words:",
+        ...reworded.flatMap((ask) => [lineOf(ask), ...beforeOf(ask)]),
+      );
     if (values.agent) return [...recapLines(state, "full", readCheckout(io.cwd)), ...listed];
     const stdout = io.terminals?.stdout;
     const style = createStyle({ stream: stdout, env: io.env, json: io.json });
