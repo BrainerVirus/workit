@@ -2625,10 +2625,8 @@ for (const landing of ["merge commit", "rebase"] as const)
       "feat: b draft",
     ]);
     const check = await run(["ledger", "check", "--branch", "feature/b", "--json"], forge.cwd);
-    // Merged as it was, the parent leaves the judged tree as it stood; rebased, it does not.
-    expect(check.json().data).toMatchObject({
-      accepted: { accepted: landing === "merge commit" },
-    });
+    // The trunk holds the parent's commit, so the judged head replayed on it is this very tree.
+    expect(check.json().data).toMatchObject({ accepted: { accepted: true } });
   });
 
 const fileOn = (forge: StackForge, ref: string, file: string) =>
