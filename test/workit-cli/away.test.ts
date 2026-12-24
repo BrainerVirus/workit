@@ -77,6 +77,34 @@ const rows = (cwd: string, type: string) => {
   return read.ok ? read.value.rows.filter((row) => row.type === type) : [];
 };
 
+/** Runs `body` with the hooks on the state directory that `run` gives the CLI in `cwd`. */
+const withHooks = async (cwd: string, body: () => Promise<void>) => {
+  const known = { ...process.env };
+  process.env.WORKIT_STATE_DIR = path.join(cwd, ".git", "state");
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+  try {
+    await body();
+  } finally {
+    for (const key of ["WORKIT_STATE_DIR", "CLAUDE_CODE_ENTRYPOINT"])
+      if (known[key] === undefined) delete process.env[key];
+      else process.env[key] = known[key];
+  }
+};
+
+/** The person types in `session`, as its prompt hook sees it. */
+const typesIn = (cwd: string, session: string) =>
+  recordPersonSeen(
+    {
+      host: "claude_code",
+      cwd,
+      session: { id: session, agentId: null, agentType: null, parentId: null },
+      permissionMode: null,
+      transcriptPath: null,
+      event: { kind: "context.turn" },
+    },
+    "hello",
+  );
+
 test("Given the person just typed, When the agent runs it, Then it holds, says the rules and leaves a row without words", async () => {
   const cwd = repo();
   const { code, out } = await run(cwd, ["--until", "2h"]);
@@ -108,36 +136,17 @@ test("Given no message of the person in the last half hour, or one in another se
 
 test("Given an agent that ends it and sets it again, Then the second time needs a new message of the person, also one within the same minute", async () => {
   const cwd = repo();
-  const input = {
-    host: "claude_code" as const,
-    cwd,
-    session: { id: "s-a", agentId: null, agentType: null, parentId: null },
-    permissionMode: null,
-    transcriptPath: null,
-    event: { kind: "context.turn" as const },
-  };
-  recordPersonSeen(input, "bye");
-  expect((await run(cwd, [])).code).toBe(0);
-  expect((await run(cwd, ["--end"])).code).toBe(0);
-  const again = await run(cwd, []);
-  expect([again.code, isAway(cwd)]).toEqual([3, false]);
-  recordPersonSeen(input, "I leave again");
-  expect((await run(cwd, [])).code).toBe(0);
+  await withHooks(cwd, async () => {
+    typesIn(cwd, "s-a");
+    expect((await run(cwd, [])).code).toBe(0);
+    expect((await run(cwd, ["--end"])).code).toBe(0);
+    const again = await run(cwd, []);
+    expect([again.code, isAway(cwd)]).toEqual([3, false]);
+    await Bun.sleep(20);
+    typesIn(cwd, "s-a");
+    expect((await run(cwd, [])).code).toBe(0);
+  });
 });
-
-/** Runs `body` with the hooks on the state directory that `run` gives the CLI in `cwd`. */
-const withHooks = async (cwd: string, body: () => Promise<void>) => {
-  const known = { ...process.env };
-  process.env.WORKIT_STATE_DIR = path.join(cwd, ".git", "state");
-  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
-  try {
-    await body();
-  } finally {
-    for (const key of ["WORKIT_STATE_DIR", "CLAUDE_CODE_ENTRYPOINT"])
-      if (known[key] === undefined) delete process.env[key];
-      else process.env[key] = known[key];
-  }
-};
 
 test.each([
   ["with its session id", "s-a"],
@@ -198,6 +207,30 @@ test("Given a record of the last end that nobody can read, Then an agent does no
   await run(cwd, ["--end"]);
   fs.writeFileSync(path.join(cwd, ".git", "state", "away-ended.json"), "{");
   expect((await run(cwd, [])).code).toBe(3);
+});
+
+test("Given a person who typed in a second session and seconds later ended it in the first, When they say in either that they leave, Then it is set", async () => {
+  const cwd = repo();
+  await withHooks(cwd, async () => {
+    for (const session of ["s-b", "s-a"]) {
+      typesIn(cwd, "s-a");
+      typesIn(cwd, "s-b");
+      expect((await run(cwd, [])).code).toBe(0);
+      expect((await run(cwd, ["--end"])).code).toBe(0);
+      // Not by what they typed before the end.
+      expect((await run(cwd, [], session)).code).toBe(3);
+      await Bun.sleep(20);
+      typesIn(cwd, session);
+      expect((await run(cwd, [], session)).code, session).toBe(0);
+      await run(cwd, ["--end"]);
+      await Bun.sleep(20);
+    }
+    // Within a minute, and with no end between: still one row.
+    typesIn(cwd, "s-c");
+    typesIn(cwd, "s-c");
+    const own = rows(cwd, "person.seen").filter(({ actor: by }) => by.session === "s-c");
+    expect(own).toHaveLength(1);
+  });
 });
 
 test("Given a helper, Then it neither sets it nor ends it", async () => {

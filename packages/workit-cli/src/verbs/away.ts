@@ -21,7 +21,6 @@ import { git } from "@workit-dev/core/src/git/ops";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
 import { awayLine, awayNote, wayOn } from "@workit-dev/core/src/hooks/away";
 import { cut, parkAsk } from "@workit-dev/core/src/hooks/needs-you";
-import { forgetPersonSeen, personSession } from "@workit-dev/core/src/hooks/person-seen";
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { guardedBranch } from "@workit-dev/core/src/hooks/raw-git";
 import { actorFromEnv, appendObserved, type LedgerActor } from "@workit-dev/core/src/ledger";
@@ -125,9 +124,6 @@ const end = (io: Io, actor: LedgerActor): number => {
     );
   }
   if (away) appendObserved(io.cwd, { type: "away.ended", since: away.since, actor });
-  // Their next message has its row even within the minute: it may set it again.
-  const at = away && personSession(hookInput(io, actor));
-  if (at) forgetPersonSeen(hookInput(io, actor), at);
   return emit(io, ok({ ended: away }), () =>
     away ? "the user is back; what waits for them: workit catch-up" : "nobody was away",
   );
