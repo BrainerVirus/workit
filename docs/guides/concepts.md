@@ -218,7 +218,7 @@ Say in your own words that you leave ("I'm going to lunch, go on"), and the agen
 
 **It allows nothing.** No grant, gate, approval or permission reads it: what asked you before
 still asks, and what was refused still is. So a command your host asks about waits for you
-too, `workit away` itself included when no rule of yours allows it. Workit keeps only when you
+too. `workit away` itself does not ask once `workit setup` wrote its rules. Workit keeps only when you
 left and when you said you would be back, not what you said.
 
 It ends with your first message later than 30 minutes after you left, or when you say you are
