@@ -254,7 +254,7 @@ test("Given every key the config.json schema knows, When a setting is written, T
     const { properties } = JSON.parse(renderConfigSchema("config.json")) as {
       properties: Record<string, unknown>;
     };
-    expect([...CONFIG_KEYS].toSorted()).toEqual(Object.keys(properties).toSorted());
+    expect<string[]>([...CONFIG_KEYS].toSorted()).toEqual(Object.keys(properties).toSorted());
     const file = path.join(home.configDir, "config.json");
     writeFileSync(
       file,
