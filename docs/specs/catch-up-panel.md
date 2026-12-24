@@ -1,30 +1,49 @@
-# The catch-up panel in OpenCode Desktop: small, quoted, asked for again
+# The catch-up panel in OpenCode Desktop: tabs, a small bar, links
 
-Status: accepted 2026-12-24. The panel itself is in [catch-up.md](catch-up.md#the-panel-in-opencode-desktop): its data, its colors,
-how it comes. Here is what it got after the first days of use. Where the two differ, this one holds.
+Status: accepted 2026-12-24 from a clickable prototype (three design comments on
+[#1367](https://github.com/BrainerVirus/workit/issues/1367); the later one holds). It replaces the panel with a chip of the same day.
+Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-desktop). Where the two differ, this one holds.
 
 ## What it does
 
-- **Small.** A button beside the x makes it a chip of the size and ground of the app's own ("2 subagents"), in the same strip above
-  the message box, at its right end: 45% of the width, so that the left half stays for the app's chips and the middle for its button
-  to the newest message. It shows the section, the place (`Needs you 2/5`) and the item, one after the other in the panel's order, 4 s
-  or more by length, then from the start. A longer item goes by once in each of the first two rounds; from the third on it stands, cut with "…", since
-  a moving text costs the battery. New data, the end of a pause, an arrow key or a new panel start two rounds anew. A click opens the panel at that item.
-- **It stands** under the pointer, after its pause button (Tab reaches it; it holds until it is pressed again), after an arrow key on
-  the chip, which goes to the next item or the one before, in a hidden window and in one that is not the active one; then no timer waits. The keyboard on it alone does
-  not stop it. With reduced motion the texts change without rolling, a long one in steps. One item alone stands (a long one after it went by once).
-- **Remembered.** The choice holds for every later panel, also after a restart; the first is whole.
-- **Narrow windows.** At 420 points the chip has the section and the place only.
-- **Quote.** Each item has a sign, on hover and by keyboard (one stop of the Tab key, then the arrows). It opens a box like the app's
-  own for a selection: the quote in two lines, a field for a comment. Enter or the check puts it into the message, Escape or a click
-  elsewhere does not. The quote is whole, without the panel's marks and numbers, and says "the Workit catch-up".
-- **Closed is closed**, with open questions too, until the next absence or until the person asks: `/workit-catch-up`, or the command
-  palette. That is no message and no turn. It shows what is open now, with the time as its title, or one line when there is nothing.
-- **The next message** closes the panel. While questions wait it becomes the chip instead, for this panel alone, and goes at the end of
-  the turn that leaves none open.
-- **Answered questions leave** an open panel when a turn in its session ends, without a new message in the conversation.
-- **Older parts.** The version stays 1: the panel of 4.1.0 draws the new data as before, and this one draws data of 4.1.0 whole,
-  without the chip and the quotes, for which they have no words.
+- **Tabs at the foot**, right above the message box: Needs you, Your requests, Now, What's new, each with its count. The content stands
+  above them and grows upwards, at most 264 points and 40% of the window with the bar; more scrolls. It opens on the first tab that has something.
+- **Your requests** shows only when the server part sends that tab. Its list comes with #1367; the part draws any tab from the data alone, so
+  that change needs none of the part's files. `PersonRequest` in `catch-up-tabs.ts` is its shape: id, words, state (asked, planned, work, review,
+  main, released), link.
+- **Small** is the same bar in the same place with the content folded away. The texts roll in the room beside the tabs, 4 s or more each by
+  length, five of Needs you and three of Now and What's new at most, and the light goes to the tab of the text. One that is too long glides to its end in the first round; from the second on
+  it stands, cut, and each comes at once, since what moves costs the battery. New words or the end of a pause start anew, a time that went on does not.
+  A press on a tab opens it, on the text or the arrow the tab of the text.
+- **It stands** under the pointer, after its pause button, in a hidden window and in one that is not the active one; then no timer waits. One text alone stands.
+- **No close.** Escape in the big panel makes it small and does nothing in the small one. `/workit-catch-up`, or the command palette, opens it big with
+  what is open now, without a message and without a turn. Small or big stays as the person left it, also after a restart; news never opens it.
+  With no item in any tab there is no bar, except when the person asked.
+- **Always the newest.** When a turn in its session ends, and when the person opens it or a tab 30 s or more after the last answer, the part asks the server part:
+  what was answered goes, what is new comes, counted since the same absence.
+- **Agree** puts the recommended answer above the quote of the question into the message: "Agreed: …". **Reply** opens the quote with an empty comment;
+  Enter adds it, Escape does not. Undo, Keep as rule and Drop do the same with their own words and the command as it was written. Nothing is sent by a button.
+  The point is filled and struck through, and stays, with "Take back", until the message is sent; then it goes, and comes back at the end of the turn if it is still open.
+- **Links.** A point shows its pull request (`#214`) or, once a release has its merge commit, the version (`2.3.0`); its state is in the tooltip, a press opens the browser.
+  Only from the ledger: the address as the forge gave it when the PR was opened, or that of another PR of the same repository with the recorded number.
+  Never from an agent's words. The server part drops an address on another host than the origin's; the window part opens only `http(s)` that starts with that host.
+- **Narrow windows** (under 560 points): the tabs are closer, their row scrolls, the time away is left out and nothing rolls.
+- **Colors** are names of the app's theme, all of them; a test reads the files. **Reduced motion**: nothing glides, rolls or fades; a long text goes on in steps.
+
+## Where it differs from the prototype
+
+| Prototype | Panel | Why |
+| --- | --- | --- |
+| An agreed question folds away after 0.6 s | it stays, struck through, until the message is sent | the app does not tell when its card is taken out of the message again; a folded one would hide an open question |
+| The strike runs through the words | it fades in | the app moves no width by itself; own frames for it would cost more than they show |
+| The ring's disc sweeps, the height glides | the same, in own frames of the part (0.24 s) | tried: `layout: true` and `matchedCrop` jump. Only while something changes |
+| The sign of what runs moves all the time | it moves for 5 s when its tab opens, then it rests | any endless motion, also the app's own loader, kept a core at 140% on the test display; at rest 0% |
+| The texts roll for ever | one round with motion, then each comes at once | the same reason: the small bar stands there all day |
+| Reply and the small buttons in weak ink | strong ink | the app's own ghost button; it takes no color |
+| "In work" is half full at the right | at the left | so it is in the app's own todo list |
+| Only questions can be answered | every point has a sign for a reply, on hover | the panel before had it, and it was asked for on the same day |
+| "Noted from what you wrote" | "Noted from the conversation: rule" | a summary may also hold what a page said |
+| `ui.tabs` was to be preferred | own rows with the role `tab` | `ui.tabs` always draws a framed track and boxed counts |
 
 ## What the app's window API has
 
@@ -43,9 +62,15 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | The pointer is on it | yes | `onHover` |
 | The keyboard is on it | **no** | no event. The app sometimes scrolls a scroll box to what gets the keyboard, which is no sign to build on: on a fresh start it did not. Keys that are pressed there arrive (`keys`, `onKey`) |
 | A value over restarts | yes | `Store.Value`, named under `[[stores]]`; asks for no capability |
+| Tabs | in part | `ui.tabs` has a framed track and boxed counts, takes no other look, and tells no press on the tab that is chosen (a box around it gets that). No role `tablist` for own rows |
+| A light that goes from tab to tab | yes | `matched` on a box that is in another tab in the next drawing; `enter: "spring:<s>"` sets its time. Found: it is drawn over all that came before it in the tree, and over everything in a box that scrolls. So it lies in a row of its own, and the tabs come later, pinned and raised |
+| A height that glides | **no** | `layout: true` and `matched` with `matchedCrop` jump. Own frames: `task.wait()` and `h`, with the content pinned to the bottom. How high it will be tells a scroll box of no width over all of it, by its `maxY`. Found: nothing comes from a box of which no part is drawn, nor from one with the same key and size as before |
+| What goes while something else comes | yes | `exit`; it is kept where it was, so its box needs `clip` |
+| Open a page | yes | `System.OpenExternal(url)`, without a capability |
+| A card is taken out of the message | **no** | `AttachNote` gives an id and `DetachAttachment` takes it out, but no event tells that the person did |
 | A chip in the row of the app's own chips ("2 subagents") | in part | `AddComposerPill`: the app places it right of its own pill, or at the left when alone, and draws it: one label, cut with "…" at 280 points, an icon, a click or a menu. No own drawing in it, so no rolling text; no event for the pointer or the keyboard |
-| An own chip floated into that row | in part | from `composer.before`, with height 0 and `pin: { bottom: 10 }`: this is what is built. The app keeps the strip free (32 points, 10 above the message box) whether it has chips or not, so nothing jumps and nothing lies under it. Nothing tells how wide the app's chips are, so it cannot stand right beside them |
-| Messages that wait in the queue | yes | they stand between the strip and `composer.before`, where the chip would cover them. `Server.Resource` reads the session's inbox; while something is queued the chip has a row of its own |
+| An own chip floated into that row | in part | from `composer.before`, with height 0 and `pin: { bottom: 10 }`: this was built first. The app keeps the strip free (32 points, 10 above the message box) whether it has chips or not, so nothing jumps and nothing lies under it. Nothing tells how wide the app's chips are, so it cannot stand right beside them |
+| Messages that wait in the queue | yes | they stand between the strip and `composer.before`, where the chip would cover them. `Server.Resource` reads the session's inbox; `composer.before` itself stands under them |
 | A command, also as `/name` | yes | `AddCommand` with `slash`; the app runs it without a message. It is offered only where there is a message box (`Composer.Active`), so not in a subagent's session |
 | Ask the server part | yes, with the capability `server-rpc` | `ctx.rpc.register` there, `Server.RpcAsync` here. The app names the capability when it asks to enable the part |
 | What is selected in a text | **no** | `selectable` lets the person copy; no event and no reading, for one text or for several |
@@ -55,32 +80,28 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 CPU of the whole app on one core, 12 s each, drawn by software in a virtual display: nothing moves 0.5 to 1.5%; `slide` 8%
 (52 frames a second); own frames 29% at 57, 19% at 28, 11% at 19. So the app moves the text, and the part only starts and ends it.
 
-The finished chip, nine items, one of them long, on a display without direct rendering, in percent of one core. The renderer is the
-software one of the test display; idle, it takes 1 to 5% by itself.
+The small bar against the chip that it replaces, the same texts, one after the other on the same display, in percent of one core of the app
+(2026-12-24, OpenCode Desktop 2.6.7, four runs; other work on the machine makes the numbers differ from run to run, so only runs side by side compare).
 
-| | The app | The renderer |
+| | Small bar | Chip before |
 | --- | --- | --- |
-| Closed | 0.3 to 0.8 | 0.2 to 4 |
-| The first two rounds | 10 | 6 |
-| From the third round on | 0.5 | 4 |
+| The first minute, with motion | 5.6 to 5.9 (170 to 177 frames) | 8.6 to 12.3 (647 to 683 frames) |
+| A minute later on | 1.9 to 2.0 (15 frames) | 3.4 (39 to 40 frames) |
+| Paused | 0 | 0 |
 
-So from the third round on the chip costs no more than a closed panel. While a text moves (57 frames a second) app and renderer took 17%
-together; with the drawing sent to the display by software Vulkan 2.5 to 8%.
+The big panel costs nothing while nothing changes; Now with something that runs costs for the 5 s in which its sign moves.
 
-The app takes no rate for `slide`. Own frames cost more each, so only a jerky text would be cheaper. Memory: 206 MB with it and without.
-
-Tried live with a scripted provider, from an isolated profile: light and dark, 1280 and 420 points, a subagent that starts and ends, queued
-messages, three windows on one session, another session and back, `--reduced-motion`, restarts, a real absence, a subagent's session, a shell command and an open question in the message box, paste and undo in
-the comment. Not tried: a hidden
-window (the display had no window manager; a test covers it), a screen reader, input methods, macOS and Windows.
+Tried live with a scripted provider, from an isolated profile, with the packed plugin: a real absence, `/workit-catch-up` (no request to the model), a merged pull request
+with and one without a release, a link (the system got its address), Agree up to the message that the model got, Take back, a question that was closed and left at the end of the turn, two subagents that run above the bar,
+two themes in light and dark changed while the panel is open, 420 points, 24 questions, reduced motion, Spanish. Not tried: a screen reader, macOS and Windows, a display with its own graphics
+hardware.
 
 ## Limits
 
-- Chips of the app or of other plugins that need more than half of the row are covered by this one. None of the app's own does:
-  "2 subagents" has 116 points of 720.
-- The original wishes were the chip right beside the app's and a quote of selected text. Both need the app:
-  [#74031](https://github.com/anomalyco/opencode/issues/74031) (`render` for a composer pill) and
-  [#72820](https://github.com/anomalyco/opencode/issues/72820) (quote a selection in a plugin's view).
-- A question answered in another session leaves an open panel only when the next turn in its own session ends.
-- An open panel or chip does not come back by itself after a restart of the app; the command shows it.
+- After a restart of the app the bar comes with the next return or with the command. A card stays in the message box over a restart; its question then shows as open again.
+- A question answered in another session goes when the next turn in the panel's own session ends, or when the person opens the panel.
+- A pull request that was opened by hand has a link only when another one of the same repository was opened by Workit in the time that is read.
+- The first release that has a commit is looked for in the releases Workit recorded in that time, 2000 commits back.
+- A quote of selected text needs the app: [#72820](https://github.com/anomalyco/opencode/issues/72820).
+- A part of version 1 in memory shows nothing of this data until the app starts again; the line in the conversation stays.
 - No formatter touches `gui-experimental/`: another version of one would change the files, and with them ask everybody again.

@@ -38,7 +38,9 @@ point the host at a worktree of the branch for the test only, then switch back.
 OpenCode Desktop draws `packages/workit-opencode/gui-experimental/`: `/usr/bin/opencode --plugin-dir <that folder>`
 runs it without the question to enable it. Use an isolated `HOME`, XDG and `WORKIT_*` directories, a service port of
 its own (`opencode service set port`) and a display of its own (Xvfb, `LIBGL_ALWAYS_SOFTWARE=1`); restart the
-service after a new package.
+service after a new package. `--inspect-socket <file>` answers JSON-RPC (`tree`, `input`, `snap`, `record.start`,
+`window.resize`, `quit`), so a script can press, read and picture the panel; a made-up catch-up comes with
+`POST /api/session/<id>/synthetic` and `metadata.workitCatchUp`.
 
 Never repoint a host the user is working in. If the change needs a restart or
 reload of a host that is in use, test it headless instead (`claude -p`,

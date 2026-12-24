@@ -196,7 +196,8 @@ and `workit handoff` has their open questions, running work and failures too.
 By itself it costs no model turn: the agent only gets one line that says it was shown. In
 Claude Code, Codex and the OpenCode terminal you see all of it. OpenCode Desktop shows its
 first line, with the first thing that waits for you, and all of it in a
-[panel above the message box](hosts.md#the-catch-up-panel-in-opencode-desktop) once you enable that. While the agent works, it comes after the agent's next tool call. When it cannot be
+[panel above the message box](hosts.md#the-catch-up-panel-in-opencode-desktop) once you enable that: in tabs for what needs you, what
+goes on now and what is new, with links to the pull requests and releases that Workit recorded. While the agent works, it comes after the agent's next tool call. When it cannot be
 ready in 0.3 seconds it does not show. Its Running part has no background commands; those
 are in `workit catch-up`. `workit catch-up --set off` turns it off
 ([configuration](configuration.md#config-files)).
