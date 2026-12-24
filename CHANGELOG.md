@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
+- Items in the catch-up show no Markdown marks and no space before the closing mark
+
+## [4.1.0] - 2026-12-24
+
 ### Added
 
 - OpenCode Desktop can show the whole catch-up in a panel above the message box. The app asks to enable it: at each start until you do, and again only when the panel's own files changed
@@ -2490,7 +2497,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...HEAD
+[4.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...workit-dev-v4.1.0
 [4.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...workit-dev-v4.0.0
 [3.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...workit-dev-v3.3.0
 [3.2.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.0...workit-dev-v3.2.1
