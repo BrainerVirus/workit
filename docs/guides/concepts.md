@@ -225,7 +225,8 @@ message. A headless run and a folder without git show none. Then the [catch-up](
 
 An agent can set it only in a session in which you typed in the last half hour, and once it ended it,
 only after another message of yours, wherever it ended it. A call without a session id counts as an
-agent's, unless you type it in a terminal of your own, which is always free. Workit does not
+agent's, unless you type it in a terminal of your own, which is always free. An agent that hides
+its own environment and opens such a terminal counts as you, without those limits. Workit does not
 know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
 question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
 agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a
