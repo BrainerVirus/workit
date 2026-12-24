@@ -1,5 +1,6 @@
 // "I am away" (docs/specs/catch-up.md): one small file in the state dir, so it
-// holds for every session on the machine. It has times and who set it, never a
+// holds for every session on the machine; beside it when an agent last ended
+// one, and how often each session's stops went on. It has times and who set it, never a
 // word of the person or of an agent: a text that said "go on without asking"
 // would reach every session as if it were a permission. It allows nothing: only
 // what talks to the agent or the person imports this module, and
@@ -19,6 +20,10 @@ export type Away = {
 type Env = NodeJS.ProcessEnv;
 
 const awayFile = (env: Env): string => path.join(stateDir(env), "away.json");
+const endedFile = (env: Env): string => path.join(stateDir(env), "away-ended.json");
+/** One file per session: how often its stops went on in this absence, in every folder. */
+export const awayGoesDir = (env: Env = process.env): string =>
+  path.join(stateDir(env), "away-goes");
 const time = (value: unknown): string | null => {
   const at = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isNaN(at) ? null : new Date(at).toISOString();
@@ -35,22 +40,43 @@ export const readAway = (env: Env = process.env): Away | null => {
   }
 };
 
+const write = (file: string, value: object): void => {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(temp, `${JSON.stringify(value)}\n`);
+  fs.renameSync(temp, file);
+};
+
 /** A second one keeps the start and changes the expected return. */
 export const setAway = (env: Env, until: string | null): Away => {
   const known = readAway(env);
   const now = new Date().toISOString();
   const away = { since: known?.since ?? now, until: until ?? known?.until ?? null };
-  const file = awayFile(env);
-  const temp = `${file}.${randomUUID()}.tmp`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(temp, `${JSON.stringify(away)}\n`);
-  fs.renameSync(temp, file);
+  write(awayFile(env), away);
   return away;
 };
 
-/** The one that ends it gets it; null when it was over already. Throws when it cannot be ended. */
-export const endAway = (env: Env): Away | null => {
+/**
+ * When an agent last ended an absence on this machine (epoch ms), whatever
+ * folder it stood in: 0 when none did, Infinity when nobody can tell.
+ */
+export const lastAgentEnd = (env: Env): number => {
+  try {
+    const { at } = JSON.parse(fs.readFileSync(endedFile(env), "utf8")) as { at: string };
+    const ended = Date.parse(at);
+    return Number.isNaN(ended) ? Number.POSITIVE_INFINITY : ended;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? 0 : Number.POSITIVE_INFINITY;
+  }
+};
+
+/**
+ * The one that ends it gets it; null when it was over already. Throws when it
+ * cannot be ended, or when the end that an agent calls cannot be kept.
+ */
+export const endAway = (env: Env, byAgent = false): Away | null => {
   const away = readAway(env);
+  if (away && byAgent) write(endedFile(env), { at: new Date().toISOString() });
   const taken = `${awayFile(env)}.${randomUUID()}.tmp`;
   try {
     // Of two hooks at once only one can move it.
@@ -60,6 +86,11 @@ export const endAway = (env: Env): Away | null => {
     throw error;
   }
   fs.rmSync(taken, { force: true });
+  try {
+    fs.rmSync(awayGoesDir(env), { recursive: true, force: true });
+  } catch {
+    // Each count names its absence, so an old one counts for nothing.
+  }
   return away;
 };
 

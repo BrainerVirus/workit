@@ -273,7 +273,10 @@ const HOOK_ENTRIES = [
 // "I am away" (2026-12-24, Bun 1.4.5): its state, the line, the parked question, the next free piece and
 // the stop that goes on (hooks/away.ts, catch-up-away.ts), and what the catch-up shows of them take core run
 // from 737,511 B to 746,488 B (+8,977 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 748_536;
+// What the review of #1352 left (2026-12-24, Bun 1.4.5): the end that an agent called and the count of
+// the stops, both for the machine, take core run from 748,288 B to 748,925 B (+637 B). The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 750_973;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

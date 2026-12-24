@@ -141,8 +141,8 @@ the per-clone kinds.
 The store's `hooks/` holds small per-session hook markers. `skills-<session>.json.seen`
 is empty: its mtime is when the prompt hook last wrote a `person.seen` ledger row
 (at most one a minute per session; the row has no text of the message). A stop or
-question hook that keeps an ask removes it, so the person's next message always
-gets its row. `skills-<session>.json.asks` exists once a session asked something: whether
+question hook that keeps an ask removes it, and one older than `<state>/away-ended.json` does
+not count, so the person's next message always gets its row. `skills-<session>.json.asks` exists once a session asked something: whether
 the next message may need a note (`due`; else the prompt hook does not read the
 ledger), the ids of the open items and the host's message id at the last note, and
 the characters of all notes, never a text. `skills-<session>.json.compact` holds the time
@@ -150,8 +150,10 @@ at which the session's last summary was asked for and, until it came, the word o
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told
-of, `.away-shown` the one whose line the person saw, and `.goes` how often a stop went on in it. The
-absence itself is per user: `<state>/away.json` (`since`, `until`; no words), removed when it ends.
+of, and `.away-shown` the one whose line the person saw. The absence itself is per user, without words:
+`<state>/away.json` (`since`, `until`), and `<state>/away-goes/`, one file per session that says how often
+its stops went on; both are removed when it ends. `<state>/away-ended.json` (`at`) stays: when an agent
+last ended one.
 
 The store also holds the task store (`tasks/`, `checkouts/`, `store.json`) and
 `legacy/<checkout>/v2/`, the backup of what older runtimes left in a checkout's

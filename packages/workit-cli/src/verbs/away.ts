@@ -4,23 +4,30 @@
 // (hooks/person-seen.ts). `--park` keeps a question or a step for them with the
 // piece it blocks, `--decided` lists a choice that can be undone. It allows
 // nothing: no grant, gate or approval reads it. Never from silence: inside a
-// host only the session that the person typed in within half an hour sets it.
+// host only the session that the person typed in within half an hour sets it. A
+// call without a session id is an agent's too, but for the person's own terminal.
 import { parseArgs } from "node:util";
 import { AWAY_MS } from "@workit-dev/core/src/catch-up";
-import { endAway, readAway, setAway, type Away } from "@workit-dev/core/src/catch-up-away";
+import {
+  endAway,
+  lastAgentEnd,
+  readAway,
+  setAway,
+  type Away,
+} from "@workit-dev/core/src/catch-up-away";
 import { parseDuration } from "@workit-dev/core/src/duration";
 import { redactProse } from "@workit-dev/core/src/forge/redact";
 import { git } from "@workit-dev/core/src/git/ops";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
 import { awayLine, awayNote, wayOn } from "@workit-dev/core/src/hooks/away";
 import { cut, parkAsk } from "@workit-dev/core/src/hooks/needs-you";
-import { forgetPersonSeen, personSession } from "@workit-dev/core/src/hooks/person-seen";
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { guardedBranch } from "@workit-dev/core/src/hooks/raw-git";
 import { actorFromEnv, appendObserved, type LedgerActor } from "@workit-dev/core/src/ledger";
-import { lastEndedByAgent, lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
+import { lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
 import { quoted, shortId } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
+import { atTerminal, terminalDeps } from "./grant";
 
 const USAGE =
   'workit away [--until <time>] | --end | --show | --park <question|id> [--recommend <answer>] [--piece <slice>] | --decided "<what>" --undo "<command>" [--why <reason>] [--json]';
@@ -48,6 +55,10 @@ const hookInput = (io: Io, actor: LedgerActor): HookInput => ({
   event: { kind: "context.turn" },
 });
 
+/** The person's own terminal, not a shell of an agent that has lost its session id. */
+const byPerson = (io: Io, actor: LedgerActor): boolean =>
+  !actor.session && atTerminal(io, terminalDeps);
+
 const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
   const now = Date.now();
   const back = until === undefined ? null : untilOf(until.trim(), now);
@@ -56,8 +67,10 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
       io,
       fail("invalid_input", `--until takes a time to come such as 2h or 18:30, not "${until}"`),
     );
-  if (actor.session) {
-    const typed = lastTyped(io.cwd, actor.session);
+  if (!byPerson(io, actor)) {
+    const typed = actor.session
+      ? lastTyped(io.cwd, actor.session)
+      : ({ ok: true, value: null } as const);
     if (!typed.ok) return emit(io, fail(typed.code, typed.error));
     if (!typed.value || now - Date.parse(typed.value.at) >= AWAY_MS)
       return emit(
@@ -69,9 +82,7 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
         ),
       );
     // Else an agent that ends it and sets it again would count its stops anew.
-    const ended = lastEndedByAgent(io.cwd);
-    if (!ended.ok) return emit(io, fail(ended.code, ended.error));
-    if (ended.value && typed.value.at <= ended.value.at)
+    if (Date.parse(typed.value.at) <= lastAgentEnd(io.env))
       return emit(
         io,
         fail("blocked", "it ended after the user's last message: only a new one sets it again", {
@@ -102,7 +113,7 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
 const end = (io: Io, actor: LedgerActor): number => {
   let away: Away | null;
   try {
-    away = endAway(io.env);
+    away = endAway(io.env, !byPerson(io, actor));
   } catch (error) {
     return emit(
       io,
@@ -113,9 +124,6 @@ const end = (io: Io, actor: LedgerActor): number => {
     );
   }
   if (away) appendObserved(io.cwd, { type: "away.ended", since: away.since, actor });
-  // Their next message has its row even within the minute: it may set it again.
-  const at = away && personSession(hookInput(io, actor));
-  if (at) forgetPersonSeen(hookInput(io, actor), at);
   return emit(io, ok({ ended: away }), () =>
     away ? "the user is back; what waits for them: workit catch-up" : "nobody was away",
   );
@@ -160,27 +168,39 @@ const MOVE_BACK =
 
 /**
  * Whether `command` can undo a choice on `branch` and never drop what came
- * after it: the revert of one commit of the branch (git takes no merge without
- * more words), or a move of the branch that names its tip of now, which git
- * refuses once the branch moved on, back over commits made since `since` alone.
+ * after it: the revert of one commit made since `since` (git takes no merge
+ * without more words), or a move of the branch that names its tip of now, which
+ * git refuses once the branch moved on, back over such commits alone. An amend
+ * or a rebase gives an old commit a new commit date: its author date stays, and
+ * where that is new too, the branch no longer holds the tip it had at `since`.
  */
 const undoes = (cwd: string, branch: string, command: string, since: string): boolean => {
   const has = (commit: string) =>
     git(cwd, ["merge-base", "--is-ancestor", commit, `refs/heads/${branch}`]).ok;
+  // Git keeps whole seconds.
+  const from = Math.floor(Date.parse(since) / 1000);
+  const made = (...range: string[]): boolean => {
+    const dates = git(cwd, ["log", "--format=%at %ct", ...range]);
+    const all = dates.ok ? dates.stdout.split(/\s/u).filter(Boolean) : [];
+    return all.length > 0 && all.every((at) => Number(at) >= from);
+  };
   const reverted = REVERT.exec(command)?.[1];
   if (reverted) {
     const line = git(cwd, ["rev-list", "--parents", "-n1", reverted]);
-    return has(reverted) && line.ok && line.stdout.trim().split(" ").length <= 2;
+    const single = line.ok && line.stdout.trim().split(" ").length <= 2;
+    return single && has(reverted) && made("-1", reverted);
   }
   const [, ref, to, tip] = MOVE_BACK.exec(command) ?? [];
   const now = git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}`]);
   if (ref !== `refs/heads/${branch}` || !now.ok || now.stdout.trim() !== tip || !has(to))
     return false;
-  const dates = git(cwd, ["log", "--format=%ct", `${to}..${tip}`]);
-  // Git keeps whole seconds.
-  const from = Math.floor(Date.parse(since) / 1000);
-  const made = dates.ok ? dates.stdout.split("\n").filter(Boolean) : [];
-  return made.length > 0 && made.every((at) => Number(at) >= from);
+  // The first tip of a branch begun later; without a reflog nobody can tell.
+  const left = git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}@{${from}}`]);
+  return (
+    left.ok &&
+    git(cwd, ["merge-base", "--is-ancestor", left.stdout.trim(), to]).ok &&
+    made(`${to}..${tip}`)
+  );
 };
 
 const decide = (
@@ -203,7 +223,7 @@ const decide = (
       io,
       fail(
         "invalid_input",
-        "--undo takes only what cannot drop later work, with full commit ids of this branch",
+        "--undo takes only what cannot drop later work or work of the user, with full ids of commits made on this branch since they left",
         {
           unblock: `commit the choice by itself, then --undo "git revert --no-edit <its full id>", or "git update-ref refs/heads/${branch} <the commit before> <the tip now>"`,
         },

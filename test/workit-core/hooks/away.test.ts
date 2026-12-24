@@ -215,6 +215,10 @@ test.each(HOOKS)(
     const busy = repo(PLAN);
     leave();
     expect(held(adapter, idle, texts).filter(Boolean)).toHaveLength(1);
+    // Another absence: one count holds for all repositories.
+    endAway(process.env);
+    later(1);
+    leave();
     const step = () => void appendObserved(busy, { type: "commit.recorded", branch: "x", actor });
     const goes = held(adapter, busy, texts, step);
     expect(goes.map(Number).join("")).toBe(`11111${"0".repeat(25)}`);
@@ -223,6 +227,18 @@ test.each(HOOKS)(
     expect(held(adapter, busy, [item(99)], step)).toEqual([false]);
   },
 );
+
+test("Given one session that works in two repositories, Then it goes on five times in both together, and the count goes with the absence", () => {
+  const both = [repo(PLAN), repo(PLAN)];
+  leave();
+  const goes = both.flatMap((cwd, at) => {
+    const step = () => void appendObserved(cwd, { type: "commit.recorded", branch: "x", actor });
+    return held(claudeCodeAdapter, cwd, at ? texts.slice(10) : texts.slice(0, 3), step);
+  });
+  expect(goes.filter(Boolean)).toHaveLength(5);
+  endAway(process.env);
+  expect(readdirSync(process.env.WORKIT_STATE_DIR!)).not.toContain("away-goes");
+});
 
 test("Given only sentences that a hook took for questions, Then the agent does not go on", () => {
   const cwd = repo(PLAN);
@@ -236,12 +252,12 @@ test("Given a count that cannot be read or written, Then the agent does not go o
   leave();
   expect(stops(cwd, item(1)).decision).toBe("block");
   begun(cwd, "docs");
-  const hooks = path.join(cwd, ".git", "workit", "hooks");
-  const count = readdirSync(hooks).find((name) => name.endsWith(".goes"))!;
-  writeFileSync(path.join(hooks, count), "{");
+  const counts = path.join(process.env.WORKIT_STATE_DIR!, "away-goes");
+  const count = path.join(counts, readdirSync(counts)[0]);
+  writeFileSync(count, "{");
   expect(stops(cwd, item(2)).decision).toBeUndefined();
-  rmSync(path.join(hooks, count));
-  mkdirSync(path.join(hooks, count));
+  rmSync(count);
+  mkdirSync(count);
   expect(stops(cwd, item(3)).decision).toBeUndefined();
 });
 
