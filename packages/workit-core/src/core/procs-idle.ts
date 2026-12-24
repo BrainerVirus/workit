@@ -18,8 +18,8 @@
 //   - The watcher only counts. Once a row is due it runs `workit stop --idle`,
 //     which reads everything again before it reports or stops (procs.ts).
 //
-// Linux only: macOS has no table a look every 30 s could rely on (lsof does not
-// show a connection that has closed), and Windows has no start time to check.
+// Linux only. lsof on macOS does not show a connection that has closed, so a
+// request now and then would be missed; Windows has no start time to check.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";

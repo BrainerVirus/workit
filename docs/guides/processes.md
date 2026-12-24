@@ -216,13 +216,14 @@ processes belong to its lead.
 
 When a session starts, Workit stops the orphans dead sessions left behind:
 `workit stop --orphans --reason session-start`. It does this at most once
-every 10 minutes per user.
+every 10 minutes per user. An orphaned server goes only once it is
+[idle](#idle-servers-and-stacks) too.
 
 Each host has its own end event. Claude Code's SessionEnd ends a session on
 logout, exit or `other`. Codex has one, but it can't tell a
 subagent's end from the session's, so Workit doesn't use it: a Codex
-session's processes stop at the next session start after Codex exits, and its
-containers stay until you stop them.
+session's processes stop at a session start after Codex exits, its servers once
+they are idle, and its containers stay until you stop them.
 OpenCode has neither a start nor an exit event. A deleted OpenCode session's processes stop. The reap runs on the first
 event the plugin sees after OpenCode starts. A server that exits leaves its
 processes to the next reap, from any host. An OpenCode server often runs for
@@ -343,8 +344,7 @@ processes it takes about 16 ms.
 - An open page that holds no connection, such as a static site, looks idle too,
   after 8 hours when somebody loaded it while the session was idle, else after 2.
 - On macOS and Windows no server is stopped as idle, and an orphaned server is
-  only listed: macOS shows no closed connections, and Windows has no start times
-  to check.
+  only listed: Workit has no way there yet to see every use of a port.
 - A container that somebody else creates in the same project, directory and
   files while the agent's `up` still runs, for a service that had none before,
   counts as the session's and goes with it. Named volumes stay; an anonymous one
