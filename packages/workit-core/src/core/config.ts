@@ -405,6 +405,7 @@ export const CONFIG_KEYS = [
   "updates",
   "catchUp",
   "breaks",
+  "breaksSetAt",
   "idleServers",
 ] as const;
 

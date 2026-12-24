@@ -356,6 +356,12 @@ const configFileSchema = z
       .describe(
         "What happens in a long OpenCode session at a good moment to compact it: ask (default) shows one line, auto compacts it, off does nothing. Set with `workit breaks --set`.",
       ),
+    breaksSetAt: z
+      .string()
+      .optional()
+      .describe(
+        "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
+      ),
     idleServers: z
       .enum(IDLE_MODES)
       .optional()

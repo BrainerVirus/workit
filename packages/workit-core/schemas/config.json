@@ -106,6 +106,10 @@
         }
       ]
     },
+    "breaksSetAt": {
+      "description": "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
+      "type": "string"
+    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",

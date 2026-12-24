@@ -65,7 +65,7 @@ export type BreakState = {
   at?: number;
   /** Failures in a row. A break counts as one until its summary is there: so does a crash. */
   fails?: number;
-  /** The value of the setting as of that failure. */
+  /** The setting, and when it was set, as of that failure. */
   settings?: string;
   /** The person was told that it stopped. */
   told?: boolean;
@@ -117,7 +117,7 @@ export const nextMoment = (facts: BreakFacts, state: BreakState, now: number): M
 export const startedLately = ({ at }: BreakState, now: number): boolean =>
   at !== undefined && Math.abs(now - at) < EVERY_MS;
 
-/** Whether it gave up: only a compaction that succeeds or another setting ends that. */
+/** Whether it gave up: only a compaction that succeeds or a `--set` ends that. */
 export const gaveUp = ({ fails = 0 }: BreakState): boolean => fails >= MOST_FAILS;
 
 /** After a failure: a run of real work since, and a wait. */
@@ -152,7 +152,7 @@ export const breakDone = ({
   ...pending,
 });
 
-/** The state as it counts now: the person who changes the setting lets it try again. */
+/** The state as it counts now: the person who sets the mode, also to the same one, lets it try again. */
 export const forSettings = (state: BreakState): BreakState =>
   state.fails && state.settings !== settingsNow()
     ? { ...state, fails: 0, told: undefined, pending: undefined }
@@ -233,12 +233,14 @@ export type BreakMode = (typeof BREAK_MODES)[number];
 export const isBreakMode = (value: unknown): value is BreakMode =>
   (BREAK_MODES as readonly unknown[]).includes(value);
 
-/** The value of `breaks` as it is written; empty without one. */
+/** The setting with the time of the last `--set`, so the same mode set again counts too; empty without one. */
 const settingsNow = (): string => {
   try {
     const file = path.join(configDir(), "config.json");
-    const { breaks }: { breaks?: unknown } = JSON.parse(fs.readFileSync(file, "utf8"));
-    return JSON.stringify(breaks) ?? "";
+    const { breaks, breaksSetAt }: { breaks?: unknown; breaksSetAt?: unknown } = JSON.parse(
+      fs.readFileSync(file, "utf8"),
+    );
+    return JSON.stringify([breaks, breaksSetAt]);
   } catch {
     return "";
   }
@@ -281,7 +283,9 @@ export const writeBreakMode = (mode: BreakMode, workspace: string | null): void 
     const breaks = Object.keys(workspaces).length
       ? { ...(base === undefined ? {} : { default: base }), workspaces }
       : base;
-    write(`${JSON.stringify({ ...data, breaks }, null, 2)}\n`);
+    write(
+      `${JSON.stringify({ ...data, breaks, breaksSetAt: new Date().toISOString() }, null, 2)}\n`,
+    );
   });
 
 const EN = {
@@ -292,7 +296,7 @@ const EN = {
   ended: (before: string, summary: string) =>
     `${before} tokens before, now a summary of ${summary}; what runs and what is open stays. Not by itself: workit breaks --set ask`,
   stopped: () =>
-    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, it tries again.",
+    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
 };
 const WORDS: Readonly<Record<string, typeof EN>> = {
   en: EN,
@@ -304,7 +308,7 @@ const WORDS: Readonly<Record<string, typeof EN>> = {
     ended: (before, summary) =>
       `Antes ${before} tokens, ahora un resumen de ${summary}; lo que corre y lo pendiente se mantiene. Para que no lo haga por su cuenta: workit breaks --set ask`,
     stopped: () =>
-      "Workit: no se pudo ordenar esta sesión, dos veces seguidas, así que Workit ya no lo intenta aquí. Escribe /compact para ver por qué; cuando funcione, lo intenta de nuevo.",
+      "Workit: no se pudo ordenar esta sesión, dos veces seguidas, así que Workit ya no lo intenta aquí. Escribe /compact para ver por qué; cuando funcione, o después de workit breaks --set auto, lo intenta de nuevo.",
   },
   pt: {
     ask: (size) =>
@@ -314,7 +318,7 @@ const WORDS: Readonly<Record<string, typeof EN>> = {
     ended: (before, summary) =>
       `Antes ${before} tokens, agora um resumo de ${summary}; o que roda e o que está pendente continua. Para não fazer sozinho: workit breaks --set ask`,
     stopped: () =>
-      "Workit: não foi possível organizar esta sessão, duas vezes seguidas, então o Workit não tenta mais aqui. Digite /compact para ver o motivo; quando funcionar, ele tenta de novo.",
+      "Workit: não foi possível organizar esta sessão, duas vezes seguidas, então o Workit não tenta mais aqui. Digite /compact para ver o motivo; quando funcionar, ou depois de workit breaks --set auto, ele tenta de novo.",
   },
 };
 const wordsIn = (locale: string): typeof EN => WORDS[locale.slice(0, 2)] ?? EN;

@@ -1,7 +1,7 @@
 // A long session on OpenCode tidies up once per moment, never in the person's
 // way (docs/specs/smart-breaks.md). The events are the ones 2.6.7 sends.
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeBreakMode, type BreakMode } from "@/packages/workit-core/src/breaks";
@@ -303,7 +303,7 @@ test("Given a provider that refuses every compaction, Then the end of the refuse
   await refused(host);
   await refused(host);
   expect(sent.map(({ description }) => description)).toEqual([
-    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, it tries again.",
+    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
   ]);
   for (let day = 0; day < 3; day += 1) {
     await pass(24 * 60 * MINUTE);
@@ -323,7 +323,7 @@ test("Given a provider that refuses every compaction, Then the end of the refuse
   expect(calls).toHaveLength(3);
 });
 
-test("Given it gave up, When the person changes the setting, Then it tries again; another write of the file changes nothing", async () => {
+test("Given it gave up, When the person sets the mode, also to the same one, Then it tries again, and not within ten minutes; another write of the file changes nothing", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
   for (let nth = 0; nth < 3; nth += 1) {
@@ -333,16 +333,28 @@ test("Given it gave up, When the person changes the setting, Then it tries again
   }
   expect(host.state.compacted).toHaveLength(2);
   const file = path.join(process.env.WORKIT_CONFIG_DIR!, "config.json");
-  writeFileSync(file, JSON.stringify({ breaks: "auto", locale: "es" }));
+  const setting = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...setting, locale: "es" }));
   utimesSync(file, new Date(), new Date(Date.now() + 5_000));
   await run(host, 410_000, 10 * MINUTE);
   expect(host.state.compacted).toHaveLength(2);
-  // Seen at the end of a run, also where it means that nothing is done.
-  writeBreakMode("off", null);
-  await run(host, 410_000, 10 * MINUTE);
   writeBreakMode("auto", null);
   await run(host, 410_000, 10 * MINUTE);
   expect(host.state.compacted).toHaveLength(3);
+  // Off and on again, with no run in between: the ceiling stays.
+  await refused(host);
+  await pass(31 * MINUTE);
+  await run(host, 410_000, 10 * MINUTE);
+  await refused(host);
+  await pass(5 * MINUTE);
+  expect(host.state.compacted).toHaveLength(4);
+  writeBreakMode("off", null);
+  writeBreakMode("auto", null);
+  await run(host, 410_000, 10 * MINUTE);
+  expect(host.state.compacted).toHaveLength(4);
+  await pass(6 * MINUTE);
+  await run(host, 410_000, 10 * MINUTE);
+  expect(host.state.compacted).toHaveLength(5);
 });
 
 test("Given breaks that all succeed at once and leave the session as large, Then the ceiling of one in ten minutes holds, also over a restart", async () => {

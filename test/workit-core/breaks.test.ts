@@ -126,6 +126,7 @@ test("Given one mode for all and one for a workspace, Then each folder has its o
     locale: "en",
     somethingNew: 1,
     breaks: "auto",
+    breaksSetAt: expect.any(String),
   });
   writeBreakMode("off", "own");
   expect([breakMode(root), breakMode(own)]).toEqual(["auto", "off"]);
