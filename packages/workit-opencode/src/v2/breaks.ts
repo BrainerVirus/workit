@@ -52,6 +52,10 @@ type Session = {
 const sizeOf = ({ input, output, cache }: Tokens): number =>
   input + output + cache.read + cache.write;
 
+/** No moment is further away; a clock that was put back asks for days, and more than 24 of them fire at once. */
+const LOOK_MAX_MS = 5 * 60_000;
+/** Nor does a look follow another at once. */
+const LOOK_MIN_MS = 1_000;
 /** Sessions looked at after a restart. */
 const RECENT = 20;
 const isAnswer = ({ type, tokens }: Stored): boolean =>
@@ -180,6 +184,9 @@ export const createBreaks = (
   const look = async (sessionID: string): Promise<void> => {
     const turn = turns.get(sessionID);
     const mode = breakMode(root);
+    // Also with `off`: that is a change of the setting.
+    const kept = readBreak(inputOf(sessionID));
+    if (forSettings(kept) !== kept) writeBreak(inputOf(sessionID), forSettings(kept));
     const session = mode === "off" ? null : await sessionOf(sessionID);
     if (!session || session.parentID !== undefined || session.undoStaged) return;
     // An interrupted or failed run is the person's to look at.
@@ -188,7 +195,7 @@ export const createBreaks = (
     if (!read || turns.get(sessionID) !== turn) return;
     const { facts, last } = read;
     const input = inputOf(sessionID);
-    const state = forSettings(readBreak(input));
+    const state = readBreak(input);
     const now = Date.now();
     if (mode === "auto" && gaveUp(state)) {
       if (!state.told && writeBreak(input, { ...state, told: true }))
@@ -217,8 +224,9 @@ export const createBreaks = (
   const safely = (sessionID: string): void => {
     look(sessionID).catch(() => going.delete(sessionID));
   };
-  const arm = (sessionID: string, ms: number): void => {
+  const arm = (sessionID: string, wait: number): void => {
     clearTimeout(timers.get(sessionID));
+    const ms = Math.min(LOOK_MAX_MS, Math.max(LOOK_MIN_MS, wait));
     const timer = setTimeout(() => {
       timers.delete(sessionID);
       safely(sessionID);

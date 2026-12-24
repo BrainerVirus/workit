@@ -50,7 +50,7 @@ Two facts shaped the design:
 ## What is given back
 
 [After every compaction](catch-up.md#what-only-the-model-knows-the-compaction-asks), also the host's own and `/compact`, the recap stands behind the checkpoint: at most
-1,500 tokens, from the host and the ledger as of then, never from the summary. Open PRs, worktrees, questions and rulings in force count whatever their age, newest first; what does not fit is counted in one line with the command that lists it. What anyone can read at any time (git, the
+1,500 tokens, from the host and the ledger as of then, never from the summary. Open PRs, worktrees, questions and rulings in force count whatever their age, newest first; what does not fit is counted with the command that lists it (helpers and background commands without one: only the host has them). L: a PR that was closed unmerged leaves the list once a `workit` command saw it closed; until then it stands there, since only the forge knows. What anyone can read at any time (git, the
 forge, the host) is only pointed to, taken fresh; a rule, a decision or a question comes word for word from its row.
 Anthropic's work on memory points the same way: exact words kept 57 of 57 facts where summaries kept 41 (their finding).
 
@@ -73,7 +73,7 @@ The compaction's request asks for one more kind, a dropped approach with its rea
 - **Once.** The end of the run it belongs to is written down before the call, so neither a crash nor a restart nor a second event repeats it. Anthropic shipped a cleanup of idle sessions that by a bug ran again at every later turn: the model forgot and repeated itself, each
   request missed the cache, and the tests did not see it, since they had no stale session ([postmortem](https://www.anthropic.com/research/april-23-postmortem)). So a test drives the 20 requests after a break, with a restart, a long idle time and a message in the middle.
 - **A break that fails is not tried at once.** OpenCode ends a refused compaction like a good run, which once made a loop of 466 requests in 23 s. A start counts as a failure until its summary is there, so a crash counts too. The next one needs an answer of the model since, and half an hour;
-  after two failures in a row there is none in this session, and one line says so. A compaction that succeeds, also the person's own, or any new write of `config.json` lets it try again.
+  after two failures in a row there is none in this session, and one line says so. A compaction that succeeds, also the person's own, or another value of the setting lets it try again. A `.break` file that is damaged or cannot be read counts as a start just now.
 - **At most one start in ten minutes** per session, whatever the rules above say; kept in the session's `.break` file, so also over a restart. OpenCode itself asks a provider that answers 500 several times within one compaction: that is its own retry.
 - **Quiet after a poor one.** When the first request after it still has more than 70% of the tokens, or it came within 50 requests of the one before, the next one waits for a landed piece.
 - **The person first.** One timer per idle session; a message, a queued one or any run ends it. A `!` line and an answer to the question tool count as a message. L: a draft in the message box cannot be seen, so a break may begin while somebody writes; what they send then waits and is answered right after it. The call is `delivery: "queue"`, so a message of the same instant goes before it. No hook waits for any of it. After a restart the timer is set again from what the host says of the session.

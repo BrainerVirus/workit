@@ -1,7 +1,7 @@
 // After any compaction the agent has what the host and the ledger say, whatever
 // the summary says (docs/specs/smart-breaks.md).
-import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, renameSync, rmSync } from "node:fs";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import fs, { mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { appendHookObserved, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
@@ -196,6 +196,9 @@ test("Given a next step, an open PR and more than fits, Then the recap is at mos
   for (let nth = 0; nth < 12; nth += 1) expect(recap).toContain(`"${nth}: words`);
   expect(recap).toContain("land fix/a");
   expect(recap).toContain('fix/a "a" #12');
+  // No command of Workit lists the host's helpers.
+  expect(recap).toMatch(/^not shown, only the host lists them: \d+ helpers that are done$/mu);
+  expect(recap).toMatch(/^not shown: .*\d+ notes: workit catch-up/mu);
 });
 
 test("Given open work of the last nine days, Then its PRs, rulings and questions are in the recap, newest first, and what does not fit is counted with the command that lists it", async () => {
@@ -300,4 +303,41 @@ test("Given a slice that an open question blocks, Then it is not named as the ne
   const blocked = await recap("msg_d");
   expect(blocked).toContain("Which store?");
   expect(blocked).not.toContain("slice a");
+});
+
+test("Given an old recap in a file that cannot be written, Then the new one keeps its bytes from request to request", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await host.request([checkpoint("msg_c", FORGETFUL)]);
+  const hooks = path.join(root, ".git", "workit", "hooks");
+  const file = path.join(hooks, [...new Bun.Glob("*.recap").scanSync(hooks)][0]);
+  const real = fs.writeFileSync;
+  const spy = spyOn(fs, "writeFileSync").mockImplementation(((to: string, ...rest: [string]) => {
+    if (to === file) throw new Error("EACCES");
+    return real(to, ...rest);
+  }) as never);
+  try {
+    const history = [checkpoint("msg_d", FORGETFUL)];
+    host.state.children = [child("ses_one", "first", RUNS)];
+    const first = (await host.request(history)).messages;
+    expect(textOf(first[1])).toContain("ses_one");
+    host.state.children = [child("ses_two", "second", RUNS)];
+    expect((await host.request(history)).messages).toEqual(first);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("Given a PR that Workit saw closed unmerged, Then it is no longer among what has not landed, with or without its branch in that row", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  const row = (rest: Record<string, unknown>) =>
+    appendObserved(root, { type: "pr.status", actor, ...rest });
+  for (const pr of [21, 22, 23])
+    appendObserved(root, { type: "pr.created", pr, branch: `fix/p${pr}`, title: "fix: x", actor });
+  row({ pr: 21, branch: "fix/p21", state: "closed" });
+  row({ pr: 22, branch: null, state: "closed" });
+  const recap = textOf((await host.request([checkpoint("msg_c", FORGETFUL)])).messages[1]);
+  expect(recap).toContain("#23");
+  expect(recap).not.toMatch(/#2[12]/u);
 });

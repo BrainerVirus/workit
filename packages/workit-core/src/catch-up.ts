@@ -413,7 +413,15 @@ const openIn = (
   over: (branch: string | null, at: string) => boolean,
 ): Omit<OpenPiece, "title">[] => {
   const states = new Map<number, StoredRow>();
-  for (const row of all) if (row.pr !== undefined) states.set(row.pr, row);
+  /** The PRs that were closed or merged when last seen; such a row may name no branch. */
+  const gone = new Set<number>();
+  for (const row of all) {
+    if (row.pr === undefined) continue;
+    states.set(row.pr, row);
+    if (mergedPr(row) !== null || (row.type === "pr.status" && row.state === "closed"))
+      gone.add(row.pr);
+    else if (row.type === "pr.created" || row.type === "pr.status") gone.delete(row.pr);
+  }
   const open = new Map<string, Omit<OpenPiece, "title">>();
   for (const row of rows) {
     const { branch, pr, at } = row;
@@ -421,6 +429,7 @@ const openIn = (
     const dir = row.type === "fanout.worktree.created" ? str(row.path) : null;
     const isOpen =
       pr !== undefined &&
+      !gone.has(pr) &&
       (row.type === "pr.created" || (row.type === "pr.status" && row.state === "open"));
     if (!isOpen && !(dir && fs.existsSync(dir))) continue;
     const known = open.get(branch);

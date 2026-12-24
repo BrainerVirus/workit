@@ -152,7 +152,9 @@ const AFTER = [
   ["done", "done"],
 ] as const;
 const rank = ({ title }: Section): number => AFTER.findIndex(([each]) => title.startsWith(each));
-/** Lists all of it, whatever its age. */
+/** What only the host lists. */
+const OF_HOST: ReadonlySet<string> = new Set([AFTER[0][1], AFTER[1][1], AFTER[8][1]]);
+/** Lists all the rest, whatever its age. */
 const ALL_OPEN = "workit catch-up --json --since 2020-01-01";
 
 const bytes = (lines: readonly string[]): number => Buffer.byteLength(`${lines.join("\n")}\n`);
@@ -160,14 +162,19 @@ const bytes = (lines: readonly string[]): number => Buffer.byteLength(`${lines.j
 type Shown = Section & { shown: number };
 
 const notShown = (all: readonly Shown[], cut: boolean): string[] => {
-  const counts = all.flatMap((each) =>
-    each.count > each.shown ? [`${each.count - each.shown} ${AFTER[rank(each)][1]}`] : [],
-  );
-  return counts.length || cut
-    ? [
-        `not shown: ${[...counts, ...(cut ? ["the oldest records, not read"] : [])].join(", ")}: ${ALL_OPEN}`,
-      ]
-    : [];
+  const counts = (host: boolean): string[] =>
+    all.flatMap((each) => {
+      const name = AFTER[rank(each)][1];
+      return each.count > each.shown && OF_HOST.has(name) === host
+        ? [`${each.count - each.shown} ${name}`]
+        : [];
+    });
+  const [host, own] = [counts(true), counts(false)];
+  if (cut) own.push("the oldest records, not read");
+  return [
+    ...(host.length ? [`not shown, only the host lists them: ${host.join(", ")}`] : []),
+    ...(own.length ? [`not shown: ${own.join(", ")}: ${ALL_OPEN}`] : []),
+  ];
 };
 
 /** `all` within the size: shorter entries first, then the last ones go, and are counted. */
@@ -256,7 +263,7 @@ const sections = (
       use === "compacted" ? MOST_ASKS : undefined,
     ),
     section(
-      "not landed yet",
+      "not landed yet, as far as Workit saw",
       state.open.map(
         ({ branch, title, pr, checks, worktree }) =>
           `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,

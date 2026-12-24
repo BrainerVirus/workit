@@ -1,7 +1,7 @@
 // A long session on OpenCode tidies up once per moment, never in the person's
 // way (docs/specs/smart-breaks.md). The events are the ones 2.6.7 sends.
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { mkdtempSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeBreakMode, type BreakMode } from "@/packages/workit-core/src/breaks";
@@ -303,7 +303,7 @@ test("Given a provider that refuses every compaction, Then the end of the refuse
   await refused(host);
   await refused(host);
   expect(sent.map(({ description }) => description)).toEqual([
-    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
+    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, it tries again.",
   ]);
   for (let day = 0; day < 3; day += 1) {
     await pass(24 * 60 * MINUTE);
@@ -323,7 +323,7 @@ test("Given a provider that refuses every compaction, Then the end of the refuse
   expect(calls).toHaveLength(3);
 });
 
-test("Given it gave up, When the person writes the setting, Then it tries again", async () => {
+test("Given it gave up, When the person changes the setting, Then it tries again; another write of the file changes nothing", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
   for (let nth = 0; nth < 3; nth += 1) {
@@ -333,8 +333,14 @@ test("Given it gave up, When the person writes the setting, Then it tries again"
   }
   expect(host.state.compacted).toHaveLength(2);
   const file = path.join(process.env.WORKIT_CONFIG_DIR!, "config.json");
-  writeBreakMode("auto", null);
+  writeFileSync(file, JSON.stringify({ breaks: "auto", locale: "es" }));
   utimesSync(file, new Date(), new Date(Date.now() + 5_000));
+  await run(host, 410_000, 10 * MINUTE);
+  expect(host.state.compacted).toHaveLength(2);
+  // Seen at the end of a run, also where it means that nothing is done.
+  writeBreakMode("off", null);
+  await run(host, 410_000, 10 * MINUTE);
+  writeBreakMode("auto", null);
   await run(host, 410_000, 10 * MINUTE);
   expect(host.state.compacted).toHaveLength(3);
 });
@@ -441,4 +447,61 @@ test("Given a session of this checkout after its break, Then the recap of Workit
   await compacted(host);
   const { messages } = await host.request([checkpoint("msg_c", "## Objective\n- Probe")]);
   expect(textOf(messages[1])).toContain("Tabs or one page?");
+});
+
+test("Given a clock that was put back by 30 days, Then no timer is longer than minutes or shorter than a second", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  const ahead = Date.now() + 30 * 24 * 60 * MINUTE;
+  const seen = [{ type: "user", time: { created: ahead } }, answer(410_000, ahead)];
+  host.state.stored.push(...seen);
+  host.state.time = { created: 1, updated: ahead, busy: ahead - 5, idle: ahead };
+  await host.emit("session.step.ended", { sessionID: LEAD, tokens: used(410_000) });
+  await host.emit("session.execution.succeeded", { sessionID: LEAD });
+  await settle();
+  const waits = () => held.map(({ at }) => at - Date.now());
+  expect(waits()).toHaveLength(1);
+  expect(waits()[0]).toBeLessThanOrEqual(5 * MINUTE);
+  // A moment a few milliseconds away.
+  const now = Date.now();
+  host.state.stored = [
+    { type: "user", time: { created: now - 3 * MINUTE + 5 } },
+    answer(410_000, now),
+  ];
+  host.state.time = { created: 1, updated: now, busy: now - 5, idle: now };
+  await host.emit("session.execution.succeeded", { sessionID: LEAD });
+  await settle();
+  expect(waits()).toEqual([1_000]);
+});
+
+test("Given a state file that is damaged or cannot be read, Then it counts as a break just now, and a damaged one no longer than ten minutes", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await run(host, 410_000, 10 * MINUTE);
+  await compacted(host);
+  await run(host, 90_000, 10 * MINUTE);
+  const hooks = path.join(root, ".git", "workit", "hooks");
+  const file = path.join(hooks, [...new Bun.Glob("*.break").scanSync(hooks)][0]);
+  const calls = host.state.compacted;
+  await pass(20 * MINUTE);
+  for (const damaged of ["{", "7", '{"at":"yesterday"}']) {
+    const count = calls.length;
+    writeFileSync(file, damaged);
+    await run(host, 410_000, 10 * MINUTE);
+    expect(calls).toHaveLength(count);
+    await pass(11 * MINUTE);
+    await run(host, 410_000, 10 * MINUTE);
+    expect(calls).toHaveLength(count + 1);
+    await compacted(host, `msg_d${count}`);
+    await run(host, 90_000, 10 * MINUTE);
+    await pass(60 * 24 * MINUTE);
+  }
+  rmSync(file);
+  mkdirSync(file);
+  const count = calls.length;
+  for (let nth = 0; nth < 3; nth += 1) {
+    await pass(11 * MINUTE);
+    await run(host, 410_000, 10 * MINUTE);
+  }
+  expect(calls).toHaveLength(count);
 });

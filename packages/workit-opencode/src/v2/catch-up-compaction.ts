@@ -142,8 +142,14 @@ export const createCompactions = (root: string) => {
       const checkpoint =
         all.findLast(isCheckpoint) ??
         (native.has(session.id) ? all.findLast(({ id }) => typeof id === "string") : undefined);
-      // The file first: the other instance may have made it just now.
-      let recap = keptRecap(own) ?? recaps.get(session.id);
+      // Of this checkpoint: from the file when another instance got further, else
+      // the one in memory, since a file that cannot be written has an old one.
+      const ours = (at: string): boolean =>
+        checkpoint ? at === checkpoint.id : all.some(({ id }) => id === at);
+      let recap = [recaps.get(session.id), keptRecap(own)]
+        .flatMap((each) => (each && ours(each.at) ? [each] : []))
+        .toSorted((a, b) => b.tries - a.tries)
+        .at(0);
       const placeOf = (id: string): number => all.findLastIndex((message) => message.id === id);
       let told = true;
       if (work && checkpoint && recap?.at !== checkpoint.id) {
