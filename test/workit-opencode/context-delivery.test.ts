@@ -2,8 +2,9 @@
 // `event.system`; it forwards `event.options.claudeCodeInstructions` and the
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { readLedger } from "@/packages/workit-core/src/ledger";
@@ -12,8 +13,12 @@ import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 
 const teardowns: Array<() => void> = [];
+let uptime: { mockRestore: () => void } | undefined;
 afterEach(() => {
   setSystemTime();
+  Reflect.deleteProperty(performance, "timeOrigin");
+  uptime?.mockRestore();
+  uptime = undefined;
   for (const stop of teardowns.splice(0)) stop();
   cleanup();
 });
@@ -569,6 +574,12 @@ test("Given an open question, When the person writes, Then every provider's mode
 const leftAlone = (root: string): void => {
   // The clock stands: a slow runner must not reach the time limit of the overview.
   setSystemTime(new Date());
+  // The machine is up for a month, and this process, the host, for one minute.
+  uptime ??= spyOn(os, "uptime").mockReturnValue(30 * 86_400);
+  Object.defineProperty(performance, "timeOrigin", {
+    value: Date.now() - 60_000,
+    configurable: true,
+  });
   const store = path.join(root, ".git", "workit");
   const at = (ago: number) => new Date(Date.now() - ago * 60_000);
   const row = (ago: number, type: string, rest = {}) =>
@@ -611,7 +622,7 @@ test("Given a person who is back, When they type, Then one message before the pr
     expect(host.sent.filter(({ sessionID }) => sessionID === LEAD)).toHaveLength(1);
     const [message] = overviews(host.sent);
     expect(message).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-    // This process is the host, and it started after the work.
+    // The host started after the work.
     expect(message.description).toMatch(
       /^You were away 1 h 40 min\. Needs you: Pick a color\nThe agent stopped .* and waits for you\.\n\nNeeds you\n {2}1\. Pick a color\n/u,
     );
