@@ -36,10 +36,10 @@ module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Composer = ctx.GetService("Composer");
   const Store = ctx.GetService("Store");
-  // In memory and shared by the app's windows: closed in one is closed in all.
+  // In memory and shared by the app's windows: closed in one, the others drop it when next drawn.
   const open = Store.Memory("open", {});
   const seen = Store.Memory("seen", []);
-  const redraw = ctx.CreateSignal();
+  const resized = ctx.CreateSignal();
   let windowHeight = 800;
 
   const close = (sessionId) => {
@@ -55,8 +55,6 @@ module.exports = plugin.defineWindow((ctx) => {
     seen.Set([...seen.Get(), item.id]);
     open.Set({ ...open.Get(), [sessionID]: data });
   });
-  // A window that nobody touches is not drawn again by itself when another one closes the panel.
-  open.Changed.Connect(() => redraw.Fire());
   Composer.Submitted.Connect((event) => close(event.sessionId));
 
   // The only slot that says how high the window is; it draws nothing.
@@ -66,7 +64,7 @@ module.exports = plugin.defineWindow((ctx) => {
     render: (_view, props) => {
       if (props.height && props.height !== windowHeight) {
         windowHeight = props.height;
-        task.defer(() => redraw.Fire());
+        task.defer(() => resized.Fire());
       }
       return null;
     },
@@ -183,7 +181,7 @@ module.exports = plugin.defineWindow((ctx) => {
     at: "composer.before",
     render: (view, props) => {
       const data = open.Get()[props.sessionId];
-      const version = `${props.sessionId}:${themeKey()}:${open.Version()}:${redraw.Version()}`;
+      const version = `${props.sessionId}:${themeKey()}:${open.Version()}:${resized.Version()}`;
       return view.Memo("catch-up", version, () =>
         data ? panel(view, data, () => close(props.sessionId)) : null,
       );

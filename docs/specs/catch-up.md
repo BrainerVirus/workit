@@ -154,7 +154,7 @@ The rules of the panel:
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
 - **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone, as before.
 - **Who can send one.** Only a synthetic message brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
-- **Once.** Only in its session; closed in one window (button or Escape), it goes in all; closed or answered with the next message it does not come back, nor after a restart of the app.
+- **Once.** Only in its session; closed (button or Escape) or answered with the next message it does not come back, nor after a restart of the app. A second window on the same session drops it too, but only when it is next drawn (a pointer over it is enough): the app does not wake an idle window for a change in another one.
 - **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). All text has the app's strong text color: 9.6:1 or more in OpenCode's own theme, light and dark, measured; another theme has its own.
 - **The next wishes, and what they need.** No change of the files: a new section or another order, any mark or sign, longer notes, other words or languages, a PR by its number, a field that the part does not read (no new version).
   A change of the files, which asks everybody again: a link to press, a color for one section, a button that does something. None of them is prepared for.
