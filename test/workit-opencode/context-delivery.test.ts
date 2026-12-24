@@ -631,6 +631,17 @@ test("Given a person who is back, When they type, Then one message before the pr
     );
     expect(message.text).toContain("the user was away 1 h 40 min.");
     expect(message.text).not.toContain("Needs you");
+    // What the panel in OpenCode Desktop draws; the model does not get it.
+    expect(message.metadata).toMatchObject({
+      workitCatchUp: {
+        version: 1,
+        title: expect.stringContaining("You were away 1 h 40 min."),
+        words: { close: "Close" },
+        sections: expect.arrayContaining([
+          { name: "Needs you", items: [{ mark: "1.", text: "Pick a color" }] },
+        ]),
+      },
+    });
   }
 });
 

@@ -23,6 +23,9 @@ export type Overview = {
   folded: string;
   /** What the model is told. */
   note: string;
+  /** What the text was made of, for a host that draws it itself, in the words of `locale`. */
+  state: CatchUp;
+  locale: string;
 };
 
 /**
@@ -44,7 +47,8 @@ const claim = (store: string, from: string): boolean => {
 };
 
 const overviewOf = (state: CatchUp, away: NonNullable<CatchUp["away"]>): Overview => {
-  const words = wordsFor(configuredLocale());
+  const locale = configuredLocale();
+  const words = wordsFor(locale);
   const ms = Date.parse(away.to) - Date.parse(away.from);
   const text = personLines(state, words)
     .map((line) => line.label + line.text)
@@ -54,6 +58,8 @@ const overviewOf = (state: CatchUp, away: NonNullable<CatchUp["away"]>): Overvie
     text,
     folded: `${returnLine(state, words)}\n${text.startsWith(told) ? text.slice(told.length).trimStart() : text}`,
     note: `Workit: the user was away ${timeOf(ms, wordsFor("en"))}. An overview of what happened is on their screen: do not repeat it.`,
+    state,
+    locale,
   };
 };
 

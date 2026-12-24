@@ -20,6 +20,7 @@ export const PACKAGING = [
   "test/opencode-v2/contract.test.ts",
   "test/opencode-v2/lifecycle.test.ts",
   "test/opencode-v2/matrix.test.ts",
+  "test/packaging/**",
   "test/workit-cli/doctor.test.ts",
   "test/workit-cli/packed-cli.test.ts",
   "test/workit-cli/platform-install.test.ts",
