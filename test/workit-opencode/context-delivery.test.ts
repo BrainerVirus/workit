@@ -770,6 +770,12 @@ test("Given the last answer's tokens and what came after it, Then the room left 
   const limits = { context: 32_000 };
   expect(roomIn(limits, [{ type: "user" }, answered])).toBe(10_000);
   expect(roomIn({ ...limits, input: 30_000 }, [answered])).toBe(8_000);
+  // The case of a 32k window with 8k of output, where one request went over.
+  expect(roomIn({ ...limits, output: 8_000 }, [answered])).toBe(2_000);
+  expect(roomIn({ ...limits, input: 30_000, output: 1_000 }, [answered])).toBe(8_000);
+  // A large window is compacted with 20,000 left: a reserve of 64,000 must not silence it.
+  const full = { ...answered, tokens: { ...answered.tokens, input: 159_000 } };
+  expect(roomIn({ context: 200_000, output: 64_000 }, [full])).toBe(12_000);
   const after = roomIn(limits, [answered, { type: "user", text: "x".repeat(9_000) }]) ?? 0;
   expect(Math.abs(after - 7_000)).toBeLessThan(20);
   expect(roomIn(limits, [{ type: "user" }])).toBeUndefined();

@@ -17,13 +17,20 @@ type Added = { before: SystemPart[]; after: SystemPart[] };
 
 const MAX_SESSIONS = 64;
 
-type Limits = { context: number; input?: number };
+type Limits = { context: number; input?: number; output?: number };
+/**
+ * Of the model's output reserve at most this much counts: a summary is no longer,
+ * and OpenCode compacts a large window by itself when less than a whole reserve
+ * of 64,000 is left, so all of it would mean never to ask there.
+ */
+const MAX_RESERVE = 8_000;
 type Tokens = { input: number; output: number; cache: { read: number; write: number } };
 type Stored = { type?: unknown; tokens?: Tokens };
 
 /**
- * The tokens left in the model's window: what the last answer was charged for,
- * and an estimate (3 characters each) of what came after it. Undefined when the
+ * The tokens left in the model's window for a request: without the reserve for
+ * its answer, what the last answer was charged for, and an estimate (3
+ * characters each) of what came after it. Undefined when the
  * host does not say.
  */
 export const roomIn = (
@@ -37,7 +44,9 @@ export const roomIn = (
   const after = messages
     .slice(last + 1)
     .reduce<number>((sum, message) => sum + JSON.stringify(message).length / 3, 0);
-  return Math.min(limits.context, limits.input ?? limits.context) - used - after;
+  // A limit of the input alone has the reserve taken off already.
+  const reserve = Math.min(limits.output ?? 0, MAX_RESERVE);
+  return Math.min(limits.context - reserve, limits.input ?? limits.context) - used - after;
 };
 
 const keep = <T>(map: Map<string, T>, key: string, value: T): void => {

@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { confirmNotes, dropNote, readNotes } from "@/packages/workit-core/src/catch-up-notes";
+import { noteRows } from "@/packages/workit-core/src/ledger-queries";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
@@ -357,8 +358,14 @@ test("Given notes older than 30 days, of a branch that merged since, or named by
   ]);
   appendObserved(cwd, { type: "pr.merged", pr: 1, title: "fix: a", branch: "fix/a", actor });
   expect(texts(cwd)).toEqual(["confirmed", "nearly"]);
-  confirmNotes(cwd, actor, ["Always ask first (a1b2c6)", undefined]);
+  confirmNotes(cwd, actor, ["Always ask first (a1b2c6)", undefined], "agent");
   expect(texts(cwd)).toEqual(["nearly"]);
+  confirmNotes(cwd, actor, ["Always ask first (a1b2c4)"], "user");
+  expect(texts(cwd)).toEqual([]);
+  // Only the user's own words confirm one; an agent's take its place.
+  const rows = noteRows(cwd, null);
+  const how = rows.ok ? rows.value.flatMap((row) => row.how ?? []) : [];
+  expect(how).toEqual(["replaced", "confirmed"]);
 });
 
 test.each([

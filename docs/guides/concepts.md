@@ -114,11 +114,15 @@ what you or a decision recorded, and says that it was noted at a compaction and 
 - `workit catch-up` shows under **Noted** how many there are, and the newest ones since you
   were last here with their ids. `workit catch-up --noted` lists all of them.
 - `workit catch-up --done <id>` drops one, and the same words do not come back.
-- A note becomes a real one when a decision or a standing order names its id:
-  `workit ledger decision "<what>" --why "<why>" --ref <id>`.
+- A decision or a standing order that names its id takes its place:
+  `workit ledger decision "<what>" --why "<why>" --ref <id>`. Only one that says it is yours,
+  `workit ledger decision "[user] <what>" …`, or a standing order counts as confirmed by you;
+  any other decision with the id is the agent's own. Workit cannot tell who wrote the words:
+  an agent runs the same command and can write `[user]` too, so read a decision you do not remember.
 - A `?` stands before a note of any kind that names a risky step (allow, skip, ignore,
   disable, force, push, publish, merge, release, deploy, delete, without asking, `sudo`) or a
-  shell command. Only you are shown it, the agent is not. This goes by a list of words in
+  shell command. Workit shows it to you and does not give it to the agent; the host's own
+  summary, which the agent does get, keeps the line. This goes by a list of words in
   English, Spanish and Portuguese: the same said in other words is not caught.
   Two kinds still reach the agent: a line that only holds it back ("never touch X without
   asking"), and one script of the project by its name (`npm run lint`).
@@ -131,7 +135,8 @@ was asked for.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
 there the agent only gets the recap. A subagent's session and a headless one keep nothing.
-On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window.
+On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window, not
+counting the model's output reserve (at most 8,000 of it).
 
 ## Catch up
 
