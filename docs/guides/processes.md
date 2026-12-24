@@ -276,7 +276,7 @@ A small watcher does the counting. `workit run --bg` starts one per user, and it
 ends with the last server. It looks every 30 s and counts the looks, not the
 clock, so the hours a laptop sleeps don't count. When something is due it runs
 `workit stop --idle`, which reads everything again first. The watcher takes
-about 4 MB and 0.05% of one CPU.
+about 4 MB and less than 0.1% of one CPU.
 
 ## Automation browsers
 

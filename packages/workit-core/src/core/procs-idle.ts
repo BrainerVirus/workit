@@ -321,40 +321,37 @@ function addresses(  file, s, f, last) {
 function dotted(x) {
   return decimal(substr(x, 7, 2)) "." decimal(substr(x, 5, 2)) "." decimal(substr(x, 3, 2)) "." decimal(substr(x, 1, 2))
 }
-# What the processes in the network of a container (its first one, pid) talk to.
-function clients(pid,  t, file, s, f, b, lines) {
-  for (t = 1; t <= 2; t++) {
-    file = proc "/" pid "/net/tcp" (t == 2 ? "6" : ""); lines = 0
-    while ((getline s < file) > 0) {
-      if (!lines++) continue
-      split(s, f, " "); if (f[4] == "0A" || f[4] == "07") continue
-      split(f[3], b, ":"); b[1] = short(b[1])
-      far[pid, b[1], b[2]] = 1
-      if (loop(b[1])) continue
-      # An IPv6 address may be ours: then it is.
-      if (length(b[1]) > 8 || dotted(b[1]) in here) far[pid, "here", b[2]] = 1
-    }
-    close(file)
-  }
+# Closed connections (TIME_WAIT) that the network of process pid still holds: cheap to ask.
+function closing(pid,  file, s, f, n) {
+  file = proc "/" pid "/net/sockstat"; n = 1
+  while ((getline s < file) > 0) if (s ~ /^TCP:/) { split(s, f, " "); n = f[7] }
+  close(file)
+  return n > 0
 }
-function sockets(dir, row, port,  t, file, s, f, a, b, lines) {
+# The connections of a network: of the machine (pid 1) or of a container, by its
+# first process. near: who talks to a local port; far: whom it talks to. A table
+# costs the kernel milliseconds, so each is read once.
+function sockets(pid,  dir, t, file, s, f, a, b, lines) {
+  if (pid in read) return read[pid]
+  read[pid] = 1; dir = proc (pid == 1 ? "" : "/" pid) "/net"
   for (t = 1; t <= 2; t++) {
     file = dir "/tcp" (t == 2 ? "6" : ""); lines = 0
     while ((getline s < file) > 0) {
       if (!lines++) continue
       split(s, f, " "); split(f[2], a, ":"); split(f[3], b, ":")
-      if (row == "" && f[4] == "0A") listening[a[2]] = 1
-      if (f[4] == "0A" || f[4] == "07") continue
+      if (f[4] == "0A") { if (pid == 1) listening[a[2]] = 1; continue }
+      if (f[4] == "07") continue
       a[1] = short(a[1]); b[1] = short(b[1])
-      if (row == "") {
-        open[a[2]] = 1
-        if (loop(b[1]) || a[1] == b[1]) open[b[2]] = 1
-      } else if (a[2] == port && !loop(b[1]) && !((row, b[1]) in peer)) used[row] = 1
+      if (pid == 1) open[a[2]] = 1
+      else near[pid, a[2]] = near[pid, a[2]] " " b[1]
+      far[pid, b[1], b[2]] = 1
+      # To this machine; an IPv6 address may be its own, so it is taken for that.
+      if (pid == 1 ? loop(b[1]) || a[1] == b[1] : !loop(b[1]) && (length(b[1]) > 8 || dotted(b[1]) in here)) far[pid, "here", b[2]] = 1
     }
     close(file)
-    if (t == 1 && !lines) return 0
+    if (t == 1 && !lines) read[pid] = 0
   }
-  return 1
+  return read[pid]
 }
 BEGIN {
   while ((getline s < "state") > 0) { split(s, f, " "); old[f[1]] = s }
@@ -362,11 +359,13 @@ BEGIN {
   cmd = "ls -lnL rows/*/log 2>/dev/null"
   while ((cmd | getline s) > 0) { split(s, f, " "); if (match(s, /rows\/[^\/]*\/log$/)) { split(substr(s, RSTART), a, "/"); size[a[2]] = f[5] } }
   close(cmd)
-  readable = sockets(proc "/net", "", "")
+  addresses()
+  readable = sockets(1)
   # With other users' processes hidden (hidepid) no container can be looked into.
   s = ""; if ((getline s < (proc "/1/stat")) <= 0) readable = 0
-  addresses()
-  while ((getline s < "spaces") > 0) { split(s, f, /[ \t]+/); if (f[2] != "") { spaces[++m] = f[2]; clients(f[2]) } }
+  # The clients on the machine itself, then those in containers. An open connection of a container shows on the other side too; only a closed one hides there.
+  spaces[++m] = 1
+  while ((getline s < "spaces") > 0) { split(s, f, /[ \t]+/); if (f[2] > 1 && closing(f[2])) { spaces[++m] = f[2]; sockets(f[2]) } }
   for (i = 1; i < ARGC; i++) {
     split(ARGV[i], a, "/"); id = a[2]
     if (a[3] != "plan") {
@@ -406,7 +405,12 @@ BEGIN {
       for (l = 1; l <= m; l++) if (!((id, spaces[l]) in member))
         for (r = 1; r <= q; r++) if ((spaces[l], b[r], a[3]) in far) used[id] = 1
       if (!lives(a[1], a[2])) { retry[id] = 1; if (why[id] == "") why[id] = "its containers changed" }
-      else if (!sockets(proc "/" a[1] "/net", id, a[3]) && why[id] == "") why[id] = "the sockets of its containers cannot be read"
+      # Nothing closed there: an open connection is still seen every fourth look, and on the last one.
+      else if (turn % 4 == 0 || closing(a[1])) {
+        if (!sockets(a[1]) && why[id] == "") why[id] = "the sockets of its containers cannot be read"
+        q = split(near[a[1], a[3]], b, " ")
+        for (r = 1; r <= q; r++) if (!loop(b[r]) && !((id, b[r]) in peer)) used[id] = 1
+      }
     }
     known = split(old[id], o, " ") >= 10 && o[2] == rev[id]
     if (!known) { o[3] = 0; o[4] = 0; o[7] = 0; o[9] = 0; if (o[8] == "") o[8] = 0 }
@@ -425,8 +429,7 @@ BEGIN {
   exit call ? 10 : 0
 }`;
 
-// The first process of every container (pid 1 in its own pid namespace) and of
-// the machine, whose clients reach a container at its own address.
+// The first process of every container: pid 1 in its own pid namespace.
 const SPACES = `LC_ALL=C grep -hsE '^NSpid:.*[[:space:]]1$' "$proc"/[0-9]*/status >"$spaces"`;
 
 // Two watchers can be started at once: the one whose pid is not in watch.pid goes.
@@ -439,10 +442,10 @@ while sleep "$pause"; do
   for plan in rows/*/plan; do break; done
   [ -e "$plan" ] || { rm -f watch.pid state; exit 0; }
   # A container that came since can hide a use for 5 minutes at most.
-  [ $turn = 0 ] && ${SPACES}
-  turn=$(((turn + 1) % 10))
-  LC_ALL=C awk -v proc="$proc" -v step="$step" "$look" rows/*/plan rows/*/session/* >state.new
+  [ $((turn % 10)) = 0 ] && ${SPACES}
+  LC_ALL=C awk -v proc="$proc" -v step="$step" -v turn=$turn "$look" rows/*/plan rows/*/session/* >state.new
   code=$?
+  turn=$(((turn + 1) % 20))
   [ $code = 0 ] || [ $code = 10 ] || { rm -f watch.pid; exit 1; }
   mv -f state.new state
   [ $code = 10 ] && "$@" </dev/null >watch.log 2>&1
@@ -468,7 +471,7 @@ export const watcherArgv = (
 
 /** One more look, now, that counts no time and changes nothing the watcher keeps. */
 export function lookAgain(env: NodeJS.ProcessEnv): Map<string, IdleState> {
-  const script = `cd "$1" || exit 1\nproc=$2 spaces=spaces\n${SPACES}\nLC_ALL=C exec awk -v proc="$2" -v step=0 "$3" rows/*/plan rows/*/session/*`;
+  const script = `cd "$1" || exit 1\nproc=$2 spaces=spaces\n${SPACES}\nLC_ALL=C exec awk -v proc="$2" -v step=0 -v turn=0 "$3" rows/*/plan rows/*/session/*`;
   const run = spawnSync("sh", ["-c", script, "sh", idleDir(env), idleDeps.proc, LOOK], {
     encoding: "utf8",
     timeout: 10_000,

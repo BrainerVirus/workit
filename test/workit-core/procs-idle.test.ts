@@ -93,6 +93,11 @@ const sockets = (more: Socket[], into = path.join(proc, "net")) => {
   mkdirSync(into, { recursive: true });
   writeFileSync(path.join(into, "tcp"), table([...PORTS.map((port) => listening(port)), ...more]));
   writeFileSync(path.join(into, "tcp6"), HEADER);
+  const closed = more.filter(([, , state]) => state === "06").length;
+  writeFileSync(
+    path.join(into, "sockstat"),
+    `sockets: used 9\nTCP: inuse 4 orphan 0 tw ${closed} alloc 4 mem 0\nUDP: inuse 0 mem 0\n`,
+  );
 };
 /** A process of the fake proc filesystem. */
 const processOf = (pid: number, start: string, group = pid) => {
