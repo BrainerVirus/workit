@@ -1,6 +1,6 @@
 # The working record: save, recap, catch-up, away
 
-Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 4 are built; `--all` comes with slice 7.
+Status: accepted 2026-12-23 (#1203, #1252, #1322, #1323). Slices 1 to 5 are built; `--all` comes with slice 7.
 
 One record, four uses. Work is **saved** as it goes on and at a compaction; the agent gets a **recap**; the person gets
 a **catch-up**; **away** lets the agent go on without the person. No model turn of its own, no daemon, no second store.
@@ -37,7 +37,7 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
 | rule of the person | `standing`; the compaction | the person revokes it |
-| wish, not in an issue | the compaction | it has an issue, or the person drops it; after 30 days the catch-up asks once |
+| wish, not in an issue | the compaction | it has an issue, or the person drops it; after 30 days the catch-up asks once (not built yet) |
 | `away.set`, `away.ended`, `decided` | [away](#i-am-away) | the person is back and saw it |
 
 What leaves the views stays in the history and can be searched. A kind shows at most 9 entries, then a count.
@@ -75,10 +75,12 @@ A compaction is a model turn that is paid anyway. Workit adds to its request: en
 | Host | Ask | Read | Tried |
 | --- | --- | --- | --- |
 | Claude Code | `PreCompact` stdout | `PostCompact` `compact_summary` | yes, scripted provider |
-| OpenCode | compaction hook, **after the last message**: in `system` it would break the prompt cache | `session.compaction.ended` | yes, scripted provider |
+| OpenCode | compaction hook, **a message after the last one**; the host's own request follows it. `system` must be the last request's to the byte, or the prompt cache is lost | `session.compaction.ended` | yes, scripted provider |
 | Codex | `PreCompact` output is ignored | no summary in `PostCompact` | docs only: facts and notes, no lines |
 
-A weak model filled the form right in 3 of 3 turns and left out what was listed. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,
+Rows `record.kept` and `record.dropped`, of the session. A question becomes a `?` item, and none that was ever asked comes back. Left out: a last line without an end (a cut answer),
+the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list.
+A weak model filled the form right in 3 of 3 turns and left out what was listed; the shipped request did so in its one turn. Of five turns with two earlier wordings, one repeated a listed line, one invented a decision and one had no heading. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,
 but costs a call and must be thought of; a session that never compacts has only notes. Keep both.
 
 ## The verb
@@ -124,7 +126,7 @@ are left out too (Claude Code gives the context back before a hook can read the 
 | OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
 
-**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough): the session's own view, or the
+**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough, nor a question within 10 min of the person's last message: it was probably read): the session's own view, or the
 repository's when only others have such news. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
 Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.

@@ -94,6 +94,11 @@ for (const [label, plugin] of RUNTIMES) {
         const payload = fixture("claude-code", name, cwd);
         const run = runHook(plugin(), payload);
         expect(run.status, `${name}: ${run.stderr}`).toBe(0);
+        // Claude Code puts what PreCompact prints into its request, JSON too.
+        if (name === "pre-compact") {
+          expect(run.stdout).not.toStartWith("{");
+          continue;
+        }
         expect(outputProblem(String(payload.hook_event_name), run.json), name).toBeNull();
         expect(run.stdout, name).not.toContain('"allow"');
       }

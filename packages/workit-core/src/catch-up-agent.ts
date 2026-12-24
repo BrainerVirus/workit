@@ -1,8 +1,7 @@
 // The catch-up as an agent reads it, the recap (docs/specs/catch-up.md): the
 // person's facts with their ids, paths and commands, most useful first.
 import type { CatchUp } from "./catch-up";
-import { gitRun } from "./fanout";
-import { currentBranch, headSha } from "./git/rev";
+import type { Checkout } from "./catch-up-checkout";
 import { quoted, shortId } from "./needs-you";
 
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
@@ -20,20 +19,6 @@ const ROOMS = [
   [2, 80],
   [1, 60],
 ] as const;
-
-type Checkout = { branch: string | null; head: string | null; dirty: string[]; dirtyCount: number };
-
-/** Where the agent stands: the recap names it, the person's text never does. */
-export const readCheckout = (cwd: string): Checkout => {
-  const status = gitRun(cwd, ["status", "--porcelain=v1", "--untracked-files=normal"]);
-  const dirty = status.stdout.split("\n").flatMap((line) => (line ? [line.slice(3)] : []));
-  return {
-    branch: currentBranch(cwd),
-    head: headSha(cwd),
-    dirty: dirty.slice(0, 10),
-    dirtyCount: dirty.length,
-  };
-};
 
 const oneLine = (text: string, max: number): string => {
   // Old words, an agent's or a title's: a quote, never a tag or a line of its own.

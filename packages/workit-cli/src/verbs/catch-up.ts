@@ -8,7 +8,8 @@
 // whether it shows by itself when the person is back (hooks/catch-up-show.ts).
 import { parseArgs } from "node:util";
 import { readCatchUp } from "@workit-dev/core/src/catch-up";
-import { readCheckout, recapLines } from "@workit-dev/core/src/catch-up-agent";
+import { recapLines } from "@workit-dev/core/src/catch-up-agent";
+import { readCheckout } from "@workit-dev/core/src/catch-up-checkout";
 import { dropNote, readNotes } from "@workit-dev/core/src/catch-up-notes";
 import { personLines } from "@workit-dev/core/src/catch-up-person";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";

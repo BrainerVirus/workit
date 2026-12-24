@@ -100,12 +100,32 @@ Workit keeps the agent's words, with secrets, e-mail addresses and codes in link
 masked. Your own are never kept: an answer in the question tool is stored only
 when it is one of the options the agent offered.
 
+## What a compaction keeps
+
+When the host compacts a session, Workit adds one request to the summary that is written
+anyway: end with `## For the record` and one line for each new decision (with its reason),
+lesson, rule, wish for later and open question. The request has the list of what is saved
+already, so that nothing comes twice. A hook reads the lines and saves the new ones for the
+session, secrets masked, in the agent's own short words; a question counts as a guess (`?`).
+A line that was cut, and one that repeats a saved or a dropped one, is left out.
+
+After the compaction the agent gets a recap of at most 300 tokens: open questions, rules,
+what runs now, and what merged, came out or failed since the summary was asked for.
+
+`workit catch-up --agent` lists all of it. When a rule no longer holds or a wish is done,
+`workit catch-up --done <id>` drops it, and no later compaction brings the same words back.
+A lesson leaves the list after 30 days; a lesson or a decision also once its branch has landed.
+
+On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
+there the agent only gets the recap. A subagent's session and a headless one keep nothing.
+
 ## Catch up
 
 The catch-up says in plain words what you have to know when you are back. It shows by
 itself, once, at your first message after 30 minutes in which you typed in no session
 of the repository and the agent worked 20 or more, a PR merged, a release came out or it
-asked you something (a `?` item alone does not count); `workit catch-up` prints it any time:
+asked you something (not a `?` item alone, nor a question within ten minutes of your last
+message, which you probably read); `workit catch-up` prints it any time:
 
 ```text
 You were away 8 h 54 min. The agent worked the whole time.
