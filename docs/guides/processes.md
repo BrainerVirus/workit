@@ -238,7 +238,9 @@ An OpenCode session is rarely deleted, so what it started could stay up for days
 Workit watches the servers and stacks that agents' sessions started, on Linux.
 One is idle when both are true:
 
-- Its session, with all its subagents, did nothing for 2 hours.
+- Its session did nothing for 2 hours, nor did its subagents or the commands it left
+  running in the background. The same goes for every other session that `workit
+  run --bg` handed the server to.
 - Nobody used it for 2 hours. If somebody used it while its session was
   already idle, a person probably has it open, and it takes 8 hours.
 
@@ -259,6 +261,8 @@ What counts as use:
   It counts while it is open and for a minute after it closed. An open page of
   a dev server holds one for live reload.
 - The same from a container, such as a proxy.
+- For a stack, also a connection from outside it to any port of its containers,
+  and a shell that `docker exec` opened in one.
 - A new line in a server's log.
 
 A stack's own traffic doesn't count: neither its containers talking to each
@@ -269,12 +273,16 @@ What can't be read counts as use. Workit then never stops the row as idle, and
 
 - the session left no sign of its activity (a host without Workit's hooks)
 - the stack publishes no port, or one that isn't TCP
+- the server also listens on a unix socket or a UDP port
+- a container of the stack shares the network of the host or of another container
+- somebody started the same server from a plain terminal and was handed this one
 - docker doesn't answer, or its daemon runs in a VM or on another machine
 - the sockets can't be read, or the system isn't Linux
 
 A small watcher does the counting. `workit run --bg` starts one per user, and it
 ends with the last server. It looks every 30 s and counts the looks, not the
-clock, so the hours a laptop sleeps don't count. When something is due it runs
+clock, so the hours a laptop sleeps don't count. A new watcher counts from zero.
+When something is due it runs
 `workit stop --idle`, which reads everything again first. The watcher takes
 about 4 MB and less than 0.1% of one CPU.
 
@@ -338,9 +346,12 @@ processes it takes about 16 ms.
 
 ## Limits
 
-- One kind of use leaves no trace on this machine: a client on another machine
-  that closes each connection itself, within seconds, on a server that logs
-  nothing. A server used only like that for hours looks idle.
+- Some use is invisible, and a server used only like that looks idle: a client on
+  another machine that opens a connection now and then and closes it at once,
+  while the server logs nothing. An example is a script on another computer that
+  runs `curl` against your dev server.
+- In Claude Code, a turn you interrupt with Esc sends no end. Its session counts as
+  at work, and its servers stay, until its next turn ends or Claude Code exits.
 - An open page that holds no connection, such as a static site, looks idle too,
   after 8 hours when somebody loaded it while the session was idle, else after 2.
 - On macOS and Windows no server is stopped as idle, and an orphaned server is

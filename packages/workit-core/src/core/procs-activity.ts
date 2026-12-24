@@ -7,36 +7,8 @@
 // A hook writes it on every event, so this module stays free of SQLite.
 import fs from "node:fs";
 import path from "node:path";
-import { leadOf } from "./live-session";
+import { activityDir, activityFile } from "./procs-stamp";
 import { processStartOf } from "./store-lock";
-import { stateDir } from "./workit-paths.mjs";
-
-export const idleDir = (env: NodeJS.ProcessEnv): string =>
-  path.join(stateDir(env), "procs", "idle");
-
-/** A name that is safe in a shell glob and never hidden; two that fold together only look busier. */
-const safeName = (value: string): string =>
-  value.replace(/[^A-Za-z0-9_@+-]/gu, "-").slice(0, 120) || "none";
-
-/** Where the family of `session` (its lead and the lead's agents) leaves its stamps. */
-export const activityDir = (env: NodeJS.ProcessEnv, session: string): string =>
-  path.join(idleDir(env), "sessions", safeName(leadOf(session)));
-
-const activityFile = (env: NodeJS.ProcessEnv, session: string, agent: string | null): string =>
-  path.join(activityDir(env, session), agent ? `a-${safeName(agent)}` : "lead");
-
-/** Whether the stamp says idle, so the next tool call begins a run nobody announced (a lead that woke by itself). */
-export function stampedIdle(
-  env: NodeJS.ProcessEnv,
-  session: string,
-  agent: string | null,
-): boolean {
-  try {
-    return fs.readFileSync(activityFile(env, session, agent), "utf8").startsWith("idle");
-  } catch {
-    return false;
-  }
-}
 
 export type Activity = {
   session: string;

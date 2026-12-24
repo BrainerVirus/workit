@@ -25,11 +25,11 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { activityDir, idleDir } from "./procs-activity";
+import { activityDir, idleDir } from "./procs-stamp";
 import { identity, procTree } from "./proc-tree";
 import { configDir } from "./workit-paths.mjs";
 
-const IDLE_MODES = ["on", "report", "off"] as const;
+export const IDLE_MODES = ["on", "report", "off"] as const;
 export type IdleMode = (typeof IDLE_MODES)[number];
 const DEFAULT_MODE: IdleMode = "report";
 

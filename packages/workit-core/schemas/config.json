@@ -68,6 +68,11 @@
       "description": "How an interactive launch handles a newer release: prompt (default), auto or off. Set with `workit upgrade --set-updates`.",
       "type": "string",
       "enum": ["prompt", "auto", "off"]
+    },
+    "idleServers": {
+      "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
+      "type": "string",
+      "enum": ["on", "report", "off"]
     }
   },
   "additionalProperties": false
