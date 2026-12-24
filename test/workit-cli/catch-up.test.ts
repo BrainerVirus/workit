@@ -197,10 +197,10 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   const actor = { host: "claude_code", session: "s-a", agentId: null };
   appendHookObserved(root, { type: "person.seen", actor });
   appendHookObserved(root, {
-    type: "needs.listed",
+    type: "needs.settled",
     actor,
-    kept: ["a2b2c3d4e5f6"],
-    left: ["a1b2c3d4e5f6"],
+    item: "a1b2c3d4e5f6",
+    how: "left",
   });
   const line = "1 probably answered hidden: workit catch-up --expired";
   const { out } = await run(root, "s-a", []);

@@ -253,6 +253,29 @@ test("Given a ledger of an earlier version, When it is read, Then what a later l
   expect(texts(silent)).toEqual([]);
 });
 
+test("Given an open item of an earlier version, When a list repeats it after a message, Then it is one of this version: many messages without a list hide it no longer", () => {
+  const input = inputOf(repo());
+  oldLedger(input.cwd, ["Alpha?", null]);
+  const [{ item }] = open(input.cwd);
+  recordAnswerAsks({ ...input, host: "claude_code" }, list(`[${item.slice(0, 6)}] Alpha?`));
+  oldLedger(input.cwd, [null, null, null, null, null]);
+  expect(texts(input.cwd)).toEqual(["Alpha?"]);
+});
+
+test("Given lists that only repeat an item, When the person writes between them, Then the ledger gets no row for them", () => {
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(COLOR));
+  const asked = () => ledger(input.cwd).split('"needs.').length;
+  const before = asked();
+  for (let turn = 0; turn < 5; turn++) {
+    recordPersonSeen(input, "go on");
+    recordAnswerAsks(input, list(COLOR));
+  }
+  expect(asked()).toBe(before);
+  recordAnswerAsks(input, list(PASSWORD));
+  expect(texts(input.cwd)).toEqual([BLUE, PASSWORD]);
+});
+
 test("Given an item of this version, When the person writes many messages and no list comes, Then it stays open", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(COLOR));
@@ -275,7 +298,7 @@ test("Given a question parked while the person was away, When they write for the
   expect(texts(input.cwd)).toEqual([PASSWORD]);
 });
 
-test("Given an open listed item and a message of the person, When a later list has other items, in whatever shape, Then no row settles it and it is kept as probably answered", () => {
+test("Given an open listed item and a message of the person, When a later list has other items, in whatever shape, Then it is not closed but kept as probably answered", () => {
   const shapes = {
     "clean list": "1. Approve the text",
     "second paragraph without bullets": "Approve the text\n\nThe rest can wait.",
@@ -286,7 +309,7 @@ test("Given an open listed item and a message of the person, When a later list h
     answers(CLAUDE, cwd, list(PASSWORD));
     writes(CLAUDE, cwd);
     answers(CLAUDE, cwd, `Done.\n\n**Needs you**\n${body}`);
-    expect(ledger(cwd), name).not.toContain("needs.settled");
+    expect(ledger(cwd), name).not.toContain('"how":"done"');
     expect(texts(cwd)[0], name).toBe("Approve the text");
     expect(hidden(cwd), name).toEqual([[PASSWORD, true]]);
   }
@@ -660,6 +683,28 @@ test("Given an answer with a list and unsure sentences, When it is kept, Then th
   expect(reads(() => recordAnswerAsks(input, answer))).toBe(1);
   expect(open(input.cwd).map((ask) => ask.via)).toEqual(["list", "text"]);
   expect(reads(() => recordAnswerAsks(input, "The tests pass."))).toBe(0);
+});
+
+test("Given an open item, When an answer says that nothing waits, Then the ledger is read only when the person wrote twice since; with nothing open never", () => {
+  const input = inputOf(repo());
+  const nothing = () => reads(() => recordAnswerAsks(input, "Fixed. Nothing needs you right now."));
+  const writesOnce = (id: string) => {
+    recordPersonSeen(input, "go on");
+    forget(input.cwd);
+    // Two plugin instances see one message.
+    openAsksNote(input, "go on", id);
+    openAsksNote(input, "go on", id);
+  };
+  expect(nothing()).toBe(0);
+  recordAnswerAsks(input, list(COLOR));
+  expect(nothing()).toBe(0);
+  writesOnce("m1");
+  expect(nothing()).toBe(0);
+  writesOnce("m2");
+  expect(nothing()).toBe(1);
+  expect(texts(input.cwd)).toEqual([]);
+  writesOnce("m3");
+  expect(nothing()).toBe(0);
 });
 
 test("Given nothing new since the last note, When the person writes, Then there is no note and the ledger is not opened", () => {

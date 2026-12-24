@@ -1,5 +1,5 @@
 // What waits for the person (docs/specs/catch-up.md): questions and to-dos as
-// `needs.asked`, `needs.listed` and `needs.settled` ledger rows, and what is still open, worked
+// `needs.asked` and `needs.settled` ledger rows, and what is still open, worked
 // out from them at each read. The hooks write the rows (hooks/needs-you.ts);
 // `workit catch-up` shows what is open and closes one with `--done`.
 import { appendObserved, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
@@ -8,8 +8,8 @@ import { askRows, sessionAskRows } from "./ledger-queries";
 /** How it was found: the answer's own list, the host's question tool, or read from its text (unsure). */
 export type AskedVia = "list" | "tool" | "text";
 
-/** The question tool returned an answer, or `--done`. */
-type Settled = "answered" | "done";
+/** The question tool returned an answer, `--done`, or a list left it out: then it is only hidden. */
+type Settled = "answered" | "done" | "left";
 
 export type OpenAsk = {
   /** The same for every row of one question, also when its words change. */
@@ -107,9 +107,6 @@ const factOf = (row: StoredRow): string | null => {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
-const strings = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((each) => typeof each === "string") : [];
-
 const viaOf = (value: unknown): AskedVia => (value === "list" || value === "tool" ? value : "text");
 
 export type Asked = Pick<OpenAsk, "item" | "text">;
@@ -160,18 +157,13 @@ const track = (rows: readonly StoredRow[]) => {
         open.delete(ask.item);
         expired.set(ask.item, ask);
       }
-    } else if (row.type === "needs.listed") {
-      for (const each of strings(row.kept)) {
-        const ask = open.get(each);
-        if (ask && own(ask))
-          open.set(each, { ...ask, turns: 0, personWrote: false, expiring: false, old: false });
-      }
-      for (const each of strings(row.left)) {
-        const ask = open.get(each);
-        if (ask && own(ask)) fold(ask);
-      }
     } else if (row.type === "needs.settled") {
       if (!item) continue;
+      const ask = open.get(item);
+      if (row.how === "left") {
+        if (ask && own(ask)) fold(ask);
+        continue;
+      }
       open.delete(item);
       expired.delete(item);
     } else if (row.type === "needs.asked") {
@@ -230,7 +222,13 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
 };
 
 /** After so many messages of the person "nothing needs you" is believed; a list that leaves an item out, after one. */
-const NOTHING_TURNS = 2;
+export const NOTHING_TURNS = 2;
+
+/** The messages of the person since the oldest open ask of `session` was last asked; null when none is open. */
+export const turnsOpen = (rows: readonly StoredRow[], session: string): number | null => {
+  const own = [...track(rows).open.values()].filter((ask) => ask.session === session);
+  return own.length ? Math.max(...own.map(({ turns }) => turns)) : null;
+};
 
 /**
  * What an answer of `session` says of the items that were open before it, when
@@ -238,12 +236,12 @@ const NOTHING_TURNS = 2;
  * `left` are left out, so probably answered. `pasted`: how many of the person's
  * messages were only a pasted text, which answers nothing.
  */
-export const listedRow = (
+export const listedItems = (
   rows: readonly StoredRow[],
   session: string,
   said: ReadonlySet<string>,
   { list, pasted }: { list: boolean; pasted: number },
-): { type: "needs.listed"; kept: string[]; left: string[] } | null => {
+): { kept: (OpenAsk & { old: boolean })[]; left: OpenAsk[] } => {
   const wrote = [...track(rows).open.values()].filter(
     (ask) => ask.session === session && ask.turns > 0,
   );
@@ -252,10 +250,7 @@ export const listedRow = (
   );
   // A pasted text is counted once: what it leaves open starts anew.
   const kept = wrote.filter((ask) => said.has(ask.item) || (pasted > 0 && !left.includes(ask)));
-  const ids = (asks: Tracked[]) => asks.map(({ item }) => item);
-  return kept.length || left.length
-    ? { type: "needs.listed", kept: ids(kept), left: ids(left) }
-    : null;
+  return { kept, left };
 };
 
 /** What waits for the person, and what is no longer shown: of `session`, or with null of every session of this repository. */

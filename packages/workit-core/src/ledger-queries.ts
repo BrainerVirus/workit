@@ -460,7 +460,7 @@ export const publishedTag = (cwd: string, tag: string, url: string | null): Publ
 // ---------------------------------------------------------------------------
 // what waits for the person
 
-const ASK_TYPES = ["needs.asked", "needs.listed", "needs.settled", "person.seen"] as const;
+const ASK_TYPES = ["needs.asked", "needs.settled", "person.seen"] as const;
 /** The rows that may say that what an ask names was merged or released. */
 const FACT_TYPES = ["pr.merged", "pr.status", "delivery.verified", "released"] as const;
 

@@ -89,14 +89,19 @@ them, per session, in the ledger:
 
 An agent repeats an item by its id, so that other words for it do not make a second one.
 
-No answer closes an item: not a newer list that leaves it out, and not one that
-says that nothing needs you. When you write, the agent gets the open items with
-their ids, so that it closes what is done: only when something was asked since it
-was last told, when a `?` item is about to expire, or after a compaction or a
-resume, and at most about 4,000 tokens in a session. A `?` item that no
-answer repeats during two of your messages expires at the next one: `workit
-catch-up` counts those, `--expired` lists them, and `--done` closes them. A listed
-item stays until it is closed.
+What you answer in the chat is **probably answered** once you wrote and the agent's
+next list leaves it out, or once you wrote twice and the agent says that nothing
+needs you. It is no longer shown as waiting, but nothing is lost: `workit catch-up`
+counts such items, `--expired` lists them, `--done` closes one, and the agent hears
+of each once, so that it can list it again. As long as you wrote nothing, a list
+that leaves an item out changes nothing. Items from before this rule are hidden when
+you wrote several messages since.
+
+When you write, the agent gets the open items with their ids, so that it closes what
+is done: only when something was asked since it was last told, when a `?` item is
+about to expire, or after a compaction or a resume, and at most about 4,000 tokens in
+a session. A `?` item that no answer repeats during two of your messages expires at
+the next one, and is counted and listed with the others.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
 masked. Your own are never kept: an answer in the question tool is stored only
@@ -198,7 +203,8 @@ are in `workit catch-up`. `workit catch-up --set off` turns it off
 
 It reads the ledger back to the day before you were last here, or a week when it finds no
 sign of you; when that is not far enough, Done says from when it counts. An older open
-question still shows, except a `?` one: `--expired` lists those.
+question still shows, except a `?` one: `--expired` lists those, with what was
+probably answered.
 
 ## I am away
 

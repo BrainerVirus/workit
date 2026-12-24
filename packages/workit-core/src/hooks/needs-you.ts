@@ -13,10 +13,12 @@ import {
   askedIn,
   asksIn,
   asksInSession,
-  listedRow,
+  listedItems,
   quoted,
+  NOTHING_TURNS,
   settledRow,
   shortId,
+  turnsOpen,
   type Asked,
   type AskedVia,
   type AskSource,
@@ -77,6 +79,7 @@ const askedRow = (
   via: AskedVia,
   by: AskSource,
   known?: OpenAsk,
+  again = false,
 ): Row | null => {
   const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
   const text = cut(next.text, TEXT_MAX);
@@ -88,7 +91,7 @@ const askedRow = (
     known.piece === piece &&
     known.via === next.via;
   // Repeated after a message of the person, only a guess counts its messages anew.
-  if (told && !(next.via === "text" && known.personWrote)) return null;
+  if (told && !again && !(next.via === "text" && known.personWrote)) return null;
   return {
     type: "needs.asked",
     item: ask.item,
@@ -134,30 +137,48 @@ const rowsFor = (
   before: readonly StoredRow[],
   { list, via, by = via, at, nothing }: Found,
   pasted: number,
-): Row[] => {
+) => {
   const { open } = asksIn(before);
   const items = new Map(askedIn(before).map((asked) => [shortId(asked), asked]));
   const { named, rest } = byId(items, list.asks);
   const asks = [...named, ...withItems(session, rest)];
   // What the person wrote after this answer is no answer to what it left out.
   const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
-  const listed =
+  const said = new Set(asks.map(({ item }) => item));
+  const { kept, left } =
     by === "list" || nothing
-      ? listedRow(until, session, new Set(asks.map(({ item }) => item)), {
-          list: !nothing,
-          pasted,
-        })
-      : null;
+      ? listedItems(until, session, said, { list: !nothing, pasted })
+      : { kept: [], left: [] };
   const asked = asks.map((ask) =>
     askedRow(
       ask,
       via,
       by,
       open.find((each) => each.item === ask.item),
+      // An earlier version kept no trace of a list that repeated it.
+      kept.some(({ item, old }) => old && item === ask.item),
     ),
   );
-  return [listed, ...asked].filter((row) => row !== null);
+  return {
+    kept: kept.map(({ item }) => item),
+    rows: [...left.map((ask): Row => settledRow(ask, "left")), ...asked].filter(
+      (row) => row !== null,
+    ),
+  };
 };
+
+/** The ask as this hook alone knows it: a ledger row for every repeated list would be many. */
+const repeated = (known: readonly StoredRow[], item: string): StoredRow[] => {
+  const row = known.findLast((each) => each.type === "needs.asked" && each.item === item);
+  return row ? [{ ...row, by: row.by ?? "list" }] : [];
+};
+
+/** `rows` with each item of `said` asked again where a list repeated it. */
+const withRepeated = (rows: readonly StoredRow[], said: ReadonlyMap<string, number>) =>
+  [...rows, null].flatMap((row, nth) => [
+    ...[...said].flatMap(([item, at]) => (at === nth ? repeated(rows, item) : [])),
+    ...(row ? [row] : []),
+  ]);
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
 const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): StoredRow[] => {
@@ -178,9 +199,11 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): Store
  * What the prompt hook has to do. The file exists once something was asked;
  * `due`: the next message may need a note, else the ledger is not read.
  * `told`: the open set at the last note; `left`: the probably answered items it
- * was told of; `spent`: the characters of all notes. `none`: nothing is open, so
- * an answer that says so needs no read. `pasted`: how many messages since the
- * last answer that was read were only a pasted text.
+ * was told of; `spent`: the characters of all notes. `turns`: the messages since
+ * the oldest open item was last asked, null when none is open: so an answer that
+ * says that nothing waits costs a read only when it may be believed. `pasted`:
+ * how many since the last read were only a pasted text. `said`: how many rows
+ * the session had when a list last repeated an open item, which writes none.
  */
 type Shown = {
   due?: boolean;
@@ -188,8 +211,9 @@ type Shown = {
   left?: string;
   message?: string;
   spent?: number;
-  none?: boolean;
+  turns?: number | null;
   pasted?: number;
+  said?: Record<string, number>;
 };
 
 const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
@@ -204,6 +228,7 @@ const readShown = (file: string): Shown | null => {
       ...shown,
       due: shown.due === true,
       spent: count(shown.spent),
+      said: isRecord(shown.said) ? shown.said : {},
       pasted: count(shown.pasted),
     };
   } catch {
@@ -237,24 +262,42 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   if (!person) return;
   const file = shownFile(input, person);
   const last = readShown(file);
-  if ((!last || last.none) && asked.every(({ nothing }) => nothing)) return;
+  const { turns = NOTHING_TURNS } = last ?? { turns: null };
+  if ((turns ?? 0) < NOTHING_TURNS && asked.every(({ nothing }) => nothing))
+    return forgetPersonSeen(input, person);
   const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
-  const stored: StoredRow[] = [];
+  const { session } = person;
+  const said = new Map(Object.entries(last?.said ?? {}));
+  const known = withRepeated(read.value, said);
+  let written = read.value.length;
+  let news = false;
   for (const each of asked) {
     const { at } = each;
-    const before = [...read.value, ...stored];
-    const rows = rowsFor(person.session, before, each, last?.pasted ?? 0).filter(
-      (row) => at === undefined || !settledSince(read.value, row.item, at),
+    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0);
+    const later = read.value.findIndex((row) => at !== undefined && Date.parse(row.at) > at);
+    for (const item of kept) {
+      said.set(item, later < 0 ? written : later);
+      known.push(...repeated(known, item));
+    }
+    const stored = write(
+      input,
+      person,
+      rows.filter((row) => at === undefined || !settledSince(read.value, row.item, at)),
     );
-    stored.push(...write(input, person, rows));
+    known.push(...stored);
+    written += stored.length;
+    news ||= stored.length > 0;
   }
-  if (stored.length || last)
+  const open = new Set(asksIn(known).open.map(({ item }) => item));
+  if (news || last)
     writeShown(file, {
       ...last,
-      due: last?.due || stored.length > 0,
-      none: !asksIn([...read.value, ...stored]).open.length,
+      // A list that only repeats items is no news.
+      due: last?.due || news,
+      turns: turnsOpen(known, session),
       pasted: 0,
+      said: Object.fromEntries([...said].filter(([item]) => open.has(item))),
     });
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
@@ -359,12 +402,14 @@ export function openAsksNote(
     if (!at) return null;
     const file = shownFile(input, at);
     const last = readShown(file);
-    if (last && prompt && !ownWords(prompt).trim() && (!message || last.message !== message)) {
-      last.pasted = (last.pasted ?? 0) + 1;
-      writeShown(file, last);
+    const again = message !== undefined && last?.message === message;
+    if (last && prompt && !again) {
+      if (typeof last.turns === "number") last.turns += 1;
+      if (!ownWords(prompt).trim()) last.pasted = (last.pasted ?? 0) + 1;
+      writeShown(file, { ...last, message });
     }
     // Before any read of the ledger, which an ordinary message must not pay for.
-    if (!last?.due || (message && last.message === message)) return null;
+    if (!last?.due || again) return null;
     const { spent = 0 } = last;
     if (spent >= SESSION_CHARS) return null;
     const read = asksInSession(input.cwd, at.session);
@@ -495,7 +540,7 @@ export function parkAsk(
   ]);
   if (!stored.length) return null;
   const file = shownFile(input, at);
-  writeShown(file, { ...readShown(file), due: true, none: false });
+  writeShown(file, { ...readShown(file), due: true, turns: undefined });
   return asksIn([...read.value, ...stored]).open.find((ask) => ask.item === item) ?? null;
 }
 
