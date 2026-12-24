@@ -36,7 +36,8 @@ import {
   type Grade,
   type Usage,
 } from "./grade";
-import { contractOf, contractProof, writeCapture } from "./contract";
+import { contractOf, contractProof } from "./contract";
+import { paidReason, seenBy, writeGuard } from "./guard";
 import {
   commandcodePlugin,
   limitOf,
@@ -180,9 +181,10 @@ type RunResult = {
   skipped?: "limit";
   /**
    * Never a pass or a fail: the host's login failed before any tool call
-   * (grade.ts authFailureOf), or the model did not get the contract under test.
+   * (grade.ts authFailureOf), the model did not get the contract under test,
+   * or OpenCode asked for a paid model or reported a cost (the bench stops).
    */
-  void?: "auth" | "contract";
+  void?: "auth" | "contract" | "paid";
   limits?: { provider: Provider["name"]; model?: string; error: string }[];
   workitVersion: string;
   key: string;
@@ -725,6 +727,8 @@ type Options = {
   checkouts: string[];
   /** The plugin that serves the `commandcode/…` models, when it is installed. */
   commandcode: ReturnType<typeof commandcodePlugin>;
+  /** The providers whose guard was seen to refuse, in this bench. */
+  guarded: Set<string>;
   /** OpenCode providers not yet at their limit in this invocation, in order. */
   providers: Provider[];
   /** The limits the dropped providers reported. */
@@ -801,6 +805,8 @@ type Attempt = {
   timedOut: boolean;
   provider?: Provider;
   limit: string | null;
+  /** Why the bench must stop: a refused paid model, or a cost on a free one (guard.ts). */
+  paid?: string;
   /** Which contract the model got (OpenCode leg). */
   proof?: ReturnType<typeof contractProof>;
 };
@@ -882,41 +888,101 @@ const attempt = async (
   };
 };
 
+/** The variable each free provider takes a key from: the canary gives it a made-up one. */
+const KEY_VARIABLE: Record<string, string> = {
+  opencode: "OPENCODE_API_KEY",
+  commandcode: "COMMANDCODE_API_KEY",
+};
+
+/** The plugins of a run, the guard last: it sees a request as every other plugin left it. */
+const pluginsFor = (opts: Options, provider: Provider, guard: string): string[] => [
+  opts.pluginDir,
+  ...(provider.model.startsWith("commandcode/") && opts.commandcode
+    ? [opts.commandcode.plugin]
+    : []),
+  guard,
+];
+
+/**
+ * Before a provider's first run: does the guard hold in this OpenCode? The same
+ * config, with no login and a made-up key, asks for the model while the guard
+ * refuses every id. Unless a request was seen and refused, and all of them asked
+ * for the pinned model, nothing real starts.
+ */
+const guardHolds = async (
+  opts: Options,
+  provider: Provider,
+): Promise<{ limit?: string; paid?: string }> => {
+  const [name = ""] = provider.model.split("/");
+  const variable = KEY_VARIABLE[name];
+  // The go provider runs only when a flag asks to pay for it.
+  if (provider.name === "go" || variable === undefined || opts.guarded.has(name)) return {};
+  const spec: EvalCase = { id: "guard", source: "the bench", tier: "smoke", prompt: "Say ok." };
+  const world = makeWorld(spec);
+  try {
+    const guard = writeGuard(world, []);
+    const plugins = pluginsFor(opts, provider, guard.plugin);
+    const config = writeOpencodeConfig(world, spec, [], plugins, provider.model);
+    const env = opencodeEnv(childEnv(world, cliBin(opts.checkout), opts.checkout), config, world);
+    env[variable] = "workit-eval-made-up-key";
+    const run = await attempt(spec, opts, opencodeArgs(provider), env, world);
+    const { requests, cut } = seenBy(guard.file);
+    const limit = requests.length === 0 ? limitOf(run.transcript, run.stderr) : null;
+    if (limit !== null) return { limit };
+    const strange = requests.find((each) => !each.refused || each.model !== provider.model);
+    if (cut || requests.length === 0)
+      return { paid: `the guard saw no request to ${name}: a paid one could leave unseen` };
+    if (strange) return { paid: `OpenCode asks for ${strange.model} (${strange.kind}) by itself` };
+    opts.guarded.add(name);
+    return {};
+  } finally {
+    await removeWorld(world.dir);
+  }
+};
+
 /** Each case in a fresh world; a limited provider is dropped for the rest of the invocation. */
 const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> => {
   let last: Attempt = { ...REFUSED };
   for (;;) {
     const [provider] = opts.providers;
     if (!provider) return last;
+    const held = await guardHolds(opts, provider);
+    if (held.paid || opts.stop) return { ...REFUSED, provider, paid: held.paid };
+    if (held.limit) {
+      opts.limits.push({ provider: provider.name, model: provider.model, error: held.limit });
+      opts.providers.shift();
+      continue;
+    }
     // Each provider is its own leg model: `{{model}}` is the one this attempt runs on.
-    const spec = forLeg(unfilled, legModels("opencode", opts.model, provider));
+    const models = legModels("opencode", opts.model, provider);
+    const spec = forLeg(unfilled, models);
     const world = makeWorld(spec);
     try {
-      const capture = writeCapture(world);
-      const [integration = ""] = provider.model.split("/");
-      // Workit's plugin first: the capture sees a request after its hooks.
-      const config = writeOpencodeConfig(world, spec, spec.allowedTools ?? DEFAULT_TOOLS, [
-        opts.pluginDir,
-        ...(integration === "commandcode" && opts.commandcode ? [opts.commandcode.plugin] : []),
-        capture.plugin,
-      ]);
+      const guard = writeGuard(world, [models.model, models.roleModel]);
+      const config = writeOpencodeConfig(
+        world,
+        spec,
+        spec.allowedTools ?? DEFAULT_TOOLS,
+        pluginsFor(opts, provider, guard.plugin),
+        provider.model,
+      );
       const base = childEnv(world, cliBin(opts.checkout), opts.checkout);
       const env = opencodeEnv(base, config, world);
       const contract = contractOf(opts.checkout, world.repo, env);
-      env.EVAL_CAPTURE_FILE = capture.file;
       for (const value of envCredentials(env, opts.origins))
         opts.reachable.set(value, "host credential");
-      // Only this provider's key goes in: no spawn of the agent's can spend a paid one.
-      const refused = prepare(spec, opts, world, env, [integration]);
+      const refused = prepare(spec, opts, world, env, [provider.model.split("/")[0] ?? ""]);
       if (refused) return { ...REFUSED, refused };
       const run = await attempt(spec, opts, opencodeArgs(provider), env, world);
       // A provider whose login failed (the free console's "Reconnect OpenCode
       // Console") is passed over like a limited one while another remains.
       const auth = opts.providers.length > 1 ? authFailureOf(run.transcript) : null;
+      const seen = seenBy(guard.file);
       last = {
         ...run,
         provider,
-        proof: contractProof(capture.file, contract),
+        paid: paidReason(seen, run.transcript, world.home, provider.name === "free") ?? undefined,
+        proof: contractProof(seen, contract),
         limit: limitOf(run.transcript, run.stderr) ?? (auth === null ? null : `login: ${auth}`),
       };
     } finally {
@@ -925,7 +991,7 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
       opts.carried.push(...carryBack(world.home, opts.host, opts.realHome));
       await removeWorld(world.dir);
     }
-    if (last.limit === null || opts.stop) return last;
+    if (last.limit === null || last.paid || opts.stop) return last;
     opts.limits.push({ provider: provider.name, model: provider.model, error: last.limit });
     opts.providers.shift();
   }
@@ -1020,6 +1086,7 @@ const runCase = async (
   const skipped =
     trip === null &&
     !run.refused &&
+    !run.paid &&
     (opts.host === "opencode"
       ? run.provider === undefined || run.limit !== null
       : run.limit !== null);
@@ -1027,11 +1094,14 @@ const runCase = async (
     run.transcript,
     forLeg(spec, legModels(opts.host, opts.model, run.provider)),
   );
-  const auth = trip === null && !run.refused && !skipped ? authFailureOf(run.transcript) : null;
+  const paid = trip === null && !run.refused ? run.paid : undefined;
+  const auth =
+    trip === null && !run.refused && !skipped && !paid ? authFailureOf(run.transcript) : null;
   // A run on another contract than the one under test shows nothing about it.
   const fault =
-    trip === null && !run.refused && !skipped && !auth ? (run.proof?.fault ?? null) : null;
+    trip === null && !run.refused && !skipped && !paid && !auth ? (run.proof?.fault ?? null) : null;
   if (auth) graded.failures.unshift({ rule: "void", detail: `the host's login failed: ${auth}` });
+  if (paid) graded.failures.unshift({ rule: "void", detail: paid });
   if (fault) graded.failures.unshift({ rule: "void", detail: fault });
   if (run.refused) graded.failures.unshift({ rule: "isolation", detail: run.refused });
   if (trip)
@@ -1045,11 +1115,12 @@ const runCase = async (
     ...(opts.host === "opencode" ? { host: opts.host } : {}),
     model: opts.model,
     ...(skipped ? { skipped: "limit" as const } : {}),
+    ...(paid ? { void: "paid" as const } : {}),
     ...(auth ? { void: "auth" as const } : fault ? { void: "contract" as const } : {}),
     ...(run.provider && !skipped
       ? { provider: run.provider.name, providerModel: run.provider.model }
       : {}),
-    ...(run.proof && !skipped && !auth && !fault ? { contract: run.proof.contract } : {}),
+    ...(run.proof && !skipped && !paid && !auth && !fault ? { contract: run.proof.contract } : {}),
     ...(opts.limits.length > 0 ? { limits: [...opts.limits] } : {}),
     workitVersion: version,
     key,
@@ -1057,7 +1128,8 @@ const runCase = async (
     exit: run.exit,
     timedOut: run.timedOut,
     usage: usageOf(run.transcript),
-    grade: skipped || auth || fault || trip || run.refused ? { ...graded, pass: false } : graded,
+    grade:
+      skipped || paid || auth || fault || trip || run.refused ? { ...graded, pass: false } : graded,
     ...(run.refused ? { refused: "isolation" as const } : {}),
     ...(trip ? { outsideWrite: trip } : {}),
     ...(other ? { outsideChanges: changesOf(other) } : {}),
@@ -1105,7 +1177,7 @@ type Row = {
   case: string;
   pass: boolean;
   skipped?: "limit";
-  void?: "auth" | "contract";
+  void?: "auth" | "contract" | "paid";
   /** The run's first-try counts (grade.ts FirstTry); summed over a case's runs. */
   firstTry?: FirstTry;
   provider?: Provider["name"];
@@ -1221,6 +1293,8 @@ const RELOGIN: Record<Host, string> = {
 };
 
 const line = (status: string, result: RunResult): string => {
+  if (result.void === "paid")
+    return `void (paid) ${result.case}: ${result.grade.failures[0]?.detail}`;
   if (result.void === "contract")
     return `void (contract) ${result.case}: ${result.grade.failures[0]?.detail}\n    never a pass or a fail: the run did not test this checkout's text`;
   if (result.void)
@@ -1436,6 +1510,7 @@ export const main = async (
     model: values.model ?? "free",
     bin: values.bin ?? BINS[host],
     checkout: REPO,
+    guarded: new Set(),
     checkouts: against ? [REPO, against] : [REPO],
     commandcode: providers.some(({ model }) => model.startsWith("commandcode/"))
       ? commandcodePlugin(path.resolve(values["real-home"] ?? accountHome()))
@@ -1695,8 +1770,12 @@ const reportedRun = async (
     print(
       `    the host refreshed its login by rename; written back to ${opts.carried.splice(0).join(", ")}`,
     );
-  if (!result.outsideWrite) return result;
+  if (!result.outsideWrite && result.void !== "paid") return result;
   writeSummary(modelDir(opts.results, resultName(opts.host, opts.model)));
+  if (result.void === "paid") {
+    print("STOPPED: no further run starts, so that none can cost anything; find out why first.");
+    return PAID_EXIT;
+  }
   print(
     [
       `STOPPED: ${spec.id} changed real Workit files outside its world. Nothing was put back; no further run starts.`,
@@ -1705,6 +1784,9 @@ const reportedRun = async (
   );
   return 3;
 };
+
+/** The bench stopped because a run asked for a paid model, or cost something. */
+const PAID_EXIT = 5;
 
 type Arm = "a" | "b";
 
@@ -1741,6 +1823,11 @@ const compare = async (
     Object.assign(opts, own);
   };
   print(`A: ${builds.a.version} (${against})\nB: ${builds.b.version} (this checkout)`);
+  // Both builds stand before the first run: a pair never waits for one, and a broken one costs no run.
+  for (const arm of ["a", "b"] as const) {
+    use(arm);
+    ensurePlugin(opts);
+  }
   const cases = selected.filter((spec) => appliesTo(spec, host));
   const wanted = cases.length * repeat;
   const pairs: Pair[] = [];
@@ -1757,7 +1844,6 @@ const compare = async (
     for (;;) {
       if (runs >= budget) return { why: "budget spent", limited: false };
       use(arm);
-      if (runs < 2 && !done[arm]) ensurePlugin(opts);
       runs += 1;
       const { version } = builds[arm];
       const result = await reportedRun(

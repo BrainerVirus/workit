@@ -20,6 +20,13 @@ export const FREE_MODELS = [
   "commandcode/beam-contributor:free",
 ];
 
+/**
+ * Every agent OpenCode 2.6.7 builds in, each pinned to the run's model. The
+ * hidden ones (title, compaction, summary) else pick a model themselves: for a
+ * title a small, paid one of the same provider.
+ */
+const BUILT_IN = ["build", "plan", "general", "explore", "title", "compaction", "summary"];
+
 /** The ids that cost nothing: OpenCode's `opencode/…-free` and Command Code's `commandcode/…:free`. */
 const FREE_ID = /^(?:opencode\/[\w.-]+-free|commandcode\/[\w./-]+:free)$/u;
 
@@ -120,7 +127,8 @@ const permissionsFor = (tools: string[]): Rule[] => [
 
 /**
  * The world's OpenCode config dir (`XDG_CONFIG_HOME/opencode`): only the
- * plugins (Workit's first), the case's tools and its step cap. The repo gets a
+ * plugins (Workit's first), the case's tools and its step cap, and one model of
+ * one provider for whatever OpenCode asks a model for. The repo gets a
  * Workit store, as a repo in use has one: without it Workit keeps nothing and
  * sends the text for that.
  */
@@ -129,6 +137,7 @@ export const writeOpencodeConfig = (
   spec: EvalCase,
   tools: string[],
   pluginDirs: string[],
+  model: string,
 ): string => {
   mkdirSync(path.join(world.repo, ".git", "workit"), { recursive: true });
   const home = path.join(world.dir, "xdg");
@@ -140,7 +149,17 @@ export const writeOpencodeConfig = (
         $schema: "https://opencode.ai/config.json",
         plugins: pluginDirs.map((dir) => pathToFileURL(dir).href),
         permissions: permissionsFor(tools),
-        agents: { build: { steps: spec.maxTurns ?? 10 } },
+        model,
+        policies: [
+          { action: "provider.use", resource: "*", effect: "deny" },
+          { action: "provider.use", resource: model.split("/")[0], effect: "allow" },
+        ],
+        agents: Object.fromEntries(
+          BUILT_IN.map((id) => [
+            id,
+            { model, ...(id === "build" ? { steps: spec.maxTurns ?? 10 } : {}) },
+          ]),
+        ),
       },
       null,
       2,
@@ -161,9 +180,20 @@ export const opencodeArgs = (provider: Provider): string[] => [
 ];
 
 /**
- * Your OpenCode login (its data dir) stays; your config, Claude Code skills
- * and parent session do not. OpenCode takes its project dir from PWD, and the
- * plugin would put an installed Workit CLI first on PATH: both point at the world.
+ * What of the shell's environment a host needs to run. Everything else stays
+ * out, by name and not by looking for secrets: OpenCode takes a provider's key
+ * from dozens of variables, and one it finds makes that provider's paid models
+ * callable.
+ */
+const PASSED =
+  /^(?:PATH|HOME|PWD|USER|LOGNAME|SHELL|LANG|LANGUAGE|TZ|TERM|COLORTERM|NO_COLOR|TMPDIR|TMP|TEMP|LC_\w+|XDG_\w+|WORKIT_\w+|YTRACK_\w+|NODE_PATH|NODE_PRESERVE_SYMLINKS|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|(?:https?|all|no)_proxy)$/iu;
+
+/**
+ * The host's environment: the names above, and nothing of your config, Claude
+ * Code skills, provider keys or parent session. The one login a run has is the
+ * copy of its provider's credential (isolation.ts). OpenCode takes its project
+ * dir from PWD, and the plugin would put an installed Workit CLI first on
+ * PATH: both point at the world.
  */
 export const opencodeEnv = (
   base: Record<string, string>,
@@ -171,8 +201,7 @@ export const opencodeEnv = (
   world: World,
 ): Record<string, string> => {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(base))
-    if (!key.startsWith("OPENCODE_")) env[key] = value;
+  for (const [key, value] of Object.entries(base)) if (PASSED.test(key)) env[key] = value;
   env.PWD = world.repo;
   env.WORKIT_INSTALL_ROOT = path.join(world.dir, "install");
   env.XDG_CONFIG_HOME = configHome;

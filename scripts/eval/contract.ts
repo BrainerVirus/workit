@@ -1,39 +1,11 @@
-// Which Workit contract the model got (docs/agents/eval.md): a small OpenCode
-// plugin writes each model request to a file of the world, after Workit's own
-// hooks, and the text in it must be the one the checkout under test renders. A
-// run that tested another text (an old build, a world where a feature is off)
-// is void.
+// Which Workit contract the model got (docs/agents/eval.md): the text in each
+// request the guard saw (guard.ts) must be the one the checkout under test
+// renders. A run that tested another text (an old build, a world where a
+// feature is off) is void.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { World } from "./scaffold";
-
-const CAPTURE = `// workit-eval: the system text of every model request, as Workit's hooks left it.
-import { appendFileSync } from "node:fs";
-export default {
-  id: "workit-eval-capture",
-  setup: async (ctx) => {
-    await ctx.session.hook("context", (event) => {
-      const system = event.system.map((part) => part.text);
-      const forwarded = event.options?.claudeCodeInstructions;
-      appendFileSync(process.env.EVAL_CAPTURE_FILE, JSON.stringify([...system, forwarded]) + "\\n");
-    });
-  },
-};
-`;
-
-/** The capture plugin's dir and the file it writes, both in the world and outside its repo. */
-export const writeCapture = (world: World): { plugin: string; file: string } => {
-  const plugin = path.join(world.dir, "capture");
-  mkdirSync(plugin);
-  writeFileSync(
-    path.join(plugin, "package.json"),
-    JSON.stringify({ name: "capture", version: "1.0.0", type: "module", main: "index.js" }),
-  );
-  writeFileSync(path.join(plugin, "index.js"), CAPTURE);
-  return { plugin, file: path.join(world.dir, "requests.jsonl") };
-};
+import type { Seen } from "./guard";
 
 const RENDER =
   "const { getWorkitBootstrap } = await import(process.argv.at(-2)); process.stdout.write(getWorkitBootstrap(process.argv.at(-1)));";
@@ -58,24 +30,34 @@ const digest = (text: string): string =>
 
 const BLOCK = /<workit-contract>[\s\S]*?<\/workit-contract>/gu;
 
-/** The digest of the contract under test, and why the run did not test it (null: every request that held one held this one). */
+/**
+ * The digest of the contract under test, and why the run did not test it. Null
+ * only when every request of the lead's loop held that contract, and no request
+ * of any session held another.
+ */
 export const contractProof = (
-  file: string,
+  { contexts, requests, cut }: Seen,
   expected: string,
 ): { contract: string; fault: string | null } => {
-  const requests = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
-  const got = requests
-    .flatMap((line) => JSON.parse(line) as unknown[])
-    .flatMap((text) => (typeof text === "string" ? (text.match(BLOCK) ?? []) : []));
-  const other = got.find((block) => block !== expected);
   const contract = digest(expected);
-  if (requests.length === 0) return { contract, fault: "no model request was captured" };
-  if (got.length === 0) return { contract, fault: "no model request held a Workit contract" };
-  return {
-    contract,
-    fault:
-      other === undefined
-        ? null
-        : `the model got contract ${digest(other)}, the checkout under test has ${contract}`,
+  const blocks = contexts.map(({ session, text }) => ({
+    session,
+    // A part that is no text comes out of the capture as null.
+    held: text.flatMap((part) => part?.match(BLOCK) ?? []),
+  }));
+  // The lead's session asks first; a subagent has its own and gets no contract.
+  const lead = blocks.filter(({ session }) => session === blocks[0]?.session);
+  const other = blocks.flatMap(({ held }) => held).find((block) => block !== expected);
+  const without = lead.filter(({ held }) => held.length === 0).length;
+  const fault = (): string | null => {
+    if (cut) return "a captured model request is cut: what the model got is not known";
+    if (contexts.length === 0) return "no model request was captured";
+    if (requests.length === 0) return "no model request went through the guard";
+    if (other !== undefined)
+      return `the model got contract ${digest(other)}, the checkout under test has ${contract}`;
+    return without > 0
+      ? `${without} of the lead's ${lead.length} model request(s) held no Workit contract`
+      : null;
   };
+  return { contract, fault: fault() };
 };

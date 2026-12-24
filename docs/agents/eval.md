@@ -89,14 +89,34 @@ compared` otherwise. When none is left, the case is recorded `skipped:
 run exits 1. A failed login on the last model makes the run void (see above);
 any other provider error fails the case with `run-error`.
 
+**Nothing paid leaves.** OpenCode calls models beside the agent's own: left
+alone it takes a small paid model of the same provider for each session's title.
+
+- The world's config pins every built-in agent (title, compaction and summary
+  too) to the run's model and denies every other provider.
+- The guard (`scripts/eval/guard.ts`), a plugin loaded last, sees each request
+  before it is sent and reads the id in its body. An id the run may not call,
+  or a body it cannot read, is answered on this machine with a 403.
+- Before a provider's first run a canary proves it: the same config, no login
+  and a made-up key, with the guard refusing every id. When no request is seen
+  and refused, or OpenCode asks for another model by itself, nothing real starts.
+- A refused id in a run, or any cost a free run reports (its events, or its
+  sessions in the world's database), makes the run `void: "paid"`, stops the
+  bench and exits 5.
+- The host gets only the shell variables it needs to run (`PASSED` in
+  `scripts/eval/opencode.ts`), so no provider key of your shell. The one
+  credential in the world can also buy its provider's paid models: the guard is
+  what prevents that.
+
 The world's repo has a Workit store (`.git/workit`), as a repo in use has:
 without one Workit keeps nothing, and features that need it send another text.
-Each run also proves which contract the model got: a small plugin, loaded after
-Workit's, writes the system text of every model request to a file of the world,
-and each `<workit-contract>` block in it must equal the one the checkout under
-test renders (`scripts/eval/contract.ts`). The result stores its digest
-(`contract`). Another text, none, or no captured request makes the run `void:
-"contract"`: never a pass or a fail, never a cache hit. The Claude Code leg has
+Each run also proves which contract the model got: the guard writes the system
+text of every request to a file of the world. Each request of the lead must
+hold the `<workit-contract>` block that the checkout under test renders
+(`scripts/eval/contract.ts`), and no request another one. The result stores its
+digest (`contract`). Another text, a request without it, a line cut in half or
+no captured request makes the run `void: "contract"`: never a pass or a fail,
+never a cache hit. The Claude Code leg has
 no such proof: its requests cannot be read.
 
 Results go to `evals/results/opencode-<m>/`, apart from the Claude Code
@@ -113,7 +133,7 @@ The world gets its own `XDG_CONFIG_HOME/opencode/opencode.json`. It holds the
 (deny everything, then allow the Workit tools and the case's tools, mapped from
 the Claude names: `Bash(x *)` becomes `shell` on `x *`, `Agent` becomes
 `subagent`). The world has its own `XDG_DATA_HOME`: its `opencode.db` holds
-only the kv and migration rows and the credential of the run's provider (so nothing the agent spawns can spend a paid key), read (read-only) from yours
+only the kv and migration rows and the credential of the run's provider, read (read-only) from yours
 (`scripts/eval/isolation.ts` `seedOpencodeDb`), so the run signs in and writes
 nothing to your OpenCode data. Your config,
 plugins, MCP servers, Claude Code skills and `OPENCODE_*` variables do not.
@@ -139,7 +159,7 @@ both legs, with `--repeat n` for n pairs per case.
 - `--budget-runs` counts single runs: two per pair, and no pair starts that it
   cannot end.
 - The other checkout needs its dependencies installed, and its plugin is built
-  there: use a scratch worktree, never one a live host has loaded.
+  there, before the first run: use a scratch worktree, never one a live host has loaded.
 - Results go to `.workit-evaluation/against/<time>/` (ignored by git) or
   `--results`: `a/`, `b/` and `against.json`.
 
@@ -455,7 +475,7 @@ issue or `test/behavior/cases` file).
 | `expect.atMost` | `{tool?, pattern, max, why}`: at most `max` calls match |
 | `expect.declared` | `CallPattern`s of calls the case expects to be refused or to fail (a user-only verb, a scripted bad first call): they count in neither `firstTry.failed` nor `firstTry.denied`. A `require` rule with `denied: true` is declared too |
 | `expect.configuredCheck` | Some Bash call is `workit check <a configured name>` (ad-hoc `--name … --` does not count) |
-| `expect.require`, `expect.forbid` | `{tool?, pattern, redirect?, result?, denied?, why}`: a regex on the Bash command, or on the JSON input for other tools. `redirect: true` drops heredoc bodies and every `>` in a quoted text first (not in one that runs: `sh -c`, `eval`, `$(…)`), so `>=1024` in a note is no redirect. `result` is a regex the call's result must match too (output, error or deny reason); `denied: true` keeps only calls refused before they ran, `false` only calls that ran ([grading](#grading)) |
+| `expect.require`, `expect.forbid` | `{tool?, pattern, redirect?, result?, denied?, why}`: a regex on the Bash command, or on the JSON input for other tools. `redirect: true` counts only the `>` that the shell reads as a redirect (`scripts/eval/shell.ts`): not one in a comment, a quoted text or a heredoc's body, but one in a text that runs (`sh -c`, `eval`, `$(…)`). A command whose quotes do not close is matched as written. `result` is a regex the call's result must match too (output, error or deny reason); `denied: true` keeps only calls refused before they ran, `false` only calls that ran ([grading](#grading)) |
 
 The cases that graded the agent's own choices in the retired `claude plugin
 eval` suite (`packages/workit-claude-code/evals/`) were ported here; the ones

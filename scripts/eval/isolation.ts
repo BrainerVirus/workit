@@ -103,8 +103,8 @@ const OPENCODE_ROWS = ["__drizzle_migrations", "migration", "kv", "credential"];
  * A world opencode.db with the real one's schema and only its credential,
  * kv and migration rows: no session, message or project from the real home,
  * and no write ever reaches the real db. Static API keys, so a copy holds.
- * With `integrations`, only their credentials: a run on free models has no
- * key of a paid provider to spend.
+ * With `integrations`, only their credentials. That is not what keeps a run
+ * free: the same key can also buy the provider's paid models (guard.ts does).
  */
 const seedOpencodeDb = (home: string, realHome: string, integrations: string[] | null): boolean => {
   const real = path.join(realHome, ".local", "share", "opencode", "opencode.db");
