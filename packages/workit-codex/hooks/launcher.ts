@@ -63,10 +63,22 @@ const codexHost = (): "codex_cli" | "codex_desktop" =>
 
 const tooOld = nodeFloor();
 if (tooOld) {
-  const { belowFloor } = await import("./fail-loud");
-  process.exit(
-    await belowFloor(codexHost(), { ...tooOld, found: foundNode }, fileURLToPath(import.meta.url)),
-  );
+  let code = 0;
+  try {
+    const { belowFloor } = await import("./fail-loud");
+    code = await belowFloor(
+      codexHost(),
+      { ...tooOld, found: foundNode },
+      fileURLToPath(import.meta.url),
+    );
+  } catch (error) {
+    // No home directory either: one line, and the hook fails open.
+    process.stderr.write(
+      `[workit] Codex hook unavailable: needs Node ${tooOld.range}, found ${foundNode} (${error instanceof Error ? error.message : String(error)})\n`,
+    );
+    process.stdout.write("{}\n");
+  }
+  process.exit(code);
 }
 
 // Loaded after the floor check: a static import would evaluate the runtime first.

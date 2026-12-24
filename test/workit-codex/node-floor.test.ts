@@ -138,4 +138,19 @@ test("Given no home directory, When Codex hooks fire, Then each fails open with 
     );
     expect(() => JSON.parse(child.stdout), event).not.toThrow();
   }
+  const old = spawnSync("node", ["--import", pathToFileURL(NO_HOME).href, dist], {
+    input: payload,
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      ...bareNodeEnv({ WORKIT_HOOK_NODE_VERSION: "20.11.1" }),
+      HOME: "",
+      USERPROFILE: "",
+      WORKIT_STATE_DIR: "",
+      XDG_STATE_HOME: "",
+    },
+  });
+  expect(old.status, `below the floor: ${old.stderr}`).toBe(0);
+  expect(old.stderr.trim()).toMatch(/^\[workit\] Codex hook unavailable: [^\n]*$/u);
+  expect(JSON.parse(old.stdout)).toEqual({});
 }, 60_000);

@@ -620,9 +620,12 @@ restoreTrash(${JSON.stringify(world.main)}, "x");
 `,
       );
       const child = spawn(process.execPath, [script], { cwd: world.root, env: world.env });
-      expect(await new Promise((done) => child.on("close", (_, signal) => done(signal)))).toBe(
-        "SIGKILL",
+      // Windows has no signals: a killed child ends with an exit code there.
+      const died = await new Promise((done) =>
+        child.on("close", (code, signal) => done(signal ?? code)),
       );
+      if (process.platform === "win32") expect(died).not.toBe(0);
+      else expect(died).toBe("SIGKILL");
       git(world.main, "worktree", "unlock", item.dir);
     }
     git(world.main, "worktree", "move", item.dir, `${item.dir}old`);
