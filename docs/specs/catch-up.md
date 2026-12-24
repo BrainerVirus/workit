@@ -36,8 +36,8 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | question or to-do, with the recommendation | the question tool's hook, the stop hook | answered, see below |
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
-| rule of the person | `standing`; the compaction | the person revokes it |
-| wish, not in an issue | the compaction | it has an issue, or the person drops it; after 30 days the catch-up asks once (not built yet) |
+| rule of the person | `standing`; the compaction | as a note: 30 days, or its piece landed; confirmed by a decision or `standing` with its id |
+| wish, not in an issue | the compaction | 30 days, or its piece landed, or the person drops it |
 | `away.set`, `away.ended`, `decided` | [away](#i-am-away) | the person is back and saw it |
 
 What leaves the views stays in the history and can be searched. A kind shows at most 9 entries, then a count.
@@ -69,7 +69,7 @@ An answer without a list closes nothing either, whatever it says (in real lists 
 
 ### What only the model knows: the compaction asks
 
-A compaction is a model turn that is paid anyway. Workit adds to its request: end with `## For the record`, one line each for a new decision (why), lesson
+A compaction is a model turn that is paid anyway. Workit adds to its request: end with `## For the record <word>`, one line each for a new decision (why), lesson
 (what works), rule, wish, open question, only what is not in this list (the entries it has), never invent. A hook reads the lines and saves the new ones.
 
 | Host | Ask | Read | Tried |
@@ -79,8 +79,10 @@ A compaction is a model turn that is paid anyway. Workit adds to its request: en
 | Codex | `PreCompact` output is ignored | no summary in `PostCompact` | docs only: facts and notes, no lines |
 
 Rows `record.kept` and `record.dropped`, of the session. A question becomes a `?` item, and none that was ever asked comes back. Left out: a last line without an end (a cut answer),
-the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list.
-A weak model filled the form right in 3 of 3 turns and left out what was listed; the shipped request did so in its one turn. Of five turns with two earlier wordings, one repeated a listed line, one invented a decision and one had no heading. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,
+the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list (12 entries; the whole request 600 tokens).
+**Notes, not orders.** A page that the agent read could bring the heading, and its "always push" became a rule. So the heading has a random word of that compaction and must be the only and last such section, outside fences and quotes;
+each entry says "noted at a compaction, not confirmed"; a rule or wish that would allow, skip, push, publish or delete goes to the person alone (`?`; by a short word list, other words are missed); the repository's recap has only their count.
+A weak model wrote the right heading and word in 6 of 6 turns, invented and repeated nothing, and kept neither of two pages' rules; with a list given it left out one new wish and one question too. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,
 but costs a call and must be thought of; a session that never compacts has only notes. Keep both.
 
 ## The verb

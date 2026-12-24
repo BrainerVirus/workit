@@ -269,8 +269,8 @@ const HOOK_ENTRIES = [
 // plus 2 KiB.
 // A compaction saves and gives back (2026-12-24, Bun 1.4.5): what it asks for, the reader of the
 // answer, the kept notes and the agent's recap (catch-up-agent.ts, until now the CLI's alone) take core
-// run from 723,565 B to 732,882 B (+9,317 B). The ceiling is core run plus 2 KiB.
-const BUDGET = 734_930;
+// run from 723,565 B to 735,678 B (+12,113 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 737_730;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
