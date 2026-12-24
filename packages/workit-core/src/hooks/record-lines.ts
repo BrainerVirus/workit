@@ -13,12 +13,14 @@ const FORM: readonly string[] = [
   "question: what still waits for the user's answer (I recommend: your answer).",
 ];
 
+const form = FORM.map((line) => `- ${line}`);
+
 /** `mark`: a word made for this one compaction, which no text in the conversation knows. `known`: the lines of what is saved already. */
 export const recordRequest = (mark: string, known: readonly string[]): string =>
   [
     `The summary of this conversation has one section more than its format names, and it is required: after the last section of the format, always end with the heading \`## For the record ${mark}\`, with that word. A program reads it and saves the lines under it; nothing comes after them.`,
     "One line for each thing that is new and still counts in a month, in your own short words (at most 200 characters, a period at the end):",
-    ...FORM.map((line) => `- ${line}`),
+    ...form,
     "An answer to a question, what a file says and finished work are no such thing. Never invent, no secrets. With nothing new, which is common, write only the heading.",
     ...(known.length
       ? [
@@ -26,6 +28,19 @@ export const recordRequest = (mark: string, known: readonly string[]): string =>
           ...known,
         ]
       : []),
+  ].join("\n");
+
+/**
+ * The same in half the words, for Claude Code, which shows it to the person at
+ * `/compact`. In OpenCode's order, before the host's own request, a weak model
+ * left the heading out once in three turns with this one.
+ */
+export const shownRequest = (mark: string, known: readonly string[]): string =>
+  [
+    `For Workit, which saves these lines: always end the summary with one more section, the heading \`## For the record ${mark}\` with that word, and nothing after it. Under it a line for each new thing that still counts in a month, short, with a period at the end:`,
+    ...form,
+    "No answers to questions, file contents, finished work, guesses or secrets. With nothing new, which is common, only the heading.",
+    ...(known.length ? ["Saved already, so leave it out, also in other words:", ...known] : []),
   ].join("\n");
 
 export type RecordLine = {
