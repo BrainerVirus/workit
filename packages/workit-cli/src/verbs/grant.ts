@@ -130,6 +130,10 @@ export const terminalDeps: GrantDeps = {
 export const atTerminal = (io: Io, deps: GrantDeps): boolean =>
   deps.interactive() && !agentMarker(io.env);
 
+/** The person's own terminal, not a shell of an agent that has lost its session id. */
+export const byPerson = (io: Io, actor: { session: string | null }): boolean =>
+  !actor.session && atTerminal(io, terminalDeps);
+
 /** workspaces.json is no longer what a verb judged: it wrote nothing and starts over (startOver). */
 export class FileChanged extends Error {}
 

@@ -32,7 +32,7 @@ import {
 } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 import { createStyle } from "../style";
-import { byPerson } from "./away";
+import { byPerson } from "./grant";
 
 const USAGE =
   "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--reopen <id>] [--set auto|off] [--json]";

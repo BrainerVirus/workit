@@ -27,7 +27,7 @@ import { actorFromEnv, appendObserved, type LedgerActor } from "@workit-dev/core
 import { lastTyped, pushedRow } from "@workit-dev/core/src/ledger-queries";
 import { quoted, shortId } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
-import { atTerminal, terminalDeps } from "./grant";
+import { byPerson } from "./grant";
 
 const USAGE =
   'workit away [--until <time>] | --end | --show | --park <question|id> [--recommend <answer>] [--piece <slice>] | --decided "<what>" --undo "<command>" [--why <reason>] [--json]';
@@ -54,10 +54,6 @@ const hookInput = (io: Io, actor: LedgerActor): HookInput => ({
   transcriptPath: null,
   event: { kind: "context.turn" },
 });
-
-/** The person's own terminal, not a shell of an agent that has lost its session id. */
-export const byPerson = (io: Io, actor: LedgerActor): boolean =>
-  !actor.session && atTerminal(io, terminalDeps);
 
 const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
   const now = Date.now();
