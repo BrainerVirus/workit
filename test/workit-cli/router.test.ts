@@ -200,8 +200,12 @@ test("global --json works before and after the command", async () => {
   // Existing verbs that parse --json themselves get it from either position.
   // The registry probe (`npm view`) is pointed at a missing binary so doctor
   // stays offline: it fails open and never waits on the network.
-  const doctor = spawnSync("bun", [mainEntry, "--json", "--cwd", repoRoot, "doctor"], {
-    cwd: repoRoot,
+  // A repo of its own: doctor reads the store of the checkout it looks at.
+  const repo = path.join(scratch, "repo");
+  const init = spawnSync("git", ["init", "-q", repo], { timeout: 10_000 });
+  expect(init.status).toBe(0);
+  const doctor = spawnSync("bun", [mainEntry, "--json", "--cwd", repo, "doctor"], {
+    cwd: repo,
     encoding: "utf8",
     env: { ...process.env, WORKIT_DOCTOR_STALE_REGISTRY_CMD: path.join(scratch, "no-npm") },
   });

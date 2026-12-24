@@ -1249,12 +1249,30 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
 - `pr create` on a branch a recorded stack places on an open parent opens the
   PR against that parent when `--base` is absent, and refuses another `--base`
   with `not_stack_parent` and a `Retry as:` naming the parent. The stack's
-  bottom branch, and a branch in no stack, choose their base as before.
+  bottom branch, and a branch in no stack, choose their base as before. A
+  parent whose PR merged is no base, also before `stack sync` records it: the
+  PR opens on the branch that PR merged into (the trunk, a branch below, or
+  another branch such as `develop`), with a note; when that branch is gone it
+  is refused with `parent_base_gone`. When a lookup fails the parent stays the
+  base and the output says so.
+- A merge record belongs to a PR and a head commit, not to a branch name. When
+  a landed branch is made again, `stack plan --name <stack>` plans it as a new
+  branch once it has its own PR or another branch is built on it. Until then,
+  and for a commit forgotten on a landed branch, the record stays, the rest of
+  the stack still lands, and `plan`, `status`, `sync` and `land` name the work
+  in a note (`notes` in `--json`; `land` is then not `complete`). A head the
+  forge rebased or amended before the merge is not new work. A PR lookup that
+  fails keeps the record and says so; the plan is refused when another branch
+  is built on the unread work.
 - `sync` restacks each remaining branch onto its parent after a merge (squash
   merges always need this), in the worktree that has it checked out or a
   temporary one, never moving your checkout. A restacked branch must carry the
   same change, or it is `blocked` with `content_changed` and stays local
-  unless you pass `--force <branch>`. On a conflict, resolve,
+  unless you pass `--force <branch>`. When the child holds commits of a branch
+  below it, the refusal names them: once they have landed, `--force` is enough;
+  if not, look at them first, for they go out with the child. A commit made on
+  the child meanwhile stays in it. The branch must be judged again
+  unless `workit ledger check` still accepts the verdict on its old head. On a conflict, resolve,
   `git rebase --continue`, then `workit stack sync` again. Branches with merge
   commits are refused.
 - `sync` also notices a parent landed by squash on its own (its change has
@@ -1276,8 +1294,9 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
 - `land` re-reads a PR whose mergeability the forge is still computing, as
   `pr merge` does; still unknown, it stops at `not_ready` with `babysit:
   "wait-forge"` in `stoppedAt`: wait a minute and land again.
-- A restacked branch with the same patch-id and diff keeps its verdict; CI
-  always runs again.
+- A restacked branch with the same patch-id and diff keeps its verdict, also
+  when its new base changed other lines of the same files and the rebase was
+  clean; CI always runs again.
 - After a parent PR lands by squash, run `workit stack restack`. A squash
   merge leaves the child carrying the parent's pre-squash commits, so a plain
   rebase onto the trunk would replay them. `restack` reads the merge from the

@@ -10,6 +10,7 @@ import {
   fixture,
   makeForgeRepo,
   replayRunner,
+  replyError,
   type Call,
   type ForgeRepo,
   type Reply,
@@ -72,7 +73,9 @@ const entry = (branch: string, parent: string) => ({
 });
 
 /** feature/a on main, feature/x on feature/a, recorded as stack `s`. */
-const setup = (options: { stacked?: boolean } = {}) => {
+const setup = (
+  options: { stacked?: boolean; parentPr?: "merged" | "unreadable"; into?: string } = {},
+) => {
   const repo = makeForgeRepo("github");
   repos.push(repo);
   repo.git("branch", "feature/a", "main");
@@ -84,7 +87,21 @@ const setup = (options: { stacked?: boolean } = {}) => {
     "GET repos/o/r": fixture("github/repo.json"),
     "GET repos/o/r/branches/main": fixture("github/branch-main.json"),
     "GET repos/o/r/rules/branches/main": fixture("github/rules-main.json"),
-    "graphql find": fixture("github/find-none.json"),
+    "graphql find": (call) => {
+      if (call.vars.head !== "feature/a" || !options.parentPr)
+        return fixture("github/find-none.json");
+      if (options.parentPr === "unreadable") return replyError("gh: HTTP 403: Forbidden");
+      const node = {
+        number: 11,
+        url: "https://github.com/o/r/pull/11",
+        state: "MERGED",
+        baseRefName: "main",
+        headRefName: "feature/a",
+        headRefOid: repo.git("rev-parse", "feature/a"),
+        headRepositoryOwner: { login: "o" },
+      };
+      return JSON.stringify({ data: { repository: { pullRequests: { nodes: [node] } } } });
+    },
     "POST repos/o/r/pulls": (call) => {
       base = call.vars.base ?? "";
       head = call.vars.head ?? "";
@@ -95,6 +112,13 @@ const setup = (options: { stacked?: boolean } = {}) => {
         head: { ref: head, sha: "{{HEAD}}" },
       });
     },
+    "GET repos/o/r/pulls/11": () =>
+      JSON.stringify({
+        number: 11,
+        state: "closed",
+        merged: true,
+        base: { ref: options.into ?? "main" },
+      }),
     "GET repos/o/r/pulls/12": () => pull("{{HEAD}}", head, base),
     "PATCH repos/o/r/pulls/12": () => pull("{{HEAD}}", head, base),
   };
@@ -194,4 +218,54 @@ test("Given the recorded parent branch was deleted locally and on origin, When p
   const result = await run(["pr", "create", "--title", "feat: x", "--body", "Why: y"], repo.cwd);
   expect(result.code, result.stderr).toBe(0);
   expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["main"]);
+});
+
+for (const [how, base] of [
+  ["without --base", []],
+  ["with --base main", ["--base", "main"]],
+] as const)
+  test(`Given the parent's PR merged and nobody ran stack sync, When pr create runs on x ${how}, Then the PR opens on the trunk and says why`, async () => {
+    const { repo, runner } = setup({ parentPr: "merged" });
+    const result = await run(
+      ["pr", "create", ...base, "--title", "feat: x", "--body", "Why: y"],
+      repo.cwd,
+    );
+    expect(result.code, result.stderr).toBe(0);
+    expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["main"]);
+    expect(result.stderr).toContain("feature/a merged as PR #11");
+  });
+
+test("Given the parent's PR cannot be looked up, When pr create --base main runs on x, Then it is still refused and says the lookup failed", async () => {
+  const { repo, runner } = setup({ parentPr: "unreadable" });
+  const result = await run(
+    ["pr", "create", "--base", "main", "--title", "feat: x", "--body", "Why: y"],
+    repo.cwd,
+  );
+  expect(result.code).toBe(3);
+  expect(result.stdout + result.stderr).toContain("not_stack_parent");
+  expect(result.stdout + result.stderr).toContain("could not be looked up");
+  expect(posted(runner.calls)).toEqual([]);
+});
+
+test("Given the parent merged into develop, not the trunk, When pr create runs on x, Then the PR opens on develop and --base main is refused", async () => {
+  const { repo, runner } = setup({ parentPr: "merged", into: "develop" });
+  repo.git("push", "-q", path.join(repo.root, "remote.git"), "main:refs/heads/develop");
+  repo.git("fetch", "-q", "origin");
+  const words = ["--title", "feat: x", "--body", "Why: y"];
+  const refused = await run(["pr", "create", "--base", "main", ...words], repo.cwd);
+  expect(refused.code).toBe(3);
+  expect(refused.stderr).toContain("--base develop");
+  expect(posted(runner.calls)).toEqual([]);
+  const result = await run(["pr", "create", ...words], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  expect(posted(runner.calls).map((call) => call.vars.base)).toEqual(["develop"]);
+});
+
+test("Given the parent merged into a branch that is gone, When pr create runs on x, Then it is refused naming that branch and opens nothing", async () => {
+  const { repo, runner } = setup({ parentPr: "merged", into: "develop" });
+  const result = await run(["pr", "create", "--title", "feat: x", "--body", "Why: y"], repo.cwd);
+  expect(result.code).toBe(3);
+  expect(result.stderr).toContain("parent_base_gone");
+  expect(result.stderr).toContain("merged into develop");
+  expect(posted(runner.calls)).toEqual([]);
 });

@@ -219,12 +219,12 @@ test("Given the MCP launcher sync, When the Codex agents dir is unwritable, Then
   mkdirSync(agents, { recursive: true });
   chmodSync(agents, 0o500);
   try {
-    expect(() => syncCodexAgents(root)).not.toThrow();
+    expect(() => syncCodexAgents(root, root)).not.toThrow();
     expect(readdirSync(agents)).toEqual([]);
   } finally {
     chmodSync(agents, 0o700);
   }
-  syncCodexAgents(root);
+  syncCodexAgents(root, root);
   expect(readdirSync(path.join(codexHome, "agents")).toSorted()).toEqual([
     "workit-babysitter.toml",
     "workit-decider.toml",

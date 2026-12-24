@@ -5,14 +5,19 @@ import { spawnSync } from "node:child_process";
 import { SUPPORT_MATRIX } from "@/packages/workit-core/src/core/support-matrix";
 
 /**
- * What a child keeps when a test strips WORKIT_* from its env: the run marker,
+ * What a child keeps when a test strips WORKIT_* from its env: what the store
+ * guard needs (store-guard.cjs, #1336), and the run marker,
  * so the child's grants and seal stay in the run's temp account home and its
  * writes to the real home's host settings are refused (#859). The children
  * that strip get a temp HOME or WORKIT_STATE_DIR of their own.
  */
-const RUN_ISOLATION_KEYS: ReadonlySet<string> = new Set(["WORKIT_TEST_RUN"]);
+const RUN_ISOLATION_KEYS: ReadonlySet<string> = new Set([
+  "WORKIT_TEST_RUN",
+  "WORKIT_TEST_REAL_STORE",
+  "WORKIT_TEST_STORE_LOG",
+]);
 
-/** Whether a test that strips Workit's env from a child drops `key` (never the run marker). */
+/** Whether a test that strips Workit's env from a child drops `key` (never those). */
 export const stripsWorkitKey = (key: string): boolean =>
   key.startsWith("WORKIT_") && !RUN_ISOLATION_KEYS.has(key);
 
