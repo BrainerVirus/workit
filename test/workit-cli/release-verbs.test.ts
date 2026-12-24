@@ -237,7 +237,10 @@ test("Given a finish interrupted at the push (tagged, not pushed), When finish r
   const allow = refusePush(repo);
   const first = await run(["release", "finish", "--json"], repo.cwd);
   expect(first.code).not.toBe(0);
-  expect(first.json().data).toMatchObject({ step: "push", resume: "workit release finish 1.0.0" });
+  expect(first.json().data).toMatchObject({
+    step: "push",
+    resume: `workit release finish --cwd ${repo.cwd} 1.0.0`,
+  });
   allow();
   const tagObject = repo.git("rev-parse", "v1.0.0");
   const develop = repo.git("rev-parse", "develop");

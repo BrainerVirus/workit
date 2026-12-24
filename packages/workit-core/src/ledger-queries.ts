@@ -7,6 +7,8 @@
 // ones. One that answers with StoredRows reads the newest lines first and knows
 // neither, which is why it is cheap: use it where the row itself is the answer.
 import fs from "node:fs";
+import { remoteKey } from "./core/remotes";
+import { redactRemote } from "./git/rev";
 import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
 import {
   HOLD_DECIDERS,
@@ -408,22 +410,30 @@ export const releaseRows = (cwd: string): StoredRow[] => {
 export const lastReleased = (cwd: string, tag: string): LedgerResult<StoredRow | null> =>
   newest(cwd, { types: ["released"] }, (row) => row.tag === tag);
 
+/** Whether two URLs name one repository: by their keys, else (one cannot be read) by their redacted text. */
+const sameRemote = (a: string, b: string): boolean => {
+  const [left, right] = [remoteKey(a), remoteKey(b)];
+  return left && right ? left === right : redactRemote(a) === redactRemote(b);
+};
+
 /**
- * The commit a release tag named when this repository last saw it published
- * (a push, a retag, or a release found out), or null when it never did. It
- * answers after the tag is gone here and on the remote.
+ * The commit a release tag named when this checkout last pushed or retagged it
+ * on the remote at `url`, or null when it never did (or `url` is null). It
+ * answers after the tag is gone here and there. Another remote's rows, and rows
+ * that name no URL, say nothing about this one.
  */
-export const publishedTagCommit = (cwd: string, tag: string): string | null => {
+export const publishedTagCommit = (cwd: string, tag: string, url: string | null): string | null => {
+  if (url === null) return null;
   const ref = `refs/tags/${tag}`;
   for (const row of releaseRows(cwd).toReversed()) {
+    if (typeof row.url !== "string" || !sameRemote(row.url, url)) continue;
     if (row.type === "release.retagged" && row.tag === tag && typeof row.to === "string")
       return row.to;
     if (row.type !== "release.pushed" || !Array.isArray(row.refs)) continue;
     const pushed = row.refs.find((entry: { ref?: unknown } | null) => entry?.ref === ref);
     if (typeof pushed?.sha === "string") return pushed.sha;
   }
-  const released = lastReleased(cwd, tag);
-  return released.ok && typeof released.value?.head === "string" ? released.value.head : null;
+  return null;
 };
 
 // ---------------------------------------------------------------------------

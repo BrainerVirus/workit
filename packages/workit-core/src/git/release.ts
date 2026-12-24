@@ -16,7 +16,7 @@
 import { appendObserved, ledgerPath, withLedgerLock, type LedgerActor } from "../ledger";
 import { lastReleased, publishedTagCommit, releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
-import { personSteps, workitAt, workitWords } from "../core/person-command";
+import { personLine, personSteps, workitAt, workitWords } from "../core/person-command";
 import { vcsConfig } from "../core/vcs-config";
 import { trackBranchName } from "../core/release-tracks";
 import { resolveChangelogPaths } from "../core/changelog-gate";
@@ -61,6 +61,7 @@ import {
   parseRemoteUrl,
   pushRemoteName,
   pushUrl,
+  redactRemote,
   remoteRefTip,
   resolveRef,
 } from "./rev";
@@ -134,6 +135,12 @@ export const recordStep = (
   row: Record<string, unknown>,
 ): void => record(cwd, actor, { ...row, type: `release.${step}_${at}` });
 
+/** The push URL of `remote` as the ledger's rows write it; null without a single one. */
+const pushUrlOf = (cwd: string, remote: string | null): string | null => {
+  const raw = remote ? pushUrl(cwd, remote) : null;
+  return raw === null ? null : redactRemote(raw);
+};
+
 /**
  * Why a release tag the remote lacks is not made or pushed (error, unblock);
  * null when it is new. One this repository saw published was withdrawn: it only
@@ -146,7 +153,7 @@ export function standingRefusal(
   at: { tag: string; remote: string | null; production: string; again: readonly string[] },
 ): [string, string] | null {
   const { tag, remote, production, again } = at;
-  const was = publishedTagCommit(cwd, tag);
+  const was = publishedTagCommit(cwd, tag, pushUrlOf(cwd, remote));
   if (was) {
     const tip = remote ? resolveRef(cwd, `refs/remotes/${remote}/${production}`) : null;
     const back = tip !== null && git(cwd, ["merge-base", "--is-ancestor", was, tip]).ok;
@@ -307,9 +314,10 @@ export function releaseStart(
       `tag_exists: ${tag} already exists`,
       "start the next version instead",
     );
-  const was = publishedTagCommit(cwd, tag);
+  const url = pushUrlOf(cwd, pushRemoteName(cwd, line.production));
+  const was = publishedTagCommit(cwd, tag, url);
   if (was) {
-    const next = bumped(version);
+    const next = nextFree(cwd, line.tagPrefix, version, url);
     return failure(
       "blocked",
       `tag_exists: ${tag} was published at ${was.slice(0, 12)}; a release tag names one commit for ever, so start the next version`,
@@ -569,6 +577,18 @@ const bumped = (version: string): string | null => {
   return last ? `${last[1]}${Number(last[2]) + 1}` : null;
 };
 
+/** The next version after `version` when its tag is free (not here, never published at `url`), else null. */
+const nextFree = (
+  cwd: string,
+  prefix: string,
+  version: string,
+  url: string | null,
+): string | null => {
+  const next = bumped(version);
+  if (!next || resolveRef(cwd, `refs/tags/${prefix}${next}`)) return null;
+  return publishedTagCommit(cwd, `${prefix}${next}`, url) ? null : next;
+};
+
 /**
  * The section for `version` in `file` at `ref`: a `## [1.4.0]`, `## 1.4.0` or
  * `# [1.4.0](…)` heading (a `v` before the version is fine), up to the next
@@ -802,7 +822,7 @@ export function planReleaseFinish(
   const mergedIn = holder(line.production, releaseTip);
   const localTag = resolveRef(cwd, `refs/tags/${tag}`);
   // The next version, as commands: a release tag never names a second commit.
-  const next = bumped(version);
+  const next = nextFree(cwd, line.tagPrefix, version, pushUrlOf(cwd, remote));
   const underNext =
     branchTip && next
       ? personSteps([
@@ -847,7 +867,7 @@ export function planReleaseFinish(
             : underNext,
         );
     }
-    const was = publishedTagCommit(cwd, tag);
+    const was = publishedTagCommit(cwd, tag, pushUrlOf(cwd, remote));
     const landed = localTag !== null && published !== null && isAncestor(cwd, localTag, published);
     // The finish pushes its branches and tag at once, so a tag missing beside
     // its commit was taken off the remote (or never sent, by hand).
@@ -1690,8 +1710,9 @@ export function planReleasePackage(
   const raw = remote ? pushUrl(cwd, remote) : null;
   if (remote && !raw)
     return failure(
-      "not_found",
-      `${remote} has no single push URL, so whether it has ${tag} is unknown`,
+      "blocked",
+      `${remote} has no single push URL, so whether it has ${tag} is unknown; keep one`,
+      personLine(["git", "-C", path.resolve(cwd), "remote", "get-url", "--push", "--all", remote]),
     );
   let there: string | null = null;
   if (raw) {
@@ -1710,7 +1731,10 @@ export function planReleasePackage(
     return failure(
       "blocked",
       `tag_exists: ${remote} already has ${tag} at ${there.slice(0, 12)}; a release tag never moves, so release the next version`,
-      workitAt(cwd, "release package", [pkg.name, bumped(version) ?? "<next version>"]),
+      workitAt(cwd, "release package", [
+        pkg.name,
+        nextFree(cwd, pkg.tagNamespace, version, redactRemote(raw as string)) ?? "<next version>",
+      ]),
     );
   const standing = there ? null : standingRefusal(cwd, { tag, remote, production, again });
   if (standing) return failure("blocked", ...standing);

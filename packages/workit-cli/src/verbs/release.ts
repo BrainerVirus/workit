@@ -342,7 +342,10 @@ async function finish(argv: string[], io: Io): Promise<number> {
     io,
     `release finish ${plan.version}: merging, tagging, pushing and publishing ${plan.tag}; ${BACKGROUND_HINT}`,
   );
-  const resume = `workit release finish ${plan.version}${plan.track ? ` --track ${plan.track}` : ""}`;
+  const resume = workitAt(io.cwd, "release finish", [
+    plan.version,
+    ...(plan.track ? ["--track", plan.track] : []),
+  ]);
   const merged = progressFor(io).runSync(
     `Merging release ${plan.version} locally`,
     () => finishLocally(io.cwd, plan, actor),
@@ -367,7 +370,7 @@ async function finish(argv: string[], io: Io): Promise<number> {
       // A base moved since it was read: the push's own advice (a fast-forward)
       // cannot work on the merges made here; the finish itself merges it in.
       ...(pushed.error?.startsWith("non_fast_forward") || !pushed.unblock
-        ? { unblock: `${resume}  # goes on from here, and merges in what moved on the remote` }
+        ? { unblock: resume }
         : {}),
       data: { ...pushed.data, step: "push", resume },
     });

@@ -11,7 +11,7 @@ import { UNSAFE_TEXT } from "@workit-dev/core/src/approvals/inline";
 import { git, moveReleaseTag } from "@workit-dev/core/src/git/ops";
 import { recordReleased, recordStep, unfinishedStep } from "@workit-dev/core/src/git/release";
 import { planRetag, repointForgeRelease } from "@workit-dev/core/src/git/release-retag";
-import { parseRemoteUrl, resolveRef } from "@workit-dev/core/src/git/rev";
+import { parseRemoteUrl, redactRemote, resolveRef } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
 import { askOrCancel, cancelled } from "../prompt";
@@ -146,6 +146,7 @@ export async function releaseRetag(flags: ParsedFlags, io: Io, deps: GrantDeps):
       tag,
       version: plan.version,
       remote: plan.remote,
+      url: redactRemote(rawUrl),
       from: plan.from,
       to: plan.to,
       forgeRepointed: forge.repointed,

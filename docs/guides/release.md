@@ -175,10 +175,13 @@ two print a command that goes on, for this checkout, from any directory:
   have had it (a push cut short, a plain `git push`), so `release tag` and
   `release package` do not go on from it. The command deletes the local tag and
   runs the same call again, `--at` included.
-- `tag_withdrawn`: the remote had the tag and no longer does, here or not. Workit
-  reads the commit it named from its ledger: no verb publishes it on another one,
-  or again by itself. The command puts it back on its own commit; otherwise
-  release the next version. `release start` refuses a version already published.
+- `tag_withdrawn`: this checkout pushed or retagged the tag on this remote, and the
+  remote no longer has it. Workit reads the commit it named from its ledger: no
+  verb publishes it on another one, or again by itself. The command puts it back on
+  its own commit; when that commit is not here, release the next version.
+  `release start` refuses such a version too. Workit knows the remote by its push
+  URL (the ssh and https forms of one repository are the same): a renamed
+  repository or a new remote starts clean.
 - The remote cannot be read: nothing is merged, tagged or pushed. Run it again.
 
 What Workit cannot see: `release finish` goes on from its own local tag, also when

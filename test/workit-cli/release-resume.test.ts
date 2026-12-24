@@ -6,7 +6,8 @@ import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { grantsHome } from "@/packages/workit-core/src/autonomy";
-import { branchHold, readLedger } from "@/packages/workit-core/src/ledger";
+import { appendObserved, branchHold, readLedger } from "@/packages/workit-core/src/ledger";
+import { publishedTagCommit } from "@/packages/workit-core/src/ledger-queries";
 import { fixture, replayRunner, replyError, type Reply } from "@/test/shared/helpers/forge-replay";
 import {
   makeRemoteRepo,
@@ -197,7 +198,7 @@ posix(
     const first = await run(["release", "finish"], repo.cwd);
     expect(first.code).not.toBe(0);
     expect(first.json().error).toContain("non_fast_forward: origin/develop");
-    expect(first.json().unblock).toStartWith("workit release finish 1.0.0");
+    expect(first.json().unblock).toBe(`workit release finish --cwd ${repo.cwd} 1.0.0`);
     const second = await run(["release", "finish", "1.0.0"], repo.cwd);
     expect(second.code, second.text).toBe(0);
     expect(repo.remoteTip("develop")).toBe(repo.git("rev-parse", "develop"));
@@ -664,6 +665,159 @@ posix(
     const after = await run(["release", "finish", "1.0.0"], repo.cwd);
     expect(after.json().error).toContain("no release or hotfix branch for 1.0.0");
     expect(remoteTag(repo, "v1.0.0")).toBeNull();
+  },
+);
+
+/** A ledger row that says `tag` was pushed on `sha`, to `url` when there is one. */
+const pushedRow = (repo: RemoteRepo, tag: string, sha: string, url?: string) => {
+  const row = appendObserved(repo.cwd, {
+    type: "release.pushed",
+    actor: { session: "author-1", host: null, source: "test" } as never,
+    remote: "origin",
+    ...(url ? { url } : {}),
+    refs: [{ ref: `refs/tags/${tag}`, sha, previous: null, pushed: true }],
+  });
+  expect(row.ok).toBe(true);
+};
+
+const TAG = ["release", "tag", "v1.2.3"];
+const UNKNOWN = "1".repeat(40);
+
+posix(
+  "Given a tag pushed to one remote and gone here, When origin points at a new one, Then release tag and release start go on there, also once the old remote is gone",
+  async () => {
+    const { repo, at } = trunkRepo();
+    expect((await run(TAG, repo.cwd)).code).toBe(0);
+    repo.git("tag", "-d", "v1.2.3");
+    const fresh = path.join(repo.root, "fresh.git");
+    repo.git("init", "-q", "--bare", "-b", "main", fresh);
+    repo.git("remote", "set-url", "origin", fresh);
+    repo.git("push", "-q", "origin", "main");
+    const started = await run(["release", "start", "1.2.3"], repo.cwd);
+    expect(started.code, started.text).toBe(0);
+    const tagged = await run(TAG, repo.cwd);
+    expect(tagged.code, tagged.text).toBe(0);
+    expect(repo.git("ls-remote", fresh, "refs/tags/v1.2.3^{}")).toStartWith(at);
+    // A path is still known as itself, and as no other, after its repository went.
+    rmSync(repo.bare, { recursive: true });
+    commit(repo, "later.txt", "later\n");
+    pushedRow(repo, "v9.0.0", at, repo.bare);
+    expect(publishedTagCommit(repo.cwd, "v9.0.0", repo.bare)).toBe(at);
+    expect(publishedTagCommit(repo.cwd, "v9.0.0", fresh)).toBeNull();
+    expect(publishedTagCommit(repo.cwd, "v9.0.0", null)).toBeNull();
+  },
+);
+
+posix(
+  "Given a tag pushed over https and withdrawn, When release tag runs with the ssh form of that repository, Then it is tag_withdrawn; another repository there is not",
+  async () => {
+    const { repo, at } = trunkRepo();
+    sshForgeRemote(repo, "git@github.com:o/r.git");
+    pushedRow(repo, "v1.2.3", at, "https://github.com/o/other.git");
+    expect((await run(TAG, repo.cwd)).text).not.toContain("tag_withdrawn");
+    pushedRow(repo, "v1.2.3", at, "https://github.com/o/r.git");
+    const refused = await run(TAG, repo.cwd);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain("tag_withdrawn: origin had v1.2.3");
+  },
+);
+
+for (const row of ["released", "a push without its URL"])
+  posix(`Given only a row of ${row} for a tag, When release tag runs, Then it tags`, async () => {
+    const { repo, at } = trunkRepo();
+    if (row === "released")
+      appendObserved(repo.cwd, {
+        type: "released",
+        actor: { session: "author-1", host: null, source: "test" } as never,
+        version: "1.2.3",
+        tag: "v1.2.3",
+        head: UNKNOWN,
+        kind: "release",
+      });
+    else pushedRow(repo, "v1.2.3", UNKNOWN);
+    const done = await run(TAG, repo.cwd);
+    expect(done.code, done.text).toBe(0);
+    expect(remoteTag(repo, "v1.2.3")).toBe(at);
+  });
+
+posix(
+  "Given a tag published on this remote at a commit this checkout lacks, When release tag, finish or git push --release runs, Then each is refused without a command to put it back",
+  async () => {
+    const { repo } = trunkRepo();
+    pushedRow(repo, "v1.2.3", UNKNOWN, repo.bare);
+    const refusals = [await run(TAG, repo.cwd)];
+    repo.git("tag", "-a", "v1.2.3", "-m", "by hand");
+    refusals.push(await run(["git", "push", "--release", "v1.2.3"], repo.cwd));
+    const flow = await releaseRepo();
+    pushedRow(flow, "v1.0.0", UNKNOWN, flow.bare);
+    refusals.push(await run(["release", "finish"], flow.cwd));
+    for (const refused of refusals) {
+      expect(refused.code, refused.text).toBe(3);
+      expect(refused.json().error).toContain("tag_withdrawn: origin had");
+      expect(refused.json().unblock).not.toContain("git push");
+      expect(refused.json().unblock).not.toContain("tag -a");
+    }
+    expect(refusals[1].json().unblock).toStartWith("release the next version");
+    expect(remoteTag(repo, "v1.2.3")).toBeNull();
+  },
+);
+
+posix(
+  "Given a published tag that release retag moved, When it is withdrawn, Then the commit it moved to is the one that counts",
+  async () => {
+    const { repo, at } = trunkRepo();
+    pushedRow(repo, "v1.2.3", UNKNOWN, repo.bare);
+    appendObserved(repo.cwd, {
+      type: "release.retagged",
+      actor: { session: "author-1", host: null, source: "test" } as never,
+      tag: "v1.2.3",
+      url: repo.bare,
+      from: UNKNOWN,
+      to: at,
+    });
+    const refused = await run(TAG, repo.cwd);
+    expect(refused.json().error).toContain(`had v1.2.3 at ${at.slice(0, 12)}`);
+  },
+);
+
+posix(
+  "Given two push URLs, When release package runs, Then it is refused with the command that lists them",
+  async () => {
+    const { repo } = await packageRepo();
+    repo.git("remote", "set-url", "--add", "--push", "origin", repo.bare);
+    repo.git("remote", "set-url", "--add", "--push", "origin", path.join(repo.root, "two.git"));
+    const refused = await run(["release", "package", "pkg-a", "0.1.0"], repo.cwd);
+    expect(refused.code).toBe(3);
+    paste(repo, refused.json().unblock);
+    expect(refused.json().unblock).toContain("remote get-url --push --all origin");
+  },
+);
+
+for (const where of ["here", "published"])
+  posix(
+    `Given a published 1.0.0 and a v1.0.1 that is ${where}, When 1.0.0 is started, Then the refusal does not name 1.0.1`,
+    async () => {
+      const repo = flowRepo();
+      const at = repo.git("rev-parse", "main");
+      pushedRow(repo, "v1.0.0", at, repo.bare);
+      if (where === "here") repo.git("tag", "v1.0.1");
+      else pushedRow(repo, "v1.0.1", at, repo.bare);
+      const refused = await run(["release", "start", "1.0.0"], repo.cwd);
+      expect(refused.code).toBe(3);
+      expect(refused.json().unblock).toBe("start the next version instead");
+    },
+  );
+
+posix(
+  "Given a finish whose push fails, When it stops, Then the command that goes on names its checkout",
+  async () => {
+    const repo = await releaseRepo();
+    const allow = refusedOnce(repo, () => {});
+    const failed = await run(["release", "finish"], repo.cwd);
+    allow();
+    expect(failed.json().data.resume).toBe(`workit release finish --cwd ${repo.cwd} 1.0.0`);
+    paste(repo, failed.json().data.resume);
+    expect(remoteTag(repo, "v1.0.0")).toBe(repo.remoteTip("main"));
   },
 );
 

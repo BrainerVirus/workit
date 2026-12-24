@@ -2141,12 +2141,15 @@ export function executeReleasePush(
     const before = remoteRefTip(cwd, plan.rawUrl, ref.ref);
     if (!before.ok) return failure(before.code, before.error);
     previous.set(ref.ref, before.sha);
-    const was = ref.kind === "tag" && !before.sha ? publishedTagCommit(cwd, ref.name) : null;
+    const was =
+      ref.kind === "tag" && !before.sha ? publishedTagCommit(cwd, ref.name, plan.url) : null;
     if (was && was !== ref.sha)
       return failure(
         "blocked",
-        `tag_withdrawn: ${plan.remote} had ${ref.name} at ${was.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag names one commit for ever. The command puts it back there; else release the next version`,
-        personSteps(putTagBack(cwd, ref.name, was)),
+        `tag_withdrawn: ${plan.remote} had ${ref.name} at ${was.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag names one commit for ever${resolveRef(cwd, was) ? ". The command puts it back there; else release the next version" : ""}`,
+        resolveRef(cwd, was)
+          ? personSteps(putTagBack(cwd, ref.name, was))
+          : `release the next version: the commit of ${ref.name} is not in this checkout`,
       );
     if (before.sha === null || before.sha === ref.sha) continue;
     if (ref.kind === "tag")
