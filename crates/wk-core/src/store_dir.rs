@@ -40,16 +40,59 @@ impl Platform {
         }
     }
 
+    /// As Node's `path.join`, which also folds `.`, `..` and double
+    /// separators. A path that is no Unicode stays as it is spelled.
     fn join(self, base: OsString, names: &[&str]) -> OsString {
+        let separator = if self == Self::Windows { r"\" } else { "/" };
         let mut path = base;
         for name in names {
-            let ends = path.as_encoded_bytes().last();
-            if ends.is_some_and(|byte| !self.separates(*byte)) {
-                path.push(if self == Self::Windows { r"\" } else { "/" });
-            }
+            path.push(separator);
             path.push(name);
         }
-        path
+        match path.to_str() {
+            Some(text) => self.folded(text, separator).into(),
+            None => path,
+        }
+    }
+
+    fn folded(self, path: &str, separator: &str) -> String {
+        let is_separator = |c: char| c.is_ascii() && self.separates(c as u8);
+        let (root, rest) = self.split_root(path);
+        let below_root = rest.starts_with(is_separator);
+        let mut names: Vec<&str> = Vec::new();
+        for name in rest.split(is_separator) {
+            match name {
+                "" | "." => {}
+                ".." if names.last().is_some_and(|last| *last != "..") => {
+                    names.pop();
+                }
+                ".." if below_root => {}
+                name => names.push(name),
+            }
+        }
+        let start = if below_root { separator } else { "" };
+        format!(
+            "{}{start}{}",
+            root.replace('/', separator),
+            names.join(separator)
+        )
+    }
+
+    /// On Windows a drive (`C:`) or a share (`\\server\share`), which `..` does
+    /// not leave, and the rest.
+    fn split_root(self, path: &str) -> (&str, &str) {
+        let is_separator = |c: char| matches!(c, '/' | '\\');
+        let end = match path.as_bytes() {
+            _ if self != Self::Windows => 0,
+            [drive, b':', ..] if drive.is_ascii_alphabetic() => 2,
+            [b'/' | b'\\', b'/' | b'\\', ..] => path
+                .match_indices(is_separator)
+                .map(|(at, _)| at)
+                .nth(3)
+                .unwrap_or(0),
+            _ => 0,
+        };
+        path.split_at(end)
     }
 }
 
@@ -68,6 +111,7 @@ pub fn data_dir(
         var("HOME")
             .or_else(|| var("USERPROFILE"))
             .or_else(|| home.map(|home| home.as_os_str().to_owned()))
+            .filter(|home| !home.is_empty())
     };
     // The XDG spec says to ignore a relative path.
     let xdg = var("XDG_DATA_HOME").filter(|base| platform.is_absolute(base));
