@@ -19,9 +19,6 @@ export type Away = {
 type Env = NodeJS.ProcessEnv;
 
 const awayFile = (env: Env): string => path.join(stateDir(env), "away.json");
-/** When the person last typed something while away (epoch ms). */
-const typedFile = (env: Env): string => path.join(stateDir(env), "away.typed");
-
 const time = (value: unknown): string | null => {
   const at = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isNaN(at) ? null : new Date(at).toISOString();
@@ -38,15 +35,6 @@ export const readAway = (env: Env = process.env): Away | null => {
   }
 };
 
-const noteTyped = (env: Env): void => fs.writeFileSync(typedFile(env), String(Date.now()));
-const lastTypedAt = (env: Env): number => {
-  try {
-    return Number(fs.readFileSync(typedFile(env), "utf8")) || 0;
-  } catch {
-    return 0;
-  }
-};
-
 /** A second one keeps the start and changes the expected return. */
 export const setAway = (env: Env, until: string | null): Away => {
   const known = readAway(env);
@@ -57,32 +45,30 @@ export const setAway = (env: Env, until: string | null): Away => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(temp, `${JSON.stringify(away)}\n`);
   fs.renameSync(temp, file);
-  // The message that said so is the last one so far.
-  noteTyped(env);
   return away;
 };
 
-/** The one that ends it gets it; null when it was over already. */
+/** The one that ends it gets it; null when it was over already. Throws when it cannot be ended. */
 export const endAway = (env: Env): Away | null => {
   const away = readAway(env);
   const taken = `${awayFile(env)}.${randomUUID()}.tmp`;
   try {
     // Of two hooks at once only one can move it.
     fs.renameSync(awayFile(env), taken);
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
   }
   fs.rmSync(taken, { force: true });
-  fs.rmSync(typedFile(env), { force: true });
   return away;
 };
 
-/** The person typed something: the first message after half an hour of silence ends it, any other is noted. */
+/**
+ * The person typed something: half an hour after the start that ends it. So one
+ * who leaves a little later may still write, and one who is here is refused
+ * nothing for longer.
+ */
 export const typedWhileAway = (env: Env): Away | null => {
   const away = readAway(env);
-  if (!away) return null;
-  if (Math.abs(Date.now() - Math.max(lastTypedAt(env), Date.parse(away.since))) >= AWAY_MS)
-    return endAway(env);
-  noteTyped(env);
-  return null;
+  return away && Math.abs(Date.now() - Date.parse(away.since)) >= AWAY_MS ? endAway(env) : null;
 };

@@ -1,13 +1,13 @@
 // `workit away` (docs/specs/catch-up.md): the person says that they leave, and
 // the agent sets it for every session on this machine. `--end` when they say
-// they are back; else their first message after half an hour of silence ends it
+// they are back; else their first message later than half an hour after it ends it
 // (hooks/person-seen.ts). `--park` keeps a question or a step for them with the
 // piece it blocks, `--decided` lists a choice that can be undone. It allows
 // nothing: no grant, gate or approval reads it. Never from silence: inside a
 // host only the session that the person typed in within half an hour sets it.
 import { parseArgs } from "node:util";
 import { AWAY_MS } from "@workit-dev/core/src/catch-up";
-import { endAway, readAway, setAway } from "@workit-dev/core/src/catch-up-away";
+import { endAway, readAway, setAway, type Away } from "@workit-dev/core/src/catch-up-away";
 import { parseDuration } from "@workit-dev/core/src/duration";
 import { redactProse } from "@workit-dev/core/src/forge/redact";
 import { git } from "@workit-dev/core/src/git/ops";
@@ -26,9 +26,6 @@ const USAGE =
 
 const DAY_MS = 86_400_000;
 const WHAT_MAX = 200;
-/** An undo command is listed whole or not at all. */
-const UNDO_MAX = 160;
-
 /** `2h`, `18:30` (the next one) or an ISO time, as ISO; null for anything else and for the past. */
 const untilOf = (value: string, now: number): string | null => {
   const clock = /^([01]?\d|2[0-3]):([0-5]\d)$/u.exec(value);
@@ -71,11 +68,20 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
         ),
       );
   }
-  const away = setAway(io.env, back);
+  let away: Away;
+  try {
+    away = setAway(io.env, back);
+  } catch (error) {
+    return emit(io, fail("unavailable", `could not set it: ${(error as Error).message}`));
+  }
   // The state is what counts: a repository without a ledger only has no row of it.
   appendObserved(io.cwd, { type: "away.set", ...away, actor });
   if (!actor.session)
-    return emit(io, ok({ away }), () => "you are away: the agents go on and ask nothing");
+    return emit(
+      io,
+      ok({ away }),
+      () => "you are away: the agents go on and ask nothing; back: workit away --end",
+    );
   // Said here, so the next hook of this session need not.
   awayNote(hookInput(io, actor));
   const next = wayOn(io.cwd, actor.session);
@@ -83,7 +89,18 @@ const set = (io: Io, actor: LedgerActor, until: string | undefined): number => {
 };
 
 const end = (io: Io, actor: LedgerActor): number => {
-  const away = endAway(io.env);
+  let away: Away | null;
+  try {
+    away = endAway(io.env);
+  } catch (error) {
+    return emit(
+      io,
+      fail(
+        "unavailable",
+        `could not end it, the user still counts as away: ${(error as Error).message}`,
+      ),
+    );
+  }
   if (away) appendObserved(io.cwd, { type: "away.ended", since: away.since, actor });
   return emit(io, ok({ ended: away }), () =>
     away ? "the user is back; what waits for them: workit catch-up" : "nobody was away",
@@ -123,6 +140,27 @@ const published = (cwd: string, branch: string | null): string | null => {
   return pushed.value || refs.stdout.split("\n").includes(branch) ? `${branch} was pushed` : null;
 };
 
+const REVERT = /^git revert (?:--no-edit )?([0-9a-f]{40}|[0-9a-f]{64})$/u;
+const MOVE_BACK =
+  /^git update-ref (refs\/heads\/[\w./-]+) ([0-9a-f]{40}|[0-9a-f]{64}) ([0-9a-f]{40}|[0-9a-f]{64})$/u;
+
+/**
+ * Whether `command` can undo a choice on `branch` and never drop what came
+ * after it: the revert of one commit of the branch, or a move of the branch
+ * that names its tip of now, which git refuses once the branch moved on.
+ */
+const undoes = (cwd: string, branch: string, command: string): boolean => {
+  const has = (commit: string) =>
+    git(cwd, ["merge-base", "--is-ancestor", commit, `refs/heads/${branch}`]).ok;
+  const reverted = REVERT.exec(command)?.[1];
+  if (reverted) return has(reverted);
+  const [, ref, to, tip] = MOVE_BACK.exec(command) ?? [];
+  const now = git(cwd, ["rev-parse", "--verify", `refs/heads/${branch}`]);
+  return (
+    ref === `refs/heads/${branch}` && now.ok && now.stdout.trim() === tip && to !== tip && has(to)
+  );
+};
+
 const decide = (
   io: Io,
   actor: LedgerActor,
@@ -131,17 +169,24 @@ const decide = (
   const command = undo.trim();
   if (!what.trim() || !command)
     return emit(io, fail("invalid_input", "--decided needs the choice and its --undo command"));
-  if (/\p{Cc}/u.test(command) || command.length > UNDO_MAX || redactProse(command) !== command)
-    return emit(
-      io,
-      fail("invalid_input", `--undo takes one line of at most ${UNDO_MAX} characters, no secret`),
-    );
   const parked = { unblock: 'park it: workit away --park "<question>" --recommend "<answer>"' };
   if (!readAway(io.env))
     return emit(io, fail("blocked", "the user is here: ask, or go on as usual"));
   const branch = currentBranch(io.cwd);
   const refused = published(io.cwd, branch);
-  if (refused) return emit(io, fail("blocked", `${refused}: only the user takes that`, parked));
+  if (refused || !branch)
+    return emit(io, fail("blocked", `${refused}: only the user takes that`, parked));
+  if (!undoes(io.cwd, branch, command))
+    return emit(
+      io,
+      fail(
+        "invalid_input",
+        "--undo takes only what cannot drop later work, with full commit ids of this branch",
+        {
+          unblock: `commit the choice by itself, then --undo "git revert --no-edit <its full id>", or "git update-ref refs/heads/${branch} <the commit before> <the tip now>"`,
+        },
+      ),
+    );
   const clean = (text: string) => cut(redactProse(quoted(text).trim()), WHAT_MAX);
   const row = appendObserved(io.cwd, {
     type: "decided",

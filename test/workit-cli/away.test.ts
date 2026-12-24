@@ -1,8 +1,8 @@
 // `workit away`: only after the person's own message, what it says and records,
 // `--park`, `--decided` with its undo command, and how the catch-up lists them.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -116,21 +116,25 @@ test("Given a parked question, Then the catch-up has it with the recommendation 
   expect((await run(cwd, ["--agent"], "s-a", "catch-up")).out).toContain("(blocks: button)");
 });
 
-const choose = (cwd: string, undo = "git revert --no-edit a1b2c3d4", what = "kept the old name") =>
-  run(cwd, ["--decided", what, "--undo", undo]);
+/** A commit on the checked-out branch: its full id. */
+const commit = (cwd: string): string => {
+  git(cwd, "commit", "-qm", "docs: a", "--allow-empty");
+  return git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
+};
+const choose = (cwd: string, undo = `git revert --no-edit ${commit(cwd)}`) =>
+  run(cwd, ["--decided", "kept the old name", "--undo", undo]);
 
 test("Given a choice inside an unpublished branch, Then the person gets it with its whole undo command, and only while they are away", async () => {
   const cwd = repo();
   const here = await choose(cwd);
   expect([here.code, rows(cwd, "decided")]).toEqual([3, []]);
   await run(cwd, []);
-  expect((await choose(cwd)).code).toBe(0);
+  const undo = `git revert --no-edit ${commit(cwd)}`;
+  expect((await choose(cwd, undo)).code).toBe(0);
   const shown = (await run(cwd, [], "s-a", "catch-up")).out;
-  expect(shown).toContain(
-    "Decided for you\n  1. kept the old name   undo: git revert --no-edit a1b2c3d4\n",
-  );
+  expect(shown).toContain(`Decided for you\n  1. kept the old name   undo: ${undo}\n`);
   expect((await run(cwd, ["--agent"], "s-a", "catch-up")).out).toContain(
-    '"kept the old name" (undo: git revert --no-edit a1b2c3d4) [feature/x]',
+    `"kept the old name" (undo: ${undo}) [feature/x]`,
   );
 });
 
@@ -149,10 +153,53 @@ test("Given a branch that was pushed, or the trunk, Then the choice is refused a
   expect(rows(cwd, "decided")).toEqual([]);
 });
 
-test("Given an undo command that would be cut, spans lines or holds an address, Then it is refused whole", async () => {
+test("Given an undo that could drop later work, Then it is refused; one that names the exact tip is taken, and git refuses it once the branch moved", async () => {
   const cwd = repo();
   await run(cwd, []);
-  for (const undo of ["", `git ${"x".repeat(200)}`, "git a\ngit b", "mail bob@example.com"])
+  const before = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
+  const tip = commit(cwd);
+  const elsewhere = "a1".repeat(20);
+  for (const undo of [
+    "",
+    "git reset --hard HEAD~1",
+    `git reset --hard ${before}`,
+    "git reset --keep HEAD~1",
+    "git revert HEAD",
+    "git revert --no-edit HEAD~1",
+    `git revert ${tip.slice(0, 8)}`,
+    `git revert ${elsewhere}`,
+    `git revert ${tip}; rm -rf .`,
+    `git revert ${tip}\nrm a`,
+    "git push --force origin feature/x",
+    `git branch -f feature/x ${before}`,
+    "git clean -fd",
+    "rm a.txt",
+    `git update-ref refs/heads/feature/x ${before}`,
+    `git update-ref refs/heads/feature/x ${before} ${before}`,
+    `git update-ref refs/heads/main ${before} ${tip}`,
+  ])
     expect((await choose(cwd, undo)).code, undo).toBe(2);
   expect(rows(cwd, "decided")).toEqual([]);
+  const undo = `update-ref refs/heads/feature/x ${before} ${tip}`;
+  expect((await choose(cwd, `git ${undo}`)).code).toBe(0);
+  const later = commit(cwd);
+  expect(git(cwd, ...undo.split(" ")).status).not.toBe(0);
+  expect(git(cwd, "rev-parse", "HEAD").stdout.toString().trim()).toBe(later);
+});
+
+test("Given a state directory that cannot be written, Then --end says so and fails, and it still holds", async () => {
+  const cwd = repo();
+  await run(cwd, []);
+  const renamed = spyOn(fs, "renameSync").mockImplementation(() => {
+    throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" });
+  });
+  try {
+    const { code, out, err } = await run(cwd, ["--end"]);
+    expect([code === 0, out]).toEqual([false, ""]);
+    expect(err).toContain("could not end it");
+  } finally {
+    renamed.mockRestore();
+  }
+  expect(isAway(cwd)).toBe(true);
+  expect(rows(cwd, "away.ended")).toEqual([]);
 });
