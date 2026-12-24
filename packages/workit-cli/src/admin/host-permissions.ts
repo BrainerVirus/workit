@@ -98,6 +98,17 @@ const RETIRED_CLAUDE_ASK: readonly string[] = [
   "Bash(workit * --overwrite-unintegrated*)",
   ...WORKIT_USER_ONLY.map((words) => `Bash(workit * ${words.join(" ")}*)`),
 ];
+/** Verbs a Workit version allowed and a later one removed (`policy`, `evidence`: 4.0). */
+const REMOVED_VERBS = ["policy", "evidence"] as const;
+/** Their dead allow rules: dropped, like the retired ask globs, only where the record says Workit added them. */
+const RETIRED_CLAUDE_ALLOW: readonly string[] = REMOVED_VERBS.map(
+  (verb) => `Bash(workit ${verb} *)`,
+);
+/** The retired entries per Claude Code list, for the drop, the record and uninstall. */
+const RETIRED_CLAUDE: Readonly<Record<string, readonly string[]>> = {
+  "permissions.allow": RETIRED_CLAUDE_ALLOW,
+  "permissions.ask": RETIRED_CLAUDE_ASK,
+};
 const AUTO_MODE_ENVIRONMENT =
   "Org-specific CLIs: workit — the user's delivery CLI. Its push, pr merge, release and PR-thread verbs run only under per-workspace grants and non-author verdicts the user configured in the Workit config dir, outside the agent's reach.";
 /** The environment line before it stopped naming ~/.config/workit (wrong on Windows); a refresh replaces it. */
@@ -408,13 +419,16 @@ const dropPrior = (config: Json, host: JsonHost): void => {
   }
 };
 
-/** Drop the retired ask globs Workit itself wrote (`ownedAsk`); a user's same entry stays. */
-const dropRetired = (config: Json, ownedAsk: readonly string[]): void => {
-  const retired = new Set(RETIRED_CLAUDE_ASK.filter((entry) => ownedAsk.includes(entry)));
-  const at = valueAt(config, "permissions.ask");
-  const list = at?.parent[at.key];
-  if (at && retired.size && Array.isArray(list))
-    at.parent[at.key] = list.filter((entry) => !retired.has(entry as string));
+/** Drop the retired rules Workit itself wrote (its record names them); a user's same entry stays. */
+const dropRetired = (config: Json, previous: OwnedEntries | undefined): void => {
+  for (const [dotted, entries] of Object.entries(RETIRED_CLAUDE)) {
+    const owned = ownedList(previous, dotted);
+    const retired = new Set(entries.filter((entry) => owned.includes(entry)));
+    const at = valueAt(config, dotted);
+    const list = at?.parent[at.key];
+    if (at && retired.size && Array.isArray(list))
+      at.parent[at.key] = list.filter((entry) => !retired.has(entry as string));
+  }
 };
 
 /** The deny entries at `dotted`: a list's strings or edit deny rules, or a pattern map's keys set to "deny". */
@@ -536,7 +550,7 @@ function mergeClaudeSettings(settings: Json, shell: string | null, input: MergeI
           "autoMode.allow": [...(input.skip["autoMode.allow"] ?? []), AUTO_MODE_ALLOW],
         }
       : input.skip;
-  dropRetired(config, ownedList(previous, "permissions.ask"));
+  dropRetired(config, previous);
   dropStaleDeny(config, "claude-code", deny, ownedList(previous, DENY_AT["claude-code"]));
   const error =
     appendList(config, "permissions.allow", CLAUDE_ALLOW, owned, [], skip) ??
@@ -680,7 +694,10 @@ const offeredAt = (host: JsonHost, dotted: string): ReadonlySet<string> =>
   new Set([
     ...(STATIC_LISTS[host][dotted] ?? []),
     ...(PRIOR_ENTRIES[host][dotted] ?? []),
-    ...(host === "claude-code" && dotted === "permissions.ask" ? RETIRED_CLAUDE_ASK : []),
+    ...(host === "claude-code" ? (RETIRED_CLAUDE[dotted] ?? []) : []),
+    ...(host === "cursor" && dotted === "permissions.allow"
+      ? REMOVED_VERBS.map((verb) => `Shell(workit ${verb})`)
+      : []),
   ]);
 
 /** The containers a merge may create, per host. */
@@ -1308,7 +1325,7 @@ export function applyHostPermissions(
 }
 
 /**
- * `owned` without the retired ask globs the write dropped, and without the
+ * `owned` without the retired rules the write dropped, and without the
  * native deny entries the file no longer holds (a moved path's), so a user
  * who adds the same entry later never has it removed as Workit's.
  */
@@ -1322,13 +1339,13 @@ const forgetDropped = (owned: OwnedEntries, change: PermissionChange): OwnedEntr
   }
   if (!isRecord(after)) return owned;
   const lists = { ...owned.lists };
-  const ask = lists["permissions.ask"];
-  if (change.host === "claude-code" && ask) {
-    const present = new Set(stringList(valueFrom(after, "permissions", "ask")));
-    lists["permissions.ask"] = ask.filter(
-      (entry) => !RETIRED_CLAUDE_ASK.includes(entry) || present.has(entry),
-    );
-  }
+  if (change.host === "claude-code")
+    for (const [dotted, retired] of Object.entries(RETIRED_CLAUDE)) {
+      const mine = lists[dotted];
+      if (!mine) continue;
+      const present = new Set(stringList(valueFrom(after, ...dotted.split("."))));
+      lists[dotted] = mine.filter((entry) => !retired.includes(entry) || present.has(entry));
+    }
   const host = change.host;
   for (const dotted of [DENY_AT[host], LEGACY_DENY_AT[host]]) {
     const deny = dotted ? lists[dotted] : undefined;
