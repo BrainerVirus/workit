@@ -290,9 +290,9 @@ const HOOK_ENTRIES = [
 // 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
 // merge gate's rule for what ends a failed review stayed under it.
 // What waits is said once (2026-12-24, Bun 1.4.5): the mark of a session, both texts of the rule, the
-// `Settled:` line and the note that names an item once take core run to 766,673 B. The ceiling is core
+// `Settled:` line and the note that names an item once take core run to 768,919 B. The ceiling is core
 // run plus 2 KiB.
-const BUDGET = 768_721;
+const BUDGET = 770_967;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

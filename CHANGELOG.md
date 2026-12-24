@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - What waits for you is listed once, when it is new or changes, and Workit keeps it. An answer that settles it closes only that item
-- On OpenCode, the note about the model set on a spawn is no longer repeated
+- On OpenCode, the note about the model set on a spawn is no longer repeated in `claude-agent` sessions
 
 ## [4.1.0] - 2026-12-24
 

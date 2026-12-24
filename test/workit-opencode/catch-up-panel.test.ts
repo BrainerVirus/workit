@@ -29,6 +29,7 @@ const FULL = {
     { item: "b1b2c3d4e5f6", text: "Change the lab password", via: "text", piece: "storage" },
   ],
   expired: [],
+  settled: [],
   done: {
     since: ago(100),
     cut: false,

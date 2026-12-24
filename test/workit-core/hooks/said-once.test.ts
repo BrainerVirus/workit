@@ -1,9 +1,9 @@
 // What waits for the person is said once and kept by Workit
 // (docs/specs/say-once.md): the mark a session gets when it starts, what its
 // answers then change, how an item closes, and what the agent is told.
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import fs, { mkdirSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import path from "node:path";
 import {
   claudeCodeAdapter,
@@ -17,6 +17,7 @@ import {
   recordPersonSeen,
   recordRunAsks,
   reopenSince,
+  saidOnce,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
@@ -158,9 +159,8 @@ test("Given an open item, When an answer says only that it waits for the answer,
     "I’ll wait for your answers to those.",
     "Espero tu respuesta.",
     "The button is still open, so I'll wait for your answer on that.",
-    "I'll wait for your answers on the button and the password.",
-    "Both are still open: the lab password and the button.",
-    "I'll do nothing else until you decide the button and the lab password.",
+    "The lab password is still open.",
+    "I'll do nothing else until you decide the lab password.",
     "Understood — I’ll wait for your decisions on the remaining items.",
   ])
     expect(asked(waits), waits).toEqual([]);
@@ -172,6 +172,7 @@ test("Given an open item, When an answer says only that it waits for the answer,
     // Words of the open items, for something else.
     "I need your decision on the password.",
     "I'll wait for your answer on the button password.",
+    "I'll wait for your answer on the password of the button.",
     "I'll wait for your answer on the lab server.",
     "I'll do nothing else until you decide the server region.",
     "Should I wait for your answer on that?",
@@ -382,6 +383,52 @@ for (const { name, adapter, file } of [
     }
     expect(turn("now")).toBe(2);
   });
+
+test("Given a session that says items once, When its directory moves to where Workit keeps nothing, Then it is told once to list all there, gets the older text there, and hears when it is back", () => {
+  const kept = repo();
+  const bare = repo();
+  rmSync(path.join(bare, ".git", "workit"), { recursive: true });
+  const outside = tempRoot("workit-said-once-none-");
+  roots.push(outside);
+  const say = (name: string, cwd: string, extra: Record<string, unknown>) =>
+    hookOutput(
+      dispatchHook(
+        claudeCodeAdapter,
+        fixture("claude-code", name, cwd, { session_id: "moves", ...extra }),
+        {},
+      ),
+    );
+  const prompt = (cwd: string) => say("user-prompt-submit", cwd, { prompt: "go on" });
+  const start = (cwd: string, source: string) => say("session-start-compact", cwd, { source });
+  start(kept, "startup");
+  expect(prompt(kept)).not.toContain("**Needs you**");
+  for (const none of [bare, outside]) {
+    expect(prompt(none)).toContain("all that still waits for the user, also from before");
+    expect(prompt(none)).not.toContain("**Needs you**");
+    // In git the start of a session makes a store: from then on its items are kept there too.
+    const text = start(none, "compact");
+    expect(text).toContain(none === bare ? "Workit keeps it" : "repeating all that is still open");
+    expect(prompt(none === bare ? none : kept)).toContain("only what is new");
+    expect(prompt(kept)).not.toContain("**Needs you**");
+    expect(start(kept, "compact")).toContain("Workit keeps it");
+  }
+});
+
+test("Given a mark that nobody can refresh, When a day went by, Then the session's rule stays", () => {
+  const { input } = session();
+  const marks = path.join(process.env.WORKIT_STATE_DIR!, "said-once");
+  const old = new Date(Date.now() - 3 * 86_400_000);
+  for (const name of readdirSync(marks)) utimesSync(path.join(marks, name), old, old);
+  const touch = spyOn(fs, "utimesSync").mockImplementation(() => {
+    throw Object.assign(new Error("read-only"), { code: "EROFS" });
+  });
+  try {
+    expect(saidOnce(input)).toBe(true);
+    expect(touch).toHaveBeenCalled();
+  } finally {
+    touch.mockRestore();
+  }
+});
 
 test("Given a Claude Code session, When its directory moves to another repository, Then it has one rule: the text that it got is how its lists are read there", () => {
   const [first, second] = [repo(), repo()];

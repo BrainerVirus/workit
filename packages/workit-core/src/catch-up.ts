@@ -82,6 +82,8 @@ export type CatchUp = {
   needsYou: OpenAsk[];
   /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
   expired: OpenAsk[];
+  /** What an agent's `Settled:` line closed; counted with the probably answered. */
+  settled: OpenAsk[];
   done: {
     /** Where the count starts. */
     since: string;
@@ -632,10 +634,10 @@ const build = (
 
 /** What waits for the person, of `session` or of all. */
 const waiting = (rows: readonly StoredRow[], session: string | null) => {
-  const { open, expired } = asksIn(rows);
+  const { open, expired, settled } = asksIn(rows);
   const own = (asks: OpenAsk[]) =>
     session === null ? asks : asks.filter((ask) => ask.session === session);
-  return { needsYou: own(open), expired: own(expired) };
+  return { needsYou: own(open), expired: own(expired), settled: own(settled) };
 };
 
 export type CatchUpOptions = {

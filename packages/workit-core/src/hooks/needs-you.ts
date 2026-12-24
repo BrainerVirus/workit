@@ -210,31 +210,22 @@ const alike = (a: string, b: string): boolean =>
     (a.startsWith(b) || b.startsWith(a)));
 
 /**
- * "I'll wait for your answers on the name and the color": where items are said
- * once, that is about the open ones. Each thing that such a sentence names has to
- * be in the words of one of them; one that needs something may name nothing at
- * all. In doubt it is an ask of its own.
+ * "I'll wait for your answer on the color": where items are said once, that is
+ * about the open one. All that such a sentence names has to be in the words of
+ * one item, since words of two make a third question ("the color of the
+ * license"); one that needs something may name nothing at all.
  */
 const onlyWaits = (text: string, open: readonly OpenAsk[]): boolean => {
   if (/[?？]/.test(text)) return false;
-  const waits = WAITS.test(text);
-  const items = open.map((ask) => wordsIn(ask.text));
-  // What stands together is one thing: "database name" is not a database and a name.
-  let named: string[] = [];
-  for (const word of [...wordsIn(text.replace(/[,;:.]/g, " and ")), "and"]) {
-    if (!NAMES_NOTHING.has(word)) {
-      named.push(word);
-      continue;
-    }
-    const thing = named;
-    if (
-      thing.length &&
-      !(waits && items.some((own) => thing.every((each) => own.some((w) => alike(each, w)))))
-    )
-      return false;
-    named = [];
-  }
-  return true;
+  const named = wordsIn(text).filter((word) => !NAMES_NOTHING.has(word));
+  if (!named.length) return true;
+  return (
+    WAITS.test(text) &&
+    open.some((ask) => {
+      const own = wordsIn(ask.text);
+      return named.every((word) => own.some((each) => alike(word, each)));
+    })
+  );
 };
 
 /** The rows of what `list`, found in `via`, asks and leaves out of what `before` left open. */
@@ -565,7 +556,7 @@ const noteOf = (
       : []),
     ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
     also
-      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each. Do not list the others again: they stay open, and the user sees them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
+      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };

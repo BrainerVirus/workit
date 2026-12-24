@@ -57,10 +57,12 @@ const notedList = ({ noted }: CatchUp): string[] =>
 const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: string): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
-  const { open, expired } = read.value;
+  const { open, expired, settled } = read.value;
   // Six characters as shown; more of them when two items share those.
   const named =
-    done.length < 6 ? [] : [...open, ...expired].filter((ask) => ask.item.startsWith(done));
+    done.length < 6
+      ? []
+      : [...open, ...expired, ...settled].filter((ask) => ask.item.startsWith(done));
   const kept = readNotes(io.cwd, session);
   if (!kept.ok) return emit(io, fail(kept.code, kept.error));
   const notes = done.length < 6 ? [] : kept.value.filter(({ item }) => item.startsWith(done));
@@ -187,18 +189,19 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const shown = new Set(state.needsYou.map(({ item }) => item));
     hidden = [...asks.value.open.filter(({ item }) => !shown.has(item)), ...asks.value.expired];
   }
-  const { expired, needsYou, ...rest } = state;
+  const { expired, settled: closedByAgent, needsYou, ...rest } = state;
   const data = {
     ...rest,
     needsYou: needsYou.map(withId),
     expired: hidden?.length ?? expired.length,
-    ...(hidden ? { expiredGuesses: hidden.map(withId), settled: settled.map(withId) } : {}),
+    settled: closedByAgent.length,
+    ...(hidden ? { expiredGuesses: hidden.map(withId), settledAsks: settled.map(withId) } : {}),
   };
   return emit(io, ok(data), () => {
     if (values.noted) return notedList(state);
     const closed = settled.length
       ? [
-          "Settled, says the agent: --reopen <id> if one still waits",
+          "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",
           ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
         ]
       : [];
@@ -222,7 +225,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const stdout = io.terminals?.stdout;
     const style = createStyle({ stream: stdout, env: io.env, json: io.json });
     const lines = personLines(
-      hidden ? { ...state, expired: [] } : state,
+      hidden ? { ...state, expired: [], settled: [] } : state,
       wordsFor(configuredLocale()),
       stdout?.isTTY ? stdout.columns : undefined,
     );

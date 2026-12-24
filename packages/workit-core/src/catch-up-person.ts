@@ -3,7 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
-import { readable, shortId, type OpenAsk } from "./needs-you";
+import { readable, shortId } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
 export const MAX_LINES = 25;
@@ -104,9 +104,13 @@ export const returnLine = (state: CatchUp, words: Words): string => {
 };
 
 /** How many asks are not shown, and how to see them. */
-const hiddenLine = (expired: readonly OpenAsk[], words: Words): string[] => {
-  const answered = expired.filter((ask) => ask.answered).length;
-  return expired.length ? [words.hidden(answered, expired.length - answered)] : [];
+const hiddenLine = (
+  { expired, settled }: Pick<CatchUp, "expired" | "settled">,
+  words: Words,
+): string[] => {
+  const guesses = expired.filter((ask) => !ask.answered).length;
+  const answered = expired.length - guesses + settled.length;
+  return answered || guesses ? [words.hidden(answered, guesses)] : [];
 };
 
 /** What a check looks at, never its name. */
@@ -356,7 +360,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       asks.length ? "" : words.nothing,
       ...asks,
       ...(rest ? [`     ${words.more(rest)}`] : []),
-      ...hiddenLine(state.expired, words).map((line) => `  ${line}`),
+      ...hiddenLine(state, words).map((line) => `  ${line}`),
     ],
     3,
   );
@@ -430,7 +434,7 @@ const panelSections = (
     text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
     ...(recommend ? { note: words.recommend(plain(recommend, letters)) } : {}),
   }));
-  const hidden = hiddenLine(state.expired, words).map((text) => ({ text }));
+  const hidden = hiddenLine(state, words).map((text) => ({ text }));
   const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
   const running = piecesOf(state.running).map((item) =>
     runningLine(item, state.now, words, letters),

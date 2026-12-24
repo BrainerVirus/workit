@@ -57,7 +57,7 @@ import { compactionRequest, recapAfterCompaction, recordCompaction } from "./com
 import { overviewOnReturn } from "./catch-up-show";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
-import { markSaidOnce, saidOnce } from "./said-once";
+import { markSaidOnce, ruleHere, saidOnce } from "./said-once";
 import {
   forgetNote,
   openAsksNote,
@@ -406,6 +406,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           : turn;
       const decision = [
         promptNudge(input, event.prompt),
+        ruleHere(input),
         asks,
         overview?.note ?? null,
         awayNote(input),

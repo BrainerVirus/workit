@@ -86,7 +86,7 @@ them, per session, in the ledger:
 - you answer it in the question tool;
 - your answer in the chat settled it: the agent ends its next answer with a line such as
   `Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
-  wrong: `workit catch-up --expired` keeps what was closed so, with the agent's words, and
+  wrong: `workit catch-up` counts what was closed so, `--expired` lists it with the agent's words, and
   `--reopen <id>` opens it again. On OpenCode, undoing your message opens it too;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since

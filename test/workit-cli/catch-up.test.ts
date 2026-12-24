@@ -217,7 +217,7 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   expect((await run(root, "s-a", [])).out).not.toContain("hidden");
 });
 
-test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, no line counts it, and --reopen opens it again", async () => {
+test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {
   const root = repo();
   const actor = { host: "claude_code", session: "s-a", agentId: null };
   appendHookObserved(root, { type: "person.seen", actor });
@@ -229,12 +229,17 @@ test("Given an item that an agent's answer settled, When --expired runs, Then it
     how: "said",
     answer: "none, all still open",
   });
-  expect((await run(root, "s-a", [])).out).not.toContain("hidden");
+  expect((await run(root, "s-a", [])).out).toContain(
+    "1 probably answered hidden: workit catch-up --expired",
+  );
   expect((await run(root, "s-a", ["--expired"])).out).toContain(
-    "Settled, says the agent: --reopen <id> if one still waits\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
+    "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
   );
   const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
-  expect(data).toMatchObject({ settled: [{ id: "a1b2c3", settled: "none, all still open" }] });
+  expect(data).toMatchObject({
+    settled: 1,
+    settledAsks: [{ id: "a1b2c3", settled: "none, all still open" }],
+  });
   expect((await run(root, "s-a", ["--reopen", "ffffff"])).err).toContain("--reopen takes the id");
   expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
   expect((await run(root, "s-a", [])).out).toContain("Blue or green?");

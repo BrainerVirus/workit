@@ -59,23 +59,23 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 
 ## The rule
 
-1. **Said once.** An item goes under **Needs you** when it is new, or when its words, facts or recommendation change. An answer with nothing new has no list. All of them come only when the person asks, not because the work stops: in a talk of questions and answers all that is left waits for them at each turn. An agent that stops to wait may say so in a sentence. What stays open is in the panel, `workit catch-up`, the catch-up on return, the recap and the note after 6 messages.
+1. **Said once.** An item goes under **Needs you** when it is new, or when its words, facts or recommendation change. An answer with nothing new has no list. All of them come only when the person asks, not because the work stops: in a talk of questions and answers all that is left waits for them at each turn. An agent that stops to wait may say so in a sentence. What stays open is in `workit catch-up`, the catch-up after an absence, the recap and the note after 6 messages, and in OpenCode Desktop in the panel. **The limit:** on a host without a panel (Codex, a terminal) the person sees an item in the list that first had it, and then only there; no line stands on the screen all the time.
 2. **Workit has it.** The panel, `workit catch-up`, a handoff, the recap after a compaction and a new session show what is open, as before. A list that leaves an item out says nothing about it, nor does "nothing needs you".
 3. **The agent hears of an item once.** At the person's next message it gets the id and the words of those it was not told of, and the ids alone of the others. The same note says how to close one and to put the id before one that it lists again, so none of that is in the always-loaded contract. After a compaction, a resume or an undo it gets all again.
 4. **Closing.** The agent says which the message settled, in the last lines of its answer, one line for each: `Settled: license is MIT [a1b2c3]`. The stop hook reads them. Only an item that was open when the person last wrote can be closed so.
    **In doubt an item stays open**: a needless reminder is cheap, a lost question is not. So the form decides and never the words, which would need a list of "still open" in every language: words, then one id in brackets at the end of the line. Two ids in a line, text behind the id, a line in the middle, in a code block or a quote, or the end of an answer that was cut close nothing.
-   A line can still be wrong in the right form ("none, all open [a1b2c3]"). So `workit catch-up --expired` keeps what was closed this way, with those words, and `--reopen <id>` opens it again. `workit catch-up --done <id>` stays for the terminal and for facts. The question tool, a merge and a release close as before.
+   A line can still be wrong in the right form ("none, all open [a1b2c3]"). So it counts in the line of the probably answered ones, `workit catch-up --expired` has it with those words, `--reopen <id>` opens it again and `--done <id>` ends the count. `workit catch-up --done <id>` stays for the terminal and for facts. The question tool, a merge and a release close as before.
 5. **Forgotten.** An item that nobody closed or repeated during 6 messages of the person goes to the count line, and the agent hears of it once, so that it can list it again. `--expired` lists it. Never silently away.
 6. **Taken back.** On OpenCode, when the person undoes their message, what the answers after it closed is open again, and the agent is told of all that is open. Claude Code and Codex tell a hook nothing of a rewind that we know of: there `--reopen` is the way.
 
-**Which rule a session knows.** The contract's text and the way its lists are read go together, by one mark of the session, set when it starts. It lies in the state dir, not in a repository's store (`said-once/`, [file locations](../agents/file-locations.md#state-markers)): a session that changes to another repository still knows one rule. `workit gc` removes it 30 days after its last use. A session without the mark began before this rule, or where Workit kept nothing: it gets the old text ("repeating all that is still open") and its lists still hide what they leave out. Each item's row says under which rule it was asked, so every reader agrees.
+**Which rule a session knows.** The contract's text and the way its lists are read go together, by one mark of the session, set when it starts. It lies in the state dir, not in a repository's store (`said-once/`, [file locations](../agents/file-locations.md#state-markers)): a session that changes to another repository still knows one rule. Where Workit keeps nothing (outside git, or a repository without its store) an item would stand only once in the chat. So there the older text and reader hold, and at the next message the agent is told once to list all that waits, and once more when it is back. In git the next start, resume or compaction of a session on Claude Code or Codex makes the store. `workit gc` removes it 30 days after its last use. A session without the mark began before this rule, or where Workit kept nothing: it gets the old text ("repeating all that is still open") and its lists still hide what they leave out. Each item's row says under which rule it was asked, so every reader agrees.
 
 **Notes.** One whose text the session's history still holds is not sent again. Only a `claude-agent` session of OpenCode has notes in its history; for another provider they are a part of the one request after the event, no history has them, and each event sends its own. It is for notes that state something (the model of a spawn, the offer of old tasks, the switch after a usage limit), never for events ("the user is back"): the same words can be news.
 
 **New words.** A new item that asks nearly the same as an open one takes its place under the same id, with the earlier words kept ([strictly](catch-up.md#questions-in-and-out), `needs-likeness.ts`).
 In a session of the older rule that needs a whole list that no longer has the old one; here a list lacks everything that did not change, so only an old one in the same list keeps the two apart. Any other new words need the id.
 
-**Waiting is no question.** While an item is open, "I'll wait for your answer on that" is about that item, and is not taken for a guess (`?`): a sentence made only of such words, or one that waits and names only what the open items name ("I'll wait for your answers on the name and the color"). One that names anything else ("your decision on the database name"), or that needs something it names, is an ask of its own. Before, the repeated list stood there instead of the sentence.
+**Waiting is no question.** While an item is open, "I'll wait for your answer on that" is about that item, and is not taken for a guess (`?`): a sentence made only of such words, or one that waits and names only what one open item names ("I'll wait for your answer on the color"). Words of two items may be a third question ("the color of the license"), so it counts as one, although "the name and the color" then does too. One that names anything else ("your decision on the database name"), or that needs something it names, is an ask of its own. Before, the repeated list stood there instead of the sentence.
 
 **What the contract may say.** What is not repeated, never how long an answer has to be: a limit of length in a system prompt [cost quality](https://www.anthropic.com/research/april-23-postmortem) elsewhere, and its own tests had not shown it. The sentence against the older one:
 
@@ -88,7 +88,7 @@ In a session of the older rule that needs a whole list that no longer has the ol
 
 ## Tried on weak models
 
-OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the ledger's rows. Five rounds: 59, 49, 25, 24 and 24 turns. The form of the closing line became strict before the fourth.
+OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the ledger's rows. Five rounds: 59, 49, 25, 24 and 27 turns. The form of the closing line became strict before the fourth.
 
 **Which way to close** (first round, wordings that changed later a little). Three questions, one is answered, something else is asked, a second is answered, "what is still waiting for me?":
 
@@ -137,12 +137,12 @@ An undo was tried live with `glyph-cluster`, 4 turns: the license was settled, t
 | | Haiku, 16 turns, 4 sessions | `glyph-cluster`, 8 turns, 2 sessions |
 | --- | --- | --- |
 | The other two listed again after one was settled, with the earlier note | 1 of 2 | |
-| The same, with the note of now ("Do not list the others again") | 0 of 2 | 0 of 2 |
+| The same, with the note since ("Do not list the others again: they stay open, and the user sees them"; it now says "and Workit keeps them") | 0 of 2 | 0 of 2 |
 | Right one closed / wrong ones | 4 of 4 / 0 | 2 of 2 / 0 |
 | "What is still open?" lists both | 2 of 2, one of them with ids | 1 of 1, with ids |
 | Stops to wait in a sentence, without a list | 2 of 2 | 1 of 1 |
 
-Two of those three sentences were taken for a new question ("I'll do nothing else until you decide the name and the output color"); the rule above knows them since, by its tests. "What is still open?" was asked of Haiku only with the earlier note.
+Two of those three sentences were taken for a new question ("I'll do nothing else until you decide the name and the output color"); since then the rule above knows such a sentence when it names one item or none; this one names two and still counts as a guess, in doubt. "What is still open?" was asked of Haiku only with the earlier note. The last wording, "and Workit keeps them", had 3 turns more, one session of Haiku: the right one closed, no list of the rest, and one sentence to say that it waits.
 
 **Ordinary cases of [the bench](../agents/eval.md)**, Haiku, 34 turns, the new contract of the third round against the older one, which is main's, on OpenCode. Its end has other words since. A headless `claude -p` keeps nothing, so on that leg the text is still the older one:
 

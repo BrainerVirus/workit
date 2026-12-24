@@ -104,6 +104,7 @@ const isEmpty = (state: CatchUp): boolean =>
   [
     state.needsYou,
     state.expired,
+    state.settled,
     state.done.merged,
     state.done.released,
     state.running,
