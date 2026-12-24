@@ -369,6 +369,60 @@ fn a_read_only_store() {
     assert_eq!(problems(&report), ["read-only"]);
 }
 
+/// SQLite has to make -wal and -shm, and a new store its database.
+#[cfg(unix)]
+#[test]
+fn a_directory_nobody_may_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new("read-only-dir");
+    let dir = temp.healthy();
+    for name in ["workit.db-wal", "workit.db-shm"] {
+        fs::remove_file(dir.join(name)).unwrap();
+    }
+    let empty = temp.0.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let set = |mode| {
+        for dir in [&dir, &empty] {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+    set(0o500);
+    let opened = [&dir, &empty].map(|dir| Store::open(dir).is_ok());
+    let reports = std::panic::catch_unwind(|| {
+        let report = doctor(&dir, "read-only", 1);
+        assert_eq!(report["integrity"], "ok");
+        doctor(&empty, "read-only", 1);
+        doctor(&empty.join("below"), "read-only", 1);
+    });
+    set(0o700);
+    assert_eq!(opened, [false, false]);
+    reports.unwrap();
+}
+
+#[test]
+fn the_unfinished_change_of_a_dead_process() {
+    let temp = Temp::new("hot-journal");
+    let dir = temp.healthy();
+    let db = Connection::open(Store::path_in(&dir)).unwrap();
+    // More than the cache holds, so a part is in the database already.
+    db.execute_batch(
+        "PRAGMA journal_mode = DELETE; PRAGMA cache_size = 1; BEGIN;
+         INSERT INTO repo VALUES ('half', hex(randomblob(100000)), 'work', 1, NULL);
+         INSERT INTO repo VALUES ('done', hex(randomblob(100000)), 'work', 1, NULL);",
+    )
+    .unwrap();
+    let dead = temp.0.join("dead");
+    for name in ["workit.db", "workit.db-journal"] {
+        private(&dead.join(name), &fs::read(dir.join(name)).unwrap());
+    }
+    drop(db);
+
+    let report = doctor(&dead, "unread", 1);
+    assert_eq!(problems(&report), ["unread"]);
+    drop(Store::open(&dead).unwrap());
+    doctor(&dead, "healthy", 0);
+}
+
 #[test]
 fn a_file_of_somebody_else() {
     let temp = Temp::new("foreign");

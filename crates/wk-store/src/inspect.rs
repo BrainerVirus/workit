@@ -2,7 +2,7 @@
 //! made or removed beside them, whatever state it is in.
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
@@ -110,22 +110,25 @@ fn look(seen: &mut Inspection, path: &Path) -> Result<(), Why> {
     if let Some(on) = seen.file_system.as_ref().filter(|on| on.network) {
         return Err(Why::Network(on.name.clone()));
     }
-    match check_file(path) {
-        Err(Why::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        checked => checked?,
-    }
-    let Some(journal_mode) = read_header(path)? else {
-        // Empty, and nothing beside it: the next open makes a store of it.
-        return Ok(());
+    let journal_mode = match check_file(path) {
+        Err(Why::Io(error)) if error.kind() == ErrorKind::NotFound => None,
+        // An empty one has nothing beside it: the next open makes a store of it.
+        checked => checked.and_then(|()| read_header(path))?,
     };
-    seen.journal_mode = Some(journal_mode);
-
-    let read = read_database(seen, path, journal_mode);
-    // A damaged or foreign file is that first, and cannot be written second.
-    if let Err(why) = read {
-        seen.problems.push(why);
+    if let Some(mode) = journal_mode {
+        seen.journal_mode = Some(mode);
+        // Damaged or foreign is what the file is first; that it cannot be
+        // written comes second.
+        if let Err(why) = read_database(seen, path, mode) {
+            seen.problems.push(why);
+        }
     }
-    can_write(path)
+    let written = can_write(path);
+    if written.is_err() {
+        // The next open does not settle it then.
+        seen.problems.retain(|why| !matches!(why, Why::Unread));
+    }
+    written
 }
 
 /// The journal mode; `None` for an empty file.
@@ -232,13 +235,36 @@ fn damage(error: rusqlite::Error) -> Why {
 /// Opens each file for writing and writes nothing: unlike the permission bits,
 /// that also shows a sandbox and a read-only mount.
 fn can_write(path: &Path) -> Result<(), Why> {
+    let mut all = true;
     for file in [path.to_owned()].into_iter().chain(beside(path)) {
         match fs::OpenOptions::new().write(true).open(file) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => all = false,
             opened => drop(opened?),
         }
     }
-    Ok(())
+    // SQLite makes the missing ones, in this directory or in one to be made.
+    match path.ancestors().skip(1).find(|dir| dir.exists()) {
+        Some(dir) if !all => Ok(can_add_to(dir)?),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(unix)]
+fn can_add_to(dir: &Path) -> io::Result<()> {
+    use rustix::fs::{Access, access};
+    Ok(access(dir, Access::WRITE_OK | Access::EXEC_OK)?)
+}
+
+/// Asks for the right to add a file and adds none.
+#[cfg(windows)]
+fn can_add_to(dir: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS};
+    fs::OpenOptions::new()
+        .access_mode(FILE_ADD_FILE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)
+        .map(drop)
 }
 
 /// `path` as SQLite reads a file name with parameters

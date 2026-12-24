@@ -57,8 +57,10 @@ are checked before it commits.
 
 `workit-native store doctor [--json]` says what the store is. It makes, changes
 and removes nothing: SQLite reads with `mode=ro`, and with `readonly_shm=1` when
-the `-wal` has changes, or `immutable=1` when it has none. To learn whether the
-files can be written, it opens them for writing and writes nothing.
+`-wal` and `-shm` are there, or `immutable=1` when nobody has the store open. To
+learn whether the files can be written, it opens them for writing and writes
+nothing; for a file that is missing it asks for the right to add one. It says
+`damaged` only when a second look, after a pause, says so too.
 
 It prints the path, the state, the schema version of the file and of this build,
 the SQLite version, the journal mode, the file system, size and mode of each
@@ -67,15 +69,16 @@ file, and what `integrity_check` found.
 | State | What it means | Exit |
 | --- | --- | --- |
 | `healthy` | this build can use it; a newer one with only additions counts too | 0 |
-| `missing` | no store yet, or an empty file | 3 |
+| `missing` | no store yet, or an empty file, and one can be made | 3 |
 | `damaged` | a SQLite file with wrong content | 1 |
 | `not-a-database` | another kind of file, or a store without its header | 1 |
 | `foreign` | another program's database | 1 |
 | `newer` | a newer Workit made a breaking change | 1 |
-| `read-only` | it can be read, and nothing can be recorded | 1 |
+| `read-only` | a file, or the directory where one is missing, cannot be written, so nothing can be recorded | 1 |
 | `exposed`, `not-a-file`, `lost`, `network`, `old-sqlite` | as in the table above | 1 |
-| `unread` | the `-wal` has changes and `-shm` is gone, so only a writer can read them; the next open does | 1 |
-| `busy`, `error` | not checked to the end; the message says why | 1 |
+| `unread` | a dead process left an unfinished change, or `-shm` is gone while `-wal` has changes; the next open settles it | 1 |
+| `busy` | another command opened the store during the check; run it again | 1 |
+| `error` | not checked to the end; the message says why | 1 |
 
 A wrong command exits 2, and no home directory 1. `problems` in the JSON lists
 every problem, the worst first; `state` is the first one.
