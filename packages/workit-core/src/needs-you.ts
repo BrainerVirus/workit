@@ -66,13 +66,20 @@ const HELD = "\uE000";
 const ADDRESS = /\uE000|https?:\/\/[^\s)<>"]*[^\s)<>"*.,;:!?]/g;
 /**
  * A mark at a word's edge and its partner; what is between them has none of its
- * kind. A word with a slash before or after them is a path (`/tmp/_work_/x`).
+ * kind. What stands around them is looked at once a pair is found: at every
+ * mark it made a long run of them slow.
  */
 const EMPHASIS =
-  /(?<![^\s*_~([{"'“‘¿¡—–:,;])(\*{1,3}|_{1,2}|~~)(?<!\/\S{0,99})(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–])(?!\.[\p{L}\d])(?!\S{0,99}\/)/gu;
+  /(?<![^\s*_~([{"'“‘¿¡—–:,;])(\*{1,3}|_{1,2}|~~)(?!\1)(?=[\p{L}\p{N}"'“‘([¿¡#*_~\uE000])((?:(?!\1)[^*\n]){0,300})(?<![\s*/])(?<!\1)\1(?!\1)(?![^\s*_~.,;:!?)\]}"'”’…—–])(?!\.[\p{L}\d])/gu;
 /** One word with such marks is a name (`__init__`), and one with a slash or a dot a path. */
 const isName = (mark: string, inner: string): boolean =>
   !/\s/.test(inner) && (mark === "__" || /[/\\.]\S/.test(inner));
+/** The letters around a pair that are looked at. */
+const NEAR = 99;
+/** The word goes on with a slash before or after the pair: a path (`/tmp/_work_/x`). */
+const inPath = (text: string, from: number, to: number): boolean =>
+  /\/\S*$/.test(text.slice(Math.max(0, from - NEAR), from)) ||
+  /^[^\s/]*\//.test(text.slice(to, to + NEAR));
 
 /**
  * `text` without its emphasis. Code, addresses, globs, paths and names stay as
@@ -96,8 +103,8 @@ export const unemphasized = (
     .join("");
   // The second pass has what stood inside another one.
   for (let pass = 0; pass < 2; pass++)
-    rest = rest.replace(EMPHASIS, (all, mark: string, inner: string) =>
-      isName(mark, inner) ? all : inner,
+    rest = rest.replace(EMPHASIS, (all, mark: string, inner: string, at: number, whole: string) =>
+      isName(mark, inner) || inPath(whole, at, at + all.length) ? all : inner,
     );
   let nth = 0;
   return words(rest).replaceAll(HELD, () => held[nth++] ?? "");
