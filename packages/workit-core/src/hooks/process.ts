@@ -4,7 +4,7 @@
 // names to every adapter).
 import { dispatchWithin, hookBudget, readWithin, skippedHook, type HookDeadline } from "./deadline";
 import { recordHookRun } from "./hook-runs";
-import type { HostAdapter } from "./protocol";
+import { hookOutput, type HostAdapter } from "./protocol";
 import { migrateLegacyDirs } from "../core/workit-paths.mjs";
 
 type Sink = { write(chunk: string): unknown };
@@ -43,6 +43,6 @@ export async function runAdapterHook(
     stderr.write(
       `[workit] hook input rejected: ${raw === undefined ? "invalid JSON hook input" : result.error}\n`,
     );
-  stdout.write(`${JSON.stringify(result.json)}\n`);
+  stdout.write(hookOutput(result));
   return result.exitCode;
 }

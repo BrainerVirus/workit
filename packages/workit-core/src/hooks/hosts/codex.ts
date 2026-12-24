@@ -89,9 +89,10 @@ export const CODEX_DESCRIPTOR: HostDescriptor = {
     "subagent.start": { support: "native", native: "SubagentStart" },
     "subagent.stop": { support: "native", native: "SubagentStop" },
     "prompt.submit": { support: "native", native: "UserPromptSubmit" },
-    // Codex has PreCompact, but workit does not register it: events list what
-    // workit registers (docs/agents/hosts.md, Host parity).
+    // Codex ignores what PreCompact prints and gives PostCompact no summary
+    // (its documentation), so neither is registered.
     "compact.pre": { support: "none", native: null },
+    "compact.post": { support: "none", native: null },
     // stop.command.input (codex-cli 0.160.1): stop_hook_active,
     // last_assistant_message, turn_id; output `{"decision":"block","reason"}`.
     stop: { support: "native", native: "Stop" },

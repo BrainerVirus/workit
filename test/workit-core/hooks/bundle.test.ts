@@ -267,7 +267,10 @@ const HOOK_ENTRIES = [
 // the reader of the check leases take core run from 692,706 B to 723,265 B (+30,559 B). The process
 // registry stays out: it is SQLite, and a busy one held a prompt for 5 s. The ceiling is core run
 // plus 2 KiB.
-const BUDGET = 725_300;
+// A compaction saves and gives back (2026-12-24, Bun 1.4.5): what it asks for, the reader of the
+// answer, the kept notes and the agent's recap (catch-up-agent.ts, until now the CLI's alone) take core
+// run from 723,565 B to 735,678 B (+12,113 B). The ceiling is core run plus 2 KiB.
+const BUDGET = 737_730;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

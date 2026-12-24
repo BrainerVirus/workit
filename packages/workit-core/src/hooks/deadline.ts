@@ -132,6 +132,7 @@ const QUIET: ReadonlySet<HookEventKind | null> = new Set([
   "shell.post",
   "question.post",
   "compact.pre",
+  "compact.post",
   "prompt.submit",
   null,
 ]);

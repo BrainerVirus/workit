@@ -150,9 +150,13 @@ exports[`host descriptors match their reviewed snapshots: claude_code 1`] = `
       "https://code.claude.com/docs/en/hooks",
     ],
     "events": {
+      "compact.post": {
+        "native": "PostCompact",
+        "support": "native",
+      },
       "compact.pre": {
-        "native": null,
-        "support": "none",
+        "native": "PreCompact",
+        "support": "native",
       },
       "context.turn": {
         "native": "UserPromptSubmit",
@@ -491,6 +495,10 @@ exports[`host descriptors match their reviewed snapshots: codex_cli 1`] = `
       "https://developers.openai.com/codex/hooks",
     ],
     "events": {
+      "compact.post": {
+        "native": null,
+        "support": "none",
+      },
       "compact.pre": {
         "native": null,
         "support": "none",
@@ -755,6 +763,10 @@ exports[`host descriptors match their reviewed snapshots: opencode 1`] = `
       "https://opencode.ai/v2/docs/build/plugins/",
     ],
     "events": {
+      "compact.post": {
+        "native": "event("session.compaction.ended")",
+        "support": "native",
+      },
       "compact.pre": {
         "native": "session.hook("compaction")",
         "support": "native",

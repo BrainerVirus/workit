@@ -1,29 +1,44 @@
 // `workit catch-up` (docs/specs/catch-up.md): what the person has to know when
 // they are back, or with `--agent` the recap for an agent, both from one state.
 // Inside a host it is about the session, in a terminal about the repository.
-// `--done <id>` closes the question with that id. A position is no id: another
+// `--done <id>` closes the question with that id, or drops what a compaction
+// noted; `--noted` lists all of that. A position is no id: another
 // answer may have moved it, so a refused one names the ids. Guesses from the
 // text that expired are counted, and listed with `--expired`. `--set auto|off`:
 // whether it shows by itself when the person is back (hooks/catch-up-show.ts).
 import { parseArgs } from "node:util";
-import { readCatchUp } from "@workit-dev/core/src/catch-up";
-import { readCheckout, recapLines } from "@workit-dev/core/src/catch-up-agent";
+import { readCatchUp, type CatchUp } from "@workit-dev/core/src/catch-up";
+import { recapLines } from "@workit-dev/core/src/catch-up-agent";
+import { readCheckout } from "@workit-dev/core/src/catch-up-checkout";
+import { dropNote, readNotes } from "@workit-dev/core/src/catch-up-notes";
 import { personLines } from "@workit-dev/core/src/catch-up-person";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
 import { isCatchUpMode, writeCatchUpMode } from "@workit-dev/core/src/core/config";
 import { parseDuration } from "@workit-dev/core/src/duration";
 import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
-import { readAsks, settleAsk, shortId, type OpenAsk } from "@workit-dev/core/src/needs-you";
+import { quoted, readAsks, settleAsk, shortId, type OpenAsk } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 import { createStyle } from "../style";
 
 const USAGE =
-  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--done <id>] [--set auto|off] [--json]";
+  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--set auto|off] [--json]";
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
   `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${ask.text}${ask.recommend ? `  (recommended: ${ask.recommend})` : ""}`;
+
+/** Every note a compaction made, a `?` before one that only the person may confirm. */
+const notedList = ({ noted }: CatchUp): string[] =>
+  noted.length
+    ? [
+        "Noted at a compaction, not confirmed. Not true or done: --done <id>. True: workit ledger decision, with its id.",
+        ...noted.map(
+          (note) =>
+            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}`,
+        ),
+      ]
+    : ["Noted at a compaction: nothing"];
 
 const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: string): number => {
   const read = readAsks(io.cwd, session);
@@ -32,6 +47,15 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
   // Six characters as shown; more of them when two items share those.
   const named =
     done.length < 6 ? [] : [...open, ...expired].filter((ask) => ask.item.startsWith(done));
+  const kept = readNotes(io.cwd, session);
+  if (!kept.ok) return emit(io, fail(kept.code, kept.error));
+  const notes = done.length < 6 ? [] : kept.value.filter(({ item }) => item.startsWith(done));
+  if (!named.length && notes.length === 1) {
+    const [note] = notes;
+    const row = dropNote(io.cwd, actor, note);
+    if (!row.ok) return emit(io, fail(row.code, row.error));
+    return emit(io, ok({ dropped: note }), () => `dropped: ${note.kind}: ${note.text}`);
+  }
   if (named.length !== 1)
     return emit(
       io,
@@ -85,6 +109,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         since: { type: "string" },
         done: { type: "string" },
         expired: { type: "boolean" },
+        noted: { type: "boolean" },
         set: { type: "string" },
         json: { type: "boolean" },
       },
@@ -121,6 +146,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(hidden ? { expiredGuesses: hidden.map(withId) } : {}),
   };
   return emit(io, ok(data), () => {
+    if (values.noted) return notedList(state);
     const listed = hidden?.length
       ? ["Expired guesses", ...hidden.map((ask) => `${lineOf(ask)}  (expired)`)]
       : [];

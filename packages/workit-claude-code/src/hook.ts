@@ -7,7 +7,7 @@
 // per-turn task context only when it changed (descriptor turnResend on-change).
 import { appendFileSync } from "node:fs";
 import { stalePluginNotice } from "./stale-plugin";
-import { claudeCodeAdapter, type HostAdapter } from "@workit-dev/core/hooks";
+import { claudeCodeAdapter, hookOutput, type HostAdapter } from "@workit-dev/core/hooks";
 import {
   dispatchWithin,
   hookBudget,
@@ -115,7 +115,7 @@ export async function runClaudeHook(
     exportSessionEnv(env, sessionId);
   const notice = result.skipped ? null : stalePluginNotice(payload, env);
   stdout.write(
-    `${JSON.stringify(notice ? withContext(result.json, payload, notice) : result.json)}\n`,
+    notice ? `${JSON.stringify(withContext(result.json, payload, notice))}\n` : hookOutput(result),
   );
   return result.exitCode;
 }

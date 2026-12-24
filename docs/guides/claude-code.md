@@ -66,6 +66,7 @@ forces one runtime; `WORKIT_SHIM_TRACE=1 workit …` prints which entry ran.
 | `PostToolUse` on `Bash`/`PowerShell` | Records a raw `git commit` that moved HEAD (noted by PreToolUse) as the session's `commit.recorded` ledger row, so its own verdict is not independent |
 | `PreToolUse` on `Agent`/`Task` | The spawn gate: a `workit:implementer` prompt must name a Workit-made worktree (its path, a `WORKTREE:` line, or a brief file holding one), else it is denied in two lines ending in `Retry as: workit fanout worktree create <slice>`. Strips `isolation` from every spawn (under auto mode, denies it with the same arguments minus `isolation`). Fills a role's configured model or effort on a spawn that names none |
 | `PreToolUse` on `Skill` | Records each loaded skill as a `skill.loaded` ledger row |
+| `PreCompact`, `PostCompact` | Asks the summary for the few lines worth keeping and saves the new ones ([concepts](concepts.md#what-a-compaction-keeps)); `SessionStart` with `source: "compact"` then restores the context and adds the recap |
 | `Stop` | Continues the main agent once when the ledger or git proves a delivery obligation unmet ([stop control](hosts.md)) |
 | `SessionEnd` | When the session really ends (not `clear` or `resume`), stops the processes and automation browsers it started, detached so Claude Code is not delayed; `SessionStart` also stops leftovers whose session is gone, at most once every 10 minutes ([processes](processes.md)) |
 | `SubagentStop` | Scans the finished subagent for a usage-limit stop |
@@ -81,8 +82,7 @@ rewritten as before.
 Hooks fail open: if the runtime cannot start (no Bun for a pin, missing
 `dist/`), the hook answers nothing, prints one
 `[workit] Claude Code hook unavailable: …` line, and Claude runs as if Workit
-were not installed. `PreCompact` cannot inject context, so context is restored
-by `SessionStart` with `source: "compact"`.
+were not installed.
 
 Hooks also answer before Claude Code's timeout. Prompt, tool and subagent hooks
 get 15 seconds, and `SessionStart` and `Stop` get 20. Normally a hook takes

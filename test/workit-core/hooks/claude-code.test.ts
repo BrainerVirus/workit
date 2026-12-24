@@ -364,13 +364,14 @@ test("Claude renders context, per-turn context, and silent events in its native 
           "Workit observed Claude Code subagent agent-1 (reviewer) as read-only/agent-guided.",
       },
     });
-    // PreCompact cannot inject context; its notice rides the common systemMessage field.
-    expect(render("pre-compact")).toEqual({
-      systemMessage:
-        "Workit context may be stale after compaction; re-run inspection or resume before acting.",
-    });
     // Stop, SubagentStop and PostToolUse are no-ops until S9/S15.
-    for (const name of ["stop", "subagent-stop", "post-tool-use-bash", "pre-tool-use-write"])
+    for (const name of [
+      "stop",
+      "subagent-stop",
+      "post-tool-use-bash",
+      "pre-tool-use-write",
+      "post-compact",
+    ])
       expect(render(name), name).toEqual({});
   } finally {
     rmSync(root, { recursive: true, force: true });
