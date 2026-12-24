@@ -261,6 +261,31 @@ test("Given a closed or an expired item, When a later list names its id, Then th
   expect(texts(cwd)).toEqual(["It asks for the password again", "[abc123] Look at this commit"]);
 });
 
+test("Given an item with a code block below it, When the list is kept, Then its line has the first command, cut; a block that is no command is left out", () => {
+  const long = `curl ${"x".repeat(200)}`;
+  const cases: [string, string][] = [
+    [
+      "1. Put the key in place, then run:\n   ```\n   # once\n   $ make install\n   make check\n   ```",
+      "Put the key in place, then run: `make install`",
+    ],
+    [
+      "1. Start the lab\n\n```bash\n./lab up\n```\n```sh\n./lab wait\n```",
+      "Start the lab `./lab up`",
+    ],
+    [`1. Send it:\n~~~\n${long}\n~~~`, `Send it: \`${long.slice(0, 100)}…\``],
+    ["1. Approve the text\n```\nDear all\n```", "Approve the text"],
+    ["1. Read this:\n```\n```", "Read this:"],
+  ];
+  for (const [body, text] of cases) {
+    const cwd = repo();
+    answers(CLAUDE, cwd, `Done.\n\n**Needs you**\n${body}`);
+    expect(texts(cwd), body).toEqual([text]);
+  }
+  const cwd = repo();
+  answers(CLAUDE, cwd, "**Needs you**\n1. Log in:\n```sh\nlogin --password hunter2secret\n```");
+  expect(ledger(cwd)).not.toContain("hunter2secret");
+});
+
 test("Given an unsure item, When two typed messages pass in which no answer repeats it, Then it is gone at the next one; a repeated one and a listed one stay", () => {
   const cwd = repo();
   const post = "The draft is ready.\n\nShould I post it?";
