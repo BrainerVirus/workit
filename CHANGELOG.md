@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A decision you revoked is no longer given to the agent as in force, in the task context and in `workit handoff`
+- **Needs you** no longer fills with status sentences: without a list, only direct questions, orders and waits for you are kept as `?` items
 - A message with pasted text in Claude Code counts as yours: it ends away and brings the catch-up. Words inside the paste are not read as you leaving
 - On OpenCode, the agent hears that you are back also after a compaction, and a restart right after a compaction no longer loses the recap
 - `workit changelog apply` puts a blank line before every heading it adds
