@@ -234,7 +234,8 @@ test("Given a merge commit, or a move back over commits from before the user lef
   expect((await choose(cwd, `${ref} ${root} ${own}`)).code).toBe(2);
   expect((await choose(cwd, `${ref} ${old} ${own}`)).code).toBe(0);
   git(cwd, "switch", "-qc", "side", old);
-  commit(cwd);
+  // Another message: the same one could give the same commit.
+  git(cwd, "commit", "-qm", "docs: side", "--allow-empty");
   git(cwd, "switch", "-q", "feature/x");
   git(cwd, "merge", "-q", "--no-ff", "-m", "m", "side");
   const merge = git(cwd, "rev-parse", "HEAD").stdout.toString().trim();
