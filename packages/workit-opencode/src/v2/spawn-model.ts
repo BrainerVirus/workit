@@ -21,7 +21,7 @@ import {
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
-import { firstSighting } from "@workit-dev/core/src/core/model-fallback";
+import { exhaustionFor, firstSighting } from "@workit-dev/core/src/core/model-fallback";
 import {
   recordUsageLimit,
   redispatchNote,
@@ -182,6 +182,12 @@ export const observeSubagentLimit = (
   });
 };
 
+/**
+ * Leads whose own run set a mark, with its key: they hear of it only when the
+ * limit is hit again, since their next turn may show that it was lifted.
+ */
+const unproven = new Map<string, string>();
+
 type ChildPort = {
   getSession: (sessionID: string) => Promise<{
     parentID?: string;
@@ -211,11 +217,11 @@ const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string 
  * its own `session.execution.failed` event: when that error is a usage limit,
  * mark the child's provider exhausted and queue the re-dispatch note for its
  * lead. The lead's own run ends the same way: its limit is marked too, and its
- * next turn hears of it (injectLeadSwitch). Never throws.
+ * next turns hear of it once it is hit again (injectLeadSwitch). Never throws.
  */
 export const observeChildLimit = async (
   root: string,
-  event: { type: string; id?: unknown; data?: unknown },
+  event: { type: string; id?: unknown; created?: unknown; data?: unknown },
   port: ChildPort,
   notes: SpawnNotes,
 ): Promise<void> => {
@@ -226,14 +232,23 @@ export const observeChildLimit = async (
     if (typeof sessionID !== "string" || typeof message !== "string") return;
     const child = await port.getSession(sessionID);
     if (!child || !sameWorkspace(root, child.directory)) return;
+    const model = modelKey(child.model);
+    const held = model ? exhaustionFor(model, "opencode") : null;
     const seen = recordUsageLimit(message, {
       cwd: root,
       host: "opencode",
-      model: modelKey(child.model),
+      model,
       said: hostLimit({ type, message, response }),
       retryAfterMs: typeof retryAfterMs === "number" ? retryAfterMs : undefined,
     });
-    if (!seen || !child.parentID) return;
+    if (!seen) return;
+    // Another plugin instance may have recorded this very failure already.
+    const failed = typeof event.created === "number" ? event.created : Date.now();
+    const again = held !== null && Date.parse(held.since) < failed;
+    for (const [lead, key] of unproven)
+      if (key === seen.key || key === held?.provider) unproven.delete(lead);
+    if (!again && !child.parentID) unproven.set(sessionID, seen.key);
+    if (!child.parentID) return;
     // Another plugin instance on this checkout may have told the lead already.
     if (typeof event.id === "string" && !firstSighting(`opencode:${event.id}`)) return;
     const prompt = await launchPrompt(port, sessionID);
@@ -257,6 +272,8 @@ export const injectLeadSwitch = (
   told: SwitchNotices,
   system: Array<{ type: "text"; text: string }>,
 ): void => {
+  const own = unproven.get(sessionID);
+  if (own && model && exhaustionFor(model, "opencode")?.provider === own) return;
   const notice = leadSwitchNotice(root, "opencode", model);
   if (!notice) return;
   const key = `${sessionID}\0${notice}`;

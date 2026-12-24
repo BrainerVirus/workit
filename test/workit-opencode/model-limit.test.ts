@@ -12,6 +12,7 @@ import {
 } from "@/packages/workit-core/src/core/model-fallback";
 import { chooseSpawnModel } from "@/packages/workit-core/src/core/role-models";
 import {
+  injectLeadSwitch,
   observeChildLimit,
   observeSubagentLimit,
   type SpawnNotes,
@@ -204,13 +205,13 @@ const ERRORS = {
 };
 
 /** The run of a session on `model` fails; what its lead is told. */
-const fails = async (error: object, model: string, parentID?: string) => {
+const fails = async (error: object, model: string, parentID?: string, sessionID = "ses_x") => {
   const [providerID, id] = model.split("/");
   const notes: SpawnNotes = new Map();
   const session = { directory: dir, agent: "general", model: { id, providerID }, parentID };
   await observeChildLimit(
     dir,
-    { type: "session.execution.failed", data: { sessionID: "ses_x", error } },
+    { type: "session.execution.failed", data: { sessionID, error } },
     { getSession: async () => session, messages: async () => [{ type: "user", text: "do x" }] },
     notes,
   );
@@ -295,4 +296,46 @@ test("Given a failed call that brings only the message, When it is read, Then th
   const input = { agent: "general", model: "opencode/muse-ember-free" };
   observeSubagentLimit(dir, { sessionID: "ses_lead", input, error: ERRORS.free.message }, notes);
   expect(keys()).toEqual(["opencode/free"]);
+});
+
+/** What the next turn of a lead on `model` is told of a switch. */
+const told = (sessionID: string, model = "opencode-go/kimi-k2") => {
+  const system: Array<{ type: "text"; text: string }> = [];
+  injectLeadSwitch(dir, sessionID, model, new Set(), system);
+  return system.length > 0;
+};
+
+test("Given a lead that hit a limit itself, When its next turn runs, Then it is told to switch only once the limit is hit again; another lead on that provider is told at once", async () => {
+  await fails(ERRORS.go, "opencode-go/kimi-k2", undefined, "ses_own");
+  expect([told("ses_own"), told("ses_else")]).toEqual([false, true]);
+  await Bun.sleep(5);
+  await fails(ERRORS.go, "opencode-go/kimi-k2", undefined, "ses_own");
+  expect(told("ses_own")).toBe(true);
+});
+
+test("Given a lead that hit a limit itself, When a worker dies of it too, Then the lead is told; When its own turn is answered, Then nobody is", async () => {
+  await fails(ERRORS.go, "opencode-go/kimi-k2", undefined, "ses_two");
+  await Bun.sleep(5);
+  await fails(ERRORS.go, "opencode-go/glm-5", "ses_two");
+  expect(told("ses_two")).toBe(true);
+  await Bun.sleep(5);
+  await hearing()(Date.now(), {}, { ...OPUS, id: "kimi-k2", providerID: "opencode-go" });
+  expect([told("ses_two"), told("ses_else")]).toEqual([false, false]);
+});
+
+test("Given an error whose type is another fault, When its text speaks of a limit, Then nothing is marked; a type that says nothing leaves it to the text", async () => {
+  const message = "You've reached your weekly usage limit for your plan.";
+  for (const type of ["provider.rate-limit", "provider.invalid-request", "provider.auth"])
+    await fails({ type, message }, "commandcode/kimi", "ses_lead");
+  expect(keys()).toEqual([]);
+  await fails({ type: "provider.error", message }, "commandcode/kimi", "ses_lead");
+  expect(keys()).toEqual(["commandcode"]);
+});
+
+test("Given a lead whose limit was lifted, When a worker hits a new one later, Then the lead is told at once", async () => {
+  await fails(ERRORS.go, "opencode-go/kimi-k2", undefined, "ses_later");
+  await Bun.sleep(5);
+  await hearing()(Date.now(), {}, { ...OPUS, id: "kimi-k2", providerID: "opencode-go" });
+  await fails(ERRORS.go, "opencode-go/glm-5", "ses_later");
+  expect(told("ses_later")).toBe(true);
 });

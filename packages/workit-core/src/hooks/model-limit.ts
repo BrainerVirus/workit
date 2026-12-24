@@ -53,7 +53,8 @@ const LIMIT_END = String.raw`(?=\s*(?:\|\d{10}\b|(?:[∙·•|,:\-–—.]\s*)?(
 /** Provider error shapes, never a bare phrase: prose about limits is not one. */
 const LIMIT_PATTERNS = [
   // Claude Code and Codex: "You've hit your weekly limit · resets 7pm", "You've hit your usage limit."
-  /\byou(?:'|\u2019)?ve (?:hit|reached) your\b[^.\n]{0,40}\blimit\b/iu,
+  // A limit of how much at once ("your rate limit", "your output token limit") is none.
+  /\byou(?:'|\u2019)?ve (?:hit|reached) your\b(?![^.\n]{0,40}\b(?:rate|requests?|concurren\w*|tokens?|output|context)\b[^.\n]{0,40}\blimit\b)[^.\n]{0,40}\blimit\b/iu,
   // Claude Code past its plan: "You're out of extra usage · resets 7pm (UTC)", "You're out of usage credits."
   /\b(?:you(?:'|\u2019)re|your org(?:anization)? is) out of (?:extra usage|usage credits|usage)(?=\s*(?:$|[·.]))/imu,
   // ChatGPT's plan, the whole message.
@@ -245,7 +246,7 @@ export type HostLimit = Omit<Scope, "model" | "resetKnown"> & {
  * Mark the provider of a usage limit in `text` exhausted. `model` is the model
  * that ran (its provider wins over one the text names); `host` resolves a bare
  * model name; `said` is what the host itself says of the limit, whatever the
- * wording of the text (empty: only that it is one), and `retryAfterMs` is the wait it gave, used
+ * wording of the text (empty: only that it is one; false: that it is none), and `retryAfterMs` is the wait it gave, used
  * when the text names no reset. Null when this is no usage limit or names no
  * provider.
  */
@@ -255,12 +256,13 @@ export const recordUsageLimit = (
     cwd: string;
     host: string;
     model?: string | null;
-    said?: HostLimit | null;
+    said?: HostLimit | null | false;
     retryAfterMs?: number;
     now?: Date;
   },
 ): LimitSeen | null => {
   const now = context.now ?? new Date();
+  if (context.said === false) return null;
   const limit =
     parseUsageLimit(text, now) ??
     (context.said ? { provider: providerIn(text), resetAt: null } : null);

@@ -825,7 +825,9 @@ prints the command under each mark, and `workit doctor` has a line
 
 `models.lead` takes the same list form. No host lets Workit switch a running
 session's own model, so a lead whose provider is exhausted gets a one-line
-notice naming the next `models.lead` model to switch to. `workit models show`
+notice naming the next `models.lead` model to switch to. On OpenCode, a
+lead that hit the limit itself gets it only when the limit is hit again: its next
+turn may show that it was lifted. `workit models show`
 lists the exhausted providers and their resets. The note on a spawn names the
 limit once per lead session and role, not with each spawn.
 

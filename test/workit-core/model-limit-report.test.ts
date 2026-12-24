@@ -33,3 +33,21 @@ test("Given the provider's real limit messages, When parsed, Then each is a usag
   ])
     expect(parseUsageLimit(message, NOW), message).not.toBeNull();
 });
+
+test("G texts of a limit on how much at once, W parsed, T none is a usage limit; the plan's own limits still are", () => {
+  for (const kind of [
+    "rate",
+    "request",
+    "requests per minute",
+    "concurrency",
+    "concurrent request",
+    "output token",
+    "token",
+    "context",
+    "context window",
+  ])
+    for (const verb of ["hit", "reached"])
+      expect(parseUsageLimit(`You've ${verb} your ${kind} limit.`), kind).toBeNull();
+  for (const kind of ["weekly", "5-hour", "usage", "weekly usage", "monthly spend"])
+    expect(parseUsageLimit(`You've reached your ${kind} limit.`), kind).not.toBeNull();
+});

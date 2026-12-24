@@ -150,14 +150,21 @@ const LIMITS: Array<{
   },
 ];
 
-/** What the host says of a limit in a failed run's error; null when it is none. */
+/** Types that say nothing of the cause: the text decides. */
+const UNSAID: ReadonlySet<unknown> = new Set(["provider.error", "provider.unknown", "unknown"]);
+
+/**
+ * What the host says of a limit in a failed run's error: false when its type is
+ * another fault (a short rate limit, a bad request), null when it does not say.
+ */
 export const hostLimit = (error: {
   type?: unknown;
   message: string;
   response?: unknown;
-}): HostLimit | null => {
+}): HostLimit | null | false => {
   const found = LIMITS.find(({ type, words }) =>
     typeof error.type === "string" ? type === error.type : words?.test(error.message),
   );
-  return found?.read(parsed(recordOf(error.response).body), error.message) ?? null;
+  if (found) return found.read(parsed(recordOf(error.response).body), error.message);
+  return typeof error.type === "string" && !UNSAID.has(error.type) ? false : null;
 };
