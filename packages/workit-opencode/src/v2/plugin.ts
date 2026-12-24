@@ -385,7 +385,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        const text = [point === "prompt" ? asks : null, recap, overview?.note, absent]
+        const text = [point === "prompt" ? asks : null, recap, overview?.note, absent?.text]
           .filter(Boolean)
           .join("\n");
         const told =
@@ -393,19 +393,19 @@ const setup = async (ctx: Context): Promise<() => void> => {
           (await tell(
             sessionID,
             text,
-            overview?.folded ?? (absent ? "Workit: away" : "Workit: what is open"),
+            overview?.folded ?? absent?.description ?? "Workit: what is open",
           ));
         if (absent && !told) away.lost(sessionID);
         if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, recap, overview?.note, absent].flatMap((text) =>
+      const notes: SystemPart[] = [asks, recap, overview?.note, absent?.text].flatMap((text) =>
         text ? [{ type: "text", text }] : [],
       );
       injectNotes(session, modelKey(session.model), notes);
       if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
       injectStaleWarning(notes);
-      await claude.update(session, notes, point, overview?.folded);
+      await claude.update(session, notes, point, overview?.folded ?? absent?.description);
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }

@@ -814,6 +814,9 @@ test.each([
     for (const session of [LEAD, CHILD, LEAD, CHILD]) await host.tool(session);
     expect([told(LEAD, "is away since"), told(CHILD, "is away since")]).toEqual([1, 1]);
     expect(host.sent.every(({ delivery, resume }) => delivery === "steer" && !resume)).toBe(true);
+    // The person sees how to end it, in the lead's session alone.
+    const shown = host.sent.filter(({ description }) => description.includes("workit away --end"));
+    expect(shown.map(({ sessionID }) => sessionID)).toEqual([LEAD]);
     // The system prompt stays, so the provider's prompt cache does.
     expect(systemText(await host.context(LEAD))).not.toContain("is away since");
     endAway(process.env);

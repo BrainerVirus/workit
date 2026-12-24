@@ -2,11 +2,12 @@
 // question, the next free piece, the stop, and the end after half an hour.
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import {
+  awayNote,
   claudeCodeAdapter,
   codexAdapter,
   dispatchHook,
@@ -112,6 +113,7 @@ const stops = (cwd: string, text: string, again = false) =>
   claude("Stop", cwd, { last_assistant_message: text, stop_hook_active: again }).json as {
     decision?: string;
     reason?: string;
+    systemMessage?: string;
   };
 const open = (cwd: string) => {
   const read = waitingForPerson(cwd, LEAD);
@@ -170,7 +172,7 @@ test("Given a helper asks while the user is away, Then it is refused and told to
   expect(open(cwd)).toEqual([]);
 });
 
-test("Given three pieces and the first parked, Then the stop goes on with the two others once, and ends then", () => {
+test("Given three pieces and the first parked, Then the stop goes on with the two others, and only after a step for another parked item once more", () => {
   const cwd = repo(PLAN);
   leave();
   const parked = "**Needs you**\n1. Which color? (I recommend: blue) (blocks: api)";
@@ -179,13 +181,68 @@ test("Given three pieces and the first parked, Then the stop goes on with the tw
   expect(first.reason).toContain("blocks api");
   expect(first.reason).toContain("Go on with slice docs, then slice tests.");
   expect(open(cwd)).toMatchObject([{ text: "Which color?", recommend: "blue", piece: "api" }]);
-  // Without the loop guard's help: a held stop is judged again.
   expect(stops(cwd, parked, true).decision).toBeUndefined();
-  expect(stops(cwd, parked).decision).toBeUndefined();
-  // Another parked item goes on once more, also in the run that a hold started.
   begun(cwd, "docs");
+  // The same item again: it went on for that one.
+  expect(stops(cwd, parked).decision).toBeUndefined();
   const more = stops(cwd, "**Needs you**\n1. Which words? (blocks: docs)", true);
   expect(more.reason).toContain("Go on with slice tests.");
+});
+
+const item = (n: number) => `**Needs you**\n1. Which color for part ${n}? (blocks: other-${n})`;
+const HOOKS = [
+  ["claude_code", claudeCodeAdapter],
+  ["codex_cli", codexAdapter],
+] as const;
+/** Whether the host is told to go on after each of `texts`. */
+const held = (adapter: (typeof HOOKS)[number][1], cwd: string, texts: string[], step = () => {}) =>
+  texts.map((last_assistant_message) => {
+    const payload = fixture(adapter === codexAdapter ? "codex" : "claude-code", "stop", cwd, {
+      session_id: LEAD,
+      last_assistant_message,
+      stop_hook_active: true,
+    });
+    const { json } = dispatchHook(adapter, payload, {});
+    step();
+    return json.decision === "block";
+  });
+const texts = Array.from({ length: 30 }, (_, n) => item(n));
+
+test.each(HOOKS)(
+  "%s: Given an agent that words its item anew each time, Then it goes on once without a step, and with a step each time five times in all",
+  (_host, adapter) => {
+    const idle = repo(PLAN);
+    const busy = repo(PLAN);
+    leave();
+    expect(held(adapter, idle, texts).filter(Boolean)).toHaveLength(1);
+    const step = () => void appendObserved(busy, { type: "commit.recorded", branch: "x", actor });
+    const goes = held(adapter, busy, texts, step);
+    expect(goes.map(Number).join("")).toBe(`11111${"0".repeat(25)}`);
+    // Nor does a second `workit away` in the same absence count anew.
+    leave();
+    expect(held(adapter, busy, [item(99)], step)).toEqual([false]);
+  },
+);
+
+test("Given only sentences that a hook took for questions, Then the agent does not go on", () => {
+  const cwd = repo(PLAN);
+  leave();
+  expect(stops(cwd, "Should I use blue for the button?").decision).toBeUndefined();
+  expect(open(cwd)).toMatchObject([{ via: "text" }]);
+});
+
+test("Given a count that cannot be read or written, Then the agent does not go on", () => {
+  const cwd = repo(PLAN);
+  leave();
+  expect(stops(cwd, item(1)).decision).toBe("block");
+  begun(cwd, "docs");
+  const hooks = path.join(cwd, ".git", "workit", "hooks");
+  const count = readdirSync(hooks).find((name) => name.endsWith(".goes"))!;
+  writeFileSync(path.join(hooks, count), "{");
+  expect(stops(cwd, item(2)).decision).toBeUndefined();
+  rmSync(path.join(hooks, count));
+  mkdirSync(path.join(hooks, count));
+  expect(stops(cwd, item(3)).decision).toBeUndefined();
 });
 
 test("Given all pieces are parked, begun or wait for a parked one, Then the stop is allowed at once: no polling", () => {
@@ -255,22 +312,82 @@ test.each(HOSTS)(
   },
 );
 
-test("Given a message ten minutes after leaving, Then away holds; the first after half an hour of silence ends it and the catch-up comes first", () => {
+test("Given a message ten minutes after leaving, Then away holds; the first one later than half an hour after the start ends it, however often they wrote, and the catch-up comes first", () => {
   const cwd = repo(PLAN);
   types(cwd, "I am going to lunch, go on");
   leave();
   later(10);
   types(cwd, "one more thing: use tabs");
   expect(readAway()).not.toBeNull();
-  later(29);
+  later(10);
   types(cwd, "and no emoji");
   expect(readAway()).not.toBeNull();
-  later(31);
+  later(11);
   // Nothing happened meanwhile: it shows all the same.
   const { json, context } = types(cwd, "what is new?");
   expect(readAway()).toBeNull();
-  expect(String(json.systemMessage)).toStartWith("You were away 31 min.");
+  expect(String(json.systemMessage)).toContain("Needs you");
   expect(context).toContain("the user is back");
+});
+
+test("Given a person who writes every 20 minutes, Then at most the first half hour is refused", () => {
+  const cwd = repo(PLAN);
+  leave();
+  const refused = Array.from({ length: 12 }, () => {
+    later(20);
+    types(cwd, "go on");
+    return asks(cwd, "Which color?").permissionDecision;
+  });
+  expect(refused).toEqual(["deny", ...Array(11).fill(undefined)]);
+});
+
+test("Given the user is away, Then the line and the refusal name the way to end it, and the person sees one short line of their own, once", () => {
+  const cwd = repo(PLAN);
+  leave();
+  const { json, context } = types(cwd, "one more thing");
+  for (const text of [context, asks(cwd, "Which color?").permissionDecisionReason])
+    expect(text).toMatch(/they are back.*`workit away --end`/);
+  const line = String(json.systemMessage);
+  expect(line).toContain("workit away --end");
+  expect(line.length).toBeLessThan(130);
+  expect(types(cwd, "and more").json.systemMessage).toBeUndefined();
+  // The session in which it was set shows it when the answer ends.
+  const other = repo();
+  const stop = claude("Stop", other, { last_assistant_message: "Bye.", stop_hook_active: false });
+  expect(String(stop.json.systemMessage)).toContain("workit away --end");
+  const parking = repo(PLAN);
+  const { decision, systemMessage } = stops(parking, item(1));
+  expect([decision, String(systemMessage).includes("workit away --end")]).toEqual(["block", true]);
+});
+
+const plainFolder = (): string => temp();
+test("Given a folder without git, Then a question is asked as usual, and a message there ends away by the same rule", () => {
+  const cwd = plainFolder();
+  const helper = { agent_id: "a1", agent_type: "Explore" };
+  leave();
+  expect(asks(cwd, "Which color?")).toEqual({});
+  expect(asks(cwd, "Which color?", undefined, helper)).toEqual({});
+  later(10);
+  types(cwd, "hello");
+  expect(readAway()).not.toBeNull();
+  later(21);
+  types(cwd, "hello");
+  expect(readAway()).toBeNull();
+});
+
+test("Given a repository without a store, Then the line of a new session creates none, nor does a prompt, a tool or a stop, and a question is asked", () => {
+  const cwd = temp();
+  spawnSync("git", ["init", "-q", "-b", "main"], { cwd, timeout: 30_000 });
+  leave();
+  types(cwd, "hello");
+  // Not through SessionStart: that one pins the registry of issued sessions there.
+  const session = { id: LEAD, agentId: null, agentType: null, parentId: null };
+  const line = awayNote({ host: "claude_code", cwd, session }, { again: true });
+  expect(line).toContain("is away since");
+  claude("PreToolUse", cwd, { tool_name: "Bash", tool_input: { command: "git status" } });
+  expect(asks(cwd, "Which color?")).toEqual({});
+  stops(cwd, item(1));
+  expect(existsSync(path.join(cwd, ".git", "workit"))).toBe(false);
 });
 
 test("Given a message of a program, a background result or a scheduler, Then it neither ends nor prolongs it", () => {
@@ -376,11 +493,11 @@ test("Given a choice taken before a message in the middle of the absence, Then t
   const { since } = leave();
   appendObserved(cwd, { type: "away.set", since, until: null, actor });
   later(5);
-  const undo = "git reset --keep HEAD~1";
+  const undo = `git revert --no-edit ${"a1".repeat(20)}`;
   appendObserved(cwd, { type: "decided", what: "kept the old name", undo, actor });
   later(5);
   types(cwd, "use tabs");
-  later(40);
+  later(31);
   const listed = `Decided for you\n  1. kept the old name   undo: ${undo}`;
   expect(String(types(cwd, "hello").json.systemMessage)).toContain(listed);
   later(60);

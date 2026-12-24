@@ -5,6 +5,7 @@
 import {
   awayNote,
   awayNoteWaits,
+  awayShown,
   forgetAwayNote,
   leavingNote,
   parkQuestions,
@@ -35,12 +36,15 @@ export const createAway = (root: string) => {
     },
     waits: (sessionID: string): boolean =>
       leaving.has(sessionID) || awayNoteWaits(input(sessionID)),
-    /** What the session has to hear now, once. */
-    take: ({ id, parentID }: Session): string | null => {
+    /** What the session has to hear now, once, and what the person sees of it. */
+    take: ({ id, parentID }: Session): { text: string; description: string } | null => {
       const hint = leaving.get(id);
       leaving.delete(id);
       const line = awayNote(input(id), { helper: parentID !== undefined });
-      return [line, hint].filter(Boolean).join("\n") || null;
+      const shown = awayShown(input(id), parentID !== undefined);
+      const told = shown && !line ? "Workit: the user sees on their screen that away is on." : null;
+      const text = [line ?? told, hint].filter(Boolean).join("\n");
+      return text ? { text, description: shown ?? "Workit: away" } : null;
     },
     /** It did not arrive, or a compaction took it. */
     lost: (sessionID: string): void => forgetAwayNote(input(sessionID)),

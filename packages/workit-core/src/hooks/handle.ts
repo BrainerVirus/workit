@@ -55,7 +55,7 @@ import {
 } from "./skill-nudge";
 import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 import { overviewOnReturn } from "./catch-up-show";
-import { awayNote, leavingNote, parkQuestions } from "./away";
+import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
 import {
   forgetNote,
@@ -336,6 +336,16 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
   });
 };
 
+/** The session in which the person said it hears no prompt after: its answer's end shows the line. */
+const withAwayShown = (input: HookInput, decision: HookDecision): HookDecision => {
+  if (decision.kind !== "none" && decision.kind !== "continue") return decision;
+  const shown = awayShown(input);
+  if (!shown) return decision;
+  return decision.kind === "continue"
+    ? { ...decision, userMessage: shown }
+    : { kind: "notice", userMessage: shown };
+};
+
 function decide(input: HookInput, deps: HookDeps): HookDecision {
   const { descriptor } = deps;
   const event = input.event;
@@ -399,9 +409,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         awayNote(input),
         leavingNote(input, typed),
       ].reduce(withContextLine, text ? { kind: "context", text } : NONE);
-      return overview && decision.kind === "context"
-        ? { ...decision, userMessage: overview.text }
-        : decision;
+      const shown = overview?.text ?? (typed ? awayShown(input) : null);
+      if (!shown) return decision;
+      return decision.kind === "context"
+        ? { ...decision, userMessage: shown }
+        : { kind: "notice", userMessage: shown };
     }
     case "shell.pre": {
       // Claude Code's auto mode refuses a call whose input a hook changed after
@@ -671,7 +683,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return NONE;
     case "stop":
       recordAnswerAsks(input, event.lastMessage);
-      return usable(descriptor.events.stop.support) ? stopDecision(input, descriptor) : NONE;
+      return usable(descriptor.events.stop.support)
+        ? withAwayShown(input, stopDecision(input, descriptor))
+        : NONE;
     // A subagent's stop is never blocked; attestation and prompt control
     // arrive with the CLI-observed evidence model.
     case "subagent.stop":

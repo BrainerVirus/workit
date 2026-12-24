@@ -4,7 +4,7 @@
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
 import { shortId } from "./needs-you";
-import { timeOf, type Words } from "./catch-up-words";
+import { clockOf, timeOf, type Words } from "./catch-up-words";
 
 export const MAX_LINES = 25;
 /** 300 tokens, at four characters each. */
@@ -67,18 +67,11 @@ const plain = (text: string, max: number): string =>
 const daysAgo = (at: string, now: string): number =>
   Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY_MS);
 
-const clock = (at: string): string => {
-  const date = new Date(at);
-  return [date.getHours(), date.getMinutes()]
-    .map((part) => String(part).padStart(2, "0"))
-    .join(":");
-};
-
 const headLine = (state: CatchUp, words: Words): string | null => {
   const { away, now } = state;
   if (!away) return null;
   const length = Date.parse(away.to) - Date.parse(away.from);
-  const when = away.lastStep && words.at(daysAgo(away.lastStep, now), clock(away.lastStep));
+  const when = away.lastStep && words.at(daysAgo(away.lastStep, now), clockOf(away.lastStep));
   const agent = away.working
     ? away.workedMs >= length * 0.8
       ? words.worked
@@ -147,7 +140,7 @@ const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
       .map(({ tag }) => versionOf(tag));
   const older = marked ? merged.length - fresh.length : 0;
   const days = daysAgo(since, state.now);
-  const when = late && days <= 1 ? words.sinceClock(clock(since)) : words.since(days);
+  const when = late && days <= 1 ? words.sinceClock(clockOf(since)) : words.since(days);
   const sign = marked ? "+ " : "";
   const out: string[] = [];
   if (merged.length) {

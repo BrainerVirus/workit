@@ -37,6 +37,8 @@ const en = {
     `${all} at a compaction, not confirmed by you, ${fresh} new: workit catch-up --noted`,
   days: "days",
   away: (time: string) => `You were away ${time}.`,
+  awayOn: (time: string) =>
+    `Workit: away is on since ${time}, questions wait. Back? Say so, or run: workit away --end`,
   worked: "The agent worked the whole time.",
   shortly: "The agent worked for short times.",
   working: (time: string) => `The agent worked ${time} of it and is still at work.`,
@@ -109,6 +111,8 @@ const es: Words = {
     `${all} al compactar, sin confirmar por ti, ${fresh} de ahora: workit catch-up --noted`,
   days: "días",
   away: (time) => `Estuviste fuera ${time}.`,
+  awayOn: (time) =>
+    `Workit: ausente desde las ${time}, las preguntas esperan. ¿De vuelta? Dilo o ejecuta: workit away --end`,
   worked: "El agente trabajó todo el tiempo.",
   shortly: "El agente trabajó por ratos.",
   working: (time) => `El agente trabajó ${time} de ese tiempo y sigue en eso.`,
@@ -182,6 +186,8 @@ const pt: Words = {
     `${all} ao compactar, sem sua confirmação, ${fresh} de agora: workit catch-up --noted`,
   days: "dias",
   away: (time) => `Você ficou fora ${time}.`,
+  awayOn: (time) =>
+    `Workit: ausente desde ${time}, as perguntas esperam. Voltou? Diga ou execute: workit away --end`,
   worked: "O agente trabalhou o tempo todo.",
   shortly: "O agente trabalhou por alguns momentos.",
   working: (time) => `O agente trabalhou ${time} desse tempo e continua trabalhando.`,
@@ -245,6 +251,14 @@ export const configuredLocale = (): string => {
   } catch {
     return "en";
   }
+};
+
+/** The local time of day: "14:05". */
+export const clockOf = (at: string): string => {
+  const date = new Date(at);
+  return [date.getHours(), date.getMinutes()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
 };
 
 export const timeOf = (ms: number, words: Words): string => span(ms, words.days);

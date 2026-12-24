@@ -9,6 +9,7 @@ import { readAway, type Away } from "../catch-up-away";
 import { currentBranch } from "../git/rev";
 import { lastStep, pieceRows, stepCount } from "../ledger-queries";
 import { passes, str, type StoredRow } from "../ledger";
+import { clockOf, configuredLocale, wordsFor } from "../catch-up-words";
 import { quoted, shortId, waitingInSession, type OpenAsk } from "../needs-you";
 import { resolveStore } from "../store/paths";
 import { cut, keepQuestions } from "./needs-you";
@@ -22,6 +23,7 @@ const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC
 
 const NOTHING_FREE =
   "Nothing free left: say so once and end your turn. No polling, no invented work.";
+const HOW_BACK = "When they say they are back, run `workit away --end` first.";
 
 /** What a session is told once; only its times change. */
 export const awayLine = ({ since, until }: Away, helper = false): string =>
@@ -33,8 +35,9 @@ export const awayLine = ({ since, until }: Away, helper = false): string =>
         ]
       : [
           "A question, or a step only they can do, is parked: put it in your **Needs you** list as `<what> (I recommend: <answer>) (blocks: <piece>)`. Leave that piece and what depends on it, and go on with the next free one: a slice of your plan whose dependencies are done, the recorded next step, an issue the user named.",
-          'A choice you can undo inside your unpublished branch: take it and list it with `workit away --decided "<what>" --undo "<command>"`.',
+          'A choice you can undo inside your unpublished branch: commit it by itself and list it with `workit away --decided "<what>" --undo "git revert --no-edit <full commit id>"`.',
           NOTHING_FREE,
+          HOW_BACK,
         ]),
   ].join(" ");
 
@@ -45,7 +48,10 @@ const BACK =
 const toldFile = ({ host, cwd, session }: Pick<HookInput, "host" | "cwd" | "session">) => {
   const key = [session.id, session.agentId ?? ""].join("\0");
   const file = sessionMarkerFile({ host, cwd } as HookInput, key);
-  return session.id && file ? `${file}.away` : null;
+  // Only where Workit keeps something already: a hook creates no store.
+  return session.id && file && fs.existsSync(path.dirname(path.dirname(file)))
+    ? `${file}.away`
+    : null;
 };
 const told = (file: string): string => {
   try {
@@ -86,16 +92,40 @@ export function awayNote(
   }
 }
 
-/** Whether `awayNote` has something to say; it reads two small files. */
+/**
+ * What the person sees on their own screen, once in a session: that it is on
+ * and how to end it. Null in a helper's session and where no store is.
+ */
+export const awayShown = (
+  input: Pick<HookInput, "host" | "cwd" | "session">,
+  helper = Boolean(input.session.agentId),
+): string | null => {
+  try {
+    const away = readAway();
+    const file = away && toldFile(input);
+    if (!file || told(`${file}-shown`) === away.since) return null;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}-shown`, away.since);
+    return helper ? null : wordsFor(configuredLocale()).awayOn(clockOf(away.since));
+  } catch {
+    return null;
+  }
+};
+
+/** Whether `awayNote` or `awayShown` has something to say; it reads three small files. */
 export const awayNoteWaits = (input: Pick<HookInput, "host" | "cwd" | "session">): boolean => {
   const file = toldFile(input);
-  return file !== null && told(file) !== (readAway()?.since ?? "");
+  if (!file) return false;
+  const since = readAway()?.since ?? "";
+  return told(file) !== since || (since !== "" && told(`${file}-shown`) !== since);
 };
 
 /** The line did not arrive, or a compaction took it. */
 export const forgetAwayNote = (input: Pick<HookInput, "host" | "cwd" | "session">): void => {
   const file = toldFile(input);
-  if (file) fs.rmSync(file, { force: true });
+  if (!file) return;
+  fs.rmSync(file, { force: true });
+  fs.rmSync(`${file}-shown`, { force: true });
 };
 
 /** Words of somebody who leaves, in three languages; whether they do is for the model to judge. */
@@ -186,22 +216,24 @@ const pieceHere = (cwd: string): string | null => {
 
 /**
  * The question tool while the person is away: the questions are parked, and
- * this is why it does not ask. Null when the person is here: it asks.
+ * this is why it does not ask. Null when the person is here, and where the
+ * question cannot be kept for them: then it asks.
  */
 export function parkQuestions(input: HookInput, questions: unknown): string | null {
   const away = readAway();
   if (!away) return null;
   const since = `Workit: the user is away since ${minute(away.since)}, so nobody answers this.`;
+  const store = resolveStore(input.cwd);
+  if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return null;
   if (input.session.agentId)
     return `${since} Put the question and your recommendation in your report to your lead, and go on with the rest of your brief.`;
-  const fallback = `${since} Put it in your **Needs you** list with your recommendation and the piece it blocks, and go on with another piece.`;
   try {
     const at = personSession(input);
     const items = keepQuestions(input, questions, pieceHere(input.cwd));
     const read = at && waitingInSession(input.cwd, at.session);
-    if (!at || !read?.ok) return fallback;
+    if (!at || !read?.ok) return null;
     const parked = read.value.filter(({ item }) => items.includes(item));
-    if (!parked.length) return fallback;
+    if (!parked.length) return null;
     const ids = parked.map((ask) => `[${shortId(ask)}]`).join(" ");
     // On the trunk nobody can tell which piece it is about.
     const open = parked.find(({ recommend, piece }) => !recommend || !piece);
@@ -219,9 +251,10 @@ export function parkQuestions(input: HookInput, questions: unknown): string | nu
       pieces.length && parked.some(({ piece }) => !piece)
         ? `Go on with one it does not block: ${pieces.join(", ")}.`
         : goOn(pieces),
+      HOW_BACK,
     ].join(" ");
   } catch {
-    return fallback;
+    return null;
   }
 }
 
