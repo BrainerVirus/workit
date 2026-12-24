@@ -2152,8 +2152,8 @@ export function executeReleasePush(
     if (ref.kind === "tag")
       return failure(
         "blocked",
-        `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves: drop the local one and tag the next version (only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])})`,
-        personLine(["git", "-C", path.resolve(cwd), "tag", "-d", ref.name]),
+        `tag_exists: ${plan.remote} already has ${ref.name} at ${before.sha.slice(0, 12)}, not ${ref.sha.slice(0, 12)}; a release tag never moves`,
+        `to drop the local tag, then tag the next version: ${personLine(["git", "-C", path.resolve(cwd), "tag", "-d", ref.name])}; only when the published ${ref.name} is on the wrong commit, ask the user to run: ${workitAt(cwd, "release retag", [ref.name, ref.sha.slice(0, 12)])}`,
       );
     if (!git(cwd, ["merge-base", "--is-ancestor", before.sha, ref.sha]).ok)
       return failure(

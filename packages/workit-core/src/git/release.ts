@@ -851,8 +851,8 @@ export function planReleaseFinish(
     const landed = localTag !== null && published !== null && isAncestor(cwd, localTag, published);
     // The finish pushes its branches and tag at once, so a tag missing beside
     // its commit was taken off the remote (or never sent, by hand).
-    if (line.gitflow && !remoteTag && (was || landed)) {
-      const commit = was ?? localTag;
+    const commit = was ?? (landed ? localTag : null);
+    if (line.gitflow && !remoteTag && commit) {
       const refs = [
         ...(published && isAncestor(cwd, commit, published) ? [] : [line.production]),
         tag,
