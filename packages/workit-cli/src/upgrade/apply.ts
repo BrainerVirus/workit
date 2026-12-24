@@ -33,7 +33,7 @@ import { classifyProcess, describe, listProcesses } from "./processes";
 import {
   OPENCODE_NOT_READY,
   OPENCODE_STALE,
-  publishedOpencodeVersion,
+  publishedVersion,
   waitForOpencodePlugin,
   waitForOpencodeVersion,
 } from "./opencode";
@@ -214,7 +214,7 @@ const opencodeOutcome = async (
   const live = "OpenCode V2 loads it live";
   // A version published after planning read the registry: the update could
   // not have reached it, so the row asks for another run instead of "updated".
-  const late = target === undefined ? undefined : await publishedOpencodeVersion(runAsync, home);
+  const late = target === undefined ? undefined : await publishedVersion(runAsync, home);
   if (target && late && !versionAtLeast(target, late) && !versionAtLeast(after ?? target, late))
     return {
       host: "opencode",
@@ -263,6 +263,20 @@ const applyEntry = async (
     reason,
     fix: entry.fix,
   });
+  // The host's own command installs whatever npm serves at that moment: a
+  // version published since the plan was read would leave it past the others.
+  const target = entry.latest || entry.published;
+  const serves =
+    target && /^\d/.test(target)
+      ? await publishedVersion(runAsync, home, `@workit-dev/${entry.host}`)
+      : undefined;
+  if (target && serves && !versionAtLeast(target, serves))
+    return {
+      host: entry.host,
+      status: "skipped",
+      reason: `${serves} appeared on npm after this run chose ${target} for all parts; nothing changed here`,
+      fix: "workit upgrade",
+    };
   if (entry.install) return applyRepair(entry, entry.install.preview, context);
   let before: string | undefined;
   if (entry.host === "opencode") {
@@ -524,6 +538,8 @@ export async function applyUpgrade(
             backup,
             deps,
             options.removeCopies ?? false,
+            // With no host in the plan the CLI is all that was asked for.
+            ![...plan.entries, ...plan.skipped, ...plan.failed].some((row) => row.host !== "cli"),
           ),
         statusOf,
         { signals: true },
@@ -539,13 +555,27 @@ export async function applyUpgrade(
           ...cli,
           reason: `${cli.reason}; the new CLI could not be started, hosts upgraded with workit ${pkg.version}`,
         };
-    } else if (cli.status === "failed" && plan.entries.length)
-      cli = { ...cli, reason: `${cli.reason}; hosts upgraded with workit ${pkg.version}` };
+    }
     hosts.push(cli);
   }
   const listed = plan.entries.length ? listProcesses(deps) : [];
   const running = (listed ?? []).flatMap((entry) => classifyProcess(entry) ?? []);
+  // The CLI did not move: a plugin newer than it is not installed.
+  const cliStays =
+    plan.cli?.install && hosts.some((row) => row.host === "cli" && row.status === "failed")
+      ? plan.cli.installed
+      : undefined;
   for (const [index, entry] of plan.entries.entries()) {
+    const target = entry.latest || entry.published;
+    if (cliStays && !(target && versionAtLeast(cliStays, target))) {
+      hosts.push({
+        host: entry.host,
+        status: "skipped",
+        reason: `not changed: the CLI stays on ${cliStays}, and a plugin is never newer than the CLI`,
+        fix: "workit upgrade",
+      });
+      continue;
+    }
     const before = hosts.length;
     const count = plan.entries.length > 1 ? `[${index + 1}/${plan.entries.length}] ` : "";
     const step = progress.start(`${count}Updating ${entry.host}`);
@@ -699,7 +729,10 @@ export const pathFix = (
  * The owned CLI install (#648): install the version under installRoot() with
  * a Node >= 24's own npm, swap `current`, write the launcher, migrate the
  * other copies (removed only when `removeCopies`), then require the
- * PATH-resolved `workit --version` to print the new version.
+ * PATH-resolved `workit --version` to print the new version. When PATH still
+ * runs another copy, the new CLI is installed and the hosts go on with it: the
+ * row then says "updated" with the one command that is left. Only where the
+ * CLI is all that was asked for (`alone`) is that a failure.
  */
 const applyCli = async (
   cli: NonNullable<UpgradePlan["cli"]>,
@@ -707,6 +740,7 @@ const applyCli = async (
   backup: string,
   deps: UpgradeDeps,
   removeCopies: boolean,
+  alone: boolean,
 ): Promise<HostOutcome> => {
   const { env } = upgradePaths(deps);
   const fail = (reason: string, details?: string[], fix = CLI_FIX): HostOutcome => ({
@@ -758,13 +792,14 @@ const applyCli = async (
       (install) => `  ${describeInstallAt(install, launchers.linked)}`,
     );
     const onPath = path.dirname(launchers.linked);
-    return fail(
+    const missed = fail(
       seen.path
         ? `installed ${cli.latest} under ${cli.root}, but PATH runs ${seen.path} (${seen.version ?? seen.error ?? "unknown"}), not ${cli.latest}; \`workit\` does not reach the owned install until the fix below runs`
         : `installed ${cli.latest} under ${cli.root}, but ${seen.error ?? "no workit on PATH"}; put ${onPath} first on PATH (in your shell profile too)`,
       [`workit installs (which -a order, then other prefixes):`, ...listing, ...details],
       pathFix(seen.path, { ...launchers, backup, left: migration.left }),
     );
+    return alone ? missed : { ...missed, status: "updated" };
   }
   return {
     host: "cli",

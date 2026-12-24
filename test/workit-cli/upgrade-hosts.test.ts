@@ -27,8 +27,12 @@ const write = (file: string, value: unknown) => {
   writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
 };
 
-/** A home with Codex, Claude Code and an npm global CLI in a fnm prefix, all one version behind. */
-const world = () => {
+/**
+ * A home with Codex, Claude Code and an npm global CLI in a fnm prefix, all
+ * one version behind. `cli: "2.0.0"` for a run narrowed to one host: a plugin
+ * is never taken past the CLI.
+ */
+const world = (cli = "1.0.0") => {
   const home = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-hosts-"));
   const calls: string[][] = [];
   // The pre-#648 install: workit-cli in a fnm Node's npm global prefix.
@@ -43,7 +47,7 @@ const world = () => {
   const claudePlugin = path.join(home, ".claude/plugins/cache/workit/workit/1.0.0");
   const codexCache = path.join(home, ".codex/plugins/cache/workit/workit");
   write(path.join(home, ".config/workit/config.json"), { locale: "en" });
-  write(cliPkg, { name: "@workit-dev/cli", version: "1.0.0" });
+  write(cliPkg, { name: "@workit-dev/cli", version: cli });
   write(path.join(claudePlugin, ".claude-plugin/plugin.json"), {
     name: "workit",
     repository: "https://github.com/BrainerVirus/workit",
@@ -201,7 +205,8 @@ test("Given a declined confirmation or --preview, Then nothing changes and the a
 });
 
 test("Given --yes, Then it applies without asking; --apply --confirm stays the JSON alias", async () => {
-  const w = world();
+  const w = world("2.0.0");
+  const old = world();
   try {
     const never = async () => {
       throw new Error("must not ask");
@@ -215,20 +220,20 @@ test("Given --yes, Then it applies without asking; --apply --confirm stays the J
     expect(w.text()).toMatch(/claude-code +updated +1\.0\.0 -> 2\.0\.0/);
     // --hosts narrows the run: the CLI is only included by default or with --cli.
     expect(w.calls.some((call) => call[0] === "npm" && call[1] === "install")).toBe(false);
-    w.out.length = 0;
     expect(
       await runUpgradeCommand(["--hosts=none", "--cli", "--apply", "--confirm"], {
-        ...w.deps,
+        ...old.deps,
         confirm: never,
       }),
     ).toBe(0);
-    const report = JSON.parse(w.text());
+    const report = JSON.parse(old.text());
     expect(report.hosts).toContainEqual(
       expect.objectContaining({ host: "cli", status: "updated", reason: "1.0.0 -> 2.0.0" }),
     );
     expect(report.doctor).toEqual({ clean: true, left: [] });
   } finally {
     w.cleanup();
+    old.cleanup();
   }
 });
 
@@ -253,7 +258,7 @@ test("Given one host fails, Then the others and the CLI still upgrade, the table
 const flakyMarketplace = (
   answers: { status: number | null; stdout: string; stderr?: string; timedOut?: boolean }[],
 ) => {
-  const w = world();
+  const w = world("2.0.0");
   const sleeps: number[] = [];
   const run = (command: string, args: string[]) => {
     if (command === "codex" && args.join(" ") === "plugin marketplace upgrade workit") {
@@ -393,7 +398,7 @@ test("Given zombies and Codex's pid-update-loop watcher, Then neither counts as 
 });
 
 test("Given Codex's app-server daemon is running, When Codex updates to a new version, Then the daemon is left running and the row says new threads load it", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     const processes = () => [
       { pid: 10, state: "Zs", args: "[codex] <defunct>" },
@@ -422,7 +427,7 @@ test("Given Codex's app-server daemon is running, When Codex updates to a new ve
 });
 
 test("Given Codex fails to update while its daemon runs, Then the daemon is never touched and only Codex fails", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     w.state.codexFails = true;
     const plan = previewUpgrade(["codex"], w.deps);
@@ -438,7 +443,7 @@ test("Given Codex fails to update while its daemon runs, Then the daemon is neve
 });
 
 test("Given an interactive Codex session, Then only Codex is skipped, naming host, pid and command line", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     const processes = () => [{ pid: 4242, state: "S+", args: "codex --model gpt" }];
     expect(
@@ -457,7 +462,7 @@ test("Given an interactive Codex session, Then only Codex is skipped, naming hos
 });
 
 test("Given OpenCode with `opencode plugin update`, Then upgrade runs the scoped update and never blocks on a running OpenCode", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     write(path.join(w.home, ".config/opencode/opencode.json"), {
       plugins: ["@workit-dev/opencode", "unrelated-plugin"],
@@ -542,8 +547,12 @@ test("Given doctor still finds an upgrade-fixable row, Then the run prints what 
 
 const OPENCODE_HELP = "Commands:\n  opencode plugin check\n  opencode plugin update <name>\n";
 
-const opencodeWorld = (versions: { before: string; after: string }, extraRow = false) => {
-  const w = world();
+const opencodeWorld = (
+  versions: { before: string; after: string },
+  extraRow = false,
+  cli = versions.after,
+) => {
+  const w = world(cli);
   write(path.join(w.home, ".config/opencode/opencode.json"), {
     plugins: ["@workit-dev/opencode"],
   });
@@ -564,7 +573,7 @@ const opencodeWorld = (versions: { before: string; after: string }, extraRow = f
         }workit       ${version}   @workit-dev/opencode\n`,
       };
     }
-    if (command === "npm" && line === "view @workit-dev/opencode version")
+    if (command === "npm" && args[0] === "view")
       return { status: 0, stdout: `${versions.after}\n` };
     if (command === "opencode" && args[1] === "update") updated = true;
     return w.deps.run(command, args);
@@ -604,7 +613,7 @@ test("Given OpenCode already at the newest version, When upgrade runs, Then the 
 });
 
 test("Given Codex registered in config.toml with its plugin cache missing, When upgrade runs, Then Codex's own add command reinstalls it", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     write(path.join(w.home, ".codex/config.toml"), '[plugins."workit@workit"]\nenabled = true\n');
     let added = false;
@@ -721,7 +730,7 @@ const codexWithConfig = (
 };
 
 test("Given Codex registered under the old marketplace name, When upgrade runs, Then the old registration is removed and workit@workit is registered once", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     const codex = codexWithConfig(w, {
       marketplaces: [OLD_MARKETPLACE],
@@ -757,7 +766,7 @@ test.each([
 ])(
   "Given the Codex move dies $when command $step, Then Codex still has a Workit plugin and the next upgrade finishes the move",
   async (kill) => {
-    const w = world();
+    const w = world("2.0.0");
     try {
       const codex = codexWithConfig(
         w,
@@ -801,7 +810,7 @@ test("Given an old-name Codex install already at the published version and worki
 });
 
 test("Given apply leaves the old Codex registration in place, Then the row fails instead of reporting success", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     const codex = codexWithConfig(w, {
       marketplaces: [OLD_MARKETPLACE, "workit"],
@@ -822,7 +831,7 @@ test("Given apply leaves the old Codex registration in place, Then the row fails
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "Given a read-only config.json that holds trustedPaths, When upgrade applies, Then the key goes and the host steps run",
   async () => {
-    const w = world();
+    const w = world("2.0.0");
     const config = path.join(w.home, ".config/workit/config.json");
     try {
       write(config, { locale: "en", trustedPaths: ["/old"] });
@@ -902,13 +911,12 @@ test("Given an unrelated plugin row above Workit's in `opencode plugin list`, Wh
 
 /** OpenCode whose `plugin list` reports the new version only some calls after the update. */
 const laggingOpencode = (lag: number) => {
-  const { w, run: base } = opencodeWorld({ before: "8.40.8", after: "8.40.8" });
+  const { w, run: base } = opencodeWorld({ before: "8.40.8", after: "8.40.8" }, false, "8.44.0");
   let updated = false;
   let listsAfter = 0;
   const run = (command: string, args: string[]) => {
     const line = args.join(" ");
-    if (command === "npm" && line === "view @workit-dev/opencode version")
-      return { status: 0, stdout: "8.44.0\n" };
+    if (command === "npm" && args[0] === "view") return { status: 0, stdout: "8.44.0\n" };
     if (command === "opencode" && args[1] === "update") updated = true;
     if (command === "opencode" && line === "plugin list" && updated && ++listsAfter > lag) {
       w.calls.push([command, ...args]);
@@ -1045,7 +1053,7 @@ test("Given the new binary fails a host, Then the exit code is 1 and the table s
   }
 });
 
-test("Given the CLI install fails, Then the hosts still upgrade with the current code, the CLI row says so, and nothing is re-executed", async () => {
+test("Given the CLI install fails, Then no plugin goes past it: every host stays, says why, and nothing is re-executed", async () => {
   const w = world();
   try {
     const seen: { argv: string[]; env: Record<string, string> }[] = [];
@@ -1063,9 +1071,11 @@ test("Given the CLI install fails, Then the hosts still upgrade with the current
     expect(seen).toHaveLength(0);
     const text = w.text();
     expect(text).toMatch(
-      /cli +FAILED +npm install of @workit-dev\/cli@2\.0\.0 failed \(EACCES\); current still points to nothing.*hosts upgraded with workit \d+\.\d+\.\d+/,
+      /cli +FAILED +npm install of @workit-dev\/cli@2\.0\.0 failed \(EACCES\); current still points to nothing/,
     );
-    expect(text).toMatch(/claude-code +updated/);
+    expect(text).toMatch(/claude-code +skipped +not changed: the CLI stays on 1\.0\.0/);
+    expect(ran(w.calls, "claude plugin update workit@workit")).toBe(false);
+    expect(ran(w.calls, "codex plugin add workit@workit --json")).toBe(false);
   } finally {
     w.cleanup();
   }
@@ -1123,7 +1133,7 @@ test("Given an unscoped `codex plugin list` that hangs past the probe timeout wh
 });
 
 test("Given the unscoped `codex plugin list` hangs, When upgrade applies, Then the post-update verification reports Codex updated", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     const runAsync = hangs("plugin list --json", w.deps.run);
     expect(
@@ -1160,7 +1170,7 @@ test("Given a scoped Codex listing that never answers, When upgrade plans, Then 
 
 /** The Codex-only world with `codex` answering through `answer`; the rest as in `world`. */
 const codexWith = (answer: (args: string[]) => ReturnType<typeof codexInventoryAnswer>) => {
-  const w = world();
+  const w = world("2.0.0");
   const run = (command: string, args: string[]) =>
     (command === "codex" ? answer(args) : undefined) ?? w.deps.run(command, args);
   return { w, run };
@@ -1329,7 +1339,7 @@ test("Given --yes --json and a failed CLI install, Then stdout is one JSON docum
 });
 
 test("Given the re-executed upgrade fails a host, Then it hands its exit code back and exits 0, so the failure line prints once (from the older CLI)", async () => {
-  const w = world();
+  const w = world("2.0.0");
   try {
     w.state.codexFails = true;
     const rowsFile = path.join(w.home, "rows.json");
@@ -1370,7 +1380,7 @@ const servicedOpencode = (options: {
   after?: string;
   updateError?: string;
 }) => {
-  const w = world();
+  const w = world("2.0.0");
   write(path.join(w.home, ".config/opencode/opencode.json"), {
     plugins: ["@workit-dev/opencode"],
   });

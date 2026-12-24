@@ -4,13 +4,30 @@ import path from "node:path";
 import { mkdtempSync, rmSync } from "../admin/guarded-fs";
 import { type HostId } from "../admin/detect-hosts";
 import { CLI_PACKAGE } from "../update-check";
-import { CODEX_INVENTORY_ARGS, codexInventory } from "./codex-inventory";
+import {
+  CODEX_INVENTORY_ARGS,
+  CODEX_INVENTORY_KEY,
+  codexInventory,
+  codexInventorySync,
+} from "./codex-inventory";
 import { OPENCODE_NOT_READY, waitForOpencodePlugin, type OpencodePlugin } from "./opencode";
 import {
+  latestsDiffer,
+  newerNote,
+  packageOf,
+  readLatests,
+  releaseHistoryArgs,
+  releaseTarget,
+  type Part,
+} from "./release";
+import { sources } from "./sources";
+import {
   CLAUDE_CODE_PACKAGE,
+  HOSTS,
   OPENCODE_PACKAGE,
   asyncRunner,
   objectOrNull,
+  runner,
   upgradePaths,
   type CommandResult,
   type UpgradeDeps,
@@ -32,7 +49,24 @@ export const opencodeScratchEnv = (deps: UpgradeDeps, scratch: string): NodeJS.P
   XDG_CACHE_HOME: path.join(scratch, "cache"),
 });
 
+/** The planning runner: a probe's result when `runProbes` already has it, else the command. */
+export const probedRunner = (deps: UpgradeDeps, probes?: ProbeCache): ReturnType<typeof runner> => {
+  const run = runner(deps);
+  return (command, args) => {
+    const key = probeKey(command, args);
+    // The merged Codex inventory is no command of its own: unprobed, it is several.
+    return (
+      probes?.get(key) ??
+      (key === CODEX_INVENTORY_KEY ? codexInventorySync(run) : run(command, args))
+    );
+  };
+};
+
 const registry = (name: string): [string, string[]] => ["npm", ["view", name, "version"]];
+
+/** Marks a plan that covers the CLI too (`runProbes` was asked for it). */
+const CLI_PLANNED_KEY = "cli-planned";
+export const cliIsPlanned = (probes?: ProbeCache): boolean => probes?.has(CLI_PLANNED_KEY) ?? false;
 
 /** The cache key of OpenCode's readiness reading (see `opencodeReading`). */
 const OPENCODE_READY_KEY = "opencode-ready";
@@ -58,6 +92,84 @@ const opencodeRegistersWorkit = (file: string): boolean => {
     );
 };
 
+type AsyncRun = ReturnType<typeof asyncRunner>;
+
+const settled = (run: AsyncRun, command: string, args: string[]): Promise<CommandResult> =>
+  run(command, args).catch((error: unknown): CommandResult => ({
+    status: 1,
+    stdout: "",
+    stderr: error instanceof Error ? error.message : String(error),
+  }));
+
+const PARTS: Part[] = ["cli", ...HOSTS];
+/** The parts whose `latest` was probed. */
+const probedParts = (probes: ProbeCache): Part[] =>
+  PARTS.filter((part) => probes.has(probeKey(...registry(packageOf(part)))));
+
+/** When npm gives the parts different versions, every probed part's history, at once. */
+const probeHistories = async (probes: ProbeCache, run: AsyncRun): Promise<void> => {
+  const parts = probedParts(probes);
+  const cached = (command: string, args: string[]): CommandResult =>
+    probes.get(probeKey(command, args)) ?? { status: 1, stdout: "" };
+  if (!latestsDiffer(readLatests(parts, cached))) return;
+  await Promise.all(
+    parts.map(async (part) => {
+      const args = releaseHistoryArgs(part);
+      probes.set(probeKey("npm", args), await settled(run, "npm", args));
+    }),
+  );
+};
+
+/** How long `--wait` waits for a release to be complete, and how often it asks npm. */
+const WAIT_TIMEOUT_MS = 20 * 60_000;
+const WAIT_INTERVAL_MS = 30_000;
+
+/**
+ * `workit upgrade --wait`: while a newer version is still being published,
+ * read the registry again until every installed part has it, bounded. The
+ * plan then reads what the last look found, whole or not.
+ */
+const waitForRelease = async (
+  hosts: HostId[],
+  cli: boolean,
+  deps: UpgradeDeps,
+  probes: ProbeCache,
+  run: AsyncRun,
+): Promise<void> => {
+  const { notice, timeoutMs = WAIT_TIMEOUT_MS, intervalMs = WAIT_INTERVAL_MS } = deps.wait!;
+  const now = deps.now ?? Date.now;
+  const sleep =
+    deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const read = probedRunner(deps, probes);
+  const installed = sources(upgradePaths(deps), read, hosts, []).flatMap((source) =>
+    source.kind === "floating" || source.kind === "repair" ? [source.host] : [],
+  );
+  const parts = new Set<Part>([
+    ...(cli || installed.length ? (["cli"] as const) : []),
+    ...installed,
+  ]);
+  const deadline = now() + timeoutMs;
+  for (let told = false; ; told = true) {
+    const newer = releaseTarget(parts, read, now())?.newer;
+    if (!newer?.publishing || now() >= deadline) return;
+    if (!told)
+      notice(
+        `${newerNote(newer)}; waiting for it, at most ${Math.round(timeoutMs / 60_000)} minutes\n`,
+      );
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a bounded poll: each look decides whether to wait for the next one.
+    await sleep(Math.min(intervalMs, Math.max(0, deadline - now())));
+    await Promise.all(
+      [...parts].map(async (part) => {
+        const [command, args] = registry(packageOf(part));
+        const look = await settled(run, command, args);
+        // One look npm did not answer keeps the last reading.
+        if (look.status === 0) probes.set(probeKey(command, args), look);
+      }),
+    );
+    await probeHistories(probes, run);
+  }
+};
+
 export type ProbeOptions = {
   /** `workit upgrade --check`: versions only, no OpenCode --version/--help probes. */
   check?: boolean;
@@ -79,8 +191,8 @@ export const runProbes = async (
   const timeoutMs = deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
   const run = asyncRunner(deps, timeoutMs);
   const probes: [string, string[], ReturnType<typeof asyncRunner>][] = [];
-  const add = (command: string, args: string[], runner = run) =>
-    probes.push([command, args, runner]);
+  const add = (command: string, args: string[], runWith = run) =>
+    probes.push([command, args, runWith]);
   const scratch = mkdtempSync(path.join(os.tmpdir(), "workit-upgrade-opencode-"));
   try {
     if (hosts.includes("opencode") && existsSync(paths.opencodeConfig)) {
@@ -100,9 +212,8 @@ export const runProbes = async (
       add("codex", CODEX_INVENTORY_ARGS, () => codexInventory(run));
       add(...registry("@workit-dev/codex"));
     }
-    if (cli) {
-      add(...registry(CLI_PACKAGE));
-    }
+    // The CLI's version bounds every plugin's (see ./release), planned or not.
+    if (cli || hosts.length) add(...registry(CLI_PACKAGE));
     // OpenCode's service: the real env (its plugin commands talk to the running
     // service), and its own readiness bound instead of the one-probe timeout.
     const ready =
@@ -124,7 +235,7 @@ export const runProbes = async (
           ])
         : undefined;
     const results = await Promise.all(
-      probes.map(async ([command, args, runner]) => {
+      probes.map(async ([command, args, runWith]) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timedOut = new Promise<CommandResult>((resolve) => {
           timer = setTimeout(
@@ -139,21 +250,23 @@ export const runProbes = async (
           );
         });
         try {
-          const result = await Promise.race([
-            runner(command, args).catch((error: unknown): CommandResult => ({
-              status: 1,
-              stdout: "",
-              stderr: error instanceof Error ? error.message : String(error),
-            })),
-            timedOut,
-          ]);
+          const result = await Promise.race([settled(runWith, command, args), timedOut]);
           return [probeKey(command, args), result] as const;
         } finally {
           clearTimeout(timer);
         }
       }),
     );
-    return new Map([...results, ...(ready ? [await ready] : [])]);
+    const probed: ProbeCache = new Map([
+      ...results,
+      ...(ready ? [await ready] : []),
+      ...(cli ? [[CLI_PLANNED_KEY, { status: 0, stdout: "" }] as const] : []),
+    ]);
+    // `--check` compares each part with its own latest: no histories, no wait.
+    if (options.check) return probed;
+    await probeHistories(probed, run);
+    if (deps.wait) await waitForRelease(hosts, cli, deps, probed, run);
+    return probed;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

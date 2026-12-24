@@ -1,12 +1,25 @@
 import { personSteps } from "@workit-dev/core/src/core/person-command";
-import { existsSync } from "node:fs";
-import { opencodeReading, opencodeScratchEnv, probeKey, type ProbeCache } from "./probes";
-import { CODEX_INVENTORY_ARGS, CODEX_INVENTORY_KEY, codexInventorySync } from "./codex-inventory";
+import {
+  cliIsPlanned,
+  opencodeReading,
+  opencodeScratchEnv,
+  probedRunner,
+  probeKey,
+  type ProbeCache,
+} from "./probes";
+import {
+  newerAdvice,
+  newerNote,
+  pastTarget,
+  releaseTarget,
+  type Part,
+  type ReleaseTarget,
+} from "./release";
+import { sources } from "./sources";
 import { OPENCODE_NOT_READY } from "./opencode";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "../admin/guarded-fs";
 import os from "node:os";
-import { isCurrentWorkitPlugin } from "../admin/registration";
 import { readSetupState } from "../admin/setup-state";
 import { type HostId } from "../admin/detect-hosts";
 import {
@@ -14,24 +27,17 @@ import {
   claudeRegistryProblem,
   claudeStaleWorkitRecords,
   claudeWorkitInstalls,
-  hostCommand,
 } from "../admin/host-install";
 import { planHostOnlyInstall } from "../admin/setup";
 import { OPENCODE_V1_FIX } from "../admin/doctor";
 import { SUPPORT_MATRIX } from "@workit-dev/core/src/core/support-matrix";
 import cliPackage from "../../package.json" with { type: "json" };
 import { describeInstall, isOwnedWrapper } from "../install/discover";
-import { isLegacyClaudePlugin } from "../install/legacy-scope";
 import { migrationCopies } from "../install/migrate";
 import { isOwnedLauncher } from "../install/owned";
 import { entryOf, ownedPaths, ownedVersion, realpathOr, versionDir } from "../install/paths";
 import { CLI_PACKAGE } from "../update-check";
-import {
-  CODEX_LEGACY_MARKETPLACE,
-  codexMigrationFix,
-  codexMigrationSteps,
-  codexPluginRegistered,
-} from "./codex-marketplace";
+import { codexMigrationFix, codexMigrationSteps } from "./codex-marketplace";
 import {
   CLAUDE_CODE_PACKAGE,
   CLI_FIX,
@@ -49,147 +55,11 @@ import {
   versionAtLeast,
   type Command,
   type CommandResult,
-  type HostOutcome,
   type Source,
   type UpgradeDeps,
   type UpgradeHost,
   type UpgradePlan,
 } from "./shared";
-
-const classify = (host: HostId, selector: string): Source => ({
-  host,
-  selector,
-  kind:
-    selector === `@workit-dev/${host}` ||
-    selector === `@workit-dev/${host}@latest` ||
-    selector === `npm:@workit-dev/${host}` ||
-    selector === `npm:@workit-dev/${host}@latest`
-      ? "floating"
-      : new RegExp(`^(?:npm:)?@workit-dev/${host}@[^/]+$`).test(selector)
-        ? "pinned"
-        : "local",
-});
-
-// Read only owned registrations. A checkout or intentional exact pin is never
-// converted into a floating package as a side effect of upgrading another host.
-// Each host is read on its own: one unreadable host fails only that host.
-export const sources = (
-  paths: ReturnType<typeof upgradePaths>,
-  run: ReturnType<typeof runner>,
-  hosts: HostId[],
-  failed: HostOutcome[],
-): Source[] => {
-  const { home } = paths;
-  const result: Source[] = [];
-  const guard = (host: HostId, read: () => void) => {
-    if (!hosts.includes(host)) return;
-    try {
-      read();
-    } catch (error) {
-      failed.push({
-        host,
-        status: "failed",
-        reason: errorText(error),
-        fix: fixFor(host),
-      });
-    }
-  };
-  guard("opencode", () => {
-    if (existsSync(paths.opencodeConfig + "c"))
-      throw new Error(
-        "OpenCode JSONC config is present; inspect effective native configuration before updating",
-      );
-    const oc = object(paths.opencodeConfig);
-    if (oc && [oc.plugins, oc.plugin].some((value) => value !== undefined && !Array.isArray(value)))
-      throw new Error("OpenCode plugin registrations must be arrays");
-    for (const pin of [...(oc?.plugins ?? []), ...(oc?.plugin ?? [])])
-      if (typeof pin === "string" && isCurrentWorkitPlugin(pin))
-        result.push(classify("opencode", pin));
-  });
-  guard("codex", () => {
-    const listing = run("codex", CODEX_INVENTORY_ARGS);
-    if (listing.timedOut) throw new Error(`could not check: ${listing.stderr}`);
-    if (listing.status !== 0) {
-      let available = false;
-      try {
-        hostCommand("codex", [], { home, env: paths.env });
-        available = true;
-      } catch {
-        /* absent host */
-      }
-      if (available || existsSync(paths.codexConfig))
-        throw new Error("Codex plugin inventory failed; inspect the native host before upgrading");
-      return;
-    }
-    let installed: Record<string, any>[];
-    try {
-      installed = JSON.parse(listing.stdout).installed ?? [];
-    } catch {
-      throw new Error("Codex plugin inventory could not be parsed");
-    }
-    if (!Array.isArray(installed)) throw new Error("Codex plugin inventory is malformed");
-    const fromNpm = (plugin: Record<string, any>) =>
-      plugin.source?.source === "npm" && plugin.source?.package === "@workit-dev/codex";
-    // An npm install under the old marketplace name is moved to workit@workit
-    // as one migration, whatever else is registered.
-    const legacy = installed.find(
-      (plugin) =>
-        plugin.name === "workit" &&
-        plugin.marketplaceName === CODEX_LEGACY_MARKETPLACE &&
-        fromNpm(plugin),
-    );
-    if (legacy || codexPluginRegistered(paths.codexConfig, CODEX_LEGACY_MARKETPLACE)) {
-      // A move that cannot run (a marketplace of the user's holds the new name) fails this host here.
-      codexMigrationSteps(paths.codexConfig, { installed: legacy !== undefined });
-      result.push({
-        host: "codex",
-        selector: "@workit-dev/codex",
-        kind: legacy ? "floating" : "repair",
-        migrate: true,
-        ...(legacy?.version ? { installedVersion: legacy.version } : {}),
-      });
-      return;
-    }
-    for (const plugin of installed) {
-      if (plugin.name !== "workit") continue;
-      const source = plugin.source;
-      const npm = plugin.marketplaceName === CODEX_MARKETPLACE && fromNpm(plugin);
-      result.push({
-        ...classify(
-          "codex",
-          npm ? `${source.package}${source.version ? `@${source.version}` : ""}` : "local",
-        ),
-        installedVersion: plugin.version,
-      });
-    }
-    // Registered in config.toml but the plugin cache is missing, so the
-    // inventory omits it: reinstall with Codex's own add command.
-    if (
-      !result.some((found) => found.host === "codex") &&
-      codexPluginRegistered(paths.codexConfig, CODEX_MARKETPLACE)
-    )
-      result.push({
-        host: "codex",
-        selector: "@workit-dev/codex",
-        kind: "repair",
-      });
-  });
-  guard("claude-code", () => {
-    // User-scope installs only: a project install belongs to that project.
-    // An old-scope (14.x) plugin's version is not comparable with a 1.x
-    // release, so it is updated, never "already current".
-    for (const install of claudeWorkitInstalls(home, paths.env, null))
-      result.push({
-        host: "claude-code",
-        selector: install.id,
-        kind: "floating",
-        installedVersion: isLegacyClaudePlugin(install.installPath)
-          ? undefined
-          : (install.version ?? undefined),
-      });
-  });
-  return result;
-};
 
 /** Run an OpenCode probe with its XDG data/state/cache dirs in a throwaway
  *  place: OpenCode logs there even for --version and --help. */
@@ -204,18 +74,83 @@ const opencodeProbe = (deps: UpgradeDeps, args: string[], probes?: ProbeCache): 
   }
 };
 
-/** The planning runner: a probe's result when `runProbes` already has it, else the command. */
-export const probedRunner = (deps: UpgradeDeps, probes?: ProbeCache): ReturnType<typeof runner> => {
-  const run = runner(deps);
-  return (command, args) => {
-    const key = probeKey(command, args);
-    // The merged Codex inventory is no command of its own: unprobed, it is several.
-    return (
-      probes?.get(key) ??
-      (key === CODEX_INVENTORY_KEY ? codexInventorySync(run) : run(command, args))
+export { probedRunner } from "./probes";
+
+/** The version `workit` runs now: the owned install, else the newest other copy; null for a local checkout. */
+const cliNow = (deps: UpgradeDeps): string | null => {
+  const { env } = upgradePaths(deps);
+  const owned = ownedVersion(env);
+  if (owned) return owned;
+  const copies = migrationCopies(env);
+  if (!copies.length) return cliIsPackaged(deps) ? cliPackage.version : null;
+  return newestCopy(copies) ?? cliPackage.version;
+};
+
+const newestCopy = (copies: ReturnType<typeof migrationCopies>): string | undefined =>
+  copies
+    .map((copy) => copy.version)
+    .filter((version): version is string => Boolean(version))
+    .reduce<string | undefined>(
+      (best, version) => (best && versionAtLeast(best, version) ? best : version),
+      undefined,
     );
+
+const cliIsPackaged = (deps: UpgradeDeps): boolean => {
+  const script = deps.cliEntry ?? process.argv[1];
+  return Boolean(
+    script && /[\\/]node_modules[\\/]@workit-dev[\\/]cli[\\/]/.test(realpathOr(script)),
+  );
+};
+
+/** Why a host is not touched by this plan, or undefined when it is planned as usual. */
+type Held = (host: HostId, installed?: string) => { reason: string; fix: string } | undefined;
+
+const RERUN = "workit upgrade";
+
+/**
+ * The hosts one upgrade may touch so that every part ends on one version. A
+ * host's own update command always installs its package's `latest`, so a host
+ * whose latest is past the target is left as it is. When such a host is still
+ * below the target, the target cannot be reached by all: then no part moves
+ * (`plan.waits`). A plugin is never taken past the CLI either.
+ */
+const holdHosts = (
+  plan: UpgradePlan,
+  installed: Map<HostId, string | undefined>,
+  cli: string | null,
+): Held => {
+  const release = plan.release;
+  if (!release) return () => undefined;
+  const reached = (version: string | undefined) =>
+    version !== undefined && versionAtLeast(version, release.version);
+  const stuck = [...installed].flatMap(([host, version]) =>
+    pastTarget(release, host) && !reached(version) ? [host] : [],
+  );
+  if (stuck.length) plan.waits = stuck;
+  return (host, version) => {
+    const { newer } = release;
+    if (newer && pastTarget(release, host)) {
+      const state = !reached(version)
+        ? `its own update would install ${release.latest[host]}, so no part changes yet`
+        : version === release.version
+          ? `stays on ${version}, the newest version that all parts have`
+          : `already on ${version}, ahead of the other parts, and not taken back`;
+      return { reason: `${newerNote(newer)}; ${state}; ${newerAdvice(newer)}`, fix: RERUN };
+    }
+    if (reached(version)) return undefined;
+    if (newer && stuck.length) return { reason: waitsNote(newer, stuck), fix: RERUN };
+    const goal = release.latest[host];
+    if (cli && goal && !versionAtLeast(cli, goal))
+      return {
+        reason: `the CLI is ${cli}, and a plugin is never newer than the CLI: ${goal} waits for it`,
+        fix: RERUN,
+      };
+    return undefined;
   };
 };
+
+const waitsNote = (newer: NonNullable<ReleaseTarget["newer"]>, stuck: Part[]): string =>
+  `${newerNote(newer)}; waits with ${stuck.join(", ")}, so that all parts end on one version; ${newerAdvice(newer)}`;
 
 export function previewUpgrade(
   hosts: HostId[] = HOSTS,
@@ -223,7 +158,7 @@ export function previewUpgrade(
   probes?: ProbeCache,
 ): UpgradePlan {
   const paths = upgradePaths(deps);
-  const { home, configDir } = paths;
+  const { home, env, configDir } = paths;
   const run = probedRunner(deps, probes);
   const state = readSetupState(configDir);
   const plan: UpgradePlan = {
@@ -282,7 +217,30 @@ export function previewUpgrade(
         "conflicting Workit registrations; reconcile them in the native host before upgrading",
     });
   const conflicted = new Set(plan.failed.map((entry) => entry.host));
-  const repaired = planRepairs(plan, installedSources, hosts, conflicted, { paths, run });
+  const versions = new Map<HostId, string | undefined>();
+  for (const source of installedSources)
+    if (!conflicted.has(source.host) && (source.kind === "floating" || source.kind === "repair"))
+      versions.set(
+        source.host,
+        source.host === "opencode" ? opencodeReading(probes)?.version : source.installedVersion,
+      );
+  if (hosts.includes("claude-code") && !versions.has("claude-code") && brokenClaude(home, env))
+    versions.set("claude-code", undefined);
+  const withCli = cliIsPlanned(probes);
+  const cli = versions.size ? cliNow(deps) : null;
+  // The CLI counts when it is there to go along, or to stay behind.
+  if (versions.size || withCli)
+    plan.release = releaseTarget(
+      [...(withCli || cli ? (["cli"] as const) : []), ...versions.keys()],
+      run,
+      (deps.now ?? Date.now)(),
+    );
+  const cliAfter =
+    cli && withCli && plan.release?.latest.cli && !versionAtLeast(cli, plan.release.version)
+      ? plan.release.version
+      : cli;
+  const held = holdHosts(plan, versions, cliAfter);
+  const repaired = planRepairs(plan, installedSources, hosts, conflicted, { paths, run, held });
   for (const source of installedSources.filter(
     (candidate, index, list) =>
       !conflicted.has(candidate.host) &&
@@ -296,6 +254,11 @@ export function previewUpgrade(
         host: source.host,
         reason: `${source.kind} source preserved; change its source explicitly to upgrade`,
       });
+      continue;
+    }
+    const hold = held(source.host, versions.get(source.host));
+    if (hold) {
+      plan.skipped.push({ host: source.host, ...hold });
       continue;
     }
     if (source.host === "claude-code") {
@@ -436,6 +399,11 @@ export function previewUpgrade(
  *  Codex repairs through its own plan kind above. */
 const INSTALLER_REPAIRS = ["claude-code", "opencode"] as const;
 
+/** Claude Code records Workit, but none of its plugin files are there. */
+const brokenClaude = (home: string, env: NodeJS.ProcessEnv): boolean =>
+  claudeStaleWorkitRecords(home, env).length > 0 &&
+  claudeWorkitInstalls(home, env, null).length === 0;
+
 /**
  * Registered, but the plugin files or the registration are missing or broken:
  * plan the host-only install that repairs it (#423), with no Workit config,
@@ -447,15 +415,18 @@ const planRepairs = (
   installed: Source[],
   hosts: HostId[],
   conflicted: Set<UpgradeHost>,
-  context: { paths: ReturnType<typeof upgradePaths>; run: ReturnType<typeof runner> },
+  context: {
+    paths: ReturnType<typeof upgradePaths>;
+    run: ReturnType<typeof runner>;
+    held: Held;
+  },
 ): Set<HostId> => {
-  const { paths, run } = context;
+  const { paths, run, held } = context;
   const { home, env } = paths;
   const repaired = new Set<HostId>();
   const registered = (host: HostId): boolean =>
     host === "claude-code"
-      ? claudeStaleWorkitRecords(home, env).length > 0 &&
-        claudeWorkitInstalls(home, env, null).length === 0
+      ? brokenClaude(home, env)
       : installed.some((source) => source.host === host);
   // The first registration of each host names the repaired entry.
   const firsts = new Map(installed.toReversed().map((source) => [source.host, source]));
@@ -492,6 +463,11 @@ const planRepairs = (
     }
     if (repair.preview.mutations.length === 0) continue;
     repaired.add(host);
+    const hold = held(host);
+    if (hold) {
+      plan.skipped.push({ host, ...hold });
+      continue;
+    }
     if (host === "claude-code") {
       const registry = path.join(claudeConfigDir(home, env), "plugins", "installed_plugins.json");
       plan.configDigests[registry] = digest(registry);
@@ -528,25 +504,30 @@ export const planCli = (
   const paths = ownedPaths(env);
   const owned = ownedVersion(env);
   const copies = migrationCopies(env);
-  const script = deps.cliEntry ?? process.argv[1];
-  const packaged = Boolean(
-    script && /[\\/]node_modules[\\/]@workit-dev[\\/]cli[\\/]/.test(realpathOr(script)),
-  );
-  if (!owned && !copies.length && !packaged) {
+  if (!owned && !copies.length && !cliIsPackaged(deps)) {
     plan.skipped.push({
       host: "cli",
       reason: `running from a local checkout (links preserved); install the owned CLI with ${CLI_FIX}`,
     });
     return;
   }
-  const latest = registryVersion(run, CLI_PACKAGE);
-  if (!latest) {
+  const published = registryVersion(run, CLI_PACKAGE);
+  if (!published) {
     plan.failed.push({
       host: "cli",
       status: "failed",
       reason: "CLI registry version unavailable; existing installation preserved",
       fix: CLI_FIX,
     });
+    return;
+  }
+  const release = plan.release;
+  // npm installs any CLI version, so the CLI takes the target itself.
+  const latest =
+    release && !versionAtLeast(release.version, published) ? release.version : published;
+  const installed = owned ?? newestCopy(copies) ?? cliPackage.version;
+  if (release?.newer && plan.waits && !versionAtLeast(installed, latest)) {
+    plan.skipped.push({ host: "cli", reason: waitsNote(release.newer, plan.waits), fix: RERUN });
     return;
   }
   const install = !owned || !versionAtLeast(owned, latest);
@@ -559,17 +540,10 @@ export const planCli = (
     return;
   }
   const target = install || !owned ? latest : owned;
-  const newestCopy = copies
-    .map((copy) => copy.version)
-    .filter((version): version is string => Boolean(version))
-    .reduce<string | undefined>(
-      (best, version) => (best && versionAtLeast(best, version) ? best : version),
-      undefined,
-    );
   plan.cli = {
     latest: target,
     root: paths.root,
-    installed: owned ?? newestCopy ?? cliPackage.version,
+    installed,
     entry: entryOf(versionDir(paths.root, target)),
     install,
     copies: copies.map(describeInstall),

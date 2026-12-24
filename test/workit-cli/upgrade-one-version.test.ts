@@ -1,0 +1,387 @@
+// One version for all parts: a release publishes its packages one after the
+// other, and an upgrade in that window must not leave plugins of one version
+// beside the CLI of another. Fake registry and hosts, a temp HOME, no network.
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { runUpgradeCommand, type UpgradeDeps } from "@/packages/workit-cli/src/upgrade";
+import { run as upgradeVerb } from "@/packages/workit-cli/src/verbs/upgrade";
+import { codexInventoryAnswer } from "./codex-fake";
+
+const PARTS = ["cli", "claude-code", "opencode", "codex"] as const;
+type Part = (typeof PARTS)[number];
+type Versions = Record<Part, string>;
+const all = (version: string): Versions => ({
+  cli: version,
+  "claude-code": version,
+  opencode: version,
+  codex: version,
+});
+const MINUTE = 60_000;
+
+const homes: string[] = [];
+afterEach(() => {
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
+
+const write = (file: string, value: unknown) => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+};
+
+/**
+ * A machine with the four parts installed at `installed`, and a registry that
+ * holds each part's published versions and how many minutes ago each came.
+ * Every host's own update command installs its package's latest, as the real
+ * ones do.
+ */
+const machine = (installed: Versions, options: { opencodePin?: string } = {}) => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-one-"));
+  homes.push(home);
+  const now = Date.now();
+  const history = (): Record<string, number> => ({ "3.2.0": 9_000, "3.3.0": 600 });
+  const registry: Record<Part, Record<string, number>> = {
+    cli: history(),
+    "claude-code": history(),
+    opencode: history(),
+    codex: history(),
+  };
+  const publish = (version: string, parts: readonly Part[], minutesAgo = 5) => {
+    for (const part of parts) registry[part][version] = minutesAgo;
+  };
+  const latest = (part: Part) => Object.keys(registry[part]).at(-1)!;
+  const state = { opencode: installed.opencode, codex: installed.codex, offline: false };
+
+  const root = path.join(home, ".local/share/workit");
+  const cliAt = (dir: string, version: string) =>
+    write(path.join(dir, "node_modules/@workit-dev/cli/package.json"), {
+      name: "@workit-dev/cli",
+      version,
+    });
+  cliAt(path.join(root, "versions", installed.cli), installed.cli);
+  symlinkSync(path.join("versions", installed.cli), path.join(root, "current"));
+  const plugin = path.join(home, ".claude/plugins/cache/workit/workit/1");
+  write(path.join(plugin, ".claude-plugin/plugin.json"), {
+    name: "workit",
+    repository: "https://github.com/BrainerVirus/workit",
+  });
+  const claudeFile = path.join(home, ".claude/plugins/installed_plugins.json");
+  const claude = (version: string) =>
+    write(claudeFile, {
+      version: 2,
+      plugins: { "workit@workit": [{ installPath: plugin, version, scope: "user" }] },
+    });
+  claude(installed["claude-code"]);
+  write(path.join(home, ".config/workit/config.json"), { locale: "en" });
+  write(path.join(home, ".config/opencode/opencode.json"), {
+    plugins: [options.opencodePin ?? "@workit-dev/opencode"],
+  });
+  mkdirSync(path.join(home, "bin"));
+
+  const versions = (): Versions => ({
+    cli: JSON.parse(
+      readFileSync(path.join(root, "current/node_modules/@workit-dev/cli/package.json"), "utf8"),
+    ).version,
+    "claude-code": JSON.parse(readFileSync(claudeFile, "utf8")).plugins["workit@workit"][0].version,
+    opencode: state.opencode,
+    codex: state.codex,
+  });
+  /** The commands that change something, in the order they ran. */
+  const changes: string[] = [];
+  const run: NonNullable<UpgradeDeps["run"]> = (command, args) => {
+    const line = `${command} ${args.join(" ")}`;
+    if (command === "npm" && args[0] === "view") {
+      if (state.offline) return { status: 1, stdout: "", stderr: "ENOTFOUND" };
+      const part = args[1].replace("@workit-dev/", "") as Part;
+      if (args[2] === "version") return { status: 0, stdout: `${latest(part)}\n` };
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          versions: Object.keys(registry[part]),
+          time: Object.fromEntries(
+            Object.entries(registry[part]).map(([version, minutes]) => [
+              version,
+              new Date(now - minutes * MINUTE).toISOString(),
+            ]),
+          ),
+        }),
+      };
+    }
+    if (command === "codex") {
+      const answer = codexInventoryAnswer(args, [
+        {
+          name: "workit",
+          marketplaceName: "workit",
+          version: state.codex,
+          source: { source: "npm", package: "@workit-dev/codex" },
+        },
+      ]);
+      if (answer) return answer;
+    }
+    if (line === "opencode plugin --help")
+      return { status: 0, stdout: "Commands:\n  opencode plugin update <name>\n" };
+    if (line === "opencode --version") return { status: 0, stdout: "2.5.0\n" };
+    if (command === "opencode" && args[0] === "api")
+      return { status: 1, stdout: "", stderr: 'Error: unknown command "api"\n' };
+    if (line === "opencode plugin list")
+      return {
+        status: 0,
+        stdout: `ID      VERSION  SOURCE\nworkit  ${state.opencode}    @workit-dev/opencode\n`,
+      };
+    changes.push(line);
+    if (command === "node24" && args[1] === "install")
+      cliAt(args[args.indexOf("--prefix") + 1], args.at(-1)!.split("@").at(-1)!);
+    if (line === "claude plugin update workit@workit") claude(latest("claude-code"));
+    if (line === "opencode plugin update @workit-dev/opencode") state.opencode = latest("opencode");
+    if (line === "codex plugin add workit@workit --json") state.codex = latest("codex");
+    return { status: 0, stdout: "" };
+  };
+  const out: string[] = [];
+  const deps: UpgradeDeps = {
+    home,
+    run,
+    now: () => now,
+    processes: () => [],
+    doctor: () => ({ checks: [] }),
+    out: { write: (text) => void out.push(text) },
+    env: { PATH: path.join(home, "bin") },
+    installNode: () => ({ node: "node24", npmCli: "npm-cli.js", version: "24.0.0" }),
+    pathWorkit: () => ({ path: path.join(home, ".local/bin/workit"), version: versions().cli }),
+    removeCopies: async () => false,
+    opencodeReady: { timeoutMs: 0, intervalMs: 0, sleep: async () => {} },
+    sleep: async () => {},
+  };
+  const upgrade = async (argv = ["--yes"], extra: UpgradeDeps = {}) => {
+    out.length = 0;
+    const code = await runUpgradeCommand(argv, { ...deps, ...extra });
+    return { code, text: out.join("") };
+  };
+  return { home, state, publish, versions, changes, deps, upgrade };
+};
+
+test("Given 4.0.0 on npm for only some parts, When upgrade runs, Then all stay on 3.3.0 and it says what it did not take; run again when all are there, Then all are on 4.0.0", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.0.0", ["opencode", "codex"]);
+  const early = await m.upgrade();
+  expect(early.code, early.text).toBe(0);
+  expect(m.versions()).toEqual(all("3.3.0"));
+  expect(m.changes).toEqual([]);
+  expect(early.text).toContain(
+    "4.0.0 is still being published (not on npm yet: cli, claude-code); run this again in some minutes",
+  );
+  m.publish("4.0.0", PARTS);
+  const whole = await m.upgrade();
+  expect(whole.code, whole.text).toBe(0);
+  expect(m.versions()).toEqual(all("4.0.0"));
+  expect(whole.text).toMatch(/target +4\.0\.0\n/);
+  expect(whole.text).not.toContain("still being published");
+});
+
+test("Given the mix of a release that was cut in half, When upgrade runs before the release is complete, Then it names what is ahead and changes nothing; after it, one run repairs the mix", async () => {
+  const m = machine({ ...all("3.3.0"), opencode: "4.0.0", codex: "4.0.0" });
+  m.publish("4.0.0", ["opencode", "codex"]);
+  const early = await m.upgrade();
+  expect(early.code, early.text).toBe(0);
+  expect(m.changes).toEqual([]);
+  for (const host of ["opencode", "codex"])
+    expect(early.text).toMatch(
+      new RegExp(
+        `${host} +skipped .*already on 4\\.0\\.0, ahead of the other parts, and not taken back`,
+      ),
+    );
+  m.publish("4.0.0", PARTS);
+  const whole = await m.upgrade();
+  expect(whole.code, whole.text).toBe(0);
+  expect(m.versions()).toEqual(all("4.0.0"));
+  expect(m.changes.some((line) => /^(?:opencode|codex) /.test(line))).toBe(false);
+});
+
+test("Given parts below the common version and a host whose update would go past it, Then no part moves, the CLI included", async () => {
+  const m = machine(all("3.2.0"));
+  m.publish("4.0.0", ["opencode"]);
+  const early = await m.upgrade();
+  expect(early.code, early.text).toBe(0);
+  expect(m.versions()).toEqual(all("3.2.0"));
+  expect(m.changes).toEqual([]);
+  expect(early.text).toMatch(/cli +skipped .*waits with opencode/);
+});
+
+test("Given only the CLI has a newer version, Then the CLI installs the common one, not its latest", async () => {
+  const m = machine({ ...all("3.3.0"), cli: "3.2.0" });
+  m.publish("4.0.0", ["cli"]);
+  const run = await m.upgrade();
+  expect(run.code, run.text).toBe(0);
+  expect(m.versions()).toEqual(all("3.3.0"));
+});
+
+test("Given a run for one host beside an older CLI, Then the plugin waits for the CLI and the plain upgrade takes both", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.0.0", PARTS);
+  const one = await m.upgrade(["--hosts=codex", "--yes"]);
+  expect(one.code, one.text).toBe(0);
+  expect(m.versions()).toEqual(all("3.3.0"));
+  expect(one.text).toContain("a plugin is never newer than the CLI");
+  await m.upgrade();
+  expect(m.versions()).toEqual(all("4.0.0"));
+});
+
+test("Given a release long finished that did not change one plugin, Then the others take it and that plugin is current at its own newest", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("3.3.1", ["cli", "claude-code"], 120);
+  const run = await m.upgrade();
+  expect(run.code, run.text).toBe(0);
+  expect(m.versions()).toEqual({ ...all("3.3.0"), cli: "3.3.1", "claude-code": "3.3.1" });
+  expect(run.text).toMatch(/codex +already current +\(3\.3\.0\)/);
+  expect(run.text).not.toContain("still being published");
+});
+
+test("Given a newer version that appears between the plan and a host's update, Then that host is left alone and the row says so", async () => {
+  const m = machine(all("3.2.0"));
+  let looks = 0;
+  const { run } = m.deps;
+  const { code, text } = await m.upgrade(["--yes"], {
+    run: (command, args, options) => {
+      // The plan reads OpenCode's version once; the second look is the one before its update.
+      if (args[1] === "@workit-dev/opencode" && args[2] === "version" && ++looks === 2)
+        m.publish("4.0.0", ["opencode"]);
+      return run!(command, args, options);
+    },
+  });
+  expect(code, text).toBe(0);
+  expect(m.versions()).toEqual({ ...all("3.3.0"), opencode: "3.2.0" });
+  expect(text).toMatch(/opencode +skipped +4\.0\.0 appeared on npm after this run chose 3\.3\.0/);
+});
+
+// Kills: the run stops for good at its n-th change, before or after that change took effect.
+for (const effect of ["before", "after"] as const)
+  test(`Given an upgrade killed at each step, ${effect} the step took effect, When it runs again, Then all parts are on one version`, async () => {
+    const steps = machine(all("3.3.0"));
+    steps.publish("4.0.0", PARTS);
+    await steps.upgrade();
+    // CLI, Claude Code (2), OpenCode, Codex (2).
+    expect(steps.changes.filter((line) => !line.startsWith("node "))).toHaveLength(6);
+    for (let at = 1; at <= steps.changes.length; at += 1) {
+      const m = machine(all("3.3.0"));
+      m.publish("4.0.0", PARTS);
+      const { run } = m.deps;
+      await new Promise<void>((killed) => {
+        const dead = new Promise<never>(() => {});
+        void m.upgrade(["--yes"], {
+          runAsync: async (command, args, options) => {
+            const read = args.includes("view") || args.includes("list") || command === "opencode";
+            if ((!read || args[1] === "update") && m.changes.length + 1 === at) {
+              if (effect === "after") run!(command, args, options);
+              killed();
+              return dead;
+            }
+            return run!(command, args, options);
+          },
+        });
+      });
+      const again = await m.upgrade();
+      expect(again.code, `killed at ${at}: ${again.text}`).toBe(0);
+      expect(m.versions(), `killed at ${at}`).toEqual(all("4.0.0"));
+    }
+  });
+
+test("Given --wait and a release that completes while it waits, Then one line says so and all parts take it", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.0.0", ["opencode", "codex"]);
+  const notes: string[] = [];
+  let slept = 0;
+  const { code, text } = await m.upgrade(["--yes"], {
+    wait: { notice: (line) => void notes.push(line) },
+    sleep: async () => {
+      if (++slept === 3) m.publish("4.0.0", PARTS);
+    },
+  });
+  expect(code, text).toBe(0);
+  expect(notes).toEqual([
+    "4.0.0 is still being published (not on npm yet: cli, claude-code); waiting for it, at most 20 minutes\n",
+  ]);
+  expect(m.versions()).toEqual(all("4.0.0"));
+});
+
+test("Given --wait and a release that never completes, Then the wait ends at 20 minutes with nothing changed", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.0.0", ["opencode"]);
+  const start = m.deps.now!();
+  let clock = start;
+  const { code, text } = await m.upgrade(["--yes"], {
+    wait: { notice: () => {} },
+    now: () => clock,
+    sleep: async (ms) => void (clock += ms),
+  });
+  expect(code, text).toBe(0);
+  expect(clock - start).toBe(20 * MINUTE);
+  expect(m.versions()).toEqual(all("3.3.0"));
+});
+
+test("Given `workit upgrade --wait`, Then the verb takes the flag for the upgrade and leaves it with the read-only forms", async () => {
+  const seen: { argv: string[]; waits: boolean }[] = [];
+  const upgrade = async (argv: string[], deps: UpgradeDeps) => {
+    seen.push({ argv, waits: deps.wait !== undefined });
+    return 0;
+  };
+  await upgradeVerb(["--yes", "--wait"], undefined, { upgrade });
+  await upgradeVerb(["--yes"], undefined, { upgrade });
+  await upgradeVerb(["--check", "--wait"], undefined, { upgrade });
+  expect(seen).toEqual([
+    { argv: ["--yes"], waits: true },
+    { argv: ["--yes"], waits: false },
+    { argv: ["--check", "--wait"], waits: false },
+  ]);
+});
+
+test("Given an npm-global CLI that PATH still runs after the upgrade, Then every part is on the new version, the exit code is 0 and the one command left is named", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.0.0", PARTS);
+  const other = path.join(m.home, "npm-global/bin/workit");
+  const { code, text } = await m.upgrade(["--yes"], {
+    pathWorkit: () => ({ path: other, version: "3.3.0" }),
+  });
+  expect(code, text).toBe(0);
+  expect(m.versions()).toEqual(all("4.0.0"));
+  expect(text).toMatch(
+    /cli +updated +installed 4\.0\.0 .*but PATH runs .*npm-global\/bin\/workit \(3\.3\.0\)/,
+  );
+  expect(text.match(/fix: /g)).toHaveLength(1);
+  expect(text).not.toContain("FAILED");
+});
+
+test("Given an exact OpenCode pin, Then it is preserved and does not hold the other parts back", async () => {
+  const m = machine(all("3.3.0"), { opencodePin: "@workit-dev/opencode@3.3.0" });
+  m.publish("4.0.0", ["cli", "claude-code", "codex"]);
+  const { code, text } = await m.upgrade();
+  expect(code, text).toBe(0);
+  expect(m.versions()).toEqual({ ...all("4.0.0"), opencode: "3.3.0" });
+  expect(text).toContain("pinned source preserved");
+});
+
+test("Given an offline registry, Then the CLI and Codex say the registry is unavailable, as before, and no version is claimed as target", async () => {
+  const m = machine(all("3.3.0"));
+  m.state.offline = true;
+  const { code, text } = await m.upgrade(["--preview"]);
+  expect(code, text).toBe(0);
+  expect(text).toContain("CLI registry version unavailable; existing installation preserved");
+  expect(text).toMatch(/codex +cannot upgrade: registry version unavailable/);
+  expect(text).not.toContain("target");
+});
+
+test("Given a prerelease published for some parts, Then the target is the newest stable version all have", async () => {
+  const m = machine(all("3.2.0"));
+  // npm keeps `latest` on the stable version; the prerelease is only in the history.
+  const { run } = m.deps;
+  m.publish("4.0.0", ["codex"], 5);
+  const { text } = await m.upgrade(["--preview"], {
+    run: (command, args, options) => {
+      const answer = run!(command, args, options);
+      return args.includes("--json") && args[0] === "view"
+        ? { ...answer, stdout: answer.stdout.replace('"3.3.0"', '"3.3.0","3.4.0-beta.1"') }
+        : answer;
+    },
+  });
+  expect(text).toContain("4.0.0 is still being published");
+  expect(text).not.toContain("beta");
+});

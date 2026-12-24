@@ -14,6 +14,7 @@ import { type PathWorkit } from "../install/verify";
 import { type Progress } from "../progress";
 import { workitConfigDir } from "../update-settings";
 import { CODEX_MARKETPLACE } from "./codex-marketplace";
+import { type ReleaseTarget } from "./release";
 import { configHome } from "./skill-roots";
 
 /** Hosts `workit launch` can start. */
@@ -127,6 +128,10 @@ export type UpgradeDeps = {
   };
   /** The pause before retrying an idempotent step that failed once (test seam; default setTimeout). */
   sleep?: (ms: number) => Promise<void>;
+  /** The clock (test seam; default Date.now). */
+  now?: () => number;
+  /** `--wait`: wait for a version that is still being published (default 20 minutes, a look every 30 s). */
+  wait?: { notice: (text: string) => void; timeoutMs?: number; intervalMs?: number };
   /** How long one planning probe may run (test seam; default 20 s). */
   probeTimeoutMs?: number;
   /** The CLI version the running entry has on disk now (test seam; default reads its package.json). */
@@ -192,6 +197,10 @@ export type UpgradePlan = {
     copies: string[];
   };
   migrations: { id: string; file: string; description: string }[];
+  /** The one version all parts go to, and a newer one that some parts still lack (see ./release). */
+  release?: ReleaseTarget;
+  /** Hosts below the target whose own update would go past it: no part moves until all can. */
+  waits?: HostId[];
   /** Advisories that do not block the upgrade (e.g. an OpenCode 1.x host). */
   warnings?: string[];
 };

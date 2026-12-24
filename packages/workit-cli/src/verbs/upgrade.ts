@@ -57,10 +57,28 @@ const upgradeOutput = (argv: readonly string[], io: Io): Pick<UpgradeDeps, "out"
       }),
 });
 
+/**
+ * `--wait` for a version that is still being published. It says so on stderr,
+ * so a `--json` report stays one document. The read-only and settings forms
+ * keep the flag and refuse it as they refuse any other.
+ */
+const waitOption = (
+  argv: string[],
+  notice: (text: string) => void,
+): { argv: string[]; wait?: UpgradeDeps["wait"] } =>
+  !argv.includes("--wait") ||
+  argv.some((arg) => arg === "--check" || arg.startsWith("--set-updates"))
+    ? { argv }
+    : { argv: argv.filter((arg) => arg !== "--wait"), wait: { notice } };
+
 export const run = async (argv: string[], io?: Io, deps: UpgradeVerbDeps = {}): Promise<number> => {
   const env = io?.env ?? process.env;
-  const code = await (deps.upgrade ?? runUpgradeCommand)(argv, {
+  const { argv: rest, wait } = waitOption(argv, (text) =>
+    io ? io.stderr(text) : void process.stderr.write(text),
+  );
+  const code = await (deps.upgrade ?? runUpgradeCommand)(rest, {
     env,
+    ...(wait ? { wait } : {}),
     ...(io ? upgradeOutput(argv, io) : {}),
   });
   if (io && code === 0 && sealOfferDue(argv, io.env, deps.versionOnDisk))

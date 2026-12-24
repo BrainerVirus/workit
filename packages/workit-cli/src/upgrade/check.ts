@@ -15,8 +15,8 @@ import {
 } from "../update-check";
 import { createProgress } from "../progress";
 import { OPENCODE_NOT_READY } from "./opencode";
-import { probedRunner, sources } from "./plan";
-import { opencodeReading, runProbes } from "./probes";
+import { opencodeReading, probedRunner, runProbes } from "./probes";
+import { sources } from "./sources";
 import {
   HOSTS,
   registryVersion,

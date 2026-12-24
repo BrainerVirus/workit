@@ -1229,12 +1229,12 @@ test("Given one removed verb's rule is the user's own, When upgrade refreshes an
   const value = JSON.parse(readFileSync(settings, "utf8"));
   value.permissions.allow.push("Bash(workit policy *)");
   writeFileSync(settings, JSON.stringify(value, null, 2) + "\n");
-  applyUninstall(planUninstall({ home, env, hosts: ["claude-code"] }), { home, env });
+  applyUninstall(planUninstall({ home, env }), { home, env });
   expect(allow()).toEqual(["Bash(npm test)", "Bash(workit evidence *)", "Bash(workit policy *)"]);
 });
 
 test("Given a 3.x block never refreshed, When uninstall runs, Then the removed verbs' rules Workit wrote go too", async () => {
   const { env, home, allow } = await threeX(DEAD_RULES);
-  applyUninstall(planUninstall({ home, env, hosts: ["claude-code"] }), { home, env });
+  applyUninstall(planUninstall({ home, env }), { home, env });
   expect(allow()).toEqual(["Bash(npm test)"]);
 });
