@@ -202,10 +202,12 @@ test("Given rows in and outside a checkout, When processesWithin and stopProcess
   expect(alive(outside.pid!)).toBe(true);
 });
 
-test("Given orphans by a gone host pid and by a reused host pid, a live owner and an unknown owner, When reapOrphans runs, Then it stops only the proven orphans and records each", async () => {
+test("Given orphans by a gone host pid and by a reused host pid, a live owner and an unknown owner, When reapOrphans runs, Then it stops only the proven orphans, leaves a server whose session can come back, and records each", async () => {
   const { repo, env } = world();
-  const deadOwner = register(env, { cwd: repo, hostPid: exited() });
-  const reusedOwner = register(env, { cwd: repo, hostPid: HOST });
+  const browser = { cwd: repo, kind: "browser" } as const;
+  const deadOwner = register(env, { ...browser, hostPid: exited() });
+  const server = register(env, { cwd: repo, hostPid: exited() });
+  const reusedOwner = register(env, { ...browser, hostPid: HOST });
   updateExtra(env, reusedOwner.id, { hostPidStart: "an-older-process" });
   const liveOwner = register(env, { cwd: repo, hostPid: HOST });
   updateExtra(env, liveOwner.id, { hostPidStart: procTree.start(HOST) });
@@ -215,7 +217,9 @@ test("Given orphans by a gone host pid and by a reused host pid, a live owner an
   expect(dry.orphans.map((entry) => entry.id).toSorted()).toEqual(
     [deadOwner.id, reusedOwner.id].toSorted(),
   );
-  expect(dry.unknown.map((entry) => entry.id)).toEqual([unknown.id]);
+  expect(dry.unknown.map((entry) => entry.id)).toEqual([server.id, unknown.id]);
+  expect(dry.unknown[0].reason).toContain("its session can come back");
+  expect(dry.unknown[0].reason).toContain(`workit stop ${server.id}`);
   expect(dry.stopped).toEqual([]);
   expect(alive(deadOwner.pid!)).toBe(true);
 
@@ -223,6 +227,7 @@ test("Given orphans by a gone host pid and by a reused host pid, a live owner an
   expect(applied.stopped.map((entry) => entry.id).toSorted()).toEqual(
     [deadOwner.id, reusedOwner.id].toSorted(),
   );
+  expect(alive(server.pid!)).toBe(true);
   expect(alive(liveOwner.pid!)).toBe(true);
   expect(alive(unknown.pid!)).toBe(true);
   expect(row(env, reusedOwner.id)?.endReason).toContain("now belongs to another process");

@@ -116,3 +116,31 @@ test("Given a verifier that stops on a usage limit message, When the runtime can
   expect(run.stderr).toContain("hook unavailable");
   expect(JSON.parse(marker(root).text).judges).toEqual([]);
 }, 60_000);
+
+test("Given a session's stamps, When a subagent stops or the lead wakes without a prompt, Then the launcher stamps the one itself and leaves the other to the runtime", () => {
+  const root = repo();
+  start(root, "agent-9");
+  const { session_id: session } = payload("subagent-start", root, "agent-9") as {
+    session_id: string;
+  };
+  const dir = path.join(env.WORKIT_STATE_DIR, "procs", "idle", "sessions", session);
+  const stamp = (name: string) => readFileSync(path.join(dir, name), "utf8").split(" ")[0];
+  expect(stamp("a-agent-9")).toBe("busy");
+  stop(root, "agent-9");
+  expect(stamp("a-agent-9")).toBe("idle");
+
+  const call = {
+    hook_event_name: "PreToolUse",
+    session_id: session,
+    cwd: root,
+    permission_mode: "default",
+    tool_name: "Bash",
+    tool_input: { command: "ls" },
+    tool_use_id: "toolu_1",
+  };
+  writeFileSync(path.join(dir, "lead"), "idle - - 1\n");
+  expect(runHook(PLUGIN_DIR, call, env).status).toBe(0);
+  expect(stamp("lead")).toBe("busy");
+  // At work already: the launcher answers alone, as before.
+  expect(runHook(PLUGIN_DIR, call, noRuntime)).toMatchObject({ status: 0, stderr: "", json: {} });
+});

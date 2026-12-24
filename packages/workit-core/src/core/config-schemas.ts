@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
 import { COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
+import { IDLE_MODES } from "./procs-idle";
 import { MODEL_ROLES, MODEL_TIERS } from "./role-models";
 import {
   CHANGELOG_MODES,
@@ -331,6 +332,12 @@ const configFileSchema = z
       .optional()
       .describe(
         "How an interactive launch handles a newer release: prompt (default), auto or off. Set with `workit upgrade --set-updates`.",
+      ),
+    idleServers: z
+      .enum(IDLE_MODES)
+      .optional()
+      .describe(
+        "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       ),
   })
   .strict();

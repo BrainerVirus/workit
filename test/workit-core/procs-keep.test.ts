@@ -84,7 +84,12 @@ const world = () => {
 };
 
 let counter = 0;
-const register = (env: NodeJS.ProcessEnv, cwd: string, hostPid: number | null = null): ProcRow => {
+const register = (
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+  hostPid: number | null = null,
+  kind: ProcRow["kind"] = "server",
+): ProcRow => {
   const pid = (nextPid += 1);
   table.set(pid, { pgid: pid, start: `start-${pid}`, alive: true });
   const store = openProcs(env);
@@ -97,7 +102,7 @@ const register = (env: NodeJS.ProcessEnv, cwd: string, hostPid: number | null = 
       host: "claude-code",
       hostPid,
       cmd: "fake server",
-      kind: "server",
+      kind,
       startedAt: new Date().toISOString(),
       pid,
       pgid: pid,
@@ -163,8 +168,8 @@ test("Given a row in a cleanup keep workspace, When a directory stop runs, Then 
 test("Given an orphan in a cleanup keep workspace, When orphans are reaped, Then it is reported kept and left running", async () => {
   const { kept, auto, env } = world();
   // A host pid that is not running: the owner is gone.
-  const orphan = register(env, kept, 59_999);
-  const other = register(env, auto, 59_999);
+  const orphan = register(env, kept, 59_999, "browser");
+  const other = register(env, auto, 59_999, "browser");
   const report = await reapOrphans(context(env, null));
   expect(report.skipped).toEqual([
     {

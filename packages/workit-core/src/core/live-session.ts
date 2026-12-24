@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { resolveStore } from "../store/paths";
 import { resolveStateDir } from "./logger";
+import { leadOf } from "./procs-stamp";
 import { processStartOf } from "./store-lock";
 
 export const LIVE_SESSION_TTL_MS = 15 * 60_000;
@@ -68,9 +69,7 @@ export const liveProbe = {
   start: (pid: number): string | null => processStartOf(pid),
 };
 
-/** A session's lead: the part before `:` (an issued subagent id), minus a fanout `-w-<slice>` tail. */
-export const leadOf = (session: string): string =>
-  session.split(":")[0].replace(/-w-.*$/su, "") || session;
+export { leadOf };
 
 const familyOf = (host: string): string => host.replace(/_(?:cli|desktop)$/u, "");
 
