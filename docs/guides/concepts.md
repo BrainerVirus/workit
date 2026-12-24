@@ -84,8 +84,8 @@ them, per session, in the ledger:
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
 - you answer it in the question tool;
-- your answer in the chat settled it: the agent ends its next answer with `Settled: <id>`,
-  which closes that item and no other;
+- your answer in the chat settled it: the agent ends its next answer with a line such as
+  `Settled: license is MIT [a1b2c3]`, which closes that item and no other;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).

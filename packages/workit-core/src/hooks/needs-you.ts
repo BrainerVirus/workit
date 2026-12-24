@@ -183,6 +183,10 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
   return { named: [...named.values()], rest };
 };
 
+/** "I'll wait for your answer": where items are said once and one is open, this is about that one. */
+const WAITS_ON =
+  /\b(?:your (?:answers?|reply|decisions?|choices?)|still (?:open|waiting))\b|(?<!\p{L})(?:tus? respuestas?|suas? respostas?|sigue abiert[oa]|ainda (?:está )?abert[oa])(?!\p{L})/iu;
+
 /** The rows of what `list`, found in `via`, asks and leaves out of what `before` left open. */
 const rowsFor = (
   session: string,
@@ -194,7 +198,11 @@ const rowsFor = (
   const { open } = asksIn(before);
   const ever = askedIn(before);
   const items = new Map(ever.map((asked) => [shortId(asked), asked]));
-  const { named, rest } = byId(items, list.asks);
+  const told = once && via === "text" && open.some((ask) => ask.via !== "text");
+  const { named, rest } = byId(
+    items,
+    told ? list.asks.filter(({ text }) => /[?？]/.test(text) || !WAITS_ON.test(text)) : list.asks,
+  );
   // Said once, an item that is left out only is not said again.
   const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
   const asks = [

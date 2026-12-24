@@ -141,6 +141,22 @@ test("Given an open item, When a list has only a new one in nearly its words, Th
   expect(before).toEqual(["Should I merge the panel change now?"]);
 });
 
+test("Given an open item, When an answer only says that it still waits for it, Then that is no second item; a question or another step is", () => {
+  const { open, answer, writes } = session();
+  // With nothing open it may be the only sign of a question.
+  answer("The colors are drawn.\n\nI'll wait for your answer.");
+  expect(open()).toHaveLength(1);
+  const next = session();
+  next.answer(list(BLUE));
+  next.writes();
+  next.answer("Name is set. The color is still open, so I'll wait for your answer on that.");
+  expect(next.open()).toEqual([BLUE]);
+  next.answer("Should I wait for your answer on the color?");
+  next.answer("I need your approval to publish it.");
+  expect(next.open()).toHaveLength(3);
+  writes();
+});
+
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
   const { open, hidden, answer, writes, id } = session();
   answer(list(BLUE, PASSWORD, TABS));

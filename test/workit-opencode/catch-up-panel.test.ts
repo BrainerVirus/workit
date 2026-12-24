@@ -914,6 +914,19 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     expect(left.title).toBe(now.title);
     expect(left.waiting).toBe(1);
     expect(left.sections[0].items.map(({ text }) => text)).toEqual(["Pick a color"]);
+    // Said once, an item stays while later lists have only what is new, until an answer settles it.
+    const once = { once: true, via: "list", by: "list" };
+    row("needs.asked", 40, { ...once, item: "c1b2c3d4e5f6", text: "Which name?" });
+    for (const age of [39, 38, 37]) row("person.seen", age, {});
+    row("needs.asked", 36, { ...once, item: "d1b2c3d4e5f6", text: "Which license?" });
+    for (const own of [true, false])
+      expect(ask(own).sections[0].items.map(({ text }) => text)).toContain("Which name?");
+    row("needs.settled", 0, { item: "c1b2c3d4e5f6", how: "said" });
+    for (const own of [true, false]) {
+      const items = ask(own).sections[0].items.map(({ text }) => text);
+      expect(items).toContain("Which license?");
+      expect(items).not.toContain("Which name?");
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
