@@ -6,9 +6,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -585,4 +587,84 @@ test("Given a scratch that is most of an entry's size, Then the size limit count
   age(world, "x", 2);
   const purge = purgeTrash(world.main, 14, world.env, { bytes: 100_000 });
   expect(purge.purged).toEqual([expect.objectContaining({ name: "x", early: true })]);
+});
+
+/** Make a restored worktree look unused for two days, so that a sweep takes it again. */
+const rested = (dir: string) => {
+  const past = new Date(Date.now() - 2 * DAY);
+  for (const file of ["HEAD", "workit-restored"].map((name) => path.join(gitDir(dir), name)))
+    if (existsSync(file)) utimesSync(file, past, past);
+};
+
+for (const restore of ["done", "killed half way"])
+  test(`Given a restore that was ${restore}, its worktree moved to another name and a new slice with a scratch in the old place, When both are trashed and the first is purged or restored, Then the new slice's scratch stays`, async () => {
+    const world = setup();
+    const item = slice(world, "x");
+    scratchOf(world, "x");
+    git(world.main, "fetch", "-q", "origin");
+    sweep(world);
+    if (restore === "done") {
+      restoreTrash(world.main, "x");
+    } else {
+      const script = path.join(world.root, "killed.ts");
+      writeFileSync(
+        script,
+        `import fs from "node:fs";
+import { restoreTrash } from ${JSON.stringify(path.resolve(import.meta.dir, "../../packages/workit-core/src/core/cleanup.ts"))};
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => {
+  rename(from, to);
+  if (String(to) === ${JSON.stringify(path.join(world.state, "scratch", "proj", "x"))}) process.kill(process.pid, "SIGKILL");
+};
+restoreTrash(${JSON.stringify(world.main)}, "x");
+`,
+      );
+      const child = spawn(process.execPath, [script], { cwd: world.root, env: world.env });
+      expect(await new Promise((done) => child.on("close", (_, signal) => done(signal)))).toBe(
+        "SIGKILL",
+      );
+      git(world.main, "worktree", "unlock", item.dir);
+    }
+    git(world.main, "worktree", "move", item.dir, `${item.dir}old`);
+    rested(`${item.dir}old`);
+    git(world.main, "worktree", "add", "-q", "-b", "feature/x2", item.dir, "origin/main");
+    commit(item.dir, "x2.txt");
+    land(world, item.dir, "x2");
+    writeFileSync(path.join(scratchOf(world, "x"), "repro.sh"), "the new one\n");
+    git(world.main, "fetch", "-q", "origin");
+    expect(sweep(world).removed.toSorted()).toEqual([item.dir, `${item.dir}old`]);
+    const fresh = path.join(scratchTrash(world), "x", "x", "repro.sh");
+    expect(readFileSync(fresh, "utf8")).toBe("the new one\n");
+
+    expect(restoreTrash(world.main, "xold")).toMatchObject({ path: `${item.dir}old` });
+    expect(readFileSync(fresh, "utf8")).toBe("the new one\n");
+    rested(`${item.dir}old`);
+    sweep(world);
+    age(world, "xold", 15);
+    const purge = purgeTrash(world.main, 14, world.env);
+    expect(purge.purged.map((entry) => entry.name)).toEqual(["xold"]);
+    expect(readFileSync(fresh, "utf8")).toBe("the new one\n");
+    expect(restoreTrash(world.main, "x")).toMatchObject({ path: item.dir });
+    expect(readdirSync(path.join(world.state, "scratch", "proj", "x"))).toEqual(["repro.sh"]);
+  });
+
+test("Given a trashed scratch without its mark, Then neither a purge nor a restore touches it, and both name it", () => {
+  const world = setup();
+  const dir = scratchOf(world, "x");
+  trashed(world);
+  age(world, "x", 15);
+  const at = path.join(scratchTrash(world), "x", "x");
+  rmSync(at, { recursive: true });
+  mkdirSync(at);
+  writeFileSync(path.join(at, "mine.md"), "mine\n");
+  const why = "nothing in it says that it belongs to this entry";
+  expect(purgeTrash(world.main, 14, world.env)).toMatchObject({
+    purged: [],
+    kept: [{ name: "x", reason: `its worker scratch ${at}: ${why}` }, {}],
+  });
+  expect(restoreTrash(world.main, "x")).toMatchObject({
+    notes: [`its worker scratch stays in ${at}: ${why}`],
+  });
+  expect(readFileSync(path.join(at, "mine.md"), "utf8")).toBe("mine\n");
+  expect(existsSync(dir)).toBe(false);
 });

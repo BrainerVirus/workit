@@ -1187,39 +1187,58 @@ const writeRecord = (admin: string, tree: string, bytes: number | null, purging:
   writeWhole(path.join(admin, TRASHED_FILE), JSON.stringify(record));
 };
 
-/** In the trashed worktree's git dir: its worker scratch dirs, each with its own place and its place in the trash. */
+/** In the trashed worktree's git dir: its worker scratch dirs, each with its own place, its place in the trash and its mark. */
 const SCRATCH_FILE = "workit-scratch.json";
-type TrashedScratch = { from: string; path: string };
+/** In a scratch dir that is in the trash: the mark of the entry it belongs to. Its place alone proves nothing: a later slice of that name gets the same one. */
+const SCRATCH_MARK = ".workit-trashed";
+type TrashedScratch = { from: string; path: string; mark: string };
+const UNMARKED = "nothing in it says that it belongs to this entry";
 
-/** The scratch dirs that are in the trash with the worktree of `admin`. */
-const scratchesIn = (admin: string | undefined): TrashedScratch[] => {
+/**
+ * The scratch dirs recorded for the worktree of `admin` that are in the trash:
+ * `ours` has its mark; without one it is in doubt, so nothing touches it. One
+ * with another mark is another entry's, and not listed.
+ */
+const scratchesIn = (admin: string | undefined): (TrashedScratch & { ours: boolean })[] => {
   try {
     const list = JSON.parse(
       (admin && textOf(path.join(admin, SCRATCH_FILE))) || "[]",
-    ) as Partial<TrashedScratch>[];
-    return list.flatMap(({ from, path: at }) =>
-      typeof from === "string" && typeof at === "string" && fs.existsSync(at)
-        ? [{ from, path: at }]
-        : [],
-    );
+    ) as TrashedScratch[];
+    return list.flatMap(({ from, path: at, mark }) => {
+      if (typeof from !== "string" || typeof at !== "string" || !fs.existsSync(at)) return [];
+      const found = textOf(path.join(at, SCRATCH_MARK));
+      return found === null || found === mark
+        ? [{ from, path: at, mark, ours: found !== null }]
+        : [];
+    });
   } catch {
     return [];
   }
 };
+
+const recordScratches = (admin: string, list: readonly TrashedScratch[]): void =>
+  writeWhole(
+    path.join(admin, SCRATCH_FILE),
+    JSON.stringify(list.map(({ from, path: at, mark }) => ({ from, path: at, mark }))),
+  );
+
+const unmarkScratch = (dir: string): void =>
+  fs.rmSync(path.join(dir, SCRATCH_MARK), { force: true });
 
 /** What a trashed worktree's scratch dirs need: where they are, whose state dir, and where to say what stayed. */
 type ScratchMove = { dirs: readonly string[]; env: NodeJS.ProcessEnv; notes: string[] };
 
 /**
  * Move the scratch dirs of a worktree to the trash with its entry `name`;
- * those that went. Where each goes is recorded first, so a cleanup killed
- * midway leaves none that a restore or a purge does not know.
+ * those that went. Where each goes is recorded first, then it is marked, so a
+ * cleanup killed midway leaves none that a restore or a purge does not know.
  */
 const trashScratches = (admin: string, name: string, move: ScratchMove): string[] => {
   const places = freeScratches(move.dirs, move.notes).flatMap((from) => {
     const at = trashedScratchOf(from, name, move.env);
     if (at === null) return [];
-    return [{ from, path: fs.existsSync(at) ? `${at}-${randomUUID().slice(0, 8)}` : at }];
+    const mark = randomUUID();
+    return [{ from, path: fs.existsSync(at) ? `${at}-${mark.slice(0, 8)}` : at, mark }];
   });
   if (!places.length) return [];
   const failed = (from: string, error: unknown) => {
@@ -1228,15 +1247,16 @@ const trashScratches = (admin: string, name: string, move: ScratchMove): string[
   };
   try {
     // One that a restore had to leave in the trash goes on with its worktree.
-    writeWhole(path.join(admin, SCRATCH_FILE), JSON.stringify([...scratchesIn(admin), ...places]));
+    recordScratches(admin, [...scratchesIn(admin), ...places]);
   } catch (error) {
     for (const { from } of places) failed(from, error);
     return [];
   }
   return places
-    .filter(({ from, path: at }) => {
+    .filter(({ from, path: at, mark }) => {
       try {
         fs.mkdirSync(path.dirname(at), { recursive: true, mode: 0o700 });
+        writeWhole(path.join(from, SCRATCH_MARK), mark);
         fs.renameSync(from, at);
         return true;
       } catch (error) {
@@ -1253,10 +1273,14 @@ const tidyScratch = (at: string): void => {
     if (removeIfEmpty(path.dirname(entry))) removeIfEmpty(path.dirname(path.dirname(entry)));
 };
 
-/** Put the scratch dirs of a restored worktree back, never over what is there now. */
+/** Put the scratch dirs of a restored worktree back, never over what is there now; the record keeps only those that stay in the trash. */
 const restoreScratches = (admin: string, notes: string[]): void => {
-  for (const { from, path: at } of scratchesIn(admin)) {
+  for (const { from, path: at, ours } of scratchesIn(admin)) {
     const stays = `its worker scratch stays in ${at}`;
+    if (!ours) {
+      notes.push(`${stays}: ${UNMARKED}`);
+      continue;
+    }
     try {
       if (fs.lstatSync(from, { throwIfNoEntry: false }) && !removeIfEmpty(from)) {
         notes.push(`${stays}: ${from} is taken`);
@@ -1264,18 +1288,27 @@ const restoreScratches = (admin: string, notes: string[]): void => {
       }
       fs.mkdirSync(path.dirname(from), { recursive: true, mode: 0o700 });
       fs.renameSync(at, from);
+      unmarkScratch(from);
       tidyScratch(at);
       notes.push(`its worker scratch is back in ${from}`);
     } catch (error) {
-      notes.push(`${stays}: ${(error as Error).message}`);
+      notes.push(
+        `${fs.existsSync(at) ? stays : `its worker scratch is back in ${from}`}: ${(error as Error).message}`,
+      );
     }
+  }
+  try {
+    if (fs.existsSync(path.join(admin, SCRATCH_FILE))) recordScratches(admin, scratchesIn(admin));
+  } catch {
+    // What is back has no place in the trash any more, and the marks tell a later one apart.
   }
 };
 
 /** Why a trashed scratch dir keeps its entry in the trash, or null. */
 const trashedScratchHold = (admin: string | undefined, env: NodeJS.ProcessEnv): string | null => {
-  for (const { path: at } of scratchesIn(admin)) {
+  for (const { path: at, ours } of scratchesIn(admin)) {
     const held =
+      (ours ? null : `: ${UNMARKED}`) ??
       scratchHold(at) ??
       (trashedScratchOf(at, "-", env) ? null : " is not a scratch dir of this state dir");
     if (held) return `its worker scratch ${at}${held}`;
@@ -1622,7 +1655,8 @@ const purgeEntry = (
       removeTree(entry.path);
     }
     // Before git's record of the entry, which says where they are.
-    for (const { path: at } of scratchesIn(admin)) {
+    for (const { path: at, ours } of scratchesIn(admin)) {
+      if (!ours) continue;
       removeWorkerScratch(at, env);
       tidyScratch(at);
     }

@@ -158,7 +158,9 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   it.
 - The slice's worker scratch dirs wait in `<state>/scratch/<repo>/.trash/<name>`
   and count for the size limit. A restore puts them back; when a later slice has
-  that place, the old one stays in the trash and the output says where. A `KEEP`
+  that place, the old one stays in the trash and the output says where. While it
+  is there, a `.workit-trashed` file in it says which entry it belongs to: without
+  that file nothing deletes or moves it, and the output names it. A `KEEP`
   file in one, or a process, keeps the entry from being purged. A worktree whose
   directory you deleted by hand has no entry, so its scratch is deleted when its
   stale registration goes.
