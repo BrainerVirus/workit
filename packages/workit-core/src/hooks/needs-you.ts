@@ -155,34 +155,63 @@ const writeShown = (file: string, shown: Shown): void => {
   fs.writeFileSync(file, JSON.stringify(shown));
 };
 
-const keep = (input: HookInput, lists: readonly (readonly [AskList, AskedVia])[]): void => {
-  const asked = lists.filter(([list]) => list.asks.length);
-  const at = asked.length ? personSession(input) : null;
-  if (!at) return;
-  const read = sessionAskRows(input.cwd, at.session);
+/** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
+type Found = { list: AskList; via: AskedVia; at?: number };
+
+/** Whether `item` was settled after `at`: what was written before that says nothing against it. */
+const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): boolean =>
+  rows.some((row) => row.type === "needs.settled" && row.item === item && Date.parse(row.at) >= at);
+
+const keep = (input: HookInput, found: readonly Found[]): void => {
+  const asked = found.filter(({ list }) => list.asks.length);
+  const person = asked.length ? personSession(input) : null;
+  if (!person) return;
+  const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
   const stored: StoredRow[] = [];
-  for (const [list, via] of asked) {
+  for (const { list, via, at } of asked) {
     const { open } = asksIn([...read.value, ...stored]);
-    stored.push(...write(input, at, rowsFor(at.session, open, list, via)));
+    const rows = rowsFor(person.session, open, list, via).filter(
+      (row) => at === undefined || !settledSince(read.value, row.item, at),
+    );
+    stored.push(...write(input, person, rows));
   }
-  const file = shownFile(input, at);
+  const file = shownFile(input, person);
   if (stored.length) writeShown(file, { ...readShown(file), due: true });
   // An answer often comes within the minute in which a second message is not recorded.
-  forgetPersonSeen(input, at);
+  forgetPersonSeen(input, person);
 };
 
-/** The end of an answer: its list, else the sentences that ask (marked `?` where they are shown). */
-export function recordAnswerAsks(input: HookInput, message: string | null): void {
+/** One text of the agent, and when it was done with it (epoch ms). */
+export type Answer = { text: string; at?: number };
+
+/**
+ * The answers of one run, oldest first: the list of each, and of the last also
+ * the sentences that ask (marked `?` where they are shown).
+ */
+export function recordRunAsks(input: HookInput, answers: readonly Answer[]): void {
   try {
-    if (!message?.trim()) return;
-    const list = readList(message, redactProse);
-    const unsure = list ? (list.unsure ?? []) : readSentences(message, redactProse);
-    keep(input, [...(list ? [[list, "list"] as const] : []), [{ asks: unsure }, "text"]]);
+    keep(
+      input,
+      answers.flatMap(({ text, at }, nth): Found[] => {
+        if (!text.trim()) return [];
+        const list = readList(text, redactProse);
+        const last = nth === answers.length - 1;
+        const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
+        return [
+          ...(list ? [{ list, via: "list" as const, at }] : []),
+          { list: { asks: unsure }, via: "text", at },
+        ];
+      }),
+    );
   } catch {
     // Fail open: the answer itself still says it.
   }
 }
+
+/** The end of an answer, on a host that hands over its last message. */
+export const recordAnswerAsks = (input: HookInput, message: string | null): void =>
+  recordRunAsks(input, message ? [{ text: message }] : []);
 
 const NOTE_LINES = 8;
 const NOTE_CHARS = 540;
@@ -300,7 +329,7 @@ const questionsOf = (input: unknown): Question[] => {
 export function recordQuestions(input: HookInput, questions: unknown): void {
   try {
     const asks = questionsOf(questions).filter((question) => question.text);
-    keep(input, [[{ asks }, "tool"]]);
+    keep(input, [{ list: { asks }, via: "tool" }]);
   } catch {
     // Fail open: the host still shows the question.
   }

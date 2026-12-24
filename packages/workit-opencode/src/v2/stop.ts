@@ -8,11 +8,12 @@
 // that did not succeed (interrupted, failed) and every failure leave the
 // session idle. So does a lead whose own subagent still runs: it has not
 // stopped for good, and that subagent's result wakes it to be judged then.
-// What each finished run's answer asks of the person is kept first, held or not.
+// What each finished run's answers ask of the person is kept first, held or not.
 import {
   OPENCODE_DESCRIPTOR,
-  recordAnswerAsks,
+  recordRunAsks,
   stopDecision,
+  type Answer,
   type HookInput,
 } from "@workit-dev/core/hooks";
 import {
@@ -29,6 +30,8 @@ type IdleSession = {
   outcome?: "succeeded" | "failed" | "interrupted";
   /** A later run is already in progress. */
   running?: boolean;
+  /** When the last run began. */
+  busy?: number;
 };
 
 export type StopPort = {
@@ -78,19 +81,35 @@ const orderOf = (event: { created?: unknown; durable?: unknown }): number => {
 
 type HostEvent = { type: string; data?: unknown; created?: unknown; durable?: unknown };
 
+const textsOf = (message: unknown): string[] => {
+  const { content } = record(message);
+  return (Array.isArray(content) ? content : [])
+    .map(record)
+    .flatMap(({ type, text }) => (type === "text" && typeof text === "string" ? [text] : []));
+};
+
 /** The text of the last assistant message, or null. */
 export const lastAssistantText = (messages: readonly unknown[]): string | null => {
-  for (const message of messages.toReversed()) {
-    if (record(message).type !== "assistant") continue;
-    const content = record(message).content;
-    if (!Array.isArray(content)) return null;
-    const text = content
-      .filter((part) => record(part).type === "text" && typeof record(part).text === "string")
-      .map((part) => record(part).text as string)
-      .join("\n");
-    return text || null;
-  }
-  return null;
+  const last = messages.findLast((message) => record(message).type === "assistant");
+  return textsOf(last).join("\n") || null;
+};
+
+/**
+ * What the agent wrote in the run that began at `busy`, oldest first, and when
+ * it was done with each. A run goes on after an answer when a background result
+ * or a message comes in, so its last answer is not its only one. Only the last
+ * message when the host does not say when the run began.
+ */
+const answersOf = (messages: readonly unknown[], busy = Number.POSITIVE_INFINITY): Answer[] => {
+  const own = messages.filter((message) => record(message).type === "assistant");
+  return own.flatMap((message, at) => {
+    const { created, completed } = record(record(message).time);
+    const written = typeof created === "number" ? created : 0;
+    if (at < own.length - 1 && written < busy) return [];
+    const done = typeof completed === "number" ? completed : written;
+    // Each text by itself: what follows a list after a tool call is not part of it.
+    return textsOf(message).map((text) => ({ text, at: done || Date.now() }));
+  });
 };
 
 /** One stop controller per plugin: `onEvent` takes the host's event stream. */
@@ -121,8 +140,9 @@ export const createStopControl = (root: string, port: StopPort) => {
           event.type === "session.execution.succeeded" &&
           session.outcome === "succeeded" &&
           !session.running;
-        const lastMessage = finished ? lastAssistantText(await port.messages(sessionID)) : null;
-        recordAnswerAsks(input(lastMessage), lastMessage);
+        const messages = finished ? await port.messages(sessionID) : [];
+        const lastMessage = lastAssistantText(messages);
+        recordRunAsks(input(lastMessage), answersOf(messages, session.busy));
         // The run a hold started: it ends freely, however it ended.
         if (last.free) {
           takeRunEnd(marker, order, false);

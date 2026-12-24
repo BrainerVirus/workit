@@ -35,6 +35,8 @@ export {
   forgetNote,
   openAsksNote,
   recordAnswerAsks,
+  recordRunAsks,
+  type Answer,
   recordAnswers,
   recordQuestions,
 } from "./needs-you";
