@@ -6,7 +6,9 @@
 // role's list falls back past a provider exhausted by a usage limit (#655);
 // `exhausted` lists those providers and their resets. Per host and role it
 // says how the model reaches a spawn (`agent file`, `spawn fill` or
-// `advisory`) and the `models.enforce` mode (D1).
+// `advisory`) and the `models.enforce` mode (D1). `workit models clear
+// <provider[/model]>` ends a usage-limit mark by hand, for a limit that was
+// lifted early where no hook saw a later answer.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,12 +30,18 @@ import {
   type ModelRole,
   type ModelTier,
 } from "@workit-dev/core/src/core/role-models";
-import { exhaustedProviders, shortTime } from "@workit-dev/core/src/core/model-fallback";
+import {
+  clearExhausted,
+  exhaustedProviders,
+  shortTime,
+} from "@workit-dev/core/src/core/model-fallback";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
 
 const USAGE =
   "workit models show [--role <role>] [--tier <tier>] [--host <host>] [--report [--days <n>]] [--json]";
+
+const CLEAR_USAGE = "workit models clear <provider[/model]> [--json]";
 
 const flag = (argv: string[], name: string): string | null | Error => {
   const at = argv.findIndex((arg) => arg === name || arg.startsWith(`${name}=`));
@@ -163,10 +171,42 @@ const usageReport = (cwd: string, env: NodeJS.ProcessEnv, days: number) => {
   return { days, agents, types };
 };
 
+type Marks = ReturnType<typeof exhaustedProviders>;
+const markLines = (marks: Marks): string[] =>
+  marks.map(
+    (one) =>
+      `  ${one.provider}: ${one.lasting ? "no reset" : `until ${shortTime(one.until)}`}  [${one.reason}]${one.covers === "unknown" && one.model ? `; hit by ${one.model}` : ""}`,
+  );
+
+/** `models clear`: the limit is over, whatever its reset said. */
+const clear = (args: string[], io: Io): number => {
+  const [name, ...more] = args;
+  if (!name?.trim() || name.startsWith("-") || more.length)
+    return emit(
+      io,
+      fail("invalid_input", `usage: ${CLEAR_USAGE}`, {
+        unblock: "workit models show  # lists the exhausted providers",
+      }),
+    );
+  const cleared = clearExhausted(name);
+  return emit(io, ok({ cleared, exhausted: exhaustedProviders() }), (data) => [
+    ...(data.cleared.length
+      ? ["cleared (usage limit):", ...markLines(data.cleared)]
+      : [`nothing to clear: no usage limit is marked for ${name}`]),
+    ...(data.exhausted.length
+      ? ["still exhausted:", ...markLines(data.exhausted)]
+      : ["still exhausted: none"]),
+  ]);
+};
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const [sub, ...args] = argv.filter((arg) => arg !== "--json");
+  if (sub === "clear") return clear(args, io);
   if (sub !== "show")
-    return emit(io, fail("invalid_input", `usage: ${USAGE}`, { unblock: "workit help models" }));
+    return emit(
+      io,
+      fail("invalid_input", `usage: ${USAGE} | ${CLEAR_USAGE}`, { unblock: "workit help models" }),
+    );
   const role = flag(args, "--role");
   const tier = flag(args, "--tier");
   const hostFlag = flag(args, "--host");
@@ -256,9 +296,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(shown.exhausted.length
       ? [
           "exhausted providers (usage limit):",
-          ...shown.exhausted.map(
-            (one) => `  ${one.provider}: until ${shortTime(one.until)}  [${one.reason}]`,
-          ),
+          ...shown.exhausted.flatMap((one) => [
+            ...markLines([one]),
+            `    over already? workit models clear ${one.provider}`,
+          ]),
         ]
       : ["exhausted providers: none"]),
     ...(shown.leadSwitch ? [`note: ${shown.leadSwitch}`] : []),

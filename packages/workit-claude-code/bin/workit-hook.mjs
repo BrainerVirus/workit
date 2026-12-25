@@ -892,7 +892,7 @@ dropStamps();
 
 // A SubagentStop loads the runtime only when its last message may be a
 // provider usage limit (W2.19: hooks/handle.ts marks the provider exhausted).
-const LIMIT_HINT = /\blimit\b|\bquota\b|\b429\b|rate_limit/iu;
+const LIMIT_HINT = /\blimit\b|\bout of (?:extra )?usage\b|\bquota\b|\b429\b|rate_limit/iu;
 const quietStop =
   parsed?.hook_event_name === "SubagentStop" &&
   !(

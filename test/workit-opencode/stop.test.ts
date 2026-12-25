@@ -2,7 +2,7 @@
 // unmet obligation gets one synthetic message that resumes it; the run that
 // message starts, a child session, a question or another checkout stop freely.
 // The events go through the registered plugin's own subscription.
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -13,6 +13,9 @@ import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { lastAssistantText } from "@/packages/workit-opencode/src/v2/stop";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { tempRoot } from "@/test/workit-core/hooks/hook-fixtures";
+
+// Real git repositories: the slowest test took 8 s on a busy machine.
+setDefaultTimeout(30_000);
 
 const roots: string[] = [];
 const teardowns: Array<() => void> = [];

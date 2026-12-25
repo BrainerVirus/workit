@@ -57,8 +57,9 @@ lead writes that entry on each slice branch.
 
 `workit changelog apply --entries '{"Fixed": ["…"]}'` adds bullets under `## [Unreleased]`
 (`--entries -` reads the JSON from stdin, a pipe included). When `pr create` refuses with
-`changelog_required`, rerun it with `--changelog "<Section>: <entry>"` instead: it adds the entry,
-commits it with a conventional subject commitlint accepts, pushes and opens the PR in one call
+`changelog_required`, rerun it with `--changelog "<Section>: <entry>"` instead (repeat the flag for
+more entries; an unknown section in one of them stops the command before anything is written). It
+adds each entry the branch does not hold yet, commits them with a conventional subject commitlint accepts, pushes and opens the PR in one call
 ([changelog gate](delivery.md#changelog-gate)).
 
 Before it adds an entry, `apply` (and so `pr create --changelog`) runs the same roll as

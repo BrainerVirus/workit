@@ -556,7 +556,7 @@ and how to fix it.
 ## Pull requests and CI
 
 ```bash
-workit pr create (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--base <b> | --track <t>] [<issue>… | --issue <#n|ID|url>…] [--refs] [--label|--add-label <l>]… [--reviewer|--add-reviewer <login>]… [--draft] [--changelog "<Section>: <entry>" | --no-changelog <reason>]
+workit pr create (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--base <b> | --track <t>] [<issue>… | --issue <#n|ID|url>…] [--refs] [--label|--add-label <l>]… [--reviewer|--add-reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>]
 workit pr template [--json]            # the PR template to fill (the repo's, else Workit's) and its source
 workit pr status [--pr <n> | --branch <b>] [--log-lines 60] [--json]   # checks, failing log tails, threads, behind-base, verdict, next, the command for it, babysit step
 workit pr ready [--undo] [--others-pr --reason <why>]   # mark the draft ready (or back to draft)
@@ -994,12 +994,16 @@ which changes nothing), `pr create` checks the branch before it opens a PR:
   Fill in the entry and run it (for example
   `--changelog "Fixed: the retry loop keeps the timeout"`): `pr create` adds
   the entry, commits it as `docs(<scope>): add the changelog entry`, pushes
-  and opens the PR. The same commit moves the `[Unreleased]` entries a
+  and opens the PR. Repeat the flag for more entries
+  (`--changelog "Added: …" --changelog "Fixed: …"`): each one that the branch
+  does not hold yet goes into that commit, and an unknown section in one of them
+  stops the command before anything is written. The same commit moves the `[Unreleased]` entries a
   release tag already shipped into their releases (as `workit changelog roll`
   does), and the `changelog: added …` line says how many moved; a roll that
   would double or drop text only prints a warning naming
   `workit changelog roll`. When the commit or push is refused, it says what it left
-  behind (the edited changelog, or the local commit) and opens nothing.
+  behind (the edited changelog, or the local commit) and opens nothing. After a
+  refused commit, the same command goes on from there.
 - Under `update`, a repo without its changelog file passes with one line saying
   there is nothing to update; under `create` the entry is still required. A
   glob such as `projects/*/CHANGELOG.md` that matches no file in a repo falls

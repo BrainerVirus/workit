@@ -71,7 +71,7 @@ import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, reapAtStart } from "./teardown";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
-import { parseUsageLimit, recordUsageLimit } from "./model-limit";
+import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
 import { workitAt } from "../core/person-command";
@@ -682,12 +682,19 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         recordQuestions(input, event.questions);
       }
       if (event.agentInput && input.host === "claude_code")
-        return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
+        return spawnDecision(
+          descriptor,
+          input.cwd,
+          event.agentInput,
+          input.permissionMode,
+          input.session.id,
+        );
       return NONE;
     case "question.post":
       recordAnswers(input, event.questions, event.answers);
       return NONE;
     case "stop":
+      if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       recordAnswerAsks(input, event.lastMessage);
       return usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))
