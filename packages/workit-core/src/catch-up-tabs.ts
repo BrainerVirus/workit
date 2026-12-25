@@ -3,21 +3,23 @@
 // goes on now and what is new. From the same state as the text, in whole
 // sentences of the person's language, so that the panel's files hold no words.
 import type { CatchUp } from "./catch-up";
-import { readTitle } from "./catch-up-done";
+import { pieceName, readTitle } from "./catch-up-done";
 import { readLinks, type Links, type PrFact } from "./catch-up-links";
 import {
   headLine,
-  hiddenLine,
   piecesOf,
   plain,
   runningWords,
   troubleWords,
+  unseenLine,
   versionOf,
+  wordingsOf,
 } from "./catch-up-person";
 import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
 import { youTrackTarget } from "./core/youtrack";
 import { redactProse } from "./forge/redact";
-import { shortId } from "./needs-you";
+import { twinsOf } from "./hooks/needs-likeness";
+import { shortId, type OpenAsk } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
 /** A button of an item: it puts the item with `say` under it into the message, on a card named `card`. */
@@ -85,6 +87,7 @@ const EN = {
     news: "Nothing new.",
   },
   guess: "Maybe not a question for you",
+  alsoAsked: (texts: string) => `also asked: ${texts}`,
   agree: "Agree",
   agreed: "Agreed",
   agreedTo: (advice: string) => `Agreed with the recommendation: ${advice}`,
@@ -134,6 +137,7 @@ const WORDS: Readonly<Record<string, TabWords>> = {
       news: "Nada nuevo.",
     },
     guess: "Quizás no es una pregunta para ti",
+    alsoAsked: (texts) => `también preguntó: ${texts}`,
     agree: "De acuerdo",
     agreed: "Aceptado",
     agreedTo: (advice) => `Acepto la recomendación: ${advice}`,
@@ -181,6 +185,7 @@ const WORDS: Readonly<Record<string, TabWords>> = {
       news: "Nada novo.",
     },
     guess: "Talvez não seja uma pergunta para você",
+    alsoAsked: (texts) => `também perguntou: ${texts}`,
     agree: "De acordo",
     agreed: "Aceito",
     agreedTo: (advice) => `Aceito a recomendação: ${advice}`,
@@ -231,6 +236,8 @@ const MAX_ROLL = { needs: 5, now: 3, news: 3 } as const;
 const ROLL_LETTERS = 200;
 /** Of what is over, so many requests stand there at first. */
 const OVER_AT_FIRST = 2;
+/** So many of a row's other questions stand under it; the rest are counted. */
+const MAX_ALSO = 5;
 
 const SIGNS = {
   asked: "open",
@@ -247,6 +254,10 @@ const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.s
 
 const prState = ({ state, checks }: PrFact, own: TabWords): string =>
   own.prState[state === "open" && checks ? checks : state] ?? own.prState[state];
+
+/** A branch in words; a slice or an issue as it is. */
+const pieceWords = (piece: string): string =>
+  piece.includes("/") ? (pieceName(piece) ?? piece) : piece;
 
 const prLink = (pr: number | null, { links, own }: Context): { link?: PanelLink } => {
   const found = pr === null ? null : links.pr(pr);
@@ -265,15 +276,48 @@ const releaseLink = (
   return url ? { link: { label, url, help: own.release(label, pr) } } : {};
 };
 
-const needsItems = ({ state, words, own, letters }: Context): PanelItem[] =>
-  state.needsYou.map(({ item, text, via, piece, recommend }) => {
-    const advice = recommend && plain(recommend, letters);
-    const asked = plain(text, letters);
+/**
+ * The rows of the text (`twinsOf`). A row has one answer, about its newest words
+ * and recommendation: Agree and a quote name each of its questions with its id.
+ */
+const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
+  const wordings = wordingsOf(state.needsYou, letters);
+  const adviceOf = ({ recommend }: OpenAsk) => recommend && plain(recommend, letters);
+  return twinsOf(state.needsYou).map((row) => {
+    const [ask, ...others] = row;
+    const { item, via, piece } = ask;
+    const advice = adviceOf(ask);
+    /** An older recommendation counts only while the newest words have none. */
+    const olderOf = (each: OpenAsk) => (advice || !each.recommend ? null : adviceOf(each)!);
+    const asked = wordings.get(ask) ?? "";
+    const more = others.length - MAX_ALSO;
+    const also = own.alsoAsked(
+      [
+        ...others.slice(0, MAX_ALSO).map((each) => {
+          const older = olderOf(each);
+          return `“${wordings.get(each)}”${older ? ` (${words.recommend(older)})` : ""}`;
+        }),
+        ...(more > 0 ? [words.more(more)] : []),
+      ].join(", "),
+    );
+    // The ids are for the agent, behind the words: the box of Reply and a card show the start.
+    const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
     const note = [
       advice,
-      piece && words.blocks(plain(piece, letters)),
+      piece && words.blocks(plain(pieceWords(piece), letters)),
       via === "text" && own.guess,
+      others.length > 0 && (advice ? also : sentence(also)),
     ].filter(Boolean);
+    const quote = [
+      asked,
+      ...(advice ? [words.recommend(advice)] : []),
+      ...others.flatMap((each) => {
+        const older = olderOf(each);
+        return [wordings.get(each), ...(older ? [words.recommend(older)] : [])];
+      }),
+      // In the order of the questions.
+      ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
+    ];
     return {
       id: item,
       sign: "open",
@@ -281,12 +325,24 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] =>
       ...(note.length ? { note: note.join(" · ") } : {}),
       ...(advice
         ? {
-            acts: [{ label: own.agree, say: own.agreedTo(advice), card: own.agreed, main: true }],
-            quote: `${asked}\n${words.recommend(advice)}`,
+            acts: [
+              {
+                label: own.agree,
+                // The host puts the words of the first one above it.
+                say: [
+                  `${own.agreedTo(advice)}${others.length ? ` [${shortId(ask)}]` : ""}`,
+                  ...others.map(named),
+                ].join("\n"),
+                card: own.agreed,
+                main: true,
+              },
+            ],
           }
-        : { quote: asked }),
+        : {}),
+      quote: quote.join("\n"),
     };
   });
+};
 
 const nowItems = (context: Context): PanelItem[] => {
   const { state, words, own, links, letters } = context;
@@ -495,11 +551,9 @@ export const personTabs = (
       items: [...upTo(all, max, words), ...after],
       roll: rolled(all, MAX_ROLL[id]),
     });
-    const hidden = hiddenLine(state.expired, words).map((text): PanelItem => ({
-      id: "hidden",
-      sign: "none",
-      text,
-    }));
+    // No command and no id in what the person reads here: those are for the agent.
+    const unseen = unseenLine(state, words);
+    const hidden: PanelItem[] = unseen ? [{ id: "hidden", sign: "none", text: unseen }] : [];
     const { away } = state;
     const data: PersonTabs = {
       title: headLine(state, words) ?? own.asOf(clockOf(state.now)),

@@ -7,8 +7,9 @@ import { askKey, askOf } from "./needs-reader";
 
 const FORM: readonly string[] = [
   "decision: which way was chosen over another (why: the reason).",
+  "dropped: a way that was given up (why: the reason).",
   "lesson: what failed or what works, and when.",
-  "rule: what the user wants from now on.",
+  "rule: what the user wants from now on, each ban too.",
   "wish: what the user wants later and no issue has.",
   "question: what still waits for the user's answer (I recommend: your answer).",
 ];
@@ -53,7 +54,7 @@ export type RecordLine = {
 
 const HEADING = /^#{1,6} +for the record +(\w+) *$/i;
 const LINE =
-  /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:\[?([0-9a-f]{6})\]?\s+)?(decision|lesson|rule|wish|(?:open )?question)s?\s*[:—–-]\s*(\S.*)$/i;
+  /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:\[?([0-9a-f]{6})\]?\s+)?(decision|dropped|lesson|rule|wish|(?:open )?question)s?\s*[:—–-]\s*(\S.*)$/i;
 /** Nothing else may stand in the section or behind it: a heading, a quote, a fence. */
 const OTHER = /^\s*(?:#{1,6}\s|>|`{3}|~{3})/;
 /** The host's own tag around the summary. */

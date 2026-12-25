@@ -25,15 +25,16 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   what was answered goes, what is new comes, counted since the same absence.
 - **Agree** puts the question into the message, and under it "Agreed with the recommendation: …", on a card named "Agreed · Workit". The app makes the card's first line from the start of the
   text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
+  A row of several questions ([one answer for all](say-once.md)) has the newest words and recommendation, the others under it in words; Agree and Reply name each with its id, which only the agent needs.
   Undo, Keep as rule and Drop do as Agree does, with their own words and the command as it was written. Nothing is sent by a button.
   An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
   The mark is kept with the session, over other pages and restarts, until the message is sent, so an answer is never in it twice. A card taken out by hand is noticed when the pointer comes to the
   panel, or when the message box is empty. After another page or a restart the app gives its cards new ids and tells nobody: then only the person can take that card out, and the row says so instead of "Take back".
   If they do, while other words are in the box, the row stays agreed until the message is sent or the box is empty: the app has no way to list the cards or to learn their new ids.
 - **Several windows.** Each has a message box of its own for a session, so a mark names the windows that may have its card, and only those end it: by the message, an empty box, the card taken out, or by closing, since a
-  closed window's box is gone. The others show "In your message in another window". An app that quits brings its windows and boxes back: then the mark goes to each window whose box has something in it when the session
-  first comes on its screen. A mark without any window ends when the only one has an empty box, or after 24 h. A window in the background may show the change only when it is drawn next; a press there adds nothing.
-  One limit: with two windows after a restart, where only the one without the card was opened on the session and had words of its own, its message ends the mark.
+  closed window's box is gone. The others show "In your message in another window". An app that quits brings its windows and boxes back: then the mark goes to the first window whose box has something in it when the session
+  comes on its screen. A mark without any window ends when the only one has an empty box, or after 24 h. A window in the background may show the change only when it is drawn next; a press there adds nothing.
+  One limit: after a restart with two windows, when that first one is the one without the card but with words of its own, its message ends the mark; the card is still in the other window's box, and only the person can take it out.
 - **Counts.** One that is no plain number ("1/3") is never changed by the part.
 - **Answered elsewhere** while its card waits: the row says so and keeps its mark as long as the card.
 - **No secrets.** Every text loses tokens, passwords and addresses with codes where the state is built (`catch-up.ts`), so also those of old rows, in the panel, the terminal, the notices, the recap and `--json`.

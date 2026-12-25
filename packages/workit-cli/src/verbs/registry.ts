@@ -612,10 +612,17 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "Print the resolved model and effort per role for a host (default: the lead's host, else claude_code) and where each came from",
       },
+      {
+        name: "clear",
+        usage: "workit models clear <provider[/model]> [--json]",
+        summary:
+          "End a usage-limit mark before its reset, after the limit was lifted early (a new or reset subscription): a provider ends all its marks, a model those that block it; on OpenCode and Claude Code a later answer ends it by itself",
+      },
     ],
     examples: [
       "workit models show --host claude_code --json",
       "workit models show --role verifier --host claude_code",
+      "workit models clear openai",
     ],
     load: () => import("./models"),
   }),
@@ -720,9 +727,9 @@ export const VERBS: readonly VerbEntry[] = [
           head: "pr create opens the PR for the current branch: git switch <branch>, then workit pr create (--base sets the target)",
         },
         usage:
-          'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [<issue>… | --issue <#n|ID|url>…] [--refs] [--label|--add-label <l>]… [--reviewer|--add-reviewer <login>]… [--draft] [--changelog "<Section>: <entry>" | --no-changelog <reason>]',
+          'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [<issue>… | --issue <#n|ID|url>…] [--refs] [--label|--add-label <l>]… [--reviewer|--add-reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>]',
         summary:
-          "Open a PR/MR for the pushed branch, verified against the local HEAD, linking its issues (Closes; --refs links one slice of an umbrella issue without closing it); --changelog writes, commits and pushes the missing Unreleased entry first; refuses a body that leaves the PR template unfilled",
+          "Open a PR/MR for the pushed branch, verified against the local HEAD, linking its issues (Closes; --refs links one slice of an umbrella issue without closing it); --changelog (repeatable) writes, commits and pushes the missing Unreleased entries first; refuses a body that leaves the PR template unfilled",
       },
       {
         name: "template",
@@ -1383,9 +1390,9 @@ export const VERBS: readonly VerbEntry[] = [
     name: "catch-up",
     group: "delivery",
     usage:
-      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--set auto|off]",
+      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--reopen <id>] [--set auto|off]",
     summary:
-      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --noted lists what a compaction noted, --done <id> closes a question or drops a note, --set off keeps it from showing by itself when you are back",
+      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --noted lists what a compaction noted, --done <id> closes a question or drops a note, --expired lists what is hidden or settled and --reopen <id> opens one again, --set off keeps it from showing by itself when you are back",
     examples: [
       "workit catch-up",
       "workit catch-up --repo --since 8h",
@@ -1393,6 +1400,15 @@ export const VERBS: readonly VerbEntry[] = [
       "workit catch-up --done a1b2c3",
     ],
     load: () => import("./catch-up"),
+  },
+  {
+    name: "breaks",
+    group: "delivery",
+    usage: "workit breaks [--set ask|auto|off [--workspace]]",
+    summary:
+      "Whether a long OpenCode session tidies up by itself at a good moment: ask (default) shows one line, auto compacts it, off does nothing; --workspace sets it for this workspace alone",
+    examples: ["workit breaks", "workit breaks --set auto", "workit breaks --set off --workspace"],
+    load: () => import("./breaks"),
   },
   {
     name: "away",

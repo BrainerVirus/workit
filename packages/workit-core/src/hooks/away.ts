@@ -6,13 +6,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { awayGoesDir, readAway, type Away } from "../catch-up-away";
-import { redactProse } from "../forge/redact";
 import { currentBranch } from "../git/rev";
-import { lastStep, pieceRows, stepCount } from "../ledger-queries";
-import { passes, str, type StoredRow } from "../ledger";
+import { stepCount } from "../ledger-queries";
 import { clockOf, configuredLocale, wordsFor } from "../catch-up-words";
-import { quoted, shortId, waitingInSession, type OpenAsk } from "../needs-you";
+import { quoted, shortId, waitingInSession } from "../needs-you";
 import { resolveStore } from "../store/paths";
+import { freePieces } from "./free-pieces";
 import { isRecord } from "./hosts/fields";
 import { cut, keepQuestions } from "./needs-you";
 import { personSession, typedByPerson } from "./person-seen";
@@ -20,7 +19,6 @@ import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch } from "./raw-git";
 import { sessionMarkerFile } from "./session-marker";
 import { ownWords } from "./skill-nudge";
-import { readPlans } from "./standing";
 
 const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC`;
 
@@ -147,60 +145,6 @@ export const leavingNote = (input: HookInput, prompt: string | null | undefined)
   } catch {
     return null;
   }
-};
-
-const merged = (row: StoredRow): boolean =>
-  row.observer === "workit_cli" &&
-  (row.type === "pr.merged" ||
-    (row.type === "pr.status" && row.state === "merged") ||
-    (row.type === "delivery.verified" && row.expect === "merged"));
-
-/** At most this many are named. */
-const PIECES = 3;
-
-/**
- * What the lead `session` can go on with, first to last: slices of its plans
- * that nobody began, whose dependencies landed (or, for a stacked one, passed a
- * review of another session) and that nothing parked blocks; else the recorded
- * next step, quoted.
- */
-export const freePieces = (cwd: string, session: string, parked: readonly OpenAsk[]): string[] => {
-  const store = resolveStore(cwd);
-  if (store instanceof Error) return [];
-  const blocked = new Set(parked.flatMap(({ piece }) => (piece ? [piece.toLowerCase()] : [])));
-  const blocks = (...names: string[]) => names.some((name) => blocked.has(name.toLowerCase()));
-  const plans = readPlans(store.dir).filter(({ leads }) => leads.includes(session));
-  const read = pieceRows(cwd, new Set(plans.flatMap(({ branches }) => branches)));
-  if (!read.ok) return [];
-  const free = plans.flatMap(({ slices }) => {
-    const rows = new Map(
-      slices.map(({ id, branch, since }) => [
-        id,
-        read.value.filter((row) => row.branch === branch && row.at >= since),
-      ]),
-    );
-    const done = (id: string, base: string): boolean => {
-      const own = rows.get(id) ?? [];
-      const review = own.findLast((row) => row.type === "verdict" && row.self !== true);
-      return (
-        own.some(merged) ||
-        (slices.some((slice) => slice.id === id && slice.branch === base) &&
-          review !== undefined &&
-          passes(String(review.result)))
-      );
-    };
-    return slices.flatMap(({ id, branch, base, dependsOn }) =>
-      !rows.get(id)?.length && !blocks(id, branch) && dependsOn.every((dep) => done(dep, base))
-        ? [id]
-        : [],
-    );
-  });
-  if (free.length) return free.slice(0, PIECES).map((id) => `slice ${cut(quoted(id), 60)}`);
-  const step = lastStep(cwd, session);
-  const next = step.ok ? step.value : null;
-  return next && !blocks(next.branch ?? "")
-    ? [`the recorded next step "${cut(quoted(redactProse(str(next.next) ?? "")), 120)}"`]
-    : [];
 };
 
 const goOn = (pieces: readonly string[]): string =>

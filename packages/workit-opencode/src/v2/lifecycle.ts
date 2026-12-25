@@ -44,6 +44,7 @@ import {
   worktreeOf,
   type LaunchTarget,
 } from "./launch-match";
+import { createTurnWatch } from "./model-limit";
 import {
   childOf,
   hasRun,
@@ -2111,7 +2112,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       }
   };
 
+  const watchTurn = createTurnWatch();
   const handleEvent = async (event: V2Event): Promise<void> => {
+    watchTurn(event);
     const type = event.type;
     if (typeof type !== "string") return;
     if (!reaped) {

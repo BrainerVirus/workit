@@ -56,6 +56,7 @@ export const VERB_IDS = [
   "dashboard",
   "catch-up",
   "away",
+  "breaks",
 ] as const;
 
 /** Subcommand names across every verb; 0: none given; 1: one this list does not hold. */
@@ -149,6 +150,7 @@ export const SUBCOMMAND_IDS = [
   "ask",
   "retag",
   "risk",
+  "clear",
 ] as const;
 
 /** The envelope codes (packages/workit-cli/src/output.ts EnvelopeCode); 1: other. */

@@ -2,12 +2,21 @@
 // limit (Anthropic 5-hour or weekly, OpenAI usage limit, a 429 quota) is
 // marked exhausted until its reset, per user, in `model-limits.jsonl` under the
 // state dir. A role whose `models.roles` value is an ordered list then runs on
-// the first model whose provider is not exhausted (core/role-models.ts), and
-// on its primary again once the reset passes.
+// the first model that no limit blocks (core/role-models.ts), and on its
+// primary again once the reset passes, or earlier:
+// - an answer of a model that the mark really covers ends it (liftExhausted),
+// - one spawn now and then tries a marked model (claimTry), and
+// - the person says so (clearExhausted).
+//
+// A mark holds the model that hit the limit and what the limit covers, when its
+// text says it: one model, one Claude family or the whole account. One whose
+// text does not say blocks the provider, but only its own model's answer ends
+// it; another model that answers shows that it covers one model alone.
 //
 // A limit makes many hook processes write at the same moment, so a record is
 // one appended line and nothing is read, changed and written back: no mark is
-// lost, no lock is waited for, and the first line of a claim wins it.
+// lost, no lock is waited for, and the first line of a claim wins it. What ends
+// a mark stands after it in the file; an answer also began after it by the clock.
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
@@ -26,7 +35,23 @@ const ROTATE_BYTES = 256 * 1024;
 /** A set-aside file is replaced once its last line is this old: past a monthly limit's reset. */
 const SET_ASIDE_MS = 35 * 86_400_000;
 
-export type Exhaustion = { until: string; since: string; reason: string };
+/**
+ * What a limit blocks: `free` and `paid` are the free models of a provider and
+ * all others, `unknown` when neither the host nor the text says.
+ */
+export type Covers = "account" | "family" | "model" | "free" | "paid" | "unknown";
+export type Scope = {
+  /** The model that hit the limit, as its host names it. */
+  model?: string | null;
+  covers?: Covers;
+  /** The window that is spent: `5h`, `day`, `week` or `month`. */
+  window?: string | null;
+  /** The provider named the reset; else `until` is a guess. */
+  resetKnown?: boolean;
+  /** No limit that resets: it holds until the person changes something, as `reason` says. */
+  lasting?: boolean;
+};
+export type Exhaustion = { until: string; since: string; reason: string } & Scope;
 /**
  * `seen`: limit evidence already counted (a transcript tail, an OpenCode call).
  * `redispatched`: worker prompts already re-dispatched once after a limit.
@@ -34,6 +59,10 @@ export type Exhaustion = { until: string; since: string; reason: string };
 type ClaimKind = "seen" | "redispatched";
 type Line =
   | ({ kind: "exhausted"; id: string } & Exhaustion)
+  /** `model` of the provider `id` answered a turn that began at `at`. */
+  | { kind: "answered"; id: string; model: string; at: string }
+  /** The person ended every mark of `id` above this line. */
+  | { kind: "cleared"; id: string; at: string }
   | { kind: ClaimKind; id: string; at: string; by: string };
 
 const FAMILIES = ["fable", "opus", "sonnet", "haiku"] as const;
@@ -159,23 +188,180 @@ const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boole
   return !first || (first.kind === kind && first.by === mine.by);
 };
 
-/** The latest reset on record for each key. */
-const exhaustions = (stateDir?: string): Map<string, Exhaustion> => {
-  const latest = new Map<string, Exhaustion>();
-  for (const line of readLines(stateDir)) {
-    if (line.kind !== "exhausted" || !(Date.parse(line.until) > 0)) continue;
-    const { id, until, since, reason } = line;
-    const previous = latest.get(id);
-    if (!previous || Date.parse(until) > Date.parse(previous.until))
-      latest.set(id, { until, since, reason });
-  }
-  return latest;
+const timeOf = (iso: string): number => Date.parse(iso) || 0;
+
+/** A model without its provider and its variant, in one spelling. */
+const bareModel = (model: string): string =>
+  model
+    .trim()
+    .toLowerCase()
+    .replace(/^[^/]*\//u, "")
+    .replace(/#.*$/u, "");
+
+/** The same model, by name or by Claude's alias (`opus` runs `claude-opus-5`). */
+const sameModel = (one: string, other: string): boolean => {
+  const [a, b] = [bareModel(one), bareModel(other)];
+  const alias = [a, b].find((name) => (FAMILIES as readonly string[]).includes(name));
+  return a === b || (!!alias && modelFamily(a) === modelFamily(b));
+};
+
+const CLAUDE = new Set(["anthropic", "claude-agent"]);
+const WINDOWS: Array<[RegExp, string]> = [
+  [/\b(?:5|five)[- ]hour\b/iu, "5h"],
+  [/\bweekly\b|\bseven[- ]day\b/iu, "week"],
+  [/\bdaily\b/iu, "day"],
+  [/\bmonthly\b/iu, "month"],
+];
+const WINDOW_WORD = String.raw`(?:(?:5-hour|five-hour|weekly|daily|monthly|session|usage|spend|subscription|token|request)\s+)`;
+/** "Opus limit", "Opus weekly limit", "Opus 5 limit", "weekly limit for Opus". */
+const FAMILY_LIMIT = new RegExp(
+  String.raw`\b(${FAMILIES.join("|")})(?:[ -]\d[\d.-]*)?\s+${WINDOW_WORD}*limit\b|\b(?:limit (?:for|on)|out of usage credits\b[^\n]*\bkeep using) (?:claude )?(${FAMILIES.join("|")})\b`,
+  "iu",
+);
+/** A limit goes on with "for <something>": it is not the account's, unless that is the plan. */
+const NOT_FOR_SOME = String.raw`(?!\s+(?:for|on|with)\b(?! your plan\b))`;
+/** A limit of the subscription: "your weekly limit", "out of extra usage". */
+const ACCOUNT_LIMIT = new RegExp(
+  String.raw`\byou(?:'|\u2019)?ve (?:hit|reached) your ${WINDOW_WORD}*limit\b${NOT_FOR_SOME}|\bout of (?:extra )?usage(?! credits)\b`,
+  "iu",
+);
+/** Claude's windows are the account's, whichever way the text puts them. */
+const CLAUDE_LIMIT = new RegExp(String.raw`\b${WINDOW_WORD}limit\b${NOT_FOR_SOME}`, "iu");
+/** What ChatGPT answers when the plan's window is spent. */
+const OPENAI_LIMIT = /^the usage limit has been reached\b/iu;
+/** Whether the text names the model, as `gemini-3-pro` or "Gemini 3 Pro". */
+const namesModel = (text: string, model: string): boolean => {
+  const parts = bareModel(model).match(/[a-z]+|\d+/gu);
+  return (
+    !!parts &&
+    new RegExp(`(?<![a-z0-9])${parts.join("[ ._-]?")}(?![a-z0-9]|[._-]\\w)`, "iu").test(text)
+  );
+};
+
+/** What the text of a limit says that it covers; `family` only when it is one of Claude's. */
+export const limitScope = (
+  text: string,
+  provider: string,
+  model: string | null = null,
+): Scope & { covers: Covers; family: string | null } => {
+  const window = WINDOWS.find(([re]) => re.test(text))?.[1] ?? null;
+  const named = FAMILY_LIMIT.exec(text);
+  const family = (named?.[1] ?? named?.[2])?.toLowerCase() ?? null;
+  if (family) return { model, window, covers: "family", family };
+  if (model && namesModel(text, model)) return { model, window, covers: "model", family };
+  const account =
+    ACCOUNT_LIMIT.test(text) ||
+    (CLAUDE.has(provider) && CLAUDE_LIMIT.test(text)) ||
+    (provider === "openai" && OPENAI_LIMIT.test(text));
+  return { model, window, covers: account ? "account" : "unknown", family };
+};
+
+/** A limit that holds now; `provider` is its key: the provider, or `provider/<what it covers>`. */
+export type Mark = Exhaustion & { provider: string; covers: Covers };
+type Held = Mark & {
+  /** The provider's models that answered since the limit was hit. */
+  answered: string[];
+};
+
+const ownerOf = (key: string): string => key.split("/")[0];
+
+/** A row as a mark. An older one has no scope: its key and its text say what they can. */
+const heldOf = (row: Extract<Line, { kind: "exhausted" }>): Held => {
+  const { id, until, since, reason, model = null, lasting = false } = row;
+  const said = limitScope(String(reason ?? ""), ownerOf(id));
+  const { covers = id.includes("/") ? "family" : said.covers, window = said.window } = row;
+  const resetKnown = row.resetKnown ?? /\b(?:resets?|try again|retry)\b/iu.test(String(reason));
+  const provider = covers === "family" && !id.includes("/") ? `${id}/${said.family}` : id;
+  return {
+    provider,
+    until,
+    since,
+    reason,
+    model,
+    window,
+    covers,
+    resetKnown,
+    lasting,
+    answered: [],
+  };
+};
+
+/** A free model says so at the end of its name (`muse-ember-free`); the host's own list is not read. */
+const isFree = (model: string): boolean => /(?:^|[-:])free$/u.test(bareModel(model));
+
+/** Whether an answer of `model`, of the mark's provider, shows that the limit is over. */
+const endedBy = (mark: Held, model: string): boolean => {
+  if (mark.covers === "account") return true;
+  if (mark.covers === "family") return modelFamily(model) === mark.provider.split("/")[1];
+  if (mark.covers === "free" && isFree(model)) return true;
+  return !!mark.model && sameModel(mark.model, model);
+};
+
+/** Whether the mark keeps `model`, of its provider, from running. */
+const blocks = (mark: Held, model: string): boolean => {
+  if (mark.covers === "paid" && isFree(model)) return false;
+  if (mark.covers !== "unknown" && mark.covers !== "paid") return endedBy(mark, model);
+  // Another model answered: the limit is one model's, the one that hit it.
+  if (mark.covers === "unknown" && mark.model && mark.answered.length)
+    return sameModel(mark.model, model);
+  return !mark.answered.some((one) => sameModel(one, model));
 };
 
 /**
- * Mark `key` (a provider, or `provider/family` for a per-model limit such as
- * Claude's Opus limit) exhausted until `until`; a later reset already on
- * record is kept.
+ * What holds at `now`. Marks of one limit that follow each other are one: the
+ * latest reset, since the first was seen, so a try that hits it again changes
+ * nothing but the reset.
+ */
+const heldMarks = (now: Date, stateDir?: string): Held[] => {
+  const standing: Held[] = [];
+  for (const line of readLines(stateDir)) {
+    if (line.kind === "exhausted" && timeOf(line.until) > 0) {
+      const mark = heldOf(line);
+      // A limit that resets again: what kept its models out for good is over.
+      const over = (one: Held) => one.lasting && !mark.lasting && one.provider === mark.provider;
+      standing.splice(0, standing.length, ...standing.filter((one) => !over(one)), mark);
+    }
+    if (line.kind !== "answered" && line.kind !== "cleared") continue;
+    for (let at = standing.length - 1; at >= 0; at--) {
+      const mark = standing[at];
+      if (line.kind === "cleared") {
+        if (mark.provider === line.id) standing.splice(at, 1);
+      } else if (ownerOf(mark.provider) === line.id && timeOf(mark.since) < timeOf(line.at)) {
+        if (endedBy(mark, line.model)) standing.splice(at, 1);
+        else mark.answered.push(line.model);
+      }
+    }
+  }
+  const held = new Map<string, Held>();
+  for (const mark of standing.toSorted((a, b) => timeOf(a.since) - timeOf(b.since))) {
+    const alone = mark.covers === "unknown" || mark.covers === "free" || mark.covers === "paid";
+    const own = alone ? bareModel(mark.model ?? "") : "";
+    const key = `${mark.provider} ${mark.covers} ${own}`;
+    const first = held.get(key);
+    if (!first || timeOf(first.until) < timeOf(mark.since)) {
+      held.set(key, mark);
+      continue;
+    }
+    const latest = timeOf(mark.until) > timeOf(first.until) ? mark : first;
+    held.set(key, {
+      ...latest,
+      since: first.since,
+      model: latest.model ?? first.model ?? mark.model,
+      answered: [...first.answered, ...mark.answered],
+    });
+  }
+  return [...held.values()]
+    .filter((mark) => timeOf(mark.until) > now.getTime())
+    .toSorted((a, b) => timeOf(a.until) - timeOf(b.until));
+};
+
+const shown = ({ answered: _answered, ...mark }: Held): Mark => mark;
+
+/**
+ * Mark `key` (a provider, or `provider/<family or model>` for a limit of that
+ * alone) exhausted until `until`; a later reset already on record still counts.
+ * The mark is written even then: a turn that began between the two ends only
+ * the older one.
  */
 export const markExhausted = (
   key: string,
@@ -183,40 +369,121 @@ export const markExhausted = (
   reason: string,
   now: Date = new Date(),
   stateDir?: string,
+  scope: Scope = {},
 ): Exhaustion => {
-  const previous = exhaustions(stateDir).get(key);
-  if (previous && Date.parse(previous.until) >= until.getTime()) return previous;
   const entry = {
     until: until.toISOString(),
     since: now.toISOString(),
     reason: reason.slice(0, 200),
+    ...scope,
   };
+  const previous = heldMarks(now, stateDir).findLast((mark) => mark.provider === key);
   append({ kind: "exhausted", id: key, ...entry }, stateDir);
-  return entry;
+  return previous && timeOf(previous.until) >= until.getTime() ? shown(previous) : entry;
 };
 
-/** Providers (or `provider/family` keys) exhausted at `now`, soonest reset first. */
-export const exhaustedProviders = (
+/** The marks that keep `model` from running on `host`, soonest reset first. */
+const blocking = (model: string, host: string | null, now: Date, stateDir?: string): Held[] => {
+  const provider = providerOf(model, host);
+  return heldMarks(now, stateDir).filter(
+    (mark) => ownerOf(mark.provider) === provider && blocks(mark, model),
+  );
+};
+
+/**
+ * `model` answered a turn that began at `began`: each older mark that covers it
+ * is over, for every session, and one that does not say what it covers no
+ * longer keeps this model from running. A mark recorded while the turn ran
+ * stays, and so does one of another model.
+ */
+export const liftExhausted = (
+  model: string,
+  host: string | null,
+  began: Date,
   now: Date = new Date(),
   stateDir?: string,
-): Array<Exhaustion & { provider: string }> =>
-  [...exhaustions(stateDir)]
-    .filter(([, entry]) => Date.parse(entry.until) > now.getTime())
-    .map(([provider, entry]) => ({ provider, ...entry }))
-    .toSorted((a, b) => Date.parse(a.until) - Date.parse(b.until));
+): void => {
+  const id = providerOf(model, host);
+  // The clock may have been set back meanwhile: no turn began later than now.
+  const at = new Date(Math.min(began.getTime(), now.getTime()));
+  if (id && blocking(model, host, now, stateDir).some((mark) => timeOf(mark.since) < at.getTime()))
+    append({ kind: "answered", id, model, at: at.toISOString() }, stateDir);
+};
 
-/** The exhaustion that blocks `model` on `host` at `now`, or null when it may run. */
+/** A model by its bare name, as a person writes it. */
+const BARE_MODEL = /^(?:gpt|o\d|claude-\d)/u;
+
+/**
+ * The person says that a limit is over (`workit models clear`): the name of a
+ * marked provider ends all its marks, those of its models too; the name of one
+ * mark (`anthropic/opus`) ends that; another model's ends those that keep it
+ * from running.
+ */
+export const clearExhausted = (name: string, now: Date = new Date(), stateDir?: string): Mark[] => {
+  const word = name.trim().toLowerCase();
+  const held = heldMarks(now, stateDir);
+  const exact = held.filter((mark) => mark.provider === word && word.includes("/"));
+  const own = exact.length ? exact : held.filter((mark) => ownerOf(mark.provider) === word);
+  const isModel = word.includes("/") || !!modelFamily(word) || BARE_MODEL.test(word);
+  const over = own.length || !isModel ? own : blocking(word, null, now, stateDir);
+  const at = now.toISOString();
+  const cleared = new Set(
+    [...new Set(over.map((mark) => mark.provider))].filter((id) =>
+      append({ kind: "cleared", id, at }, stateDir),
+    ),
+  );
+  return over.filter((mark) => cleared.has(mark.provider)).map(shown);
+};
+
+/** How long a mark holds, for a sentence that names it first. */
+export const untilText = (mark: Pick<Mark, "until" | "reason" | "lasting">): string =>
+  mark.lasting ? `out for now: ${mark.reason}` : `exhausted until ${shortTime(mark.until)}`;
+
+/** The limits that hold at `now`, soonest reset first. */
+export const exhaustedProviders = (now: Date = new Date(), stateDir?: string): Mark[] =>
+  heldMarks(now, stateDir).map(shown);
+
+/** The limit that blocks `model` on `host` at `now`, or null when it may run. */
 export const exhaustionFor = (
   model: string,
   host: string | null,
   now: Date = new Date(),
   stateDir?: string,
-): (Exhaustion & { provider: string }) | null => {
-  const provider = providerOf(model, host);
-  if (!provider) return null;
-  const family = modelFamily(model);
-  const keys = new Set([provider, ...(family ? [`${provider}/${family}`] : [])]);
-  return exhaustedProviders(now, stateDir).find((entry) => keys.has(entry.provider)) ?? null;
+): Mark | null => blocking(model, host, now, stateDir).map(shown)[0] ?? null;
+
+const HOUR_MS = 3_600_000;
+
+const tryOf = (mark: Mark): string => `try:${mark.provider}:${mark.model}:${mark.since}:`;
+
+/**
+ * Whether one spawn may try a marked model now: nobody else would see that its
+ * limit was lifted. A failed try costs a worker that dies at its start, so they
+ * are few: 12 hours after the limit was hit, then once a day, and 3 hours after
+ * it as well when the provider named no reset. One among all sessions, and none
+ * for a mark that only the person can end.
+ */
+export const claimTry = (mark: Mark, now: Date = new Date(), stateDir?: string): boolean => {
+  const hours = (now.getTime() - timeOf(mark.since)) / HOUR_MS;
+  if (mark.lasting) return false;
+  if (hours < (mark.resetKnown ? 12 : 3)) return false;
+  const turn = hours < 12 ? 0 : 1 + Math.floor((hours - 12) / 24);
+  return claim("seen", `${tryOf(mark)}${turn}`, now, stateDir);
+};
+
+/**
+ * Whether a try of a marked model of `provider` runs: none of its limits was
+ * hit since, and the mark still holds: an answer or the person may have ended it.
+ */
+export const tryRuns = (provider: string, now: Date = new Date(), stateDir?: string): boolean => {
+  const last = readLines(stateDir).findLast(({ kind, id }) =>
+    kind === "exhausted"
+      ? ownerOf(id) === provider
+      : kind === "seen" && id.startsWith("try:") && ownerOf(id).split(":")[1] === provider,
+  );
+  return (
+    last?.kind === "seen" &&
+    heldMarks(now, stateDir).some((mark) => last.id.startsWith(tryOf(mark)))
+  );
 };
 
 /** Record a piece of limit evidence once; false when it was already counted. */

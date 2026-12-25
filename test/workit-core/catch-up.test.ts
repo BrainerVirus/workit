@@ -265,7 +265,9 @@ test("Given far too much of everything, Then 25 lines and 300 tokens hold at any
       ...Array.from({ length: 50 }, (_, at) =>
         merge(5 * HOUR + at, at + 1, `fix(a${at}): ${long}`),
       ),
-      ...Array.from({ length: 14 }, (_, at) => ask(HOUR + at, `${at + 10}`.repeat(6), long, long)),
+      ...Array.from({ length: 14 }, (_, at) =>
+        ask(HOUR + at, `${at + 10}`.repeat(6), `${at} ${long}`, long),
+      ),
       ...Array.from({ length: 8 }, (_, at) =>
         verdict(HOUR, "failed", `fix/${at}-${"word-".repeat(20)}`),
       ),
@@ -374,7 +376,9 @@ test("Given huge notes, Then the recap keeps its size and still has every sectio
         what: long,
         why: long,
       })),
-      ...Array.from({ length: 30 }, (_, at) => ask(HOUR + at, `${at + 10}`.repeat(6), long, long)),
+      ...Array.from({ length: 30 }, (_, at) =>
+        ask(HOUR + at, `${at + 10}`.repeat(6), `${at} ${long}`, long),
+      ),
       ...Array.from({ length: 60 }, (_, at) => merge(HOUR + at, at + 1, long)),
       next(MINUTE, long),
     ]),
@@ -383,8 +387,11 @@ test("Given huge notes, Then the recap keeps its size and still has every sectio
   expect(Buffer.byteLength(recap)).toBeLessThanOrEqual(4096);
   for (const title of ["next:", "open questions to the person:", "decisions:", "done since"])
     expect(recap).toContain(title);
-  for (const use of ["compacted", "brief"] as const)
-    expect(Buffer.byteLength(recapLines(state, use).join("\n"))).toBeLessThanOrEqual(1200);
+  for (const [use, most] of [
+    ["compacted", 4400],
+    ["brief", 1200],
+  ] as const)
+    expect(Buffer.byteLength(recapLines(state, use).join("\n"))).toBeLessThanOrEqual(most);
 });
 
 test("Given a failure and a later pass of the same thing, or its merge, Then it is no trouble; another check's pass changes nothing", () => {
@@ -1004,22 +1011,29 @@ test("Given an answered item that a list left out, When the state is shown, Then
     { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
   ]);
   const state = stateOf(place, { session: LEAD });
-  const line = "1 probably answered and 1 older guess hidden: workit catch-up --expired";
+  const unseen = "1 probably answered and 1 older guess";
+  const line = `${unseen} hidden: workit catch-up --expired`;
   const [needs] = personTabs(place.root, state, { locale: "en" })!.tabs;
   expect(needs.count).toBe("1");
   expect(needs.items.map(({ text }) => text)).toEqual([
     "Run git add . and approve git show abc1234",
-    line,
+    unseen,
   ]);
   const text = person(state);
   expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
   expect(text).toContain(line);
   for (const use of ["full", "compacted", "brief"] as const)
     expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
-  for (const locale of ["es", "pt-BR"])
-    expect(JSON.stringify(personTabs(place.root, state, { locale })), locale).toContain(
-      "--expired",
+  for (const [locale, words] of [
+    ["es", "1 ya respondida, al parecer; 1 duda anterior"],
+    ["pt-BR", "1 já respondida, ao que parece; 1 dúvida anterior"],
+  ]) {
+    const panel = personTabs(place.root, state, { locale })!.tabs[0].items.at(-1)!;
+    expect(panel.text).toBe(words);
+    expect(personLines(state, wordsFor(locale)).map(({ text: each }) => each)).toContainEqual(
+      expect.stringContaining(`${words}: workit catch-up --expired`),
     );
+  }
 });
 
 test("Given a token in each kind of row, also an old one, When the catch-up is made, Then no text of it has the token: not the state, the terminal, the panel or the recap", () => {

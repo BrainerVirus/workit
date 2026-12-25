@@ -57,9 +57,11 @@ import { compactionRequest, recapAfterCompaction, recordCompaction } from "./com
 import { overviewOnReturn } from "./catch-up-show";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
+import { markSaidOnce, ruleHere, saidOnce } from "./said-once";
 import {
   forgetNote,
   openAsksNote,
+  toldByRecap,
   recordAnswerAsks,
   recordAnswers,
   recordQuestions,
@@ -69,7 +71,7 @@ import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, reapAtStart } from "./teardown";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
-import { parseUsageLimit, recordUsageLimit } from "./model-limit";
+import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
 import { workitAt } from "../core/person-command";
@@ -356,6 +358,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
       if (event.source !== "startup") forgetNote(input);
+      if (event.source === "startup" || event.source === "clear") markSaidOnce(input);
       if (!usable(descriptor.context.sessionStart)) return NONE;
       // A session without an id cannot be told apart from another one, so it
       // is offered on every startup and never recorded.
@@ -366,7 +369,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         ? null
         : `Workit cannot gate file writes on ${descriptor.label} (no pre-write hook): before-write requirements (an open product choice, a missing plan) are advisory here, so settle them before editing.`;
       const addendum = [deps.addendum, advisory].filter(Boolean).join("\n") || null;
-      const recap = event.source === "compact" ? recapAfterCompaction(input) : null;
+      const { text: recap, whole } =
+        event.source === "compact" ? recapAfterCompaction(input) : { text: "", whole: false };
+      if (recap && whole) toldByRecap(input);
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
@@ -398,12 +403,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // A model switch (#435): the compact contract again, once.
       const text =
         input.model && modelSwitchedOnDisk(input)
-          ? [invariantBootstrap({ cwd: input.cwd, host: input.host }), turn]
+          ? [invariantBootstrap({ cwd: input.cwd, host: input.host, once: saidOnce(input) }), turn]
               .filter(Boolean)
               .join("\n")
           : turn;
       const decision = [
         promptNudge(input, event.prompt),
+        ruleHere(input),
         asks,
         overview?.note ?? null,
         awayNote(input),
@@ -676,12 +682,19 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         recordQuestions(input, event.questions);
       }
       if (event.agentInput && input.host === "claude_code")
-        return spawnDecision(descriptor, input.cwd, event.agentInput, input.permissionMode);
+        return spawnDecision(
+          descriptor,
+          input.cwd,
+          event.agentInput,
+          input.permissionMode,
+          input.session.id,
+        );
       return NONE;
     case "question.post":
       recordAnswers(input, event.questions, event.answers);
       return NONE;
     case "stop":
+      if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       recordAnswerAsks(input, event.lastMessage);
       return usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))

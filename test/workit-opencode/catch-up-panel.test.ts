@@ -60,6 +60,7 @@ const FULL = {
     { item: "b1b2c3d4e5f6", text: "Change the lab password", via: "text", piece: "storage" },
   ],
   expired: [],
+  settled: [],
   done: {
     since: ago(100),
     cut: false,
@@ -294,9 +295,15 @@ test("Given a merged pull request that a release has, Then the point shows the v
 test("Given more than a screen holds, Then the panel has each question whole, at most 30 a tab and 16 KB, and counts the rest", () => {
   const long = "a sentence that goes on about many things ".repeat(7).trim();
   const many = (count: number, text: string) => ({
-    needsYou: Array.from({ length: count }, (_, at) => ({ item: `${at}`, text, via: "list" })),
+    needsYou: Array.from({ length: count }, (_, at) => ({
+      ...FULL.needsYou[0],
+      item: `${at}`,
+      text: `${at} ${text}`,
+    })),
   });
-  expect(itemsOf("needs", many(12, long)).map(({ text }) => text)).toEqual(Array(12).fill(long));
+  expect(itemsOf("needs", many(12, long)).map(({ text }) => text)).toEqual(
+    Array.from({ length: 12 }, (_, at) => `${at} ${long}`),
+  );
   const items = itemsOf("needs", many(45, "short"));
   expect(items).toHaveLength(30);
   expect(items.at(-1)).toMatchObject({ sign: "none", text: "16 more" });
@@ -316,6 +323,78 @@ test("Given commit ids, markup and control characters in what an agent wrote, Th
   const text = "Merge at 0123abc4567 the <b>fix</b>\u0007 now";
   const [item] = itemsOf("needs", { needsYou: [{ ...FULL.needsYou[0], text }] });
   expect(item.text).toBe("Merge the ‹b›fix‹/b› now");
+});
+
+test("Given one question in two wordings, or two of one title, Then a row has the newest words and recommendation, and Agree and a quote name each with its id", () => {
+  const ask = (item: string, text: string, at: number, recommend?: string) => ({
+    ...FULL.needsYou[0],
+    item,
+    text,
+    at: ago(at),
+    session: "ses_a",
+    recommend,
+  });
+  const rows = (old: [string, string?], now: [string, string?]) =>
+    tabsOf({
+      needsYou: [ask("a1b2c3d4e5f6", old[0], 9, old[1]), ask("b1b2c3d4e5f6", now[0], 5, now[1])],
+    }).tabs[0].items;
+  const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
+  for (const advice of ["MIT", undefined]) {
+    const [row, ...more] = rows([cli, advice], [server, "MIT"]);
+    expect(more).toEqual([]);
+    expect(row.note).toBe(`MIT · also asked: “${cli}”`);
+    expect(row.acts![0].say).toBe(`Agreed with the recommendation: MIT [b1b2c3]\n${cli} [a1b2c3]`);
+    expect(row.quote).toBe(`${server}\nI recommend: MIT\n${cli}\n[b1b2c3] [a1b2c3]`);
+  }
+  // Two different choices are two rows, each with its own Agree.
+  const two = rows([cli, "Apache"], [server, "MIT"]);
+  expect(two.map(({ acts }) => acts![0].say)).toEqual([
+    "Agreed with the recommendation: Apache",
+    "Agreed with the recommendation: MIT",
+  ]);
+  // Told again it is one, whatever was recommended before.
+  const [again, ...none] = rows(
+    ["Boat name: what name do you want?", "Heron"],
+    ["Boat name: what should it be called?", "Kestrel"],
+  );
+  expect(none).toEqual([]);
+  expect(again.note).toBe("Kestrel · also asked: “Boat name: what name do you want?”");
+  // The newest words have no recommendation: the older one is only shown.
+  const [open] = rows([cli, "MIT"], [server]);
+  expect(open.acts).toBeUndefined();
+  expect(open.note).toBe(`Also asked: “${cli}” (I recommend: MIT)`);
+});
+
+test("Given hidden questions, one that blocks a branch, and what can be undone or dropped, Then nothing that the person reads has an id, a command or a path", () => {
+  const ask = { ...FULL.needsYou[0], piece: "feature/the-new-panel" };
+  const expired = [{ ...ask, answered: true }, ask];
+  const lines = {
+    en: "1 probably answered and 1 older guess",
+    es: "1 ya respondida, al parecer; 1 duda anterior",
+    pt: "1 já respondida, ao que parece; 1 dúvida anterior",
+  };
+  for (const [locale, line] of Object.entries(lines)) {
+    const options = { locale, requests: REQUESTS };
+    const { tabs, title, away } = tabsOf({ needsYou: [ask], expired }, options);
+    expect(tabs[0].items.at(-1)!.text).toBe(line);
+    expect(tabs[0].items[0].note).toContain(" the new panel");
+    const read = tabs.flatMap(({ items, roll, name, none, more = "" }) => [
+      name,
+      none,
+      more,
+      ...roll.map(({ text }) => text),
+      ...items.flatMap(({ text, note = "", meta = "", link, acts = [] }) => [
+        text,
+        note,
+        meta,
+        link?.label ?? "",
+        link?.help ?? "",
+        ...acts.map(({ label, card = "" }) => `${label} ${card}`),
+      ]),
+    ]);
+    for (const text of [title, away, ...read])
+      expect(text, locale).not.toMatch(/workit|--\w|git |ledger|[0-9a-f]{6}|\w\/\w/iu);
+  }
 });
 
 test("Given Spanish or Portuguese, Then no word of the panel is English", () => {
@@ -1704,6 +1783,18 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     const words = left.tabs.map(({ items }) => items.map(({ text }) => text));
     expect(words).toEqual([["Pick a color"], [], ["A chart"]]);
     expect(left.away).toMatch(/^1 h 39 min/u);
+    // Said once, an item stays while later lists have only what is new, until an answer settles it.
+    const needs = (of: boolean) => ask(of).tabs[0].items.map(({ text }) => text);
+    const once = { once: true, via: "list", by: "list" };
+    row("needs.asked", 19, { ...once, item: "c1b2c3d4e5f6", text: "Which name?" });
+    for (const age of [18, 17, 16]) row("person.seen", age, {});
+    row("needs.asked", 15, { ...once, item: "d1b2c3d4e5f6", text: "Which license?" });
+    for (const of of [true, false]) expect(needs(of)).toContain("Which name?");
+    row("needs.settled", 0, { item: "c1b2c3d4e5f6", how: "said" });
+    for (const of of [true, false]) {
+      expect(needs(of)).toContain("Which license?");
+      expect(needs(of)).not.toContain("Which name?");
+    }
   } finally {
     rmSync(own, { recursive: true, force: true });
   }

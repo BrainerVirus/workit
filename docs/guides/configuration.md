@@ -203,7 +203,9 @@ Besides `updates`, `config.json` holds `idleServers` (`report`, `on` or `off`:
 prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers), `catchUp` (`auto`, the default, shows the
 [catch-up](concepts.md#catch-up) by itself when you are back, `off` never; set it with
-`workit catch-up --set <mode>`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+`workit catch-up --set <mode>`), `breaks` (what happens at a good moment to compact a long OpenCode
+session: `ask`, the default, `auto` or `off`, or an object with a `default` and one mode per workspace name under
+`workspaces`; set it with `workit breaks --set <mode> [--workspace]`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`
@@ -784,6 +786,33 @@ limit text. A limit text with no reset time lasts `models.limitWindow` (a
 duration such as `"5h"` or `"1d 12h"`, or a number of hours; default `5h`). The primary model runs
 again once the reset passes.
 
+A limit can be lifted before its reset: the subscription was changed or reset.
+Then an answer ends the mark by itself, for every session, when its turn began
+after the mark and its model is one that the limit covers:
+
+- a limit of the whole account ("You've hit your weekly limit"): any model of
+  the provider;
+- a limit of one Claude family ("Opus weekly limit reached"): that family;
+- a limit of one model, or one whose text does not say what it covers: the
+  model that hit it. The second kind blocks the whole provider until another
+  of its models answers; from then on it blocks only the model that hit it;
+- a limit of OpenCode's free models: any of them (those whose name ends in
+  `free`, and the one that hit it). A workspace budget blocks all others: the
+  model that hit it ends that.
+
+A marked model that nobody uses comes back before its reset too: now and then
+one spawn tries it, 12 hours after the limit was hit and then once a day, and
+also after 3 hours when the provider named no reset. There is no try when the
+lead's own model is of that provider, so none on Claude Code, or not known yet.
+When the limit still stands, that worker dies at its start, and the lead gets
+the spawn to send again on the next model with room.
+
+To end marks by hand, run `workit models clear <provider>` (all of the provider,
+those of its models too) or `workit models clear <provider/model>` (those that
+block that model). It names what it ended and what is left. `workit models show`
+prints the command under each mark, and `workit doctor` has a line
+(`model_limits`) when a mark holds for more than a day.
+
 ```json
 {
   "models": {
@@ -798,8 +827,11 @@ again once the reset passes.
 
 `models.lead` takes the same list form. No host lets Workit switch a running
 session's own model, so a lead whose provider is exhausted gets a one-line
-notice naming the next `models.lead` model to switch to. `workit models show`
-lists the exhausted providers and their resets.
+notice naming the next `models.lead` model to switch to. On OpenCode, a
+lead that hit the limit itself gets it only when the limit is hit again: its next
+turn may show that it was lifted. `workit models show`
+lists the exhausted providers and their resets. The note on a spawn names the
+limit once per lead session and role, not with each spawn.
 
 Per host:
 
@@ -807,16 +839,25 @@ Per host:
   written in the last 30 minutes for a usage-limit error (5-hour and weekly
   limits, per Opus and Sonnet). Claude Code runs only Anthropic models, so a
   role falls back only to another Claude family on a per-family limit. The
-  note on that spawn tells the lead to re-dispatch the dead worker once.
-- OpenCode: when a background subagent's run fails, or its launch does, the
-  plugin reads the error for a usage limit, marks the provider of the model it ran on and
+  note on that spawn tells the lead to re-dispatch the dead worker once. The
+  same look at the transcripts, and the end of each answer of the main session,
+  show an answer that ends a mark.
+- OpenCode: when the run of a session or of its background subagent fails, or a
+  launch does, the plugin reads the error's type and fields: a spent plan
+  (Claude, ChatGPT, OpenCode Go), the limit of the free models, a workspace or
+  model budget. It marks what the limit covers until the reset that the host
+  names. "OpenCode Go is active" is no limit that resets: the free models do not
+  run on an account while it has Go, so they are left out without a daily try,
+  for 30 days or until you clear the mark. For a subagent the plugin also
   tells the lead to re-dispatch that worker; the next spawn of that role gets
   the next model in the list. This is where a list across providers pays off,
-  e.g. Anthropic, then OpenAI, then OpenCode Go.
+  e.g. Anthropic, then OpenAI, then OpenCode Go. An answered step of any
+  session ends the marks that cover its model.
 - Codex: the agent files are written at launch, so a fallback applies from the
   next session start. No hook sees a subagent's error, so nothing marks a limit
   on Codex; `workit models show` still names the fallback for a limit another
-  host recorded.
+  host recorded. Its hooks do not say when a turn began either, so an answer on
+  Codex ends no mark: use `workit models clear openai`.
 
 ### Feedback
 

@@ -1,7 +1,7 @@
 // Whether two asks are one question in other words. Made-up pairs in the
 // shapes of real ones; in doubt they are two.
 import { expect, test } from "bun:test";
-import { sameQuestion } from "@/packages/workit-core/src/hooks/needs-likeness";
+import { cutApart, sameQuestion, twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 
 const both = (one: string, other: string): boolean[] => [
   sameQuestion(one, other),
@@ -88,4 +88,156 @@ test("Given a question that comes back with an explanation it did not have, Then
     expect(sameQuestion("Restart the mail server?", `Restart the mail server? ${more}`), more).toBe(
       false,
     );
+});
+
+const item = (text: string, at: number, more = {}) => ({
+  text,
+  session: "s1" as string | null,
+  via: "list" as const,
+  at: `2026-01-01T00:00:0${at}.000Z`,
+  ...more,
+});
+const rowsOf = (...items: { text: string }[]) =>
+  twinsOf(items as ReturnType<typeof item>[]).map((row) => row.map(({ text }) => text));
+
+test("Given open items under one title or told again, When they are put in rows, Then those stand together, the newest first, and nothing is left out", () => {
+  for (const [older, newer] of [
+    [
+      "Boat name. Tell me the family name, since the plan says demo.",
+      "Boat name. You're not sure yet.",
+    ],
+    ["Color: always, never, or windy-only?", "Colored sails: always, never, or windy-only?"],
+    ["Hora de salida: ¿cuándo se zarpa?", "Hora de salida: ¿cuándo se zarpa del puerto?"],
+    [
+      "Which name do you want for the boat in the harbor of the town?",
+      "What name do you want for the boat in the harbor of the town?",
+    ],
+    [
+      "Harbor — which one do we use for the first long trip of the year?",
+      "Harbor? It has to be deep enough.",
+    ],
+    [
+      "Give the boat name, or send a few candidates for me to check.",
+      "Choose the boat name, or send a few candidates for me to check.",
+    ],
+    ["Colored sails.", "Pick the colored-sails behavior."],
+    // One has no number or name to differ in; a "not" that only explains turns nothing.
+    ["Boat name.", "Boat name. The plan calls it `demo` since 2 days. It is not printed yet."],
+    // Not one question: both can be read.
+    ["License: for the CLI?", "License: for the server?"],
+  ])
+    expect(rowsOf(item(older, 1), item(newer, 2)), older).toEqual([[newer, older]]);
+  // Asked again later, the older item has the newest words.
+  expect(
+    rowsOf(
+      item("Boat name: which one?", 1, { saidAt: "2026-01-01T00:00:09.000Z" }),
+      item("Boat name. Not sure yet.", 2),
+    ),
+  ).toEqual([["Boat name: which one?", "Boat name. Not sure yet."]]);
+});
+
+test("Given open items about different things, a guess, or two sessions, When they are put in rows, Then each has its own", () => {
+  for (const [one, two] of [
+    ["Boat name: which one?", "Sail color: which one?"],
+    // One title, and still two by what they say.
+    ["Cleanup: rows older than 30 days?", "Cleanup: rows older than 90 days?"],
+    ["Cleanup: rows older than three days?", "Cleanup: rows older than five days?"],
+    ["Timeout: 30 seconds?", "Timeout: 30 minutes?"],
+    ["Limit: 5 MB?", "Limit: 5 GB?"],
+    ["Release: version 2.0.0?", "Release: v2.1.0?"],
+    ["Rename: should `mast` go?", "Rename: should `keel` go?"],
+    ["Horn: sound above the deck?", "Horn: sound below the deck?"],
+    ["Backup: before the trip?", "Backup: after the trip?"],
+    ["Build: with tests?", "Build: without tests?"],
+    ["Old map: keep it?", "Old map: delete it?"],
+    ["Logs: should I delete them?", "Logs: should I not delete them?"],
+    ["Registros: ¿los borro?", "Registros: ¿no los borro?"],
+    ["Mapa: ¿lo mantengo?", "Mapa: ¿lo elimino?"],
+    ["Menu: acima da tabela?", "Menu: abaixo da tabela?"],
+    ["Release 2.4?", "Release 2.5?"],
+    ["Should the horn sound above 90 meters?", "Should the horn sound below 90 meters?"],
+    ["Should I keep the branch?", "Should I delete the branch?"],
+    ["Choose the boat name for the trip.", "Choose the sail color for the trip."],
+    ["Give the crew the boat name.", "Tell the harbor the boat name."],
+    ["Is the product ready for the first sale of the year in the harbor?", "Boat name: which one?"],
+  ])
+    expect(rowsOf(item(one, 1), item(two, 2)), one).toEqual([[one], [two]]);
+  const name = "Boat name: which one?";
+  expect(rowsOf(item(name, 1), item(name, 2, { via: "text" }))).toHaveLength(2);
+  expect(rowsOf(item(name, 1), item(name, 2, { session: "s2" }))).toHaveLength(2);
+});
+
+test("Given items of which the third has no number, When the first two differ in theirs, Then it does not bring them into one row", () => {
+  const [a, b, c] = ["Cleanup: after 30 days?", "Cleanup: which rows?", "Cleanup: after 90 days?"];
+  for (const items of [
+    [a, b, c],
+    [b, a, c],
+    [a, c, b],
+  ])
+    expect(
+      rowsOf(...items.map((text, at) => item(text, at))).filter(
+        (row) => row.includes(a) && row.includes(c),
+      ),
+    ).toEqual([]);
+});
+
+test("Given long texts that differ only near the end, When they are cut, Then the part that differs can be read at every length", () => {
+  const job = (rest: string) =>
+    `Cleanup: should the nightly job that runs against the shared store of the harbor remove every single row that is older than the time that we agreed, which is ${rest}`;
+  for (const max of [160, 90, 53, 40]) {
+    const cut = cutApart([job("30 days?"), job("90 days?"), "Which font?"], max);
+    expect(cut[0], `${max}`).toMatch(/^Cleanup.*… .*30 days\?$/u);
+    expect(cut[1], `${max}`).toMatch(/^Cleanup.*… .*90 days\?$/u);
+    expect(cut[2]).toBe("Which font?");
+    for (const text of cut) expect(Array.from(text).length).toBeLessThanOrEqual(max);
+    // Three, each with another place in which it differs.
+    const three = cutApart([job("30 days?"), job("90 days?"), job("30 weeks, or more?")], max);
+    expect(new Set(three).size, three.join("\n")).toBe(3);
+    expect(three[2]).toContain("weeks");
+  }
+  // What differs in the start already, or fits, is cut as ever.
+  expect(cutApart([`A ${"b ".repeat(40)}`, `C ${"b ".repeat(40)}`], 20)[0]).toMatch(/^A b b.*…$/u);
+  expect(cutApart(["Same", "Same"], 40)).toEqual(["Same", "Same"]);
+});
+
+test("Given two items under one title, When their recommendations differ, Then each has its own row, also beside one that has none; the same one or none in one of them leaves one row", () => {
+  const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
+  const rows = (one?: string, two?: string) =>
+    rowsOf(item(cli, 1, { recommend: one }), item(server, 2, { recommend: two }));
+  expect(rows("Apache", "MIT")).toEqual([[cli], [server]]);
+  for (const [one, two] of [["MIT", "MIT"], ["MIT", "mit."], ["MIT"], [undefined, "MIT"], []])
+    expect(rows(one, two), `${one} / ${two}`).toEqual([[server, cli]]);
+  // The choice counts, not its reasons.
+  for (const [one, two] of [
+    ["MIT", "MIT, it is the simplest"],
+    ["MIT because it is short", "`MIT` (most use it)"],
+    ["the family name, in small letters", "the family name. Check it first."],
+    ["1.5", "1.5 — enough for all"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toHaveLength(1);
+  for (const [one, two] of [
+    ["MIT", "MIT or Apache"],
+    ["MIT", "MIT, or Apache"],
+    ["yes", "yes, but only the server"],
+    ["yes", "no"],
+    ["version 1.5", "version 1.6"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toHaveLength(2);
+  // The one without does not bring the two together.
+  const three = rowsOf(
+    item("License: which one?", 1),
+    item(cli, 2, { recommend: "Apache" }),
+    item(server, 3, { recommend: "MIT" }),
+  );
+  expect(three).toEqual([[cli, "License: which one?"], [server]]);
+});
+
+test("Given one question told again with another recommendation, Then it is one row with the newest first, and an item that only has the title and advises something else stays out of it", () => {
+  const [old, now] = ["Boat name: what name do you want?", "Boat name: what should it be called?"];
+  const first = item(old, 1, { recommend: "Heron" });
+  const second = item(now, 2, { recommend: "Kestrel" });
+  expect(rowsOf(first, second)).toEqual([[now, old]]);
+  const other = item("Boat name: for the second boat?", 3, { recommend: "Heron" });
+  expect(rowsOf(first, second, other)).toEqual([[now, old], [other.text]]);
+  expect(rowsOf(item("Retries: 3?", 1), item("Retries: 5?", 2))).toHaveLength(2);
 });

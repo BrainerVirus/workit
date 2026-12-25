@@ -8,7 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { createClaudeDelivery } from "@/packages/workit-opencode/src/v2/injection";
 import { applySpawnModel } from "@/packages/workit-opencode/src/v2/spawn-model";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 let configHome: ConfigHome;
@@ -156,6 +158,57 @@ test("G a configured verifier model, W the lead passes another model, T the lead
   }
 });
 
+test("G a model that Workit sets on each spawn, W the lead spawns again, T each request that a spawn follows has it: it is part of that request alone", async () => {
+  config({ roles: { default: "a/one", explore: "a/two" } });
+  const host = await plugin();
+  const spawn = async (agent: string): Promise<string> => {
+    await host.spawn({ agent, description: "look", prompt: "Look." });
+    return host.nextTurn();
+  };
+  try {
+    expect(await spawn("general")).toContain("Workit set a/one");
+    expect(await host.nextTurn()).not.toContain("Workit set");
+    expect(await spawn("general")).toContain("Workit set a/one");
+    expect(await spawn("explore")).toContain("Workit set a/two");
+  } finally {
+    host.close();
+  }
+});
+
+test("G a claude-agent session whose history has a note, W it comes again, also after a restart, T it is not sent; an event is, and so is a note that a compaction took", async () => {
+  type Sent = { text: string; metadata: Record<string, unknown> };
+  const sent: Sent[] = [];
+  const start = () =>
+    createClaudeDelivery(root, new Map(), async (message) => void sent.push(message));
+  const session = { id: "ses_lead", directory: root };
+  const model = { type: "text", text: "Workit set a/one", once: true };
+  const event = { type: "text", text: "a worker died" };
+  const request = (delivery: ReturnType<typeof start>, messages: Sent[]) =>
+    delivery.context(session, { options: { claudeCodeInstructions: "x" }, messages });
+  const told = (text: string) => sent.filter((message) => message.text.includes(text)).length;
+
+  const first = start();
+  request(first, []);
+  await first.update(session, [model, event], "tool");
+  // Not in the history yet, but on its way.
+  await first.update(session, [model], "tool");
+  expect(told("a/one")).toBe(1);
+  const restarted = start();
+  request(restarted, [...sent]);
+  await restarted.update(session, [model, event], "tool");
+  expect([told("a/one"), told("a worker died")]).toEqual([1, 2]);
+  // An undo took the message that had it, and the note waits for the next one meanwhile.
+  await restarted.update(session, [model], "hold");
+  request(restarted, []);
+  await restarted.update(session, [], "tool");
+  expect(told("a/one")).toBe(2);
+  request(restarted, sent.slice(-1));
+  restarted.compaction(session.id, { options: { claudeCodeInstructions: "x" } });
+  request(restarted, []);
+  await restarted.update(session, [model], "tool");
+  expect(told("a/one")).toBe(3);
+});
+
 test("G models.roles.default, W a general spawn with no role, T the default model is applied; a continuation keeps its child's model", async () => {
   config({ roles: { default: { opencode: "openai/gpt-5-mini" } } });
   const host = await plugin();
@@ -207,5 +260,25 @@ test("G implementer.standard configured under enforce strict, W the lead spawns 
       expect(await spawn(line), line).toMatchObject({ model: "openai/mid" });
   } finally {
     host.close();
+  }
+});
+
+test("G a usage limit and two leads in one checkout, W each spawns the role twice, T each hears of the limit once", () => {
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-oc-spawn-model-state-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    config({ roles: { verifier: { opencode: ["anthropic/claude-sonnet-5", "openai/gpt-5.5"] } } });
+    markExhausted("anthropic", new Date(Date.now() + 3_600_000), "limit");
+    const hears = ["ses_1", "ses_2", "ses_1", "ses_2"].map((sessionID) => {
+      const notes = new Map();
+      applySpawnModel(root, { sessionID, input: { agent: "workit-verifier", prompt: "x" } }, notes);
+      return JSON.stringify(notes.get(sessionID)).includes("fell back past");
+    });
+    expect(hears).toEqual([true, true, false, false]);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(state, { recursive: true, force: true });
   }
 });

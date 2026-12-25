@@ -25,7 +25,7 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
-import { asksIn, byFact, type OpenAsk } from "./needs-you";
+import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
@@ -73,6 +73,15 @@ export type Trouble = {
   inHand: boolean;
 };
 
+type OpenPiece = {
+  branch: string;
+  title: string;
+  pr: number | null;
+  /** What the forge last said of the PR's checks. */
+  checks: string | null;
+  worktree: string | null;
+};
+
 type Note = { id: string; at: string; branch: string | null; text: string; why: string | null };
 
 export type CatchUp = {
@@ -84,6 +93,8 @@ export type CatchUp = {
   needsYou: OpenAsk[];
   /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
   expired: OpenAsk[];
+  /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
+  settled: OpenAsk[];
   done: {
     /** Where the count starts. */
     since: string;
@@ -102,6 +113,8 @@ export type CatchUp = {
   next: Note | null;
   /** PRs whose recorded checks and independent review passed at the head they still have. */
   ready: { pr: number; branch: string; title: string }[];
+  /** What is begun and has not landed, newest first: open PRs and worktrees. */
+  open: OpenPiece[];
   /** Orders to the helpers that are still at work. */
   rules: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
@@ -407,6 +420,44 @@ const piecesIn = (
   });
 };
 
+/** The open PRs and the worktrees of `rows`; `all`, also other sessions' rows, say how each PR stands. */
+const openIn = (
+  rows: readonly StoredRow[],
+  all: readonly StoredRow[],
+  over: (branch: string | null, at: string) => boolean,
+): Omit<OpenPiece, "title">[] => {
+  const states = new Map<number, StoredRow>();
+  /** The PRs that were closed or merged when last seen; such a row may name no branch. */
+  const gone = new Set<number>();
+  for (const row of all) {
+    if (row.pr === undefined) continue;
+    states.set(row.pr, row);
+    if (mergedPr(row) !== null || (row.type === "pr.status" && row.state === "closed"))
+      gone.add(row.pr);
+    else if (row.type === "pr.created" || row.type === "pr.status") gone.delete(row.pr);
+  }
+  const open = new Map<string, Omit<OpenPiece, "title">>();
+  for (const row of rows) {
+    const { branch, pr, at } = row;
+    if (!branch || over(branch, at)) continue;
+    const dir = row.type === "fanout.worktree.created" ? str(row.path) : null;
+    const isOpen =
+      pr !== undefined &&
+      !gone.has(pr) &&
+      (row.type === "pr.created" || (row.type === "pr.status" && row.state === "open"));
+    if (!isOpen && !(dir && fs.existsSync(dir))) continue;
+    const known = open.get(branch);
+    open.delete(branch);
+    open.set(branch, {
+      branch,
+      pr: isOpen ? pr : (known?.pr ?? null),
+      checks: isOpen ? str(states.get(pr)?.checks) : (known?.checks ?? null),
+      worktree: dir ?? known?.worktree ?? null,
+    });
+  }
+  return [...open.values()].toReversed();
+};
+
 const noteOf = (row: StoredRow, text: unknown, why: unknown): Note[] => {
   const words = prose(str(text))?.trim();
   return words
@@ -581,7 +632,7 @@ const build = (
             absence.to - work.last <= STEP_MS &&
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
-    ...waiting(read.asks, session),
+    ...waiting(read.asks, session, wanted),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -624,6 +675,7 @@ const build = (
     ready: readyIn(read.rows, byBranch, voided, now)
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
+    open: openIn(rows, read.rows, over).map((each) => ({ ...each, title: nameOf(each.branch) })),
     rules: rulesIn(rows, ended),
     decided: rows
       .filter((row) => row.type === "decided" && (counted(row.at) || sinceLeft(row.at)))
@@ -661,8 +713,8 @@ const build = (
 };
 
 /** What waits for the person, of `session` or of all. */
-const waiting = (rows: readonly StoredRow[], session: string | null) => {
-  const { open, expired } = asksIn(rows);
+const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
+  const { open, expired, settled } = asksIn(rows);
   const own = (asks: OpenAsk[]) =>
     asks.flatMap((ask): OpenAsk[] =>
       session !== null && ask.session !== session
@@ -674,10 +726,15 @@ const waiting = (rows: readonly StoredRow[], session: string | null) => {
               ...(ask.before ? { before: ask.before.map(redactProse) } : {}),
               ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
               ...(ask.piece ? { piece: redactProse(ask.piece) } : {}),
+              ...(ask.settled ? { settled: redactProse(ask.settled) } : {}),
             },
           ],
     );
-  return { needsYou: own(open), expired: own(expired) };
+  return {
+    needsYou: own(open),
+    expired: own(expired),
+    settled: own(settled.filter((ask) => worthALook(ask, since))),
+  };
 };
 
 export type CatchUpOptions = {
