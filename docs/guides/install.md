@@ -27,7 +27,8 @@ it tries `WORKIT_NODE`, then the node that installed the version, then the PATH 
 
 ## First install
 
-From any shell with Node 24+:
+`npx @workit-dev/cli init` installs the CLI with the rest of the setup, when PATH has no `workit`
+or an older one. For the CLI alone, from any shell with Node 24+:
 
 ```bash
 npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes

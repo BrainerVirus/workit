@@ -20,43 +20,34 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 
 ### Added
 
-- The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
-- Quote an item of the panel with a comment, as in the conversation
-- `workit catch-up --expired` also lists what an agent's answer closed, with its words, and `--reopen <id>` opens it again; on OpenCode, undoing your message does too
-- `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
-- After a compaction the agent gets back what runs, what is open and what comes next, with ids, whatever the summary left out
-- A compaction also keeps approaches that were given up, with the reason
-- A long OpenCode session can tidy up at a good moment: when a piece of work is finished and you are not typing. `workit breaks --set ask|auto|off`: `ask`, the default, shows one line, `auto` does it by itself (#1365)
-- `workit models clear <provider[/model]>` ends a usage-limit mark by hand; `workit models show` prints it under each mark, and `workit doctor` tells you when a mark holds for more than a day
-- The panel in OpenCode Desktop has tabs right above the message box: **Needs you**, **Now** and **What's new**. **Agree** puts a question with its recommended answer into your message and **Reply** opens it for your own words; nothing is sent before you send it. A point links to its pull request, or to the release that brought it
-- Made small, the panel is a bar with the tabs in the same place instead of a chip, and the points show beside them one after the other; it can no longer be closed. It stays small or big as you left it, also when the app starts again, and is gone while there is nothing to show. It has no ids and no commands to read: those go only into your message, for the agent. The app asks once more to enable the panel
-- `workit requests` lists what you asked for, in your own words. A small model of your session's own provider reads each message you type beside the session, on Claude Code and OpenCode; nothing shows in the chat. Off until you set `"requests": "silent"` in `config.json`; Anthropic has a default model, `requestsModels` names one for another provider
-- `workit requests --review` lists last week's messages beside what was taken down from each, and `--drop <id>` closes one. Your words are kept in files that only you can read, never in the ledger: a message for 14 days, a request while it is open and 14 days more. `--forget [<id>]` erases them, and so does `off`, in every repository on the machine. Undoing a message takes its requests back
-- `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
+- The catch-up panel in OpenCode Desktop has tabs right above the message box: **Needs you**, **Now** and **What's new**. **Agree** puts a question with its recommended answer into your message, **Reply** opens any point for your own words, and nothing is sent before you send it. A point links to its pull request, or to the release that brought it
+- Made small, the panel is one bar beside whose tabs the points pass by. It stays small or big as you left it, also after a restart, and is gone while there is nothing to show; `/workit-catch-up`, also in the command palette, opens it at any time as of now. The app asks once more to enable it, since the panel now asks Workit's own part what is open
 - Claude Code (2.1.326 and newer) shows the catch-up right above the prompt: what needs you first, then what is new. Your next message or a button makes it one small row, and `/workit-catch-up` shows all of it (#1140)
-- The catch-up says when something waits for you in another session of the repository, with its first words
 - On OpenCode a session can go on with the next model of `models.lead` when a subscription is used up, and come back after the reset: `/workit-next-model` for this limit, or `models.whenUsedUp: ask | auto | off` (`ask`, the default, shows one line). The whole conversation then goes to that model's provider (#1365)
-
-### Fixed
-
-- Catch-up: a question asked again in nearly the same words stays one item, with its earlier words under `--expired`
-- Catch-up: Running shows one line per branch, and Trouble ends when any session passes the check at the last commit, or the branch is merged, closed or deleted
-- Catch-up: on OpenCode a list cut by the token limit is one with its rest, paths keep their underscores, and the list's heading is also read as `__Needs you__`, `Te necesita:` and `Precisa de você:`
-- A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
-- Items in the catch-up show no Markdown marks and no space before the closing mark
-- After a compaction the agent is told each open question once, not a second time at your next message (OpenCode, Claude Code, Codex)
-- A usage limit that was lifted early no longer sends work to another model until its old reset: a later answer of a model that the limit covers ends the mark for all sessions (OpenCode, Claude Code), and at most once a day (once more after 3 hours without a known reset) a spawn tries a marked model. A limit of one model or Claude family no longer counts for the whole provider when its text says so ("Opus weekly limit"). The note about a limit is said once, not with each spawn
-- More limits are noticed, also when your own session hits them: on OpenCode the limits of OpenCode Go, of the free models, of ChatGPT and of a workspace or model budget, in Claude Code "out of extra usage" and "out of usage credits". The next worker then goes to a model that has room. While OpenCode Go is active on your account its free models do not run, so Workit leaves them out and says why
-- `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
-- A token, a password or a code in a recorded next step, a title, a branch or a name no longer shows in the catch-up, the panel, `workit handoff` or the recap, also not from older rows. Tokens of YouTrack, SonarQube, Hugging Face, PyPI, DigitalOcean and SendGrid are known too
-- What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides an ordinary word behind "key", "token" or "pin" ("API key: per user or per team?")
+- A long OpenCode session can tidy up at a good moment: when a piece of work is finished and you are not typing. `workit breaks --set ask|auto|off`: `ask`, the default, shows one line, `auto` does it by itself (#1365)
+- After a compaction the agent gets back what runs, what is open and what comes next, whatever the summary left out. The summary also keeps approaches that were given up, with the reason
+- `npx @workit-dev/cli init` also installs the `workit` command when PATH has none, or an older one: the first line of what it will do, under the same one question. `--no-cli` leaves it out, and `--yes` sets up everything it finds without a terminal
+- The catch-up says when something waits for you in another session of the repository, with its first words
+- `workit requests`, a trial that is off by default, lists what you asked for, in your own words. With `"requests": "silent"` in `config.json` a small model of your session's own provider reads each message you type in Claude Code and OpenCode; nothing shows in the chat. Anthropic has a default model, `requestsModels` names one for another provider. When nothing is taken down, `workit requests` and `workit doctor` say why
+- `workit requests --review` lists last week's messages beside what was taken down from each, `--drop <id>` closes one, and undoing a message takes its requests back. Your words are kept in files that only you can read, never in the ledger: a message for 14 days, a request while it is open and 14 days more. `--forget [<id>]` erases them, and so does `off`, in every repository on the machine
+- `workit models clear <provider[/model]>` ends a usage-limit mark by hand. `workit models show` prints it under each mark, and `workit doctor` tells you when a mark holds for more than a day
 
 ### Changed
 
-- What waits for you is listed once, when it is new or changes, and Workit keeps it. An answer that settles it closes only that item
-- `workit catch-up --reopen <id>` also opens what `--done` closed
-- Questions that may be about one thing stand in one row of the catch-up, each with its id and words; `--done <id>` in your own terminal closes the row and lists what it closed
-- On OpenCode, the note about the model set on a spawn is no longer repeated in `claude-agent` sessions
+- What waits for you is listed once, when it is new or changes, and Workit keeps it. An answer that settles it closes only that item. If that was wrong, `workit catch-up --expired` lists it with the agent's words and `--reopen <id>` opens it again, also what `--done` closed; on OpenCode, undoing your message does too
+- Questions that may be about one thing stand in one row of the catch-up, each with its words, also when one is asked again in nearly the same words. `--done <id>` in your own terminal closes the row and lists what it closed
+
+### Fixed
+
+- A question you answered in the chat no longer stays under **Needs you** for good: what nobody settled or repeated during six of your messages counts as probably answered. `workit catch-up` counts those and `--expired` lists them, also older ones from 4.0 and 4.1
+- A usage limit that was lifted early no longer sends work to another model until its old reset: a later answer of a model that the limit covers ends the mark for all sessions (OpenCode, Claude Code), and at most once a day (once more after 3 hours without a known reset) a spawn tries a marked model. A limit of one model or Claude family no longer counts for the whole provider when its text says so ("Opus weekly limit")
+- More limits are noticed, also when your own session hits them: on OpenCode the limits of OpenCode Go, of the free models, of ChatGPT and of a workspace or model budget, in Claude Code "out of extra usage" and "out of usage credits". The next worker then goes to a model that has room. While OpenCode Go is active on your account its free models do not run, so Workit leaves them out and says why
+- A token, a password or a code in a recorded next step, a title, a branch or a name no longer shows in the catch-up, the panel, `workit handoff` or the recap, also not from older rows. Tokens of YouTrack, SonarQube, Hugging Face, PyPI, DigitalOcean and SendGrid are known too
+- What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides an ordinary word behind "key", "token" or "pin" ("API key: per user or per team?")
+- Catch-up: Running shows one line per branch, and Trouble ends when any session passes the check at the last commit, or the branch is merged, closed or deleted
+- Catch-up: items show no Markdown marks, paths keep their underscores, and a list that OpenCode cut at the token limit is one with its rest. The list's heading is also read as `__Needs you__`, `Te necesita:` and `Precisa de você:`
+- `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
+- The agent hears less twice: each open question once after a compaction, a usage limit once and not with each spawn, and on OpenCode the note about a spawn's model once in `claude-agent` sessions
 
 ## [4.1.0] - 2026-12-24
 

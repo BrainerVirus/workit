@@ -974,7 +974,7 @@
             <pre
               class="cmd"
             ><span class="c"># pick your hosts once; everything after is the same on each</span>
-workit init
+npx @workit-dev/cli init
 workit doctor</pre>
           </div>
         </section>
@@ -1300,7 +1300,8 @@ workit catch-up</pre>
               Work outlives a session. A handoff brief carries the branch, the head, which checks
               are stale, the verdict, your rulings and the next command, so a new session (or a
               different host) picks up from evidence instead of re-reading the codebase and asking
-              settled questions again.
+              settled questions again. On OpenCode a session can also go on with the next model you
+              named when a subscription is used up.
             </p>
             <div class="cf ink" style="--i: 0">
               <span class="label">Carried forward: branch, head and dirty state</span
@@ -1325,13 +1326,13 @@ workit sessions continue-in 3f2a --host codex</pre>
           </p>
           <h2 id="start-h">Open your own book</h2>
           <p>
-            Node.js 24 or newer. The first line installs the <code>workit</code> command. The setup
-            wizard finds your hosts, installs Workit into the ones you pick and writes your config.
-            Then let agents run the delivery verbs without a prompt, if you want them to.
+            Node.js 24 or newer. The setup wizard installs the <code>workit</code> command, finds
+            your hosts, installs Workit into the ones you pick and writes your config. Then let
+            agents run the delivery verbs without a prompt, if you want them to.
           </p>
           <pre class="cmd">
-npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes
-workit init
+npx @workit-dev/cli init
+workit doctor
 workit setup</pre>
           <p>
             Read the <a href="https://github.com/BrainerVirus/workit#readme">README</a> for the full

@@ -2,7 +2,7 @@
 
 ## Setup and upgrades
 
-`workit init` is an interactive wizard with a short basic path and optional
+`workit init` is an interactive wizard, which also installs the `workit` command when PATH has none, with a short basic path and optional
 advanced setup (workspace hosting and issue tracking, branch and commit
 policies, profiles, release tracks). Detected hosts are preselected; it uses
 native package/plugin commands, shows changes before applying them, and never

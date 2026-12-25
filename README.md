@@ -24,8 +24,7 @@ For **Claude Code, OpenCode and Codex** (terminal and desktop). You need
 Node.js 24 or newer:
 
 ```bash
-npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes   # installs the CLI
-workit init   # finds your coding agents and installs Workit into the ones you pick
+npx @workit-dev/cli init   # installs the CLI, and Workit into the coding agents you pick
 ```
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/catch-up-panel-dark.webp"><img alt="OpenCode Desktop after an absence of 1 h 40 min. A panel above the message box lists two questions, each with a recommendation and the buttons Agree and Reply. Its tabs: Needs you, Now, What's new." src="docs/assets/catch-up-panel.webp" width="760"></picture><br><em>Back from lunch, in OpenCode Desktop, with made-up work.</em></p>
@@ -35,7 +34,7 @@ an illustrated tour ([source](docs/how-it-works.html)).
 
 ## Get started
 
-After the two commands above:
+Before it changes anything, the wizard shows what it will do and asks once. Then:
 
 ```bash
 workit doctor   # one row per check, each naming its fix
@@ -74,8 +73,9 @@ every host, so switching mid-task does not change what counts as done.
 4. **Ship.** `workit pr create`, `workit ci wait` and `workit pr merge`, as far
    as your grant allows.
 
-On OpenCode a line tells you when a long session is at a good moment to
-[tidy up](docs/guides/concepts.md#a-long-session). Independent slices can run in
+On OpenCode a long session can [tidy up](docs/guides/concepts.md#a-long-session)
+at a good moment, and [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
+you named when a subscription is used up. Independent slices can run in
 parallel, one worktree each ([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
 
 ## Core ideas

@@ -3,14 +3,13 @@
 Requires **Node.js 24+**. In a repo pinned to an older Node, the CLI and the
 hooks find a Node 24+ on their own
 ([which Node runs Workit](install.md#which-node-runs-workit));
-`workit doctor` (row `hook_node`) shows which one they use. The first line
-installs the `workit` command; `workit init`, the setup wizard, detects your
-hosts, installs Workit into the ones you pick with their native commands, and
-writes your global config:
+`workit doctor` (row `hook_node`) shows which one they use. The
+setup wizard installs the `workit` command, detects your hosts, installs Workit
+into the ones you pick with their native commands, and writes your global config.
+It shows what it will do and asks once:
 
 ```bash
-npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes
-workit init
+npx @workit-dev/cli init
 workit doctor
 workit setup           # optional: let agents run Workit's delivery verbs without a prompt
 ```
@@ -124,8 +123,12 @@ Skills are invoked as `$workit-<name>` or from the `/skills` picker.
 <details>
 <summary><strong>CLI only</strong></summary>
 
-The first command [at the top](#quickstart) is all you need; `workit help` lists
-the verbs. It installs the CLI into `~/.local/share/workit/versions/<v>` with a
+```bash
+npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes
+workit help
+```
+
+This installs the CLI into `~/.local/share/workit/versions/<v>` with a
 `~/.local/bin/workit` launcher (Windows: `%LOCALAPPDATA%\workit\install`),
 independent of which Node version manager a shell uses. `workit upgrade`
 moves an older `npm i -g` copy over and `workit doctor` lists every copy on
