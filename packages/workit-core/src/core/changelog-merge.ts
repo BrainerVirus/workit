@@ -426,7 +426,22 @@ export const plainMerge = (
   }
 };
 
-export type ChangelogMerge = { clean: boolean; text: string; dropped: string[]; lost?: string };
+export type ChangelogMerge = {
+  clean: boolean;
+  text: string;
+  dropped: string[];
+  lost?: string;
+  /** With `lost`: the entries git's own merge put under a release. */
+  entered?: string[];
+};
+
+/** Why a changelog is left to a person: the driver, `git rebase`, `git merge` and `stack sync` say the same. */
+export const unsureLine = (lost: string, entered: readonly string[]): string =>
+  `changelog conflict: Workit's merge would lose or repeat the line "${lost}", so the file holds git's own merge; ${
+    entered.length
+      ? `there ${entered.map((title) => `"${title}"`).join(", ")} went under a release that did not ship it`
+      : "look whether each new entry is under [Unreleased]"
+  }. Fix: workit changelog check --fix, and look at the rest`;
 
 /**
  * Three-way merge of changelog text: the Unreleased bodies merge entry by entry
@@ -451,7 +466,9 @@ export const mergeChangelogText = (
   const lost = lineAstray(base, ours, theirs, run.text, clean);
   if (lost === null) return { clean, text: run.text, dropped };
   const own = plainMerge(base, ours, theirs);
-  return "error" in own ? own : { ...own, dropped: [], lost };
+  return "error" in own
+    ? own
+    : { ...own, dropped: [], lost, entered: enteredReleases(own.text, [ours, theirs]) };
 };
 
 /**
@@ -464,16 +481,16 @@ export const mergeChangelogFiles = (files: {
   base: string;
   ours: string;
   theirs: string;
-}): { code: 0 | 1; error?: string; dropped?: string[]; lost?: string } => {
+}): { code: 0 | 1; error?: string; dropped?: string[]; unsure?: string } => {
   const read = (file: string) => fs.readFileSync(file, "utf8");
   const result = mergeChangelogText(read(files.base), read(files.ours), read(files.theirs));
   if ("error" in result) return { code: 1, error: result.error };
   fs.writeFileSync(files.ours, result.text, "utf8");
-  const { clean, dropped, lost } = result;
+  const { clean, dropped, lost, entered = [] } = result;
   return {
     code: clean && lost === undefined ? 0 : 1,
     dropped,
-    ...(lost === undefined ? {} : { lost }),
+    ...(lost === undefined ? {} : { unsure: unsureLine(lost, entered) }),
   };
 };
 
@@ -481,16 +498,24 @@ export const mergeChangelogFiles = (files: {
  * Settle a conflicted changelog path during a rebase or merge: merge its index
  * stages and stage the result. False when a side deleted it, or when the merge
  * leaves markers, which are then in the file: the stop below leaves none.
- * `onOwn` hears when the driver's result was not safe and git's own was taken.
+ * When the driver's result was not safe, git's own text is in the file, never
+ * staged, and `unsure` hears why.
  */
-const resolveChangelogConflict = (root: string, file: string, onOwn: () => void): boolean => {
+const resolveChangelogConflict = (
+  root: string,
+  file: string,
+  unsure: (why: string) => void,
+): boolean => {
   const stage = (n: number) => git(root, ["show", `:${n}:${file}`]);
   const [base, ours, theirs] = [stage(1), stage(2), stage(3)];
   if (!ours.ok || !theirs.ok) return false;
   const result = mergeChangelogText(base.ok ? base.stdout : "", ours.stdout, theirs.stdout);
   if ("error" in result) return false;
-  if (result.lost !== undefined) onOwn();
   fs.writeFileSync(path.join(root, file), result.text, "utf8");
+  if (result.lost !== undefined) {
+    unsure(`${file}: ${unsureLine(result.lost, result.entered ?? [])}`);
+    return false;
+  }
   return result.clean && git(root, ["add", "--", file]).ok;
 };
 
@@ -520,16 +545,16 @@ const isDriverPath = (root: string, paths: readonly string[], file: string): boo
  * version a roll just made (#1398). So for this command the driver only says
  * "conflict": git stops, the changelogs are settled here, and `resume` goes on.
  * It needs neither an installed driver nor `workit` on PATH. Any other
- * conflict is left to the caller. `merged` names the changelogs settled, `own`
- * those where git's own merge was kept, because the driver's was not safe.
+ * conflict is left to the caller. `merged` names the changelogs settled,
+ * `unsure` says why one was left unmerged with git's own text in it.
  */
 export const gitKeepingChangelog = <T extends { ok: boolean }>(
   cwd: string,
   run: (config: string[]) => T,
   resume?: (config: string[]) => T,
-): { run: T; merged: string[]; own: string[] } => {
+): { run: T; merged: string[]; unsure: string[] } => {
   const top = git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok) return { run: run([]), merged: [], own: [] };
+  if (!top.ok) return { run: run([]), merged: [], unsure: [] };
   const root = top.stdout.trim();
   const { paths } = workspaceChangelog(root);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workit-changelog-stop-"));
@@ -551,7 +576,7 @@ export const gitKeepingChangelog = <T extends { ok: boolean }>(
       `merge.${CHANGELOG_DRIVER}.driver=exit 1`,
     ];
     const merged = new Set<string>();
-    const own = new Set<string>();
+    const unsure: string[] = [];
     let last = run(config);
     while (!last.ok && operationInProgress(cwd)) {
       const conflicts = git(root, ["diff", "--name-only", "-z", "--diff-filter=U"])
@@ -560,13 +585,13 @@ export const gitKeepingChangelog = <T extends { ok: boolean }>(
       const settled = conflicts.filter(
         (file) =>
           isDriverPath(root, paths, file) &&
-          resolveChangelogConflict(root, file, () => own.add(file)),
+          resolveChangelogConflict(root, file, (why) => unsure.push(why)),
       );
-      for (const file of settled) if (!own.has(file)) merged.add(file);
+      for (const file of settled) merged.add(file);
       if (!resume || !conflicts.length || settled.length < conflicts.length) break;
       last = resume(config);
     }
-    return { run: last, merged: [...merged], own: [...own] };
+    return { run: last, merged: [...merged], unsure };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -574,10 +599,6 @@ export const gitKeepingChangelog = <T extends { ok: boolean }>(
 
 /** What the forge's merge would make of one changelog, and what the driver makes of it. */
 export type ForgeChangelog = { file: string; stray: string[] };
-
-/** For a person: git's own merge of `files` stands, and why. */
-export const ownMergeLine = (files: readonly string[]): string =>
-  `changelog: kept git's own merge of ${files.join(", ")}, because Workit's merge would lose or repeat a line; look whether each new entry is under [Unreleased]`;
 
 /** The changelogs among `paths` that `head` or `base` changed since `fork`. */
 const changelogsChanged = (cwd: string, paths: readonly string[], fork: string, tip: string) => {
@@ -606,26 +627,21 @@ export const headChangesChangelog = (cwd: string, base: string, head: string): b
  * The changelogs where the forge's merge of `head` into `base` puts an entry
  * under another heading than the driver does: the forge merges without any
  * driver, and without a conflict (#1398). `stray` names the first words of the
- * entries that would stand elsewhere. A driver's result that failed its own
- * test proves nothing against the forge: the file is in `unsure`. Two git reads when one side only changed
+ * entries that would stand elsewhere. Where the driver's own result is not safe,
+ * the file is a conflict for a person, and is named too. Two git reads when one side only changed
  * a changelog.
  */
-export const forgeMisplaced = (
-  cwd: string,
-  base: string,
-  head: string,
-): { files: ForgeChangelog[]; unsure: string[] } => {
-  const none = { files: [], unsure: [] };
+export const forgeMisplaced = (cwd: string, base: string, head: string): ForgeChangelog[] => {
   const forked = git(cwd, ["merge-base", base, head]);
-  if (!forked.ok) return none;
+  if (!forked.ok) return [];
   const fork = forked.stdout.trim();
   const root = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
   const { paths } = workspaceChangelog(root);
   const mine = changelogsChanged(cwd, paths, fork, head);
-  if (!mine.length) return none;
+  if (!mine.length) return [];
   const both = new Set(changelogsChanged(cwd, paths, fork, base));
   const files = mine.filter((file) => both.has(file));
-  if (!files.length) return none;
+  if (!files.length) return [];
   // No attributes at all, as on the forge; git before 2.41 ignores the variable
   // and takes the driver's stand-in instead.
   const empty = git(cwd, ["hash-object", "-t", "tree", "--stdin"], { input: "" }).stdout.trim();
@@ -646,13 +662,12 @@ export const forgeMisplaced = (
     },
   );
   // A conflict: the forge does not merge it either.
-  if (tree.status === 1) return none;
+  if (tree.status === 1) return [];
   const at = (rev: string, file: string): string | null => {
     const shown = git(cwd, ["show", `${rev}:${file}`]);
     return shown.ok ? shown.stdout : null;
   };
-  const unsure: string[] = [];
-  const wrong = files.flatMap((file) => {
+  return files.flatMap((file) => {
     const [was, ours, theirs] = [at(fork, file) ?? "", at(base, file), at(head, file)];
     if (ours === null || theirs === null) return [];
     // Git before 2.38 has no merge-tree --write-tree.
@@ -661,16 +676,12 @@ export const forgeMisplaced = (
     const forge = plain ? plain.text : at(tree.stdout.trim(), file);
     const driver = mergeChangelogText(was, ours, theirs);
     if (forge === null || "error" in driver) return [];
-    if (driver.lost !== undefined) {
-      unsure.push(file);
-      return [];
-    }
-    const stray = driver.clean
-      ? movedEntries(forge, driver.text)
-      : enteredReleases(forge, [ours, theirs]);
+    const entered = enteredReleases(forge, [ours, theirs]);
+    if (driver.lost !== undefined)
+      return [{ file, stray: entered.length ? entered : [driver.lost] }];
+    const stray = driver.clean ? movedEntries(forge, driver.text) : entered;
     return stray.length ? [{ file, stray }] : [];
   });
-  return { files: wrong, unsure };
 };
 
 /**

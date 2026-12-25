@@ -865,7 +865,7 @@ test("Given a PR that changes the changelog and a base tip that is neither here 
   unchanged(made);
 });
 
-test("Given a changelog whose merge by the driver fails its own test, When pr merge runs, Then the forge's merge is not called wrong", async () => {
+test("Given a changelog whose merge by the driver fails its own test, When pr merge runs, Then it refuses as changelog_misplaced and never asks the forge", async () => {
   const at = (group: string) =>
     `# Changelog\n\n## [Unreleased]\n\n${["Added", "Changed", "Security", "Fixed"]
       .map(
@@ -876,14 +876,12 @@ test("Given a changelog whose merge by the driver fails its own test, When pr me
     changelog: { base: at("Added"), main: at("Fixed"), pr: at("Changed") },
     pr: "passing",
   });
-  const verdict = await run(
-    ["ledger", "verdict", "verified", "--how", "exercised it", "--json"],
-    made.repo.cwd,
-    "reviewer-2",
-  );
-  expect(verdict.code, verdict.stdout).toBe(0);
-  const result = await run(["pr", "merge", "--method", "squash"], made.repo.cwd);
-  expect(result.code, result.stdout + result.stderr).toBe(0);
-  expect(made.merges()).toBe(1);
-  expect(result.stdout).toContain("Workit could not compare it safely");
+  const result = await run(["pr", "merge", "--method", "squash", "--json"], made.repo.cwd);
+  const envelope = result.json();
+  expect(envelope).toMatchObject({
+    ok: false,
+    data: { reason: "changelog_misplaced", conflicts: ["CHANGELOG.md"] },
+  });
+  expect(envelope.error).toContain("a person resolves it");
+  unchanged(made);
 });

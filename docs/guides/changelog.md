@@ -47,9 +47,13 @@ again changes nothing.
 
 Before a result is used, its lines are counted against the three versions, without looking at
 entries or groups. If a line would be lost or repeated, the driver's result is thrown away: the file
-gets git's own merge, and the driver exits 1 and names the line, so a person looks. `workit git
-rebase`, `workit git merge` and `workit stack sync` go on with git's own merge and say so, and
-`workit pr merge` does not hold such a file against the forge.
+gets git's own merge, and the driver exits 1 and names the line and each entry that went under a
+release. That is a conflict for a person: `workit git rebase`, `workit git merge` and `workit stack
+sync` stop with it in progress and the file unmerged, and `workit pr merge` refuses
+(`changelog_misplaced`) before it asks the forge. `workit changelog check --fix` moves what is surely
+misplaced; look at the rest, `git add` the file and go on. The file may have no conflict markers at
+this stop, so a `git add` without a look goes through, and `git rebase --continue` merges the later
+commits by git's rules. Then only [the check](#checking-the-releases) finds a misplaced entry.
 
 `workit` must be on the `PATH` of the process that runs git.
 
@@ -156,7 +160,8 @@ where it belongs and what mends it:
 A corrected entry passes: in one group, as many unknown entries as shipped ones that are gone. What
 follows an entry's first 100 characters is not compared, and an entry may move to another group or
 back to `[Unreleased]`. Anything else that is meant (an entry split in two, a later introduction, a
-deleted entry) needs one line under the release's heading, which `check` prints ready to copy:
+deleted entry) needs one line under the release's heading, with the number of entries the tag does
+not know and of those that are gone:
 
 ```markdown
 ## [1.2.0] - 2026-02-01
@@ -165,6 +170,7 @@ deleted entry) needs one line under the release's heading, which `check` prints 
 ```
 
 It accepts just that difference: an entry that lands there later changes the count, and is found.
+`check` names each release it accepted that way.
 
 `--fix` moves an entry only when it is sure: a bullet that is new to the release, or an older
 release's, while everything else in that release is as it was shipped. It names the rest.

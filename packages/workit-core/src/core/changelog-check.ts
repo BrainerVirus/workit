@@ -57,16 +57,14 @@ export type ChangelogFinding = {
   certain: boolean;
   /** `older-release`: the release that shipped it. */
   belongs?: string;
-  /** The line that accepts the release as it is. */
-  accept?: string;
 };
+
+/** A release that differs from its tag just as its `corrected` line says. */
+export type AcceptedRelease = { version: string; added: number; gone: number };
 
 type Placed = { entry: Entry; group: string };
 
 const MARKER = /^<!--\s*corrected\s+(\S+):\s*(\d+) new, (\d+) gone\s*-->$/u;
-const marker = (version: string, added: number, gone: number): string =>
-  `<!-- corrected ${version}: ${added} new, ${gone} gone -->`;
-
 const placed = (section: ChangelogDoc["sections"][number]): Placed[] =>
   sectionGroups(section).flatMap((group) =>
     group.entries
@@ -85,6 +83,8 @@ export function changelogFindings(
   text: string,
   snapshots: TagSnapshot[],
   textAt: (tag: string) => string,
+  /** Filled with the releases whose difference a line in the file accepts. */
+  accepted: AcceptedRelease[] = [],
 ): ChangelogFinding[] {
   const doc = parseChangelog(text);
   const findings: ChangelogFinding[] = [];
@@ -114,12 +114,20 @@ export function changelogFindings(
     }
     if (at < first) continue;
     const entries = placed(section);
-    const accepted = section.raw.map((line) => MARKER.exec(line.trim())).find(Boolean);
-    const isAccepted = (added: number, gone: number) =>
-      accepted?.[1] === version && Number(accepted[2]) === added && Number(accepted[3]) === gone;
+    const corrected = section.raw.map((line) => MARKER.exec(line.trim())).find(Boolean);
+    const isAccepted = (added: number, gone: number): boolean => {
+      if (
+        corrected?.[1] !== version ||
+        Number(corrected[2]) !== added ||
+        Number(corrected[3]) !== gone
+      )
+        return false;
+      accepted.push({ version, added, gone });
+      return true;
+    };
     if (tag.missing) {
       if (entries.length && !isAccepted(entries.length, 0))
-        findings.push({ ...heading, kind: "no-file", accept: marker(version, entries.length, 0) });
+        findings.push({ ...heading, kind: "no-file" });
       continue;
     }
     const before = snapshots.slice(0, at);
@@ -148,7 +156,6 @@ export function changelogFindings(
     const added = strays.length + older.length;
     if (!added && !gone.length) continue;
     if (isAccepted(added, gone.length)) continue;
-    const accept = marker(version, added, gone.length);
     // Moving is safe only where all the rest reads as it was shipped.
     const rest = new Set([...strays, ...older].map(({ entry }) => entry));
     const untouched =
@@ -164,14 +171,13 @@ export function changelogFindings(
         group,
         certain: untouched,
         belongs,
-        accept,
       });
     const [strayGroups, goneGroups] = [byGroup(strays), byGroup(gone)];
     for (const group of new Set([...strayGroups.keys(), ...goneGroups.keys()])) {
       const [mine, lost] = [strayGroups.get(group) ?? [], goneGroups.get(group) ?? []];
       // Each unknown entry stands for one that is gone: corrections. With an
       // accepted count for the release, that count is the only measure.
-      if (mine.length === lost.length && !accepted) continue;
+      if (mine.length === lost.length && !corrected) continue;
       for (const { entry } of mine)
         findings.push({
           ...heading,
@@ -183,10 +189,9 @@ export function changelogFindings(
             untouched &&
             /^[-*]\s/u.test(entry.lines[0] ?? "") &&
             !shippedText.includes(entryKeys(entry).full),
-          accept,
         });
       for (const { entry } of lost)
-        findings.push({ ...heading, kind: "gone", title: entryTitle(entry), group, accept });
+        findings.push({ ...heading, kind: "gone", title: entryTitle(entry), group });
     }
   }
 
@@ -266,6 +271,7 @@ export type ChangelogCheck =
       /** What is still wrong (after the mending, with `fix`). */
       findings: ChangelogFinding[];
       mended: ChangelogFinding[];
+      accepted: AcceptedRelease[];
     }
   | { ok: false; code: "not_found" | "unchecked"; path: string; error: string; unblock: string };
 
@@ -333,8 +339,9 @@ export function runChangelogCheck(input: {
       unblock: `if the file has moved, move it back or check from the next release on; if it is new, the same: workit changelog check`,
     };
   const textAt = (tag: string) => exec("git", ["show", `${tag}:${atTag}`]);
-  const found = changelogFindings(text, snapshots, textAt);
-  const done = { ok: true as const, path: rel, tagPrefix, tags: snapshots.length };
+  const accepted: AcceptedRelease[] = [];
+  const found = changelogFindings(text, snapshots, textAt, accepted);
+  const done = { ok: true as const, path: rel, tagPrefix, tags: snapshots.length, accepted };
   if (!input.fix) return { ...done, findings: found, mended: [] };
   const mended = mendChangelog(text, found);
   if (mended !== text) writeFileAtomic(realpathSync(file), mended);
@@ -347,25 +354,22 @@ export function runChangelogCheck(input: {
 
 /** One finding as a line for a person: the entry, where it belongs and what mends it. */
 export function findingLine(file: string, finding: ChangelogFinding): string {
-  const { kind, version, line, title, group, certain, belongs, accept } = finding;
+  const { kind, version, line, title, group, certain, belongs } = finding;
   const at = `${file}:${line}`;
-  const meant = accept
-    ? `. If it is meant so, put this line under the heading of [${version}]: ${accept}`
-    : "";
   const place = `[${belongs ?? "Unreleased"}]${group ? `, ${group}` : ""}`;
   const fix = certain ? "workit changelog check --fix" : "move it by hand";
   switch (kind) {
     case "no-release":
       return `${at} [${version}] has no release tag. Fetch the tags; if there is no such release, move its entries to [Unreleased]`;
     case "no-file":
-      return `${at} the tag of release ${version} has no ${file}, so its entries cannot be compared${meant}`;
+      return `${at} the tag of release ${version} has no ${file}, so its entries cannot be compared`;
     case "repeated":
       return `${at} "${title}" is under [Unreleased], and word for word under [${version}]. Fix: delete it from [Unreleased], or, if it is new, say it in other words`;
     case "gone":
-      return `${at} "${title}"${group ? ` (${group})` : ""} was shipped in ${version} and is no longer in the file. Fix: put it back under [${version}]${meant}`;
+      return `${at} "${title}"${group ? ` (${group})` : ""} was shipped in ${version} and is no longer in the file. Fix: put it back under [${version}]`;
     case "older-release":
-      return `${at} "${title}" is under [${version}], but release ${belongs} shipped it. It belongs under ${place}. Fix: ${fix}${meant}`;
+      return `${at} "${title}" is under [${version}], but release ${belongs} shipped it. It belongs under ${place}. Fix: ${fix}`;
     case "new-in-release":
-      return `${at} "${title}" is under [${version}], but release ${version} does not have it. It belongs under ${place}. Fix: ${fix}${meant}`;
+      return `${at} "${title}" is under [${version}], but release ${version} does not have it. It belongs under ${place}. Fix: ${fix}`;
   }
 }

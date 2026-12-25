@@ -137,9 +137,7 @@ export function misplacedByForge(
   cwd: string,
   resolved: ResolvedForge,
   pr: { base: string; baseSha: string | null; head: string },
-):
-  | { ok: true; files: ForgeChangelog[]; unsure?: string[] }
-  | { ok: false; why: string; unblock: string } {
+): { ok: true; files: ForgeChangelog[] } | { ok: false; why: string; unblock: string } {
   const { base, baseSha, head } = pr;
   const ref = `refs/remotes/${resolved.baseRemote}/${base}`;
   const older = resolveRef(cwd, ref);
@@ -153,11 +151,11 @@ export function misplacedByForge(
           unblock: `git fetch ${resolved.remote} ${head}`,
         };
   if (baseSha && hasCommit(cwd, baseSha))
-    return { ok: true, ...forgeMisplaced(cwd, baseSha, head) };
+    return { ok: true, files: forgeMisplaced(cwd, baseSha, head) };
   if (older && !headChangesChangelog(cwd, older, head)) return { ok: true, files: [] };
   const fetched = fetchRefs(cwd, resolved.baseRemote, [`+refs/heads/${base}:${ref}`]);
   const tip = fetched.ok ? resolveRef(cwd, ref) : null;
-  if (tip) return { ok: true, ...forgeMisplaced(cwd, tip, head) };
+  if (tip) return { ok: true, files: forgeMisplaced(cwd, tip, head) };
   return {
     ok: false,
     why: `the PR changes the changelog, and ${resolved.baseRemote}/${base} could not be fetched to see where the forge would put its entries (${fetched.ok ? "no such branch" : fetched.error})`,
@@ -261,7 +259,9 @@ export function rebaseChangelogConflict(
     return refuse(
       outside.length
         ? `it conflicts with ${onto} in ${conflicts.join(", ")}; ${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the changelog, so Workit does not resolve the conflict`
-        : `${unmerged.join(", ")} conflicts with ${onto} outside its Unreleased entries, which the changelog merge driver does not resolve`,
+        : misplaced
+          ? `Workit's changelog merge driver is not sure of ${unmerged.join(", ")} either, so a person resolves it`
+          : `${unmerged.join(", ")} conflicts with ${onto} outside its Unreleased entries, which the changelog merge driver does not resolve`,
       `workit git rebase --onto ${onto}  # it stops on ${stuck.join(", ")}: then merge ${onto} into ${branch}, resolve and commit, workit git push, ${ciWait}, and ${again}`,
       conflicts,
     );

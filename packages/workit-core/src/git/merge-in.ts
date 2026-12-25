@@ -42,8 +42,6 @@ export type MergeInOutcome = {
   result: "merged" | "fast-forward" | "up-to-date";
   /** The merge commit `gitCommit` made, with its trailer and ledger row. */
   commit: CommitOutcome | null;
-  /** Changelog paths where git's own merge was kept, the driver's being unsafe. */
-  changelogOwn?: string[];
   /** The command that publishes the result; null when nothing changed. */
   next: string | null;
 };
@@ -220,7 +218,7 @@ export function mergeIn(
   const message = options.message?.trim() || `chore: merge ${base} into ${branch}`;
   // --no-commit: the merge commit is gitCommit's, so it runs every commit hook
   // and carries the session trailer; -m seeds MERGE_MSG for --continue.
-  const { run: started, own } = gitKeepingChangelog(cwd, (config) =>
+  const { run: started, unsure } = gitKeepingChangelog(cwd, (config) =>
     git(
       cwd,
       [
@@ -245,7 +243,7 @@ export function mergeIn(
       return {
         ok: false,
         code: "failed",
-        error: `merge_conflict: merging ${base} (${short(baseSha)}) into ${branch} conflicts in ${conflicts.join(", ")}; the merge is in progress`,
+        error: `merge_conflict: merging ${base} (${short(baseSha)}) into ${branch} conflicts in ${conflicts.join(", ")}; the merge is in progress${unsure.map((why) => `\n${why}`).join("")}`,
         unblock: `resolve ${conflicts.join(", ")} (no conflict markers left), then ${CONTINUE}  # or ${ABORT} to return ${branch} to ${short(previous)}`,
         conflicts,
       };
@@ -258,8 +256,7 @@ export function mergeIn(
   if (!inProgress) return done("up-to-date", null);
   const committed = commitMerge(cwd, message, options);
   if (!committed.ok) return committed;
-  const merged = done("merged", committed.data);
-  return merged.ok && own.length ? success({ ...merged.data, changelogOwn: own }) : merged;
+  return done("merged", committed.data);
 }
 
 /** MERGE_MSG without git's comment lines (the `# Conflicts:` list), or null. */

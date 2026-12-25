@@ -705,7 +705,8 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   `head_unfetched` with the head SHA and the `git fetch` to run.
 - A changelog that the forge would merge without a conflict, but with an entry under the
   wrong version, is brought up to date first, in the same way as the conflict below
-  ([without the driver](changelog.md#without-the-driver)).
+  ([without the driver](changelog.md#without-the-driver)). When Workit's own merge is not
+  sure of it, `pr merge` refuses with `changelog_misplaced`, and a person resolves it.
 - A PR the forge reports conflicting (or needing a rebase) is read locally
   first: `pr merge` fetches the base and asks git (`git merge-tree`, git
   2.38+) which paths conflict. When the only one is the workspace changelog

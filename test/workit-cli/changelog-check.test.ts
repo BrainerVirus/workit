@@ -79,7 +79,7 @@ test("Given a new entry under a release whose tag does not have it, When it is c
   const red = await check();
   expect(red.code).toBe(1);
   expect(red.stderr).toContain(
-    'CHANGELOG.md:14 "brand new" is under [1.1.0], but release 1.1.0 does not have it. It belongs under [Unreleased], Fixed. Fix: workit changelog check --fix. If it is meant so, put this line under the heading of [1.1.0]: <!-- corrected 1.1.0: 1 new, 0 gone -->',
+    'CHANGELOG.md:14 "brand new" is under [1.1.0], but release 1.1.0 does not have it. It belongs under [Unreleased], Fixed. Fix: workit changelog check --fix',
   );
   const fixed = await check("--fix");
   expect(fixed.code).toBe(0);
@@ -152,18 +152,21 @@ test("Given a changelog without any release, When it is checked, Then it passes 
   expect((await check()).code).toBe(0);
 });
 
-/** Fails without the line the finding prints, passes with it, and --fix moves nothing. */
+/** Fails without the accepting line, passes with it and names the release, and --fix moves nothing. */
 const needsAccepting = async (text: string, counts: string) => {
   write(text);
   const red = await check("--fix");
   expect(red.code).toBe(1);
   expect(read()).toBe(text);
+  // The guide has the line; the output offers no way round the real fix.
+  expect(red.stdout + red.stderr).not.toContain("<!--");
   const line = `<!-- corrected 1.1.0: ${counts} -->`;
-  expect(red.stderr).toContain(line);
   const heading = "## [1.1.0] - 2026-02-01\n";
   const accepted = text.replace(heading, `${heading}\n${line}\n`);
   write(accepted);
-  expect(await check()).toMatchObject({ code: 0, stderr: "" });
+  const green = await check();
+  expect(green).toMatchObject({ code: 0, stderr: "" });
+  expect(green.stdout).toContain(`accepted as corrected: [1.1.0] (${counts})`);
   return { red, accepted };
 };
 
@@ -180,7 +183,7 @@ test.each([
     "1 new, 1 gone",
   ],
 ])(
-  "Given %s, When it is checked, Then --fix moves nothing and the printed line accepts it",
+  "Given %s, When it is checked, Then --fix moves nothing and the line of the guide accepts it",
   async (_name, text, counts) => {
     releases();
     await needsAccepting(text, counts);
@@ -224,7 +227,7 @@ test("Given an entry of an older release under a newer one, When it is checked, 
   expect(read()).toEndWith("### Added\n\n- zero\n\n### Fixed\n\n- first\n");
 });
 
-test("Given a release whose tag has no changelog, When it is checked, Then one clear line says so and how to accept it", async () => {
+test("Given a release whose tag has no changelog, When it is checked, Then one clear line says so", async () => {
   releases();
   git("rm", "-q", "--cached", "CHANGELOG.md");
   git("commit", "-q", "-m", "no changelog");

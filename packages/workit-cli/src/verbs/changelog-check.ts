@@ -30,23 +30,29 @@ export function runCheck(argv: string[], io: Io): number {
       io,
       fail(run.code === "not_found" ? "not_found" : "failed", run.error, { unblock: run.unblock }),
     );
-  const { path, tagPrefix, tags, findings, mended } = run;
+  const { path, tagPrefix, tags, findings, mended, accepted } = run;
   const mendedLines = mended.map((one) => mendedLine(path, one));
   if (findings.length) {
     if (!io.json) for (const line of mendedLines) io.stdout(`${line}\n`);
     return emit(
       io,
       fail("failed", findings.map((one) => findingLine(path, one)).join("\n"), {
-        data: { path, tagPrefix, tags, findings, mended },
+        data: { path, tagPrefix, tags, findings, mended, accepted },
         ...(findings.some((one) => one.certain)
           ? { unblock: "workit changelog check --fix  # then commit the changelog" }
           : {}),
       }),
     );
   }
-  return emit(io, ok({ path, tagPrefix, tags, findings, mended }), () =>
-    mended.length
+  const corrected = accepted
+    .map(({ version, added, gone }) => `[${version}] (${added} new, ${gone} gone)`)
+    .join(", ");
+  return emit(io, ok({ path, tagPrefix, tags, findings, mended, accepted }), () => [
+    ...(mended.length
       ? mendedLines
-      : [`${path}: every released entry is in its release (${tags} ${tagPrefix}* tags read)`],
-  );
+      : [
+          `${path}: every ${corrected ? "other " : ""}released entry is in its release (${tags} ${tagPrefix}* tags read)`,
+        ]),
+    ...(corrected ? [`accepted as corrected: ${corrected}`] : []),
+  ]);
 }

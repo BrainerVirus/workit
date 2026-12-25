@@ -1,9 +1,18 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { lineAstray, mergeChangelogFiles } from "@/packages/workit-core/src/core/changelog-merge";
-import { movedEntries, rollChangelog } from "@/packages/workit-core/src/core/changelog-roll";
+import {
+  gitKeepingChangelog,
+  lineAstray,
+  mergeChangelogFiles,
+} from "@/packages/workit-core/src/core/changelog-merge";
+import {
+  enteredReleases,
+  movedEntries,
+  rollChangelog,
+} from "@/packages/workit-core/src/core/changelog-roll";
 
 // Two git processes per random case: over 15 s on a Windows runner.
 setDefaultTimeout(60_000);
@@ -447,7 +456,7 @@ test("Given random changelogs with equal first lines, labelled parts, tables and
     const added = print(mine);
     const other = pick(2) ? roll(base) : print(more("theirs"));
     const [one, two] = [merge(base, added, other), merge(base, other, added)];
-    expect([seed, one.lost, two.lost]).toEqual([seed, undefined, undefined]);
+    expect([seed, one.unsure, two.unsure]).toEqual([seed, undefined, undefined]);
     expect([seed, one.code]).toEqual([seed, two.code]);
     for (const { code, text } of [one, two]) {
       // No conflict is hidden, and no text is lost in one.
@@ -486,6 +495,86 @@ test("Given a result that would repeat a line, When the driver runs, Then it is 
     );
   const [base, ours, theirs] = [at("- x\n", "", ""), at("", "- x\n", ""), at("", "", "- x\n")];
   const result = merge(base, ours, theirs);
-  expect(result).toMatchObject({ code: 1, lost: "- x" });
+  expect(result).toMatchObject({ code: 1, unsure: expect.stringContaining('the line "- x"') });
   expect(result.text).toBe(at("", "- x\n", "- x\n"));
 });
+
+// One merge of many changelogs, each with a roll on one side, and on the other a
+// new entry beside a reworded or deleted one. A Windows runner starts processes
+// ten times slower, so it takes a sample.
+const PAIRS = process.platform === "win32" ? 100 : 1_200;
+test("Given random rolls beside reworded, deleted and new entries, When git merges them all through gitKeepingChangelog, Then none is settled with an entry in a release that neither side has there", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-clmerge-many-"));
+  dirs.push(root);
+  const git = (...args: string[]) => {
+    const done = spawnSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 120_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { ok: done.status === 0, out: done.stdout };
+  };
+  const all = Array.from({ length: PAIRS }, (_, seed) => {
+    const pick = random(seed + 1);
+    const groups = ["Added", "Fixed"].map((group) => ({
+      group,
+      entries: Array.from({ length: 2 + pick(4) }, (_entry, n) => `${group} ${n}`),
+    }));
+    const print = (of: typeof groups) =>
+      doc(
+        of
+          .map(
+            ({ group, entries }) =>
+              `### ${group}\n\n${entries.map((one) => `- ${one}\n`).join("")}\n`,
+          )
+          .join(""),
+      );
+    const changed = groups.map(({ group, entries }) => ({ group, entries: [...entries] }));
+    const { entries } = changed[pick(2)];
+    if (pick(2)) entries[pick(entries.length)] += ", better";
+    else if (pick(3)) entries.splice(pick(entries.length), 1);
+    changed[pick(2)].entries.splice(pick(3), 0, `brand new ${seed}`);
+    const base = print(groups);
+    const sides = [roll(base), print(changed)];
+    if (pick(2)) sides.reverse();
+    return { file: `p${seed}/CHANGELOG.md`, base, ours: sides[0], theirs: sides[1] };
+  });
+  git("init", "-q", "-b", "main");
+  for (const [key, value] of [
+    ["user.name", "t"],
+    ["user.email", "t@t"],
+    ["commit.gpgsign", "false"],
+    ["core.autocrlf", "false"],
+    ["core.hooksPath", path.join(root, "none")],
+  ])
+    git("config", key, value);
+  writeFileSync(path.join(root, ".gitattributes"), "CHANGELOG.md merge=workit-changelog\n");
+  const commit = (side: "base" | "ours" | "theirs") => {
+    for (const one of all) {
+      mkdirSync(path.join(root, path.dirname(one.file)), { recursive: true });
+      writeFileSync(path.join(root, one.file), one[side]);
+    }
+    git("add", "-A");
+    expect(git("commit", "-q", "-m", side).ok).toBe(true);
+  };
+  commit("base");
+  git("switch", "-q", "-c", "theirs");
+  commit("theirs");
+  git("switch", "-q", "main");
+  commit("ours");
+  const { merged, unsure } = gitKeepingChangelog(root, (config) =>
+    git(...config, "merge", "--no-commit", "--no-ff", "theirs"),
+  );
+  const unmerged = new Set(git("diff", "--name-only", "--diff-filter=U").out.split("\n"));
+  const wrong = all.filter(
+    (one) =>
+      !unmerged.has(one.file) &&
+      enteredReleases(readFileSync(path.join(root, one.file), "utf8"), [one.ours, one.theirs])
+        .length > 0,
+  );
+  expect(wrong.map((one) => one.file)).toEqual([]);
+  // Both ways out were taken: settled, and left to a person.
+  expect(merged.length).toBeGreaterThan(0);
+  expect(unsure.length).toBeGreaterThan(0);
+}, 300_000);
