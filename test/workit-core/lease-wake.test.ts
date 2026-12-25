@@ -172,11 +172,13 @@ test("Given a waiter ahead whose workspace allows one slot, When the holder of s
 });
 
 /** Real time, except that the whole poll ends only when the waiter is woken. */
-const stalledPolls = (pollMs: number): Clock & { polls: () => number } => {
+const stalledPolls = (pollMs: number): Clock & { polls: () => number; wakes: () => number } => {
   let polls = 0;
+  let wakes = 0;
   return {
     now: () => Date.now(),
     polls: () => polls,
+    wakes: () => wakes,
     sleep: (ms, signal) =>
       new Promise((resolve) => {
         if (ms < pollMs) {
@@ -184,7 +186,14 @@ const stalledPolls = (pollMs: number): Clock & { polls: () => number } => {
           return;
         }
         polls += 1;
-        signal?.addEventListener("abort", () => resolve(), { once: true });
+        signal?.addEventListener(
+          "abort",
+          () => {
+            wakes += 1;
+            resolve();
+          },
+          { once: true },
+        );
       }),
   };
 };
@@ -200,11 +209,12 @@ test("Given a slot freed by a normal release, When waiters are queued, Then the 
   );
   await until(() => clock.polls() > 0);
   // macOS starts a watch some time after fs.watch returns: the holder's heartbeats show when it is up.
-  const before = clock.polls();
-  while (clock.polls() === before) {
+  while (clock.wakes() === 0) {
     updateLease(holding.lease, { heartbeatAt: new Date().toISOString() });
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+  // No heartbeat from here on: one in each settle would keep the waiter from its next poll.
+  await until(() => clock.polls() > clock.wakes());
   holding.lease.release();
   // Its poll never ends on its own: only the release can wake it.
   const got = await head;
