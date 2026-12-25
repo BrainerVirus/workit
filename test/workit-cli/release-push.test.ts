@@ -223,6 +223,25 @@ const draftPath = (repo: RemoteRepo) =>
 const remoteTag = (repo: RemoteRepo) => repo.git("ls-remote", "origin", "refs/tags/v1.0.0");
 
 test.skipIf(process.platform === "win32")(
+  "Given an annotated release tag with a token in its message, When it is pushed, Then the push is refused with the tag and the line, and no tag is sent",
+  async () => {
+    const repo = flowRepo("github", { releaseNotes: "off" });
+    await started(repo);
+    mergedAndTagged(repo);
+    const token = `gh${"p"}_q7Rk2mXv9LpT4sWz8NbY3cHd6FgJ5aKe1QuV`;
+    repo.git("tag", "-f", "-a", "v1.0.0", "-m", `Release 1.0.0\n\nbuilt with ${token}`);
+    forge("github");
+    const refused = await run(["git", "push", "--release", "v1.0.0", "--json"], repo.cwd);
+    expect(refused.code, refused.stdout).toBe(3);
+    expect(refused.json().error).toContain(
+      "nothing was sent; the text holds a secret: the message of tag v1.0.0 line 3 (a GitHub token)",
+    );
+    expect(refused.stdout + refused.stderr).not.toContain(token);
+    expect(remoteTag(repo)).toBe("");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
   "Given github-flow and review with no approved draft, When release finish runs, Then it exits 3 release_notes_unapproved and opens no PR; after approval the PR body is the approved draft",
   async () => {
     const repo = flowRepo("github", { releaseNotes: "review" });

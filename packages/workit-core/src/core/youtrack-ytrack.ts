@@ -1,11 +1,14 @@
 // The `ytrack` executable (BrainerVirus/youtrack-cli, #263): found on PATH,
 // run without a shell, never handed a token (it keeps its own in the OS
 // keyring). Workit reaches YouTrack only through it.
+import type { SecretRefusal } from "../forge/outgoing";
 import { personLine } from "./person-command";
 import { spawnSync } from "node:child_process";
 import { findExecutable } from "../forge/exec";
 
 export type YtrackResult = {
+  /** Workit did not run it: the text holds a secret. */
+  refusal?: SecretRefusal;
   status: number | null;
   stdout: string;
   stderr: string;
