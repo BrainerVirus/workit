@@ -69,7 +69,19 @@ refusal is the same on every host (step 2, #1049):
 | Open a PR | the base is not the branch's recorded stack parent, or not the git-flow target | `pr create` (`packages/workit-cli/src/verbs/pr.ts`, `stackParentsOf` in `stack.ts`) | `test/workit-cli/pr-create-stack.test.ts`, `pr-gitflow.test.ts` |
 | Push | the target is a protected branch that already exists on the remote (only its first push, of the root, is allowed) | `pushPreflight` (`packages/workit-core/src/git/ops.ts`) | `test/workit-cli/git-first-push.test.ts`, `verify-delivery-protected.test.ts` |
 | Merge | a required check is not green, or the PR's lane needs a verdict and none is accepted at the PR head SHA | `mergePullRequest` (required checks, verdict head), `prLaneGate` (the lane) in `packages/workit-core/src/forge/pr-ops.ts` | `test/workit-cli/pr-merge-lanes.test.ts`, `test/workit-core/forge/merge-gate.test.ts` |
+| Send a text: a PR, an issue, a comment, a review answer, a release, a YouTrack note or work item, a commit message, a changelog entry, `feedback --post` | the text holds a value that is a secret by its form: a known token, a private key, a URL or `curl -u` with a login, a webhook, or a real-looking value given to a secret's name. The refusal names the line and the kind, never the value; `--allow-secret "<why>"` passes it only from the person's own terminal | `checkOutgoing` (`packages/workit-cli/src/outgoing.ts`) before the verb runs; `writeRefusal` (`packages/workit-core/src/forge/outgoing.ts`) at the forge and YouTrack writes and for release notes, for text a verb builds | `test/workit-cli/outgoing-secrets.test.ts`, `test/workit-core/forge/outgoing.test.ts` |
 | Release | the release grant is missing, the notes are not approved, or trunk CI is not green; no verdict is asked, since every commit on the trunk merged through the merge gate | `releaseTag` (`packages/workit-cli/src/verbs/release-tag.ts`), `workit git push --release` (`verbs/git.ts`) | `test/workit-cli/release-push.test.ts`, `release-tag-notes.test.ts` |
+
+The refusal of a secret is the user's decision of 2026-12-25; the evidence is a
+reviewer's trial, in which an issue body went out with a GitHub token, and no
+leak in real work. It stops an agent that pastes a log or an env dump, not one
+that hides a value. It does not see a raw `gh` or `ytrack` call, the content of
+a commit, an attachment that is no text, or a password that is a plain word: that is a warning, since
+a question about passwords looks the same. Stand-ins pass (`ghp_xxx`,
+`<token>`, `$TOKEN`, `[REDACTED]`, a value called fake or a fixture on its
+line). It refused none of the 2,255 texts of this repository on that day: the
+last 300 PRs and 300 issues with their comments, every commit message and the
+changelog.
 
 No git pre-push hook backs these (decision mxebebd3): the raw-push deny is
 native on all three hosts, branch protection and the weekly audit catch the

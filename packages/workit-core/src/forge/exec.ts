@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ForgeKind } from "../git/rev";
+import { writeRefusal } from "./outgoing";
 import { redactText } from "./redact";
 import { failure, type ForgeResult } from "./types";
 
@@ -293,6 +294,8 @@ export function runLimited(
   write = false,
 ): CliRun {
   const mutates = write || namesMutation(args);
+  const refusal = mutates ? writeRefusal(args, options.input) : null;
+  if (refusal) return { status: 1, stdout: "", stderr: refusal, timedOut: false, missing: false };
   const serverWaits = [...rateLimitDeps.serverErrorWaitsMs];
   let limitWaits = 1;
   const nextWait = (run: CliRun): number | null => {

@@ -19,6 +19,7 @@ import {
   type YtrackResult,
   type YtrackRun,
 } from "./youtrack-ytrack";
+import { writeRefusal } from "../forge/outgoing";
 import { youTrackBaseUrl } from "./youtrack";
 
 export const YT_WRITE_GATE = "WORKIT_YT_WRITE";
@@ -211,7 +212,8 @@ function ranFailure(out: YtrackResult, args: string[]): RanFailure {
     missing: false,
     refused:
       (out.status === YTRACK_EXIT.auth && !out.stderr.includes(" was posted (")) ||
-      (out.status === YTRACK_EXIT.failed && REFUSED.test(out.stderr)),
+      (out.status === YTRACK_EXIT.failed &&
+        (REFUSED.test(out.stderr) || out.stderr.startsWith("secret_in_text"))),
     detail,
     error: `${what} failed ${detail}`,
   };
@@ -263,7 +265,13 @@ const writeFailure = (ran: RanFailure, host: string | null): WriteResult =>
 const unclear = (ran: RanFailure): string => `${ran.what} gave no clear answer ${ran.detail}`;
 
 /** The backend over `run`; `host` (youtrack.json's baseUrl) names the login in an unblock. */
-export function ytrackBackend(run: YtrackRun, host: string | null = null): YouTrackBackend {
+export function ytrackBackend(send: YtrackRun, host: string | null = null): YouTrackBackend {
+  const run: YtrackRun = (args, input) => {
+    const refusal = writeRefusal(args, input);
+    return refusal
+      ? { status: YTRACK_EXIT.failed, stdout: "", stderr: refusal, missing: false }
+      : send(args, input);
+  };
   return {
     kind: "ytrack",
     async showIssue(issueId) {
