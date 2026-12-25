@@ -26,6 +26,13 @@ import { emit, fail, type Io } from "../output";
  * when EAGAIN lands after a first chunk it throws and that chunk is lost.
  */
 export function readAllStdin(): string {
+  return (stdinText ??= readStdinToEnd());
+}
+
+/** What stdin held: the check before a verb posts and the verb both read it (outgoing.ts). */
+let stdinText: string | undefined;
+
+function readStdinToEnd(): string {
   const chunks: Buffer[] = [];
   const buffer = Buffer.alloc(65_536);
   const pause = new Int32Array(new SharedArrayBuffer(4));

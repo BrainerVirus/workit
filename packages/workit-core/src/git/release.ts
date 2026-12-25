@@ -13,6 +13,7 @@
 //   pushes production, the merge-back branches and the tag through the
 //   existing `--release` push, publishes the forge release and verifies it.
 // - publish is the one path that pushes a release branch (verbs/release.ts).
+import { secretRefusal } from "../forge/outgoing";
 import { appendObserved, ledgerPath, withLedgerLock, type LedgerActor } from "../ledger";
 import { lastReleased, publishedTag, releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
@@ -1508,7 +1509,7 @@ export type ReleaseNotesDecision =
       body: string;
       source: "draft" | "changelog";
     }
-  | { publish: false; mode: "review"; blocked: string; unblock: string };
+  | { publish: false; mode: ReleaseNotesMode; blocked: string; unblock: string };
 
 /**
  * What finish publishes as the forge release body: nothing under `off`; the
@@ -1516,12 +1517,29 @@ export type ReleaseNotesDecision =
  * `review` only the draft whose hash the newest approval names. A release
  * package's draft and approval are keyed by its tag.
  */
-export function releaseNotesDecision(
-  cwd: string,
-  plan: Pick<FinishPlan, "version" | "track" | "tag" | "tagPrefix" | "production" | "changelog"> & {
-    package?: string | null;
-  },
-): ReleaseNotesDecision {
+export function releaseNotesDecision(cwd: string, plan: NotesPlan): ReleaseNotesDecision {
+  const decision = notesDecision(cwd, plan);
+  // Here, before a tag or a push: the forge would refuse the body only after both.
+  const from = decision.publish
+    ? `the ${decision.source === "draft" ? "release notes draft" : "changelog section"} of ${plan.version},`
+    : "";
+  const refusal = decision.publish ? secretRefusal([{ from, text: decision.body }]) : null;
+  return refusal
+    ? {
+        publish: false,
+        mode: decision.mode,
+        blocked: refusal.error,
+        unblock: refusal.unblock,
+      }
+    : decision;
+}
+
+type NotesPlan = Pick<
+  FinishPlan,
+  "version" | "track" | "tag" | "tagPrefix" | "production" | "changelog"
+> & { package?: string | null };
+
+function notesDecision(cwd: string, plan: NotesPlan): ReleaseNotesDecision {
   const setting = workspaceReleaseNotes(cwd, plan.track, { tag: plan.tag });
   const where =
     setting.from === "track" ? `release track ${plan.track}` : `workspace ${setting.workspace}`;
