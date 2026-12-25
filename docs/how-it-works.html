@@ -1038,7 +1038,10 @@ workit doctor</pre>
               Host hooks steer the agent toward Workit's verbs and deny a short list of real
               mistakes, the ones in the threat model. The CLI then refuses at the point of effect: a
               push to a protected branch, a merge without green checks, a verdict from the wrong
-              session. The refusal names the way forward, so the agent's next call is the right one.
+              session. Before Workit sends a PR, an issue, a comment, a commit message or a release
+              note, it reads the text: with a token, or a password given as
+              <code>password: …</code>, it is refused and nothing is sent. Each refusal names the
+              way forward, so the agent's next call is the right one.
             </p>
             <table class="ledger">
               <thead>
