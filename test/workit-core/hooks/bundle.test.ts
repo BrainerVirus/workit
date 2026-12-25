@@ -322,8 +322,8 @@ const HOOK_ENTRIES = [
 // The mask tells a value from a word that describes (2026-12-25, Bun 1.4.5): its rule and the describing
 // words of three languages (forge/redact.ts) take core run to 806,849 B (+8,879 B). The ceiling is that plus 2 KiB.
 // What Workit sends out is read for secrets (2026-12-25, Bun 1.4.5): the forge and YouTrack writes
-// (forge/outgoing.ts) take core run from 806,849 B to 809,220 B (+2,371 B). The ceiling is that plus 2 KiB.
-const BUDGET = 811_268;
+// (forge/outgoing.ts) take core run from 806,849 B to 809,775 B (+2,926 B). The ceiling is that plus 2 KiB.
+const BUDGET = 811_823;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
