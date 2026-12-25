@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit requests` lists what you asked for, in your own words. A small model of your session's own provider reads each message you type beside the session, on Claude Code and OpenCode; nothing shows in the chat. Off until you set `"requests": "silent"` in `config.json`; Anthropic has a default model, `requestsModels` names one for another provider
 - `workit requests --review` lists last week's messages beside what was taken down from each, and `--drop <id>` closes one. Your words are kept in files that only you can read, never in the ledger: a message for 14 days, a request while it is open and 14 days more. `--forget [<id>]` erases them, and so does `off`, in every repository on the machine. Undoing a message takes its requests back
 - `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
+- On OpenCode a session can go on with the next model of `models.lead` when a subscription is used up, and come back after the reset: `/workit-next-model` for this limit, or `models.whenUsedUp: ask | auto | off` (`ask`, the default, shows one line). The whole conversation then goes to that model's provider (#1365)
 
 ### Fixed
 
