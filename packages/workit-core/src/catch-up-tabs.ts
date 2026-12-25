@@ -1,0 +1,574 @@
+// The catch-up as data for a panel with tabs (docs/specs/catch-up-panel.md), for
+// a host that draws it itself: what needs the person, what they asked for, what
+// goes on now and what is new. From the same state as the text, in whole
+// sentences of the person's language, so that the panel's files hold no words.
+import type { CatchUp } from "./catch-up";
+import { pieceName, readTitle } from "./catch-up-done";
+import { readLinks, type Links, type PrFact } from "./catch-up-links";
+import {
+  headLine,
+  piecesOf,
+  plain,
+  runningWords,
+  troubleWords,
+  unseenLine,
+  versionOf,
+  wordingsOf,
+} from "./catch-up-person";
+import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
+import { youTrackTarget } from "./core/youtrack";
+import { redactProse } from "./forge/redact";
+import { twinsOf } from "./hooks/needs-likeness";
+import { shortId, type OpenAsk } from "./needs-you";
+
+type PanelLink = { label: string; url: string; help: string };
+/** A button of an item: it puts the item with `say` under it into the message, on a card named `card`. */
+type PanelAct = { label: string; say: string; card?: string; main?: true };
+export type PanelItem = {
+  /** The same as long as it is about the same thing. */
+  id: string;
+  /** OpenCode's own signs of its todo list, `run` for what runs, `bad` for what failed. */
+  sign: "open" | "work" | "done" | "bad" | "run" | "none";
+  text: string;
+  note?: string;
+  /** Beside it: a time or a state. */
+  meta?: string;
+  /** Over: its words are struck through. */
+  struck?: true;
+  link?: PanelLink;
+  acts?: PanelAct[];
+  /** What a quote of it has, where that is not its text and note. */
+  quote?: string;
+};
+export type PanelTab = {
+  id: "needs" | "requests" | "now" | "news";
+  name: string;
+  count: string;
+  /** What stands there when it has no items. */
+  none: string;
+  items: PanelItem[];
+  /** So many at first, the others behind a button that says `more`. */
+  first?: number;
+  more?: string;
+  /** What rolls through the small bar, one after the other; `item`: the one it is about. */
+  roll: { text: string; item?: string }[];
+};
+export type PersonTabs = {
+  /** The whole sentence on the absence. */
+  title: string;
+  /** The same in a few letters. */
+  away: string;
+  /** What a link must start with: the forge of the origin, and the issue tracker that the configuration names. */
+  hosts: string[];
+  tabs: PanelTab[];
+};
+
+/** Something the person asked for (issue #1367), and how far it is by what Workit recorded. */
+export type PersonRequest = {
+  id: string;
+  words: string;
+  state: "asked" | "planned" | "work" | "review" | "main" | "released";
+  /** A line under the words. */
+  note?: string;
+  link?: PanelLink;
+  acts?: PanelAct[];
+};
+
+const EN = {
+  requests: "Your requests",
+  now: "Now",
+  news: "What’s new",
+  away: (time: string) => `${time} away`,
+  asOf: (time: string) => `As of ${time}`,
+  none: {
+    needs: "Nothing needs you.",
+    requests: "Nothing you asked for is open.",
+    now: "Nothing is running.",
+    news: "Nothing new.",
+  },
+  guess: "Maybe not a question for you",
+  alsoAsked: (texts: string) => `also asked: ${texts}`,
+  agree: "Agree",
+  agreed: "Agreed",
+  agreedTo: (advice: string) => `Agreed with the recommendation: ${advice}`,
+  next: (step: string) => `Next: ${step}`,
+  ready: "Ready to merge",
+  out: (version: string) => `${version} is released`,
+  noted: (kind: string) => `Noted from the conversation: ${kind}`,
+  undo: "Undo",
+  undoIt: (command: string) => `Undo this: \`${command}\``,
+  keep: "Keep as rule",
+  keepIt: "Keep this as a rule.",
+  drop: "Drop",
+  dropIt: (command: string) => `Drop this note: \`${command}\``,
+  more: (count: number) => `Show ${count} more`,
+  state: {
+    asked: "Not started",
+    planned: "Planned",
+    work: "In work",
+    review: "In review",
+    main: "Merged",
+    released: "Released",
+  } satisfies Record<PersonRequest["state"], string>,
+  pr: (pr: number, state: string) => `Pull request ${pr}: ${state}. Opens in the browser`,
+  release: (version: string, pr: number | null) =>
+    `Release ${version}${pr === null ? "" : `, with pull request ${pr}`}. Opens in the browser`,
+  prState: {
+    merged: "merged",
+    closed: "closed",
+    open: "in review",
+    passing: "in review, all checks passed",
+    failing: "in review, checks failed",
+    pending: "in review, checks are running",
+  } as Record<string, string>,
+};
+type TabWords = typeof EN;
+const WORDS: Readonly<Record<string, TabWords>> = {
+  es: {
+    requests: "Tus pedidos",
+    now: "Ahora",
+    news: "Novedades",
+    away: (time) => `${time} fuera`,
+    asOf: (time) => `A las ${time}`,
+    none: {
+      needs: "Nada te espera.",
+      requests: "No queda nada abierto de lo que pediste.",
+      now: "No hay nada en curso.",
+      news: "Nada nuevo.",
+    },
+    guess: "Quizás no es una pregunta para ti",
+    alsoAsked: (texts) => `también preguntó: ${texts}`,
+    agree: "De acuerdo",
+    agreed: "Aceptado",
+    agreedTo: (advice) => `Acepto la recomendación: ${advice}`,
+    next: (step) => `Sigue: ${step}`,
+    ready: "Listo para integrar",
+    out: (version) => `${version} está publicada`,
+    noted: (kind) => `Anotado de la conversación: ${kind}`,
+    undo: "Deshacer",
+    undoIt: (command) => `Deshaz esto: \`${command}\``,
+    keep: "Dejar como regla",
+    keepIt: "Deja esto como regla.",
+    drop: "Descartar",
+    dropIt: (command) => `Descarta esta nota: \`${command}\``,
+    more: (count) => `Mostrar ${count} más`,
+    state: {
+      asked: "Sin empezar",
+      planned: "Planeado",
+      work: "En curso",
+      review: "En revisión",
+      main: "Integrado",
+      released: "Publicado",
+    },
+    pr: (pr, state) => `Pull request ${pr}: ${state}. Se abre en el navegador`,
+    release: (version, pr) =>
+      `Versión ${version}${pr === null ? "" : `, con el pull request ${pr}`}. Se abre en el navegador`,
+    prState: {
+      merged: "integrado",
+      closed: "cerrado",
+      open: "en revisión",
+      passing: "en revisión, todo pasó",
+      failing: "en revisión, algo falló",
+      pending: "en revisión, las comprobaciones están corriendo",
+    },
+  },
+  pt: {
+    requests: "Seus pedidos",
+    now: "Agora",
+    news: "Novidades",
+    away: (time) => `${time} fora`,
+    asOf: (time) => `Às ${time}`,
+    none: {
+      needs: "Nada espera por você.",
+      requests: "Nada do que você pediu está em aberto.",
+      now: "Não há nada em curso.",
+      news: "Nada novo.",
+    },
+    guess: "Talvez não seja uma pergunta para você",
+    alsoAsked: (texts) => `também perguntou: ${texts}`,
+    agree: "De acordo",
+    agreed: "Aceito",
+    agreedTo: (advice) => `Aceito a recomendação: ${advice}`,
+    next: (step) => `A seguir: ${step}`,
+    ready: "Pronto para integrar",
+    out: (version) => `${version} foi publicada`,
+    noted: (kind) => `Anotado da conversa: ${kind}`,
+    undo: "Desfazer",
+    undoIt: (command) => `Desfaça isto: \`${command}\``,
+    keep: "Manter como regra",
+    keepIt: "Mantenha isto como regra.",
+    drop: "Descartar",
+    dropIt: (command) => `Descarte esta nota: \`${command}\``,
+    more: (count) => `Mostrar mais ${count}`,
+    state: {
+      asked: "Não iniciado",
+      planned: "Planejado",
+      work: "Em curso",
+      review: "Em revisão",
+      main: "Integrado",
+      released: "Publicado",
+    },
+    pr: (pr, state) => `Pull request ${pr}: ${state}. Abre no navegador`,
+    release: (version, pr) =>
+      `Versão ${version}${pr === null ? "" : `, com o pull request ${pr}`}. Abre no navegador`,
+    prState: {
+      merged: "integrado",
+      closed: "fechado",
+      open: "em revisão",
+      passing: "em revisão, tudo passou",
+      failing: "em revisão, algo falhou",
+      pending: "em revisão, as verificações estão rodando",
+    },
+  },
+};
+
+const MAX_PANEL_BYTES = 16_000;
+/** Items in a tab and letters in a text; the next step when all of it is over the bytes. */
+const ROOMS = [
+  [30, 1000],
+  [15, 500],
+  [8, 300],
+  [4, 160],
+  [2, 80],
+] as const;
+/** So many texts of a tab roll through the small bar, of so many letters. */
+const MAX_ROLL = { needs: 5, now: 3, news: 3 } as const;
+const ROLL_LETTERS = 200;
+/** Of what is over, so many requests stand there at first. */
+const OVER_AT_FIRST = 2;
+/** So many of a row's other questions stand under it; the rest are counted. */
+const MAX_ALSO = 5;
+
+const SIGNS = {
+  asked: "open",
+  planned: "open",
+  work: "work",
+  review: "work",
+  main: "done",
+  released: "done",
+} as const satisfies Record<PersonRequest["state"], PanelItem["sign"]>;
+
+type Context = { state: CatchUp; words: Words; own: TabWords; links: Links; letters: number };
+
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+const prState = ({ state, checks }: PrFact, own: TabWords): string =>
+  own.prState[state === "open" && checks ? checks : state] ?? own.prState[state];
+
+/** A branch in words; a slice or an issue as it is. */
+const pieceWords = (piece: string): string =>
+  piece.includes("/") ? (pieceName(piece) ?? piece) : piece;
+
+const prLink = (pr: number | null, { links, own }: Context): { link?: PanelLink } => {
+  const found = pr === null ? null : links.pr(pr);
+  if (!found) return {};
+  const help = own.pr(found.fact.pr, prState(found.fact, own));
+  return { link: { label: `#${found.fact.pr}`, url: found.url, help } };
+};
+
+const releaseLink = (
+  tag: string,
+  url: string | null,
+  pr: number | null,
+  own: TabWords,
+): { link?: PanelLink } => {
+  const label = versionOf(tag);
+  return url ? { link: { label, url, help: own.release(label, pr) } } : {};
+};
+
+/**
+ * The rows of the text (`twinsOf`). A row has one answer, about its newest words
+ * and recommendation: Agree and a quote name each of its questions with its id.
+ */
+const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
+  const wordings = wordingsOf(state.needsYou, letters);
+  const adviceOf = ({ recommend }: OpenAsk) => recommend && plain(recommend, letters);
+  return twinsOf(state.needsYou).map((row) => {
+    const [ask, ...others] = row;
+    const { item, via, piece } = ask;
+    const advice = adviceOf(ask);
+    /** An older recommendation counts only while the newest words have none. */
+    const olderOf = (each: OpenAsk) => (advice || !each.recommend ? null : adviceOf(each)!);
+    const asked = wordings.get(ask) ?? "";
+    const more = others.length - MAX_ALSO;
+    const also = own.alsoAsked(
+      [
+        ...others.slice(0, MAX_ALSO).map((each) => {
+          const older = olderOf(each);
+          return `“${wordings.get(each)}”${older ? ` (${words.recommend(older)})` : ""}`;
+        }),
+        ...(more > 0 ? [words.more(more)] : []),
+      ].join(", "),
+    );
+    // The ids are for the agent, behind the words: the box of Reply and a card show the start.
+    const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
+    const note = [
+      advice,
+      piece && words.blocks(plain(pieceWords(piece), letters)),
+      via === "text" && own.guess,
+      others.length > 0 && (advice ? also : sentence(also)),
+    ].filter(Boolean);
+    const quote = [
+      asked,
+      ...(advice ? [words.recommend(advice)] : []),
+      ...others.flatMap((each) => {
+        const older = olderOf(each);
+        return [wordings.get(each), ...(older ? [words.recommend(older)] : [])];
+      }),
+      // In the order of the questions.
+      ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
+    ];
+    return {
+      id: item,
+      sign: "open",
+      text: asked,
+      ...(note.length ? { note: note.join(" · ") } : {}),
+      ...(advice
+        ? {
+            acts: [
+              {
+                label: own.agree,
+                // The host puts the words of the first one above it.
+                say: [
+                  `${own.agreedTo(advice)}${others.length ? ` [${shortId(ask)}]` : ""}`,
+                  ...others.map(named),
+                ].join("\n"),
+                card: own.agreed,
+                main: true,
+              },
+            ],
+          }
+        : {}),
+      quote: quote.join("\n"),
+    };
+  });
+};
+
+const nowItems = (context: Context): PanelItem[] => {
+  const { state, words, own, links, letters } = context;
+  const running = piecesOf(state.running).map((item): PanelItem => {
+    const { what, time } = runningWords(item, state.now, words);
+    return {
+      id: item.ref,
+      sign: "run",
+      text: what,
+      meta: time,
+      ...prLink(links.branch(item.branch), context),
+    };
+  });
+  const trouble = state.trouble.map((item): PanelItem => ({
+    id: item.id,
+    sign: "bad",
+    text: plain(item.title, letters),
+    note: sentence(troubleWords(item, state.now, words)),
+    ...prLink(item.pr ?? links.branch(item.branch), context),
+  }));
+  const next = state.next
+    ? [
+        {
+          id: state.next.id,
+          sign: "open" as const,
+          text: own.next(plain(state.next.text, letters)),
+        },
+      ]
+    : state.ready.map(({ pr, title }): PanelItem => ({
+        id: `pr-${pr}`,
+        sign: "open",
+        text: plain(title, letters),
+        meta: own.ready,
+        ...prLink(pr, context),
+      }));
+  return [...running, ...trouble, ...next];
+};
+
+const newsItems = (context: Context): PanelItem[] => {
+  const { state, words, own, links, letters } = context;
+  const fresh = <Item extends { isNew: boolean }>(items: readonly Item[]): Item[] =>
+    state.away ? items.filter(({ isNew }) => isNew) : [...items];
+  const { merged, released } = state.done;
+  const older = merged.length - fresh(merged).length;
+  return [
+    ...fresh(released).map(({ tag }): PanelItem => {
+      const version = versionOf(tag);
+      return {
+        id: `tag-${tag}`,
+        sign: "done",
+        text: own.out(version),
+        ...releaseLink(tag, links.release(tag), null, own),
+      };
+    }),
+    ...fresh(merged)
+      .toReversed()
+      .map((each): PanelItem => {
+        const release = links.releaseOf(each.sha);
+        return {
+          id: `pr-${each.pr}`,
+          sign: "done",
+          text: sentence(plain(readTitle(each).text, letters)),
+          ...(release
+            ? releaseLink(release.tag, release.url, each.pr, own)
+            : prLink(each.pr, context)),
+        };
+      }),
+    ...state.decided
+      .filter(({ isNew }) => isNew)
+      .map(({ id, text, undo }): PanelItem => {
+        const chosen = plain(text, letters);
+        return {
+          id,
+          sign: "done",
+          text: chosen,
+          note: words.decided,
+          // The command as it was written: a cut one would do something else.
+          acts: [{ label: own.undo, say: own.undoIt(undo) }],
+          quote: `${chosen}\n${words.undo(undo)}`,
+        };
+      }),
+    ...state.noted
+      .filter(({ isNew }) => isNew)
+      .map((note): PanelItem => {
+        const drop = own.dropIt(`workit catch-up --done ${shortId(note)}`);
+        return {
+          id: note.item,
+          sign: "open",
+          text: plain(note.text, letters),
+          note: own.noted(words.notes[note.kind]),
+          acts: [
+            ...(note.kind === "rule" ? [{ label: own.keep, say: own.keepIt }] : []),
+            { label: own.drop, say: drop },
+          ],
+        };
+      }),
+    ...(older
+      ? [
+          {
+            id: "earlier",
+            sign: "none" as const,
+            text: `${words.earlier}: ${words.merged(older)}`,
+          },
+        ]
+      : []),
+  ];
+};
+
+/** At most `max` items, the last of them the count of what is left out. */
+const upTo = (items: readonly PanelItem[], max: number, words: Words): PanelItem[] =>
+  items.length > max
+    ? [
+        ...items.slice(0, max - 1),
+        { id: "rest", sign: "none", text: words.more(items.length - max + 1) },
+      ]
+    : [...items];
+
+const rolled = (items: readonly PanelItem[], max: number): PanelTab["roll"] =>
+  items
+    .filter(({ sign }) => sign !== "none")
+    .slice(0, max)
+    .map(({ id, sign, text, note, meta }) => {
+      const more = [meta && `, ${meta}`, sign === "bad" && note && `. ${note}`];
+      return { item: id, text: plain([text, ...more].filter(Boolean).join(""), ROLL_LETTERS) };
+    });
+
+const requestsTab = (
+  requests: readonly PersonRequest[],
+  max: number,
+  hosts: readonly string[],
+  { words, own, letters }: Context,
+): PanelTab => {
+  const linkOf = ({ link }: PersonRequest) =>
+    hosts.some((host) => link?.url.startsWith(host)) ? link : undefined;
+  const isOver = ({ state }: PersonRequest): boolean => SIGNS[state] === "done";
+  const open = requests.filter((each) => !isOver(each));
+  const sorted = [...open, ...requests.filter(isOver)];
+  const items = sorted.map((each): PanelItem => ({
+    id: each.id,
+    sign: SIGNS[each.state],
+    text: plain(redactProse(each.words), letters),
+    ...(each.note ? { note: plain(redactProse(each.note), letters) } : {}),
+    ...(isOver(each) ? { struck: true } : {}),
+    // Of what is over the link says it all.
+    ...(isOver(each) && linkOf(each) ? {} : { meta: own.state[each.state] }),
+    ...(linkOf(each) ? { link: linkOf(each) } : {}),
+    ...(each.acts?.length ? { acts: each.acts } : {}),
+  }));
+  const shown = upTo(items, max, words);
+  const first = open.length + OVER_AT_FIRST;
+  const counts = (["work", "review", "planned", "asked"] as const).flatMap((state) => {
+    const count = open.filter((each) => each.state === state).length;
+    return count ? [`${count} ${own.state[state].toLowerCase()}`] : [];
+  });
+  return {
+    id: "requests",
+    name: own.requests,
+    count: requests.length ? `${requests.length - open.length}/${requests.length}` : "",
+    none: own.none.requests,
+    items: shown,
+    ...(shown.length > first ? { first, more: own.more(shown.length - first) } : {}),
+    roll: counts.length ? [{ text: counts.join(", ") }] : [],
+  };
+};
+
+/** The issue tracker of this checkout, as the person configured it; null for none. */
+const trackerOf = (cwd: string): string | null => {
+  const url = youTrackTarget(cwd);
+  return url && URL.canParse(url) && /^https?:$/u.test(new URL(url).protocol)
+    ? `${new URL(url).origin}/`
+    : null;
+};
+
+type Options = {
+  locale: string;
+  /** Left out: there is no list of them, and no tab. */
+  requests?: readonly PersonRequest[];
+};
+
+const isCounted = ({ sign }: PanelItem): boolean => sign !== "none";
+
+/** The catch-up in tabs; null when it cannot be made small enough. */
+export const personTabs = (
+  cwd: string,
+  state: CatchUp,
+  { locale, requests }: Options,
+): PersonTabs | null => {
+  const words = wordsFor(locale);
+  const own = WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN;
+  const links = readLinks(cwd, state);
+  const hosts = [...new Set([links.forge, requests && trackerOf(cwd)])].filter(
+    (host) => typeof host === "string",
+  );
+  for (const [max, letters] of ROOMS) {
+    const context: Context = { state, words, own, links, letters };
+    const tab = (
+      id: "needs" | "now" | "news",
+      name: string,
+      all: readonly PanelItem[],
+      after: readonly PanelItem[] = [],
+    ): PanelTab => ({
+      id,
+      name,
+      count: String(all.filter(isCounted).length || ""),
+      none: own.none[id],
+      items: [...upTo(all, max, words), ...after],
+      roll: rolled(all, MAX_ROLL[id]),
+    });
+    // No command and no id in what the person reads here: those are for the agent.
+    const unseen = unseenLine(state, words);
+    const hidden: PanelItem[] = unseen ? [{ id: "hidden", sign: "none", text: unseen }] : [];
+    const { away } = state;
+    const data: PersonTabs = {
+      title: headLine(state, words) ?? own.asOf(clockOf(state.now)),
+      away: away
+        ? own.away(timeOf(Date.parse(away.to) - Date.parse(away.from), words))
+        : own.asOf(clockOf(state.now)),
+      hosts,
+      tabs: [
+        tab("needs", words.labels.needs, needsItems(context), hidden),
+        ...(requests ? [requestsTab(requests, max, hosts, context)] : []),
+        tab("now", own.now, nowItems(context)),
+        tab("news", own.news, newsItems(context)),
+      ],
+    };
+    if (Buffer.byteLength(JSON.stringify(data)) <= MAX_PANEL_BYTES) return data;
+  }
+  return null;
+};

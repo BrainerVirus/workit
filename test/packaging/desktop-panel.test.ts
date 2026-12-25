@@ -23,7 +23,11 @@ test(
     };
     expect(manifest.exports["./gui-experimental"]).toBe("./gui-experimental/plugin.toml");
     const part = listTarball(tarball).filter((entry) => entry.startsWith("gui-experimental/"));
-    expect(part.toSorted()).toEqual(["gui-experimental/init.js", "gui-experimental/plugin.toml"]);
+    expect(part.toSorted()).toEqual([
+      "gui-experimental/icons/run.svg",
+      "gui-experimental/init.js",
+      "gui-experimental/plugin.toml",
+    ]);
     for (const file of part)
       expect(readTarballFile(tarball, file).trim(), file).toBe(
         readFileSync(path.join(REPO_ROOT, "packages/workit-opencode", file), "utf8").trim(),

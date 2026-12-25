@@ -74,7 +74,7 @@ export type PersonSession = {
 };
 
 /** A lead session that a person sits at. */
-const atLead = (input: HookInput): boolean =>
+export const atLead = (input: HookInput): boolean =>
   Boolean(input.session.id) && !input.session.agentId && !headless(input);
 
 /** The absence that this message ended, also in a folder where Workit keeps nothing. */

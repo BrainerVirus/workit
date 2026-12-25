@@ -18,16 +18,19 @@ import {
   resolveRoleModel,
   resolveRoleModels,
   roleForAgentType,
+  sessionModel,
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
-import { firstSighting } from "@workit-dev/core/src/core/model-fallback";
+import { exhaustionFor, firstSighting } from "@workit-dev/core/src/core/model-fallback";
 import {
   recordUsageLimit,
   redispatchNote,
   type LimitSeen,
 } from "@workit-dev/core/src/hooks/model-limit";
 import { sameWorkspace } from "../shared/session";
+import type { SystemPart } from "./injection";
+import { hostLimit } from "./model-limit";
 
 /** What the subagent tool's `model` takes: `providerID/modelID`, optionally `#variant`. */
 const opencodeSubagentModel = (value: string): string | null => {
@@ -38,8 +41,10 @@ const opencodeSubagentModel = (value: string): string | null => {
 const recordOf = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
+/** `once`: the same words say nothing new; a second worker's death does. */
+type SpawnNote = { text: string; once?: boolean };
 /** Notes for a lead session, delivered on its next context build. */
-export type SpawnNotes = Map<string, string[]>;
+export type SpawnNotes = Map<string, SpawnNote[]>;
 
 /** Refuse a spawn whose TIER names no tier, before the launch gate reserves a worker for it. */
 export const refuseUnknownTier = (root: string, input: unknown): void => {
@@ -78,6 +83,7 @@ export const applySpawnModel = (
     "opencode",
     { model: fields.model },
     opencodeSubagentModel,
+    { session: event.sessionID },
   );
   // A role agent already runs on its primary model: nothing to fill or say.
   const agentModel =
@@ -89,7 +95,11 @@ export const applySpawnModel = (
   if (choice.model && choice.model === agentModel) return;
   // In place: the host runs the tool with the object this hook received.
   if (choice.model) fields.model = choice.model;
-  if (choice.note) notes.set(event.sessionID, [...(notes.get(event.sessionID) ?? []), choice.note]);
+  if (choice.note)
+    notes.set(event.sessionID, [
+      ...(notes.get(event.sessionID) ?? []),
+      { text: choice.note, once: true },
+    ]);
 };
 
 /** Deaths a lead was told of, by who reported them: its failed call or the child's own event. */
@@ -119,7 +129,11 @@ const noteDeath = (
       ? recent.filter((death) => death !== twin)
       : [...recent, { from, prompt: worker.prompt, at }],
   );
-  if (!twin) notes.set(lead, [...(notes.get(lead) ?? []), redispatchNote(seen, worker)]);
+  if (!twin)
+    notes.set(lead, [
+      ...(notes.get(lead) ?? []),
+      { text: redispatchNote(seen, { ...worker, accept: opencodeSubagentModel }) },
+    ]);
 };
 
 const textOf = (value: unknown): string => {
@@ -163,13 +177,24 @@ export const observeSubagentLimit = (
       : selector
         ? (resolveRoleModel(root, selector, "opencode")?.model ?? null)
         : null;
-  const seen = recordUsageLimit(text, { cwd: root, host: "opencode", model });
+  const seen = recordUsageLimit(text, {
+    cwd: root,
+    host: "opencode",
+    model,
+    said: hostLimit({ ...recordOf(event.error), message: text }),
+  });
   if (!seen) return;
   noteDeath(notes, event.sessionID, "call", seen, {
     label: `subagent ${typeof fields.agent === "string" ? fields.agent : "general"}`,
     prompt: typeof fields.prompt === "string" ? fields.prompt : null,
   });
 };
+
+/**
+ * Leads whose own run set a mark, with its key: they hear of it only when the
+ * limit is hit again, since their next turn may show that it was lifted.
+ */
+const unproven = new Map<string, string>();
 
 type ChildPort = {
   getSession: (sessionID: string) => Promise<{
@@ -195,33 +220,55 @@ const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string 
   }
 };
 
+/** The model of the session's last answer, or null. */
+const lastModel = async (port: ChildPort, sessionID: string): Promise<string | null> => {
+  try {
+    const messages = (await port.messages(sessionID)).map(recordOf);
+    return modelKey(messages.findLast((one) => one.type === "assistant")?.model);
+  } catch {
+    return null;
+  }
+};
+
 /**
  * A background subagent's launch completes at once, so its death arrives as
  * its own `session.execution.failed` event: when that error is a usage limit,
  * mark the child's provider exhausted and queue the re-dispatch note for its
- * lead. Never throws.
+ * lead. The lead's own run ends the same way: its limit is marked too, and its
+ * next turns hear of it once it is hit again (injectLeadSwitch). Never throws.
  */
 export const observeChildLimit = async (
   root: string,
-  event: { type: string; id?: unknown; data?: unknown },
+  event: { type: string; id?: unknown; created?: unknown; data?: unknown },
   port: ChildPort,
   notes: SpawnNotes,
 ): Promise<void> => {
   if (event.type !== "session.execution.failed") return;
   try {
     const { sessionID, error } = recordOf(event.data);
-    const { type, message, retryAfterMs } = recordOf(error);
+    const { type, message, response, retryAfterMs } = recordOf(error);
     if (typeof sessionID !== "string" || typeof message !== "string") return;
     const child = await port.getSession(sessionID);
-    if (!child?.parentID || !sameWorkspace(root, child.directory)) return;
+    if (!child || !sameWorkspace(root, child.directory)) return;
+    // A session on the default model names none: the failed request does, or the last answer.
+    const model =
+      modelKey(child.model) ?? sessionModel(sessionID) ?? (await lastModel(port, sessionID));
+    const held = model ? exhaustionFor(model, "opencode") : null;
     const seen = recordUsageLimit(message, {
       cwd: root,
       host: "opencode",
-      model: modelKey(child.model),
-      quota: type === "provider.quota",
+      model,
+      said: hostLimit({ type, message, response }),
       retryAfterMs: typeof retryAfterMs === "number" ? retryAfterMs : undefined,
     });
     if (!seen) return;
+    // Another plugin instance may have recorded this very failure already.
+    const failed = typeof event.created === "number" ? event.created : Date.now();
+    const again = held !== null && Date.parse(held.since) < failed;
+    for (const [lead, key] of unproven)
+      if (key === seen.key || key === held?.provider) unproven.delete(lead);
+    if (!again && !child.parentID) unproven.set(sessionID, seen.key);
+    if (!child.parentID) return;
     // Another plugin instance on this checkout may have told the lead already.
     if (typeof event.id === "string" && !firstSighting(`opencode:${event.id}`)) return;
     const prompt = await launchPrompt(port, sessionID);
@@ -243,25 +290,27 @@ export const injectLeadSwitch = (
   sessionID: string,
   model: string | null,
   told: SwitchNotices,
-  system: Array<{ type: "text"; text: string }>,
+  system: SystemPart[],
 ): void => {
+  const own = unproven.get(sessionID);
+  if (own && model && exhaustionFor(model, "opencode")?.provider === own) return;
   const notice = leadSwitchNotice(root, "opencode", model);
   if (!notice) return;
   const key = `${sessionID}\0${notice}`;
   if (told.has(key)) return;
   told.add(key);
-  system.push({ type: "text", text: `<workit-note>${notice}</workit-note>` });
+  system.push({ type: "text", text: `<workit-note>${notice}</workit-note>`, once: true });
 };
 
 /** Push and clear the spawn notes waiting for `sessionID`. */
 export const injectSpawnNotes = (
   notes: SpawnNotes,
   sessionID: string,
-  system: Array<{ type: "text"; text: string }>,
+  system: SystemPart[],
 ): void => {
   const pending = notes.get(sessionID);
   if (!pending) return;
   notes.delete(sessionID);
-  for (const text of pending)
-    system.push({ type: "text", text: `<workit-note>${text}</workit-note>` });
+  for (const { text, once } of pending)
+    system.push({ type: "text", text: `<workit-note>${text}</workit-note>`, once });
 };

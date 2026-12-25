@@ -31,14 +31,18 @@ export { liveOwner } from "../core/live-session";
 export { asksUser, stopDecision, stopObligation, type StopObligation } from "./stop";
 export { callKey, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
 export { recordPersonSeen } from "./person-seen";
+export { markSaidOnce, saidOnce } from "./said-once";
 export {
   forgetNote,
+  noteMayCome,
   openAsksNote,
+  type Recapped,
   recordAnswerAsks,
   recordRunAsks,
   type Answer,
   recordAnswers,
   recordQuestions,
+  reopenSince,
 } from "./needs-you";
 export { promptNudge, recordSkillLoad, shellNudge, skillFileIn } from "./skill-nudge";
 export { isWriteTool, writePaths } from "./hosts/fields";
@@ -60,11 +64,14 @@ export {
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
 export {
   compactionRequest,
+  keepRecap,
+  keptRecap,
+  RECAP_HEAD,
   recapAfterCompaction,
-  recapDue,
   recordCompaction,
-  setRecapDue,
+  type KeptRecap,
 } from "./compaction";
+export type { HostWork } from "../catch-up-agent";
 export { overviewOnReturn, type Overview } from "./catch-up-show";
 export {
   awayNote,

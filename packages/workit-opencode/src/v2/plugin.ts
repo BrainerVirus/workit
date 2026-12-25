@@ -18,9 +18,11 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
+import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -55,8 +57,11 @@ import {
   observePerson,
   observeQuestion,
   observeSkillLoad,
+  observeStart,
+  observeUndo,
   openForPerson,
 } from "./skills";
+import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -100,8 +105,8 @@ type V2Session = {
   updated?: number;
   /** When somebody last looked at it on a screen. */
   viewed?: number;
-  /** An undo the next prompt will commit, which also deletes messages sent before that. */
-  undoStaged?: boolean;
+  /** The first message that an undo takes back, which the next prompt will commit; it also deletes messages sent before that. */
+  undoStaged?: string;
 };
 
 const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session | null> => {
@@ -129,7 +134,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       idle: session.time?.idle,
       updated: session.time?.updated,
       viewed: session.time?.viewed,
-      undoStaged: session.revert !== undefined,
+      undoStaged: session.revert?.messageID,
     };
   } catch {
     return null;
@@ -203,6 +208,16 @@ const setup = async (ctx: Context): Promise<() => void> => {
     return ctx.session.synthetic({ ...message, metadata: { ...message.metadata, ...panel } });
   });
   const compactions = createCompactions(root);
+  const hostWork = createHostWork(ctx);
+  const breaks = createBreaks(
+    ctx,
+    root,
+    async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    hostWork.of,
+  );
   const away = createAway(root);
   const contextTool = createContextTool();
   const runFamily = (
@@ -320,7 +335,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
   const approvalAsks: ApprovalAsks = new Map();
-  /** Notes said once: the history offer, spawn notes and the usage-limit switch. */
+  /** The history offer, spawn notes and the usage-limit switch. */
   const injectNotes = (session: V2Session | null, model: string | null, system: SystemPart[]) => {
     injectHistoryOffer(root, session, historyOfferSessions, system);
     if (!session) return;
@@ -379,6 +394,16 @@ const setup = async (ctx: Context): Promise<() => void> => {
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
+  /** What the person takes back closed nothing and asked for nothing, and the agent lost what it was told there. */
+  const undo = createUndoWatch(
+    async (sessionID) => await ctx.session.context({ sessionID }),
+    async (sessionID, { ids, since }) => {
+      const session = await sessionFacts(ctx, sessionID);
+      if (!session || !sameWorkspace(root, session.directory)) return;
+      observeUndo(root, session, since);
+      void requests.undone(sessionID, ids);
+    },
+  );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
@@ -386,25 +411,37 @@ const setup = async (ctx: Context): Promise<() => void> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
+      // No run of it ended yet, and none is under way.
+      if (session && prompt && session.idle === undefined && !session.running)
+        observeStart(root, session);
+      // Before this message gets its row: what is taken back came earlier.
+      if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
-      if (session?.undoStaged && prompt) notTold(root, session);
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
-          ? openForPerson(root, session, prompt)
+          ? openForPerson(
+              root,
+              session,
+              prompt,
+              await compactions.recapped(
+                session,
+                async () => await ctx.session.context({ sessionID }),
+                session.undoStaged,
+              ),
+            )
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
-      const panel = overview && panelData(overview);
+      const panel = overview && panelData(root, overview);
       if (overview && panel) shownPanels.sent(sessionID, overview);
-      const recap = point === "hold" ? null : compactions.recap(session, asks === null);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        const text = [point === "prompt" ? asks : null, recap, overview?.note, absent?.text]
+        const text = [point === "prompt" ? asks : null, overview?.note, absent?.text]
           .filter(Boolean)
           .join("\n");
         const told =
@@ -419,7 +456,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
         if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, recap, overview?.note, absent?.text].flatMap((text) =>
+      const notes: SystemPart[] = [asks, overview?.note, absent?.text].flatMap((text) =>
         text ? [{ type: "text", text }] : [],
       );
       injectNotes(session, modelKey(session.model), notes);
@@ -438,11 +475,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const back = observePerson(root, session, "!");
     if (back) overviews.set(sessionID, { ...back, at: Date.now() });
   };
-  /** A summary is written: its new lines are saved, and the session gets the recap at its next step. */
-  const observeSummary = async (sessionID: string, summary: string): Promise<void> => {
+  /** A summary is written: its new lines are saved. `native`: the provider keeps its own window. */
+  const observeSummary = async (
+    sessionID: string,
+    summary: string,
+    native: boolean,
+  ): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
-    compactions.ended(session, summary);
+    compactions.ended(session, summary, native);
     away.lost(sessionID);
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
@@ -511,6 +552,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
     if (event.tool === "shell") {
+      hostWork.shellCall(String(event.id), event.input);
       observeShellBefore(root, event, shellWorkdirs);
       // The ticket rides the shell's env (create.before): without a shell
       // domain a yes could never reach the verb, so nothing is asked here.
@@ -571,6 +613,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       return observeShellResult(root, event as never, failureMemo);
     }
     if (event.tool === "question" && event.status === "completed") {
+      breaks.present(String(event.sessionID));
       const child = await askedByChild(String(event.sessionID));
       if (child !== null) observeAnswer(root, event, child);
       return;
@@ -595,29 +638,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.tool.hook("execute.after", async (event) => {
     await observeAfter(event);
     // A model call follows every tool: what changed reaches a claude-agent session
-    // there, and an overview or a recap that had to wait any session.
+    // there, and an overview that had to wait any session.
     const sessionID = String(event.sessionID);
-    if (
-      claude.has(sessionID) ||
-      overviews.has(sessionID) ||
-      compactions.waits(sessionID) ||
-      away.waits(sessionID)
-    )
+    if (claude.has(sessionID) || overviews.has(sessionID) || away.waits(sessionID))
       await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
   const generate = generateIn(ctx);
-  /** The messages, and from which on a staged undo takes them back; the next prompt commits it. */
-  const withUndo = async (sessionID: string) => {
-    const [{ revert }, messages] = await Promise.all([
-      ctx.session.get({ sessionID }),
-      ctx.session.context({ sessionID }),
-    ]);
-    const at = revert ? messages.findIndex(({ id }) => id === revert.messageID) : -1;
-    return { messages, revert, at };
-  };
   /** A session on the default model names none: that of its last answer, before one the host's default. */
   const modelInUse = async (sessionID: string) => {
     const messages = await ctx.session.context({ sessionID });
@@ -633,15 +662,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     },
     models: async () => (await ctx.model.list()).data,
     answerBefore: async (sessionID, messageID) => {
-      const { messages, at } = await withUndo(sessionID);
-      const own = messages.findIndex(({ id }) => id === messageID);
-      const ends = [own, at].filter((each) => each >= 0);
-      return lastAssistantText(ends.length ? messages.slice(0, Math.min(...ends)) : messages);
-    },
-    undone: async (sessionID) => {
-      const { messages, revert, at } = await withUndo(sessionID);
-      if (!revert) return [];
-      return at < 0 ? [revert.messageID] : messages.slice(at).map(({ id }) => id);
+      const [{ revert }, messages] = await Promise.all([
+        ctx.session.get({ sessionID }),
+        ctx.session.context({ sessionID }),
+      ]);
+      // A staged undo takes back what came from its message on; the next prompt commits it.
+      const end = messages.findIndex(({ id }) => id === messageID || id === revert?.messageID);
+      return lastAssistantText(end < 0 ? messages : messages.slice(0, end));
     },
     generate:
       generate &&
@@ -649,24 +676,33 @@ const setup = async (ctx: Context): Promise<() => void> => {
   });
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
-    // Only the look at an undo is waited for: the prompt commits it.
-    const seen = requests.typed(sessionID, event.prompt.text, String(event.messageID));
+    breaks.typed(sessionID);
     await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
     });
-    await seen;
+    // After what an undo took back, which the look above tells.
+    await requests.typed(sessionID, event.prompt.text, String(event.messageID));
   });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
+    const alone = withoutLines(event.messages);
+    if (session && sameWorkspace(root, session.directory)) {
+      const told = await compactions.recap(session, event.messages, () => hostWork.of(session.id));
+      if (!told) notTold(root, session);
+    }
+    if (alone) (event.messages as unknown[]).push(alone);
     // A new model starts on a fresh copy, so it needs no switch block.
     if (switched) claude.drop(String(event.sessionID));
     if (claude.context(session, event)) return;
     compactions.remember(String(event.sessionID), event.system, () => {
       injectAgentContext(root, session, lifecycle.directChildren, event.system);
-      injectNotes(session, modelKey(event.model), event.system);
+      // Part of this request alone, so it is sent each time: no history has it.
+      const notes: SystemPart[] = [];
+      injectNotes(session, modelKey(event.model), notes);
+      for (const { text } of notes) event.system.push({ type: "text", text: String(text) });
       event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
       if (session) injectSkillNudge(root, session, event.messages, event.system);
       if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
@@ -694,16 +730,25 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
     const session = await sessionFacts(ctx, sessionID);
-    notTold(root, { id: sessionID });
+    withoutLines(event.messages);
     // The copy it has, then a fresh one: the history shrinks.
     if (claude.context(session, event)) claude.drop(sessionID);
     else if (!compactions.repeat(sessionID, event.system)) {
       injectAgentContext(root, session, lifecycle.directChildren, event.system);
       injectCompactionContext(root, sessionID, event.system);
     }
-    if (session && sameWorkspace(root, session.directory))
-      compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    // As in the last request, for its prompt cache.
+    await compactions.recap(session, event.messages);
+    compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
   });
+  try {
+    await ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
+      hostWork.onIdle(String(sessionID), background),
+    );
+  } catch {
+    // An older host has no such hook.
+  }
   try {
     await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
@@ -740,6 +785,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
           if (event.type in RUNS && typeof data?.sessionID === "string")
             void stampSession(data.sessionID, RUNS[event.type]);
           void stampShell(event);
+          hostWork.onEvent(event);
+          breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
           void observeChildLimit(root, event, sessionPort, spawnNotes);
           try {
@@ -748,17 +795,17 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          undo.onEvent(event);
           if (event.type === "session.created") endOldWords();
-          if (event.type === "session.revert.staged")
-            void requests.revert(event.data.sessionID, "staged");
-          if (event.type === "session.revert.cleared")
-            void requests.revert(event.data.sessionID, "cleared");
-          if (event.type === "session.revert.committed")
-            void requests.revert(event.data.sessionID, "committed");
           if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
-            void observeSummary(event.data.sessionID, event.data.text);
+            void observeSummary(
+              event.data.sessionID,
+              event.data.text,
+              event.data.native !== undefined,
+            );
           if (event.type === "session.shell.started") {
+            breaks.present(event.data.sessionID);
             void observeShellLine(event.data.sessionID);
             void stampSession(event.data.sessionID, false, "person");
           }
@@ -769,8 +816,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (!signal.aborted) await pause(wait);
     }
   })();
+  void breaks.resume();
   return () => {
     subscription.abort();
+    breaks.stop();
     stopRoleAgents();
   };
 };

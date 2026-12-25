@@ -31,11 +31,14 @@
 // "strict"` holds a spawn to a configured role model (unless
 // `models.allowLeadOverride` is true).
 import {
+  claimTry,
   exhaustionFor,
+  firstSighting,
   parseWindow,
+  promptKey,
   providerOf,
-  shortTime,
-  type Exhaustion,
+  untilText,
+  type Mark,
 } from "./model-fallback";
 import { hostFamily, modelSources } from "./workspaces";
 
@@ -71,7 +74,9 @@ export type AvailableRoleModel = RoleModel & {
     model: string;
     provider: string;
     until: string;
+    since: string;
     reason: string;
+    lasting?: boolean;
   }>;
   /** Every candidate is exhausted: the primary runs anyway. */
   allExhausted: boolean;
@@ -214,23 +219,22 @@ export const resolveRoleModels = (
 /**
  * The first of `candidates` whose provider is not exhausted at `now`; the
  * primary when every one is (a limit already past its reset never counts).
+ * `mayTry` lets a blocked one run all the same.
  */
 export const firstAvailable = (
   candidates: RoleModel[],
   host: string | null,
   now: Date = new Date(),
+  mayTry: (mark: Mark, model: string) => boolean = () => false,
 ): AvailableRoleModel | null => {
   const [primary] = candidates;
   if (!primary) return null;
   const skipped: AvailableRoleModel["skipped"] = [];
   for (const candidate of candidates) {
-    const blocked: (Exhaustion & { provider: string }) | null = exhaustionFor(
-      candidate.model,
-      host,
-      now,
-    );
-    if (!blocked) return { ...candidate, skipped, allExhausted: false };
-    skipped.push({ model: candidate.model, ...blocked });
+    const blocked = exhaustionFor(candidate.model, host, now);
+    if (!blocked || (candidates.length > 1 && mayTry(blocked, candidate.model)))
+      return { ...candidate, skipped, allExhausted: false };
+    skipped.push({ ...blocked, model: candidate.model });
   }
   return { ...primary, skipped, allExhausted: true };
 };
@@ -248,12 +252,13 @@ export const resolveAvailableRoleModel = (
 /** Why a role runs on a fallback (or on an exhausted primary), for notes; null when it does not. */
 export const fallbackText = (chosen: AvailableRoleModel): string | null => {
   if (!chosen.skipped.length) return null;
+  const clear = `Is a limit over already? \`workit models clear ${chosen.skipped[0].provider}\``;
   const passed = chosen.skipped
-    .map((one) => `${one.model} (${one.provider} exhausted until ${shortTime(one.until)})`)
+    .map((one) => `${one.model} (${one.provider} ${untilText(one)})`)
     .join(", ");
   return chosen.allExhausted
-    ? `every model configured for it is exhausted: ${passed}; it runs on ${chosen.model} anyway. Add a model of another provider to the list in workspaces.json, then run \`workit models show\`.`
-    : `fell back past ${passed}.`;
+    ? `every model configured for it is exhausted: ${passed}; it runs on ${chosen.model} anyway. Add a model of another provider to the list in workspaces.json, then run \`workit models show\`. ${clear}`
+    : `fell back past ${passed}. ${clear}`;
 };
 
 /** `models.lead` for a host (nearest workspace, then the global default), or null. */
@@ -304,8 +309,8 @@ export const leadSwitchNotice = (
   const next = leads.find((one) => !exhaustionFor(one.model, host, now));
   const how = SWITCH_HOW[hostFamily(host) ?? ""] ?? "the host's model switch";
   return next
-    ? `Workit cannot switch this session's model: ${blocked.provider} is exhausted until ${shortTime(blocked.until)}. Switch the lead to ${next.model} with ${how}${hostFamily(host) === "claude_code" && providerOf(next.model, host) !== "anthropic" ? " (another host: Claude Code runs only Anthropic models)" : ""}.`
-    : `Workit cannot switch this session's model: ${blocked.provider} is exhausted until ${shortTime(blocked.until)}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`;
+    ? `Workit cannot switch this session's model: ${blocked.provider} is ${untilText(blocked)}. Switch the lead to ${next.model} with ${how}${hostFamily(host) === "claude_code" && providerOf(next.model, host) !== "anthropic" ? " (another host: Claude Code runs only Anthropic models)" : ""}.`
+    : `Workit cannot switch this session's model: ${blocked.provider} is ${untilText(blocked)}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`;
 };
 
 /** A `models.<key>` value from the nearest source that sets it. */
@@ -412,6 +417,52 @@ const roleLabel = (selector: RoleSelector): string => {
 const unknownTierText = (word: string): string =>
   `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${MODEL_TIERS.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
 
+/** The model each session answers with, where the host's events say it (OpenCode). */
+const sessionModels = new Map<string, string>();
+const MAX_SESSIONS = 256;
+export const rememberSessionModel = (session: string, model: string): void => {
+  sessionModels.delete(session);
+  sessionModels.set(session, model);
+  if (sessionModels.size > MAX_SESSIONS) sessionModels.delete(sessionModels.keys().next().value!);
+};
+
+type Accept = (model: string) => string | null;
+/** A list for every host may name models this host cannot take: those are passed over. */
+const takenBy = (all: RoleModel[], accept: Accept): RoleModel[] => {
+  const takes = all.filter((one) => accept(one.model));
+  return takes.length ? takes : all;
+};
+
+/** The model a spawn for `selector` would get now, as the host takes it; null when none has room. */
+export const nextSpawnModel = (
+  cwd: string,
+  selector: RoleSelector,
+  host: string,
+  accept: Accept,
+  now: Date = new Date(),
+): string | null => {
+  const next = firstAvailable(takenBy(resolveRoleModels(cwd, selector, host), accept), host, now);
+  return next && !next.allExhausted ? accept(next.model) : null;
+};
+
+export const sessionModel = (session: string): string | null => sessionModels.get(session) ?? null;
+
+export type SpawnContext = {
+  dir?: string;
+  /** The lead's session: each hears once why a role is past its models. */
+  session?: string | null;
+  /** Only the names are read: nothing is claimed for a spawn that is not one. */
+  quiet?: boolean;
+};
+
+/** Whether this lead has yet to hear why the role is past its models: once per limit. */
+const limitUnsaid = (who: string, label: string, { skipped }: AvailableRoleModel): boolean =>
+  firstSighting(
+    `limit-note:${promptKey(
+      [who, label, ...skipped.map((one) => `${one.model} ${one.provider} ${one.since}`)].join("\n"),
+    )}`,
+  );
+
 /**
  * The model and effort a spawn for `selector` runs on: a spawn that names no
  * model gets the role's; one that names another model keeps it, except under
@@ -419,6 +470,9 @@ const unknownTierText = (word: string): string =>
  * `models.allowLeadOverride`.
  * `accept` maps a configured value to what the host's spawn takes (null: it
  * cannot take it, and the spawn runs as written with a note naming the fix).
+ * The usage limit behind a fallback is named once per lead session (per
+ * checkout when the host's call does not name it), and now and then one spawn
+ * tries a marked model (claimTry).
  */
 export const chooseSpawnModel = (
   cwd: string,
@@ -426,7 +480,7 @@ export const chooseSpawnModel = (
   host: string,
   given: { model?: unknown; effort?: unknown },
   accept: (model: string) => string | null,
-  dir?: string,
+  { dir, session, quiet = false }: SpawnContext = {},
 ): SpawnModelChoice => {
   const none: SpawnModelChoice = {
     model: null,
@@ -444,16 +498,20 @@ export const chooseSpawnModel = (
     const standard = resolveRoleModels(cwd, { role: selector.role, tier: "standard" }, host, dir);
     if (standard.some((one) => one.source !== "built-in")) all = standard;
   }
-  // A list for every host may name models this host cannot take: those are passed over.
-  const takes = all.filter((one) => accept(one.model));
-  const resolved = firstAvailable(takes.length ? takes : all, host);
+  // A lead on that provider shows by its own answers whether the limit is over.
+  const lead = providerOf(sessionModels.get(session ?? "") ?? "", host);
+  const mayTry = (mark: Mark, model: string): boolean =>
+    !quiet && !givenModel && !!lead && providerOf(model, host) !== lead && claimTry(mark);
+  const resolved = firstAvailable(takenBy(all, accept), host, new Date(), mayTry);
   if (!resolved) return none;
   const label = roleLabel(selector);
   const configured = resolved.source !== "built-in";
   if (givenModel && (!configured || yields)) return none;
   const model = accept(resolved.model);
   const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
-  const fallback = fallbackText(resolved);
+  const limits = fallbackText(resolved);
+  const fallback =
+    limits && !quiet && limitUnsaid(`${session ?? ""}\n${cwd}`, label, resolved) ? limits : null;
   const why = fallback ? ` Role ${label} ${fallback}` : "";
   const basis = `role ${label}, ${resolved.source}${fallback ? `; it ${fallback}` : ""}`;
   if (!model)
@@ -495,7 +553,11 @@ export const claudeSpawnArgs = (
   selector: RoleSelector,
   dir?: string,
 ): ClaudeSpawnArgs | null => {
-  const choice = chooseSpawnModel(cwd, selector, "claude_code", {}, claudeAgentModel, dir);
+  // Only the names are read here: the spawn itself still has the limit to say.
+  const choice = chooseSpawnModel(cwd, selector, "claude_code", {}, claudeAgentModel, {
+    dir,
+    quiet: true,
+  });
   if (!choice.model) return null;
   const effort = choice.effort?.toLowerCase() ?? null;
   return {

@@ -135,6 +135,7 @@ import { prLaneGate } from "@workit-dev/core/src/core/policy/pr-lane";
 import { vcsConfig, type ResolvedReleaseTrack } from "@workit-dev/core/src/core/vcs-config";
 import { checkRoot } from "@workit-dev/core/src/check-config";
 import { changelogApply, rolledNote } from "@workit-dev/core/src/core/changelog";
+import { gitExec } from "@workit-dev/core/src/core/changelog-roll";
 import { issueTarget } from "@workit-dev/core/src/forge/issue-ops";
 import { closest } from "../help";
 import { run as runGit } from "./git";
@@ -570,7 +571,7 @@ const STATUS_USAGE = "workit pr status [<n> | --pr <n> | --branch <b>] [--log-li
 const PR_CREATE_BUDGET_MS = 90_000;
 
 const CREATE_USAGE =
-  'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--issue <#n|ID|url>… [--refs]] [--label <l>]… [--reviewer <login>]… [--draft] [--changelog "<Section>: <entry>" | --no-changelog <reason>] [--json]';
+  'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--issue <#n|ID|url>… [--refs]] [--label <l>]… [--reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>] [--json]';
 const MERGE_USAGE =
   "workit pr merge [<n> | --pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>] [--json]";
 const READY_USAGE =
@@ -1009,7 +1010,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     "add-reviewer": "list",
     issue: "list",
     refs: "boolean",
-    changelog: "value",
+    changelog: "list",
     "no-changelog": "value",
   });
   if (typeof flags === "string") return usage(io, flags, CREATE_USAGE);
@@ -1027,11 +1028,14 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   const skipChangelog = flags.values["no-changelog"]?.trim() ?? null;
   if (skipChangelog === "")
     return usage(io, "--no-changelog needs the reason this PR has no entry", CREATE_USAGE);
-  const entry =
-    flags.values.changelog === undefined ? null : changelogEntry(flags.values.changelog);
-  if (entry && skipChangelog !== null)
+  const entries: ChangelogEntry[] = [];
+  for (const raw of flags.lists.changelog ?? []) {
+    const entry = changelogEntry(raw);
+    if ("error" in entry) return usage(io, entry.error, CREATE_USAGE);
+    entries.push(entry);
+  }
+  if (entries.length && skipChangelog !== null)
     return usage(io, "pass --changelog or --no-changelog, not both", CREATE_USAGE);
-  if (entry && "error" in entry) return usage(io, entry.error, CREATE_USAGE);
   const fill = flags.booleans.has("fill");
   if (!fill && !flags.values.title) return usage(io, "pass --title <t> or --fill", CREATE_USAGE);
   if (flags.values.body !== undefined && flags.values["body-file"] !== undefined)
@@ -1204,12 +1208,20 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     });
   let changelog = gate();
   // `--changelog "<Section>: <entry>"`: write, commit and push the missing
-  // entry, then judge again, so the one call opens the PR.
-  if (changelog.status === "missing" && entry && !("error" in entry)) {
-    const added = await addChangelogEntry(io, changelog, entry, title);
+  // entries, then judge again, so the one call opens the PR. The branch may
+  // hold some of them already, as after a run that stopped later on.
+  const held = changelog.status === "has-entry" ? changelog.added : [];
+  const unwritten = entries.filter(
+    ({ text }) => !held.some((bullet) => bulletKey(bullet) === bulletKey(text)),
+  );
+  if (unwritten.length && (changelog.status === "missing" || changelog.status === "has-entry")) {
+    const added = await addChangelogEntries(io, changelog.file, unwritten, title);
     if (added !== 0) return added;
     changelog = gate();
-  }
+  } else if (unwritten.length && changelog.status !== "base-unknown")
+    io.stderr(
+      `workit: warning: --changelog was not written (${changelogLine(changelog, steps.workspace)})\n`,
+    );
   const docs = docsGate({
     cwd: io.cwd,
     mode: steps.docs,
@@ -1396,8 +1408,19 @@ const ISSUE_WORD = /^(?:#?\d+|[A-Za-z][A-Za-z0-9_]*-\d+|[\w.-]+\/[\w.-]+#\d+|htt
 
 const CHANGELOG_SECTIONS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"];
 
+type ChangelogEntry = { section: string; text: string };
+
+/** A bullet's first line as `changelog apply` compares it. */
+const bulletKey = (text: string): string =>
+  text
+    .trim()
+    .split("\n", 1)[0]
+    .replace(/^[-*]\s+/u, "")
+    .trim()
+    .toLowerCase();
+
 /** `--changelog "<Section>: <entry>"`: a Keep a Changelog section and its bullet. */
-function changelogEntry(raw: string): { section: string; text: string } | { error: string } {
+function changelogEntry(raw: string): ChangelogEntry | { error: string } {
   const match = /^\s*([A-Za-z]+)\s*:\s*(.+?)\s*$/su.exec(raw);
   const section = CHANGELOG_SECTIONS.find(
     (name) => name.toLowerCase() === match?.[1]?.toLowerCase(),
@@ -1409,41 +1432,49 @@ function changelogEntry(raw: string): { section: string; text: string } | { erro
 }
 
 /**
- * Write the missing Unreleased entry, commit it alone and push it: the steps
+ * Write the missing Unreleased entries, commit them alone and push: the steps
  * the changelog_required refusal used to hand back. 0, or a refusal that
  * says what the failed step left behind: the edited changelog when the
  * commit is refused, the local commit when the push is.
  */
-async function addChangelogEntry(
+async function addChangelogEntries(
   io: Io,
-  gate: Extract<ChangelogGate, { status: "missing" }>,
-  entry: { section: string; text: string },
+  file: string,
+  entries: readonly ChangelogEntry[],
   title: string,
 ): Promise<number> {
   const top = checkRoot(io.cwd);
+  const one = entries.length === 1;
+  const named = entries.map(({ section, text }) => `"${section}: ${text}"`).join(", ");
   const applied = changelogApply({
-    entries: { [entry.section]: [entry.text] },
-    path: gate.file,
+    entries: entries.map(({ section, text }) => ({ category: section, text })),
+    path: file,
     workspace_root: top,
   });
   if (applied.error)
     return emit(
       io,
-      fail("failed", `changelog entry not written to ${gate.file}: ${String(applied.error)}`),
+      fail(
+        "failed",
+        `changelog ${one ? "entry" : "entries"} not written to ${file}: ${String(applied.error)}`,
+      ),
     );
+  // A run whose commit was refused left them in the file: this one goes on from
+  // there. Without a change there is nothing to commit, and the gate judges it as it is.
+  if (!gitExec(top)("git", ["status", "--porcelain", "--", file]).trim()) return 0;
   if (applied.rolled?.warning) io.stderr(`workit: warning: ${applied.rolled.warning}\n`);
   const scope = /^\w+\(([^)]*)\)/u.exec(title)?.[1];
-  const subject = `docs(${scope ? `${scope}` : "changelog"}): add the changelog entry`;
+  const subject = `docs(${scope ? `${scope}` : "changelog"}): add the changelog ${one ? "entry" : "entries"}`;
   const quiet: Io = { ...io, cwd: top, json: false, stdout: () => {} };
-  const committed = await prCreateDeps.git(["commit", "-m", subject, "--", gate.file], quiet);
+  const committed = await prCreateDeps.git(["commit", "-m", subject, "--", file], quiet);
   if (committed !== 0)
     return emit(
       io,
       fail(
         "failed",
-        `changelog: the commit of the entry was refused (above), so ${gate.file} is left edited and uncommitted with "${entry.section}: ${entry.text}"; nothing was pushed and no PR was opened`,
+        `changelog: the commit of the ${one ? "entry" : "entries"} was refused (above), so ${file} is left edited and uncommitted with ${named}; nothing was pushed and no PR was opened`,
         {
-          unblock: `fix what the commit refusal names, then workit git commit -m ${shellQuote(subject)} -- ${shellQuote(gate.file)}, workit git push, and workit pr create without --changelog`,
+          unblock: `fix what the commit refusal names, then run the same command again, or workit git commit -m ${shellQuote(subject)} -- ${shellQuote(file)}, workit git push, and workit pr create without --changelog`,
         },
       ),
     );
@@ -1453,7 +1484,7 @@ async function addChangelogEntry(
       io,
       fail(
         "failed",
-        `changelog: the push was refused (above), so the entry is committed locally only (${subject}, at HEAD of ${top}); no PR was opened`,
+        `changelog: the push was refused (above), so the ${one ? "entry is" : "entries are"} committed locally only (${subject}, at HEAD of ${top}); no PR was opened`,
         {
           unblock:
             "fix what the push refusal names, then workit git push and workit pr create without --changelog",
@@ -1462,7 +1493,7 @@ async function addChangelogEntry(
     );
   if (!io.json)
     io.stdout(
-      `changelog: added "${entry.section}: ${entry.text}" to ${gate.file}${rolledNote(applied.rolled)}, committed (${subject}) and pushed\n`,
+      `changelog: added ${named} to ${file}${rolledNote(applied.rolled)}, committed (${subject}) and pushed\n`,
     );
   return 0;
 }

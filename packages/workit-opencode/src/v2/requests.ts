@@ -36,8 +36,6 @@ export type RequestsPort = {
   models(): Promise<readonly ModelInfo[]>;
   /** The agent's last words before the message `messageID`. */
   answerBefore(sessionID: string, messageID: string): Promise<string | null>;
-  /** The ids of the messages that a staged undo takes back; none without one. */
-  undone(sessionID: string): Promise<readonly string[]>;
   /** Null on a host that has no such call. */
   generate: ((prompt: string, model: ModelRef, signal: AbortSignal) => Promise<string>) | null;
 };
@@ -156,14 +154,6 @@ export const createRequests = (
     await take(session, [...(before ?? []), ...(message ? [message] : [])]);
   };
 
-  /** What the staged undo of a session takes back, once: the next message commits it. */
-  const staged = new Map<string, Promise<readonly string[]>>();
-  const undoneIn = async (sessionID: string): Promise<readonly string[]> => {
-    const before = staged.get(sessionID);
-    staged.delete(sessionID);
-    const now = await port.undone(sessionID).catch((): string[] => []);
-    return [...((await before) ?? []), ...now];
-  };
   const takeBack = (sessionID: string, ids: readonly string[]): void => {
     if (!ids.length) return;
     const left = held.get(sessionID)?.filter(({ id }) => !ids.includes(id));
@@ -188,8 +178,7 @@ export const createRequests = (
   return {
     /**
      * The person typed `text`: it is read behind the earlier ones. What comes back
-     * ends once it is known whether they undid something, which the host still
-     * tells now; `idle` ends with the reading. Never throws.
+     * ends once the answer before it is looked up; `idle` with the reading. Never throws.
      */
     typed: async (sessionID: string, text: string, id: string): Promise<void> => {
       if (requestsSetting().mode === "off") {
@@ -198,35 +187,16 @@ export const createRequests = (
       }
       // Asked for now: a message that is held is read with what came before it.
       const answer = port.answerBefore(sessionID, id).catch(() => null);
-      const undone = undoneIn(sessionID);
-      void chain(sessionID, async () => {
-        takeBack(sessionID, await undone);
-        await hear(sessionID, { text, id, answer });
-      });
-      await Promise.all([answer, undone]);
+      void chain(sessionID, () => hear(sessionID, { text, id, answer }));
+      await answer;
     },
     /** When all that was typed in the session so far is read or left. */
     idle: async (sessionID: string): Promise<void> => {
       await chains.get(sessionID);
     },
-    /**
-     * The host's events of an undo. The terminal app commits one before it sends the
-     * next message, so the prompt no longer shows it; what it takes back is looked
-     * up while it is only staged. Never throws.
-     */
-    revert: async (sessionID: string, what: "staged" | "cleared" | "committed"): Promise<void> => {
-      if (what === "cleared") staged.delete(sessionID);
-      else if (what === "staged") {
-        staged.set(
-          sessionID,
-          port.undone(sessionID).catch((): string[] => []),
-        );
-        if (staged.size > MAX_SESSIONS) staged.delete(staged.keys().next().value!);
-      } else {
-        const undone = undoneIn(sessionID);
-        await chain(sessionID, async () => takeBack(sessionID, await undone));
-      }
-    },
+    /** The person took back the messages `ids` (undo.ts), before the next one is typed. Never throws. */
+    undone: (sessionID: string, ids: readonly string[]): Promise<void> =>
+      chain(sessionID, async () => takeBack(sessionID, ids)),
     /** Somebody looks at the session. Never throws. */
     viewed: async (sessionID: string): Promise<void> => {
       if (held.has(sessionID)) await chain(sessionID, () => hear(sessionID));

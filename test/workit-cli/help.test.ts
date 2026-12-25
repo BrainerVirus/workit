@@ -85,6 +85,7 @@ const PARSERS: Record<string, string[]> = {
   changelog: ["verbs/changelog.ts", "verbs/changelog-roll.ts"],
   "catch-up": ["verbs/catch-up.ts"],
   away: ["verbs/away.ts"],
+  breaks: ["verbs/breaks.ts"],
   requests: ["verbs/requests.ts"],
   handoff: ["verbs/handoff.ts", "task.ts#parseHandoffArgs"],
 };

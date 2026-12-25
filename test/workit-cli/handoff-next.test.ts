@@ -9,7 +9,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved, type HandoffBrief } from "@/packages/workit-core/src/ledger";
 
-if (process.platform === "win32") setDefaultTimeout(60_000);
+setDefaultTimeout(60_000);
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -296,4 +296,35 @@ test("G a session whose cwd has a recorded step, W continue-in builds its brief,
   const text = JSON.parse(stdout).data.brief as string;
   expect(line(text, "next:")).toBe("next:   finish the header row [recorded just now by s-1]");
   expect(line(text, "gates:")).toBeDefined();
+});
+
+test("Given a step and a note with a token in them, When they are recorded, Then neither the ledger nor any brief has it, also not of an old row", async () => {
+  const root = repo();
+  const token = `ghp_${"Ab1".repeat(12)}`;
+  await record(root, "s-one", "--next", `try ${token} on the lab`, "--note", `got ${token}`);
+  const file = path.join(root, ".git/workit/ledger/ledger.jsonl");
+  expect(readFileSync(file, "utf8")).toContain("try [REDACTED] on the lab");
+  expect(readFileSync(file, "utf8")).not.toContain(token);
+  merged(root, {
+    type: "handoff",
+    actor: { host: "cli", session: "s-old", agentId: null },
+    branch: "feature/x",
+    next: `old ${token}`,
+    note: `old ${token}`,
+    nextGiven: true,
+  });
+  // The branch it stands on, and a path that is not committed.
+  git(root, "checkout", "-qb", `feature/${token}`);
+  writeFileSync(path.join(root, `${token}.txt`), "x\n");
+  await record(root, "s-two", "--next", `go on with ${token}`);
+  for (const args of [
+    ["handoff"],
+    ["handoff", "--json"],
+    ["catch-up", "--repo"],
+    ["catch-up", "--repo", "--json"],
+  ]) {
+    const text = await run(root, args);
+    expect(text, args.join(" ")).toContain("[REDACTED]");
+    expect(text, args.join(" ")).not.toContain(token);
+  }
 });

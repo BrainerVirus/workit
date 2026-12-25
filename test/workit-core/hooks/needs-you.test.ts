@@ -16,7 +16,7 @@ import {
   recordRunAsks,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
-import { askOf, saysNothing } from "@/packages/workit-core/src/hooks/needs-reader";
+import { askOf, saysNothing, takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
 import { keepQuestions, parkAsk, recordAnswers } from "@/packages/workit-core/src/hooks/needs-you";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import {
@@ -601,10 +601,18 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
     "_a_,",
     "/_a",
     "x",
+    "Settled: a [a1b2c3]\n",
+    "[a1b2c3] ",
   ]) {
     const text = mark.repeat(Math.ceil(100_000 / mark.length));
     readable(text);
     saysNothing(text);
+    for (const end of [
+      `Settled: ${text}`,
+      `Settled: ${text}[a1b2c3]`,
+      `${text}\nSettled: a [a1b2c3]`,
+    ])
+      takeSettled(end);
     askOf(`${text}(I recommend: a)${text}`);
   }
   const { user, system } = process.cpuUsage(from);
@@ -1018,7 +1026,7 @@ test("Given an expired guess, When it is looked for, Then it is kept apart, newe
   expect(expired()).toEqual(["Should I send the mail?"]);
 });
 
-test("Given a note the agent got, When the person writes again, Then it is told again only for another open set, a guess about to expire, or after a compaction or a resume", () => {
+test("Given a note the agent got, When the person writes again, Then it is told again only for another open set, a guess about to expire, or after a resume; after a compaction the recap has told it", () => {
   const cwd = repo();
   const notes = () => {
     const note = told(CLAUDE, cwd).includes("catch-up");
@@ -1030,9 +1038,12 @@ test("Given a note the agent got, When the person writes again, Then it is told 
   answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
   // The set changed; the second message is the last one before the guess expires; then it is gone.
   expect([notes(), notes(), notes(), notes()]).toEqual([true, true, true, false]);
-  for (const source of ["compact", "resume"]) {
+  for (const [source, again] of [
+    ["compact", false],
+    ["resume", true],
+  ] as const) {
     send(CLAUDE, cwd, "session-start-compact", { source });
-    expect([notes(), notes()], source).toEqual([true, false]);
+    expect([notes(), notes()], source).toEqual([again, false]);
   }
 });
 

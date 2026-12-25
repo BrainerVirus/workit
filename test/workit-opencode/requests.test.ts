@@ -73,7 +73,6 @@ const boot = (
       session: async () => facts,
       models: async () => MODELS,
       answerBefore: async () => host.answer,
-      undone: async () => host.undone,
       generate: (prompt, model) => {
         calls.push({ prompt, model });
         return generate(prompt);
@@ -87,6 +86,8 @@ const boot = (
     host,
     ...requests,
     typed: async (sessionID: string, text: string, id: string) => {
+      // As the plugin does with what undo.ts tells it.
+      if (host.undone.length) void requests.undone(sessionID, host.undone);
       await requests.typed(sessionID, text, id);
       await requests.idle(sessionID);
     },
@@ -396,7 +397,8 @@ test("Given an undo that the host commits before the next message, Then its requ
   await prompt("add a menu", "msg_1");
   await until(() => words(root).length > 0);
   const revert = async (what: string) => {
-    emit({ type: `session.revert.${what}`, data: { sessionID: "ses_a" } });
+    const data = { sessionID: "ses_a", revert: { messageID: "msg_1" } };
+    emit({ type: `session.revert.${what}`, data });
     await Bun.sleep(30);
   };
   const listed = [{ id: "msg_1", type: "user", text: "add a menu" }];

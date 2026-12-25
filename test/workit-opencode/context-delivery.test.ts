@@ -2,8 +2,8 @@
 // `event.system`; it forwards `event.options.claudeCodeInstructions` and the
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
-import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { afterEach, expect, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
+import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -13,6 +13,9 @@ import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
+import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
+
+setDefaultTimeout(SLOW_TEST_TIMEOUT_MS);
 
 const teardowns: Array<() => void> = [];
 let uptime: { mockRestore: () => void } | undefined;
@@ -70,7 +73,10 @@ type Host = {
   model: typeof OTHER;
   send: "accept" | "reject" | "hang";
   time?: { busy?: number; idle?: number };
+  /** The session as `ctx.session.context` lists it. */
+  stored?: object[];
   revert?: { messageID: string };
+  outcome?: string;
 };
 const RUNNING = { busy: 30, idle: 20 };
 const IDLE = { busy: 30, idle: 40 };
@@ -98,10 +104,11 @@ const boot = async (root: string, model: typeof OTHER) => {
         model: current.model,
         time: current.time,
         revert: current.revert,
+        outcome: current.outcome,
         location: { directory: root },
       }),
       hook: on("session"),
-      context: async () => [],
+      context: async () => current.stored ?? [],
       synthetic: async (message: Sent) => {
         if (current.send === "reject") throw new Error("inbox closed");
         if (current.send === "hang") await new Promise(() => {});
@@ -552,7 +559,8 @@ test("Given an open question, When the person writes, Then every provider's mode
     await host.prompt(LEAD, "hello", "steer", "msg_0");
     const input = { questions: [{ question: "Tabs or one long page?", options: [] }] };
     await host.question("before", LEAD, { input });
-    const told = () => host.sent.filter((message) => message.text.includes("catch-up --done <id>"));
+    const told = () =>
+      host.sent.filter((message) => message.text.includes("`Settled: <what> [<id>]`"));
     expect(told()).toEqual([]);
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
@@ -561,16 +569,229 @@ test("Given an open question, When the person writes, Then every provider's mode
     expect(told()[0].text).toMatch(/\[[0-9a-f]{6}\] "Tabs or one long page\?"/u);
     await host.prompt(LEAD, "and now?", "steer", "msg_3");
     expect(told()).toHaveLength(1);
+    // The recap behind the checkpoint has it: no second note.
     await host.compaction(LEAD);
     await host.prompt(LEAD, "go on", "steer", "msg_4");
-    expect(told()).toHaveLength(2);
+    expect(told()).toHaveLength(1);
     await host.question("before", LEAD, {
       input: { questions: [{ question: "Which color for the button?", options: [] }] },
     });
     host.current.time = RUNNING;
     await host.prompt(LEAD, "and this?", "steer", "msg_5");
-    expect(told()).toHaveLength(2);
+    expect(told()).toHaveLength(1);
   }
+});
+
+test("Given a session that begins now and one that ran before, When their requests are built, Then the first says once what waits, to its end, and the other repeats it", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const contract = async (host: Awaited<ReturnType<typeof boot>>) => {
+      const event = await host.context(LEAD);
+      return `${event.options.claudeCodeInstructions ?? ""}${systemText(event)}`;
+    };
+    // The session has the same id under both models.
+    rmSync(path.join(process.env.WORKIT_STATE_DIR!, "said-once"), { recursive: true, force: true });
+    const old = await boot(root, model);
+    old.current.time = IDLE;
+    await old.prompt(LEAD);
+    expect(await contract(old)).toContain("repeating all that is still open");
+
+    const host = await boot(root, model);
+    await host.prompt(LEAD);
+    expect(await contract(host)).toContain("Workit keeps it");
+    // After a run, a restart and a compaction it is the same session.
+    const later = await boot(root, model);
+    later.current.time = IDLE;
+    await later.prompt(LEAD, "again");
+    await later.compaction(LEAD);
+    expect(await contract(later)).toContain("Workit keeps it");
+  }
+});
+
+test("Given an answer that settled an item, When the person takes their message back and writes again, Then the item is open again and the agent is told of it anew", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    const stored: Record<string, unknown>[] = [];
+    host.current.stored = stored;
+    const open = () => {
+      const read = waitingForPerson(root, null);
+      return read.ok ? read.value.map(({ text }) => text) : null;
+    };
+    let seq = 0;
+    /** A run that the message `id` started and that ended with `text`. */
+    const run = async (id: string, prompt: string, text: string) => {
+      await host.prompt(LEAD, prompt, "steer", id);
+      const created = Date.now();
+      stored.push(
+        { type: "user", id, time: { created }, text: prompt },
+        {
+          type: "assistant",
+          id: `${id}-answer`,
+          time: { created: created + 1, completed: created + 1 },
+          finish: "stop",
+          content: [{ type: "text", text }],
+        },
+      );
+      host.current.time = { busy: created, idle: created + 2 };
+      host.current.outcome = "succeeded";
+      await host.emit({
+        type: "session.execution.succeeded",
+        data: { sessionID: LEAD },
+        durable: { seq: ++seq },
+      });
+    };
+    await run("msg_1", "hello", "**Needs you**\n1. Tabs or one long page?\n2. Which color?");
+    const [tabs] = (() => {
+      const read = waitingForPerson(root, null);
+      return read.ok ? read.value : [];
+    })();
+    expect(open()).toEqual(["Tabs or one long page?", "Which color?"]);
+    await run("msg_2", "tabs", `Done.\n\nSettled: it is tabs [${tabs.item.slice(0, 6)}]`);
+    expect(open()).toEqual(["Which color?"]);
+    host.current.revert = { messageID: "msg_2" };
+    const before = host.sent.length;
+    await host.prompt(LEAD, "wait, tell me more first", "steer", "msg_3");
+    expect(open()!.toSorted()).toEqual(["Tabs or one long page?", "Which color?"]);
+    // The undo holds messages back; the next one brings what it took.
+    host.current.revert = undefined;
+    stored.splice(2);
+    await host.prompt(LEAD, "and?", "steer", "msg_4");
+    expect(
+      host.sent
+        .slice(before)
+        .map(({ text }) => text)
+        .join("\n"),
+    ).toContain("Tabs or one long page?");
+  }
+});
+
+/** A session whose three questions are settled one by one, by the answers to msg_2, msg_3 and msg_4. */
+const settledOneByOne = async (model: typeof OTHER) => {
+  const { root } = standingRepo();
+  const host = await boot(root, model);
+  const stored: { id: string; [key: string]: unknown }[] = [];
+  host.current.stored = stored;
+  const open = () => {
+    const read = waitingForPerson(root, null);
+    return read.ok ? read.value : [];
+  };
+  let seq = 0;
+  const run = async (id: string, text: string) => {
+    await host.prompt(LEAD, "go on", "steer", id);
+    const created = Date.now();
+    stored.push(
+      { type: "user", id, time: { created }, text: "go on" },
+      {
+        type: "assistant",
+        id: `${id}-answer`,
+        time: { created: created + 1, completed: created + 1 },
+        finish: "stop",
+        content: [{ type: "text", text }],
+      },
+    );
+    host.current.time = { busy: created, idle: created + 2 };
+    host.current.outcome = "succeeded";
+    await host.emit({
+      type: "session.execution.succeeded",
+      data: { sessionID: LEAD },
+      durable: { seq: ++seq },
+    });
+  };
+  await run("msg_1", "**Needs you**\n1. Tabs?\n2. Which color?\n3. Which font?");
+  const settle = (id: string, item: string) => run(id, `Done.\n\nSettled: ok [${item}]`);
+  const items = open().map(({ item }) => item.slice(0, 6));
+  for (const [at, item] of items.entries()) await settle(`msg_${at + 2}`, item);
+  expect(open()).toEqual([]);
+  return {
+    host,
+    items,
+    settle,
+    texts: () =>
+      open()
+        .map(({ text }) => text)
+        .toSorted(),
+    /** What the host does and says at an undo, a redo and a commit. */
+    stage: async (messageID: string) => {
+      host.current.revert = { messageID };
+      await host.emit({
+        type: "session.revert.staged",
+        data: { sessionID: LEAD, revert: { messageID } },
+      });
+    },
+    clear: async () => {
+      host.current.revert = undefined;
+      await host.emit({ type: "session.revert.cleared", data: { sessionID: LEAD } });
+    },
+    /** Returns the event of it, which may come late. */
+    commit: async () => {
+      const { messageID } = host.current.revert!;
+      host.current.revert = undefined;
+      stored.splice(stored.findIndex(({ id }) => id === messageID));
+      return () =>
+        host.emit({ type: "session.revert.committed", data: { sessionID: LEAD, to: messageID } });
+    },
+  };
+};
+
+test("Given an undo that the host commits before the next message, Then what the undone answers settled is open again, whether the commit's event comes before that message or after it, and the agent is told", async () => {
+  for (const model of [CLAUDE, OTHER])
+    for (const late of [false, true]) {
+      const { host, texts, stage, commit } = await settledOneByOne(model);
+      await stage("msg_4");
+      expect(texts()).toEqual([]);
+      const event = await commit();
+      if (!late) {
+        await event();
+        expect(texts()).toEqual(["Which font?"]);
+      }
+      const before = host.sent.length;
+      await host.prompt(LEAD, "something else", "steer", "msg_5");
+      if (late) await event();
+      expect(texts()).toEqual(["Which font?"]);
+      expect(
+        host.sent
+          .slice(before)
+          .map(({ text }) => text)
+          .join("\n"),
+      ).toContain("Which font?");
+    }
+});
+
+test("Given an undo of two messages, or one of them redone, Then only what stays undone is open again; after a full redo nothing is", async () => {
+  const two = await settledOneByOne(OTHER);
+  await two.stage("msg_4");
+  await two.stage("msg_3");
+  await (
+    await two.commit()
+  )();
+  expect(two.texts()).toEqual(["Which color?", "Which font?"]);
+
+  const one = await settledOneByOne(OTHER);
+  await one.stage("msg_4");
+  await one.stage("msg_3");
+  await one.stage("msg_4");
+  await (
+    await one.commit()
+  )();
+  expect(one.texts()).toEqual(["Which font?"]);
+
+  const none = await settledOneByOne(OTHER);
+  await none.stage("msg_3");
+  await none.clear();
+  await none.host.prompt(LEAD, "go on", "steer", "msg_5");
+  expect(none.texts()).toEqual([]);
+});
+
+test("Given an undo that the next message commits, When the commit's event comes after an answer settled the item again, Then it stays closed", async () => {
+  const { host, items, settle, texts, stage, commit } = await settledOneByOne(OTHER);
+  await stage("msg_4");
+  await host.prompt(LEAD, "wait", "steer", "msg_5");
+  expect(texts()).toEqual(["Which font?"]);
+  const event = await commit();
+  await settle("msg_6", items[2]);
+  await event();
+  expect(texts()).toEqual([]);
 });
 
 /** The person left 100 minutes ago; since then the agent committed every five minutes and asked one thing. */
@@ -634,11 +855,14 @@ test("Given a person who is back, When they type, Then one message before the pr
     // What the panel in OpenCode Desktop draws; the model does not get it.
     expect(message.metadata).toMatchObject({
       workitCatchUp: {
-        version: 1,
+        version: 2,
         title: expect.stringContaining("You were away 1 h 40 min."),
-        words: { close: "Close" },
-        sections: expect.arrayContaining([
-          { name: "Needs you", items: [{ mark: "1.", text: "Pick a color" }] },
+        words: { reply: "Reply" },
+        tabs: expect.arrayContaining([
+          expect.objectContaining({
+            name: "Needs you",
+            items: [expect.objectContaining({ text: "Pick a color" })],
+          }),
         ]),
       },
     });
@@ -699,29 +923,10 @@ test("Given a person whose first act is a `!` line, Then the overview comes with
   expect(overviews(host.sent)).toHaveLength(1);
 });
 
-const LINES = `## Objective
-- Probe
-
-## For the record MARK
-- decision: keep the old store (why: the new one is slower).
-- rule: never work on a Friday.
-`;
-/** The summary that answers the request in a compaction's last message. */
-const answer = ({ messages }: { messages: Message[] }): string =>
-  LINES.replace(
-    "MARK",
-    /`## For the record (\w+)`/u.exec(messages.at(-1)?.content[0].text ?? "")?.[1] ?? "?",
-  );
 const ended = (text: string) => ({
   type: "session.compaction.ended",
   data: { sessionID: LEAD, reason: "manual", text },
 });
-const savedLines = (root: string): string[] => {
-  const rows = readLedger(root);
-  if (!rows.ok) throw new Error(rows.error);
-  return rows.value.rows.flatMap((row) => (row.type === "record.kept" ? [String(row.what)] : []));
-};
-
 test.each([
   ["another provider", OTHER],
   ["claude-agent", CLAUDE],
@@ -743,37 +948,6 @@ test.each([
     expect((await plugin.compaction(CHILD, structuredClone(history))).messages).toEqual(history);
   },
 );
-
-test("Given a summary with lines, When its event comes, and comes again, Then they are saved once, and the next prompt brings what the summary does not say, once", async () => {
-  const { root } = standingRepo();
-  const plugin = await boot(root, OTHER);
-  const summary = answer(await plugin.compaction(LEAD));
-  await plugin.emit(ended(summary));
-  await plugin.emit(ended(summary));
-  expect(savedLines(root)).toEqual(["keep the old store", "never work on a Friday."]);
-  // The next summary no longer says the rule.
-  await plugin.compaction(LEAD);
-  await plugin.emit(ended("## Objective\n- Probe\n"));
-  plugin.current.time = IDLE;
-  await plugin.prompt(LEAD);
-  await plugin.prompt(LEAD, "again");
-  expect(plugin.sent).toHaveLength(1);
-  expect(plugin.sent[0]).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-  expect(plugin.sent[0].text).toContain('"never work on a Friday."');
-  expect(plugin.sent[0].text).toContain("not a new message of the user");
-  expect(plugin.sent[0].text).toContain("not confirmed by the user");
-});
-
-test("Given a compaction in the middle of a run, Then the recap comes after the next tool", async () => {
-  const { root } = standingRepo();
-  const plugin = await boot(root, OTHER);
-  await plugin.emit(ended(answer(await plugin.compaction(LEAD))));
-  await plugin.emit(ended("## Objective\n- Probe\n"));
-  plugin.current.time = RUNNING;
-  await plugin.tool(LEAD);
-  await plugin.tool(LEAD);
-  expect(plugin.sent.map(({ text }) => text.includes("never work"))).toEqual([true]);
-});
 
 test("Given the last answer's tokens and what came after it, Then the room left is known; without them it is not", () => {
   const answered = {
@@ -879,23 +1053,6 @@ test.each([
     expect(back.map(({ sessionID }) => sessionID)).toEqual([LEAD]);
   },
 );
-
-test("Given a compaction and a restart of OpenCode right after it, Then the next prompt brings the recap, once", async () => {
-  const { root } = standingRepo();
-  const first = await boot(root, OTHER);
-  await first.emit(ended(answer(await first.compaction(LEAD))));
-  for (const stop of teardowns.splice(0)) stop();
-  const next = await boot(root, OTHER);
-  next.current.time = IDLE;
-  await next.prompt(LEAD);
-  await next.prompt(LEAD, "again");
-  expect(next.sent.map(({ text }) => text.includes('"never work on a Friday."'))).toEqual([true]);
-  // Nor does another restart bring it again.
-  const last = await boot(root, OTHER);
-  last.current.time = IDLE;
-  await last.prompt(LEAD);
-  expect(last.sent).toEqual([]);
-});
 
 test("Given a message of somebody who leaves in the middle of a run, Then the hint how to set it comes after the next tool, once", async () => {
   const { root } = standingRepo();

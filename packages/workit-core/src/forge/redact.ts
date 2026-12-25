@@ -15,6 +15,14 @@ const TOKEN_PATTERNS: readonly RegExp[] = [
   // GitLab's session cookie.
   /\b_gitlab_session=[A-Za-z0-9%_-]{16,}/gu,
   /\bnpm_[A-Za-z0-9]{30,}/gu,
+  // YouTrack and Hub permanent tokens: `perm:user.name.secret`, `perm-….….…`.
+  /\bperm[:-][A-Za-z0-9+/=_-]{2,}\.[A-Za-z0-9+/=_-]{2,}\.[A-Za-z0-9+/=_-]{10,}/gu,
+  // SonarQube: user, project and global analysis tokens.
+  /\bsq[upa]_[0-9a-f]{40}/gu,
+  /\bhf_[A-Za-z0-9]{30,}/gu,
+  /\bpypi-[A-Za-z0-9_-]{50,}/gu,
+  /\bdo[opr]_v1_[0-9a-f]{64}/gu,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}/gu,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/gu,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu,
   /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/gu,
@@ -295,6 +303,16 @@ const USER_SECRET = new RegExp(
 /** Letters, a digit and a sign in one word: how passwords look. */
 const PASSWORD_LIKE =
   /(?<![^\s"'(])(?=[^\s]{0,40}[a-z])(?=[^\s]{0,40}\d)(?=[^\s]{0,40}[!$%^&])[\w!$%^&@*#.-]{6,40}(?![^\s"'),.;])/giu;
+
+/** redactText for each text in `value`, however deep, names of fields left as they are. */
+export const redactDeep = <Value>(value: Value): Value => {
+  if (typeof value === "string") return redactText(value) as Value;
+  if (Array.isArray(value)) return value.map(redactDeep) as Value;
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([name, each]) => [name, redactDeep(each)]),
+  ) as Value;
+};
 
 /** A word of a sentence: no digit, no sign and no capital inside, and not long. */
 const PLAIN = /^\p{L}\p{Ll}{0,18}[?.!:]*$/u;
