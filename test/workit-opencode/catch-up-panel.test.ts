@@ -507,6 +507,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     },
     Composer: {
       Submitted: signal("submitted"),
+      FocusChanged: signal("box-focus"),
       Quotable: () => is.quotable,
       Active: () => is.composer,
       Focus: note("focus the message box"),
@@ -2095,6 +2096,17 @@ test("Given a field that gets the keyboard late, Then the part asks for it until
   go(host, `reply-${ASK}`);
   for (let round = 0; round < 5; round += 1) await settle();
   expect(asked).toBe(3);
+  // The message box takes it while the field is open: the field takes it back, but not once it is closed.
+  host.draw("ses_a");
+  [asked, host.is.focus] = [0, false];
+  await host.fire("box-focus", true);
+  for (let round = 0; round < 5; round += 1) await settle();
+  expect(asked).toBe(3);
+  void host.fire("comment-key", "Escape");
+  [asked, host.is.focus] = [0, false];
+  await host.fire("box-focus", true);
+  await settle();
+  expect(asked).toBe(0);
 });
 
 test("Given a server that comes back, Then what was closed meanwhile goes without a turn; one whose part is late is asked again a few times", async () => {
@@ -2779,7 +2791,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "5270cbb82d3144d9bab3a30a1f479b8ce06885791787e0eebb3da4e467b8e561";
+const HASH = "93c25780183adeb02fcbc5567156e76f67c2b02374db8504bc81579816b56b17";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

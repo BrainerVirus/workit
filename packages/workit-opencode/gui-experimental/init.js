@@ -1068,6 +1068,21 @@ module.exports = plugin.defineWindow((ctx) => {
     stopReplying(own, isDropped);
     Popover.Close();
   };
+  /** Until the field has it, what is typed goes into the message box. */
+  const takeKeyboard = (own) => {
+    const isWaiting = () => replying === own && !comment.Focused();
+    task.spawn(async () => {
+      for (let nth = 0; nth < LOOKS && isWaiting(); nth += 1) {
+        comment.Focus();
+        await task.wait(LOOK);
+      }
+    });
+  };
+  // A press on the message box closes the field first: this is not the person's doing.
+  Composer.FocusChanged.Connect((isFocused) => {
+    const own = replying;
+    if (isFocused && own?.seen) task.defer(() => replying === own && Popover.IsOpen("quote") && takeKeyboard(own));
+  });
   const startReply = (sessionId, item, words) => {
     closeField();
     const before = marksOf(sessionId)[item.id];
@@ -1089,14 +1104,7 @@ module.exports = plugin.defineWindow((ctx) => {
     task.delay(1, () => {
       if (!own.seen) stopReplying(own);
     });
-    // Until then what is typed goes into the message box.
-    const isWaiting = () => replying === own && !comment.Focused();
-    task.spawn(async () => {
-      for (let nth = 0; nth < LOOKS && isWaiting(); nth += 1) {
-        comment.Focus();
-        await task.wait(LOOK);
-      }
-    });
+    takeKeyboard(own);
     changed.Fire();
   };
   /** Why no other answer to the item can be added; null when the message has none, or one that this window can replace. */
