@@ -68,6 +68,7 @@ import {
   type HostInstallCommand,
   runHostCommand,
 } from "./host-install";
+import { codexAgentsLauncher, plannedAgentsLauncher } from "../upgrade/codex-marketplace";
 import { serializeLike } from "./json-layout";
 
 // Setup preview + apply (WZ-04-WZ-09, WZ-13-WZ-15; CA-12, CA-14, CA-22, CA-23).
@@ -367,6 +368,9 @@ type HostOnlyInstallOptions = SetupPreviewOptions & {
   packageVersion?: string;
 };
 
+const codexHomeIn = ({ home, env }: Pick<ResolvedApply, "home" | "env">): string =>
+  env.CODEX_HOME ?? path.join(home, ".codex");
+
 const describeMutations = (
   mutations: SetupMutation[],
   res: ResolvedApply,
@@ -377,6 +381,9 @@ const describeMutations = (
     if (mutation.type === "install-host")
       diff.commands.push(
         ...mutation.commands.map((step) => [step.command, ...step.args].join(" ")),
+        ...(mutation.platform === "codex"
+          ? [`node ${plannedAgentsLauncher(codexHomeIn(res))} --install-agents`]
+          : []),
       );
     if (mutation.type !== "install-host" && mutation.type !== "register-platform") continue;
     diff.files.push(mutation.path);
@@ -547,6 +554,8 @@ export type ApplySetupOptions = {
   stateDir?: string;
   /** Injectable synchronous host runner; defaults to a bounded no-shell spawn. */
   runHostCommand?: HostCommandRunner;
+  /** The caller copies Codex's agent files itself. */
+  codexAgentsLater?: boolean;
   /**
    * The user at an interactive terminal outside an agent (default: both
    * stdio streams are TTYs and no agent marker is set): a workspaces.json
@@ -1163,6 +1172,25 @@ export function applySetupPreview(
           status: "Failed",
           detail:
             "the host command succeeded, but Workit registration was not found; inspect the host's native package list and retry",
+        });
+      }
+      // Codex plugins bring no agents of their own: this copies them, as doctor's fix does.
+      const launcher =
+        verified && mutation.platform === "codex" && !options.codexAgentsLater
+          ? codexAgentsLauncher(codexHomeIn(res))
+          : null;
+      if (launcher) {
+        const args = [launcher, "--install-agents"];
+        const purpose = "Copy the agents of the Workit Codex plugin";
+        const { exitCode, stderr } = run({ command: "node", args, purpose });
+        entries.push({
+          platform: "codex",
+          file: path.join(codexHomeIn(res), "agents"),
+          status: exitCode === 0 ? "Installed" : "Failed",
+          detail:
+            exitCode === 0
+              ? `${purpose} (${args.join(" ")})`
+              : `run node ${JSON.stringify(launcher)} --install-agents, then start a new Codex session: ${stderr || `exit ${exitCode}`}`,
         });
       }
       continue;

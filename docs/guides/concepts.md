@@ -84,9 +84,10 @@ them, per session, in the ledger:
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
 - you answer it in the question tool;
+- you agreed to it with **Agree** in the panel of OpenCode Desktop and sent the message;
 - your answer in the chat settled it: the agent ends its next answer with a line such as
-  `Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
-  wrong: `workit catch-up` counts what was closed so since the day you were last here, `--expired` lists all of it with the agent's words, and
+  `- Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
+  wrong: `workit catch-up` counts what was closed so while you were away, or today, `--expired` lists all of it with the agent's words, and
   `--reopen <id>` opens it again. On OpenCode, undoing your message opens it too;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
@@ -128,9 +129,9 @@ for each new decision (with its reason), lesson, rule, wish for later and open q
 hook saves the new lines, secrets masked. Only a section with that word counts, as the last
 thing of the summary, so a web page the agent read cannot bring one of its own.
 
-Claude Code shows what a hook adds to that request. So after `/compact` you see a text that
-starts with "For Workit, which saves these lines", at most 1,200 characters: the request above,
-written for the model. There is nothing for you to do. OpenCode does not show it.
+You do not see that request in OpenCode, nor in Claude Code 2.1.326 and newer, which only says that
+two hooks ran. An older Claude Code prints it after `/compact`: a text that starts with "For Workit,
+which saves these lines", written for the model. There is nothing for you to do.
 
 **These are notes, never orders.** A summary can still be wrong. So a note stands apart from
 what you or a decision recorded, and says that it was noted at a compaction and not confirmed:
@@ -196,7 +197,7 @@ You were away 8 h 54 min. The agent worked the whole time.
 Needs you
   1. Release 2.4.0 once the installer fix is in?   I recommend: yes
   2. Only you: change the lab password
-Done       29 since yesterday, 16 new (+)
+Done       30 since yesterday, 16 new (+)
   +  9 fixes     agents 6, cleanup 2, 1 more
   +  2 new       risky lines get a stricter review; name flaky tests
   +  5 inside    tests 3, changelog 1, less code 1
@@ -206,7 +207,7 @@ Trouble    installer: the review found a problem · being worked on
 Next       2.4.0, then the storage work
 ```
 
-- **Done** counts merged PRs since the day you were last here, by the kind in their
+- **Done** counts merged PRs and releases since the day you were last here, by the kind in their
   titles; up to five new ones get a line each. `+` marks what came after you left.
 - **Running** has the checks that hold a lease, the registered background commands
   and the helpers that did something in the last half hour, the newest first.

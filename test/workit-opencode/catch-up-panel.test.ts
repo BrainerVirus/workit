@@ -139,7 +139,7 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
       acts: [
         {
           label: "Agree",
-          say: "Agreed with the recommendation: yes, today",
+          say: "Agreed with the recommendation: yes, today [a1b2c3]",
           card: "Agreed",
           main: true,
         },
@@ -350,8 +350,8 @@ test("Given one question in two wordings, or two of one title, Then a row has th
   // Two different choices are two rows, each with its own Agree.
   const two = rows([cli, "Apache"], [server, "MIT"]);
   expect(two.map(({ acts }) => acts![0].say)).toEqual([
-    "Agreed with the recommendation: Apache",
-    "Agreed with the recommendation: MIT",
+    "Agreed with the recommendation: Apache [a1b2c3]",
+    "Agreed with the recommendation: MIT [b1b2c3]",
   ]);
   // Told again it is one, whatever was recommended before.
   const [again, ...none] = rows(
@@ -941,7 +941,7 @@ test("Given a question with a recommendation, When the person agrees, Then both 
       "note",
       {
         title: "Agreed · Workit",
-        text: "Release 2.4.0?\nAgreed with the recommendation: yes, today",
+        text: "Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]",
       },
     ],
     ["focus the message box"],

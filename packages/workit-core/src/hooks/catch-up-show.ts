@@ -93,18 +93,26 @@ const ownOf = (state: CatchUp): Overview | null => {
  * What the person sees now that they typed at `at` (`recordPersonSeen`): the catch-up
  * when they are back, else what this session asks when only another window showed one;
  * null when there is nothing to show. `hostStart`: when the process that runs
- * the agents started (epoch ms), where it is this one.
+ * the agents started (epoch ms), where it is this one. `closing`: items that this message settles.
  */
 export function overviewOnReturn(
   input: HookInput,
   at: PersonHere | null,
-  { hostStart, limitMs = LIMIT_MS }: { hostStart?: number; limitMs?: number } = {},
+  {
+    hostStart,
+    limitMs = LIMIT_MS,
+    closing = [],
+  }: { hostStart?: number; limitMs?: number; closing?: readonly string[] } = {},
 ): Overview | null {
   try {
     if (!at || catchUpMode() === "off") return null;
     const until = Date.now() + limitMs;
     const { session, store } = at;
     const options = { session, env: process.env, running: runningChecks, until };
+    const without = (state: CatchUp): CatchUp => ({
+      ...state,
+      needsYou: state.needsYou.filter(({ item }) => !closing.includes(item)),
+    });
     const returned = (): Overview | null => {
       const read = readReturn(input.cwd, {
         ...options,
@@ -112,7 +120,7 @@ export function overviewOnReturn(
         stops: [bootedAt(), ...(hostStart === undefined ? [] : [hostStart])],
       });
       if (!read.ok || !read.value?.away) return null;
-      const overview = overviewOf(read.value, read.value.away);
+      const overview = overviewOf(without(read.value), read.value.away);
       if (Date.now() > until || !claimAbsence(store, read.value.away.from)) return null;
       noteShown(input, at);
       return overview;
@@ -120,7 +128,7 @@ export function overviewOnReturn(
     const unread = (): Overview | null => {
       const shown = Math.floor(fs.statSync(shownStamp(store)).mtimeMs);
       const read = readCatchUp(input.cwd, options);
-      const overview = read.ok ? ownOf({ ...read.value, away: null }) : null;
+      const overview = read.ok ? ownOf(without({ ...read.value, away: null })) : null;
       return overview && Date.now() <= until && claim(store, `${shown}-${idOf(session)}`)
         ? overview
         : null;

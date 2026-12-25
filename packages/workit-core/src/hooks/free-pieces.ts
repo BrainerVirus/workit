@@ -18,17 +18,21 @@ const merged = (row: StoredRow): boolean =>
 /** At most this many are named. */
 const PIECES = 3;
 
+/** Whether something parked blocks one of these names. */
+const blocker = (parked: readonly OpenAsk[]) => {
+  const blocked = new Set(parked.flatMap(({ piece }) => (piece ? [piece.toLowerCase()] : [])));
+  return (...names: string[]): boolean => names.some((name) => blocked.has(name.toLowerCase()));
+};
+
 /**
- * What the lead `session` can go on with, first to last: slices of its plans
- * that nobody began, whose dependencies landed (or, for a stacked one, passed a
- * review of another session) and that nothing parked blocks; else the recorded
- * next step, quoted.
+ * Slices of the plans of the lead `session` that nobody began, whose dependencies
+ * landed (or, for a stacked one, passed a review of another session) and that
+ * nothing parked blocks.
  */
-export const freePieces = (cwd: string, session: string, parked: readonly OpenAsk[]): string[] => {
+export const freeSlices = (cwd: string, session: string, parked: readonly OpenAsk[]): string[] => {
   const store = resolveStore(cwd);
   if (store instanceof Error) return [];
-  const blocked = new Set(parked.flatMap(({ piece }) => (piece ? [piece.toLowerCase()] : [])));
-  const blocks = (...names: string[]) => names.some((name) => blocked.has(name.toLowerCase()));
+  const blocks = blocker(parked);
   const plans = readPlans(store.dir).filter(({ leads }) => leads.includes(session));
   const read = pieceRows(cwd, new Set(plans.flatMap(({ branches }) => branches)));
   if (!read.ok) return [];
@@ -55,10 +59,16 @@ export const freePieces = (cwd: string, session: string, parked: readonly OpenAs
         : [],
     );
   });
-  if (free.length) return free.slice(0, PIECES).map((id) => `slice ${cut(quoted(id), 60)}`);
+  return free.slice(0, PIECES).map((id) => `slice ${cut(quoted(id), 60)}`);
+};
+
+/** What the lead `session` can go on with, first to last: its free slices, else the recorded next step, quoted. */
+export const freePieces = (cwd: string, session: string, parked: readonly OpenAsk[]): string[] => {
+  const slices = freeSlices(cwd, session, parked);
+  if (slices.length) return slices;
   const step = lastStep(cwd, session);
   const next = step.ok ? step.value : null;
-  return next && !blocks(next.branch ?? "")
+  return next && !blocker(parked)(next.branch ?? "")
     ? [`the recorded next step "${cut(quoted(redactProse(str(next.next) ?? "")), 120)}"`]
     : [];
 };

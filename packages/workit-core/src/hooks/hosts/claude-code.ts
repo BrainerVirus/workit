@@ -36,6 +36,7 @@ import {
   optionalText,
   writeTargets,
 } from "./fields";
+import { RECORD_HEAD } from "../record-lines";
 
 type ClaudeHookEvent =
   | "SessionStart"
@@ -332,6 +333,8 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
         event: {
           kind: "compact.pre",
           trigger: value.trigger === "manual" ? "manual" : "auto",
+          // The plugin's mod put them there (hooks/register.tsx).
+          isAsked: optionalText(value.custom_instructions)?.includes(RECORD_HEAD) === true,
         },
       };
     case "PostCompact":
@@ -369,8 +372,8 @@ const CONTEXT_EVENTS = new Set([
  * yielded as the input to run).
  */
 const renderDecision = (decision: HookDecision, native: string | null): RenderedHook => {
-  // Whatever it prints becomes an instruction, an empty JSON object too.
-  if (native === "PreCompact")
+  // Whatever it prints becomes an instruction, an empty JSON object too, and the person sees it at `/compact`.
+  if (native === "PreCompact" || native === "PostCompact")
     return { json: {}, text: decision.kind === "instructions" ? decision.text : "", exitCode: 0 };
   if (
     (decision.kind === "rewrite" || decision.kind === "update-input") &&

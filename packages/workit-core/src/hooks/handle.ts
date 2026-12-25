@@ -372,9 +372,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         ? null
         : `Workit cannot gate file writes on ${descriptor.label} (no pre-write hook): before-write requirements (an open product choice, a missing plan) are advisory here, so settle them before editing.`;
       const addendum = [deps.addendum, advisory].filter(Boolean).join("\n") || null;
-      const { text: recap, whole } =
-        event.source === "compact" ? recapAfterCompaction(input) : { text: "", whole: false };
-      if (recap && whole) toldByRecap(input);
+      const { text: recap, open } =
+        event.source === "compact" ? recapAfterCompaction(input) : { text: "" };
+      if (recap && open) toldByRecap(input, open);
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
@@ -671,7 +671,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return { kind: "context", text: away ? `${text}\n${away}` : text };
     }
     case "compact.pre": {
-      const text = compactionRequest(input);
+      const text = event.isAsked ? null : compactionRequest(input);
       return text ? { kind: "instructions", text } : NONE;
     }
     case "compact.post":

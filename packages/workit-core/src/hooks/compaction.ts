@@ -16,7 +16,7 @@ import { noteRows, sessionAskRows } from "../ledger-queries";
 import { askedIn, quoted, shortId, lastAskedFirst } from "../needs-you";
 import { currentBranch } from "../git/rev";
 import { askKey, askOf } from "./needs-reader";
-import { freePieces } from "./free-pieces";
+import { freeSlices } from "./free-pieces";
 import { cut } from "./needs-you";
 import { atLead, personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
@@ -220,10 +220,10 @@ export function keepRecap(input: HookInput, recap: KeptRecap): void {
   }
 }
 
-/** The slices of the session's plans that nobody began and no open question blocks; the recorded step is in the state. */
-const freeSlices = (cwd: string, session: string, open: CatchUp["needsYou"]): string[] => {
+/** The recap does without them when the plans cannot be read; the recorded step is in the state. */
+const slicesOf = (cwd: string, session: string, open: CatchUp["needsYou"]): string[] => {
   try {
-    return freePieces(cwd, session, open).filter((piece) => piece.startsWith("slice "));
+    return freeSlices(cwd, session, open);
   } catch {
     return [];
   }
@@ -261,12 +261,12 @@ const UNREAD =
  * for word is left out, but for what runs and what is asked, which always come
  * with their ids. `host`: what the host says is at work. `later`: the part that
  * was missing the first time. Not `whole`: the ledger could not be read, and the
- * text has what the host says and how to ask for the rest.
+ * text has what the host says and how to ask for the rest. `open`: the items that wait, for `toldByRecap`.
  */
 export function recapAfterCompaction(
   input: HookInput,
   { summary, host, later = false }: { summary?: string; host?: HostWork; later?: boolean } = {},
-): { text: string; whole: boolean } {
+): { text: string; whole: boolean; open?: string[] } {
   const at = personSession(input);
   const own = host && masked(host);
   const textOf = (lines: readonly string[]): string =>
@@ -285,11 +285,15 @@ export function recapAfterCompaction(
       const lines = recapLines(state, "compacted", null, {
         since: readAsked(askedFile(input, at)).at,
         summary,
-        slices: freeSlices(input.cwd, at.session, state.needsYou),
+        slices: slicesOf(input.cwd, at.session, state.needsYou),
         elsewhere: elsewhere(input.cwd, at.session, until),
         ...(own ? { host: own } : {}),
       });
-      return { text: textOf(lines), whole: true };
+      return {
+        text: textOf(lines),
+        whole: true,
+        open: state.needsYou.map(({ item }) => item),
+      };
     }
   } catch {
     // As when it took too long.
