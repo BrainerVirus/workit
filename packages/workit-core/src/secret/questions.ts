@@ -70,6 +70,8 @@ export const createSecretQuestions = (times: SecretTimes = SECRET_TIMES) => {
       const { name, why, asker, command, cwd, env } = question;
       return { name, why, asker, command, cwd, env, key: question.key.toString("hex") };
     },
+    /** Nothing here can show it. */
+    noField: (id: string): void => open.get(id)?.settle({ kind: "no_field" }),
     /** A field shows it, or it is over. */
     taken: (id: string): boolean => open.get(id)?.key !== null,
     /** `value` undefined: the person declined. False when it reached nothing. */

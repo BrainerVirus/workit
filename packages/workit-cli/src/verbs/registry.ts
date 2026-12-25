@@ -1437,6 +1437,24 @@ export const VERBS: readonly VerbEntry[] = [
     load: () => import("./requests"),
   },
   {
+    name: "secret",
+    group: "delivery",
+    usage: "workit secret run",
+    summary: "Run one command that needs a password or a login code",
+    subcommands: [
+      {
+        name: "run",
+        usage: 'workit secret run --name "<what>" --why "<reason>" [--env <VAR>] -- <command>',
+        summary:
+          "The user types the password, token or login code into a hidden field on a page of this machine; only this command gets it, once, on stdin or in the variable; its output comes back masked",
+      },
+    ],
+    examples: [
+      'workit secret run --name "npm login code" --why "npm publish asks for it" --env NPM_CONFIG_OTP -- npm publish',
+    ],
+    load: () => import("./secret"),
+  },
+  {
     name: "away",
     group: "delivery",
     usage:
