@@ -37,6 +37,7 @@ const EN = {
   yours: "Your reply",
   edit: "Edit",
   quoted: "In your message",
+  refused: "The message box does not take it now. Your words stay here",
 };
 type PanelWords = typeof EN;
 const WORDS: Readonly<Record<string, PanelWords>> = {
@@ -57,6 +58,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     yours: "Tu respuesta",
     edit: "Editar",
     quoted: "En tu mensaje",
+    refused: "El mensaje no lo acepta ahora. Tus palabras quedan aquí",
   },
   pt: {
     small: "Deixar menor",
@@ -75,6 +77,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     yours: "Sua resposta",
     edit: "Editar",
     quoted: "Na sua mensagem",
+    refused: "A mensagem não aceita isso agora. Suas palavras ficam aqui",
   },
 };
 
