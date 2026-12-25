@@ -198,6 +198,8 @@ test("Given an error of a provider, Then the reason is its code or name and firs
     ["TypeError: fetch failed", "TypeError: fetch failed"],
     ["connect ECONNREFUSED 127.0.0.1:80", "connect ECONNREFUSED"],
     ["Overloaded", "Overloaded"],
+    ["Request timed out.", "Request timed out"],
+    ["Timed out after 120000ms", "Timed out"],
     ['API Error: 400 {"type":"error","message":"my diary"}', "API Error: 400"],
     ["", ""],
   ])
