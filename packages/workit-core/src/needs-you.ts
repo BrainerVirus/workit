@@ -39,6 +39,8 @@ export type OpenAsk = {
   settled?: string;
   /** When that was. */
   settledAt?: string;
+  /** When it was hidden: left out, forgotten, or a guess that expired. */
+  hiddenAt?: string;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -244,12 +246,13 @@ const track = (rows: readonly StoredRow[]) => {
   const open = new Map<string, Tracked>();
   const settled = new Map<string, Tracked>();
   const done = new Map<string, Tracked>();
-  const fold = (ask: Tracked): void => {
-    open.delete(ask.item);
-    expired.set(ask.item, { ...ask, expiring: false, answered: true });
-  };
   for (const row of rows) {
     const item = text(row.item);
+    const hide = (ask: Tracked): void => {
+      open.delete(ask.item);
+      expired.set(ask.item, { ...ask, hiddenAt: row.at });
+    };
+    const fold = (ask: Tracked): void => hide({ ...ask, expiring: false, answered: true });
     const own = (ask: Tracked): boolean => ask.session === row.actor.session;
     if (row.type === "person.seen") {
       for (const ask of open.values()) {
@@ -260,8 +263,7 @@ const track = (rows: readonly StoredRow[]) => {
         if (stale(ask) || forgotten(ask)) fold(ask);
         ask.expiring = ask.via === "text" && ask.turns === UNSURE_TURNS;
         if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
-        open.delete(ask.item);
-        expired.set(ask.item, ask);
+        hide(ask);
       }
     } else if (row.type === "needs.settled") {
       if (!item) continue;

@@ -177,8 +177,14 @@ export const fakeHost = async (
       await hooks.get("session.compaction")!(event);
       return event;
     },
-    prompt: async (text: string, messageID: string, delivery = "steer") =>
-      hooks.get("session.prompt")!({ sessionID: lead, messageID, prompt: { text }, delivery }),
+    prompt: async (text: string, messageID: string, delivery = "steer", metadata?: object) =>
+      hooks.get("session.prompt")!({
+        sessionID: lead,
+        messageID,
+        prompt: { text },
+        delivery,
+        metadata,
+      }),
     /** A request that the provider refused; the event as the plugin leaves it. */
     refuse: async (
       ran: Record<string, unknown>,

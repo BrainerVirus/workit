@@ -26,7 +26,7 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
-import { twinsOf } from "./hooks/needs-likeness";
+import { isSameAsk, twinsOf } from "./hooks/needs-likeness";
 import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
@@ -112,10 +112,10 @@ export type CatchUp = {
   /**
    * Seen from one session: the others of the repository in which something waits that the
    * person was not told since they are back, the newest first. `text`: its first question,
-   * `at`: when its newest was first asked.
+   * `count`: its questions that neither this session nor a newer one of these asks, `at`: when its newest was first asked.
    */
   elsewhere: { text: string; count: number; at: string }[];
-  /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
+  /** The probably answered, and guesses no answer repeated, hidden in this time; counted, listed only when asked for. */
   expired: OpenAsk[];
   /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
   settled: OpenAsk[];
@@ -571,13 +571,14 @@ type Scope = {
   until: number;
   /** When all work of the agents ended at once: the machine, or the host they run in, started again. */
   stops: readonly number[];
+  isReturn?: boolean;
 };
 
 const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, here: shower, back, since, left: announced, now, until, stops }: Scope,
+  { session, here: shower, back, since, left: announced, now, until, stops, isReturn }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -590,7 +591,15 @@ const build = (
   };
   const rows = lead === null ? read.rows : read.rows.filter((row) => own(row.actor.session));
   // Here is here, whichever session of the repository the person typed in.
-  const absence = since === null ? absenceOf(read.seen, now, announced) : null;
+  const last = since === null ? absenceOf(read.seen, now, announced) : null;
+  // A session that began after the return had no part in it.
+  const isLater =
+    last !== null &&
+    session !== null &&
+    announced === undefined &&
+    !isReturn &&
+    (read.begun.get(session) ?? now) > last.to;
+  const absence = isLater ? null : last;
   const here = absence?.from ?? null;
   // From the day the person was last here.
   const wanted = since ?? dayOf(here ?? now);
@@ -709,7 +718,7 @@ const build = (
             absence.to - work.last <= STEP_MS &&
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
-    ...waitingAt(read, { session, here: shower, back, now, since: wanted }),
+    ...waitingAt(read, { session, here: shower, back, now, since: here ?? wanted }),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -811,7 +820,7 @@ const waiting = (rows: readonly StoredRow[], session: string | null, since: numb
     );
   return {
     needsYou: own(open),
-    expired: own(expired),
+    expired: own(expired.filter(({ hiddenAt = "" }) => ms(hiddenAt) >= since)),
     settled: own(settled.filter((ask) => worthALook(ask, since))),
   };
 };
@@ -841,7 +850,7 @@ const waitingAt = (
     if (!of || of === here || ask.via === "text") continue;
     if (now - (typed.get(of) ?? 0) <= TYPED_MS) others.set(of, [...(others.get(of) ?? []), ask]);
   }
-  const elsewhere = [...others].flatMap(([of, own]) => {
+  const untoldIn = ([of, own]: [string, OpenAsk[]]) => {
     const last = typed.get(of) ?? 0;
     // The message is recorded a moment before the catch-up shows.
     const untold = last < back - SHOWN_MS ? own : own.filter(({ at }) => ms(at) > last);
@@ -849,14 +858,25 @@ const waitingAt = (
       .map((ask) => ask.at)
       .toSorted()
       .at(-1);
-    return at === undefined
-      ? []
-      : [{ text: redactProse(untold[0].text), count: twinsOf(untold).length, at }];
-  });
+    return at === undefined ? [] : [{ untold, at }];
+  };
+  const needsYou = all.needsYou.filter((ask) => !others.has(ask.session ?? ""));
+  // What this one asks too, or another of them, is one question.
+  const told = [...needsYou];
+  const elsewhere = [...others]
+    .flatMap(untoldIn)
+    .toSorted((a, b) => b.at.localeCompare(a.at))
+    .flatMap(({ untold, at }) => {
+      const own = twinsOf(untold).filter(
+        (row) => !row.some((ask) => told.some((each) => isSameAsk(each, ask))),
+      );
+      told.push(...untold);
+      return own.length ? [{ text: redactProse(own[0][0].text), count: own.length, at }] : [];
+    });
   return {
     ...all,
-    needsYou: all.needsYou.filter((ask) => !others.has(ask.session ?? "")),
-    elsewhere: elsewhere.toSorted((a, b) => b.at.localeCompare(a.at)),
+    needsYou,
+    elsewhere,
   };
 };
 
@@ -926,6 +946,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
           until,
           stops,
           left: options.left,
+          isReturn: options.isReturn,
         }),
     },
   };

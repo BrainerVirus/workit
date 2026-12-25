@@ -441,12 +441,16 @@ export const readList = (text: string, mask = same): AskList | null => {
 };
 
 /**
- * `Settled: license is MIT [a1b2c3]`: what an answer settled, and at the end of
- * the line the id that its note gave. Only the form is read, never the words: a
+ * `- Settled: license is MIT [a1b2c3]`: what an answer settled, and at the end of
+ * the line the id that its note gave. As a list, since Markdown joins plain lines
+ * into one paragraph; both are read. Only the form is read, never the words: a
  * list of words that say "still open" has no end in any language, and a question
  * that closes wrongly is lost, while one that stays is only shown again.
  */
-const SETTLED = /^ {0,3}(\*\*|__|)settled(?::\1|\1:) *(\S.*?) *\[`?([0-9a-f]{6})`?\][ *_]*$/i;
+const SETTLED =
+  /^ {0,3}(?:(?:[-*+•]|\d{1,2}[.)]) {1,3})?(\*\*|__|)settled(?::\1|\1:) *(\S.*?) *\[`?([0-9a-f]{6})`?\][ *_]*$/i;
+/** One that begins so and is wrong in its form closes nothing, and says nothing about the others. */
+const SETTLED_START = /^ {0,3}(?:(?:[-*+•]|\d{1,2}[.)]) {1,3})?(\*\*|__|)settled(?::\1|\1:)/i;
 const ANY_ID = /(?<![\p{L}\p{N}])[0-9a-f]{6}(?![\p{L}\p{N}])/iu;
 /** A line for the person is short; a longer one is something else. */
 const SETTLED_MAX = 400;
@@ -458,23 +462,25 @@ const settledIn = (line: string): Closing | null => {
   return id && !ANY_ID.test(words) ? { id: id.toLowerCase(), words } : null;
 };
 
-/** What the last lines of an answer settle, one item each, and the answer without them. */
+/** What the last lines of an answer settle, one item each, and the answer without them. Each is judged by itself. */
 export const takeSettled = (text: string): { closed: Closing[]; text: string } => {
   const lines = text.trimEnd().split("\n");
   const closed: Closing[] = [];
+  const wrong: string[] = [];
   let end = lines.length;
   for (; end > 0; end--) {
     const line = lines[end - 1].replace(/\r$/, "");
     const found = settledIn(line);
-    if (!found && line.trim()) break;
     if (found) closed.unshift(found);
+    else if (SETTLED_START.test(line)) wrong.unshift(line);
+    else if (line.trim()) break;
   }
   const above = lines.slice(0, end);
   // In a code block that never ends, or in the paragraph of a quote.
   const fences = above.filter((line) => /^\s*(?:`{3}|~{3})/.test(line)).length;
   const quote = /^\s*>/.test(above.at(-1) ?? "") && lines[end]?.trim() !== "";
   if (!closed.length || fences % 2 || quote) return { closed: [], text };
-  return { closed, text: above.join("\n") };
+  return { closed, text: [...above, ...wrong].join("\n") };
 };
 
 /** `text` with a line break before each item, and none elsewhere. */

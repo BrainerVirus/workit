@@ -53,6 +53,7 @@ import {
 import {
   injectSkillNudge,
   notTold,
+  observeAgreed,
   observeAnswer,
   observePerson,
   observeQuestion,
@@ -419,17 +420,22 @@ const setup = async (ctx: Context): Promise<() => void> => {
   /** What the person takes back closed nothing and asked for nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
     async (sessionID) => await ctx.session.context({ sessionID }),
-    async (sessionID, { ids, since }) => {
+    async (sessionID, undone) => {
       const session = await sessionFacts(ctx, sessionID);
       if (!session || !sameWorkspace(root, session.directory)) return;
-      observeUndo(root, session, since);
-      void requests.undone(sessionID, ids);
+      observeUndo(root, session, undone);
+      void requests.undone(sessionID, undone.ids);
     },
   );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
-    prompt?: { text: string; delivery: "steer" | "queue"; messageID?: string },
+    prompt?: {
+      text: string;
+      delivery: "steer" | "queue";
+      messageID: string;
+      metadata?: unknown;
+    },
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
@@ -438,6 +444,9 @@ const setup = async (ctx: Context): Promise<() => void> => {
         observeStart(root, session);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
+      // Before the catch-up and the note: neither tells what the person just agreed to.
+      if (session && prompt && sameWorkspace(root, session.directory))
+        observeAgreed(root, session, prompt);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session && prompt) away.typed(session, prompt.text);
@@ -703,6 +712,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
+      metadata: event.metadata,
     });
     // After what an undo took back, which the look above tells.
     await requests.typed(sessionID, event.prompt.text, String(event.messageID));

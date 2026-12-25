@@ -628,6 +628,8 @@ export type RecentWork = {
   seen: number[];
   /** When the person last typed in each session (epoch ms), of any age. */
   typed: Map<string, number>;
+  /** The first sign of each session that was read (epoch ms). */
+  begun: Map<string, number>;
   /** When the rows start, where that is later than the wanted time. */
   from: number | null;
 };
@@ -844,6 +846,7 @@ export const recentWork = (
           checked: [],
           seen: [],
           typed: new Map(),
+          begun: new Map(),
           from: null,
         },
       };
@@ -855,9 +858,12 @@ export const recentWork = (
     // The wanted time is a guess until the person's last absence is known.
     const typed = new Map<string, number>();
     const old = olderRows(fd, begin, byFact, wanted([]) === floor, until, typed);
-    for (const row of rows)
-      if (row.type === "person.seen" && row.actor.session)
-        typed.set(row.actor.session, Date.parse(row.at));
+    const begun = new Map(typed);
+    for (const { type, actor, at } of rows) {
+      if (!actor.session) continue;
+      if (!begun.has(actor.session)) begun.set(actor.session, Date.parse(at));
+      if (type === "person.seen") typed.set(actor.session, Date.parse(at));
+    }
     const past = old.flatMap((row) => (row.type === "person.seen" ? [Date.parse(row.at)] : []));
     const seen = [...past, ...steps.seen];
     const late = !steps.whole || wanted(seen) < floor;
@@ -870,6 +876,7 @@ export const recentWork = (
         checked,
         seen,
         typed,
+        begun,
         from: late ? reached : null,
       },
     };

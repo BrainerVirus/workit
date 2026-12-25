@@ -16,6 +16,8 @@ import {
   type Recapped,
   type Overview,
 } from "@workit-dev/core/hooks";
+import { closeAgreed, reopenAgreed } from "@workit-dev/core/src/catch-up-agreed";
+import type { Undone } from "./undo";
 
 const hookInput = (root: string, sessionID: string, subagent: boolean): HookInput => ({
   host: "opencode",
@@ -44,6 +46,14 @@ export const observeSkillLoad = (
 /** A session's first prompt, before anything is noted of it: the rule it starts with. Never throws. */
 export const observeStart = (root: string, session: { id: string; parentID?: string }): void =>
   markSaidOnce(hookInput(root, session.id, session.parentID !== undefined));
+
+/** The cards of **Agree** in the person's message settle their questions. Never throws. */
+export const observeAgreed = (
+  root: string,
+  session: { id: string; parentID?: string },
+  { metadata, messageID }: { metadata?: unknown; messageID: string },
+): void =>
+  closeAgreed(hookInput(root, session.id, session.parentID !== undefined), metadata, messageID);
 
 /**
  * The person typed a message, a command or a `!` line (never in a child
@@ -75,14 +85,15 @@ export const openForPerson = (
     recapped,
   );
 
-/** The person took back their message of `since` and what followed: it closed nothing, and the agent lost what it was told. Never throws. */
+/** The person took back their message of `since`, one of `ids`, and what followed: it closed nothing, and the agent lost what it was told. Never throws. */
 export const observeUndo = (
   root: string,
   session: { id: string; parentID?: string },
-  since: number | null,
+  { ids, since }: Undone,
 ): void => {
   const input = hookInput(root, session.id, session.parentID !== undefined);
   reopenSince(input, since);
+  reopenAgreed(input, ids);
   forgetNote(input);
 };
 

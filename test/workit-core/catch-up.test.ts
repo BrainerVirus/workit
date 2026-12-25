@@ -8,7 +8,7 @@ import path from "node:path";
 import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { groupMerges, type Merged } from "@/packages/workit-core/src/catch-up-done";
-import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { personLines, returnLine } from "@/packages/workit-core/src/catch-up-person";
 import { personTabs } from "@/packages/workit-core/src/catch-up-tabs";
 import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
@@ -189,7 +189,7 @@ test("Given a night with many merges, Then Done is grouped, the older part is on
 Needs you
   1. Release 2.4.0 once the installer fix is in?   I recommend: yes
   2. Only you: change the lab password
-Done       29 since yesterday, 16 new (+)
+Done       30 since yesterday, 16 new (+)
   +  9 fixes     agents 6, cleanup 2, 1 more
   +  2 new       risky lines get a stricter review; name flaky tests
   +  5 inside    tests 3, changelog 1, less code 1
@@ -342,7 +342,7 @@ test("Given a loose title, a revert, a release and 50 merges, Then each merge is
     ),
   );
   expect(text).toContain(
-    "Done       50 today, all new (+)\n  + 3.0.0 released\n  + 20 fixes     setup 20\n",
+    "Done       51 today, all new (+)\n  + 3.0.0 released\n  + 20 fixes     setup 20\n",
   );
   expect(text).toContain("  +  2 undone    a flag; a repair\n");
 });
@@ -747,6 +747,83 @@ test("Given questions in other sessions, When one session's view is made, Then i
   expect(viewOf([...base, ...old]).state.elsewhere).toHaveLength(1);
   // The repository's view has them all under Needs you.
   expect(stateOf(repo([...base, ...other])).elsewhere).toEqual([]);
+});
+
+test("Given two sessions that ask the same, or what this one asks, Then it is one question: quoted once and counted once", () => {
+  const FONT = "Which font should the headings use?";
+  const from = (session: string, item: string, text: string, ago: number): Row[] => [
+    { ...seen(5 * HOUR), session },
+    { ...ask(ago, item, text), session },
+  ];
+  const own = [seen(5 * HOUR), ask(3 * HOUR, "a1a1a1a1a1a1", "Mine: blue or green?")];
+  const lineOf = (...rows: Row[][]) => {
+    const state = stateOf(repo([...own, ...rows.flat()]), { session: LEAD });
+    return person(state).split("\n").at(-1);
+  };
+  expect(
+    lineOf(
+      from("s-b", "b1b1b1b1b1b1", FONT, 2 * HOUR),
+      from("s-c", "c1c1c1c1c1c1", FONT, HOUR),
+      from("s-d", "d1d1d1d1d1d1", "Which roof?", 3 * HOUR),
+    ),
+  ).toBe(`2 more wait in 2 other sessions: “${FONT}”, “Which roof?”`);
+  expect(lineOf(from("s-b", "b1b1b1b1b1b1", "Mine: blue or green?", HOUR))).not.toContain(
+    "session",
+  );
+  // "It" is another thing in each.
+  expect(
+    lineOf(
+      from("s-b", "b1b1b1b1b1b1", "Merge it?", 2 * HOUR),
+      from("s-c", "c1c1c1c1c1c1", "Merge it?", HOUR),
+    ),
+  ).toStartWith("2 more wait in 2 other sessions");
+});
+
+test("Given two merges and a release while the person was away, Then the conversation, the panel, the band and the terminal say the same number", () => {
+  const place = repo([
+    seen(3 * HOUR),
+    merge(2 * HOUR, 1, "fix: a"),
+    merge(HOUR, 2, "feat: b"),
+    { type: "released", ago: 30 * MINUTE, tag: "v2.3.0" },
+  ]);
+  const state = stateOf(place);
+  expect(returnLine(state, wordsFor("en"))).toEndWith(" · What’s new: 3");
+  // The band draws the tabs of the panel.
+  const news = personTabs(place.root, state, { locale: "en" })!.tabs.find(
+    ({ id }) => id === "news",
+  )!;
+  expect([news.name, news.count]).toEqual(["What’s new", "3"]);
+  expect(person(state)).toContain("Done       3 today, all new (+)\n");
+});
+
+test("Given a session begun after the return, Then its view tells of no absence; one from before it, or the one that the person came back to, does", () => {
+  const at = (session: string, row: Row): Row => ({ ...row, session });
+  const place = repo([
+    at("s-old", seen(4 * HOUR)),
+    at("s-old", seen(20 * MINUTE)),
+    at("s-new", seen(10 * MINUTE)),
+    at("s-other", ask(3 * HOUR, "a1a1a1a1a1a1", "Mine?")),
+  ]);
+  for (const session of ["s-new", "s-empty"]) {
+    const state = stateOf(place, { session });
+    expect(state.away, session).toBeNull();
+    expect(personTabs(place.root, state, { locale: "en" })!.away, session).toBe("As of 07:45");
+  }
+  for (const session of ["s-old", "s-other"])
+    expect(stateOf(place, { session }).away, session).not.toBeNull();
+});
+
+test("Given questions that were probably answered, Then their line stands only while one of them went in this absence", () => {
+  const left = (ago: number, item: string): Row[] => [
+    { ...ask(9 * HOUR, item, `${item}?`), by: "list" },
+    { type: "needs.settled", ago, item, how: "left" },
+  ];
+  const at = [seen(8 * HOUR), seen(4 * HOUR)];
+  const before = left(5 * HOUR, "a1a1a1a1a1a1");
+  expect(person(stateOf(repo([...at, ...before])))).not.toContain("probably answered");
+  expect(person(stateOf(repo([...at, ...before, ...left(3 * HOUR, "b1b1b1b1b1b1")])))).toContain(
+    "1 probably answered hidden",
+  );
 });
 
 test("Given nobody seen for more than a week, Then the text says how long, and the count since when it knows", () => {

@@ -293,6 +293,10 @@ const advisesOther = (a: Listed, b: Listed): boolean =>
 const mayShare = (a: Listed, b: Listed): boolean =>
   !apart(a.text, b.text) && (again(a.text, b.text) || !advisesOther(a, b));
 
+/** Whether two sessions ask the same: "Merge it?" means another thing in each. */
+export const isSameAsk = (a: Pick<Listed, "text">, b: Pick<Listed, "text">): boolean =>
+  again(a.text, b.text) && !apart(a.text, b.text);
+
 /** More questions than this no row shows whole, and an answer to a row closes all of it. */
 const ROW_MAX = 6;
 
