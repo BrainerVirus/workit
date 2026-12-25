@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The panel in OpenCode Desktop moves like the app: the light runs ahead to the tab you press and the content follows from its side, a new row slides in with a soft glow while the others make room, one that is over fades and the gap closes, numbers roll, and Agree, Reply and Take back go over in place. The small bar rolls its texts all day, for less than 2% of a core. With reduced motion nothing moves. The app asks once more to enable the panel, since its files changed (#1392)
+- The panel in OpenCode Desktop moves like the app: the light runs ahead to the tab you press and the content follows from its side, a new row slides in with a soft glow while the others make room, one that is over fades and the gap closes, numbers roll, and Agree, Reply and Take back go over in place. The small bar rolls its texts all day. With reduced motion nothing moves. The app asks once more to enable the panel, since its files changed (#1392)
 - Every text in the panel is one line, with "Show more" where something is cut. A click on a helper in Now opens its chat. "Earlier questions, not asked again" unfold, each with "Still open" and "Done", which are saved at once; what you do yourself by a day comes back with "Done" and "Later" (#1392)
 
 ### Changed

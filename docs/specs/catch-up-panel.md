@@ -181,16 +181,25 @@ CPU of the whole app on one core, 12 s each, drawn by software in a virtual disp
 The budget: at rest (nothing changes, nothing runs, or the window is hidden or not active) no timer, no drawing and no question to the server part, and nothing goes on after the last frame of a movement; a test counts all of them over 10 s after each kind of change. Only the sign of
 what runs may go on, for at most 5% of a core. It is one picture for all rows, and one timer that changes only its pixels.
 
-In percent of one core, the caret blinking in the message box, 25 to 60 s each (2026-12-25, OpenCode Desktop 2.6.7, 900 × 700, a virtual display without a graphics card). "Drawing" is what the software renderer takes there, which on a computer with one is the card's work.
+Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual display without a graphics card, on a busy machine. "Drawing" is what the software renderer takes there, which on a computer with one is the card's work. "Before" is the panel of #1402, with own signs and the renewal but without these movements; both ran one after the other on the same rows.
 
-| | 4.2.0: app + drawing | Now: app + drawing |
+| Percent of one core | Before: app + drawing | Now: app + drawing |
 | --- | --- | --- |
-| At rest, big, no matter which tab | 0.3 + 0.2 | 0.4 + 0.3 |
-| Small, after the first round | 0.3 + 0.1 | 0.4 + 0.1 |
-| Something runs, one row or six | 0.3 + 2.2, but it stood after 5 s | 3.6 to 4.4 + 0.1 to 1.6 |
-| The same with 6 steps a second, with 8 | | 8.5 + 0.2, 8.6 + 0.2 |
-| One tab change, ms of a core in all | 167 + 480 | 87 + 559 |
+| At rest, big | 0.5 + 0.0 | 0.7 + 0.0, no frame but the caret's |
+| Small, after the first round | 0.4 to 0.6 + 1.2 to 2.5 | 1.2 to 1.8 + 5.6 to 8.8 |
+| Something runs, one row or six | 5.6 and 4.9 + 43 and 49 | 4.3 and 4.6 + 37 and 34 |
 
+| One movement, ms of a core in all, and frames | Before: app + drawing | Now: app + drawing |
+| --- | --- | --- |
+| Another tab | 61 + 488, 6 frames | 320 + 909, 20 frames |
+| Agree, or Take back | 57 + 177, 8 frames | 280 + 1082, 17 frames |
+| A row comes, or goes | 37 + 240, 5 frames | 314 + 1378, 17 frames |
+| Fold, or unfold | 242 + 220, 56 frames | 328 + 495, 45 frames |
+| Show more, or less | | 166 + 668, 5 frames |
+
+- **A movement costs 5 to 8 times as much of the app's own time as the jump it replaces**, except to fold: a third of a second of one core for each, and nothing after it. It is the frames that cost, about 16 ms of the app's own time each here. A computer with time to spare draws more of them, up to 60 a second, and then a movement costs more.
+- **The small bar** costs about 1 point more all day. At first it was 2.9 + 17.6: each text then stood 4 s and moved in all the frames there are.
+- That session had no message yet, so the app drew the whole window in each frame (see below): with one, "something runs" was 3.6 to 4.4 + 0.1 to 1.6 the same morning.
 - **3 steps a second** and not the 5 to 8 of the app's look: more goes over the budget. A step costs a redraw whatever draws it (own shapes, boxes, an icon, a picture: the same), so six rows cost what one does.
 - For a time after a session is opened, until its next message, the app draws the whole window anew in each frame: there "drawing" is 20 to 45 with a running sign, and 0 at rest.
 - The app's own sign of its subagents asks for no frames on this display, so what both cost together on a graphics card was not measured. Where it does, the window draws anyway and a step comes with one of its frames.
@@ -198,7 +207,7 @@ In percent of one core, the caret blinking in the message box, 25 to 60 s each (
 
 Tried live with a scripted provider, from an isolated profile, with the packed plugin: a real absence, `/workit-catch-up` (no request to the model), a merged pull request
 with and one without a release, a link (the system got its address), Agree up to the message that the model got, Take back, a question that was closed and left at the end of the turn, two subagents that run above the bar,
-two themes in light and dark changed while the panel is open, 420 points, 24 questions, reduced motion, Spanish. Not tried: a screen reader, macOS and Windows, a display with its own graphics
+two themes in light and dark changed while the panel is open, 420 points, 24 questions, reduced motion, Spanish. For the movements: a helper's chat by click and by Enter and back, "Still open" and "Done" down to the row in the ledger, calls of `mark` that it refuses, Portuguese. Seen only with made-up rows: "Later", and an absence that is announced. Not tried: a screen reader, macOS and Windows, a display with its own graphics
 hardware.
 
 ## Limits
