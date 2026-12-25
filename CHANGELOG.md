@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
 - Claude Code (2.1.326 and newer) shows the catch-up right above the prompt: what needs you first, then what is new. Your next message or a button makes it one small row, and `/workit-catch-up` shows all of it (#1140)
 - The catch-up says when something waits for you in another session of the repository, with its first words
+- On OpenCode a session can go on with the next model of `models.lead` when a subscription is used up, and come back after the reset: `/workit-next-model` for this limit, or `models.whenUsedUp: ask | auto | off` (`ask`, the default, shows one line). The whole conversation then goes to that model's provider (#1365)
 
 ### Fixed
 
