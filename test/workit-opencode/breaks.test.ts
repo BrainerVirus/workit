@@ -122,7 +122,7 @@ const compacted = async (host: Host, id = "msg_c"): Promise<void> => {
   await settle();
 };
 
-test("Given `auto` and a large session, Then it is compacted once, the person sees two lines after it, and in the next 20 requests nothing further is taken away: also over a restart, a long idle time and a message in the middle of a run", async () => {
+test("Given `auto` and a large session, Then it is compacted once, the person sees three lines after it, and in the next 20 requests nothing further is taken away: also over a restart, a long idle time and a message in the middle of a run", async () => {
   const { root } = standingRepo();
   let host = await boot(root);
   await run(host, 410_000, 600_000);
@@ -130,10 +130,12 @@ test("Given `auto` and a large session, Then it is compacted once, the person se
   // A notice that waits beside a compaction would start a model turn.
   expect(host.state.sent).toEqual([]);
   await compacted(host);
-  expect(host.state.sent).toHaveLength(1);
-  expect(host.state.sent[0]).toMatchObject({ sessionID: LEAD, resume: false });
-  expect(host.state.sent[0].description.split("\n")).toHaveLength(2);
-  expect(host.state.sent[0].description).toContain("410,000 tokens before, now a summary of 9,000");
+  expect(host.state.sent).toHaveLength(3);
+  for (const each of host.state.sent)
+    expect(each).toMatchObject({ sessionID: LEAD, resume: false });
+  expect(host.state.sent[1].description).toBe(
+    "410,000 tokens before, now a summary of 9,000. What runs and what is open stays.",
+  );
 
   const { compacted: calls, sent } = host.state;
   const history = [checkpoint("msg_c", "## Objective\n- Probe")];
@@ -157,7 +159,7 @@ test("Given `auto` and a large session, Then it is compacted once, the person se
     await run(host, 80_000 + nth * 5_000, 600_000);
   }
   expect(calls).toHaveLength(1);
-  expect(sent).toHaveLength(1);
+  expect(sent).toHaveLength(3);
 });
 
 test("Given a large session that was idle for hours when OpenCode started again, Then neither the start nor the runs after it take it away twice", async () => {
@@ -232,20 +234,21 @@ test("Given OpenCode starts again before the moment, Then the timer is set again
   expect(host.state.compacted).toHaveLength(1);
 });
 
-test("Given `ask`, which is the default, Then one line per moment and no compaction; given `off`, Then nothing", async () => {
+test("Given `ask`, which is the default, Then one notice per moment and no compaction; given `off`, Then nothing", async () => {
   const { root } = standingRepo();
   const host = await boot(root, null);
   await run(host, 410_000, 600_000);
   await run(host, 420_000, 600_000);
   expect(host.state.sent.map(({ description }) => description)).toEqual([
-    "Workit: a good moment to tidy up this session (410,000 tokens). Type /compact, or let Workit do it from now on: workit breaks --set auto",
+    "A good moment to tidy up this session (410,000 tokens): /compact",
+    "Workit does it by itself with: workit breaks --set auto",
   ]);
   // A piece landed since: a new moment.
   const actor = { host: "opencode" as const, session: LEAD, agentId: null };
   appendObserved(root, { type: "pr.merged", pr: 12, title: "fix: a", branch: "fix/a", actor });
   await run(host, 430_000, 600_000);
   await run(host, 431_000, 600_000);
-  expect(host.state.sent).toHaveLength(2);
+  expect(host.state.sent).toHaveLength(4);
   expect(host.state.compacted).toEqual([]);
 
   const quiet = await boot(standingRepo().root, "off");
@@ -303,7 +306,8 @@ test("Given a provider that refuses every compaction, Then the end of the refuse
   await refused(host);
   await refused(host);
   expect(sent.map(({ description }) => description)).toEqual([
-    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
+    "This session could not be tidied up, twice in a row, so Workit no longer tries here.",
+    "To see why: /compact. To let Workit try again: workit breaks --set auto",
   ]);
   for (let day = 0; day < 3; day += 1) {
     await pass(24 * 60 * MINUTE);
@@ -313,7 +317,7 @@ test("Given a provider that refuses every compaction, Then the end of the refuse
     Object.assign(host.state, { compacted: calls, sent });
     await run(host, 420_000, 10 * MINUTE);
   }
-  expect([calls.length, sent.length]).toEqual([2, 1]);
+  expect([calls.length, sent.length]).toEqual([2, 2]);
 
   // One that succeeds, whoever started it, lets it try again.
   await compacted(host);

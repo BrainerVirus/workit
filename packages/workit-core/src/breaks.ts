@@ -289,47 +289,63 @@ export const writeBreakMode = (mode: BreakMode, workspace: string | null): void 
     );
   });
 
+/** Each a row of its own on the screen: one thought, and short enough for a narrow window (breaks-limit.ts). */
 const EN = {
-  ask: (size: string) =>
-    `Workit: a good moment to tidy up this session (${size} tokens). Type /compact, or let Workit do it from now on: workit breaks --set auto`,
+  ask: (size: string) => [
+    `A good moment to tidy up this session (${size} tokens): /compact`,
+    "Workit does it by itself with: workit breaks --set auto",
+  ],
   began: (clock: string, after: string | null) =>
-    `Workit: tidied up by itself at ${clock}${after ? `, after ${after}` : ""}. Nothing of the conversation above is gone.`,
+    `This session was tidied up at ${clock}${after ? `, after ${after}` : ""}. All of it still stands above.`,
   ended: (before: string, summary: string) =>
-    `${before} tokens before, now a summary of ${summary}; what runs and what is open stays. Not by itself: workit breaks --set ask`,
-  stopped: () =>
-    "Workit: this session could not be tidied up, twice in a row, so Workit no longer tries here. Type /compact to see why; when that works, or after workit breaks --set auto, it tries again.",
+    `${before} tokens before, now a summary of ${summary}. What runs and what is open stays.`,
+  never: "Not by itself: workit breaks --set ask",
+  stopped: [
+    "This session could not be tidied up, twice in a row, so Workit no longer tries here.",
+    "To see why: /compact. To let Workit try again: workit breaks --set auto",
+  ],
 };
 const WORDS: Readonly<Record<string, typeof EN>> = {
   en: EN,
   es: {
-    ask: (size) =>
-      `Workit: buen momento para ordenar esta sesión (${size} tokens). Escribe /compact, o deja que Workit lo haga desde ahora: workit breaks --set auto`,
+    ask: (size) => [
+      `Buen momento para ordenar esta sesión (${size} tokens): /compact`,
+      "Workit lo hace solo con: workit breaks --set auto",
+    ],
     began: (clock, after) =>
-      `Workit: ordenó la sesión a las ${clock}${after ? `, después de ${after}` : ""}. La conversación de arriba sigue completa.`,
+      `La sesión quedó ordenada a las ${clock}${after ? `, después de ${after}` : ""}. Arriba sigue completa.`,
     ended: (before, summary) =>
-      `Antes ${before} tokens, ahora un resumen de ${summary}; lo que corre y lo pendiente se mantiene. Para que no lo haga por su cuenta: workit breaks --set ask`,
-    stopped: () =>
-      "Workit: no se pudo ordenar esta sesión, dos veces seguidas, así que Workit ya no lo intenta aquí. Escribe /compact para ver por qué; cuando funcione, o después de workit breaks --set auto, lo intenta de nuevo.",
+      `Antes ${before} tokens, ahora un resumen de ${summary}. Lo que corre y lo pendiente se mantiene.`,
+    never: "Para que no lo haga solo: workit breaks --set ask",
+    stopped: [
+      "No se pudo ordenar esta sesión, dos veces seguidas: Workit ya no lo intenta aquí.",
+      "Para ver por qué: /compact. Para que lo intente de nuevo: workit breaks --set auto",
+    ],
   },
   pt: {
-    ask: (size) =>
-      `Workit: bom momento para organizar esta sessão (${size} tokens). Digite /compact, ou deixe o Workit fazer isso a partir de agora: workit breaks --set auto`,
+    ask: (size) => [
+      `Bom momento para organizar esta sessão (${size} tokens): /compact`,
+      "O Workit faz isso sozinho com: workit breaks --set auto",
+    ],
     began: (clock, after) =>
-      `Workit: organizou a sessão às ${clock}${after ? `, depois de ${after}` : ""}. A conversa acima continua completa.`,
+      `A sessão foi organizada às ${clock}${after ? `, depois de ${after}` : ""}. Acima ela continua completa.`,
     ended: (before, summary) =>
-      `Antes ${before} tokens, agora um resumo de ${summary}; o que roda e o que está pendente continua. Para não fazer sozinho: workit breaks --set ask`,
-    stopped: () =>
-      "Workit: não foi possível organizar esta sessão, duas vezes seguidas, então o Workit não tenta mais aqui. Digite /compact para ver o motivo; quando funcionar, ou depois de workit breaks --set auto, ele tenta de novo.",
+      `Antes ${before} tokens, agora um resumo de ${summary}. O que roda e o que está pendente continua.`,
+    never: "Para não fazer sozinho: workit breaks --set ask",
+    stopped: [
+      "Não foi possível organizar esta sessão, duas vezes seguidas: o Workit não tenta mais aqui.",
+      "Para ver o motivo: /compact. Para tentar de novo: workit breaks --set auto",
+    ],
   },
 };
 const wordsIn = (locale: string): typeof EN => WORDS[locale.slice(0, 2)] ?? EN;
 
-export const askLine = (tokens: number, locale: string): string =>
+export const askLines = (tokens: number, locale: string): string[] =>
   wordsIn(locale).ask(tokens.toLocaleString(locale));
 
-export const stoppedLine = (locale: string): string => wordsIn(locale).stopped();
+export const stoppedLines = (locale: string): string[] => wordsIn(locale).stopped;
 
-/** Both lines come after it: a notice that waits beside a compaction would start a model turn. */
+/** They come after it: a notice that waits beside a compaction would start a model turn. */
 export const breakLines = (
   {
     at,
@@ -338,10 +354,11 @@ export const breakLines = (
     piece,
   }: { at: number; before: number; summary: number; piece: string | null },
   locale: string,
-): string => {
+): string[] => {
   const words = wordsIn(locale);
   return [
     words.began(clockOf(new Date(at).toISOString()), piece),
     words.ended(before.toLocaleString(locale), summary.toLocaleString(locale)),
-  ].join("\n");
+    words.never,
+  ];
 };

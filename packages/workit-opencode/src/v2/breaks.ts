@@ -4,7 +4,7 @@
 // session. No hook waits for any of it, and every failure means no break.
 import type { Context } from "@opencode/plugin/promise/plugin";
 import {
-  askLine,
+  askLines,
   breakBegins,
   breakDone,
   breakLines,
@@ -17,7 +17,7 @@ import {
   nextMoment,
   readBreak,
   startedLately,
-  stoppedLine,
+  stoppedLines,
   WARM_MS,
   writeBreak,
   type BreakFacts,
@@ -119,7 +119,7 @@ export const createBreaks = (
   const turns = new Map<string, number>();
   const going = new Map<string, { at: number; before: number; piece: string | null }>();
   /** Lines that wait until the session is idle: in a run they could cost a turn. */
-  const lines = new Map<string, string>();
+  const lines = new Map<string, string[]>();
   const inputOf = (id: string): HookInput => ({
     host: "opencode",
     cwd: root,
@@ -137,6 +137,10 @@ export const createBreaks = (
       delivery: "steer",
       resume: false,
     });
+  /** In their order: OpenCode Desktop shows only the first line of a message. */
+  const showAll = async (sessionID: string, own: readonly string[]): Promise<void> => {
+    for (const line of own) await show(sessionID, line);
+  };
   /** It is no longer idle, or the person writes: they go first. */
   const drop = (sessionID: string): void => {
     turns.set(sessionID, (turns.get(sessionID) ?? 0) + 1);
@@ -199,7 +203,7 @@ export const createBreaks = (
     const now = Date.now();
     if (mode === "auto" && gaveUp(state)) {
       if (!state.told && writeBreak(input, { ...state, told: true }))
-        await show(sessionID, stoppedLine(configuredLocale()));
+        await showAll(sessionID, stoppedLines(configuredLocale()));
       return;
     }
     const moment = nextMoment(facts, state, now);
@@ -209,7 +213,7 @@ export const createBreaks = (
       // Once per piece that landed, and once between two compactions without one.
       const said = `${last} ${facts.piece ?? ""}`;
       if (readBreak(input).said === said || !writeBreak(input, { ...state, said })) return;
-      await show(sessionID, askLine(facts.tokens, configuredLocale()));
+      await showAll(sessionID, askLines(facts.tokens, configuredLocale()));
       return;
     }
     // Written first: a crash from here on brings no second break at this moment.
@@ -277,9 +281,9 @@ export const createBreaks = (
             breakLines({ ...own, summary: tokens?.output ?? 0 }, configuredLocale()),
           );
       } else if (type === "session.execution.succeeded") {
-        const line = lines.get(sessionID);
+        const own = lines.get(sessionID);
         lines.delete(sessionID);
-        if (line) show(sessionID, line).catch(() => {});
+        if (own) showAll(sessionID, own).catch(() => {});
         if (breakPossible(sizes.get(sessionID) ?? 0)) safely(sessionID);
       }
     },
