@@ -108,6 +108,8 @@ export type CatchUp = {
   now: string;
   /** The person's last absence, when they are just back or not back yet. */
   away: Away | null;
+  /** When the person last typed something here. */
+  typedAt: string | null;
   needsYou: OpenAsk[];
   /**
    * Seen from one session: the others of the repository in which something waits that the
@@ -430,6 +432,10 @@ const readyIn = (
   });
 };
 
+/** A helper in OpenCode writes as `<lead>:<its own session>`; other hosts have no chat of a helper to open. */
+const helperOf = (session: string | null): string | null =>
+  /^[^:]+:(ses_\w+)$/u.exec(session ?? "")?.[1] ?? null;
+
 /** The helpers' pieces that are not over and had a step since `alive`, or a check that runs. */
 const piecesIn = (
   rows: readonly StoredRow[],
@@ -439,10 +445,16 @@ const piecesIn = (
 ): RunningItem[] => {
   const lastStep = new Map<string, number>();
   const pieces = new Map<string, StoredRow>();
+  const helpers = new Map<string, string>();
   for (const row of rows) {
     if (!row.branch) continue;
     lastStep.set(row.branch, ms(row.at));
-    if (row.type === "fanout.worktree.created") pieces.set(row.branch, row);
+    if (row.type === "fanout.worktree.created") {
+      pieces.set(row.branch, row);
+      helpers.delete(row.branch);
+    }
+    const helper = helperOf(row.actor.session);
+    if (helper) helpers.set(row.branch, helper);
   }
   return [...pieces].flatMap(([branch, row]): RunningItem[] => {
     const dir = str(row.path);
@@ -455,6 +467,7 @@ const piecesIn = (
         name: str(row.slice) ?? branch,
         branch,
         session: row.actor.session,
+        ...(helpers.has(branch) ? { helper: helpers.get(branch) } : {}),
         since: row.at,
         ref: dir,
         cwd: dir,
@@ -647,6 +660,9 @@ const build = (
     .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,
+      ...(item.kind === "check" && helperOf(item.session)
+        ? { helper: helperOf(item.session)! }
+        : {}),
       title: item.branch && !TRUNK.test(item.branch) ? nameOf(item.branch) : null,
     }));
   const inHand = (branch: string): boolean => running.some((item) => item.branch === branch);
@@ -744,6 +760,7 @@ const build = (
       ),
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
     },
+    typedAt: read.seen.length ? iso(Math.max(...read.seen)) : null,
     running,
     trouble: failuresIn(read.rows, voided, own, atTip)
       .filter(

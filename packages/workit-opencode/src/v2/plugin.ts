@@ -19,6 +19,7 @@ import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import { createBreaks, withoutLines } from "./breaks";
+import { readAway } from "@workit-dev/core/src/catch-up-away";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import {
@@ -219,7 +220,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   });
   /** The panel of an overview that the session's next claude-agent update brings. */
   const panels = new Map<string, PanelData>();
-  const shownPanels = createPanels(root);
+  const shownPanels = createPanels(root, () => readAway());
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) => {
     const panel = panels.get(message.sessionID);
     panels.delete(message.sessionID);
@@ -484,7 +485,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
-      const panel = overview && panelData(root, overview);
+      const panel = overview && panelData(root, { ...overview, here: sessionID, gone: readAway() });
       if (overview && panel) shownPanels.sent(sessionID, overview);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
@@ -829,6 +830,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   try {
     const { events } = await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
+      mark: async (input) => shownPanels.mark(input),
     });
     panelChanges = createPanelChanges(root, shownPanels.sessions, (change) =>
       events.emit("changed", change),

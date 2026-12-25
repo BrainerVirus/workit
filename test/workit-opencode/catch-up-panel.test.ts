@@ -123,7 +123,7 @@ const itemsOf = (id: string, more: State = {}) =>
 
 test("Given a catch-up with one of everything, Then three tabs have it with counts, signs, times and what can be done with it", () => {
   const { away, title, tabs } = tabsOf();
-  expect(away).toBe("1 h 40 min away");
+  expect(away).toBe("Back after 1 h 40 min");
   expect(title).toStartWith("You were away 1 h 40 min. The agent worked");
   expect(tabs.map(({ name, count }) => [name, count])).toEqual([
     ["Needs you", "2"],
@@ -297,7 +297,7 @@ test("Given a merged pull request that a release has, Then the point shows the v
   });
 });
 
-test("Given more than a screen holds, Then the panel has each question whole, at most 30 a tab and 16 KB, and counts the rest", () => {
+test("Given more than a screen holds, Then the panel has each question whole, at most 30 a tab and 48 KB, and counts the rest", () => {
   const long = "a sentence that goes on about many things ".repeat(7).trim();
   const many = (count: number, text: string) => ({
     needsYou: Array.from({ length: count }, (_, at) => ({
@@ -313,11 +313,11 @@ test("Given more than a screen holds, Then the panel has each question whole, at
   expect(items).toHaveLength(30);
   expect(items.at(-1)).toMatchObject({ sign: "open", text: "16 more", quiet: true });
   const huge = tabsOf(many(45, "ñ".repeat(3000)));
-  expect(Buffer.byteLength(JSON.stringify(huge))).toBeLessThanOrEqual(16_000);
+  expect(Buffer.byteLength(JSON.stringify(huge))).toBeLessThanOrEqual(48_000);
   expect(huge.tabs[0].count).toBe("45");
   expect(huge.tabs[0].items.at(-1)!.text).toBe(`${45 - huge.tabs[0].items.length + 1} more`);
   // An undo command is never cut: too much of it is left out, or there is no panel and the line stays.
-  const undo = "x".repeat(20_000);
+  const undo = "x".repeat(50_000);
   const state = { ...FULL, decided: [{ ...FULL.decided[0], undo }] };
   expect(JSON.stringify(panelData(root, { state, locale: "en" }))).not.toContain("xx");
   const lone = { ...state, done: { ...FULL.done, merged: [], released: [] }, noted: [] };
@@ -476,7 +476,12 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     stepped: false,
   };
   /** What the server part answers; undefined: it is not there. */
-  const server = { answer: undefined as unknown, asked: [] as unknown[] };
+  const server = {
+    answer: undefined as unknown,
+    /** To a click that writes. */
+    mark: { saved: false } as unknown,
+    asked: [] as unknown[],
+  };
   const editor = { text: "" };
   /** The popover that is open, as the app knows it, and how often the sign of what runs was painted. */
   const field = { open: false };
@@ -503,6 +508,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
       OnEvent: signal,
       RpcAsync: async (...args: unknown[]) => {
         server.asked.push(args);
+        if (args[1] === "mark") return { ok: true, json: { output: server.mark } };
         return server.answer === undefined
           ? { ok: false }
           : { ok: true, json: { output: server.answer } };
@@ -564,6 +570,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
         return true;
       },
     },
+    Tabs: { Open: note("tab") },
     Toast: { Info: note("toast") },
     System: {
       RandomId: () => `window-${++windowCount}`,
@@ -767,7 +774,7 @@ test("Given a message with a catch-up, Then its session shows the tab that matte
   expect(host.draw()).toBeNull();
   const text = shown(host);
   expect(text).toStartWith("Release 2.4.0? | yes, today | Agree | Reply | Change the lab password");
-  expect(text).toEndWith("Needs you | 2 | Now | 4 | What’s new | 5 | 1 h 40 min away");
+  expect(text).toEndWith("Needs you | 2 | Now | 4 | What’s new | 5 | Back after 1 h 40 min");
   host.message("ses_a", dataOf({ needsYou: [] }), "msg_x");
   expect(shown(host)).toBe(text);
   // The next absence, in which nothing needs the person.
@@ -1353,12 +1360,8 @@ test("Given a word longer than the row, an address say, Then it has places to br
   expect(JSON.stringify(host.did)).not.toContain("\u200B");
   expect(shown(big())).not.toContain("\u200B");
   const usual = all(big().draw("ses_a"));
-  // As wide as its row, or it would not break at all.
-  expect(usual.find((node) => node.text === "Release 2.4.0?")!.props).toMatchObject({
-    w: "full",
-    wrap: true,
-  });
-  expect(usual.find((node) => node.text === "Release 2.4.0?")!.props.selectable).toBe(true);
+  const words = usual.find((node) => node.text === "Release 2.4.0?" && node.props.key === "text")!;
+  expect(words.props).toMatchObject({ w: "full", selectable: true });
   expect(usual.some(({ props }) => props.label === "Copy")).toBe(false);
 });
 
@@ -1867,7 +1870,7 @@ test("Given another tab, Then the light stretches on its way, its front edge ahe
     ["needs", 200, 0],
   ] as const) {
     go(host, `tab-${tab}`);
-    const frames = await film(host, () => {
+    const frames = await film(host, (): [number, number] | undefined => {
       const tabs = keyed(host.draw("ses_a"), "tabs");
       const light = all(tabs).find(({ props }) => props.key === "moving");
       // The words come after the light, so they are drawn over it.
@@ -1877,7 +1880,7 @@ test("Given another tab, Then the light stretches on its way, its front edge ahe
         expect([props.matched, props.raise]).toEqual([undefined, undefined]);
       return light && ([light.props.pin.left, light.props.w] as [number, number]);
     });
-    const moves = frames.filter(Boolean);
+    const moves = frames.filter((each) => each !== undefined);
     expect(moves.length).toBeGreaterThan(15);
     expect(moves[0]).toEqual([from, 100]);
     expect(Math.max(...moves.map(([, wide]) => wide))).toBeGreaterThan(150);
@@ -2052,6 +2055,248 @@ test("Given reduced motion, Then no frame is asked for, whatever changes", async
       if (props.key !== "gone")
         expect([props.offset, props.scale, props.loop]).toEqual([undefined, undefined, undefined]);
   }
+});
+
+/** The app says that the texts of `item` do not fit on their line, or do again. */
+const cutIn = (host: Host, item: string, over: number): void => {
+  for (const node of all(keyed(host.draw("ses_a"), `item-${item}`)))
+    if (node.props.key === "fits") node.props.onScroll({ maxX: over });
+};
+const linesIn = (host: Host, item: string) =>
+  readable(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ text, props }) =>
+    text && ["text", "over", undefined].includes(props.key) && props.w === "full"
+      ? [props.truncate === true ? "one line" : "whole"]
+      : [],
+  );
+
+test("Given texts longer than their line, in any tab, Then each is one line with Show more only where something is cut; it opens in place, stays open over a refresh, and is closed after a restart", async () => {
+  const text = "Which color for the chart, ".repeat(9).trim();
+  const long = { needsYou: [{ ...FULL.needsYou[0], text, recommend: text.slice(0, 150) }] };
+  const saved = {};
+  const host = big(dataOf(long), saved);
+  expect([shown(host).includes("Show more"), linesIn(host, ASK)]).toEqual([
+    false,
+    ["one line", "one line"],
+  ]);
+  cutIn(host, ASK, 300);
+  expect(shown(host)).toContain("Show more");
+  go(host, `more-${ASK}`);
+  // The whole text is in the data.
+  expect(shown(host)).toStartWith(`${text} | ${text.slice(0, 150)} | Show less | Agree`);
+  expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
+  await turn(host, dataOf({ ...long, running: [] }));
+  await settle(host);
+  expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
+  go(host, `more-${ASK}`);
+  expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
+  // A window that is wide enough needs no button.
+  cutIn(host, ASK, 0);
+  expect(shown(host)).not.toContain("Show more");
+  go(host, `size`);
+  go(host, `size`);
+  cutIn(host, ASK, 300);
+  go(host, `more-${ASK}`);
+  const again = big(dataOf(long), saved);
+  expect(linesIn(again, ASK)).toEqual(["one line", "one line"]);
+  // In another tab too.
+  const { workitCatchUp: more } = dataOf(long);
+  more.tabs[1].items[0].text = text;
+  const other = big({ workitCatchUp: more });
+  go(other, "tab-now");
+  cutIn(other, "r1", 9);
+  go(other, "more-r1");
+  expect(linesIn(other, "r1")).toEqual(["whole"]);
+});
+
+test("Given a row that gets longer, Then its head and its buttons stay where they are, and the new lines come out behind a clean edge", async () => {
+  const host = await stepped();
+  const slot = () => keyed(host.draw("ses_a"), `slot-${ASK}`);
+  const buttons = () => keyed(slot(), "does").props;
+  const before = buttons();
+  cutIn(host, ASK, 300);
+  go(host, `more-${ASK}`);
+  const frames: (number | undefined)[] = [];
+  host.draw("ses_a");
+  frames.push(slot().props.h);
+  tellSizes(host, () => 97);
+  for (let nth = 0; nth < 60 && slot().props.h !== undefined; nth += 1) {
+    expect(slot().props.clip).toBe(true);
+    expect(slot().children[0].props.pin.top).toBe(0);
+    await host.frame();
+    frames.push(slot().props.h);
+  }
+  expect(frames[0]).toBe(49);
+  expect(isRising(frames.filter((high) => high !== undefined))).toBe(true);
+  expect(frames.at(-1)).toBeUndefined();
+  expect(buttons()).toEqual(before);
+});
+
+test("Given a helper at work, When its row is pressed, Then its chat opens; a row without a chat does nothing and does not light up", () => {
+  const [first, second] = FULL.running as unknown as Record<string, unknown>[];
+  const host = big(dataOf({ needsYou: [], running: [{ ...first, helper: "ses_child" }, second] }));
+  const row = (id: string) => keyed(host.draw("ses_a"), `item-${id}`);
+  expect(row("r1").props).toMatchObject({
+    hover: "surface-hover",
+    focusable: true,
+    cursor: "pointer",
+  });
+  expect(all(row("r1")).some(({ props }) => props.name === "go")).toBe(true);
+  row("r1").props.onPress();
+  expect(host.did).toEqual([["tab", { sessionId: "ses_child" }]]);
+  expect([row("r2").props.hover, row("r2").props.onPress, row("r2").props.focusable]).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(all(row("r2")).some(({ props }) => props.name === "go")).toBe(false);
+});
+
+const EARLIER = [
+  {
+    item: "e1b2c3d4e5f6",
+    text: "Which font?",
+    recommend: "Inter",
+    via: "list",
+    answered: true,
+    at: ago(300),
+    session: "ses_a",
+  },
+  {
+    item: "e2b2c3d4e5f6",
+    text: "a piece of a sentence?",
+    via: "text",
+    answered: true,
+    at: ago(200),
+    session: "ses_a",
+  },
+  {
+    item: "e3b2c3d4e5f6",
+    text: "Which port?",
+    via: "tool",
+    answered: true,
+    at: ago(100),
+    session: "ses_a",
+  },
+  { item: "e4b2c3d4e5f6", text: "Which guess?", via: "text", at: ago(90), session: "ses_a" },
+];
+const panelOf = (more: State) =>
+  panelData(root, { state: { ...FULL, ...more } as CatchUp, locale: "en", here: "ses_a" })!;
+
+test("Given questions that the agent did not ask again, Then a press unfolds only those it had listed, the newest first, with a button that opens one again and one that ends it", async () => {
+  const host = big(panelOf({ needsYou: [], expired: EARLIER }));
+  go(host, "tab-needs");
+  const hidden = () => keyed(host.draw("ses_a"), "item-hidden").props;
+  expect(shown(host)).toStartWith(
+    "Nothing needs you | 2 earlier questions, not asked again | Needs you",
+  );
+  expect(hidden()).toMatchObject({ hover: "surface-hover", focusable: true });
+  hidden().onPress();
+  await settle(host);
+  expect(shown(host)).toMatch(
+    /^Nothing needs you \| 2 earlier questions, not asked again \| Which port\? \| Still open \| Done \| [\d: -]+ \| Which font\? \| Inter \| Still open \| Done \| [\d: -]+ \| Needs you \| Now/u,
+  );
+  expect(buttonsIn(host, "earlier-e3b2c3d4e5f6")).toEqual(["raised Still open", "plain Done"]);
+  // It stays unfolded over a refresh, and is not lit.
+  await turn(host, panelOf({ needsYou: [], expired: EARLIER, running: [] }));
+  expect(shown(host)).toContain("Which font?");
+  expect(all(host.draw("ses_a")).some(({ props }) => props.key === "new")).toBe(false);
+  // Nothing writes but the press, and once.
+  expect(host.server.asked.filter((call) => (call as unknown[])[1] === "mark")).toEqual([]);
+  host.server.mark = { saved: true };
+  host.server.answer = panelOf({
+    needsYou: [{ ...EARLIER[2], answered: undefined }],
+    expired: EARLIER.slice(0, 1),
+    running: [],
+  });
+  press(keyed(host.draw("ses_a"), "item-earlier-e3b2c3d4e5f6"), "Still open");
+  press(keyed(host.draw("ses_a"), "item-earlier-e3b2c3d4e5f6"), "Still open");
+  await settle(host);
+  expect(host.server.asked.filter((call) => (call as unknown[])[1] === "mark")).toEqual([
+    [
+      "workit",
+      "mark",
+      { sessionID: "ses_a", item: "e3b2c3d4e5f6", how: "open" },
+      { directory: "/work" },
+    ],
+  ]);
+  expect(shown(host)).toStartWith("Which port? | Reply | 1 earlier question, not asked again");
+  expect(host.did).toEqual([]);
+  // Not saved: the person hears it, and the row stays.
+  host.server.mark = { saved: false };
+  press(keyed(host.draw("ses_a"), "item-earlier-e1b2c3d4e5f6"), "Done");
+  await settle(host);
+  expect(host.did).toEqual([["toast", "Workit could not save that. Nothing changed."]]);
+  expect(shown(host)).toContain("Which font?");
+});
+
+test("Given what another session asked, or no session at all, Then nothing of it can be written from here", () => {
+  const other = EARLIER.map((ask) => ({ ...ask, session: "ses_b" }));
+  for (const data of [panelOf({ expired: other }), dataOf({ expired: EARLIER })]) {
+    const hidden = data.workitCatchUp.tabs[0].items.find(({ id }) => id === "hidden")!;
+    expect(hidden.inside!.map(({ does }) => does)).toEqual([undefined, undefined]);
+  }
+});
+
+test("Given something that the person said they do themselves, and that came back for its day, Then it has Done and Later in place of Agree and Reply; every other question keeps those", () => {
+  const own = { ...FULL.needsYou[0], session: "ses_a", due: ago(-60) };
+  const host = big(panelOf({ needsYou: [own, FULL.needsYou[1]] }));
+  expect(buttonsIn(host, ASK)).toEqual(["raised Done", "plain Later"]);
+  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
+});
+
+test("Given what a tidy-up noted, Then the notes are one closed row at the end, neither counted nor told, and a rule that waits for the person's word is a row of its own", async () => {
+  const note = (at: number, kind: string) => ({
+    item: `${at}1b2c3d4e5f6`,
+    kind,
+    text: `note ${at}`,
+    isNew: true,
+  });
+  const noted = [note(1, "lesson"), note(2, "rule"), note(3, "wish")];
+  const [news] = panelOf({ noted }).workitCatchUp.tabs.slice(2);
+  expect([news.count, news.items.at(-1)!.text, news.items.at(-1)!.quiet]).toEqual([
+    "5",
+    "2 notes from this conversation",
+    true,
+  ]);
+  expect(news.items.map(({ text }) => text)).toContain("note 2");
+  expect(JSON.stringify(news.roll)).not.toMatch(/note [13]|notes/u);
+  const host = big(panelOf({ noted }));
+  go(host, "tab-news");
+  expect(shown(host)).not.toContain("note 1");
+  keyed(host.draw("ses_a"), "item-notes").props.onPress();
+  await settle(host);
+  expect(shown(host)).toContain("note 1 | Noted from the conversation: lesson | Drop");
+  press(keyed(host.draw("ses_a"), "item-11b2c3d4e5f6"), "Drop");
+  expect(host.did[0]).toEqual([
+    "note",
+    { title: "Drop · Workit", text: "note 1\nDrop this note: `workit catch-up --done 11b2c3`" },
+  ]);
+  for (const [locale, one] of [
+    ["en", "1 note from this conversation"],
+    ["es", "1 nota de esta conversación"],
+    ["pt", "1 nota desta conversa"],
+  ])
+    expect(tabsOf({ noted: noted.slice(0, 1) }, { locale }).tabs[2].items.at(-1)!.text).toBe(one);
+});
+
+test("Given an absence, Then the bar says that the person is back until they type again, since when they are away, and otherwise nothing", () => {
+  const label = (more: State, gone?: { since: string; until: string | null }, locale = "en") =>
+    personTabs(root, { ...FULL, ...more } as CatchUp, { locale, gone })!.away;
+  const clock = (at: string) => new Date(at).toTimeString().slice(0, 5);
+  expect(label({ typedAt: NOW })).toBe("Back after 1 h 40 min");
+  expect(label({ typedAt: ago(-1) })).toBe("");
+  expect(label({ away: null })).toBe("");
+  const [since, until] = [ago(30), ago(-20)];
+  expect(label({}, { since, until: null })).toBe(`Away since ${clock(since)}`);
+  expect(label({ away: null }, { since, until })).toBe(
+    `Away since ${clock(since)}, until ${clock(until)}`,
+  );
+  expect(label({}, { since, until }, "es")).toBe(
+    `Fuera desde las ${clock(since)}, hasta las ${clock(until)}`,
+  );
+  expect(label({}, { since, until }, "pt")).toBe(
+    `Fora desde as ${clock(since)}, até as ${clock(until)}`,
+  );
 });
 
 const LONG = "a sentence that goes on ".repeat(8).trim();
@@ -2479,7 +2724,8 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     };
     row("needs.asked", 60, { item: "a1b2c3d4e5f6", text: "Release 2.4.0?", via: "list" });
     const now = ask(false);
-    expect(now.away).toMatch(/\d{1,2}:\d\d/u);
+    // Nobody was away: there is nothing to say.
+    expect(now.away).toBe("");
     expect(now.tabs[0].count).toBe("1");
     const away = { from: at(6000), to: at(50), workedMs: 0, working: false, lastStep: null };
     panels.sent("s", { state: { ...FULL, away } });
@@ -2489,15 +2735,47 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     const left = ask(true);
     const words = left.tabs.map(({ items }) => items.map(({ text }) => text));
     expect(words).toEqual([["Pick a color"], [], ["A chart"]]);
-    expect(left.away).toMatch(/^1 h 39 min/u);
+    expect(left.away).toBe("Back after 1 h 39 min");
     // Said once, an item stays while later lists have only what is new, until an answer settles it.
     const needs = (of: boolean) => ask(of).tabs[0].items.map(({ text }) => text);
     const once = { once: true, via: "list", by: "list" };
     row("needs.asked", 19, { ...once, item: "c1b2c3d4e5f6", text: "Which name?" });
     for (const age of [18, 17, 16]) row("person.seen", age, {});
+    // They typed again since: they are here.
+    expect(ask(true).away).toBe("");
     row("needs.asked", 15, { ...once, item: "d1b2c3d4e5f6", text: "Which license?" });
     for (const of of [true, false]) expect(needs(of)).toContain("Which name?");
-    row("needs.settled", 0, { item: "c1b2c3d4e5f6", how: "said" });
+    // An agent's word closed it: a click of the person says what is true, for this very item only.
+    row("needs.settled", 10, { item: "c1b2c3d4e5f6", how: "said" });
+    const mark = (item: string, how: string, sessionID = "s") =>
+      panels.mark({ sessionID, item, how }).saved;
+    const rowsNow = () => readFileSync(file, "utf8").trim().split("\n").length;
+    const before = rowsNow();
+    for (const [item, how, session] of [
+      ["c1b2c3d4e5f6", "open", "another"],
+      ["c1b2c3", "open"],
+      ["ffffffffffff", "done"],
+      // It waits: Agree and Reply are for that.
+      ["d1b2c3d4e5f6", "done"],
+      // The question tool's answer closed it.
+      ["a1b2c3d4e5f6", "open"],
+      ["c1b2c3d4e5f6", "later"],
+    ])
+      expect(mark(item, how, session), item).toBe(false);
+    expect(rowsNow()).toBe(before);
+    const hidden = () => ask(true).tabs[0].items.find(({ id }) => id === "hidden")?.inside ?? [];
+    expect(hidden().map(({ text, does }) => [text, does!.map(({ label }) => label)])).toEqual([
+      ["Which name?", ["Still open", "Done"]],
+      // A later list left it out.
+      ["Pick a color", ["Still open", "Done"]],
+    ]);
+    expect(mark("c1b2c3d4e5f6", "open")).toBe(true);
+    expect(needs(true)).toContain("Which name?");
+    expect(hidden().map(({ text }) => text)).toEqual(["Pick a color"]);
+    rows = readFileSync(file, "utf8");
+    row("needs.settled", -1, { item: "c1b2c3d4e5f6", how: "said" });
+    expect(mark("c1b2c3d4e5f6", "done")).toBe(true);
+    expect([needs(true).includes("Which name?"), hidden().length]).toEqual([false, 1]);
     for (const of of [true, false]) {
       expect(needs(of)).toContain("Which license?");
       expect(needs(of)).not.toContain("Which name?");
@@ -2509,11 +2787,11 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "ca075d950558dc1b7821be84bd5d230f8352e35d49b59cdc1fc1609d5c4819ca";
+const HASH = "b1273496f9a88156cc26e0a0b87ec74f22ead068274e30ce285d1f016563fbc8";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
-  expect(files).toEqual(["icons", "icons/run.svg", "init.js", "plugin.toml"]);
+  expect(files).toEqual(["icons", "icons/go.svg", "icons/run.svg", "init.js", "plugin.toml"]);
   const hash = createHash("sha256");
   for (const file of files.slice(1)) hash.update(readFileSync(path.join(PART, file), "utf8"));
   expect(hash.digest("hex")).toBe(HASH);

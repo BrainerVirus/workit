@@ -10,12 +10,16 @@ import { readCatchUp } from "@workit-dev/core/src/catch-up";
 import { watchNeeds } from "@workit-dev/core/src/catch-up-changes";
 import { runningChecks } from "@workit-dev/core/src/catch-up-checks";
 import {
+  deedsFor,
   personTabs,
+  type PanelDeed,
   type PersonRequest,
   type PersonTabs,
 } from "@workit-dev/core/src/catch-up-tabs";
 import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
-import type { Overview } from "@workit-dev/core/hooks";
+import { forgetNote, type Overview } from "@workit-dev/core/hooks";
+import { leaveToPerson } from "@workit-dev/core/src/hooks/needs-you";
+import { reopenAsk, settleAsk } from "@workit-dev/core/src/needs-you";
 
 /** Raise it only for data the shipped panel cannot draw: it shows nothing for a version it does not know. */
 const PANEL_VERSION = 2;
@@ -37,6 +41,10 @@ const EN = {
   yours: "Your reply",
   edit: "Edit",
   quoted: "In your message",
+  more: "Show more",
+  less: "Show less",
+  chat: "Open its chat",
+  refused: "Workit could not save that. Nothing changed.",
 };
 type PanelWords = typeof EN;
 const WORDS: Readonly<Record<string, PanelWords>> = {
@@ -57,6 +65,10 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     yours: "Tu respuesta",
     edit: "Editar",
     quoted: "En tu mensaje",
+    more: "Mostrar más",
+    less: "Mostrar menos",
+    chat: "Abrir su chat",
+    refused: "Workit no pudo guardarlo. Nada cambió.",
   },
   pt: {
     small: "Deixar menor",
@@ -75,6 +87,10 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     yours: "Sua resposta",
     edit: "Editar",
     quoted: "Na sua mensagem",
+    more: "Mostrar mais",
+    less: "Mostrar menos",
+    chat: "Abrir a conversa dele",
+    refused: "O Workit não conseguiu salvar. Nada mudou.",
   },
 };
 
@@ -88,14 +104,19 @@ export type PanelData = {
 type Shown = Pick<Overview, "state" | "locale"> & {
   /** What the person asked for, once there is a list of it (issue #1367): its tab comes with it. */
   requests?: readonly PersonRequest[];
+  /** The session whose panel it is, and since when the person said that they are away. */
+  here?: string;
+  gone?: Gone;
 };
+/** What `workit away` says; the caller reads it. */
+type Gone = { since: string; until: string | null } | null;
 
 /** What the message carries for the panel; undefined when that would be too much. */
 export const panelData = (
   root: string,
-  { state, locale, requests }: Shown,
+  { state, locale, requests, here, gone }: Shown,
 ): PanelData | undefined => {
-  const tabs = personTabs(root, state, { locale, requests });
+  const tabs = personTabs(root, state, { locale, requests, here, gone });
   if (!tabs) return undefined;
   const words = { ...(WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN), ...ORIGIN };
   return { workitCatchUp: { version: PANEL_VERSION, words, ...tabs } };
@@ -112,6 +133,28 @@ export const PANEL_RPC = {
         additionalProperties: false,
       },
       output: { type: "object" },
+    },
+    /**
+     * What a click of the person writes about one item, by its whole id: it is still open, it is done, or
+     * they do it later themselves. Only what the panel of this very session offers at that moment.
+     */
+    mark: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          item: { type: "string", pattern: "^[0-9a-f]{12}$" },
+          how: { enum: ["open", "done", "later"] },
+        },
+        required: ["sessionID", "item", "how"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: { saved: { type: "boolean" } },
+        required: ["saved"],
+        additionalProperties: false,
+      },
     },
   },
   events: {
@@ -182,9 +225,17 @@ export const createPanelChanges = (
 type Away = NonNullable<Overview["state"]["away"]>;
 
 /** What the panels of this repository show, and what the window part asks about them. */
-export const createPanels = (root: string) => {
+export const createPanels = (root: string, gone: () => Gone = () => null) => {
   /** The absence that each session's panel tells of; null: it was asked for without one. */
   const shown = new Map<string, { away: Away | null; view: Overview["state"]["view"] }>();
+  const read = (sessionID: string, last?: { away: Away | null; view: Overview["state"]["view"] }) =>
+    readCatchUp(root, {
+      session: last?.view === "repository" ? null : sessionID,
+      here: sessionID,
+      env: process.env,
+      running: runningChecks,
+      ...(last?.away ? { left: Date.parse(last.away.from) } : {}),
+    });
   return {
     sessions: () => shown.keys(),
     /** The message with it was sent. */
@@ -197,17 +248,37 @@ export const createPanels = (root: string) => {
     answer: (input: unknown): PanelData | Record<string, never> => {
       const { sessionID, left } = input as { sessionID: string; left?: boolean };
       const last = left ? shown.get(sessionID) : undefined;
-      const read = readCatchUp(root, {
-        session: last?.view === "repository" ? null : sessionID,
-        here: sessionID,
-        env: process.env,
-        running: runningChecks,
-        ...(last?.away ? { left: Date.parse(last.away.from) } : {}),
-      });
-      if (!read.ok) return {};
-      const state = last ? { ...read.value, away: last.away } : read.value;
+      const found = read(sessionID, last);
+      if (!found.ok) return {};
+      const state = last ? { ...found.value, away: last.away } : found.value;
       if (!last) shown.set(sessionID, { away: state.away, view: state.view });
-      return panelData(root, { state, locale: configuredLocale() }) ?? {};
+      return (
+        panelData(root, { state, locale: configuredLocale(), here: sessionID, gone: gone() }) ?? {}
+      );
+    },
+    /** As `--reopen`, `--done` and `--user-does` do; false: the panel offers that for this item no more, or it cannot be written. */
+    mark: (input: unknown): { saved: boolean } => {
+      const { sessionID, item, how } = input as { sessionID: string; item: string; how: PanelDeed };
+      const last = shown.get(sessionID);
+      const found = last && read(sessionID, last);
+      const offered = found?.ok ? deedsFor(found.value, sessionID, item) : null;
+      if (!offered?.hows.includes(how)) return { saved: false };
+      const actor = { host: "opencode", session: sessionID, agentId: null };
+      const written =
+        how === "later"
+          ? leaveToPerson(root, actor, offered.ask)
+          : (how === "open" ? reopenAsk : settleAsk)(root, actor, offered.ask);
+      // The agent took it for closed: at the next message it hears of all that is open.
+      if (written.ok && how === "open")
+        forgetNote({
+          host: "opencode",
+          cwd: root,
+          session: { id: sessionID, agentId: null, agentType: null, parentId: null },
+          permissionMode: null,
+          transcriptPath: null,
+          event: { kind: "context.turn" },
+        });
+      return { saved: written.ok };
     },
   };
 };

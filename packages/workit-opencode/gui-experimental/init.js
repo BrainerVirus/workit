@@ -94,11 +94,14 @@ const isMaybeText = (value) => value === undefined || typeof value === "string";
 const isMaybeList = (value, isOne) =>
   value === undefined || (Array.isArray(value) && value.every(isOne));
 const isAct = (act) => isText(act?.label) && isText(act.say) && isMaybeText(act.card);
+const isWrite = (write) => [write?.label, write?.how, write?.item].every(isText);
 const isItem = (item) =>
   isText(item?.id) &&
   isText(item.text) &&
-  [item.sign, item.note, item.meta, item.quote].every(isMaybeText) &&
-  isMaybeList(item.acts, isAct);
+  [item.sign, item.note, item.meta, item.quote, item.chat].every(isMaybeText) &&
+  isMaybeList(item.acts, isAct) &&
+  isMaybeList(item.does, isWrite) &&
+  isMaybeList(item.inside, (each) => each?.inside === undefined && isItem(each));
 const isTab = (tab) =>
   [tab?.id, tab?.name, tab?.none].every(isText) &&
   [tab.count, tab.more].every(isMaybeText) &&
@@ -124,6 +127,10 @@ const WORDS = [
   "edit",
   "quoted",
   "from",
+  "more",
+  "less",
+  "chat",
+  "refused",
 ];
 
 /** The catch-up in the data, or null: damaged or unknown data show nothing. */
@@ -132,7 +139,7 @@ const readPanel = (metadata) => {
   const known =
     data?.version === VERSION &&
     isText(data.title) &&
-    isText(data.away) &&
+    typeof data.away === "string" &&
     WORDS.every((word) => isText(data.words?.[word])) &&
     Array.isArray(data.tabs) &&
     data.tabs.length > 0 &&
@@ -193,6 +200,8 @@ const breakable = (text) =>
 /** It waits for an answer of the person: with a button that gives one, or a quote for a reply alone. */
 const isAsk = ({ acts = [], quote }) =>
   acts.some(({ main }) => main) || (acts.length === 0 && quote !== undefined);
+/** Among the rows of a tab, and those that one of them shows under it. */
+const hasItem = (items, id) => items.some((item) => item.id === id || (item.inside ?? []).some((each) => each.id === id));
 const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
 const rowsOf = ({ tabs }) =>
   tabs.flatMap(({ id, roll }) => roll.map(({ text, item }) => ({ tab: id, text, item })));
@@ -415,7 +424,7 @@ module.exports = plugin.defineWindow((ctx) => {
    */
   const openTabs = ({ tabs, words }, sessionId) =>
     tabs.map((tab) => {
-      const has = (id) => tab.items.some((item) => item.id === id);
+      const has = (id) => hasItem(tab.items, id);
       const settled = Object.values(marksOf(sessionId))
         .filter(({ tab: of, item, sent }) => of === tab.id && !sent && !has(item.id))
         .map(({ item }) => ({ ...item, note: words.settled, meta: undefined, struck: true, settled: true }));
@@ -916,6 +925,54 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** The tabs of which the person wants to see all. */
   const whole = {};
+  // Each text is one line until the person wants all of it, and a row with others inside
+  // is closed. Open they stay so, by session, over each refresh; in memory only.
+  const opened = new Set();
+  const isOpened = (sessionId, id) => opened.has(keyOf(sessionId, id));
+  const toggle = (sessionId, id) => {
+    const key = keyOf(sessionId, id);
+    if (!opened.delete(key)) opened.add(key);
+    // What comes was there before, so it is not lit.
+    showing = true;
+    changed.Fire();
+  };
+  /** Which texts do not fit on their line, as the app says once they are drawn. */
+  const tooLong = new Map();
+  /** The words on one line, unseen: how far they scroll tells how much of them is cut. */
+  const measure = (view, name, text) =>
+    ui.row(
+      {
+        key: "fits",
+        role: "none",
+        opacity: 0,
+        pin: { left: 0, right: 0, top: 0 },
+        h: 16,
+        scrollX: true,
+        onScroll: view.Handler(({ maxX }) => {
+          const isCut = maxX > 0.5;
+          if ((tooLong.get(name) ?? false) === isCut) return;
+          tooLong.set(name, isCut);
+          changed.Fire();
+        }),
+      },
+      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" })],
+    );
+
+  // The person's own click, and nothing else, writes about an item: the server part takes only
+  // what it offers for that item at that moment.
+  const writing = new Set();
+  const write = async (sessionId, { how, item }, words) => {
+    if (writing.has(item)) return;
+    writing.add(item);
+    changed.Fire();
+    const directory = Sessions.Get(sessionId)?.directory;
+    const answer = await Server.RpcAsync("workit", "mark", { sessionID: sessionId, item, how }, { directory }).catch(() => null);
+    const isSaved = answer?.ok === true && (answer.json?.output ?? answer.json)?.saved === true;
+    if (!isSaved) ctx.GetService("Toast").Info(words.refused);
+    await renew(sessionId).catch(() => undefined);
+    writing.delete(item);
+    changed.Fire();
+  };
 
   /** The theme in use: what is drawn keeps its colors until the memo's version changes. */
   const themeKey = () => {
@@ -976,7 +1033,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const attach = (text, title) => Composer.AttachNote({ title, text });
   /** A card is in the message: the item has its mark. */
   const setMark = (sessionId, item, id, more) => {
-    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => items.some((each) => each.id === item.id));
+    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => hasItem(items, item.id));
     cards[keyOf(sessionId, item.id)] = { id, sure: true };
     setMarks(sessionId, { ...marksOf(sessionId), [item.id]: { ...more, item, tab, by: [me], at: Date.now() } });
   };
@@ -1134,14 +1191,18 @@ module.exports = plugin.defineWindow((ctx) => {
   /** What can be done with an item: its own buttons and a reply, or only a sign for a reply. */
   const actRow = (nodes, more) =>
     nodes.some(Boolean)
-      ? ui.row({ key: "acts", gap: 4, my: -4, shrink: false, align: "center", ...more }, nodes.filter(Boolean))
+      ? ui.row({ key: "acts", gap: 4, h: 24, shrink: false, align: "center", ...more }, nodes.filter(Boolean))
       : null;
   /** The names of an item's buttons, the main one first; what is not an answer has its reply as a sign. */
   const namesOf = (item, words) => [...(item.acts ?? []).map(({ label }) => label), ...(isAsk(item) ? [words.reply] : [])];
   /** Every name that the last button of a row in this tab can have, and the one before it: as wide as the widest, so nothing moves when one takes the place of another. */
   const columnsOf = ({ items }, words) => {
     const all = items.map((item) => namesOf(item, words));
+    const writes = items.flatMap(({ does, inside = [] }) => [does, ...inside.map((each) => each.does)]).filter(Boolean);
     return {
+      // Those that write have columns of their own: the others do not move when they come.
+      first: [...new Set(writes.map(([one]) => one.label))],
+      second: [...new Set(writes.flatMap((each) => each[1]?.label ?? []))],
       main: [...new Set([words.edit, ...all.flatMap((names) => names.at(-2) ?? [])])],
       last: [...new Set([words.takeBack, ...all.flatMap((names) => names.at(-1) ?? [])])],
     };
@@ -1183,6 +1244,17 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => takeBack(sessionId, item)),
         }, false, wayIn(isReply(mark) ? 1 : 0)),
         sign,
+      ]);
+    if (item.does)
+      return actRow([
+        copy,
+        ...item.does.map((each, nth) =>
+          cell(each.how, columns[nth === 0 ? "first" : "second"], {
+            key: `does-${each.how}-${each.item}`,
+            text: each.label,
+            ...lookOf(nth === 0, writing.has(each.item)),
+            onPress: view.Handler(() => void write(sessionId, each, words)),
+          }, writing.has(each.item))),
       ]);
     if (!Composer.Quotable() || item.quiet) return actRow([copy]);
     const buttons = (item.acts ?? []).map((act, nth) => ({
@@ -1274,6 +1346,31 @@ module.exports = plugin.defineWindow((ctx) => {
     return order.map((id) => items.find((each) => each.id === id) ?? faces.get(id).item);
   };
 
+  /** The helper's own chat, in a tab of the app: Escape or its "Main session" leads back. */
+  const openChat = (id) => ctx.GetService("Tabs").Open({ sessionId: id });
+  /** "Show more" and "Show less" in one place, as wide as the longer one. */
+  const moreButton = (view, { words }, sessionId, id, isWide) =>
+    ui.box(
+      {
+        key: `more-${id}`,
+        role: "button",
+        label: isWide ? words.less : words.more,
+        focusable: true,
+        cursor: "pointer",
+        shrink: false,
+        h: 16,
+        radius: 4,
+        hoverGroup: true,
+        onPress: view.Handler(() => toggle(sessionId, id)),
+      },
+      [
+        ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [words.more, words.less].map((text) => ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" }))),
+        ui.row({ key: "word", justify: "end", pin: { left: 0, right: 0, top: 0 } }, [
+          ui.text(isWide ? words.less : words.more, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted", hoverGroupColor: "text-chrome" }),
+        ]),
+      ],
+    );
+
   const itemRow = (view, given, data, sessionId, columns, placed) => {
     const goes = leaving.has(given.id);
     const { id } = given;
@@ -1292,13 +1389,19 @@ module.exports = plugin.defineWindow((ctx) => {
         ? undefined
         : item.note;
     const over = item.struck === true || mark?.main === true;
+    /** A press on the row opens something: only then it lights up under the pointer. */
+    const opens =
+      !goes && item.chat ? () => openChat(item.chat) : !goes && item.inside ? () => toggle(sessionId, id) : null;
     const link = linkOf(item, data);
     const kind = mark?.main ? "full" : isReply(mark) || isOpen ? "half" : "";
-    const sub = own || note || "";
-    const face = { item, mark, kind, over, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}`, sign: item.sign, was: last?.was };
     const name = rowName(id);
+    const sub = own || note || "";
+    /** All of its words are shown. */
+    const isWide = isOpened(sessionId, id) && item.inside === undefined;
+    const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
+    const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}`, sign: item.sign, was: last?.was };
     if (last && !goes) {
-      if (last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
+      if (last.isWide !== isWide || last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
         face.was = last;
         if (last.kind !== kind || last.over !== over || last.isOwn !== face.isOwn) start(`turn:${id}`, even(TURN), { to: TURN });
         if (!awaited.has(name)) expects(name, sizeNow(name) ?? sizes.get(name));
@@ -1342,7 +1445,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const letters = Array.from(text);
     const first = Math.round(letters.length * struck);
     const strong = item.quiet ? "text-muted" : "text-chrome";
-    const style = { ...inks(item.text), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
+    const oneLine = isWide ? {} : { wrap: false, truncate: true };
+    const style = { ...inks(item.text), ...oneLine, ...(opens ? { selectable: false } : {}), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
     const wordsNode =
       struck > 0
         ? ui.rich(
@@ -1356,8 +1460,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const lineOf = (said, isOwn, more) =>
       isOwn
-        ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", truncate: true, w: "full", ...more })
-        : ui.text(breakable(said), { ...inks(said), color: over ? "text-faint" : "text-muted", w: "full", ...more });
+        ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", wrap: isWide, truncate: !isWide, w: "full", ...more })
+        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : "text-muted", w: "full", ...more });
     const changes = turns && was.line !== sub;
     const lineIn = changes ? sprung(SNAPPY, time - 0.05) : 1;
     const lines =
@@ -1396,8 +1500,11 @@ module.exports = plugin.defineWindow((ctx) => {
             px: 8,
             py: 7,
             radius: 6,
-            // A press on the row does nothing, so it does not light up under the pointer.
             ...(isOpen ? { fill: "surface-hover" } : {}),
+            ...(opens
+              ? { hover: "surface-hover", cursor: "pointer", focusable: true, label: item.chat ? `${item.text}. ${words.chat}` : item.text, onPress: view.Handler(opens) }
+              : {}),
+            ...(given.under ? { pl: 34 } : {}),
             hoverGroup: true,
           },
           [
@@ -1406,12 +1513,19 @@ module.exports = plugin.defineWindow((ctx) => {
               : null,
             ruler(view, `high-${rulers.get(name) ?? 0}`, "y", (size) => sized(name, size)),
             ui.box({ key: "sign", w: 16, h: 16, shrink: false }, signs),
-            ui.col({ key: "says", grow: 1, shrink: true, minW: 0, gap: 3 }, [
-              ui.box({ key: "words", w: "full" }, [wordsNode]),
-              lines,
-              own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted" }) : null,
+            ui.row({ key: "says", grow: 1, shrink: true, minW: 0, gap: 8 }, [
+              isWide || goes ? null : measure(view, `${name}:text`, item.text),
+              isWide || goes || !sub ? null : ui.box({ key: "sub", role: "none", pin: { left: 0, right: 0, top: 19 } }, [measure(view, `${name}:line`, sub)]),
+              ui.col({ key: "all", grow: 1, shrink: true, minW: 0, gap: 3 }, [
+                ui.box({ key: "words", w: "full" }, [wordsNode]),
+                lines,
+                own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted", w: "full" }) : null,
+              ]),
+              // At the end of the first line, and in the same place when it is open.
+              isWide || isCut ? moreButton(view, data, sessionId, id, isWide) : null,
             ]),
-            goes ? null : actsOf(view, item, data, sessionId, mark, columns, wayIn),
+            // In the middle of the closed row, and it stays there when the row gets longer.
+            goes ? null : ui.box({ key: "does", shrink: false, my: -4, ...(sub ? { mt: 5.5 } : {}) }, [actsOf(view, item, data, sessionId, mark, columns, wayIn)]),
             item.meta
               ? ui.text(item.meta, {
                   key: "meta",
@@ -1425,6 +1539,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 })
               : null,
             link ? linkNode(view, link) : null,
+            item.chat ? ui.icon("go", { key: "goes", size: 16, color: "icon-weaker", hoverGroupColor: "icon-base", shrink: false }) : null,
+            item.inside
+              ? ui.box({ key: "goes", w: 16, h: 16, shrink: false }, [ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes: arrow(isOpened(sessionId, id) ? 1 : 0) })])
+              : null,
           ],
         ),
       ],
@@ -1450,7 +1568,14 @@ module.exports = plugin.defineWindow((ctx) => {
   const content = (view, data, sessionId, tab) => {
     const key = `${data.id}-${tab.id}`;
     const cut = tab.first > 0 && isText(tab.more) && whole[key] !== true;
-    const items = follows(`${sessionId}\n${tab.id}`, cut ? tab.items.slice(0, tab.first) : tab.items, !showing);
+    const shown = (items) =>
+      items.flatMap((item) =>
+        item.inside && isOpened(sessionId, item.id)
+          ? [item, ...item.inside.map((each) => ({ ...each, under: true }))]
+          : [item]);
+    // A row with others inside is the last one, whether all of the tab is shown or not.
+    const [first, rest] = [tab.items.slice(0, cut ? tab.first : undefined), cut ? tab.items.slice(tab.first).filter(({ inside }) => inside) : []];
+    const items = follows(`${sessionId}\n${tab.id}`, shown([...first, ...rest]), !showing);
     showing = false;
     const columns = columnsOf(tab, data.words);
     return ui.box(
@@ -1771,7 +1896,7 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.row({ key: "bar", w: "full", h: BAR, px: SIDE, align: "center" }, [
       tabBar(view, data, sessionId, lit),
       rolls() ? rolling(view, data, sessionId) : ui.spacer({ key: "gap" }),
-      isSmall || narrow()
+      isSmall || narrow() || data.away === ""
         ? null
         : ui.text(data.away, {
             key: "away",
