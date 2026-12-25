@@ -10,7 +10,6 @@
 // - `--name <x>` that names no registered plan: the plan files in
 //   `workit dir plans` whose names start with x (`planFileMatches`), which
 //   the CLI registers when exactly one matches.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { validateBranchNameFor } from "./core/branch";
@@ -25,6 +24,7 @@ import {
   type FanoutResult,
 } from "./fanout";
 import type { LedgerActor } from "./ledger";
+import { askGit } from "./git/run";
 
 /** Does `--name <value>` name a plan file (`*.json`, or a path to a file) rather than a plan? */
 export const isPlanPath = (cwd: string, value: string): boolean => {
@@ -50,21 +50,20 @@ export function locatePlanFile(cwd: string, value: string): string {
     (file) => path.basename(file) === base,
   );
   if (inPlans.length === 1) return inPlans[0];
-  const listed = spawnSync(
-    "git",
-    ["ls-files", "--full-name", "--cached", "--others", "--exclude-standard", "--", `*${base}`],
-    { cwd, encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" },
-  );
-  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 10_000,
-    killSignal: "SIGKILL",
-  });
+  const listed = askGit(cwd, [
+    "ls-files",
+    "--full-name",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--",
+    `*${base}`,
+  ]);
+  const top = askGit(cwd, ["rev-parse", "--show-toplevel"]);
   const hits = [
-    ...new Set(listed.stdout?.split("\n").filter((line) => path.basename(line) === base)),
+    ...new Set(listed.stdout.split("\n").filter((line) => path.basename(line) === base)),
   ];
-  return hits.length === 1 && top.status === 0 ? path.join(top.stdout.trim(), hits[0]) : given;
+  return hits.length === 1 && top.ok ? path.join(top.stdout.trim(), hits[0]) : given;
 }
 
 /**

@@ -12,6 +12,7 @@ import path from "node:path";
 import { gitDirs } from "../git/facts";
 import { resolveChangelogPaths } from "./changelog-gate";
 import { changelogPathOf, resolveRuntimeReleasePackages, workspaceChangelog } from "./workspaces";
+import { unlessStopped } from "../git/run";
 
 export type ReleasePackage = {
   name: string;
@@ -98,7 +99,8 @@ export function workspaceReleasePackages(cwd: string, dir?: string): ReleasePack
   let raw: unknown;
   try {
     raw = resolveRuntimeReleasePackages(cwd, dir)?.releasePackages;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { packages: [], issues: [] };
   }
   return readReleasePackages(raw);
@@ -169,6 +171,7 @@ export function releasePackagesReport(cwd: string, dir?: string): ReleasePackage
   try {
     raw = resolveRuntimeReleasePackages(cwd, dir);
   } catch (error) {
+    unlessStopped(error);
     return {
       workspace: null,
       packages: [],

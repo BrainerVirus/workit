@@ -15,12 +15,12 @@
 // directory, or a worktree's `.git` file with its `commondir`) are read from
 // the filesystem. Anything else, or any GIT_* discovery override in the
 // environment, asks git itself.
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { folderSlug, folderStoreDir } from "../core/workit-paths.mjs";
 import { migrateFolderStore } from "./folder-store";
+import { askGit } from "../git/run";
 
 export type StoreLocation = {
   /** The store directory. */
@@ -44,14 +44,10 @@ export type TaskKey = {
 
 const NOT_A_REPO = /not a git repository \(or any (of the parent directories|parent up to)/u;
 
-type GitRun = { ok: boolean; stdout: string; stderr: string; missing: boolean };
-const gitRun = (cwd: string, args: string[]): GitRun => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: 20_000,
-    killSignal: "SIGKILL",
-    windowsHide: true,
+// A stop throws: a repository that did not answer must never get the store of a
+// plain folder, nor a branch the key of a detached HEAD.
+const gitRun = (cwd: string, args: string[]) => {
+  const run = askGit(cwd, args, {
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
@@ -60,13 +56,7 @@ const gitRun = (cwd: string, args: string[]): GitRun => {
       LANGUAGE: "C",
     },
   });
-  const error: NodeJS.ErrnoException | undefined = run.error;
-  return {
-    ok: run.status === 0,
-    stdout: run.stdout ?? "",
-    stderr: error ? String(error.message) : (run.stderr ?? ""),
-    missing: error?.code === "ENOENT",
-  };
+  return { ...run, stderr: run.error ?? run.stderr };
 };
 
 const shortHash = (value: string): string =>

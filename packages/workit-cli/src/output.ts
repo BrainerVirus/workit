@@ -144,7 +144,7 @@ export async function withFailureLine(
   io: Io,
   command: string,
   run: (io: Io) => Promise<number>,
-  outcome?: string,
+  outcome?: string | (() => string | undefined),
 ): Promise<number> {
   let wrote = false;
   let reason: string | null = null;
@@ -162,9 +162,10 @@ export async function withFailureLine(
   });
   if (code === 0) return code;
   const red = createStyle({ stream: io.terminals?.stderr, env: io.env, json: io.json }).fail;
-  if (outcome)
+  const undone = typeof outcome === "function" ? outcome() : outcome;
+  if (undone)
     io.stderr(
-      `${red(`workit: error: ${outcome} (${reason ?? EXIT_NAMES[code] ?? "failed"}, exit ${code})`)}\n`,
+      `${red(`workit: error: ${undone} (${reason ?? EXIT_NAMES[code] ?? "failed"}, exit ${code})`)}\n`,
     );
   else if (!wrote) io.stderr(`${red(`workit: error: ${command} failed (exit ${code})`)}\n`);
   return code;

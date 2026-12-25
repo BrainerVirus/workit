@@ -19,7 +19,6 @@
 // and goes once no process has its cwd there: at the end of that merge, else
 // at the next merge or gc.
 import { personLine } from "./person-command";
-import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -67,6 +66,7 @@ import { isWorkitMarkerPath } from "./task-store";
 import { legacyWorktreesDir, stateDir, worktreesDir } from "./workit-paths.mjs";
 import { matchWorkspace, workspaceCleanup } from "./workspaces";
 import { decisionRows } from "../ledger-queries";
+import { askGitBytes, unlessStopped } from "../git/run";
 
 const SLOW = GIT_TIMEOUTS.worktree;
 /** Dirty paths named in output and ledger rows. */
@@ -136,13 +136,9 @@ const textOf = (file: string): string | null => {
 
 /** What `git <args>` prints, byte for byte (one char per byte), or null when it fails. */
 const gitBytes = (cwd: string, args: string[], input = ""): string | null => {
-  const run = spawnSync("git", args, {
-    cwd,
+  const run = askGitBytes(cwd, args, {
     input: Buffer.from(input, "latin1"),
-    maxBuffer: 256 * 1024 * 1024,
-    timeout: SLOW,
-    killSignal: "SIGKILL",
-    windowsHide: true,
+    timeoutMs: SLOW,
     env: {
       ...process.env,
       PATH: process.env.PATH ?? "",
@@ -151,7 +147,7 @@ const gitBytes = (cwd: string, args: string[], input = ""): string | null => {
       LANGUAGE: "C",
     },
   });
-  return run.status === 0 ? run.stdout.toString("latin1") : null;
+  return run.ok ? run.stdout.toString("latin1") : null;
 };
 
 /**
@@ -1823,7 +1819,8 @@ const restoredHold = (worktree: string): string | null => {
     return fs.readFileSync(file, "utf8").trim() === head
       ? "restored from the trash in the last 24 hours"
       : null;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
 };
@@ -3299,7 +3296,8 @@ function longLived(cwd: string, trunkName: string): (name: string) => boolean {
   try {
     const target = resolveBranchPolicyFor(cwd).defaultTargetBranch;
     if (typeof target === "string" && target) names.add(target);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     // an unreadable policy adds nothing; isProtectedTarget fails closed below
   }
   const flow = gitFlowOf(cwd);

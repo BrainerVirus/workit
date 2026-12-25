@@ -50,6 +50,13 @@ by the forge where it can be, and by the CLI's own refusal where it cannot:
   host kills at its own timeout still fails open, and nothing in the hook can
   change that.
 
+- **When git does not answer** within a hook's budget (#1412), the same rule
+  holds: the guard could not look, so it denies with a retry only where no other
+  gate stands, and a git subcommand that is not git's own, since only the config
+  that was not read says whether it is an alias for a push. Every other call
+  passes with one line that says so. Before, such a call passed as if nothing
+  had been found.
+
 After a merge on GitHub, `workit pr merge` posts a `workit/verdict` commit
 status on the merged head naming the verdict it accepted, the lane, and any override
 (#1133). It is attestation, not proof: anyone with push rights (the author

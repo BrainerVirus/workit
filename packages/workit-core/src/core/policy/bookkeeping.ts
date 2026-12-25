@@ -11,8 +11,8 @@
 //                are docs already (lane.ts).
 //
 // Both fail closed: a file git cannot read stays in the change.
-import { spawnSync } from "node:child_process";
 import { fileAt, GIT_TIMEOUTS } from "../../git/rev";
+import { askGit } from "../../git/run";
 
 const OID = /^[0-9a-f]{40,64}$/u;
 const safe = (value: string): boolean => value.length > 0 && !value.startsWith("-");
@@ -29,20 +29,14 @@ export function replayTree(
   toFork: string,
 ): string | null {
   if (![from, fromFork, toFork].every(safe)) return null;
-  const run = spawnSync(
-    "git",
+  const run = askGit(
+    cwd,
     ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${fromFork}`, toFork, from],
-    {
-      cwd,
-      encoding: "utf8",
-      timeout: GIT_TIMEOUTS.worktree,
-      killSignal: "SIGKILL",
-      windowsHide: true,
-    },
+    { timeoutMs: GIT_TIMEOUTS.worktree },
   );
   // 0: clean, 1: conflicts (the tree is still written); anything else failed.
   if (run.status !== 0 && run.status !== 1) return null;
-  const tree = (run.stdout ?? "").split("\n")[0]?.trim() ?? "";
+  const tree = run.stdout.split("\n")[0]?.trim() ?? "";
   return OID.test(tree) ? tree : null;
 }
 

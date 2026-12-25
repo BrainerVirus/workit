@@ -1,23 +1,12 @@
-import { execFileSync } from "node:child_process";
+import { askGit } from "../git/run";
 
 const run = (cwd: string, args: string[]): { stdout: string; stderr: string; exitCode: number } => {
-  try {
-    const stdout = execFileSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      // AR-14: expected negative fixtures (non-repo dirs, unborn HEADs, bogus
-      // shas) must not inherit raw git usage/fatal stderr into the suite output.
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    return { stdout: stdout.trimEnd(), stderr: "", exitCode: 0 };
-  } catch (error) {
-    const e = error as { stdout?: string; stderr?: string; status?: number };
-    return {
-      stdout: (e.stdout ?? "").trimEnd(),
-      stderr: (e.stderr ?? "").trimEnd(),
-      exitCode: e.status ?? 1,
-    };
-  }
+  const answer = askGit(cwd, args);
+  return {
+    stdout: answer.stdout.trimEnd(),
+    stderr: answer.stderr.trimEnd(),
+    exitCode: answer.status ?? 1,
+  };
 };
 
 export const gitContext = (workspaceRoot: string, paths: string[] = []) => {

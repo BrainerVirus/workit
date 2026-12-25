@@ -46,6 +46,7 @@ import {
   placeholdersOf,
   shellMutationTargets,
 } from "./write-gate";
+import { unlessStopped } from "../git/run";
 
 /** Written by `workit fanout worktree create` into git's admin dir for the worktree. */
 export const FANOUT_TOKEN_FILE = "workit-fanout-token";
@@ -266,7 +267,8 @@ export const hostIsolated = (cwd: string, agentId: string | null): boolean => {
       return false;
     const expected = path.join(path.dirname(gitDir), ".claude", "worktrees", `agent-${agentId}`);
     return path.relative(canonical(expected), checkout.root) === "";
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return false;
   }
 };
@@ -572,7 +574,8 @@ export function confineJudge(
       );
     }
     return NONE;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return NONE;
   }
 }

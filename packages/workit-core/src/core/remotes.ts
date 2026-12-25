@@ -6,10 +6,10 @@
 // and a forge path compare case-insensitively, a trailing `.git` is ignored,
 // and a pattern ending in `/*` claims everything under that owner or group.
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { readSshConfig, redactRemote, resolveSshHost, type SshConfig } from "../git/rev";
 import { accountHome } from "./account-home";
+import { askGit, type GitAnswer } from "../git/run";
 
 const FORGE_SCHEMES = new Set(["ssh", "git", "http", "https", "git+ssh", "ssh+git"]);
 const SSH_SCHEMES = new Set(["ssh", "git+ssh", "ssh+git"]);
@@ -243,14 +243,7 @@ export const checkoutRemotes = (cwd: string): CheckoutRemote[] | Error => {
   const env = { ...process.env };
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"])
     delete env[name];
-  const git = (args: string[]) =>
-    spawnSync("git", args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 5000,
-      windowsHide: true,
-    });
+  const git = (args: string[]) => askGit(cwd, args, { env });
   const listed = git(["remote", "-v"]);
   if (listed.status !== 0) {
     if (/not a git repository/iu.test(listed.stderr ?? "")) return [];
@@ -328,7 +321,7 @@ const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]
  * agent writing ~/.gitconfig is outside its worktree. Null when none is set.
  */
 const transportOverride = (
-  git: (args: string[]) => ReturnType<typeof spawnSync>,
+  git: (args: string[]) => GitAnswer,
   remote: string,
   vars: NodeJS.ProcessEnv,
 ): string | null => {
@@ -339,10 +332,7 @@ const transportOverride = (
   const execPath = vars.GIT_EXEC_PATH;
   if (execPath) {
     const { GIT_EXEC_PATH: _set, ...rest } = vars;
-    const own = spawnSync("git", ["--exec-path"], {
-      env: rest,
-      encoding: "utf8",
-    });
+    const own = askGit(undefined, ["--exec-path"], { env: rest });
     if (own.status !== 0 || realOrSelf(own.stdout.trim()) !== realOrSelf(execPath))
       return "GIT_EXEC_PATH";
   }
@@ -383,14 +373,7 @@ export const pushTarget = (
     delete env[name];
   if (!remote || remote.startsWith("-"))
     return Error(`push remote ${JSON.stringify(remote)} cannot be resolved`);
-  const git = (args: string[]) =>
-    spawnSync("git", [...(replay.config ?? []), ...args], {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 5000,
-      windowsHide: true,
-    });
+  const git = (args: string[]) => askGit(cwd, [...(replay.config ?? []), ...args], { env });
   const override = transportOverride(git, remote, env);
   if (override)
     return Error(

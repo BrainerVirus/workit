@@ -1,8 +1,8 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { changelogUnreleasedStats } from "./changelog";
 import { assetRoot } from "./package-root";
+import { askGit } from "../git/run";
 
 export type HygieneFile =
   | "CHANGELOG.md"
@@ -86,8 +86,8 @@ export type ProjectTarget = { ok: true; root: string } | { ok: false; refused: s
  */
 export const projectTarget = (dir: string): ProjectTarget => {
   const start = path.resolve(dir);
-  const top = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: start, encoding: "utf8" });
-  const root = top.status === 0 ? (top.stdout ?? "").trim() : "";
+  const top = askGit(start, ["rev-parse", "--show-toplevel"]);
+  const root = top.ok ? top.stdout.trim() : "";
   if (root) return { ok: true, root: path.resolve(root) };
   let children: string[] = [];
   try {

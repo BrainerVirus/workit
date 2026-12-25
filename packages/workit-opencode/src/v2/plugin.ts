@@ -86,6 +86,13 @@ import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
+import {
+  GIT_TIMEOUTS,
+  GitStopped,
+  limitGitPerTurn,
+  withGitBudget,
+} from "@workit-dev/core/src/git/run";
+import { PLUGIN_GIT_MS } from "@workit-dev/core/src/hooks/git-stopped";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
   modelKey,
@@ -185,6 +192,8 @@ const resultContent = (value: unknown): { content: string } => ({
 });
 
 const setup = async (ctx: Context): Promise<() => Promise<void>> => {
+  // OpenCode waits while Workit asks git: a git that hangs must not freeze it.
+  limitGitPerTurn(PLUGIN_GIT_MS);
   const root = ctx.location.directory;
   const sourceMarker = markSourcesLoaded(pluginSourceFiles);
   let staleSourcesWarned = false;
@@ -273,7 +282,16 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       nativeWorker: nativeWorkerFor(lifecycle.directChildren, session.id),
     });
     const run = core[family] as unknown as (request: unknown) => unknown;
-    const result = run.call(core, parsed.data) as { ok: boolean };
+    let result: { ok: boolean };
+    try {
+      // The agent asked for this one, and it may hash a large worktree: git's own limits hold.
+      result = withGitBudget(GIT_TIMEOUTS.worktree, () => run.call(core, parsed.data)).value as {
+        ok: boolean;
+      };
+    } catch (error) {
+      if (!(error instanceof GitStopped)) throw error;
+      return failure("busy", `${error.message}; call it again`);
+    }
     const { action, workerId: named } = parsed.data as { action: string; workerId?: string };
     if (family === "worker" && action === "cancel" && result.ok && named)
       lifecycle.workerCancelled(named);

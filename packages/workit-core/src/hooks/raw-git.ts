@@ -21,7 +21,6 @@
 // commit after a raw commit and the push remote before a deny; HEAD and the
 // current branch are read from the git dir. Every failure answers "no
 // decision": hooks fail open.
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -56,6 +55,7 @@ import {
   type Wrapper,
 } from "./shell-wrappers";
 import { commitRow } from "../ledger-queries";
+import { askGit, callGit, unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -1692,7 +1692,8 @@ const isWorkitWorkspace = (repo: Repo): boolean => {
   if (fs.existsSync(repo.location.dir)) return true;
   try {
     return resolveRuntimeWorkspaceVcs(repo.location.top ?? repo.dir) !== null;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return false;
   }
 };
@@ -1705,7 +1706,8 @@ export const guardedBranch = (dir: string, branch: string): boolean => {
       policy.protected.has(branch.toLowerCase()) ||
       policy.defaultTargetBranch.toLowerCase() === branch.toLowerCase()
     );
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return false;
   }
 };
@@ -1744,18 +1746,16 @@ type ConfigCache = Map<string, GitConfig>;
 /**
  * The configuration an invocation runs under in `dir`, its `-c`/
  * `--config-env`/`--git-dir` options and GIT_CONFIG_* assignments
- * replayed. Reading config runs nothing. Empty on any failure.
+ * replayed. Reading config runs nothing. Empty when git refuses; a git that was
+ * stopped throws GitStopped, since an alias or a push URL may be in there.
  */
 const gitConfig = (dir: string, invocation: RawInvocation, cache: ConfigCache): GitConfig => {
   const key = JSON.stringify([dir, invocation.config ?? [], invocation.env ?? {}]);
   const cached = cache.get(key);
   if (cached) return cached;
   const config: GitConfig = new Map();
-  const listed = spawnSync("git", [...(invocation.config ?? []), "config", "-z", "--list"], {
-    cwd: dir,
-    encoding: "utf8",
-    timeout: 3_000,
-    windowsHide: true,
+  const listed = askGit(dir, [...(invocation.config ?? []), "config", "-z", "--list"], {
+    timeoutMs: 3_000,
     env: {
       ...process.env,
       ...invocation.env,
@@ -1763,7 +1763,7 @@ const gitConfig = (dir: string, invocation: RawInvocation, cache: ConfigCache): 
       GIT_OPTIONAL_LOCKS: "0",
     },
   });
-  for (const entry of (listed.status === 0 ? listed.stdout : "").split("\0")) {
+  for (const entry of (listed.ok ? listed.stdout : "").split("\0")) {
     if (!entry) continue;
     const newline = entry.indexOf("\n");
     const name = newline < 0 ? entry : entry.slice(0, newline);
@@ -1797,6 +1797,19 @@ const GIT_COMMANDS = new Set(
     "worktree write-tree"
   ).split(" "),
 );
+
+/** Whether a command has a git subcommand that is not one of git's own, so that only git's config says what it runs. */
+export const mayBeGitAlias = (command: string, dialect: ShellDialect): boolean => {
+  try {
+    return rawInvocations(command, dialect).some(
+      ({ tool, args: [sub] }) =>
+        tool === "git" && !!sub && !sub.startsWith("-") && !GIT_COMMANDS.has(sub),
+    );
+  } catch {
+    // Not readable: the shell guard has its own answer to that.
+    return false;
+  }
+};
 
 const shellQuote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
 
@@ -1958,7 +1971,8 @@ const tagPrefixOf = (dir: string): string => {
     ).policy as Record<string, unknown> | undefined;
     configured = policy?.releaseTagPrefix;
     if (typeof configured !== "string") configured = workspaceReleaseTagPrefix(dir);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     configured = undefined;
   }
   return releaseTagPrefixOf(dir, configured);
@@ -2285,13 +2299,13 @@ const refFacts = (repo: Repo, remote: string): RefFacts => {
     tags: new Set(),
     remoteHeads: new Set(),
   };
-  const listed = spawnSync(
-    "git",
+  const listed = askGit(
+    repo.dir,
     ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", `refs/remotes/${remote}`],
-    { cwd: repo.dir, encoding: "utf8", timeout: 5_000 },
+    { timeoutMs: 5_000 },
   );
   const remotePrefix = `refs/remotes/${remote}/`;
-  for (const ref of (listed.stdout ?? "").split("\n")) {
+  for (const ref of listed.stdout.split("\n")) {
     if (ref.startsWith("refs/heads/")) facts.heads.add(ref.slice(11));
     else if (ref.startsWith("refs/tags/")) facts.tags.add(ref.slice(10));
     else if (ref.startsWith(remotePrefix)) facts.remoteHeads.add(ref.slice(remotePrefix.length));
@@ -2307,17 +2321,17 @@ const globBranches = (repo: Repo, glob: { source: string; destination: string })
   const source = glob.source.startsWith("refs/") ? glob.source : `refs/heads/${glob.source}`;
   const [sourcePrefix, sourceSuffix = ""] = source.split("*");
   const [destinationPrefix, destinationSuffix = ""] = glob.destination.split("*");
-  const listed = spawnSync(
-    "git",
+  const listed = askGit(
+    repo.dir,
     [
       "for-each-ref",
       "--format=%(refname)",
       sourcePrefix.slice(0, sourcePrefix.lastIndexOf("/") + 1),
     ],
-    { cwd: repo.dir, encoding: "utf8", timeout: 5_000, windowsHide: true },
+    { timeoutMs: 5_000 },
   );
   const names: string[] = [];
-  for (const ref of (listed.stdout ?? "").split("\n")) {
+  for (const ref of listed.stdout.split("\n")) {
     if (!ref.startsWith(sourcePrefix) || !ref.endsWith(sourceSuffix)) continue;
     const middle = ref.slice(sourcePrefix.length, ref.length - sourceSuffix.length);
     const { name } = pushDestination(destinationPrefix + middle + destinationSuffix);
@@ -2464,16 +2478,15 @@ const tagRefusal = (action: PushAction, facts: RefFacts, dir: string): string | 
 
 /** The remote's branches (`ls-remote --heads`, bounded); null when it cannot be read. */
 const remoteHeads = (repo: Repo, remote: string): Set<string> | null => {
-  const listed = spawnSync("git", ["ls-remote", "--heads", remote], {
-    cwd: repo.dir,
-    encoding: "utf8",
-    timeout: 3_000,
-    windowsHide: true,
+  const listed = callGit(repo.dir, ["ls-remote", "--heads", remote], {
+    timeoutMs: 3_000,
+    mayStop: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
-  if (listed.status !== 0) return null;
+  // A server that does not answer is no sign of a git that hangs: the name is then not judged.
+  if (listed.stopped || !listed.ok) return null;
   return new Set(
-    (listed.stdout ?? "")
+    listed.stdout
       .split("\n")
       .map((line) => line.split("\t")[1] ?? "")
       .filter((ref) => ref.startsWith("refs/heads/"))
@@ -2910,11 +2923,8 @@ const cdCommitCall = (input: HookInput, command: string, target: string, repo: R
   if (!messages.length) return null;
   // `-- <paths>` commits those paths only: the raw commit takes the whole index.
   if (!all) {
-    const staged = spawnSync("git", ["diff", "--cached", "--quiet"], {
-      cwd: target,
-      timeout: 5_000,
-    });
-    if (staged.status !== 0) return null;
+    const staged = askGit(target, ["diff", "--cached", "--quiet"], { timeoutMs: 5_000 });
+    if (!staged.ok) return null;
   }
   return [
     `workit git --cwd ${word(target)} commit`,
@@ -2963,7 +2973,9 @@ const commitRefusal = (
   try {
     guarded =
       !!repo.branch && resolveBranchPolicyFor(repo.dir).protected.has(repo.branch.toLowerCase());
-  } catch {}
+  } catch (error) {
+    unlessStopped(error);
+  }
   if (action.kind === "history")
     return guarded && !switches ? historyRefusal(action.verb, invocation.args, repo.branch!) : null;
   if (guarded && !switches && noRefs(repo))
@@ -3124,7 +3136,8 @@ const hooksBypassIn = (
  * Workit workspace, else a nudge (as context) for routine raw delivery
  * commands, else nothing. Each nudge kind is shown once per session, and a
  * command that runs a workit verb itself gets none (denies still apply).
- * `nudge: false` asks for the deny alone and spends no nudge. Never throws.
+ * `nudge: false` asks for the deny alone and spends no nudge. Throws only
+ * GitStopped, when git did not answer in time.
  */
 export function rawGitPre(
   input: HookInput,
@@ -3184,6 +3197,8 @@ export function rawGitPre(
     const shown = unseenNudges(input, nudges, store);
     return shown.length ? { kind: "context", text: shown.join("\n") } : NONE;
   } catch (error) {
+    // Nothing was found because nobody could look: git-stopped.ts decides.
+    unlessStopped(error);
     return error instanceof ShellAnalysisError ? analysisDenial(error) : NONE;
   }
 }
@@ -3269,18 +3284,12 @@ const ghDefaultOf = (
  */
 const localGhResolved = (dir: string, env: Record<string, string>): Map<string, string> => {
   const values = new Map<string, string>();
-  const listed = spawnSync(
-    "git",
+  const listed = askGit(
+    dir,
     ["config", "--local", "-z", "--get-regexp", "^remote\\..+\\.gh-resolved$"],
-    {
-      cwd: dir,
-      encoding: "utf8",
-      timeout: 3_000,
-      windowsHide: true,
-      env: { ...process.env, ...env },
-    },
+    { timeoutMs: 3_000, env: { ...process.env, ...env } },
   );
-  for (const entry of (listed.stdout ?? "").split("\0")) {
+  for (const entry of listed.stdout.split("\0")) {
     const split = entry.indexOf("\n");
     if (split > 0) values.set(entry.slice(0, split), entry.slice(split + 1));
   }
@@ -3480,18 +3489,15 @@ type HeadCommit = {
 };
 
 const headCommit = (dir: string): HeadCommit | null => {
-  const run = spawnSync(
-    "git",
+  const run = askGit(
+    dir,
     [
       "log",
       "-1",
       "--format=%H%x1f%ct%x1f%s%x1f%(trailers:key=Workit-Session,valueonly,separator=%x2c)",
     ],
     {
-      cwd: dir,
-      encoding: "utf8",
-      timeout: 5_000,
-      windowsHide: true,
+      timeoutMs: 5_000,
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",
@@ -3500,9 +3506,9 @@ const headCommit = (dir: string): HeadCommit | null => {
       },
     },
   );
-  const [sha, committed, subject = "", trailer = ""] = (
-    run.status === 0 ? run.stdout.trim() : ""
-  ).split("\x1f");
+  const [sha, committed, subject = "", trailer = ""] = (run.ok ? run.stdout.trim() : "").split(
+    "\x1f",
+  );
   return sha && /^[0-9a-f]{40,64}$/.test(sha)
     ? {
         sha,

@@ -24,11 +24,11 @@
 // The forge is asked through a breaker: after the first unavailable answer
 // (gh/glab missing, not logged in, timed out) it is not asked again in the
 // same run, and git decides the rest.
-import { spawnSync } from "node:child_process";
-import { fetchRefs, GIT_TIMEOUTS, hasCommit, mergeBase, patchId } from "./git/rev";
+import { fetchRefs, hasCommit, mergeBase, patchId } from "./git/rev";
 import type { ResolvedForge } from "./forge/resolve";
 import type { ForgeResult, PrRef } from "./forge/types";
 import { gitRun, type Slice } from "./fanout";
+import { askGit } from "./git/run";
 
 export type LandedHow = "pr_merged" | "on_trunk" | "squash_patch";
 
@@ -193,15 +193,8 @@ function trunkPatchIds(ctx: LandingContext, fork: string): Set<string> {
     "--",
   ]);
   if (log.ok && log.stdout.trim()) {
-    const run = spawnSync("git", ["patch-id", "--stable"], {
-      cwd: ctx.cwd,
-      input: log.stdout,
-      encoding: "utf8",
-      timeout: GIT_TIMEOUTS.local,
-      windowsHide: true,
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    for (const line of (run.stdout ?? "").split("\n")) {
+    const run = askGit(ctx.cwd, ["patch-id", "--stable"], { input: log.stdout });
+    for (const line of run.stdout.split("\n")) {
       const id = line.trim().split(/\s+/u)[0];
       if (id) ids.add(id);
     }

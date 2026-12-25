@@ -322,56 +322,58 @@ test("Given an open item, When a list has another question that is like it, or n
   expect(ways.open()).toHaveLength(3);
 });
 
-test("Given an open question, When a list has another one that differs in a word, a place, a number or an order, Then no id is shared, whichever comes first", () => {
-  for (const [one, two] of [
-    ["Should the retry limit be 3?", "Should the retry limit be 5?"],
-    ["Should I release version 2.0.0?", "Should I release version 2.1.0?"],
-    ["Should the command be called wk?", "Should the command be called wkit?"],
-    ["Should the toolbar go above the chart?", "Should the toolbar go below the chart?"],
-    ["Should the alert fire above 90%?", "Should the alert fire below 90%?"],
-    ["Should I run the block above?", "Should I run the block below?"],
-    ["Alert: fire above 90%?", "Alert: fire below 90%?"],
-    ["Should I delete the logs?", "Should I not delete the logs?"],
-    ["Should staging deploy before production?", "Should production deploy before staging?"],
-    ["Should we support deletes?", "Should we delete?"],
-    ["Do you want to support export?", "Do you want to export?"],
-    ["Should I call the service?", "Should I name the service?"],
-    ["Should we go with option A?", "Should we go with option?"],
-    ["Branch: should I delete it?", "Branch: should I delete them?"],
-    ["License: which one for the CLI?", "License: which one for the server?"],
-    ["License: which one? It covers the CLI.", "License: which one? It covers the server."],
-    ["Name: what should it be?", "Name: what should the folder be?"],
-    ["Port: which should it use?", "Port: which should they use?"],
-    ["Should I use Postgres?", "Should I use Postgres or SQLite?"],
-    ["Should I write tests for the parser?", "Should I write tests of the parser?"],
-    ["Should I keep the old API?", "Should I delete the old API?"],
-    ["Is the door for the harbor?", "Is the door the harbor?"],
-    ["¿El límite debe ser 3?", "¿El límite debe ser 5?"],
-    ["¿Borro los registros?", "¿No borro los registros?"],
-    ["¿Pongo el menú arriba de la tabla?", "¿Pongo el menú abajo de la tabla?"],
-    ["¿Usamos MIT o Apache?", "¿Usamos MIT y Apache?"],
-    ["¿Publico la versión 1 o 2?", "¿Publico la versión 1 2?"],
-    ["¿Envío el informe a Ana?", "¿Envío el informe de Ana?"],
-    ["¿Despliego pruebas antes que producción?", "¿Despliego producción antes que pruebas?"],
-    ["Licencia: ¿cuál para la CLI?", "Licencia: ¿cuál para el servidor?"],
-    ["¿El comando debe llamarse wk?", "¿El comando debe llamarse kit?"],
-    ["¿Quieres que llame al cliente?", "¿Quieres que name al cliente?"],
-    ["O limite deve ser 3?", "O limite deve ser 5?"],
-    ["Apago os registros?", "Não apago os registros?"],
-    ["Coloco o menu acima da tabela?", "Coloco o menu abaixo da tabela?"],
-    ["Usamos MIT ou Apache?", "Usamos MIT e Apache?"],
-    ["Publico o servidor antes do cliente?", "Publico o cliente antes do servidor?"],
-    ["O comando deve chamar wk?", "O comando deve chamar kit?"],
-    ["Should I delete the old database, or archive it?", "Should I delete the old database?"],
-    ["Should I push to main, or open a PR?", "Should I push to main?"],
-    ["Merge the release branch now, or wait for the tests?", "Merge the release branch now?"],
-    ["Should I keep the config, or drop it?", "Should I keep the config?"],
-    ["Port: which port should the API listen on?", "Port: which port should the store use?"],
-    [
-      "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 30 days?",
-      "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 90 days?",
-    ],
-  ])
+// One test for each pair: all of them in one took 20 s on a Windows runner (#1412).
+test.each([
+  ["Should the retry limit be 3?", "Should the retry limit be 5?"],
+  ["Should I release version 2.0.0?", "Should I release version 2.1.0?"],
+  ["Should the command be called wk?", "Should the command be called wkit?"],
+  ["Should the toolbar go above the chart?", "Should the toolbar go below the chart?"],
+  ["Should the alert fire above 90%?", "Should the alert fire below 90%?"],
+  ["Should I run the block above?", "Should I run the block below?"],
+  ["Alert: fire above 90%?", "Alert: fire below 90%?"],
+  ["Should I delete the logs?", "Should I not delete the logs?"],
+  ["Should staging deploy before production?", "Should production deploy before staging?"],
+  ["Should we support deletes?", "Should we delete?"],
+  ["Do you want to support export?", "Do you want to export?"],
+  ["Should I call the service?", "Should I name the service?"],
+  ["Should we go with option A?", "Should we go with option?"],
+  ["Branch: should I delete it?", "Branch: should I delete them?"],
+  ["License: which one for the CLI?", "License: which one for the server?"],
+  ["License: which one? It covers the CLI.", "License: which one? It covers the server."],
+  ["Name: what should it be?", "Name: what should the folder be?"],
+  ["Port: which should it use?", "Port: which should they use?"],
+  ["Should I use Postgres?", "Should I use Postgres or SQLite?"],
+  ["Should I write tests for the parser?", "Should I write tests of the parser?"],
+  ["Should I keep the old API?", "Should I delete the old API?"],
+  ["Is the door for the harbor?", "Is the door the harbor?"],
+  ["¿El límite debe ser 3?", "¿El límite debe ser 5?"],
+  ["¿Borro los registros?", "¿No borro los registros?"],
+  ["¿Pongo el menú arriba de la tabla?", "¿Pongo el menú abajo de la tabla?"],
+  ["¿Usamos MIT o Apache?", "¿Usamos MIT y Apache?"],
+  ["¿Publico la versión 1 o 2?", "¿Publico la versión 1 2?"],
+  ["¿Envío el informe a Ana?", "¿Envío el informe de Ana?"],
+  ["¿Despliego pruebas antes que producción?", "¿Despliego producción antes que pruebas?"],
+  ["Licencia: ¿cuál para la CLI?", "Licencia: ¿cuál para el servidor?"],
+  ["¿El comando debe llamarse wk?", "¿El comando debe llamarse kit?"],
+  ["¿Quieres que llame al cliente?", "¿Quieres que name al cliente?"],
+  ["O limite deve ser 3?", "O limite deve ser 5?"],
+  ["Apago os registros?", "Não apago os registros?"],
+  ["Coloco o menu acima da tabela?", "Coloco o menu abaixo da tabela?"],
+  ["Usamos MIT ou Apache?", "Usamos MIT e Apache?"],
+  ["Publico o servidor antes do cliente?", "Publico o cliente antes do servidor?"],
+  ["O comando deve chamar wk?", "O comando deve chamar kit?"],
+  ["Should I delete the old database, or archive it?", "Should I delete the old database?"],
+  ["Should I push to main, or open a PR?", "Should I push to main?"],
+  ["Merge the release branch now, or wait for the tests?", "Merge the release branch now?"],
+  ["Should I keep the config, or drop it?", "Should I keep the config?"],
+  ["Port: which port should the API listen on?", "Port: which port should the store use?"],
+  [
+    "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 30 days?",
+    "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 90 days?",
+  ],
+])(
+  "Given the open question %p, When a list has %p, Then no id is shared, whichever comes first",
+  (one, two) => {
     for (const [first, then] of [
       [one, two],
       [two, one],
@@ -395,7 +397,8 @@ test("Given an open question, When a list has another one that differs in a word
       for (const max of [160, 40])
         expect(new Set(wordingsOf(open, max).values()).size, `${first} / ${then}`).toBe(3);
     }
-});
+  },
+);
 
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
   const { open, hidden, answer, writes, id } = session();

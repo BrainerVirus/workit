@@ -22,6 +22,7 @@ import { progressFor } from "../progress";
 import { createStyle, wrap, type Style } from "../style";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { workspaceRootFor } from "../task";
+import { whenAnswered } from "@workit-dev/core/src/git/run";
 
 // Explicit escape hatch for a lock whose owner cannot be verified (no process
 // start time, a foreign pid namespace): show the holder, then require --yes or
@@ -60,7 +61,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // Every path comes from io.env and io.cwd, so an in-process call with a temp
   // HOME reads and fixes only that home (#859).
   const env = io.env;
-  const root = workspaceRootFor({ root: env.WORKIT_WORKSPACE_ROOT, cwd: io.cwd });
+  // Without git's answer the report still comes, for the directory itself (`git_answers`).
+  const root =
+    whenAnswered(() => workspaceRootFor({ root: env.WORKIT_WORKSPACE_ROOT, cwd: io.cwd })) ??
+    io.cwd;
   const force = argv.includes("--force");
   let fixLock: ReturnType<typeof clearStaleMetadataLock> | null = null;
   if (argv.includes("--fix-lock")) {
