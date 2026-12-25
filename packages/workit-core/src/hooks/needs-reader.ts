@@ -803,6 +803,12 @@ export const readLastQuestions = (text: string, mask = same): Ask[] => {
     above,
     paragraph.filter((line) => !TABLE_ROW.test(line)),
   );
+  // What follows each one that is no question, in one pass from the end.
+  const after: string[] = [];
+  for (let at = all.length - 1, next = ""; at >= 0; at--) {
+    after[at] = next;
+    if (!isQuestion(all[at])) next = all[at];
+  }
   const asks: string[] = [];
   all.forEach((sentence, at) => {
     if (sentence.length > SENTENCE_MAX) return;
@@ -812,7 +818,7 @@ export const readLastQuestions = (text: string, mask = same): Ask[] => {
       if (TELL.test(said) && !TELL_LATER.test(said) && !/:\W*$/.test(said)) asks.push(words);
       return;
     }
-    const next = all.slice(at + 1).find((each) => !isQuestion(each)) ?? "";
+    const next = after[at];
     if (said.length <= 5 || TO_ITSELF.test(said) || ITSELF.test(next) || POLITE.test(said)) return;
     if (namesOne(words)) return;
     // "Or should I …?" is the other half of the one before it.
