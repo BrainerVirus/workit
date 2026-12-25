@@ -2,7 +2,7 @@
 
 ## Setup and upgrades
 
-`workit init` is an interactive wizard with a short basic path and optional
+`workit init` is an interactive wizard, which also installs the `workit` command when PATH has none, with a short basic path and optional
 advanced setup (workspace hosting and issue tracking, branch and commit
 policies, profiles, release tracks). Detected hosts are preselected; it uses
 native package/plugin commands, shows changes before applying them, and never
@@ -13,7 +13,7 @@ files, gitignore entries) defaults to No.
 workit upgrade                  # show the plan, ask once, apply, verify
 workit upgrade --yes            # the same without the question (scripts, CI)
 workit upgrade --preview        # read-only: ends with "preview only; nothing changed"
-workit upgrade --hosts=none --cli --yes   # only the global npm CLI
+workit upgrade --hosts=none --cli --yes   # only the CLI
 workit launch <host> --auto-upgrade -- <host args>   # upgrade before starting a host
 workit upgrade --check          # installed vs latest per component; changes nothing
 workit upgrade --set-updates=auto   # prompt (default) | auto | off
@@ -52,8 +52,7 @@ turns it on for a pipe (never under `--json`). The spinner uses 24-bit color
 when `COLORTERM` is `truecolor` or `24bit`, else the 256-color palette when
 `TERM` names it, else plain cyan.
 
-One run covers the global CLI (a managed npm global install; links and npx are
-left alone), the Claude Code plugin (`claude plugin marketplace update` and
+One run covers the CLI ([in Workit's own directory](install.md)), the Claude Code plugin (`claude plugin marketplace update` and
 `claude plugin update`), Codex (and its agent files), OpenCode
 (`opencode plugin update @workit-dev/opencode`, on an OpenCode that
 has it; V2 loads it live), and the permission blocks `workit setup` already

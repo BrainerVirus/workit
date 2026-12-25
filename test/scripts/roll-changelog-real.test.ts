@@ -149,16 +149,20 @@ test("The line guard catches a dropped continuation line and ignores headings a 
   );
 });
 
+/** `text` with `group` as the first group of [Unreleased], after the introduction it may begin with. */
+const underUnreleased = (text: string, group: string): string => {
+  const at = text.indexOf("## [Unreleased]\n") + "## [Unreleased]\n".length;
+  const next = at + text.slice(at).search(/^#{2,3} /mu);
+  return `${text.slice(0, next)}${group}\n\n${text.slice(next)}`;
+};
+
 /** The real file with [1.14.0]'s second `### Fixed` entry moved under a new [Unreleased] `### Fixed`. */
 function fixedEntryBackInUnreleased(): { text: string; entry: string } {
   const fixed = versionGroups(REAL, "1.14.0").find((g) => g.heading === "### Fixed");
   const entry = fixed?.entries[1]?.lines.join("\n") ?? "";
   expect(entry).toStartWith("- ");
   expect(REAL.split(`${entry}\n`)).toHaveLength(2);
-  const text = REAL.replace(`${entry}\n`, "").replace(
-    "## [Unreleased]\n",
-    `## [Unreleased]\n\n### Fixed\n\n${entry}\n`,
-  );
+  const text = underUnreleased(REAL.replace(`${entry}\n`, ""), `### Fixed\n\n${entry}`);
   return { text, entry };
 }
 

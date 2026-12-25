@@ -26,6 +26,9 @@ maps common symptoms to those ids.
 | An agent could edit a Workit-guarded file (`workspaces.json` and its seal, approvals, issued sessions) | `native_deny` | `workit setup` in your own terminal writes each host's own deny rules (Claude Code, OpenCode) |
 | A heavy check waits with no holder named, or names "memory pressure" | `pressure_gate`, `heavy_scope` | The machine is over its pressure line; `workit lock status` shows the budget. A failing `heavy_scope` names the systemd `Delegate` fix. See [checks](checks.md) |
 | `youtrack.writes: auto` posts to any YouTrack | `youtrack_writes` | Name the allowed hosts in `youtrack.autoHosts` ([YouTrack guide](youtrack.md)) |
+| `npx @workit-dev/cli init` ends with `unknown option`, or installs an old version | none | npx takes a copy it finds before it looks for a newer one: `npx @workit-dev/cli@latest init` |
+| OpenCode Desktop asks to enable the plugin "Workit" | none | It is the panel that shows what needs you; see [why it asks, and when again](#opencode-desktop-asks-to-enable-workit) |
+| The panel or the band with the catch-up is not there | none | Often there is nothing to show; see [The panel or the band is not there](#the-panel-or-the-band-is-not-there) |
 | `workit requests` stays empty | `requests` | The row says why: off, no small model for your provider, a limit, a bound, or a Claude Code that does not load the mod ([what you asked for](concepts.md#what-you-asked-for)) |
 | A `.workit` folder appeared outside a repository | `stray_workit` | Any Workit command there moves it into the state dir once; see [A `.workit` folder outside a repository](#a-workit-folder-outside-a-repository) |
 | Agents do not know ytrack's commands | `ytrack_skill` | The fix doctor names: `ytrack skill install`, `ytrack skill sync` or `ytrack upgrade` (ytrack 0.6.0+ keeps its own skill) |
@@ -131,6 +134,34 @@ To update by hand, run `opencode plugin update @workit-dev/opencode` from your
 home directory. OpenCode loads plugins separately for each directory, in the
 background. In a directory it has not used before, the first call can answer
 `Plugin is not configured`. Run the same command a second time.
+
+## OpenCode Desktop asks to enable "Workit"
+
+Workit brings a small part that draws in the app's window: the
+[panel](hosts.md#the-catch-up-panel-in-opencode-desktop) above the message box. OpenCode
+runs such a part only when you allow it, so it asks at its start. "Enable" shows the panel.
+"Not now" leaves one line in the conversation, and the app asks again at its next start.
+
+It asks once more after an update that changed the panel's files. The one capability in the
+question, "Call server plugin RPC methods", lets the panel ask Workit's own part in OpenCode's
+server what is open now. To say no for good, switch it off in **Settings > Extensions >
+Plugins**; the rest of Workit stays on.
+
+## The panel or the band is not there
+
+Ask for it first: `/workit-catch-up` in OpenCode Desktop and in Claude Code 2.1.326 or newer,
+`workit catch-up` in any terminal. When that has something to show and nothing came by itself:
+
+- **You were not away long enough.** It shows by itself at your first message after 30 minutes,
+  and only when something happened ([when](concepts.md#catch-up)).
+- **It is turned off.** `workit catch-up --set auto` turns it on again.
+- **OpenCode Desktop:** the panel is not enabled, or it is an app older than the part needs.
+  Look in **Settings > Extensions > Plugins**. After an update of Workit, start the app again.
+  Without anything to show there is no bar, also no small one.
+- **OpenCode in a terminal, and Codex** have no panel: the text is in the conversation.
+- **Claude Code** needs 2.1.326 or newer, and a restart after an update of Workit. `[-]` or
+  Ctrl+X Ctrl+A is Claude Code's own switch, which hides what every plugin shows there.
+  `/clear` takes the band away.
 
 ## A `.workit` folder outside a repository
 

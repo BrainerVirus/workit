@@ -26,7 +26,7 @@ text.
 
 | Command | Purpose |
 | --- | --- |
-| `workit init` | Interactive setup wizard (hosts, config, optional project files) |
+| `workit init [--no-cli] [--yes]` | Setup wizard: hosts, config, optional project files, and the `workit` command itself when PATH has none or an older one (`--no-cli` leaves it out). `--yes` asks nothing: the command, and Workit in every coding agent found, with default settings |
 | `workit setup [--hosts=…] [--dry-run \| --yes]` | Write Workit's host permission block after showing the diff |
 | `workit doctor [--json] [--fix] [--fix-lock]` | Offline installation health; repair what it can; clear a stale store lock |
 | `workit upgrade [--preview \| --yes] [--hosts=…] [--cli] [--wait]` | Upgrade the CLI and every host to one version after one confirmation, then verify with doctor; `--wait` waits up to 20 minutes for a release that is still being published |

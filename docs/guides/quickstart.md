@@ -4,14 +4,21 @@ Requires **Node.js 24+**. In a repo pinned to an older Node, the CLI and the
 hooks find a Node 24+ on their own
 ([which Node runs Workit](install.md#which-node-runs-workit));
 `workit doctor` (row `hook_node`) shows which one they use. The
-setup wizard detects your hosts, installs the ones you pick with their native
-commands, and writes your global config:
+setup wizard installs the `workit` command, detects your hosts, installs Workit
+into the ones you pick with their native commands, and writes your global config.
+It has about ten steps, shows at the end everything it will do, and asks before
+it does it. `--yes` instead takes the defaults for every coding agent it finds:
 
 ```bash
-npx @workit-dev/cli init
-workit doctor          # after the CLI install below
+npx @workit-dev/cli@latest init
+workit doctor
 workit setup           # optional: let agents run Workit's delivery verbs without a prompt
 ```
+
+OpenCode Desktop then asks whether to enable the plugin "Workit": that is the
+[panel](hosts.md#the-catch-up-panel-in-opencode-desktop) that shows what needs
+you when you are back. Every host shows the [catch-up](concepts.md#catch-up) in
+its own way, with nothing to set.
 
 `workit setup` shows the exact diff, asks once (`--yes` for a script,
 `--dry-run` to only look) and writes a Workit-owned block into each host's own

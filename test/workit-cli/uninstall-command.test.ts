@@ -213,6 +213,8 @@ e2e(
       expect(joined).toContain("Apply uninstall?");
       expect(joined).toContain("remove workit plugin entries from opencode.json");
       expect(joined).toContain(fx.opencodeConfig);
+      // Every option stands there at once, the CLI's own last.
+      expect(joined).toContain("Workit CLI (owned install and its PATH link)");
       // Chunk-order: the confirm prompt precedes the completion output.
       const rawJoined = chunks.join("");
       expect(rawJoined.indexOf("Apply uninstall?")).toBeGreaterThanOrEqual(0);

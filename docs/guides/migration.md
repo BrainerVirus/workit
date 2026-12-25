@@ -23,7 +23,7 @@ scope (the Workit-owned CLI, a global npm copy, the OpenCode pin, the Pi
 package, the Cursor MCP server and plugin, the Codex and Claude Code plugins)
 and prints that command. It never compares a 14.x version with a 1.x one.
 
-New installs use the new names: `npx @workit-dev/cli init`.
+New installs use the new names: `npx @workit-dev/cli@latest init`.
 
 ## 2.0.0: raised grants need a seal
 

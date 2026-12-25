@@ -1,6 +1,6 @@
 # Hosts: OpenCode and Codex
 
-All hosts share one core and the same thirteen skills. Each adapter maps the
+All hosts share one core and the same skills. Each adapter maps the
 contract onto what the host can actually observe; where a host cannot attest
 something, Workit labels it `agent_guided` instead of pretending. Claude Code
 has [its own guide](claude-code.md). Cursor and Pi are no longer supported
@@ -341,10 +341,10 @@ plugin.list` and `opencode plugin list` there list the Workit plugin before it
 reads the version or updates it. Uninstall with `workit uninstall`, or
 remove the entry from `plugins`.
 
-The plugin (V2 `setup()` API, self-contained bundle) registers five tools:
+The plugin (V2 `setup()` API, self-contained bundle) registers the tools
 `workit_task`, `workit_finding`, `workit_decision`,
 `workit_worker` and read-only `workit_context`. It
-adds the thirteen skills with `wk-*` commands (an existing user skill with the
+adds the skills with `wk-*` commands (an existing user skill with the
 same id wins), direct-child subagent delegation, and context injection on
 session start and after compaction. It also registers the
 `workit-implementer`, `workit-verifier`, `workit-reviewer`, `workit-decider`
@@ -494,7 +494,8 @@ permission and sandbox settings stay authoritative.
 
 The hooks give Codex the session contract (`SessionStart`, also after
 compaction), the task context on each prompt when it changed since the last
-injection plus the skill nudge (`UserPromptSubmit`), the before-write gate on
+injection plus the skill nudge (`UserPromptSubmit`, which also shows the
+[catch-up](concepts.md#catch-up) when you are back), the before-write gate on
 `apply_patch` and branch/raw-git steering (`PreToolUse`), raw-commit recording
 (`PostToolUse`), and subagent guidance (`SubagentStart`, which opens with the
 worker orders that also open `workit fanout brief`). A custom agent named

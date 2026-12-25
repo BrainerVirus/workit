@@ -4,12 +4,22 @@
 [![npm](https://img.shields.io/npm/v/@workit-dev/opencode.svg)](https://www.npmjs.com/package/@workit-dev/opencode)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/BrainerVirus/workit/blob/main/LICENSE)
 
-[Workit](https://github.com/BrainerVirus/workit) for OpenCode 2.0.18+: the five task tools
-and read-only `workit_context` as native tools, the
-thirteen method skills with `/wk-*` commands, the `workit-implementer`,
-`-verifier`, `-reviewer`, `-decider` and `-babysitter` subagents on their
-`models.roles` models, direct-child delegation, and
-context injection on session start and after compaction. Requires Node.js 24+.
+[Workit](https://github.com/BrainerVirus/workit) for OpenCode 2.0.18+: let the agent work for hours, and know
+what it really did.
+
+![OpenCode Desktop with a panel above the message box: two questions, each with a recommendation and the buttons Agree and Reply](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel.webp)
+
+- **When you are back**, a panel in OpenCode Desktop shows what needs you, what
+  goes on now and what is new. The app asks you to
+  [enable it](https://github.com/BrainerVirus/workit/blob/main/docs/guides/hosts.md#the-catch-up-panel-in-opencode-desktop). In the
+  terminal you get the text in the conversation.
+- **Checks and reviews on record.** The `workit` CLI runs them and writes down
+  what it saw; a session that did not write the code reviews it.
+- **Your limits.** Each workspace says how far an agent may go without asking.
+
+It brings the `workit_*` tools, the skills with `/wk-*` commands and the
+`workit-implementer`, `-verifier`, `-reviewer`, `-decider` and `-babysitter`
+subagents. Requires Node.js 24+.
 
 ```json
 {

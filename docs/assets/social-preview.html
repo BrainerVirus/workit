@@ -41,15 +41,6 @@
           Charter, "Bitstream Charter", "Sitka Text", "Iowan Old Style", "Palatino Linotype",
           "URW Palladio L", P052, Georgia, serif;
       }
-      .no {
-        position: absolute;
-        left: 0;
-        width: 150px;
-        top: 62px;
-        text-align: right;
-        font-size: 56px;
-        color: #b8322f;
-      }
       h1 {
         position: absolute;
         left: 215px;
@@ -74,38 +65,35 @@
         line-height: 40px;
         color: #33405e;
       }
-      table {
+      /* The panel out of the page's own picture (docs/assets/catch-up-panel.webp),
+         pasted in and held by four corners. */
+      .plate {
         position: absolute;
         left: 218px;
-        top: 392px;
-        border-collapse: collapse;
-        width: 900px;
-        font-size: 27px;
-        border-top: 2px solid #4a5670;
+        top: 378px;
+        width: 980px;
+        height: 200px;
+        padding: 12px;
+        box-sizing: content-box;
+        background: #dce6d3;
+        border: 2px solid #9dba92;
       }
-      td {
-        padding: 8px 18px 6px 0;
-        vertical-align: baseline;
-        border-bottom: 2px solid #9dba92;
+      .plate .print-of {
+        width: 100%;
+        height: 100%;
+        background: url("catch-up-panel.webp") -112px -396px / 1204px auto no-repeat;
       }
-      tr:last-child td {
-        border-bottom: 5px double #9dba92;
-      }
-      .seq {
-        color: #b8322f;
-        width: 128px;
-      }
-      .kind {
-        font-family: ui-monospace, "DejaVu Sans Mono", monospace;
-        font-size: 21px;
-        color: #4a5670;
-        width: 190px;
-      }
-      .what {
-        font-style: italic;
-      }
-      .res {
-        text-align: right;
+      .plate::after {
+        content: "";
+        position: absolute;
+        inset: 3px;
+        background:
+          linear-gradient(135deg, #2f4a3c 50%, transparent 50.5%) left top,
+          linear-gradient(225deg, #2f4a3c 50%, transparent 50.5%) right top,
+          linear-gradient(45deg, #2f4a3c 50%, transparent 50.5%) left bottom,
+          linear-gradient(315deg, #2f4a3c 50%, transparent 50.5%) right bottom;
+        background-size: 28px 28px;
+        background-repeat: no-repeat;
       }
       .stamp {
         position: absolute;
@@ -137,29 +125,10 @@
   <body>
     <h1 class="print">Workit</h1>
     <p class="lede">
-      Workflow rails for coding agents, and a ledger<br />of what really happened. Claude Code,
-      OpenCode, Codex.
+      What your coding agent really did, and what needs you<br />when you are back. For Claude Code,
+      OpenCode and Codex.
     </p>
-    <table class="print">
-      <tr>
-        <td class="seq">#33802</td>
-        <td class="kind">check</td>
-        <td class="what">test, at 9a4fcd3</td>
-        <td class="res">exit 0</td>
-      </tr>
-      <tr>
-        <td class="seq">#33803</td>
-        <td class="kind">verdict</td>
-        <td class="what">by a session that did not write it</td>
-        <td class="res">9a4fcd3</td>
-      </tr>
-      <tr>
-        <td class="seq">#33805</td>
-        <td class="kind">pr.merged</td>
-        <td class="what">#1164, squash</td>
-        <td class="res">8856280</td>
-      </tr>
-    </table>
+    <div class="plate"><div class="print-of"></div></div>
     <div class="stamp print">Verified<small>9a4fcd3 &middot; not the author</small></div>
   </body>
 </html>

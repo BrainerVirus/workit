@@ -274,8 +274,11 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "init",
     group: "setup",
-    usage: "workit init",
-    summary: "Run the interactive setup wizard",
+    usage: "workit init [--no-cli] [--yes]",
+    summary: "Run the setup wizard; it also installs the workit command when there is none",
+    notes: [
+      "Started by npx with no workit on PATH, or an older one, it installs the command too, the same version, as the first line of what it will do; --no-cli leaves that out. --yes asks nothing: the command, and Workit in every coding agent found, with default settings. You run --yes in your own terminal or script: from an agent session the CLI refuses it and hands over the command.",
+    ],
     load: () => import("./init"),
   },
   {

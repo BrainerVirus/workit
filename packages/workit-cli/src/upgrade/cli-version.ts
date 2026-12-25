@@ -22,6 +22,10 @@ const runningPackage = (deps: UpgradeDeps): { version: string; kept: boolean } |
 /** Whether the running CLI is an installed package, not a local checkout. */
 export const cliIsPackaged = (deps: UpgradeDeps): boolean => runningPackage(deps) !== null;
 
+/** The version of the CLI that runs now. */
+export const runningVersion = (deps: UpgradeDeps): string =>
+  runningPackage(deps)?.version ?? cliPackage.version;
+
 /**
  * The newest CLI installed on this machine: the owned install, any other copy
  * a shell could run, or the package this run was started from. An upgrade

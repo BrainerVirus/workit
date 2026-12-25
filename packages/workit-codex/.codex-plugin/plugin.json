@@ -1,24 +1,30 @@
 {
   "name": "workit",
   "version": "13.0.0",
-  "description": "Adaptive engineering workflow rails for Codex",
+  "description": "Workit for Codex CLI and desktop: checks and reviews on record, limits you set, and a summary of what needs you when you are back",
   "author": {
     "name": "BrainerVirus"
   },
   "repository": "https://github.com/BrainerVirus/workit",
   "license": "MIT",
   "keywords": [
-    "agent",
+    "agentic-coding",
+    "ai-agents",
+    "code-review",
     "codex",
+    "hooks",
+    "ledger",
     "mcp",
+    "plugin",
+    "skills",
     "workflow"
   ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Workit",
-    "shortDescription": "Adaptive engineering workflow rails for Codex",
-    "longDescription": "Shared task policy, evidence, and truthful host capability reporting for Codex CLI and desktop.",
+    "shortDescription": "Know what your agent did, and what needs you",
+    "longDescription": "Let Codex work for hours and know what it really did. Workit runs the checks, the push and the merge and writes down what it saw, has a session that did not write the code review it, and lists what needs you when you are back.",
     "developerName": "BrainerVirus",
     "category": "Developer Tools",
     "capabilities": [

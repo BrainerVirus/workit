@@ -53,7 +53,9 @@ test("Given workit help at a color terminal, Then headings are bold, verbs and f
   expect(styled).toContain(`${BOLD}Setup:${RESET}\n`);
   expect(styled).toContain(`${BOLD}Global flags:${RESET}\n`);
   expect(styled).toContain(`  ${COMMAND}workit setup${RESET} [${ACCENT}--hosts${RESET}=`);
-  expect(styled).toContain(`${DIM}      Run the interactive setup wizard${RESET}\n`);
+  expect(styled).toContain(
+    `${DIM}      Run the setup wizard; it also installs the workit command when there is none${RESET}\n`,
+  );
   expect(styled).toContain(`  ${ACCENT}--json${RESET}             ${DIM}Machine-readable output`);
 });
 

@@ -3,10 +3,19 @@
 [![CI](https://github.com/BrainerVirus/workit/actions/workflows/ci.yml/badge.svg)](https://github.com/BrainerVirus/workit/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/BrainerVirus/workit/blob/main/LICENSE)
 
-[Workit](https://github.com/BrainerVirus/workit) plugin for Claude Code: task context on session start and per turn,
-branch policy on `git` shell commands, the before-write gate on edits and shell
-writes, thirteen method skills (`/workit:<name>`),
-and `verifier`, `reviewer`, `implementer`, `decider` and `babysitter` agents.
+[Workit](https://github.com/BrainerVirus/workit) for Claude Code: let the agent work for hours, and know what
+it really did.
+
+- **When you are back**, a band above the prompt shows what needs you and what is
+  new (Claude Code 2.1.326+; an older one gets the text in the conversation).
+  [More](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#the-catch-up-above-the-prompt)
+- **Checks and reviews on record.** The `workit` CLI runs them and writes down
+  what it saw; a session that did not write the code reviews it.
+- **Your limits.** Hooks deny a short list of real mistakes, such as a push to a
+  protected branch, and each workspace says how far an agent may go.
+
+It brings the skills (`/workit:<name>`) and the `verifier`, `reviewer`,
+`implementer`, `decider` and `babysitter` agents.
 
 ## Install
 
@@ -38,7 +47,7 @@ export CLAUDE_CODE_PLUGIN_DIRS="$HOME/path/to/workit/packages/workit-claude-code
 | Path | Purpose |
 | --- | --- |
 | `.claude-plugin/plugin.json` | Manifest (version synced at release) |
-| `hooks/hooks.json` | SessionStart, SessionEnd, UserPromptSubmit, PreToolUse (Bash/PowerShell, edit tools, Agent/Task, Skill), PostToolUse, Stop, SubagentStart, SubagentStop ([what each does](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#what-it-registers)) |
+| `hooks/hooks.json` | SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, PostCompact, Stop, SubagentStart, SubagentStop ([what each does](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#what-it-registers)) |
 | `hooks/register.tsx`, `hooks/sessions-view.ts`, `types/` | The `/workit-sessions` mod: a pane listing `workit sessions list --json` ([guide](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#sessions-pane)) |
 | `bin/workit-hook.mjs` | Hook launcher: source with Bun in a checkout, `dist/workit-hook.js` when installed; answers plain shell commands and edits in task-less checkouts with `{}` before loading the runtime; fails open (`{}` + one stderr line) when neither can run |
 | `bin/workit` | `workit` on the Bash tool's PATH (same source/dist switch) |

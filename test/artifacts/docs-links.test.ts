@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 // Docs link gate: every relative link in the user and contributor docs
@@ -163,4 +163,85 @@ test("every relative link in the docs names a file and heading that exist", () =
   expect(docs.length).toBeGreaterThan(40);
   const broken = docs.flatMap((rel) => brokenLinks(rel, readRepo(rel) ?? "", readRepo));
   expect(broken.join("\n")).toBe("");
+});
+
+// The published tour: its files, and nothing from another host.
+const TOUR = "docs/how-it-works.html";
+
+/** Every file the tour loads by itself: pictures, styles, scripts and url() in its CSS. */
+const loadedBy = (html: string): string[] => [
+  ...[...html.matchAll(/<(?:img|source|script|iframe|video|audio)\b[^>]*?>/gu)].flatMap(([tag]) =>
+    [...tag.matchAll(/\b(?:src|srcset)="([^"]+)"/gu)].map((match) => match[1]),
+  ),
+  ...[...html.matchAll(/<link\b[^>]*?\bhref="([^"]+)"/gu)].map((match) => match[1]),
+  ...[...html.matchAll(/(?:url\(|@import\s+)["']?([^"')\s]+)/gu)].map((match) => match[1]),
+];
+
+test("the tour loads only small files of its own, and the Pages workflow publishes each", () => {
+  const files = loadedBy(readRepo(TOUR) ?? "");
+  expect(files.length).toBeGreaterThanOrEqual(4);
+  const copied = [
+    ...(readRepo(".github/workflows/pages.yml") ?? "").matchAll(/^\s+cp (\S+) site\/(\S*)$/gmu),
+  ];
+  for (const file of files) {
+    expect(file, "a file of the page itself").not.toMatch(/^(?:[a-z]+:|\/)/iu);
+    const source = path.join(REPO_ROOT, "docs", file);
+    expect(existsSync(source), file).toBe(true);
+    expect(statSync(source).size, file).toBeLessThan(200_000);
+    const published = copied.some(
+      ([, from, to]) =>
+        new Bun.Glob(from).match(`docs/${file}`) && to === `${posix.dirname(file)}/`,
+    );
+    expect(published, `${file} in pages.yml`).toBe(true);
+  }
+});
+
+test("each stop of the tour is in both of its lists, in order, under its own number", () => {
+  const html = readRepo(TOUR) ?? "";
+  const stops = [...html.matchAll(/<section class="folio" id="([^"]+)"/gu)].map((m) => m[1]);
+  const listed = (nav: string): string[] =>
+    [
+      ...(html.split(`<nav class="${nav}"`)[1]?.split("</nav>")[0] ?? "").matchAll(
+        /<a href="#([^"]+)">/gu,
+      ),
+    ].map((m) => m[1]);
+  expect(stops.length).toBeGreaterThan(5);
+  expect(listed("index")).toEqual(stops);
+  expect(listed("pager")).toEqual(stops);
+  const numbers = [...html.matchAll(/Folio <b>(\d+)<\/b>/gu)].map((m) => Number(m[1]));
+  expect(numbers).toEqual(stops.map((_, index) => index + 1));
+});
+
+test("init is always shown with @latest: a bare npx runs an older global copy", () => {
+  // Troubleshooting names the bare form as the symptom.
+  const bare = [...DOCS(), TOUR].filter(
+    (rel) =>
+      rel !== "docs/guides/troubleshooting.md" &&
+      /npx (?:-y )?@workit-dev\/cli init/u.test(readRepo(rel) ?? ""),
+  );
+  expect(bare).toEqual([]);
+});
+
+// A count in prose goes stale without a sign ("sixteen skills" when there were thirteen).
+const COUNTED =
+  /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty)\s+(?:method\s+)?skills\b/iu;
+
+test("no text for users says how many skills there are", () => {
+  expect("the thirteen method skills").toMatch(COUNTED);
+  expect("the skills").not.toMatch(COUNTED);
+  const texts = [
+    ...DOCS().filter(
+      (rel) => !rel.startsWith("docs/") || /^docs\/guides\/(?!migration)/u.test(rel),
+    ),
+    TOUR,
+    ".claude-plugin/marketplace.json",
+    ".agents/plugins/marketplace.json",
+    ...readdirSync(path.join(REPO_ROOT, "packages")).flatMap((name) =>
+      ["package.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"]
+        .map((file) => posix.join("packages", name, file))
+        .filter((rel) => existsSync(path.join(REPO_ROOT, rel))),
+    ),
+  ];
+  const counted = texts.filter((rel) => COUNTED.test((readRepo(rel) ?? "").replace(/\s+/gu, " ")));
+  expect(counted).toEqual([]);
 });

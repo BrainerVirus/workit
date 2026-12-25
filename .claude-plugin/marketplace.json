@@ -1,6 +1,6 @@
 {
   "name": "workit",
-  "description": "Workit for Claude Code: workflow rails for agentic coding (task context, branch policy, method skills, and verification agents)",
+  "description": "Workit for Claude Code: let a coding agent work for hours, and know what it really did",
   "owner": {
     "name": "BrainerVirus",
     "url": "https://github.com/BrainerVirus"
@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "workit",
-      "description": "Session and per-turn task context, branch policy on git shell commands, the workit method skills, and verifier/reviewer/implementer agents",
+      "description": "Workit for Claude Code: checks and reviews on record, limits you set, and a band above the prompt that shows what needs you when you are back",
       "source": {
         "source": "npm",
         "package": "@workit-dev/claude-code"

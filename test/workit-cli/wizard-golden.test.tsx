@@ -5,8 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import React from "react";
 import { Wizard } from "../../packages/workit-cli/src/steps";
-import { YtrackPathsLines } from "../../packages/workit-cli/src/steps/finish-screens";
-import type { SetupValues } from "../../packages/workit-cli/src/wizard-state";
+import {
+  SummaryScreen,
+  YtrackPathsLines,
+} from "../../packages/workit-cli/src/steps/finish-screens";
+import { createInitialDraft, type SetupValues } from "../../packages/workit-cli/src/wizard-state";
 import { emptyDetection } from "../../packages/workit-cli/src/admin/detect-hosts";
 import { renderInk, type InkTty } from "../shared/helpers/ink-tty";
 
@@ -772,3 +775,17 @@ test("Given a skipped ytrack paths plan, When the summary lines render, Then one
   none.unmount();
   expect(empty).not.toContain("ytrack paths");
 });
+
+test("the review names the workit command first, in the one list that is confirmed", () =>
+  inSandbox(async () => {
+    const tty = await renderInk(
+      <SummaryScreen
+        draft={createInitialDraft()}
+        dispatch={() => {}}
+        cliLine="+ install the workit command 4.2.0: /bin/workit"
+      />,
+    );
+    const frame = tty.lastFrame();
+    tty.unmount();
+    expect(frame).toContain("Will apply:+ install the workit command 4.2.0: /bin/workit+ write");
+  }));

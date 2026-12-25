@@ -8,5 +8,7 @@ export type ScreenProps = {
   // Optional so sub-screens that never read it (branch policy, base path)
   // keep their call sites unchanged; Screen defaults it when absent.
   detection?: Record<HostId, HostDetection>;
+  /** What Apply does for the `workit` command, as its first row; none when nothing. */
+  cliLine?: string;
   onSearchQueryChange?: (query: string) => void;
 };
