@@ -15,9 +15,11 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    stands in their place. So the model cannot take a request from them. A message that is only a paste is not read.
 4. **Each message once, in order.** It waits as a ledger row until it is read. One reader per session, over all processes and plugin instances.
 5. **A failure is silent in the session, never in `workit requests`.** No answer in 30 s, an error, an answer in no known form or one that Workit cannot take stores no request, and
-   leaves a row that says why. The message is tried again at the next one, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
-   tried for 15 minutes, and that try does not count. Where a reading ends without a row (the host does not answer, a reader died with its claim), OpenCode begins it again by itself after 15 and
-   after 65 seconds, then at the next message. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
+   leaves a row that says why. The message is tried again, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
+   tried for 15 minutes, and that try does not count. **On OpenCode all that waits is read by itself**, without the next message: after a failure 65 seconds
+   later and then every 5 minutes; where a reading ends without a row (the host does not answer, a reader died with its claim) or 10 were read in one run, after 15 seconds first. The same goes on until a limit or a bound
+   ends. A message given up after its three tries no longer holds up those behind it, and what waits from before a restart is read 15 seconds after the start. Only a session that the host does not tell of is left after three looks.
+   On Claude Code the next message is what begins it again. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
    When the plugin is unloaded, nothing is read or tried again: no call to the model and no new try. An answer under way is still taken down. What was typed is kept in the ledger, also while the host has not told yet
    whose session it is (asked when the message is typed) and also when it is typed during the unload; the next message in that session, after the next start, reads it.
    The unload ends once that is written, after one second at most (a normal answer of the host took 300 ms), and does not wait for the small model. While something is not kept yet the reason says that it is lost, from before that

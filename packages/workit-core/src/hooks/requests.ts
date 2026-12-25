@@ -29,6 +29,7 @@ import {
   messageWords,
   setUnread,
   wordsAt,
+  wordsIn,
   type Said,
 } from "../requests-texts";
 import { sameQuestion } from "./needs-likeness";
@@ -370,23 +371,32 @@ export function nextRequestReading(
   }
 }
 
-/** Whether a message of the session waits that no reading has ended for, and one may begin. Never throws. */
-export function waitsUnread(input: HookInput): boolean {
+/** How many messages of the session wait, also behind a bound or after a failed try. Never throws. */
+export function waitingRequests(input: HookInput): number {
   try {
     const at = requestsSetting().mode === "off" ? null : personSession(input);
     const rows = at && requestRows(input.cwd);
-    if (!at || !rows?.ok) return false;
-    const all = withUnwritten(rows.value, at.store);
-    if (readingBound(all, at.session)) return false;
-    const tried = new Set(
-      rows.value.flatMap((row) => (row.type === "request.read" ? [row.message] : [])),
-    );
-    return messagesIn(all, wordsAt(at.store)).some(
-      ({ session, how, message }) =>
-        session === at.session && how === "waiting" && !tried.has(message),
-    );
+    if (!at || !rows?.ok) return 0;
+    return messagesIn(withUnwritten(rows.value, at.store), wordsAt(at.store)).filter(
+      ({ session, how }) => session === at.session && how === "waiting",
+    ).length;
   } catch {
-    return false;
+    return 0;
+  }
+}
+
+/** The sessions of `host` in this repository whose messages wait, from before a restart. Never throws. */
+export function waitingSessions(cwd: string, host: HookInput["host"]): string[] {
+  try {
+    const dir = requestsSetting().mode === "off" ? null : wordsIn(cwd);
+    const rows = dir && requestRows(cwd);
+    if (!rows || !rows.ok) return [];
+    const waiting = messagesIn(rows.value, dir).filter(
+      (each) => each.how === "waiting" && each.host === host,
+    );
+    return [...new Set(waiting.flatMap(({ session }) => session ?? []))];
+  } catch {
+    return [];
   }
 }
 

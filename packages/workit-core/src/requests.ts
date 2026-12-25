@@ -285,6 +285,12 @@ export const claimState = (file: string): "live" | "dead" | null => {
   return Date.now() - stat.mtimeMs > READING_MS ? "dead" : "live";
 };
 
+/** When a message of `host` that waits is read; OpenCode's plugin begins by itself, Claude Code's mod does not. */
+const nextTry = (host: string): string =>
+  host === "opencode"
+    ? "by itself within a few minutes while OpenCode runs"
+    : "at the next message";
+
 /** What the last readings say when they gave nothing, while that still counts for the message of the last one. */
 const failing = (rows: readonly StoredRow[], messages: readonly ReadMessage[]): string | null => {
   const last = rows.filter((row) => row.type === "request.read").slice(-3);
@@ -300,7 +306,7 @@ const failing = (rows: readonly StoredRow[], messages: readonly ReadMessage[]): 
   const all = last.length === 3 && last.every((row) => row.how === "failed");
   return `the last ${all ? "3 readings" : "reading"} failed (${why})${said}; ${
     own.how === "waiting"
-      ? `a message is tried again at the next one, ${MAX_TRIES} times at most`
+      ? `the message is tried again ${nextTry(own.host)}, ${MAX_TRIES} times at most`
       : `the message was tried ${MAX_TRIES} times and is not tried again`
   }`;
 };
@@ -330,8 +336,8 @@ const stuck = (
       ? `the message of ${since} is being read now`
       : `a message waits since ${since} behind one that is being read now`;
   return claim === "dead" && isFirst
-    ? `a message waits since ${since} and its reading never ended; it is tried again at the next message`
-    : `a message waits since ${since}; it is read at the next message`;
+    ? `a message waits since ${since} and its reading never ended; it is tried again ${nextTry(host)}`
+    : `a message waits since ${since}; it is read ${nextTry(host)}`;
 };
 
 /** Each reason why nothing, or not everything, is read now; empty when all is well. */

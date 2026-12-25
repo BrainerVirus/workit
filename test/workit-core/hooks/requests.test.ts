@@ -33,7 +33,7 @@ import {
   standsIn,
   takeRequests,
   undoRequests,
-  waitsUnread,
+  waitingRequests,
 } from "@/packages/workit-core/src/hooks/requests";
 import { listedRows } from "@/packages/workit-core/src/ledger-queries";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
@@ -774,7 +774,7 @@ test("Given an answer that Workit cannot take, Then the reading ends with a row 
   // A host that breaks its own contract.
   expect(takeRequests(input, message, { text: undefined as never })).toBe(false);
   expect(whyNotRead(cwd)).toEqual([
-    "the last reading failed (broken): Workit could not take the small model's answer; a message is tried again at the next one, 3 times at most",
+    "the last reading failed (broken): Workit could not take the small model's answer; the message is tried again by itself within a few minutes while OpenCode runs, 3 times at most",
   ]);
   expect(ledger(cwd)).not.toContain("menu");
   const again = nextRequestReading(input)!;
@@ -798,7 +798,7 @@ test("Given a ledger that takes no row or cannot be read, Then the reason stands
   expect(whyNotRead(cwd).join()).toContain("the ledger cannot be read");
   rmSync(file, { recursive: true });
   writeFileSync(file, rows);
-  expect(waitsUnread(input)).toBe(true);
+  expect(waitingRequests(input)).toBe(1);
   expect(nextRequestReading(input)?.message).toBe(message);
 });
 
@@ -813,7 +813,7 @@ test("Given a reading that never ended, Then after a minute the reason is said, 
   const { message } = nextRequestReading(input)!;
   takeRequests(input, message, { text: "NONE" });
   expect(whyNotRead(cwd)).toEqual([]);
-  expect(waitsUnread(input)).toBe(false);
+  expect(waitingRequests(input)).toBe(0);
 });
 
 /** The ledger as on a full disk: it can be read, and takes no row until the function that comes back runs. */
@@ -848,7 +848,7 @@ test.if(canLock)(
       takeRequests(input, next.message, { text: 'Asked: "add a menu"' });
     }
     expect(calls).toBe(3);
-    expect(waitsUnread(input)).toBe(false);
+    expect(waitingRequests(input)).toBe(0);
     expect(whyNotRead(cwd).join()).toContain("the ledger cannot be written");
     // The whole store, so that no reader can take its turn either.
     const hooks = path.join(cwd, ".git", "workit", "hooks");
@@ -943,7 +943,7 @@ test("Given a slow small model, Then a message is being read or waits, and its r
   noteRequestMessage(input, "add a footer");
   setSystemTime();
   expect(whyNotRead(cwd).join()).toMatch(
-    /a message waits since \d\d:\d\d; it is read at the next/u,
+    /a message waits since \d\d:\d\d; it is read by itself within a few minutes/u,
   );
   const first = nextRequestReading(input)!;
   expect(whyNotRead(cwd).join()).toMatch(/the message of \d\d:\d\d is being read now/u);
