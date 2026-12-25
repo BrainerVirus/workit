@@ -8,6 +8,7 @@ import { readLinks, type Links, type PrFact } from "./catch-up-links";
 import {
   elsewhereLine,
   headLine,
+  newsOf,
   piecesOf,
   plain,
   runningWords,
@@ -78,7 +79,6 @@ export type PersonRequest = {
 const EN = {
   requests: "Your requests",
   now: "Now",
-  news: "What’s new",
   away: (time: string) => `${time} away`,
   asOf: (time: string) => `As of ${time}`,
   none: {
@@ -128,7 +128,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
   es: {
     requests: "Tus pedidos",
     now: "Ahora",
-    news: "Novedades",
     away: (time) => `${time} fuera`,
     asOf: (time) => `A las ${time}`,
     none: {
@@ -176,7 +175,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
   pt: {
     requests: "Seus pedidos",
     now: "Agora",
-    news: "Novidades",
     away: (time) => `${time} fora`,
     asOf: (time) => `Às ${time}`,
     none: {
@@ -276,6 +274,48 @@ const releaseLink = (
 };
 
 /**
+ * What **Agree** says of a row, under the words of its first question: with their
+ * ids Workit knows what to close when the message arrives (`agreedIn`).
+ */
+const agreeSay = (
+  [ask, ...others]: readonly OpenAsk[],
+  advice: string,
+  wordings: ReadonlyMap<OpenAsk, string>,
+  own: TabWords,
+): string =>
+  [
+    `${own.agreedTo(advice)} [${shortId(ask)}]`,
+    ...others.map((each) => `${wordings.get(each)} [${shortId(each)}]`),
+  ].join("\n");
+
+/**
+ * The row that a sent card says yes to, by its title and its text: only when the
+ * panel would put exactly this text on it for `asks`, the open ones of a session.
+ * So nothing closes that changed meanwhile, nor by a text that the person changed.
+ * Where the panel cut it, a change behind the cut would not show: then nothing.
+ */
+export const agreedIn = (title: string, text: string, asks: readonly OpenAsk[]): OpenAsk[] => {
+  const own = [EN, ...Object.values(WORDS)].find((each) => title.startsWith(`${each.agreed} · `));
+  if (!own) return [];
+  for (const [, letters] of ROOMS) {
+    const wordings = wordingsOf(asks, letters);
+    for (const row of twinsOf(asks)) {
+      const [{ recommend }] = row;
+      const advice = recommend && plain(recommend, letters);
+      if (!advice || text !== `${wordings.get(row[0])}\n${agreeSay(row, advice, wordings, own)}`)
+        continue;
+      const isHidden =
+        advice !== plain(recommend, Number.POSITIVE_INFINITY) ||
+        row.some(
+          (ask) => ask.before && wordings.get(ask) !== plain(ask.text, Number.POSITIVE_INFINITY),
+        );
+      return isHidden ? [] : row;
+    }
+  }
+  return [];
+};
+
+/**
  * The rows of the text (`twinsOf`). A row has one answer, about its newest words
  * and recommendation: Agree and a quote name each of its questions with its id.
  */
@@ -297,8 +337,6 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
         })
         .join(", "),
     );
-    // The ids are for the agent, behind the words: the box of Reply and a card show the start.
-    const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
     const note = [
       advice,
       piece && words.blocks(plain(pieceWords(piece), letters)),
@@ -312,7 +350,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
         const older = olderOf(each);
         return [wordings.get(each), ...(older ? [words.recommend(older)] : [])];
       }),
-      // In the order of the questions.
+      // For the agent, in the order of the questions.
       ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
     ];
     return {
@@ -326,10 +364,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
               {
                 label: own.agree,
                 // The host puts the words of the first one above it.
-                say: [
-                  `${own.agreedTo(advice)}${others.length ? ` [${shortId(ask)}]` : ""}`,
-                  ...others.map(named),
-                ].join("\n"),
+                say: agreeSay(row, advice, wordings, own),
                 card: own.agreed,
                 main: true,
               },
@@ -380,12 +415,10 @@ const nowItems = (context: Context): PanelItem[] => {
 
 const newsItems = (context: Context): PanelItem[] => {
   const { state, words, own, links, letters } = context;
-  const fresh = <Item extends { isNew: boolean }>(items: readonly Item[]): Item[] =>
-    state.away ? items.filter(({ isNew }) => isNew) : [...items];
-  const { merged, released } = state.done;
-  const older = merged.length - fresh(merged).length;
+  const { merged, released, decided, noted } = newsOf(state);
+  const older = state.done.merged.length - merged.length;
   return [
-    ...fresh(released).map(({ tag }): PanelItem => {
+    ...released.map(({ tag }): PanelItem => {
       const version = versionOf(tag);
       return {
         id: `tag-${tag}`,
@@ -394,48 +427,42 @@ const newsItems = (context: Context): PanelItem[] => {
         ...releaseLink(tag, links.release(tag), null, own),
       };
     }),
-    ...fresh(merged)
-      .toReversed()
-      .map((each): PanelItem => {
-        const release = links.releaseOf(each.sha);
-        return {
-          id: `pr-${each.pr}`,
-          sign: "done",
-          text: sentence(plain(readTitle(each).text, letters)),
-          ...(release
-            ? releaseLink(release.tag, release.url, each.pr, own)
-            : prLink(each.pr, context)),
-        };
-      }),
-    ...state.decided
-      .filter(({ isNew }) => isNew)
-      .map(({ id, text, undo }): PanelItem => {
-        const chosen = plain(text, letters);
-        return {
-          id,
-          sign: "done",
-          text: chosen,
-          note: words.decided,
-          // The command as it was written: a cut one would do something else.
-          acts: [{ label: own.undo, say: own.undoIt(undo) }],
-          quote: `${chosen}\n${words.undo(undo)}`,
-        };
-      }),
-    ...state.noted
-      .filter(({ isNew }) => isNew)
-      .map((note): PanelItem => {
-        const drop = own.dropIt(`workit catch-up --done ${shortId(note)}`);
-        return {
-          id: note.item,
-          sign: "open",
-          text: plain(note.text, letters),
-          note: own.noted(words.notes[note.kind]),
-          acts: [
-            ...(note.kind === "rule" ? [{ label: own.keep, say: own.keepIt }] : []),
-            { label: own.drop, say: drop },
-          ],
-        };
-      }),
+    ...merged.toReversed().map((each): PanelItem => {
+      const release = links.releaseOf(each.sha);
+      return {
+        id: `pr-${each.pr}`,
+        sign: "done",
+        text: sentence(plain(readTitle(each).text, letters)),
+        ...(release
+          ? releaseLink(release.tag, release.url, each.pr, own)
+          : prLink(each.pr, context)),
+      };
+    }),
+    ...decided.map(({ id, text, undo }): PanelItem => {
+      const chosen = plain(text, letters);
+      return {
+        id,
+        sign: "done",
+        text: chosen,
+        note: words.decided,
+        // The command as it was written: a cut one would do something else.
+        acts: [{ label: own.undo, say: own.undoIt(undo) }],
+        quote: `${chosen}\n${words.undo(undo)}`,
+      };
+    }),
+    ...noted.map((note): PanelItem => {
+      const drop = own.dropIt(`workit catch-up --done ${shortId(note)}`);
+      return {
+        id: note.item,
+        sign: "open",
+        text: plain(note.text, letters),
+        note: own.noted(words.notes[note.kind]),
+        acts: [
+          ...(note.kind === "rule" ? [{ label: own.keep, say: own.keepIt }] : []),
+          { label: own.drop, say: drop },
+        ],
+      };
+    }),
     ...(older
       ? [
           {
@@ -564,7 +591,7 @@ export const personTabs = (
         tab("needs", words.labels.needs, needsItems(context), hidden),
         ...(requests ? [requestsTab(requests, max, hosts, context)] : []),
         tab("now", own.now, nowItems(context)),
-        tab("news", own.news, newsItems(context)),
+        tab("news", words.news, newsItems(context)),
       ],
     };
     if (Buffer.byteLength(JSON.stringify(data)) <= MAX_PANEL_BYTES) return data;

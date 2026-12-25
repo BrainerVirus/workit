@@ -94,8 +94,8 @@ for (const [label, plugin] of RUNTIMES) {
         const payload = fixture("claude-code", name, cwd);
         const run = runHook(plugin(), payload);
         expect(run.status, `${name}: ${run.stderr}`).toBe(0);
-        // Claude Code puts what PreCompact prints into its request, JSON too.
-        if (name === "pre-compact") {
+        // Claude Code puts what PreCompact prints into its request, JSON too, and shows both to the person.
+        if (name === "pre-compact" || name === "post-compact") {
           expect(run.stdout).not.toStartWith("{");
           continue;
         }
@@ -104,6 +104,25 @@ for (const [label, plugin] of RUNTIMES) {
       }
     });
   }, 60_000);
+
+  test(`[${label}] given the mod asks what a compaction has to keep, the plugin's process answers with the lines and their word`, () => {
+    const cwd = root();
+    Bun.spawnSync(["git", "init", "-q"], {
+      cwd,
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    mkdirSync(path.join(cwd, ".git", "workit"), { recursive: true });
+    const { CLAUDE_CODE_ENTRYPOINT: entry } = process.env;
+    process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+    try {
+      const run = runHook(plugin(), { hook_event_name: "WorkitCompact", session_id: "s-1", cwd });
+      expect((run.json as { text: string }).text).toMatch(/^For Workit.*## For the record k\w{4}/u);
+    } finally {
+      if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+      else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
+    }
+  });
 
   test(`[${label}] in a Workit workspace, raw gh pr merge is denied, a raw commit nudged and recorded, all schema-valid`, async () => {
     await withProtectedMain(() => {

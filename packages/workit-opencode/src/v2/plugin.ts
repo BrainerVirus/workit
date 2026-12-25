@@ -53,6 +53,8 @@ import {
 import {
   injectSkillNudge,
   notTold,
+  agreedItems,
+  observeAgreed,
   observeAnswer,
   observePerson,
   observeQuestion,
@@ -61,6 +63,7 @@ import {
   observeUndo,
   openForPerson,
 } from "./skills";
+import { createAgreedWatch } from "./agreed";
 import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
 import {
@@ -419,17 +422,29 @@ const setup = async (ctx: Context): Promise<() => void> => {
   /** What the person takes back closed nothing and asked for nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
     async (sessionID) => await ctx.session.context({ sessionID }),
-    async (sessionID, { ids, since }) => {
+    async (sessionID, undone) => {
       const session = await sessionFacts(ctx, sessionID);
       if (!session || !sameWorkspace(root, session.directory)) return;
-      observeUndo(root, session, since);
-      void requests.undone(sessionID, ids);
+      observeUndo(root, session, undone);
+      void requests.undone(sessionID, undone.ids);
+    },
+  );
+  const agreed = createAgreedWatch(
+    async (sessionID) => await ctx.session.context({ sessionID }),
+    async (sessionID, message) => {
+      const session = await sessionFacts(ctx, sessionID);
+      if (session && sameWorkspace(root, session.directory)) observeAgreed(root, session, message);
     },
   );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
-    prompt?: { text: string; delivery: "steer" | "queue"; messageID?: string },
+    prompt?: {
+      text: string;
+      delivery: "steer" | "queue";
+      messageID: string;
+      metadata?: unknown;
+    },
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
@@ -438,7 +453,12 @@ const setup = async (ctx: Context): Promise<() => void> => {
         observeStart(root, session);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
-      const back = session && prompt ? observePerson(root, session, prompt.text) : null;
+      // Before the catch-up and the note: neither tells what the person just agreed to.
+      const closing =
+        session && prompt && sameWorkspace(root, session.directory)
+          ? agreedItems(root, session, prompt.metadata)
+          : [];
+      const back = session && prompt ? observePerson(root, session, prompt.text, closing) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
@@ -452,6 +472,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
                 async () => await ctx.session.context({ sessionID }),
                 session.undoStaged,
               ),
+              closing,
             )
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
@@ -703,6 +724,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
+      metadata: event.metadata,
     });
     // After what an undo took back, which the look above tells.
     await requests.typed(sessionID, event.prompt.text, String(event.messageID));
@@ -848,6 +870,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
           }
           void stopControl.onEvent(event);
           undo.onEvent(event);
+          void agreed.onEvent(event);
           if (event.type === "session.created") endOldWords();
           if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")

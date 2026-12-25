@@ -6,7 +6,9 @@ import path from "node:path";
 import {
   breakBegins,
   breakDone,
+  askLines,
   breakLines,
+  stoppedLines,
   breakMode,
   nextMoment,
   writeBreakMode,
@@ -89,13 +91,23 @@ test("Given a break that left more than 70 percent, or a second one within 50 re
   expect(moment({ ...small, idle: NOW + SECOND }, late)).toEqual([1, "large"]);
 });
 
-test("Given the two lines, Then they say when, after what and how much, in the person's language", () => {
+test("Given the lines after a break, Then they say when, after what and how much, one thought each, and every line fits a window of 700 points in each language", () => {
   const at = new Date(2026, 0, 31, 16, 5).getTime();
-  const text = breakLines({ at, before: 412_000, summary: 9_000, piece: "#1364" }, "en");
-  expect(text.split("\n")).toHaveLength(2);
-  expect(text).toContain("at 16:05, after #1364");
-  expect(text).toContain("412,000 tokens before, now a summary of 9,000");
-  expect(breakLines({ at, before: 1, summary: 1, piece: null }, "es-CL")).toContain("a las 16:05.");
+  const own = { at, before: 412_000, summary: 9_000, piece: "#1364" };
+  expect(breakLines(own, "en")).toEqual([
+    "This session was tidied up at 16:05, after #1364. All of it still stands above.",
+    "412,000 tokens before, now a summary of 9,000. What runs and what is open stays.",
+    "Not by itself: workit breaks --set ask",
+  ]);
+  expect(breakLines({ ...own, piece: null }, "es-CL")[0]).toContain("a las 16:05.");
+  for (const locale of ["en", "es-CL", "pt"])
+    for (const line of [
+      ...breakLines(own, locale),
+      ...askLines(412_000, locale),
+      ...stoppedLines(locale),
+    ])
+      // 105 letters fit, measured in OpenCode Desktop.
+      expect(line.length, line).toBeLessThanOrEqual(100);
 });
 
 const before = { config: process.env.WORKIT_CONFIG_DIR, legacy: process.env.WORKIT_CONFIG };

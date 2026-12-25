@@ -1,5 +1,5 @@
 import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
-import { existsSync, readdirSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { chmodSync, copyFileSync, hostCommandRefusal, writeRefusal } from "../admin/guarded-fs";
 import pkg from "../../package.json" with { type: "json" };
@@ -55,7 +55,12 @@ import {
   type UpgradeDeps,
   type UpgradePlan,
 } from "./shared";
-import { CODEX_LEGACY_MARKETPLACE, codexPluginRegistered } from "./codex-marketplace";
+import {
+  CODEX_LEGACY_MARKETPLACE,
+  codexAgentsLauncher,
+  codexPluginRegistered,
+  codexPluginRoot,
+} from "./codex-marketplace";
 
 /**
  * Apply a host-only setup preview: its host commands run on the async runner
@@ -87,6 +92,7 @@ const applyInstallPreview = async (
   }
   return applySetupPreview(preview, {
     ...options,
+    codexAgentsLater: true,
     runHostCommand: (command) =>
       recorded.get(command) ?? { exitCode: 1, stdout: "", stderr: "command did not run" },
   });
@@ -167,22 +173,6 @@ const applyRepair = async (
 const briefDetail = (detail: string): string => {
   const lines = detail.split(/\r?\n/).filter((line) => line.trim());
   return (lines.length > 6 ? [lines[0], ...lines.slice(-5)] : lines).join(" | ");
-};
-
-/** The newest Workit Codex plugin Codex cached (what its launcher installs agents from). */
-const codexPluginRoot = (codexHome: string): string | null => {
-  const dir = path.join(codexHome, "plugins", "cache", CODEX_MARKETPLACE, "workit");
-  let versions: string[] = [];
-  try {
-    versions = readdirSync(dir).filter((version) => /^\d+\.\d+\.\d+$/.test(version));
-  } catch {
-    return null;
-  }
-  const newest = versions.reduce<string | null>(
-    (best, version) => (best && versionAtLeast(best, version) ? best : version),
-    null,
-  );
-  return newest ? path.join(dir, newest) : null;
 };
 
 const CLI_INSTALL_TIMEOUT_MS = 300_000;
@@ -386,9 +376,8 @@ const refreshCodexAgents = async (
   run: ReturnType<typeof asyncRunner>,
   codexHome: string,
 ): Promise<{ ok: boolean; note: string; fix?: string }> => {
-  const root = codexPluginRoot(codexHome);
-  const launcher = root && path.join(root, "dist", "launch-mcp.js");
-  if (!launcher || !existsSync(launcher)) return { ok: true, note: "" };
+  const launcher = codexAgentsLauncher(codexHome);
+  if (!launcher) return { ok: true, note: "" };
   const fix = `node ${JSON.stringify(launcher)} --install-agents`;
   const refreshed = await run("node", [launcher, "--install-agents"]);
   return refreshed.status === 0

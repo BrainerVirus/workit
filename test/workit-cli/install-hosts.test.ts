@@ -36,7 +36,12 @@ const CANONICAL = JSON.stringify({
 
 // Each fake host CLI does what the real one leaves on disk for a Workit install.
 const FAKES: Record<string, string> = {
-  node: "exit 0",
+  node: `
+if [ "$2" = "--install-agents" ]; then
+  [ -e "$HOME/no-agents" ] && { echo "no room" >&2; exit 1; }
+  mkdir -p "$HOME/.codex/agents" && : > "$HOME/.codex/agents/workit-verifier.toml"
+fi
+exit 0`,
   npm: "exit 0",
   claude: `
 if [ "$1 $2 $3" = "plugin marketplace list" ]; then echo '[]'; exit 0; fi
@@ -52,6 +57,7 @@ if [ "$1 $2" = "plugin add" ]; then
   dir="$HOME/.codex/plugins/cache/workit/workit/2.0.0/.codex-plugin"
   mkdir -p "$dir"
   printf '%s' '${CANONICAL}' > "$dir/plugin.json"
+  mkdir -p "$dir/../dist" && : > "$dir/../dist/launch-mcp.js"
   printf '[plugins."workit@workit"]\\nenabled = true\\n' > "$HOME/.codex/config.toml"
 fi
 exit 0`,
@@ -166,6 +172,26 @@ for (const host of ["claude-code", "codex", "opencode"]) {
     expect(snapshot(w.home)).toEqual(between);
   });
 }
+
+test("Given a new Codex setup, Then the plan names the copy of the agent files and install makes it; when that fails, it says so with the command", async () => {
+  const launcher = (home: string, version: string) =>
+    path.join(home, ".codex/plugins/cache/workit/workit", version, "dist/launch-mcp.js");
+  const w = world();
+  const preview = await runIn(install, w, ["--hosts=codex", "--preview"]);
+  expect(preview.text).toContain(
+    `codex run node ${launcher(w.home, "<version>")} --install-agents`,
+  );
+  const done = await runIn(install, w, ["--hosts=codex", "--yes"]);
+  expect(done.code, done.text).toBe(0);
+  expect(readdirSync(path.join(w.home, ".codex/agents"))).toEqual(["workit-verifier.toml"]);
+
+  const full = world();
+  write(path.join(full.home, "no-agents"), "");
+  const failed = await runIn(install, full, ["--hosts=codex", "--yes"]);
+  expect(failed.code).not.toBe(0);
+  expect(failed.text).toContain("no room");
+  expect(failed.text).toContain(`node "${launcher(full.home, "2.0.0")}" --install-agents`);
+});
 
 test("Given --preview, Then it prints the files, config keys, host commands and notes and changes nothing", async () => {
   const w = world();

@@ -586,7 +586,7 @@ const noteOf = (
     ...(known.length ? [`Also open: ${known.map((ask) => line(ask, brief)).join(" · ")}`] : []),
     ...(rest ? [`${rest} more: workit catch-up`] : []),
     also
-      ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each id. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
+      ? "If this message settles one, end your answer with a list of what it settled, one line for each id: `- Settled: <what> [<id>]`. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
   ].join("\n");
 };
@@ -632,13 +632,14 @@ export function noteMayCome(input: HookInput): boolean {
  * its one line.
  * `message` is the host's id of the message, so two plugin instances tell it once.
  * `recapped`: what the recap of a compaction tells in the same request, so that
- * the note does not tell it again.
+ * the note does not tell it again. `closing`: items that this message settles.
  */
 export function openAsksNote(
   input: HookInput,
   prompt: string | null | undefined,
   message?: string,
   recapped: Recapped | null = null,
+  closing: readonly string[] = [],
 ): string | null {
   try {
     const at = typedByPerson(input, prompt);
@@ -659,8 +660,9 @@ export function openAsksNote(
     const { spent = 0 } = last;
     const read = asksInSession(input.cwd, at.session);
     if (!read.ok) return null;
-    const { open, expired } = read.value;
-    const answered = expired.filter((ask) => ask.answered);
+    const { expired } = read.value;
+    const open = read.value.open.filter(({ item }) => !closing.includes(item));
+    const answered = expired.filter((ask) => ask.answered && !closing.includes(ask.item));
     const heard = new Set(last.left?.split(" "));
     const left = answered.filter((ask) => !heard.has(shortId(ask)));
     const told = open.map((ask) => ask.item).join(" ");
@@ -679,7 +681,8 @@ export function openAsksNote(
     writeShown(file, {
       ...last,
       // Only a guess and an old item change by themselves, with the messages of the person.
-      due: open.some((ask) => ask.via === "text" || ask.aging),
+      // One that is closing may stay open after all: the message can still be taken out of the queue.
+      due: closing.length > 0 || open.some((ask) => ask.via === "text" || ask.aging),
       ...(once
         ? { turns: open.length ? Math.max(...open.map(({ passed = 0 }) => passed)) : null }
         : {}),
@@ -735,18 +738,15 @@ export function forgetNote(input: HookInput): void {
 }
 
 /**
- * The recap at the start after a compaction told all that is open: no note says
+ * The recap at the start after a compaction told all that is `open`: no note says
  * it again. What the agent has not heard of being hidden still comes.
  */
-export function toldByRecap(input: HookInput): void {
+export function toldByRecap(input: HookInput, open: readonly string[]): void {
   try {
     const at = personSession(input);
     const file = at && shownFile(input, at);
     const last = file ? readShown(file) : null;
-    if (!at || !file || !last) return;
-    const read = asksInSession(input.cwd, at.session);
-    if (!read.ok) return;
-    writeShown(file, { ...last, told: read.value.open.map(({ item }) => item).join(" ") });
+    if (file && last) writeShown(file, { ...last, told: open.join(" ") });
   } catch {
     // Fail open: the note tells it too.
   }

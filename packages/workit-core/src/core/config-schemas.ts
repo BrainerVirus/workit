@@ -658,7 +658,8 @@ const describeForm = (schema: JsonSchema): string => {
   if (Array.isArray(schema.anyOf))
     return (schema.anyOf as JsonSchema[]).map(describeForm).join(", ");
   const type = Array.isArray(schema.type) ? schema.type.join(" or ") : String(schema.type ?? "any");
-  return schema.pattern ? `a ${type} matching ${String(schema.pattern)}` : `a ${type}`;
+  const form = `${/^[aeiou]/u.test(type) ? "an" : "a"} ${type}`;
+  return schema.pattern ? `${form} matching ${String(schema.pattern)}` : form;
 };
 
 const check = (

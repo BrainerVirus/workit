@@ -9,7 +9,12 @@ import { appendFileSync } from "node:fs";
 import type { catchUpStep } from "./catch-up";
 import type { requestsStep } from "./requests";
 import { stalePluginNotice } from "./stale-plugin";
-import { claudeCodeAdapter, hookOutput, type HostAdapter } from "@workit-dev/core/hooks";
+import {
+  claudeCodeAdapter,
+  compactionRequest,
+  hookOutput,
+  type HostAdapter,
+} from "@workit-dev/core/hooks";
 import {
   dispatchWithin,
   hookBudget,
@@ -28,6 +33,22 @@ const MOD_STEPS = new Map([
 ]);
 /** Undefined for an event of the host. */
 const modAnswer = async (payload: Payload): Promise<unknown> => {
+  if (payload.hook_event_name === "WorkitCompact")
+    return {
+      text: compactionRequest({
+        host: "claude_code",
+        cwd: text(payload.cwd) ?? "",
+        session: {
+          id: text(payload.session_id) ?? "",
+          agentId: null,
+          agentType: null,
+          parentId: null,
+        },
+        permissionMode: null,
+        transcriptPath: null,
+        event: { kind: "compact.pre", trigger: "auto" },
+      }),
+    };
   const asked = MOD_STEPS.get(String(payload.hook_event_name));
   if (!asked) return undefined;
   // Not a literal: the bundler would put it into this file.

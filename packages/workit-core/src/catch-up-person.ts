@@ -126,13 +126,24 @@ const underRow = (
 
 const MAX_LINE = 110;
 
+const freshOf = <Item extends { isNew: boolean }>(items: readonly Item[], away: CatchUp["away"]) =>
+  away ? items.filter(({ isNew }) => isNew) : [...items];
+
+/** What is new since the person left, or without an absence today: the points that every surface counts. */
+export const newsOf = ({ away, done, decided, noted }: CatchUp) => ({
+  released: freshOf(done.released, away),
+  merged: freshOf(done.merged, away),
+  decided: decided.filter(({ isNew }) => isNew),
+  noted: noted.filter(({ isNew }) => isNew),
+});
+
 /** The absence if there was one, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
 export const returnLine = (state: CatchUp, words: Words): string => {
   const { away } = state;
   const head = away && words.away(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
-  const fresh = away ? state.done.merged.filter(({ isNew }) => isNew).length : 0;
+  const fresh = away ? Object.values(newsOf(state)).flat().length : 0;
   const [[ask] = [], ...more] = twinsOf(state.needsYou);
-  const done = fresh ? ` · ${words.labels.done}: ${fresh}` : "";
+  const done = fresh ? ` · ${words.news}: ${fresh}` : "";
   const rest = more.length ? ` (+${more.length})` : "";
   const start = `${head ? `${head} ` : ""}${words.labels.needs}: `;
   const room = Math.max(20, MAX_LINE - start.length - rest.length - done.length);
@@ -213,12 +224,11 @@ const doneRows = (
 ): { count: string | null; rows: DoneRow[] } => {
   const { merged, released, commits, since, cut: late } = state.done;
   const marked = state.away !== null;
-  const fresh = marked ? merged.filter(({ isNew }) => isNew) : merged;
-  const tags = (isNew: boolean): string[] =>
-    released
-      .filter((each) => (marked ? each.isNew : true) === isNew)
-      .map(({ tag }) => versionOf(tag));
-  const older = marked ? merged.length - fresh.length : 0;
+  const { merged: fresh, released: out } = newsOf(state);
+  const tagsOf = (tags: typeof released): string[] => tags.map(({ tag }) => versionOf(tag));
+  const older = merged.length - fresh.length;
+  const earlier = tagsOf(released.filter((each) => !out.includes(each)));
+  const newCount = fresh.length + out.length;
   const days = daysAgo(since, state.now);
   const when = late && days <= 1 ? words.sinceClock(clockOf(since)) : words.since(days);
   const rows: DoneRow[] = [];
@@ -226,12 +236,12 @@ const doneRows = (
   if (merged.length) {
     const news = !marked
       ? []
-      : fresh.length === 0
+      : newCount === 0
         ? [words.nothingNew]
-        : [older ? words.someNew(fresh.length) : words.allNew];
-    count = [`${merged.length} ${when}`, ...news].join(", ");
+        : [older || earlier.length ? words.someNew(newCount) : words.allNew];
+    count = [`${merged.length + released.length} ${when}`, ...news].join(", ");
   } else if (!released.length) count = commits ? words.noMerge(commits) : words.nothing;
-  const newTags = tags(true);
+  const newTags = tagsOf(out);
   if (newTags.length) rows.push({ text: words.released(listed(newTags, 3, words)), isNew: true });
   if (room.done === "all" && fresh.length <= MAX_TITLES)
     rows.push(
@@ -249,7 +259,7 @@ const doneRows = (
     );
   const before = [
     ...(older ? [words.merged(older)] : []),
-    ...(marked && tags(false).length ? [words.released(listed(tags(false), 3, words))] : []),
+    ...(earlier.length ? [words.released(listed(earlier, 3, words))] : []),
   ];
   if (before.length) rows.push({ text: `${words.earlier}: ${before.join(", ")}` });
   return { count, rows };

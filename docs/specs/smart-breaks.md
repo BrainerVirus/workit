@@ -79,7 +79,7 @@ The compaction's request asks for one more kind, a dropped approach with its rea
 - **The person first.** One timer per idle session; a message, a queued one or any run ends it. A `!` line and an answer to the question tool count as a message. L: a draft in the message box cannot be seen, so a break may begin while somebody writes; what they send then waits and is answered right after it. The call is `delivery: "queue"`, so a message of the same instant goes before it. No hook waits for any of it. After a restart the timer is set again from what the host says of the session.
 - "Nothing runs" counts helpers, background commands and checks. A dev server that the session left running therefore leaves only the large moment.
 
-`ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows two lines, both after the break: a line before it would cost a model turn, and OpenCode itself shows that it compacts.
+`ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows three lines, all after the break, each a row of its own as [at a limit](#before-a-usage-limit): a line before it would cost a model turn, and OpenCode itself shows that it compacts.
 OpenCode stores a line only with a text for the model, and an empty one reaches the provider as an empty message. So the line is marked, and Workit takes it out of every request: beside a message of the person, or a result, the model reads nothing of it.
 L: the line waits in the session's inbox, so a `/compact` typed right after it is followed by one short model turn. Only that turn, in which nobody wrote anything, is told to end.
 
@@ -172,7 +172,7 @@ An image for a model that takes none, a PDF and the ChatGPT websocket were not t
 
 `ask`, the default: one line with the choice, near the limit when there is much to carry over, else at it; never both. It names `/workit-next-model`, also in the command palette of the terminal app: what `auto` would do now, in this session and until this limit is over.
 Near the limit it compacts now and goes on at the limit; at the limit it goes on at once with the run that failed, which starts a turn. Words behind it are the next message. With no limit near it changes nothing and says so. With no second model in `models.lead` one line names that setting. `off`: nothing.
-Each line is for the person alone, comes when the run is over and starts no turn by itself.
+Each line is for the person alone, comes when the run is over and starts no turn by itself. OpenCode Desktop draws one row for each and cuts the rest (105 letters in a window of 700 points), so a line has some 90, what matters first, with the names that the host shows; the question of `ask` has three rows. Several fold into "3 Notices" once the next message is there.
 L: the line of `ask` waits in the session's inbox until the next message. When `/workit-next-model` without words behind it, or `/compact`, begins a compaction before that, OpenCode delivers the line after it and starts one short model turn, on the model that is nearly used up. The model is told to answer with one word, and the context is small by then.
 A plugin has no call to take a waiting line back (2.6.7). Holding the compaction until the next message would read the whole context once more, and the limit could come before it.
 

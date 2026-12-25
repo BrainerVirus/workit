@@ -63,7 +63,7 @@ Host hooks steer the agent toward Workit's verbs and deny a short list of real
 mistakes; the CLI refuses at the point of effect. The rules are the same on
 every host, so switching mid-task does not change what counts as done. Before
 Workit sends a PR, an issue, a comment, a commit message or a release note, it
-reads the text: with a token, or a password given as `password: …`, it is
+reads the text: with a token, or a real-looking value for a password, it is
 [refused](docs/guides/delivery.md#no-secret-goes-out) and nothing is sent.
 
 ## A day with Workit

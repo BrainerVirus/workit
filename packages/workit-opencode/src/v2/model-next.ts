@@ -122,15 +122,24 @@ export const createNextModel = (
     transcriptPath: null,
     event: { kind: "context.turn" },
   });
-  const words = () => nextLines(configuredLocale());
+  /** What the host calls its models, by `provider/model`, and its providers. */
+  const names = new Map<string, string>();
+  const providerNames = async () => await ctx.provider.list();
+  const words = () => nextLines(configuredLocale(), names);
   const markOf = (model: ModelRef) => exhaustionFor(nameOf(model), "opencode");
   /** The setting, or `auto` where the person asked for it in this session (`command`). */
   const modeOf = ({ auto, home }: NextState): WhenUsedUp =>
     auto && (auto > Date.now() || home) ? "auto" : whenUsedUp(root);
   const known = async (): Promise<(model: ModelRef) => boolean> => {
-    const { data } = await ctx.model.list();
-    const names = new Set(data.map(({ id, providerID }) => `${providerID}/${id}`));
-    return (model) => names.has(nameOf(model));
+    const [{ data }, providers] = await Promise.all([
+      ctx.model.list(),
+      // Only for their names.
+      providerNames().catch(() => ({ data: [] })),
+    ]);
+    for (const { id, name } of providers.data) names.set(id, name);
+    const has = new Set(data.map(nameOf));
+    for (const model of data) if (model.name) names.set(nameOf(model), model.name);
+    return (model) => has.has(nameOf(model));
   };
   /** Changes the model unless the person did meanwhile; asked right before it, since both take time. */
   const put = async (id: string, from: ModelRef | null, model: ModelRef): Promise<boolean> => {
@@ -154,20 +163,26 @@ export const createNextModel = (
     again.set(id, asked.add(name));
     event.decision = AGAIN;
   };
-  const say = (state: NextState, line: string): NextState => ({
+  const say = (state: NextState, ...lines: string[]): NextState => ({
     ...state,
-    unsaid: [...(state.unsaid ?? []), line],
+    unsaid: [...(state.unsaid ?? []), ...lines],
   });
   /** Keeps `state`, and says that no model is left: once until the first of them is free. */
-  const tellNone = (id: string, state: NextState, who: string, reset: number, all: Next): void => {
+  const tellNone = (
+    id: string,
+    state: NextState,
+    model: ModelRef,
+    reset: number,
+    all: Next,
+  ): void => {
     const told = { provider: ALL, reset: all.free ?? reset };
     const left = state.moved && { ...state.moved, on: null };
-    const line = words().none(who, reset, all);
+    const lines = words().none(model, reset, all);
     writeNext(
       inputOf(id),
       stillOpen(state.told, ALL, Date.now())
         ? { ...state, moved: left }
-        : say({ ...state, moved: left, told }, line),
+        : say({ ...state, moved: left, told }, ...lines),
     );
   };
   /** `state` with the session on `next`, written before the change: a crash from here on still finds the way back. */
@@ -225,7 +240,7 @@ export const createNextModel = (
     const reset = Date.parse((markOf(state.home ?? model) ?? limit)?.until ?? "") || Date.now();
     const { next } = found;
     if (!next || moved > found.others) {
-      tellNone(id, { ...state, refused }, nameOf(model), reset, found);
+      tellNone(id, { ...state, refused }, model, reset, found);
       return;
     }
     // Its own variant, which the request may not name.
@@ -293,18 +308,15 @@ export const createNextModel = (
     const found = nextLead(root, model, has, { refused: state.refused, spent: providerID });
     if (!found.next) {
       // This one still answers: that the others are out counts at its limit.
-      if (!found.others) tellNone(id, state, providerID, near.resetsAt, found);
+      if (!found.others) tellNone(id, state, model, near.resetsAt, found);
     } else if (mode === "auto") {
-      tidy(id, state, tokens, limit, words().tidied(providerID, near, found.next));
+      tidy(id, state, tokens, limit, words().tidied(model, near, found.next));
     } else if (
       // With little to carry over, the line at the limit is enough.
       breakPossible(tokens) &&
       !stillOpen(state.told, providerID, Date.now())
     ) {
-      writeNext(
-        input,
-        say({ ...state, told: limit }, words().askNear(providerID, near, found.next)),
-      );
+      writeNext(input, say({ ...state, told: limit }, ...words().askNear(model, near, found.next)));
     }
   };
 
@@ -326,13 +338,13 @@ export const createNextModel = (
       if (modeOf(state) !== "ask") return;
       const reset = Date.parse(mark.until);
       const found = nextLead(root, model, has);
-      if (!found.next) tellNone(id, state, nameOf(model), reset, found);
+      if (!found.next) tellNone(id, state, model, reset, found);
       else if (!stillOpen(state.told, model.providerID, Date.now()))
         writeNext(
           inputOf(id),
           say(
             { ...state, told: { provider: model.providerID, reset } },
-            words().askHit(nameOf(model), reset, found.next),
+            ...words().askHit(model, reset, found.next),
           ),
         );
       flush(id);
@@ -344,10 +356,13 @@ export const createNextModel = (
   /** Says what was not said yet. Taken out of the file first: two instances of this plugin see the same moment. */
   const flush = (id: string): void => {
     const state = readNext(inputOf(id));
-    const lines = words().unsaid(state);
+    const lines = [...words().unsaid(state)];
     if (!lines.length) return;
     if (!writeNext(inputOf(id), { ...state, moved: undefined, unsaid: undefined })) return;
-    breaks.show(id, lines.join("\n")).catch(() => {
+    const showAll = async (): Promise<void> => {
+      for (; lines.length; lines.shift()) await breaks.show(id, lines[0]);
+    };
+    showAll().catch(() => {
       const now = readNext(inputOf(id));
       writeNext(inputOf(id), { ...now, unsaid: [...lines, ...(now.unsaid ?? [])] });
     });
@@ -374,7 +389,12 @@ export const createNextModel = (
   /** In a pause so long that the other model's cache is cold too: then the way back costs nothing. */
   const comeBack = async (id: string): Promise<void> => {
     const turn = turns.get(id);
-    const [session, helper] = await Promise.all([sessionOf(id), helperRuns(id)]);
+    const [session, helper] = await Promise.all([
+      sessionOf(id),
+      helperRuns(id),
+      // After a restart: the lines that were not said yet name them.
+      names.size || known().catch(() => {}),
+    ]);
     if (!session || atWork(session) || turns.get(id) !== turn) return;
     const at = modelOf(session);
     let state = readNext(inputOf(id));
@@ -480,13 +500,13 @@ export const createNextModel = (
     }
     const found = nextLead(root, model, has, { spent: providerID });
     if (!found.next) {
-      tellNone(id, { ...state, told: undefined }, nameOf(model), reset, found);
+      tellNone(id, { ...state, told: undefined }, model, reset, found);
       return next();
     }
     const auto = { ...state, auto: reset, refused: undefined };
     if (!mark) {
       if (!writeNext(inputOf(id), auto)) return;
-      const ready = words().ready(providerID, found.next);
+      const ready = words().ready(model, found.next);
       const begun = tidy(id, auto, tokens, { provider: providerID, reset }, ready, true);
       if (!begun) writeNext(inputOf(id), say(readNext(inputOf(id)), ready));
       return next(begun);
@@ -499,7 +519,7 @@ export const createNextModel = (
     await ctx.session.synthetic({
       sessionID: id,
       text: GO_ON,
-      description: `Workit: ${nameOf(model)} → ${nameOf(found.next)}`,
+      description: words().change(model, found.next),
       delivery: "steer",
       resume: true,
     });
