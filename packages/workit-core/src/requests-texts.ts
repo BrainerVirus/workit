@@ -25,6 +25,10 @@ export type Said = {
   message: string;
   kind: "asked" | "again" | "changed" | "dropped";
   words: string;
+  /** What of `words`, a sentence, the request is; files from before have none. */
+  part?: string;
+  /** What it is about, in the small model's words, never the person's. */
+  title?: string;
 };
 
 type Env = NodeJS.ProcessEnv;

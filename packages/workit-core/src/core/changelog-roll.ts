@@ -11,6 +11,7 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSyn
 import path from "node:path";
 import { configuredTagPrefix, git } from "../git/ops";
 import { gitCommonDir } from "../git/rev";
+import { changelogLayout } from "./changelog-layout";
 import { resolveStateDir } from "./logger";
 import { withOwnedLock } from "./owned-lock";
 import { writeFileAtomic } from "./safe-write";
@@ -104,6 +105,29 @@ export function parseChangelog(text: string): ChangelogDoc {
   return { preamble, sections, links };
 }
 
+/** `## Version 1.0.0`, `## Release 1.0.0` and `## v1.0.0`, which `SECTION` does not read. */
+const WORDED = /^##\s+(?:(?:version|release)\s+)?\[?v?(\d+\.\d+\.\d+)\]?(?=\s|$)/iu;
+
+/**
+ * `parseChangelog` that also reads those headings, and `## Older releases`, and
+ * leaves them as written: a merge has to see where a release starts. For a file
+ * that `changelogLayout` reads.
+ */
+export function parseAnyChangelog(text: string): ChangelogDoc {
+  const lines = text.replace(/\r\n/gu, "\n").split("\n");
+  const named = lines.map((line) =>
+    SECTION.test(line)
+      ? line
+      : line.replace(WORDED, "## [$1]").replace(/^##[ \t]+([^[\s].*?)\s*$/u, "## [$1]"),
+  );
+  const doc = parseChangelog(named.join("\n"));
+  for (const section of doc.sections) {
+    section.heading = lines[section.start] ?? section.heading;
+    section.raw[0] = section.heading;
+  }
+  return doc;
+}
+
 /** The groups of a section's body; `start` is the 0-based index of the heading line. */
 export const sectionGroups = (section: Section): Group[] =>
   parseGroups(section.raw.slice(1), section.start + 2);
@@ -194,7 +218,7 @@ export const entryTitle = (entry: Entry): string => {
 
 /** Every entry of a changelog under its section and group, in file order. */
 const placedEntries = (text: string) =>
-  parseChangelog(text).sections.flatMap((section) =>
+  parseAnyChangelog(text).sections.flatMap((section) =>
     sectionGroups(section).flatMap((group) =>
       group.entries.map((entry) => ({
         section: section.name.toLowerCase(),
@@ -218,8 +242,12 @@ export function movedEntries(text: string, other: string): string[] {
   return [...new Set([...left.values()].filter(({ n }) => n !== 0).map(({ title }) => title))];
 }
 
-/** The entries under a release in `text` that none of `sides` holds in that release. */
+/**
+ * The entries under a release in `text` that none of `sides` holds in that
+ * release; none in a changelog that Workit leaves to git.
+ */
 export function enteredReleases(text: string, sides: string[]): string[] {
+  if (!sides.every(changelogLayout)) return [];
   const known = new Set(sides.flatMap((side) => placedEntries(side).map(({ place }) => place)));
   return placedEntries(text)
     .filter(({ section, place }) => section !== "unreleased" && !known.has(place))
@@ -244,7 +272,8 @@ export const renderGroups = (groups: Group[]): string[] => {
   return out;
 };
 
-const renderSection = (section: Section): string[] => {
+/** A section's Markdown lines: as written, or from `groups` once those are set. */
+export const renderSection = (section: Section): string[] => {
   if (!section.groups) return trimBlank(section.raw);
   const body = renderGroups(section.groups);
   return body.length > 0 ? [section.heading, "", ...body] : [section.heading];

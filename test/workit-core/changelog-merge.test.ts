@@ -8,6 +8,7 @@ import {
   lineAstray,
   mergeChangelogFiles,
 } from "@/packages/workit-core/src/core/changelog-merge";
+import { mendBySides, sideFindings } from "@/packages/workit-core/src/core/changelog-sides";
 import {
   enteredReleases,
   movedEntries,
@@ -51,6 +52,48 @@ const merge = (base: string, ours: string, theirs: string) => {
   const result = mergeChangelogFiles(files);
   return { ...result, text: readFileSync(files.ours, "utf8") };
 };
+
+/** The text and the exit code of git's own merge of three files, in bytes. */
+const gitMerge = (base: string | Buffer, ours: string | Buffer, theirs: string | Buffer) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-clgit-"));
+  dirs.push(dir);
+  for (const [name, text] of Object.entries({ base, ours, theirs }))
+    writeFileSync(path.join(dir, name), text);
+  const labels = ["-L", "ours", "-L", "base", "-L", "theirs"];
+  const run = spawnSync("git", ["merge-file", ...labels, "ours", "base", "theirs"], {
+    cwd: dir,
+    timeout: 30_000,
+  });
+  return [readFileSync(path.join(dir, "ours"), "utf8"), run.status ? 1 : 0] as const;
+};
+
+test("Given a changelog that is only a table, or not UTF-8, When both sides add a line, Then the result is git's to the last byte", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-clbytes-"));
+  dirs.push(dir);
+  const table = "# C\n\n## Unreleased\n\n| a |\n| - |\n| 1 |\n| 2 |\n| 3 |\n";
+  const latin = doc("### Added\n\n- caf\u00e9\n- b\n- c\n\n### Fixed\n\n- d\n\n");
+  for (const [text, first, last] of [
+    [table, "| 1 |\n", "| 3 |\n"],
+    [latin, "- caf\u00e9\n", "- d\n"],
+  ]) {
+    const bytes = (of: string) => Buffer.from(of, "latin1");
+    const [base, ours] = [text, text.replace(first, `${first}- x\n`)].map(bytes);
+    const other = bytes(text.replace(last, `${last}- y\n`));
+    for (const [name, content] of Object.entries({ base, ours, theirs: other }))
+      writeFileSync(path.join(dir, name), content);
+    const at = (name: string) => path.join(dir, name);
+    expect(
+      mergeChangelogFiles({ base: at("base"), ours: at("ours"), theirs: at("theirs") }).code,
+    ).toBe(0);
+    const want = text.replace(first, `${first}- x\n`).replace(last, `${last}- y\n`);
+    expect(readFileSync(at("ours"))).toEqual(bytes(want));
+  }
+});
+
+test("Given a changelog with no release yet, When both sides add an entry, Then no blank line is added at its end", () => {
+  const at = (entries: string) => `# C\n\n## [Unreleased]\n\n### Added\n\n${entries}`;
+  expect(merge(at("- a\n"), at("- a\n- b\n"), at("- a\n- c\n")).text).toBe(at("- a\n- b\n- c\n"));
+});
 
 test("Given both sides add bullets under Added and Fixed, Then each heading appears once with every bullet and the merge is clean", () => {
   const ours = doc("### Added\n\n- ours add\n- base\n\n### Fixed\n\n- ours fix\n\n");
@@ -329,7 +372,6 @@ test("Given any roll and any new entries beside it, When they are merged in both
 
 test.each([
   ["the text above the groups", "Read this.\n\n### Added\n\n- alpha\n\n", "Read this", "Read that"],
-  ["the text of a group", "### Added\n\nIn short.\n\n- alpha\n\n", "In short", "In long"],
   [
     "the later lines of an entry",
     "### Added\n\n- alpha\n  a detail\n\n",
@@ -413,8 +455,8 @@ test("Given a result that lost, doubled or invented a line, Then lineAstray name
 });
 
 // Changelogs as projects write them: the merge is right, or it is a conflict.
-test("Given random changelogs with equal first lines, labelled parts, tables and numbered lists, When merged in either direction, Then no line is lost or doubled, new entries stay in their part, and both directions agree", () => {
-  let clean = 0;
+test("Given random changelogs with equal first lines, labelled parts, tables and numbered lists, When merged in either direction, Then those with only groups of entries lose or double no line, and the others are byte for byte what git makes", () => {
+  let [clean, left] = [0, 0];
   for (let seed = 1; seed <= 150; seed++) {
     const pick = random(seed);
     const label = [(n: string) => `#### ${n}`, (n: string) => `**${n}**`, null][pick(3)];
@@ -456,6 +498,12 @@ test("Given random changelogs with equal first lines, labelled parts, tables and
     const added = print(mine);
     const other = pick(2) ? roll(base) : print(more("theirs"));
     const [one, two] = [merge(base, added, other), merge(base, other, added)];
+    if (label || odd) {
+      left++;
+      expect([seed, one.text, one.code]).toEqual([seed, ...gitMerge(base, added, other)]);
+      expect([seed, two.text, two.code]).toEqual([seed, ...gitMerge(base, other, added)]);
+      continue;
+    }
     expect([seed, one.unsure, two.unsure]).toEqual([seed, undefined, undefined]);
     expect([seed, one.code]).toEqual([seed, two.code]);
     for (const { code, text } of [one, two]) {
@@ -466,18 +514,15 @@ test("Given random changelogs with equal first lines, labelled parts, tables and
       clean++;
       const unreleased = unreleasedOf(text).split(/^## \[1\.1\.0\]/mu)[0];
       for (const [key, entries] of mine) {
-        const [group, name] = key.split("/");
-        const inGroup = unreleased.split(`### ${group}\n`)[1]?.split("\n### ")[0] ?? "";
-        const part = label
-          ? (inGroup.split(`${label(name)}\n`)[1]?.split(/^(?:####|\*\*)/mu)[0] ?? "")
-          : inGroup;
+        const [group] = key.split("/");
+        const part = unreleased.split(`### ${group}\n`)[1]?.split("\n### ")[0] ?? "";
         for (const fresh of entries)
           expect([seed, key, part]).toEqual([seed, key, expect.stringContaining(fresh)]);
       }
     }
   }
-  // Most of them need nobody.
-  expect(clean).toBeGreaterThan(200);
+  expect(left).toBeGreaterThan(50);
+  expect(clean).toBeGreaterThan(30);
 });
 
 test("Given releases without brackets, When both sides add an entry, Then the old releases stay as they were", () => {
@@ -577,4 +622,32 @@ test("Given random rolls beside reworded, deleted and new entries, When git merg
   // Both ways out were taken: settled, and left to a person.
   expect(merged.length).toBeGreaterThan(0);
   expect(unsure.length).toBeGreaterThan(0);
+  // Each one left to a person is mended by the command the stop names (#1404):
+  // the rolled release as it was shipped, and the new entry under Unreleased.
+  const stopped = new Set(unsure.map(({ file: one }) => one));
+  for (const one of all.filter(({ file: name }) => stopped.has(name)).slice(0, 60)) {
+    const mended = mendBySides(one, readFileSync(path.join(root, one.file), "utf8")) ?? "";
+    const release = (text: string) => text.split(/^(?=## \[)/mu)[2];
+    const shipped = [one.ours, one.theirs].find((side) => side.includes("## [1.1.0]")) ?? "";
+    expect([one.file, release(mended)]).toEqual([one.file, release(shipped)]);
+    expect([one.file, unreleasedOf(mended).split("## [1.1.0]")[0]]).toEqual([
+      one.file,
+      expect.stringContaining("- brand new "),
+    ]);
+  }
 }, 300_000);
+
+test("Given releases headed ## Version 1.1.0, When a new entry stands in one that neither side has there, Then it is named, and mending keeps the heading", () => {
+  const at = (now: string, released: string) =>
+    `# C\n\n## [Unreleased]\n\n${now}## Version 1.1.0\n\n### Fixed\n\n- a\n${released}`;
+  const sides = {
+    base: at("", ""),
+    ours: at("### Fixed\n\n- mine\n\n", ""),
+    theirs: at("### Fixed\n\n- other\n\n", ""),
+  };
+  const wrong = at("### Fixed\n\n- other\n\n", "- mine\n");
+  expect(sideFindings(sides, wrong)).toMatchObject([
+    { kind: "entered", title: "mine", section: "1.1.0", line: 14 },
+  ]);
+  expect(mendBySides(sides, wrong)).toBe(at("### Fixed\n\n- other\n- mine\n\n", ""));
+});

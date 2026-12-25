@@ -18,6 +18,7 @@ import {
 } from "@workit-dev/core/src/requests";
 import { endRequests } from "@workit-dev/core/src/hooks/requests";
 import { endOld, eraseAll } from "@workit-dev/core/src/requests-texts";
+import { createStyle } from "../style";
 import { emit, fail, ok, type Io } from "../output";
 
 const USAGE = "workit requests [--all] | --review | --drop <id> | --forget [<id>] [--json]";
@@ -25,12 +26,35 @@ const USAGE = "workit requests [--all] | --review | --drop <id> | --forget [<id>
 const flat = (text: string): string => text.replace(/\s+/gu, " ");
 const day = (at: string): string => at.slice(0, 10);
 
-const quoted = (words: string): string => (words === "(erased)" ? words : `"${flat(words)}"`);
+type Light = (part: string) => string;
+/** The request inside its sentence: bold on a terminal, else between »«. */
+const lightFor = (io: Io): Light => {
+  const { enabled, bold } = createStyle({
+    stream: io.terminals?.stdout,
+    env: io.env,
+    json: io.json,
+  });
+  return (part) => (enabled ? bold(part) : `»${part}«`);
+};
 
-const requestLines = ({ id, at, words, before, state, droppedBy }: PersonRequest): string[] => [
-  `  ${id}  ${day(at)}  ${quoted(words)}${state === "dropped" ? `  (dropped${droppedBy === "person" ? " by your words" : ""})` : ""}`,
-  ...(before ?? []).map((old) => `          before: "${flat(old)}"`),
-];
+const quoted = (words: string, part?: string, light?: Light): string => {
+  if (words === "(erased)") return words;
+  const [all, own] = [flat(words), flat(part ?? "")];
+  // Behind a heading that may say the same.
+  const at = own && own !== all && light ? all.lastIndexOf(own) : -1;
+  return at < 0 ? `"${all}"` : `"${all.slice(0, at)}${light!(own)}${all.slice(at + own.length)}"`;
+};
+
+const requestLines = (request: PersonRequest, light: Light): string[] => {
+  const { id, at, words, part, title, before, state, droppedBy } = request;
+  const end =
+    state === "dropped" ? `  (dropped${droppedBy === "person" ? " by your words" : ""})` : "";
+  return [
+    `  ${id}  ${day(at)}  ${title ? `${title}  (the small model's title)` : quoted(words, part, light)}${end}`,
+    ...(title ? [`          ${quoted(words, part, light)}`] : []),
+    ...(before ?? []).map((old) => `          before: "${flat(old)}"`),
+  ];
+};
 
 const HOW = {
   read: "nothing taken down",
@@ -40,9 +64,13 @@ const HOW = {
   withheld: "not read and not kept: it may hold a password or a key",
 } as const;
 
-const messageLines = ({ at, text, how, taken, refused }: ReadMessage, nth: number): string[] => [
+const messageLines = (
+  { at, text, how, taken, refused }: ReadMessage,
+  nth: number,
+  light: Light,
+): string[] => [
   `${nth + 1}. ${at.slice(0, 16).replace("T", " ")}  ${text === null ? "(erased)" : flat(text)}`,
-  ...taken.map(({ what, id, words }) => `     ${what} [${id}] ${quoted(words)}`),
+  ...taken.map(({ what, id, words, part }) => `     ${what} [${id}] ${quoted(words, part, light)}`),
   ...(taken.length ? [] : [`     ${HOW[how]}`]),
   ...(refused ? [`     ${refused} line${refused === 1 ? "" : "s"} left out: no proof`] : []),
 ];
@@ -51,6 +79,7 @@ const review = (io: Io): number => {
   const read = reviewRequests(io.cwd, io.env);
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const messages = read.value;
+  const light = lightFor(io);
   const taken = messages.flatMap((each) => each.taken);
   const count = (kind: string): number => taken.filter(({ what }) => what === kind).length;
   const counts = {
@@ -61,7 +90,7 @@ const review = (io: Io): number => {
     unread: messages.filter(({ how }) => how !== "read").length,
   };
   return emit(io, ok({ ...counts, list: messages }), () => [
-    ...messages.flatMap(messageLines),
+    ...messages.flatMap((each, nth) => messageLines(each, nth, light)),
     `The last 7 days: ${counts.messages} messages, ${counts.taken} requests taken down, ${counts.changed} changed, ${counts.dropped} dropped, ${counts.unread} messages not read.`,
     ...(messages.length
       ? [
@@ -156,7 +185,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const why = whyNotRead(io.cwd, { env: io.env });
   const requests = read.value.filter(({ state }) => values.all || state === "asked");
   return emit(io, ok({ requests, notRead: why }), () => [
-    ...(requests.length ? requests.flatMap(requestLines) : ["Nothing taken down is open."]),
+    ...(requests.length
+      ? requests.flatMap((each) => requestLines(each, lightFor(io)))
+      : ["Nothing taken down is open."]),
     ...why,
   ]);
 }

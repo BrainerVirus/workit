@@ -25,9 +25,7 @@ again changes nothing.
 
 - Under `## [Unreleased]`, each `###` heading appears once. Entries keep ours first, then
   theirs; an identical entry on both sides appears once. An entry is its whole text, so two
-  "Updated dependencies:" with other lines below are two entries. Parts with a label of their own
-  (`#### core`, or `**core**` alone on a line) merge by themselves; a group with a table or a
-  numbered list after its entries is merged by git, line by line.
+  "Updated dependencies:" with other lines below are two entries.
 - An entry one side removed from the base stays removed, also when that side removed its whole
   `###` group.
 - An entry that either side moved into a `## [X.Y.Z]` section since the branches split is
@@ -36,8 +34,8 @@ again changes nothing.
   do not count: a new entry that repeats an old one ("Dependencies bumped.") is kept. When
   entries are left out, the driver prints one line to stderr, such as
   `workit: changelog merge left 2 Unreleased entries out, already in [1.2.0]`.
-- Other text under `## [Unreleased]` (above the first group, in a group, link definitions, the
-  later lines of an entry) follows the same rule: what one side changed or moved into a release,
+- Other text under `## [Unreleased]` (above the first group, link definitions, the later lines of an
+  entry) follows the same rule: what one side changed or moved into a release,
   and the other left alone, is changed or moved. The text above the entries goes by paragraph, so
   a release's introduction can move while the next one is written beside it. When both sides
   changed the same text, the driver leaves conflict markers around both and exits 1.
@@ -46,14 +44,25 @@ again changes nothing.
   nothing is lost silently.
 
 Before a result is used, its lines are counted against the three versions, without looking at
-entries or groups. If a line would be lost or repeated, the driver's result is thrown away: the file
-gets git's own merge, and the driver exits 1 and names the line and each entry that went under a
-release. That is a conflict for a person: `workit git rebase`, `workit git merge` and `workit stack
-sync` stop with it in progress and the file unmerged, and `workit pr merge` refuses
-(`changelog_misplaced`) before it asks the forge. `workit changelog check --fix` moves what is surely
-misplaced; look at the rest, `git add` the file and go on. The file may have no conflict markers at
-this stop, so a `git add` without a look goes through, and `git rebase --continue` merges the later
-commits by git's rules. Then only [the check](#checking-the-releases) finds a misplaced entry.
+entries or groups, and every released section has to be as the side that changed it has it, to the
+byte. If a line would be lost or repeated, the driver's result is thrown away: the file
+gets git's own merge, and the driver exits 1 and names the line and each entry that git would put
+under a release. That is a [stop](#when-a-changelog-stops-a-merge).
+
+Workit merges a changelog only when it reads all three versions for certain. Otherwise the result is
+git's own, as without Workit, and nothing stops for it or is named as misplaced:
+
+- It needs one `## [Unreleased]` or `## Unreleased`, above every release.
+- It reads `## [1.0.0]`, `## 1.0.0`, `## v1.0.0`, `## Version 1.0.0` and `## Release 1.0.0`, with
+  anything after them (a date, a link), and headings without a number such as `## Older releases`.
+- Under `[Unreleased]` it reads free text, then `###` groups, each once and without a digit in its
+  heading, that hold only entries with their indented lines, then link definitions. Comments may
+  stand anywhere, and entries need no group when no text stands above them. Text with a number in it
+  has to be a sentence: `1.0.0` by itself may be a release.
+- With anything else it leaves the file to git: another release heading (`## 2026-01-01`,
+  `# 1.0.0`, `### Version 1.0.0`, `**1.0.0**`), a `####` label, text or a table in a group, a
+  heading twice, or a file that is not UTF-8. There a new entry can land in a release that a roll
+  made, as with git alone.
 
 `workit` must be on the `PATH` of the process that runs git.
 
@@ -63,11 +72,11 @@ commits by git's rules. Then only [the check](#checking-the-releases) finds a mi
 each configured changelog that both sides changed, so they need neither the installed driver nor
 `workit` on the `PATH`. That holds also where git sees no conflict: after a roll, git alone puts an
 entry written meanwhile under the version the roll made. Any other conflict stops them as before
-(a rebase is aborted and leaves the branch where it was).
+(a rebase is aborted, leaves the branch where it was and names `workit git merge <base>`).
 
 `workit pr merge` on a PR that conflicts with its base only in the changelog rebases it the same
 way, pushes it with `--force-with-lease` and stops, printing `workit ci wait` and the same merge as
-the next commands; any other conflict is refused with an exact `workit git rebase` command.
+the next commands; any other conflict is refused with the `workit git merge <base>` that settles it.
 
 A forge never runs the driver, so before it merges, `pr merge` also works out what the forge would
 make of a changelog that both sides changed (`git merge-tree` without attributes). When an entry
@@ -76,6 +85,31 @@ as for a conflict and says so in one line (`rebased_pushed`, or `changelog_mispl
 not rebase the branch itself). This needs no tags and no setting. A PR that does not touch a
 changelog costs a few local git reads, and one that alone touches it no fetch while the base tip is
 here. When the base cannot be fetched to compare, it refuses with `changelog_unchecked`.
+
+### When a changelog stops a merge
+
+Do what the stop prints; no step needs an editor or a terminal:
+
+```bash
+workit git merge origin/main      # `workit git rebase` aborted and `pr merge` refused: both name this
+workit changelog check --fix      # mends the changelog and stages it
+workit git merge --continue       # checks it, and commits the merge
+```
+
+- While a merge or a rebase is stopped, `workit changelog check` compares a changelog that both sides
+  changed with those two sides, not with the release tags. `--fix` keeps each release as the side that
+  made it has it, and puts everything new under `## [Unreleased]`, a new wording of an entry that was
+  released meanwhile included. To correct the released entry itself, do it in a commit after the merge.
+- `workit git merge --continue` refuses while an entry stands in a release in which neither side has
+  it, while something a side has is missing, or while an entry is there more often than on either
+  side. It names the entry and the command. A changelog you mended by hand goes through when it is
+  right. Where both sides rewrote the same text, conflict markers stay for you to choose: keep one
+  side's words or write new ones.
+- `workit stack sync` stops with its rebase in progress. After `workit changelog check --fix --cwd
+  <worktree>`, as printed, run `workit stack sync` again: it goes on with the rebase, and refuses
+  while the changelog is not right, also when you ended the rebase with plain git.
+
+A changelog that only one side changed, or that merged without a stop, is not checked again.
 
 `workit fanout check` never reports a configured changelog path as out of a slice's scope: the
 lead writes that entry on each slice branch.
@@ -155,7 +189,7 @@ where it belongs and what mends it:
   say it in other words: a roll would refuse it too.
 - A version newer than the oldest release tag that has no tag, or whose tag has no changelog. It
   never passes unchecked: without tags, or with a release heading it cannot read (`## [1.0.0]` and
-  `## 1.0.0` are read), it fails and says so.
+  `## 1.0.0` are read here; `## Version 1.0.0` only by the merge), it fails and says so.
 
 A corrected entry passes: in one group, as many unknown entries as shipped ones that are gone. What
 follows an entry's first 100 characters is not compared, and an entry may move to another group or

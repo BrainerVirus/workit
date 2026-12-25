@@ -105,6 +105,39 @@ test("Given two requests, When one is dropped, Then the list has the other and -
   expect(data.requests).toMatchObject([{ id: "b1b2c3", words: "no, red", state: "asked" }]);
 });
 
+test("Given a request with a title, Then the list shows it first, as the small model's, and the person's words under it", async () => {
+  const root = filled();
+  const said = { message: "a1", kind: "asked", words: "add a menu", title: "Menu at the top" };
+  writeFileSync(path.join(wordsOf(root), `${ITEM[0]}.open`), JSON.stringify([said]));
+  expect((await run(root)).out).toMatch(
+    /a1b2c3 {2}\S+ {2}Menu at the top {2}\(the small model's title\)\n +"add a menu"\n/u,
+  );
+  const { requests } = JSON.parse((await run(root, "--json")).out).data;
+  expect(requests[0]).toMatchObject({ title: "Menu at the top", words: "add a menu" });
+  expect(requests[1].title).toBeUndefined();
+});
+
+test("Given a request that is a part of its sentence, Then that part is lit: bold on a terminal, else in »«", async () => {
+  const root = filled();
+  const words = "never show it, add a menu";
+  const said = { message: "a1", kind: "asked", words, part: "add a menu" };
+  writeFileSync(path.join(wordsOf(root), `${ITEM[0]}.open`), JSON.stringify([said]));
+  const lit = '"never show it, »add a menu«"';
+  expect((await run(root)).out).toContain(lit);
+  expect((await run(root, "--review")).out).toContain(`asked [a1b2c3] ${lit}`);
+  // One from before that was kept has no part.
+  expect((await run(root)).out).toContain('"no, red"');
+  let out = "";
+  await main(["requests"], {
+    cwd: root,
+    env: { ...envOf(root), FORCE_COLOR: "1" },
+    stdout: (text: string) => void (out += text),
+    stderr: () => {},
+    terminals: { stdout: { isTTY: true } },
+  });
+  expect(out).toContain('"never show it, \u001b[1madd a menu\u001b[0m"');
+});
+
 test("Given an id that names no open request, Then nothing is dropped", async () => {
   const root = filled();
   for (const id of ["a1b", "ffffff"]) expect((await run(root, "--drop", id)).code).not.toBe(0);

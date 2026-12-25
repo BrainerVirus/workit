@@ -1,6 +1,6 @@
 // Taking down what the person asks for on OpenCode V2 (docs/specs/requests.md):
 // one request beside the session, to the session's own provider, and no wait.
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -524,7 +524,7 @@ test("Given a message whose quote has a hyphen, Then it is read at once", async 
   const { calls, typed } = boot(root, async () => 'Asked: "re-sort the to-do list"');
   await typed("ses_a", "please re-sort the to-do list", "msg_1");
   expect(calls).toHaveLength(1);
-  expect(words(root)).toEqual(["re-sort the to-do list"]);
+  expect(words(root)).toEqual(["please re-sort the to-do list"]);
 });
 
 test("Given a call that never answers, throws at once or gives no text, Then the reason is said and nothing is lost", async () => {
@@ -875,4 +875,89 @@ test("Given a host that no longer answers, When the plugin goes, Then its end do
   // Would run into the test's own limit.
   await plugin.stop();
   expect(whyNotRead(root).join()).toContain("unloaded before it could keep a message");
+});
+
+const NINE = Array.from({ length: 9 }, (_, nth) => `add item ${nth + 1}`);
+const asked = (calls: readonly { prompt: string }[]) =>
+  calls.map(({ prompt }) => /<<<\n(.*)\n/u.exec(prompt)?.[1]);
+
+test("Given nine messages that wait, one of them failing, Then all are read by themselves, in order, without the next message", async () => {
+  const root = repo();
+  let isDown = true;
+  const { calls, hook } = boot(
+    root,
+    async () => {
+      if (!isDown) return "NONE";
+      isDown = false;
+      throw new Error("gone");
+    },
+    {},
+    5_000,
+    [30, 30],
+  );
+  for (const [nth, text] of NINE.entries()) await hook("ses_a", text, `msg_${nth}`);
+  await until(() => kept(root).filter(([, how]) => how === "read").length === 9);
+  expect([...new Set(asked(calls))]).toEqual(NINE);
+});
+
+test("Given a message that no answer fits, Then it is given up after three tries and those behind it are read", async () => {
+  const root = repo();
+  const { calls, hook } = boot(
+    root,
+    async (prompt) => (prompt.includes("<<<\nadd item 1\n") ? "Sure, I will!" : "NONE"),
+    {},
+    5_000,
+    [10],
+  );
+  for (const [nth, text] of NINE.entries()) await hook("ses_a", text, `msg_${nth}`);
+  await until(() => kept(root).filter(([, how]) => how !== "waiting").length === 9);
+  expect(kept(root).map(([, how]) => how)).toEqual(["failed", ...NINE.slice(1).map(() => "read")]);
+  expect(calls).toHaveLength(11);
+});
+
+test("Given more waiting messages than one run reads, When the plugin starts, Then all are read without a message", async () => {
+  const root = repo();
+  const first = boot(root, never as never);
+  await first.stop();
+  const all = [...NINE, "add a menu", "add a footer", "add a header"];
+  for (const [nth, text] of all.entries()) await first.hook("ses_a", text, `msg_${nth}`);
+  await first.idle("ses_a");
+  expect(kept(root).map(([, how]) => how)).toEqual(all.map(() => "waiting"));
+  const next = boot(root, async () => "NONE", {}, 5_000, [10]);
+  next.resume();
+  await until(() => kept(root).every(([, how]) => how === "read"));
+  expect(asked(next.calls)).toEqual(all);
+});
+
+test("Given a used-up limit, Then the message is read by itself once that has ended, and not before", async () => {
+  const root = repo();
+  const now = Date.now();
+  const { calls, typed } = boot(root, async () => "NONE", {}, 5_000, [10]);
+  markExhausted("anthropic", new Date(now + 3_600_000), "5-hour limit");
+  await typed("ses_a", "add a menu", "msg_1");
+  await Bun.sleep(60);
+  expect(calls).toEqual([]);
+  setSystemTime(now + 2 * 3_600_000);
+  await until(() => kept(root)[0][1] === "read");
+  expect(calls).toHaveLength(1);
+});
+
+test("Given the setting off or nothing that waits, When the plugin starts, Then it sets no timer", async () => {
+  const root = repo();
+  const plugin = boot(root, async () => "NONE");
+  await plugin.stop();
+  const timers = () => {
+    const next = boot(root, async () => "NONE");
+    const spy = spyOn(globalThis, "setTimeout");
+    next.resume();
+    const count = spy.mock.calls.length;
+    spy.mockRestore();
+    return count;
+  };
+  expect(timers()).toBe(0);
+  await plugin.hook("ses_a", "add a menu", "msg_1");
+  await plugin.idle("ses_a");
+  expect(timers()).toBe(1);
+  configure({ requests: "off" });
+  expect(timers()).toBe(0);
 });

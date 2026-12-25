@@ -12,7 +12,8 @@ import {
   requestModel,
   takeRequests,
   undoRequests,
-  waitsUnread,
+  waitingRequests,
+  waitingSessions,
   type HookInput,
 } from "@workit-dev/core/hooks";
 import { requestsSetting } from "@workit-dev/core/src/core/config";
@@ -100,8 +101,12 @@ const LOST = `Workit was unloaded before it could keep a message: ${UNTOLD} in t
 const PROMPT_MS = 1_000;
 /** Nor does the unload, which holds up the host's end and its next start. */
 const CLOSE_MS = 1_000;
-/** When a reading that left no row is begun again; the last one after a claim has ended. */
-const AGAIN_MS = [15_000, 65_000] as const;
+/**
+ * When what still waits is begun again: the second after a claim has ended, the last one over and
+ * over, for a limit or a bound that ends later. After a failure the first is left out, so that
+ * the three tries outlast a short outage.
+ */
+const AGAIN_MS = [15_000, 65_000, 300_000] as const;
 
 class Late extends Error {}
 
@@ -125,8 +130,10 @@ type Left = {
   messages: Message[];
   /** What the agent had said before each kept one, by its id in the ledger. */
   answers: Map<string, string | null>;
-  /** How often it was begun again since the person's last message. */
+  /** How often it was begun again since the last message that came or was done with. */
   again: number;
+  /** The host did not tell of the session: not asked without an end. */
+  isUntold?: true;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -215,12 +222,13 @@ export const createRequests = (
     }
   };
 
-  /** False when something may still wait that no row and no reason tells of. */
+  /** True when nothing more is to be read here: the plugin has gone, or the session has no small model. */
   const take = async (
     session: Session,
     messages: readonly Message[],
-    answers: Left["answers"],
+    now: Pick<Left, "answers" | "again">,
   ): Promise<boolean> => {
+    const { answers } = now;
     const input = inputOf(root, session.id);
     if (isGone()) {
       // Left for the next one that reads; a session on the default model may not have named it yet.
@@ -237,22 +245,28 @@ export const createRequests = (
     }
     await keep(input, messages, answers);
     if ("why" in small) return false;
-    for (let nth = 0; answers.size && nth < MAX_READINGS; nth++) {
+    for (let nth = 0; waitingRequests(input) && nth < MAX_READINGS; nth++) {
       if (isGone()) return true;
       const { providerID, id } = small.model;
       const out = mayNotAsk(`${providerID}/${id}`, "opencode");
       if (out) {
         markUnread(input, out);
-        return true;
+        return false;
       }
       const next = nextRequestReading(input, answers);
-      if (!next) return nth > 0;
+      if (!next) return false;
       asking.add(session.id);
       const result = await ask(`${next.system}\n\n${next.prompt}`, small.model);
       asking.delete(session.id);
-      if (!takeRequests(input, next.message, result)) return false;
+      const before = waitingRequests(input);
+      if (!takeRequests(input, next.message, result) && waitingRequests(input) >= before) {
+        now.again = Math.max(now.again, 1);
+        return false;
+      }
+      // Read or given up: the next one has its own tries.
+      now.again = 0;
     }
-    return !answers.size;
+    return false;
   };
 
   /**
@@ -262,6 +276,7 @@ export const createRequests = (
    */
   const held = new Map<string, Message[]>();
   const left = new Map<string, Left>();
+  let resuming: ReturnType<typeof setTimeout> | undefined;
   const bounded = <T>(map: Map<string, T>, sessionID: string, value: T): void => {
     map.set(sessionID, value);
     if (map.size > MAX_SESSIONS) map.delete(map.keys().next().value!);
@@ -284,7 +299,9 @@ export const createRequests = (
   ): Promise<boolean> => {
     const session = await (typed ?? (isGone() ? seen(sessionID) : lookAt(sessionID)));
     if (session === undefined) {
-      if (!isGone()) markUnread(inputOf(root, sessionID), UNTOLD);
+      now.isUntold = true;
+      // One from before a restart may be of a session that is gone.
+      if (!isGone() && now.messages.length) markUnread(inputOf(root, sessionID), UNTOLD);
       return false;
     }
     const messages = now.messages.splice(0);
@@ -300,10 +317,10 @@ export const createRequests = (
       return true;
     }
     held.delete(sessionID);
-    return take(session, [...(before ?? []), ...messages], now.answers);
+    return take(session, [...(before ?? []), ...messages], now);
   };
 
-  /** Reads `message` behind what is left of the earlier ones, and begins again by itself where that ends without a row. */
+  /** Reads `message` behind what is left of the earlier ones, and begins again by itself for as long as one waits. */
   const read = async (sessionID: string, message?: Message): Promise<void> => {
     const before = left.get(sessionID);
     clearTimeout(before?.timer);
@@ -314,10 +331,10 @@ export const createRequests = (
       again: message ? 0 : (before?.again ?? 0),
     };
     if (await hear(sessionID, now, message?.session)) return;
-    if (!now.messages.length && !waitsUnread(inputOf(root, sessionID))) return;
+    if (!now.messages.length && !waitingRequests(inputOf(root, sessionID))) return;
     bounded(left, sessionID, now);
     if (isGone()) return;
-    const wait = againMs[now.again];
+    const wait = againMs[now.again] ?? (now.isUntold ? undefined : againMs.at(-1));
     if (wait === undefined) return;
     now.again += 1;
     now.timer = setTimeout(() => void chain(sessionID, () => read(sessionID)), wait);
@@ -370,6 +387,16 @@ export const createRequests = (
       void chain(sessionID, () => read(sessionID, message));
       await within(promptMs, () => answer).catch(() => null);
     },
+    /** What waits from before a restart is read by itself, soon after this start. Never throws. */
+    resume: (): void => {
+      // No timer where nothing waits, as with the setting off.
+      if (!waitingSessions(root, "opencode").length) return;
+      resuming = setTimeout(() => {
+        for (const sessionID of waitingSessions(root, "opencode"))
+          if (!left.has(sessionID)) void chain(sessionID, () => read(sessionID));
+      }, againMs[0]);
+      resuming.unref?.();
+    },
     /** When all that was typed in the session so far is read or left. */
     idle: async (sessionID: string): Promise<void> => {
       await chains.get(sessionID);
@@ -384,6 +411,7 @@ export const createRequests = (
     /** The plugin goes: nothing is read or tried again. An answer under way is still taken down, and what was typed is kept or its loss is said: what comes back waits a second at most for the host's answers, and not for the small model. Never throws. */
     stop: async (): Promise<void> => {
       gone.abort();
+      clearTimeout(resuming);
       for (const { timer } of left.values()) clearTimeout(timer);
       sayLost();
       const others = [...chains].flatMap(([id, done]) => (asking.has(id) ? [] : [done]));
@@ -392,7 +420,8 @@ export const createRequests = (
       const keepBehind = async (): Promise<void> => {
         for (const [message, sessionID] of behind) {
           const session = await message.session;
-          if (session && session.parentID === undefined) await take(session, [message], new Map());
+          if (session && session.parentID === undefined)
+            await take(session, [message], { answers: new Map(), again: 0 });
           else if (session !== undefined) settle([message]);
           unsayLost(sessionID);
         }

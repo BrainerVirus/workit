@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { changelogForms } from "@/test/shared/helpers/changelog-forms";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
 
 // `workit git rebase` over CHANGELOG.md (#791): fanout slices that each add an
@@ -212,22 +213,239 @@ const unsureRace = () => {
   return repo;
 };
 
-test.each([
-  ["rebase", "rebase-merge"],
-  ["merge", "MERGE_HEAD"],
-])(
-  "Given a base that rolled and a branch that reworded an open entry and added one, When workit git %s runs, Then it stops in progress with the file unmerged, naming the line, the entry and the fix",
-  async (verb, state) => {
+/** The first command printed at a stop, or the next one after a success: what an agent that only follows does. */
+const printed = (said: string): string | null =>
+  /^\s*(?:unblock|next): (.+?)(?:\s+#.*)?$/mu.exec(said)?.[1] ?? null;
+
+/** Follows what is printed until the push, with no editor and no terminal; every command it ran. */
+const follow = async (cwd: string, first: string) => {
+  const ran: string[] = [];
+  let said = "";
+  for (let next: string | null = first; next && !next.startsWith("workit git push");) {
+    ran.push(next);
+    if (ran.length > 8) break;
+    const [program, ...args] = next.split(" ");
+    if (program === "workit") {
+      const result = await run(args, cwd);
+      said = result.stdout + result.stderr;
+    } else {
+      const result = spawnSync(program ?? "", args, {
+        cwd,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...process.env, PATH: process.env.PATH ?? "", EDITOR: "false", VISUAL: "false" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      said = result.stdout + result.stderr;
+    }
+    next = printed(said);
+  }
+  return { ran, said };
+};
+
+// 1.1.0 reads as it was shipped; what the branch wrote is under Unreleased.
+const RIGHT = open("beta, better", "brand new").replace(
+  "## [1.0.0]",
+  `## [1.1.0] - 2026-02-01\n\n### Fixed\n\n${SHIPPED.map((one) => `- ${one}\n`).join("")}\n## [1.0.0]`,
+);
+
+test("Given a base that rolled and a branch that reworded an open entry and added one, When workit git rebase runs, Then it aborts with the branch unchanged, naming the line, the entry and one way on", async () => {
+  const repo = unsureRace();
+  const before = repo.git("rev-parse", "HEAD");
+  const result = await run(["git", "rebase"], repo.cwd);
+  const said = result.stdout + result.stderr;
+  expect(result.code, said).not.toBe(0);
+  expect(existsSync(path.join(repo.cwd, ".git", "rebase-merge"))).toBe(false);
+  expect(repo.git("rev-parse", "HEAD")).toBe(before);
+  expect(repo.git("status", "--porcelain")).toBe("");
+  expect(said).toContain(
+    "CHANGELOG.md: changelog conflict: Workit's merge would lose or repeat the line \"- ",
+  );
+  expect(said).toContain('"brand new" under a release that did not ship it');
+  expect(printed(said)).toBe("workit git merge origin/main");
+  expect(said).not.toContain("git rebase --continue");
+});
+
+test.each([["rebase"], ["merge"]])(
+  "Given that race, When only what is printed is done from workit git %s on, without an editor or a terminal, Then the merge is committed with a right changelog",
+  async (verb) => {
     const repo = unsureRace();
-    const result = await run(["git", verb], repo.cwd);
-    const said = result.stdout + result.stderr;
-    expect(result.code, said).not.toBe(0);
-    expect(existsSync(path.join(repo.cwd, ".git", state))).toBe(true);
-    expect(repo.git("diff", "--name-only", "--diff-filter=U")).toBe("CHANGELOG.md");
-    expect(said).toContain(
-      "CHANGELOG.md: changelog conflict: Workit's merge would lose or repeat the line \"- ",
-    );
-    expect(said).toContain('"brand new"');
-    expect(said).toContain("workit changelog check --fix");
+    const { ran, said } = await follow(repo.cwd, `workit git ${verb}`);
+    expect(ran, said).toEqual([
+      `workit git ${verb}`,
+      ...(verb === "rebase" ? ["workit git merge origin/main"] : []),
+      "workit changelog check --fix",
+      "workit git merge --continue",
+    ]);
+    expect(changelog(repo)).toBe(RIGHT);
+    expect(repo.git("show", "HEAD:CHANGELOG.md")).toBe(RIGHT.trim());
+    expect(repo.git("status", "--porcelain")).toBe("");
+    expect(repo.git("rev-list", "--count", "--merges", "HEAD")).toBe("1");
   },
 );
+
+test("Given that race in a plain git rebase, When only what is printed is done, Then the rebase ends with a right changelog", async () => {
+  const repo = unsureRace();
+  repo.git("fetch", "-q", "origin");
+  // A driver that fails, as an installed one that is not sure: git stops.
+  writeFileSync(path.join(repo.cwd, ".git", "info", "attributes"), "CHANGELOG.md merge=stop\n");
+  spawnSync("git", ["-c", "merge.stop.driver=exit 1", "rebase", "origin/main"], {
+    cwd: repo.cwd,
+    timeout: 30_000,
+  });
+  expect(existsSync(path.join(repo.cwd, ".git", "rebase-merge"))).toBe(true);
+  const { said } = await follow(repo.cwd, "workit changelog check --fix");
+  expect(changelog(repo), said).toBe(RIGHT);
+});
+
+test.each([
+  ["as git left it", (text: string) => text, '"brand new" is under [1.1.0], Fixed'],
+  [
+    "with the new entry deleted",
+    (text: string) => text.replace("- brand new\n", ""),
+    'lost "brand new"',
+  ],
+  [
+    "with only the new entry moved",
+    (text: string) =>
+      text
+        .replace("- brand new\n", "")
+        .replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- brand new\n"),
+    'lost "beta", which a side of the merge has under [1.1.0], Fixed',
+  ],
+])(
+  "Given a merge stopped on that race and the file %s, When it is added and continued, Then it is refused naming the entry and the command, and following that mends it",
+  async (_name, change, named) => {
+    const repo = unsureRace();
+    await run(["git", "merge"], repo.cwd);
+    repo.write("CHANGELOG.md", change(changelog(repo)));
+    repo.git("add", "CHANGELOG.md");
+    const refused = await run(["git", "merge", "--continue"], repo.cwd);
+    const said = refused.stdout + refused.stderr;
+    expect(refused.code, said).not.toBe(0);
+    expect(said).toContain(named);
+    expect(printed(said)).toBe("workit changelog check --fix");
+    expect(existsSync(path.join(repo.cwd, ".git", "MERGE_HEAD"))).toBe(true);
+    await follow(repo.cwd, "workit changelog check --fix");
+    const text = changelog(repo);
+    const [, now, released] = text.split(/^(?=## \[)/mu);
+    expect(now).toContain("- brand new\n");
+    expect(now).toContain("- beta, better\n");
+    expect(released?.match(/^- .*$/gmu)?.toSorted()).toEqual([
+      "- alpha",
+      "- beta",
+      "- delta",
+      "- gamma",
+    ]);
+    expect(repo.git("status", "--porcelain")).toBe("");
+  },
+);
+
+test("Given a merge stopped on that race, When a person writes a right changelog in their own order, Then --continue takes it", async () => {
+  const repo = unsureRace();
+  await run(["git", "merge"], repo.cwd);
+  const mine = RIGHT.replace("- beta, better\n- brand new\n", "- brand new\n- beta, better\n");
+  repo.write("CHANGELOG.md", mine);
+  const result = await run(["git", "merge", "--continue"], repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(repo.git("show", "HEAD:CHANGELOG.md")).toBe(mine.trim());
+});
+
+test.each([
+  ["one side's words", "- first, mine\n", 0],
+  ["new words for both", "- first, ours and theirs\n", 0],
+  ["neither", "", 1],
+])(
+  "Given both sides reworded a released entry, When a person writes %s between the markers, Then --continue takes it unless both were dropped",
+  async (_name, choice, code) => {
+    const repo = setup();
+    slice(repo, "feature/one", { "CHANGELOG.md": doc(["one"], "- first, theirs\n") });
+    slice(repo, "feature/two", { "CHANGELOG.md": doc(["two"], "- first, mine\n") });
+    land(repo, "feature/one");
+    repo.git("switch", "-q", "feature/two");
+    await run(["git", "merge"], repo.cwd);
+    expect((await run(["git", "merge", "--continue"], repo.cwd)).stderr).toContain("markers");
+    repo.write("CHANGELOG.md", changelog(repo).replace(/<{7}[\s\S]*>{7} theirs\n/u, choice));
+    const result = await run(["git", "merge", "--continue"], repo.cwd);
+    expect(result.code, result.stdout + result.stderr).toBe(code);
+  },
+);
+
+/** One verb on a branch beside main; and what git alone, without Workit, makes of the same two. */
+const beside = async (verb: "rebase" | "merge", base: string, trunk: string, branch: string) => {
+  const repo = setup();
+  repo.write("CHANGELOG.md", base);
+  repo.git("commit", "-q", "-am", "docs: base");
+  repo.git("push", "-q", "origin", "main");
+  slice(repo, "feature/one", { "CHANGELOG.md": trunk });
+  slice(repo, "feature/two", { "CHANGELOG.md": branch });
+  land(repo, "feature/one");
+  repo.git("switch", "-q", "feature/two");
+  repo.git("fetch", "-q", "origin");
+  const twin = path.join(repo.root, "twin");
+  cpSync(repo.cwd, twin, { recursive: true });
+  const alone = spawnSync("git", ["-c", "core.editor=true", verb, "origin/main"], {
+    cwd: twin,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  const plain = alone.status === 0 ? readFileSync(path.join(twin, "CHANGELOG.md"), "utf8") : null;
+  const result = await run(["git", verb], repo.cwd);
+  return { code: result.code, said: result.stdout + result.stderr, text: changelog(repo), plain };
+};
+
+const VERBS = ["rebase", "merge"] as const;
+test.each(changelogForms)(
+  "Given a changelog headed as $name, When workit git rebase and merge run beside another entry and beside a roll, Then released history keeps its bytes, and a form Workit does not read is as git alone leaves it",
+  async ({ read, history, base, apart, together, rolled, entry }) => {
+    for (const verb of VERBS) {
+      const easy = await beside(verb, base, apart[0], apart[1]);
+      expect(easy.code, easy.said).toBe(0);
+      expect(easy.text).toBe(easy.plain ?? "git alone stopped");
+      expect(easy.text).toEndWith(history);
+
+      const same = await beside(verb, base, together[0], together[1]);
+      expect(same.plain).toBeNull();
+      expect(same.code === 0, same.said).toBe(read);
+      expect(same.said).not.toContain("changelog check --fix");
+      if (read) {
+        expect(same.text).toEndWith(history);
+        expect(same.text).toMatch(/- new (?:one|two)\n- new (?:one|two)\n/u);
+      }
+
+      const roll = await beside(verb, base, rolled, entry);
+      expect(roll.code, roll.said).toBe(0);
+      if (read) {
+        // Unreleased has the new entry alone; the release is as it was rolled.
+        expect(roll.text).toEndWith(rolled.slice(rolled.indexOf("- open c")));
+        expect(roll.text.indexOf("- new two\n")).toBeGreaterThan(0);
+        expect(roll.text.indexOf("- new two\n")).toBeLessThan(roll.text.indexOf("- open a\n"));
+      } else expect(roll.text).toBe(roll.plain ?? "git alone stopped");
+      expect(roll.text).toEndWith(history);
+    }
+  },
+);
+
+test("Given a changelog that is not UTF-8, When workit git rebase runs beside another entry, Then every byte is as git keeps it", async () => {
+  const repo = setup();
+  const file = path.join(repo.cwd, "CHANGELOG.md");
+  const text = (a: string, z: string) =>
+    Buffer.from(doc(["caf\u00e9", `b${a}`, "c", "d", "e", `f${z}`]), "latin1");
+  const commit = (branch: string, bytes: Buffer) => {
+    repo.git("switch", "-q", "-c", branch, "main");
+    writeFileSync(file, bytes);
+    repo.git("commit", "-q", "-am", `docs: ${branch}`);
+    repo.git("switch", "-q", "main");
+  };
+  writeFileSync(file, text("", ""));
+  repo.git("commit", "-q", "-am", "docs: latin");
+  repo.git("push", "-q", "origin", "main");
+  commit("feature/one", text("1", ""));
+  commit("feature/two", text("", "2"));
+  land(repo, "feature/one");
+  repo.git("switch", "-q", "feature/two");
+  const result = await run(["git", "rebase"], repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(readFileSync(file)).toEqual(text("1", "2"));
+  expect(repo.git("status", "--porcelain")).toBe("");
+});
