@@ -63,7 +63,7 @@ or a wait in other words ("when you say so, it goes up"); 156 came, nearly all r
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
 
-Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`. An id, not a position: another answer may have moved it.
+Out: the question tool returned an answer; a fact settles it (merged, released); the person does it themselves (`--user-does <id>`, [say-once.md](say-once.md#the-rule)); or `--done <id>`. An id, not a position: another answer may have moved it.
 In between: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
 A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; without it only nearly the same words count, below.
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
@@ -112,7 +112,7 @@ but costs a call and must be thought of; a session that never compacts has only 
 
 ## The verb
 
-`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--reopen <id>] [--json]`
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--json]`
 
 **One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
 
@@ -145,6 +145,7 @@ came after the last `person.seen` before the absence and stands first; the older
 
 **After a compaction** the summary is there, and it forgets: of 37 running helpers it named 22, 10 with their id ([smart-breaks.md](smart-breaks.md)). So the recap has, each from the host or the ledger as of then, never retold:
 helpers at work and background commands (OpenCode; ids, agent, what for; secrets masked), all open questions with their ids, the next step and the free slices of the plan, open PRs and worktrees, then rules, decisions and notes word for word, helpers that are done and can go on, and facts newer than the summary.
+**Each section for itself** (2026-12-25). A section has its place in one table by type, and one that cannot be written is left out with a line that says so; the others stay.
 **Facts, no guess** (2026-12-25). `last worked: #31 [fix/sail], open, checks passed, 2h ago` is the newest commit, push, PR, verdict or worktree of the session, here or in another repository. What follows from it only the agent knows.
 A recorded next step stands under "an older note" with its age once its session opened or merged a PR after it, or did other work more than half an hour after it. The person's view still shows it as before.
 Open questions stand in the order in which they were last asked, the newest first, so the limit of twelve drops the oldest; the rest is counted. L: a list that only repeats an item writes no row, so it stays where it was.

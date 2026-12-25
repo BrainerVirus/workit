@@ -15,6 +15,8 @@ import {
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
+import { wayOn } from "@/packages/workit-core/src/hooks/away";
+import { leaveToPerson } from "@/packages/workit-core/src/hooks/needs-you";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "./hook-fixtures";
@@ -270,6 +272,15 @@ test("Given all pieces are parked, begun or wait for a parked one, Then the stop
   expect(why).toContain("No slice or recorded step is free");
   expect(why).toContain("else end your turn");
   expect(why).not.toContain("Nothing free left");
+});
+
+test("Given a parked step that the person says they will do, Then the piece it blocks stays blocked until it is done", () => {
+  const cwd = repo(PLAN);
+  leave();
+  stops(cwd, "**Needs you**\n1. Sign in to the shop (I recommend: today) (blocks: api)");
+  expect(leaveToPerson(cwd, actor, open(cwd)[0]).ok).toBe(true);
+  expect(open(cwd)).toEqual([]);
+  expect(wayOn(cwd, LEAD)).toBe("Go on with slice docs, then slice tests.");
 });
 
 test("Given a dependency, Then its piece is free once it merged, or stacked on it once another session passed it", () => {

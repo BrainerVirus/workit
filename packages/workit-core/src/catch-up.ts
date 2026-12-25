@@ -119,6 +119,8 @@ export type CatchUp = {
   expired: OpenAsk[];
   /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
   settled: OpenAsk[];
+  /** What the person does themselves: not counted, listed only when asked for. */
+  theirs: OpenAsk[];
   done: {
     /** Where the count starts. */
     since: string;
@@ -802,7 +804,7 @@ const build = (
 
 /** What waits for the person, of `session` or of all. */
 const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
-  const { open, expired, settled } = asksIn(rows);
+  const { open, expired, settled, theirs } = asksIn(rows);
   const own = (asks: OpenAsk[]) =>
     asks.flatMap((ask): OpenAsk[] =>
       session !== null && ask.session !== session
@@ -820,6 +822,7 @@ const waiting = (rows: readonly StoredRow[], session: string | null, since: numb
     );
   return {
     needsYou: own(open),
+    theirs: own(theirs),
     expired: own(expired.filter(({ hiddenAt = "" }) => ms(hiddenAt) >= since)),
     settled: own(settled.filter((ask) => worthALook(ask, since))),
   };
@@ -841,7 +844,7 @@ const waitingAt = (
   }: Pick<Scope, "session" | "here" | "back" | "now"> & {
     since: number;
   },
-): Pick<CatchUp, "needsYou" | "expired" | "settled" | "elsewhere"> => {
+): Pick<CatchUp, "needsYou" | "expired" | "settled" | "theirs" | "elsewhere"> => {
   const all = waiting(asks, session, since);
   if (here === null) return { ...all, elsewhere: [] };
   const others = new Map<string, OpenAsk[]>();
@@ -967,7 +970,11 @@ const hasNews = ({ view, away, decided, done, needsYou, elsewhere }: CatchUp): b
     [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
     [...needsYou.filter(({ via }) => via !== "text"), ...(view === "repository" ? elsewhere : [])]
       // One that they probably read is none.
-      .some(({ at }) => ms(at) - ms(away.from) >= READ_MS));
+      // One that came back for its day is as new as that.
+      .some((ask) => {
+        const at = "due" in ask && ask.due ? (ask.saidAt ?? ask.at) : ask.at;
+        return ms(at) - ms(away.from) >= READ_MS;
+      }));
 
 /**
  * What to show the person who just came back to `session`: null when they were

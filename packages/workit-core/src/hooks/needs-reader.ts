@@ -446,20 +446,25 @@ export const readList = (text: string, mask = same): AskList | null => {
  * into one paragraph; both are read. Only the form is read, never the words: a
  * list of words that say "still open" has no end in any language, and a question
  * that closes wrongly is lost, while one that stays is only shown again.
+ * `- Yours: the login [a1b2c3]`, in the same form: the person does it themselves.
  */
 const SETTLED =
-  /^ {0,3}(?:(?:[-*+•]|\d{1,2}[.)]) {1,3})?(\*\*|__|)settled(?::\1|\1:) *(\S.*?) *\[`?([0-9a-f]{6})`?\][ *_]*$/i;
+  /^ {0,3}(?:(?:[-*+•]|\d{1,2}[.)]) {1,3})?(\*\*|__|)(settled|yours)(?::\1|\1:) *(\S.*?) *\[`?([0-9a-f]{6})`?\][ *_]*$/i;
 /** One that begins so and is wrong in its form closes nothing, and says nothing about the others. */
-const SETTLED_START = /^ {0,3}(?:(?:[-*+•]|\d{1,2}[.)]) {1,3})?(\*\*|__|)settled(?::\1|\1:)/i;
+const SETTLED_START =
+  /^ {0,3}(?:(?:[-*+•]|\d{1,2}[.)]) {1,3})?(\*\*|__|)(?:settled|yours)(?::\1|\1:)/i;
 const ANY_ID = /(?<![\p{L}\p{N}])[0-9a-f]{6}(?![\p{L}\p{N}])/iu;
 /** A line for the person is short; a longer one is something else. */
 const SETTLED_MAX = 400;
 
-export type Closing = { id: string; words: string };
+/** `theirs`: a `Yours:` line. */
+export type Closing = { id: string; words: string; theirs?: true };
 
 const settledIn = (line: string): Closing | null => {
-  const [, , words, id] = (line.length <= SETTLED_MAX && SETTLED.exec(line)) || [];
-  return id && !ANY_ID.test(words) ? { id: id.toLowerCase(), words } : null;
+  const [, , mark, words, id] = (line.length <= SETTLED_MAX && SETTLED.exec(line)) || [];
+  if (!id || ANY_ID.test(words)) return null;
+  const theirs = mark.toLowerCase() === "yours" ? { theirs: true as const } : {};
+  return { id: id.toLowerCase(), words, ...theirs };
 };
 
 type Settling = { closed: Closing[]; text: string };

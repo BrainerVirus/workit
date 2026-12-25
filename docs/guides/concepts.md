@@ -89,6 +89,10 @@ them, per session, in the ledger:
   `- Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
   wrong: `workit catch-up` counts what was closed so while you were away, or today, `--expired` lists all of it with the agent's words, and
   `--reopen <id>` opens it again. On OpenCode, undoing your message opens it too;
+- you say that you will do it yourself: the agent ends its next answer with
+  `- Yours: the login [a1b2c3]`, or someone runs `workit catch-up --user-does <id>`. It is yours then: not
+  counted, and the agent is told once not to list it again. With `--due 2027-01-31` (or `3d`, `friday`) it comes back once,
+  a day before that day ends; without a day nothing reminds you. `--expired` lists these too, `--done` and `--reopen` take their ids;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).
@@ -100,6 +104,11 @@ see whether they are. Two that differ in a number, a name in code marks, or a "n
 of one title for which the agent recommends different things.
 `workit catch-up --done <id>` in your own terminal closes the whole row and lists what it closed;
 `--reopen <id>` opens one of it again. An agent closes only the id that it names.
+
+When a list names the same command or path in code marks as an item that you answered or do yourself, or brings such an item again in
+the same words, the agent hears it with your next message, and closes the repeat or leaves it open as new. Until then you see the item:
+nothing is hidden because of a match. A command counts from three words on, or with a path in it, a path with its folder; `main`, `yes`
+and `git push` do not.
 
 An answer that does not name an item says nothing about it: it stays open. One that nobody
 settled or repeated during six of your messages is **probably answered**. It is no longer
