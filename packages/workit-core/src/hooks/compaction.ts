@@ -23,15 +23,21 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { currentBranch } from "../git/rev";
-import { askKey, askOf, isVague } from "./needs-reader";
+import { askKey, askOf } from "./needs-reader";
 import { freePieces } from "./free-pieces";
-import { wordingsIn } from "./needs-likeness";
+import { sameWords } from "./needs-likeness";
 import { answersInTranscript, quotesIn } from "./needs-quotes";
 import { rulesToKeep, type Said } from "./needs-rules";
 import { cut, withLastSaid } from "./needs-you";
 import { atLead, personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
-import { readRecord, recordRequest, shownRequest, type RecordLine } from "./record-lines";
+import {
+  hasSection,
+  readRecord,
+  recordRequest,
+  shownRequest,
+  type RecordLine,
+} from "./record-lines";
 import { sessionMarkerFile } from "./session-marker";
 
 /** A summary takes many seconds: the list may take this long to read. */
@@ -90,15 +96,25 @@ const saidOf = (
   });
 
 /** What is saved already, a line each, of `letters` at most. Old words, so quoted. */
-type Saved = Record<"questions" | "hidden" | "others", (letters: number) => string[]>;
+type Saved = Record<"questions" | "hidden" | "others", (letters: number) => string[]> & {
+  /** What `hidden` lists, in its order. */
+  asks: OpenAsk[];
+};
+/** One time that a question was hidden: asked anew it may be hidden again. */
+const timeOf = ({ item, endedAt = "" }: OpenAsk): string => `${item} ${endedAt}`;
 
 /**
  * First the open questions, which a line may call settled. Then what stood at the
  * end of an answer and was hidden by the next message: only the talk tells whether
- * that answered it, so the summary is asked once, and again while one says that it
- * waits. Then the newest of each other kind in turn.
+ * that answered it, so summaries are asked until one had its section (`judged`),
+ * and again while one says that it waits. Then the newest of each other kind in turn.
  */
-const savedOf = (input: HookInput, session: string, state: CatchUp, since = ""): Saved => {
+const savedOf = (
+  input: HookInput,
+  session: string,
+  state: CatchUp,
+  judged: readonly string[],
+): Saved => {
   const line =
     (kind: string, { item, text }: { item?: string; text: string }) =>
     (letters: number): string =>
@@ -110,34 +126,31 @@ const savedOf = (input: HookInput, session: string, state: CatchUp, since = ""):
   ];
   const notes = noteRows(input.cwd, session);
   const waits = new Set(saidOf(notes.ok ? notes.value : [], state.expired, "open"));
-  // One line for each row that the person sees, with all its ids.
-  const questions = wordingsIn(surestFirst(state.needsYou))
+  const questions = sameWords(surestFirst(state.needsYou))
     .slice(0, QUESTIONS)
     .map(
-      (row) => (letters: number) =>
-        row
-          .map(
-            (same) =>
-              `${same.map((ask) => `[${shortId(ask)}]`).join(" ")} question: "${cut(quoted(same[0].text), letters)}"`,
-          )
-          .join(" · "),
+      (same) => (letters: number) =>
+        `${same.map((ask) => `[${shortId(ask)}]`).join(" ")} question: "${cut(quoted(same[0].text), letters)}"`,
     );
-  const hidden = surestFirst(
-    state.expired.filter((ask) => waits.has(ask) || (ask.endedAt ?? "") > since),
-  )
-    .slice(0, QUESTIONS)
-    .map((ask) => line("question at the end of an answer, perhaps answered", ask));
+  const asks = surestFirst(
+    state.expired.filter(
+      (ask) => waits.has(ask) || (ask.endedAt !== undefined && !judged.includes(timeOf(ask))),
+    ),
+  ).slice(0, QUESTIONS);
+  const hidden = asks.map((ask) => line("question at the end of an answer, perhaps answered", ask));
   const others = Array.from({ length: LISTED }, (_, at) =>
     kinds.flatMap((lines) => lines[at] ?? []),
   )
     .flat()
     .slice(0, Math.max(OTHERS, LISTED - questions.length - hidden.length));
   const all = (lines: typeof others) => (letters: number) => lines.map((each) => each(letters));
-  return { questions: all(questions), hidden: all(hidden), others: all(others) };
+  return { questions: all(questions), hidden: all(hidden), others: all(others), asks };
 };
 
-/** `at`: when the session's last summary was asked for, so what is recorded later is not in it. `mark`: the word of its heading, until the summary came. */
-type Asked = { at?: string; mark?: string };
+/** `at`: when the session's last summary was asked for, so what is recorded later is not in it. `mark`: the word of its heading, until the summary came. `listed`: the hidden questions that it was asked about; `judged`: those that a summary with its section was. */
+type Asked = { at?: string; mark?: string; listed?: string[]; judged?: string[] };
+/** So many are remembered. */
+const JUDGED = 200;
 const askedFile = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.compact`;
 
@@ -170,8 +183,8 @@ export function compactionRequest(
     if (!at) return null;
     const file = askedFile(input, at);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const before = readAsked(file).at;
-    const asked = { at: new Date().toISOString() };
+    const { judged = [] } = readAsked(file);
+    const asked: Asked = { at: new Date().toISOString(), judged };
     const state = room < ROOM ? null : read(input, at, ASK_MS);
     // Without the list the model would repeat what is saved, in other words.
     if (!state) {
@@ -179,8 +192,7 @@ export function compactionRequest(
       return null;
     }
     const mark = newMark();
-    fs.writeFileSync(file, JSON.stringify({ ...asked, mark }));
-    const saved = savedOf(input, at.session, state, before);
+    const saved = savedOf(input, at.session, state, judged);
     const request = input.host === "claude_code" ? shownRequest : recordRequest;
     const rules = rulesToKeep(input, at, said, redactProse);
     let [questions, hidden, others]: string[][] = [];
@@ -198,23 +210,22 @@ export function compactionRequest(
     while (rules.length && isLong()) rules.splice(rules.length > 2 ? -1 : 0);
     while (hidden.length && isLong()) hidden.pop();
     while (questions.length && isLong()) questions.pop();
+    const listed = saved.asks.slice(0, hidden.length).map(timeOf);
+    fs.writeFileSync(file, JSON.stringify({ ...asked, mark, listed }));
     return whole();
   } catch {
     return null;
   }
 }
 
-/** The hidden question that a line speaks of: by its id, or by its words, which may stand among others. */
+/** The hidden question that a line speaks of, by its id or its words. */
 const hiddenOf = (
   { kind, text, id }: RecordLine,
   hidden: readonly OpenAsk[],
 ): OpenAsk | undefined => {
   if (kind !== "waits" && kind !== "question") return undefined;
   const words = askKey(askOf(text).text);
-  return hidden.find((ask) => {
-    const key = askKey(ask.text);
-    return id === shortId(ask) || key === words || (!isVague(ask.text) && words.includes(key));
-  });
+  return hidden.find((ask) => id === shortId(ask) || askKey(ask.text) === words);
 };
 
 /**
@@ -275,26 +286,26 @@ export function recordCompaction(
   try {
     const at = personSession(input);
     const file = at && askedFile(input, at);
-    const { mark, ...last } = file ? readAsked(file) : {};
+    const { mark, listed = [], ...last } = file ? readAsked(file) : {};
     if (!at || !file || !mark) return;
     // One word, one summary.
     fs.writeFileSync(file, JSON.stringify(last));
+    if (!hasSection(summary, mark)) return;
+    const judged = [...(last.judged ?? []), ...listed].slice(-JUDGED);
+    const isJudged = (): void => fs.writeFileSync(file, JSON.stringify({ ...last, judged }));
     const all = readRecord(summary, mark, redactProse);
-    if (!all.length) return;
+    if (!all.length) return isJudged();
     const rows = noteRows(input.cwd, at.session);
     const asks = sessionAskRows(input.cwd, at.session);
     if (!rows.ok || !asks.ok) return;
     const state = asksIn(asks.value);
     const isNote = (line: RecordLine): boolean =>
       line.kind !== "settled" && line.kind !== "next" && !hiddenOf(line, state.expired);
-    const found = quotesIn(all.some(({ kind }) => kind === "waits") ? answersOf(input, said) : []);
+    const stands = quotesIn(all.some(({ kind }) => kind === "waits") ? answersOf(input, said) : []);
     const lines = [
       ...all.filter((line) => line.kind !== "waits" && isNote(line)).slice(0, MOST),
       ...all
-        .flatMap((line) => {
-          const text = line.kind === "waits" && isNote(line) ? found(line.text) : null;
-          return text ? [{ ...line, text }] : [];
-        })
+        .filter((line) => line.kind === "waits" && isNote(line) && stands(line.text))
         .slice(0, MOST_WAITS),
     ];
     // Open or closed, the answer had it.
@@ -336,6 +347,7 @@ export function recordCompaction(
       if (!written.ok) return;
       known.add(item);
     }
+    isJudged();
   } catch {
     // Fail open: the summary itself still says it.
   }

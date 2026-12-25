@@ -179,28 +179,9 @@ const names = (some: readonly string[], all: readonly string[]): boolean =>
 
 const again = (a: string, b: string): boolean => toldAgain(a, b) || toldAgain(b, a);
 
-/** What a mask left of a secret says nothing. */
-const MASKED = /\[(?:redacted|e-mail)\]/giu;
-/** The words of the question itself: what stands before its last colon only leads to it ("One thing for slide 2: do you …?"). */
-const coreOf = (text: string): Set<string> => {
-  const { asks } = toldOf(text.replace(MASKED, " ").replace(/^[^?]*:\s+(?=[^?:]*\?)/su, ""));
-  const own = new Set(asks.filter((word) => word !== ":" && !POINTS.has(word) && word !== "you"));
-  return own.size >= LEAST ? own : new Set();
-};
-const allOf = (text: string): Set<string> => {
-  const flat = text.normalize("NFC").replaceAll("’", "'").toLowerCase().replace(/\s+/gu, " ");
-  return new Set(wordsOf(flat).map((word) => (NAMED.has(word) ? "name" : word)));
-};
-
-/** Whether `all` asks what `some` asks, with all of its words and maybe more. */
-const covers = (all: string, some: string): boolean => {
-  const core = coreOf(some);
-  return again(all, some) || (core.size > 0 && within(core, allOf(all)));
-};
-
-/** Whether two items may be about one thing: told again, one has all words of the other's question, or one's title is in the other's. */
+/** Whether two items may be about one thing: told again, or one's title is in the other's. */
 const twins = (a: string, b: string): boolean => {
-  if (covers(a, b) || covers(b, a)) return true;
+  if (again(a, b)) return true;
   const [one, two] = [titleOf(a), titleOf(b)];
   return names(one, two) || names(two, one);
 };
@@ -221,8 +202,9 @@ const numbersIn = (words: readonly string[]): string[] =>
 const codeIn = (text: string): string[] =>
   [...text.matchAll(/`([^`]+)`/gu)].map(([, name]) => name);
 
-const NOT =
-  /(?<!\p{L})(?:not|no|never|cannot|\p{L}+n't|without|nunca|jamás|sin|não|nao|sem|jamais)(?!\p{L})/u;
+/** Also of a quote's sentence (needs-quotes.ts). */
+export const NOT =
+  /(?<!\p{L})(?:not|no|nor|neither|never|cannot|\p{L}+n't|without|nunca|jamás|sin|ni|nem|não|nao|sem|jamais)(?!\p{L})/u;
 /** "Yes or no?" turns nothing. */
 const EITHER =
   /(?<!\p{L})(?:(?:yes|sí|si|sim) ?(?:\/|or|o|ou) ?(?:no|não)|(?:whether )?or not)(?!\p{L})/gu;
@@ -271,15 +253,8 @@ const apart = (a: string, b: string): boolean => {
   const [one, two] = [a, b].map((text) =>
     text.normalize("NFC").replaceAll("’", "'").toLowerCase().replace(/\s+/gu, " ").trim(),
   );
-  const [all, asked] = [(text: string) => text, askedIn].map((of) =>
-    [one, two].map((text) => numbersIn(wordsOf(of(text)))),
-  );
-  // More numbers in what only explains the same question are no other question.
-  const explained =
-    !other(asked[0], asked[1]) &&
-    (within(new Set(all[0]), new Set(all[1])) || within(new Set(all[1]), new Set(all[0])));
   return (
-    (other(all[0], all[1]) && !explained) ||
+    other(numbersIn(wordsOf(one)), numbersIn(wordsOf(two))) ||
     other(codeIn(one), codeIn(two)) ||
     NOT.test(askedIn(one)) !== NOT.test(askedIn(two)) ||
     OPPOSITES.some(([left, right]) => {
@@ -317,8 +292,7 @@ const advisesOther = (a: Listed, b: Listed): boolean =>
   differ(behindColon(a.recommend), behindColon(b.recommend));
 /** One row has one answer: a question told again has its newest advice; under a like title both have to advise the same. */
 const mayShare = (a: Listed, b: Listed): boolean =>
-  !apart(a.text, b.text) &&
-  (covers(a.text, b.text) || covers(b.text, a.text) || !advisesOther(a, b));
+  !apart(a.text, b.text) && (again(a.text, b.text) || !advisesOther(a, b));
 
 /** More questions than this no row shows whole, and an answer to a row closes all of it. */
 const ROW_MAX = 6;
@@ -327,23 +301,24 @@ const ROW_MAX = 6;
  * The open items as the rows that the person reads: those of one session that may
  * be about one thing stand together, the newest words first. Only the view is
  * loose. Each keeps its own id and closes by it, so two different questions in a
- * row are both there to read and none is lost. A guess stands only with guesses that
- * say the same step or question again. Alone is what is `apart` from any other of the row, or only has its title and advises
+ * row are both there to read and none is lost. A guess stands alone, and so does
+ * what is `apart` from any other of the row, or only has its title and advises
  * another choice. What goes past `ROW_MAX` begins a row of its own.
  */
 export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   const rows: T[][] = [];
   for (const ask of open) {
-    const isGuess = ask.via === "text";
-    const alike = isGuess ? (a: string, b: string): boolean => covers(a, b) || covers(b, a) : twins;
-    const row = rows.find(
-      (each) =>
-        each.length < ROW_MAX &&
-        (each[0].via === "text") === isGuess &&
-        each[0].session === ask.session &&
-        each.some(({ text }) => alike(text, ask.text)) &&
-        each.every((one) => mayShare(one, ask)),
-    );
+    const row =
+      ask.via === "text"
+        ? undefined
+        : rows.find(
+            (each) =>
+              each.length < ROW_MAX &&
+              each[0].via !== "text" &&
+              each[0].session === ask.session &&
+              each.some(({ text }) => twins(text, ask.text)) &&
+              each.every((one) => mayShare(one, ask)),
+          );
     if (row) row.unshift(ask);
     else rows.push([ask]);
   }
@@ -351,22 +326,30 @@ export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   return rows.map((row) => row.toSorted((a, b) => said(b).localeCompare(said(a))));
 };
 
+/** The same words, whatever their case, marks and spaces. */
+const plainWords = (text = ""): string =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[\p{P}`~\s]+/gu, " ")
+    .trim();
+
 /**
- * The rows for an agent, which closes by id. Each entry of a row is one wording:
- * its first ask has the words, the others only repeat them, so their ids do.
- * Different words of a row stay, each with its own id.
+ * The open items as an agent reads them: only those with the same words, advice
+ * and piece are one line with all ids. One wording for two questions made agents
+ * close both for one answer, so nothing here goes by meaning.
  */
-export const wordingsIn = <T extends Listed>(open: readonly T[]): T[][][] =>
-  twinsOf(open).map((row) => {
-    const said: T[][] = [];
-    // The longest first: it has the words of the others.
-    for (const ask of row.toSorted((a, b) => b.text.length - a.text.length)) {
-      const same = said.find(([one]) => covers(one.text, ask.text));
-      if (same) same.push(ask);
-      else said.push([ask]);
-    }
-    return said;
-  });
+export const sameWords = <T extends Pick<OpenAsk, "text" | "recommend" | "piece" | "session">>(
+  open: readonly T[],
+): T[][] => {
+  const lines = new Map<string, T[]>();
+  for (const ask of open) {
+    const { text, recommend, piece, session } = ask;
+    const key = JSON.stringify([plainWords(text), plainWords(recommend), piece, session]);
+    lines.set(key, [...(lines.get(key) ?? []), ask]);
+  }
+  return [...lines.values()];
+};
 
 const shorten = (text: string, max: number): string => {
   const letters = Array.from(text);

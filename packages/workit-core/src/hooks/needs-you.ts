@@ -28,7 +28,7 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { cutApart, sameQuestion, wordingsIn } from "./needs-likeness";
+import { cutApart, sameQuestion, sameWords } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -566,9 +566,9 @@ const ALSO_MAX = 4;
 const ALSO_CHARS = 45;
 
 /**
- * One line for each row that the person sees. Ids share words only when one says all
- * that the other asks: with one wording for two questions an agent closes both for
- * one answer. What does not fit is counted,
+ * Each id has its own words, whatever row the person sees it in: with one wording
+ * for two ids an agent closes both for one answer. Only the very same words are one
+ * line. What does not fit is counted,
  * without its id. `also`: open ones that the agent was told of before; null under
  * the older rule.
  */
@@ -598,15 +598,15 @@ const noteOf = (
   const [long, brief] = [wordings(room), wordings(ALSO_CHARS)];
   const line = (ask: OpenAsk, words = long, same: readonly OpenAsk[] = [ask]): string =>
     `${idsOf(same)} ${ask.via === "text" ? "? " : ""}"${words.get(ask)}"`;
-  const rowsOf = (asks: readonly OpenAsk[], words = long): string[] =>
-    wordingsIn(asks).map((row) => row.map((same) => line(same[0], words, same)).join(" · "));
+  const linesOf = (asks: readonly OpenAsk[], words = long): string[] =>
+    sameWords(asks).map((same) => line(same[0], words, same));
   const more = left.length - gone.length;
   const rest = open.length - shown.length + (also?.length ?? 0) - known.length;
   return [
     ...(shown.length
       ? [
           "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
-          ...rowsOf(shown),
+          ...linesOf(shown),
         ]
       : []),
     ...(gone.length
@@ -616,7 +616,7 @@ const noteOf = (
           ...(more > 0 ? [`${more} more: workit catch-up --expired`] : []),
         ]
       : []),
-    ...(known.length ? [`Also open: ${rowsOf(known, brief).join(" · ")}`] : []),
+    ...(known.length ? [`Also open: ${linesOf(known, brief).join(" · ")}`] : []),
     ...(rest ? [`${rest} more: workit catch-up`] : []),
     also
       ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each id. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."

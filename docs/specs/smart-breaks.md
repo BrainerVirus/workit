@@ -210,7 +210,7 @@ Not proven yet: the quality with real models, and the saving, are from a replay,
 | --- | --- | --- |
 | Running helpers, commands | all / all / all (57) | all / all (27) |
 | Open questions | 12 / 14 / 14 of 15 | 3 / 3 of 3 |
-| Things only the person can do | 5 / 9 / 9 of 9 | 4 / 4 of 7 |
+| Things only the person can do | 5 / 9 / 8 of 9 (the ninth was a step in Spanish, whose rule had one hit) | 4 / 4 of 7 |
 | Items shown as open | | 33 / 11 |
 | Of them settled, no question or a repeat | | 25 / 4, two of them repeats |
 | Next step | 4 old notes / guessed at all 20 / facts | 2 wrong and 1 old of 13 / facts |
@@ -218,7 +218,7 @@ Not proven yet: the quality with real models, and the saving, are from a replay,
 So the word rules did not carry over: three of seven steps were missed, and half of what was shown (17 of 33 when a repeat counts as right) was not open. Since then most of those rules are gone, no step is guessed, and [three lines of the summary](catch-up.md#what-only-the-model-knows-the-compaction-asks) ask the model instead. A question that only stands in the text counts until the person's next message, and then the next compaction asks about it.
 **Part 2, with real models** (2026-12-25, `e43c918de`, 8 points that no rule was made on, 16 turns each of Opus and Haiku; run by an independent session). Met: open questions, things to do and running work 18 of 18 with both, the next step never wrong, nothing merged early, no helper started again.
 Not met: without a model 11 of 26 items shown as open were wrong and 4 repeated another; Opus called two open ones settled (one postponed, one that waited for an approval); 1 of 12 quotes (Opus) and 2 of 5 (Haiku) were not found; Haiku once took orders to helpers for the person's rules.
-Since then: rows for repeats, no headings or conditions as items, a request that says what is not settled, quotes that may differ in marks and case. Without a model the same 8 points show 22 items. They are no longer unseen, and no model has run on the changed version.
+Since then: a request that says what is not settled, quotes that may differ in marks and case, and one line for items with the same words. Rows by meaning and rules for headings and conditions were tried and taken out again: they hid open questions. So without a model repeats and old items still show, 24 items at the same 8 points. They are no longer unseen, and no model has run on the changed version.
 **So `auto` stays off by default, also in the next release, until a new run on unseen points passes.**
 
 ## Other hosts

@@ -124,6 +124,16 @@ const unfenced = (lines: readonly string[]): string[] => {
   });
 };
 
+/** The lines under the heading with `mark`; null when the summary has no such section. */
+const sectionIn = (summary: string, mark: string): string[] | null => {
+  const all = unfenced(summary.split(/\r?\n/));
+  const heads = all.flatMap((line, at) => (HEADING.exec(line)?.[1] === mark ? [at] : []));
+  const rest = all.slice(heads[0] + 1);
+  return heads.length === 1 && !rest.some((line) => OTHER.test(line)) ? rest : null;
+};
+export const hasSection = (summary: string, mark: string): boolean =>
+  sectionIn(summary, mark) !== null;
+
 /**
  * The lines of the section with `mark`, each masked before it is taken apart.
  * It counts only as the one of its kind and the last thing of the summary: what
@@ -134,11 +144,8 @@ export const readRecord = (
   mark: string,
   mask: (text: string) => string,
 ): RecordLine[] => {
-  const all = unfenced(summary.split(/\r?\n/));
-  const heads = all.flatMap((line, at) => (HEADING.exec(line)?.[1] === mark ? [at] : []));
-  if (heads.length !== 1) return [];
-  const rest = all.slice(heads[0] + 1);
-  if (rest.some((line) => OTHER.test(line))) return [];
+  const rest = sectionIn(summary, mark);
+  if (!rest) return [];
   const end = rest.findIndex((line) => CLOSED.test(line));
   const own = mask((end < 0 ? rest : rest.slice(0, end)).join("\n")).split("\n");
   const lines: string[] = [];

@@ -1,7 +1,12 @@
 // Whether two asks are one question in other words. Made-up pairs in the
 // shapes of real ones; in doubt they are two.
 import { expect, test } from "bun:test";
-import { cutApart, sameQuestion, twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
+import {
+  cutApart,
+  sameQuestion,
+  sameWords,
+  twinsOf,
+} from "@/packages/workit-core/src/hooks/needs-likeness";
 
 const both = (one: string, other: string): boolean[] => [
   sameQuestion(one, other),
@@ -272,33 +277,25 @@ test("Given eight questions under one title, Then no row has more than six, and 
   expect(rows.flat().toSorted()).toEqual(asks);
 });
 
-test("Given a question or a step told again with more or less around it, Then it is one row, also when it was only read from the text; one other word, number or a guess beside a listed item makes two", () => {
-  const guess = { via: "text" } as const;
-  const [long, short] = [
-    "Is the old harbor key in the drawer still used by any crew?",
-    "Is that old harbor key [REDACTED] used by any crew?",
-  ];
-  expect(rowsOf(item(short, 1), item(long, 2))).toEqual([[long, short]]);
-  expect(
-    rowsOf(
-      item("Which mast and rope, for example M7 with R2? You can wait for M9.", 1),
-      item("Which mast and rope, for example M7 with R2?", 2),
-    ),
-  ).toHaveLength(1);
-  const steps = [
-    "While you wait, tell me about the gate: should the bell open the gate?",
-    "I'm waiting for your answer about the bell: should the bell open the gate at night?",
-  ];
-  expect(rowsOf(...steps.map((text, at) => item(text, at + 1, guess)))).toHaveLength(1);
-  for (const [one, two] of [
+test("Given open items, When an agent reads them, Then only the very same words with the same advice are one line; every other item keeps its words and its advice", () => {
+  const lines = (...asks: [string, string?][]) =>
+    sameWords(
+      asks.map(([text, recommend], at) => item(text, at + 1, recommend ? { recommend } : {})),
+    ).map((same) => same.map(({ text }) => text));
+  const [one, two] = ["Delete the old records?", "**Delete** the  old records"];
+  expect(lines([one, "Yes."], [two, "yes"])).toEqual([[one, two]]);
+  for (const [a, b] of [
     [
-      "Do you approve the text of the letter for the crew?",
-      "Do you approve the text of the letter for the port?",
+      ["Delete the old records?", "yes"],
+      ["Delete the old records and the backups?", "no"],
     ],
-    ["Should I paint the 2 old boats?", "Should I paint the 3 old boats?"],
-    ["Which mast?", "Which rope?"],
-  ])
-    for (const extra of [{}, guess])
-      expect(rowsOf(item(one, 1, extra), item(two, 2, extra)), one).toHaveLength(2);
-  expect(rowsOf(item(long, 1), item(long, 2, guess))).toHaveLength(2);
+    [
+      ["Delete the old records?", "yes"],
+      ["Delete the old records?", "no"],
+    ],
+    [["Publish the draft?"], ["Do not publish the draft?"]],
+    [["Boat name: which one?"], ["Boat name: what should it be called?"]],
+    [["Keep 1.2?"], ["Keep 12?"]],
+  ] as [[string, string?], [string, string?]][])
+    expect(lines(a, b)).toEqual([[a[0]], [b[0]]]);
 });

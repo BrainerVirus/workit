@@ -2,7 +2,7 @@
 // person's facts with their ids, paths and commands, most useful first.
 import type { CatchUp, Worked } from "./catch-up";
 import type { Checkout } from "./catch-up-checkout";
-import { wordingsIn } from "./hooks/needs-likeness";
+import { sameWords } from "./hooks/needs-likeness";
 import { quoted, shortId, surestFirst, type OpenAsk } from "./needs-you";
 
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
@@ -87,15 +87,11 @@ const MOST_ASKS = 12;
 /** Of a question that the summary calls settled, so that nobody has to look its id up. */
 const FIRST_WORDS = 50;
 
-/** One line for each row that the person sees: the ids that say the same before its words, and other words of the row behind them. */
+/** One line for each wording, with all ids that have the same words. */
 const askLines = (asks: readonly OpenAsk[], cut: (text: string) => string): string[] =>
-  wordingsIn(asks).map((row) =>
-    row
-      .map(
-        (same) =>
-          `${same.map(shortId).join(" ")} ${same[0].via === "text" ? "? " : ""}"${cut(same[0].text)}"${same[0].recommend ? ` (you recommended: "${cut(same[0].recommend)}")` : ""}${same[0].piece ? ` (blocks: ${cut(same[0].piece)})` : ""}`,
-      )
-      .join(" · "),
+  sameWords(asks).map(
+    (same) =>
+      `${same.map(shortId).join(" ")} ${same[0].via === "text" ? "? " : ""}"${cut(same[0].text)}"${same[0].recommend ? ` (you recommended: "${cut(same[0].recommend)}")` : ""}${same[0].piece ? ` (blocks: ${cut(same[0].piece)})` : ""}`,
   );
 
 const flat = (text: string): string => quoted(text).toLowerCase();

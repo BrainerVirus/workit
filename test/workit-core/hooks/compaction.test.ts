@@ -967,7 +967,7 @@ test("Given a closing question that a summary says nothing of or calls settled, 
   }
 });
 
-test("Given a quote with a remark behind it, in other marks, masked, or changed a little, Then it counts; one with less than eight words in a row does not", () => {
+test("Given a quote with a remark behind it, in other marks, or masked, Then it counts; one with another word does not", () => {
   const said = [
     "Please sign the harbor form.",
     "Please send the draft to marta@example.com before noon.",
@@ -986,8 +986,8 @@ test("Given a quote with a remark behind it, in other marks, masked, or changed 
       "Please send the draft to [e-mail] before noon.",
     ],
     [
-      '"Please check - before the crew sails - that the new keel holds in the south bay"',
-      "Please check - before the crew sails - that the new keel holds in the",
+      '"Please check - before the crew sails - that the new keel holds in the north harbor"',
+      "Please check - before the crew sails - that the new keel holds in the north harbor",
     ],
   ]) {
     const cwd = repo();
@@ -996,7 +996,7 @@ test("Given a quote with a remark behind it, in other marks, masked, or changed 
   }
   for (const quote of [
     "Please sign the harbor list.",
-    "Please check that the new keel holds tonight in the harbor",
+    "Please check - before the crew sails - that the new keel holds in the south bay",
     "the harbor",
   ]) {
     const cwd = repo();
@@ -1005,34 +1005,91 @@ test("Given a quote with a remark behind it, in other marks, masked, or changed 
   }
 });
 
-test("Given twelve quotes and four megabytes of answers, Then the answers are read once", () => {
-  const answers = Array.from({ length: 2_000 }, () =>
-    "The lock is `held` and **the row** is written. ".repeat(40),
-  );
+test("Given a sentence with a not in it, in three languages, Then a part of it that leaves the not out does not count, and the whole sentence does", () => {
+  for (const [sentence, part] of [
+    ["Please do not delete the old records before Friday.", "delete the old records before Friday"],
+    ["You should never merge the branch without the port master.", "merge the branch"],
+    ["Don't paint the hull before it is dry.", "paint the hull before it is dry"],
+    ["Paint the old hull tonight, but not the mast.", "Paint the old hull tonight"],
+    ["No borres los registros viejos antes del viernes.", "borres los registros viejos"],
+    ["Não apague os registros antigos até sexta.", "apague os registros antigos"],
+    ["Do not do these yet:\n- paint the hull\n- sell the old boat", "sell the old boat"],
+  ]) {
+    const finds = quotesIn([`Dry. ${sentence}`]);
+    expect(finds(part), part).toBe(false);
+    if (!sentence.includes("\n")) expect(finds(sentence), sentence).toBe(true);
+  }
+  // A not in another sentence turns nothing, and a word is not a part of another one.
+  expect(quotesIn(["It is not dry. Paint the hull tonight."])("Paint the hull tonight")).toBe(true);
+  expect(quotesIn(["The crew is unable to sail."])("able to sail")).toBe(false);
+});
+
+test("Given twelve quotes and many answers, Then the answers are read once", () => {
   let reads = 0;
   const find = quotesIn(
-    new Proxy(answers, {
+    new Proxy(["The hull is dry."], {
       get: (all, key, self) => {
         if (key === "map") reads += 1;
         return Reflect.get(all, key, self) as unknown;
       },
     }),
   );
-  for (let nth = 0; nth < 12; nth++)
-    expect(find(`Please sign the harbor form number ${nth} before the crew sails out`)).toBeNull();
+  for (let nth = 0; nth < 12; nth++) expect(find(`Please sign form number ${nth}`)).toBe(false);
   expect(reads).toBe(1);
 });
 
-test("Given one question asked twice in other words, Then the recap and the request have one line with both ids", () => {
+test("Given a hidden closing question, When a compaction fails, has no room or gives no section, Then the next request lists it again; once a summary had its section, also an empty one, it does not", () => {
   const cwd = repo();
-  const [one, two] = [
-    "How do we call the boat, Aurora or something else?",
-    "How do we call the boat, Aurora, Boreas or something else?",
-  ];
-  recordAnswerAsks(input(cwd), `**Needs you**\n1. ${one}\n2. ${two}\n3. Which rope?`);
-  const ids = [two, one].map((text) => idOf(cwd, text));
-  const lines = under(recapAfterCompaction(input(cwd)).text, "open questions");
-  expect(lines).toHaveLength(2);
-  expect(lines).toContain(`${ids.join(" ")} "${two}"`);
-  expect(requestOf(cwd)).toContain(`[${ids.join("] [")}] question: "${two}"`);
+  const host: HookInput = { ...input(cwd), host: "opencode" };
+  const question = "Should I paint the hull?";
+  passedOver(cwd, question);
+  expect(compactionRequest(host, 1_000)).toBeNull();
+  expect(requestOf(cwd)).toContain(question);
+  recordCompaction(host, "A summary without the section.");
+  const request = requestOf(cwd);
+  expect(request).toContain(question);
+  recordCompaction(host, marked(markIn(request)));
+  expect(requestOf(cwd)).not.toContain(question);
+  // Asked and hidden anew, it is asked about anew.
+  appendHookObserved(
+    cwd,
+    {
+      type: "needs.asked",
+      item: "e1e2e3e4e5e6",
+      text: "Should I oil the oars?",
+      via: "text",
+      brief: true,
+      actor,
+    },
+    HERE(cwd),
+  );
+  appendHookObserved(cwd, { type: "person.seen", actor }, HERE(cwd));
+  expect(requestOf(cwd)).toContain("oil the oars");
+});
+
+test("Given ten hidden closing questions, Then a request lists eight, and those that it left out come with the next one", () => {
+  const cwd = repo();
+  for (let nth = 0; nth < 10; nth++) passedOver(cwd, `Should I paint boat number ${nth}?`);
+  const boats = (request: string) => new Set(request.match(/boat number \d/gu));
+  const first = requestOf(cwd);
+  expect(boats(first).size).toBe(8);
+  recordCompaction({ ...input(cwd), host: "opencode" }, marked(markIn(first)));
+  const second = boats(requestOf(cwd));
+  expect(second.size).toBe(2);
+  expect(new Set([...boats(first), ...second]).size).toBe(10);
+});
+
+test("Given two questions of which one asks for more, Then the recap and the request have both with their own advice; the same words are one line", () => {
+  const cwd = repo();
+  const [one, two] = ["Delete the old records?", "Delete the old records and the backups?"];
+  recordAnswerAsks(
+    input(cwd),
+    `**Needs you**\n1. ${one} (I recommend: yes)\n2. ${two} (I recommend: no)`,
+  );
+  expect(under(recapAfterCompaction(input(cwd)).text, "open questions")).toEqual([
+    `${idOf(cwd, one)} "${one}" (you recommended: "yes")`,
+    `${idOf(cwd, two)} "${two}" (you recommended: "no")`,
+  ]);
+  for (const text of [one, two])
+    expect(requestOf(cwd)).toContain(`[${idOf(cwd, text)}] question: "${text}"`);
 });

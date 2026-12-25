@@ -4,6 +4,7 @@
 // Claude Code the end of its transcript; nothing of it is kept.
 import fs from "node:fs";
 import { redactProse } from "../forge/redact";
+import { NOT } from "./needs-likeness";
 
 /** The end of a transcript that is read. */
 const TAIL = 4 * 1024 * 1024;
@@ -48,50 +49,64 @@ export const answersInTranscript = (file: string): string[] =>
 
 /** Shorter words stand in nearly every text. */
 const LEAST_WORDS = 3;
-/** So many in a row are the agent's own, though a quote goes on in other words. */
-const LEAST_RUN = 8;
 /** What stands for a masked secret or address. */
 const MASK = /\[(?:REDACTED|e-mail)\]/;
-const WORD = /[\p{L}\p{N}]+/gu;
 
-/** The words alone, without what a copy may change: case, marks, dashes, the kind of quote and line breaks. */
+/** What a copy may change: case, Markdown marks, the kind of quotation mark and dash, spaces. */
 const bare = (text: string): string =>
-  ` ${text
+  text
     .normalize("NFC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()} `;
+    .replace(/[*_~`#]+/g, "")
+    .replace(/["“”„‘’«»‹›]/g, "'")
+    .replace(/\s*[—–-]+\s*/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const ITEM = /^\s*(?:[-*+•]|\d+[.)])\s+/;
+/** The sentences of an answer, each on its line. An item goes with the line that leads to it: "Do not:" turns it. */
+const sentencesOf = (answer: string): string => {
+  let lead = "";
+  return answer
+    .split(/\n(?=\s*(?:\n|[-*+•]\s|\d+[.)]\s|>))|(?<=^\s*>.*)\n/m)
+    .flatMap((block) => {
+      // A quoted line is somebody else's, often the person's own words.
+      if (!block.trim() || /^\s*>/.test(block)) return [];
+      if (!ITEM.test(block)) lead = /:[\s*_]*$/.test(block) ? block : "";
+      const words = bare(block.replace(ITEM, "")).replace(/(?<=[.?!]) /g, "\n");
+      return ITEM.test(block) && NOT.test(bare(lead)) ? `${bare(lead)} ${words}` : words;
+    })
+    .join("\n");
+};
+
+const isLetter = (letter: string | undefined): boolean =>
+  letter !== undefined && /[\p{L}\p{N}]/u.test(letter);
 
 /**
- * Finds of a quote what stands word for word in one of `answers`: all of it, or
- * else its longest run of at least eight words; null for less. The answers are
- * read once for all quotes. A quote comes masked, so then they are masked too.
+ * Tells of a quote whether it stands word for word in one of `answers`, which are
+ * read once for all quotes. A part does not count when the rest of its sentence
+ * has a "not": "delete the records" is not what "do not delete the records" says.
+ * A quote comes masked, so then the answers are masked too.
  */
-export const quotesIn = (answers: readonly string[]): ((quote: string) => string | null) => {
-  // A quoted line is somebody else's, often the person's own words.
-  const own = (answer: string): string => answer.replace(/^\s*>.*$/gm, " ");
+export const quotesIn = (answers: readonly string[]): ((quote: string) => boolean) => {
   const textOf = (mask: (text: string) => string): string =>
-    answers.map((answer) => bare(mask(own(answer)))).join("\n");
+    answers.map((answer) => sentencesOf(mask(answer))).join("\n");
   let [plain, masked]: (string | undefined)[] = [];
   return (quote) => {
     const said = MASK.test(quote)
       ? (masked ??= textOf(redactProse))
       : (plain ??= textOf((text) => text));
-    const normal = quote.normalize("NFC");
-    const words = [...normal.matchAll(WORD)];
-    if (words.length < LEAST_WORDS) return null;
-    if (said.includes(bare(normal))) return normal;
-    const keys = words.map(([word]) => word.toLowerCase());
-    let best = { from: 0, to: 0 };
-    for (let from = 0; from + LEAST_RUN <= keys.length; from++) {
-      let to = from + Math.max(LEAST_RUN, best.to - best.from + 1);
-      while (to <= keys.length && said.includes(` ${keys.slice(from, to).join(" ")} `)) {
-        best = { from, to };
-        to += 1;
-      }
+    const words = bare(quote)
+      .replace(/(?<=[.?!]) /g, "\n")
+      .replace(/[\s.…]+$/, "");
+    if (words.split(/\s/).length < LEAST_WORDS) return false;
+    for (let at = said.indexOf(words); at >= 0; at = said.indexOf(words, at + 1)) {
+      const to = at + words.length;
+      if (isLetter(said[at - 1]) || isLetter(said[to])) continue;
+      const end = said.indexOf("\n", to);
+      const rest = `${said.slice(said.lastIndexOf("\n", at) + 1, at)} ${said.slice(to, end < 0 ? undefined : end)}`;
+      if (!NOT.test(rest)) return true;
     }
-    if (!best.to) return null;
-    const last = words[best.to - 1];
-    return normal.slice(words[best.from].index, last.index + last[0].length);
+    return false;
   };
 };

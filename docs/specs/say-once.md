@@ -87,7 +87,7 @@ Two that say themselves that they differ never share a row, whatever their title
 What a row means for the recommendation depends on which of the two rules made it, so that to agree with a row always means one thing:
 
 - **The same question told again** is one row whatever is recommended. The newest words and recommendation are shown; agreeing means these, and closes all its ids.
-- **A question whose words are all in another one**, with something more around them, is one row with it, also among guesses (`?`), never a guess with a listed item. The agent's note, recap and compaction request have the same rows: ids share words only when one wording has all of the other's, else each id has its own. 0 of 318 pairs of 108 real lists share a row.
+- **What an agent reads** (the note, the recap, the request of a compaction) never goes by meaning: only items with the very same words, advice and piece, whatever their case, marks and spaces, are one line with all ids. Any other keeps its own words and its own advice, though the person sees both in one row. In doubt a repeat shows twice.
 - **Only a like title** is one row when both recommend the same choice or one of them has none. "License: which one for the CLI? (I recommend: Apache)" and the same for the server with MIT are two rows. The choice counts, not its reasons: "MIT" and "MIT, it is the simplest" are the same, "MIT" and "MIT, or Apache" are not. "A" and "B" are two choices, and so are "option: keep" and "option: delete": behind a colon may stand a reason or the choice, so two that differ there are not alike.
 - **At most six questions stand in a row**, all of them shown; the next one begins another row. An answer to a row closes all of it, so none may be only counted.
 

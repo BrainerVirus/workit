@@ -328,8 +328,9 @@ const HOOK_ENTRIES = [
 // and both run in this bundle. After its review: what tells a question to the person from one that the answer
 // answers itself, in three languages, the rows for repeated items and the hidden questions of a compaction take
 // it to 822,220 B (+7,514 B). The ceiling is that plus 2 KiB.
-// With the mask above it is 831,145 B; the ceiling is that plus 2 KiB.
-const BUDGET = 833_193;
+// With the mask above it was 831,145 B; without the word rules that had fewer than three right hits it is
+// 825,190 B. The ceiling is that plus 2 KiB.
+const BUDGET = 827_238;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
