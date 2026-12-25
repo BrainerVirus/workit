@@ -420,8 +420,69 @@ test("Given --user-does without an item of that id, or --due with a day that is 
     ["--user-does", "ffffff"],
     ["--user-does", "a2b2c3", "--due", "2020-01-01"],
     ["--user-does", "a2b2c3", "--due", "soon"],
+    ["--user-does", "a2b2c3", "--due", "3"],
+    ["--user-does", "a2b2c3", "--due", "2099-02-31"],
+    ["--user-does", "a2b2c3", "--due", "2099-02-31T10:00"],
+    ["--user-does", "a2b2c3", "--due", "2099-13-01"],
     ["--due", "3d"],
   ])
     expect((await run(root, "s-a", args)).code, args.join(" ")).not.toBe(0);
   expect((await run(root, "s-a", [])).out).toContain("Change the lab password");
+});
+
+test("Given --due as a day, in days, a weekday, a time or hours, Then the item is due at the end of that day or at that time", async () => {
+  // A Thursday.
+  const now = new Date(2027, 1, 25, 15, 0).getTime();
+  setSystemTime(now);
+  try {
+    const root = repo();
+    for (const [due, at] of [
+      ["2027-03-02", new Date(2027, 2, 3)],
+      ["2028-02-29", new Date(2028, 2, 1)],
+      ["0d", new Date(2027, 1, 26)],
+      ["3d", new Date(2027, 2, 1)],
+      ["4 days", null],
+      ["friday", new Date(2027, 1, 27)],
+      ["Thu", new Date(2027, 2, 5)],
+      ["2027-02-26T10:30", new Date(2027, 1, 26, 10, 30)],
+      ["12h", new Date(now + 12 * 3_600_000)],
+    ] as const) {
+      const { code, out } = await run(root, "s-a", [
+        "--user-does",
+        "a2b2c3",
+        "--due",
+        due,
+        "--json",
+      ]);
+      if (at) expect(JSON.parse(out).data.due, due).toBe(at.toISOString());
+      else expect(code, due).not.toBe(0);
+    }
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("Given two items that stand in one row, When the person says --user-does, Then both are theirs, as with --done; an agent leaves only the one it names", async () => {
+  const both = (root: string) => {
+    ask(root, "s-a", "d1b2c3d4e5f6", { text: "Boat name: what name do you want?" });
+    ask(root, "s-a", "d2b2c3d4e5f6", { text: "Boat name: which name do you want?" });
+  };
+  const theirs = async (root: string) =>
+    JSON.parse((await run(root, "s-a", ["--json"])).out)
+      .data.userDoes.map(({ id }: { id: string }) => id)
+      .toSorted();
+  const agent = repo();
+  both(agent);
+  await run(agent, "s-a", ["--user-does", "d1b2c3"]);
+  expect(await theirs(agent)).toEqual(["d1b2c3"]);
+  const person = repo();
+  both(person);
+  const typed = spyOn(terminalDeps, "interactive").mockReturnValue(true);
+  try {
+    const { out } = await run(person, null, ["--user-does", "d1b2c3"]);
+    expect(out).toContain("the user does it: [d2b2c3] Boat name: which name");
+  } finally {
+    typed.mockRestore();
+  }
+  expect(await theirs(person)).toEqual(["d1b2c3", "d2b2c3"]);
 });

@@ -42,7 +42,6 @@ import { gateStands } from "../core/verdict-set";
 import { currentBranch, pushRemoteName } from "../git/rev";
 import { branchHold, checkVerdicts, type ReadRow } from "../ledger";
 import { awayStop } from "./away";
-import { repeatHint } from "./needs-you";
 import type { HostDescriptor } from "./descriptor";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch, inWorkitWorkspace } from "./raw-git";
@@ -381,21 +380,6 @@ export function stopObligation(
  * a stop whose last message is unknown: it may be a question.
  */
 export function stopDecision(input: HookInput, descriptor: HostDescriptor): HookDecision {
-  const decision = decide(input, descriptor);
-  // Never in the run that a hold started; then the next message's note has it.
-  if (input.event.kind !== "stop" || input.event.stopHookActive) return decision;
-  const hint = repeatHint(input);
-  if (!hint) return decision;
-  return decision.kind === "continue"
-    ? { ...decision, reason: `${decision.reason}\n${hint}` }
-    : {
-        kind: "continue",
-        reason: hint,
-        ...(decision.kind === "notice" ? { userMessage: decision.userMessage } : {}),
-      };
-}
-
-function decide(input: HookInput, descriptor: HostDescriptor): HookDecision {
   const event = input.event;
   if (event.kind !== "stop") return NONE;
   // Before the loop guard and the question: while the user is away it has bounds of its own.

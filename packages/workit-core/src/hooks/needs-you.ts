@@ -250,7 +250,6 @@ const rowsFor = (
   { list, via, by = via, at, nothing, settled = [] }: Found,
   pasted: number,
   once: boolean,
-  hinted: readonly string[],
 ) => {
   const { open } = asksIn(before);
   const ever = askedIn(before);
@@ -297,7 +296,6 @@ const rowsFor = (
     until,
     session,
     settled.map(({ id }) => id),
-    hinted,
   ).filter(({ item }) => !said.has(item));
   const lineFor = (ask: OpenAsk) => settled.findLast(({ id }) => id === shortId(ask));
   return {
@@ -342,6 +340,9 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): Store
   return stored;
 };
 
+/** Listed again in the same words (it was theirs or answered), or in others that name the same thing. */
+type Over = "theirs" | "answered" | "named";
+
 /**
  * What the prompt hook has to do. The file exists once something was asked;
  * `due`: the next message may need a note, else the ledger is not read.
@@ -352,8 +353,8 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): Store
  * how many since the last read were only a pasted text. `said`: how many rows
  * the session had when a list last repeated an open item, which writes none.
  * `theirs`: the items it was told that the person does; `back`: when the next of
- * them comes back (epoch ms). `repeats`: listed items that the person had answered,
- * which the agent has yet to hear of; `hinted`: all of which there ever was a hint.
+ * them comes back (epoch ms). `repeats`: listed items that may repeat what is
+ * over, of which the agent has yet to hear.
  */
 type Shown = {
   due?: boolean;
@@ -366,8 +367,7 @@ type Shown = {
   said?: Record<string, number>;
   theirs?: string;
   back?: number | null;
-  repeats?: string[];
-  hinted?: string[];
+  repeats?: Record<string, Over>;
 };
 
 const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
@@ -378,15 +378,13 @@ const readShown = (file: string): Shown | null => {
   try {
     const shown = JSON.parse(fs.readFileSync(file, "utf8")) as Shown;
     const count = (value: unknown) => (typeof value === "number" ? value : 0);
-    const items = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
     return {
       ...shown,
       due: shown.due === true,
       spent: count(shown.spent),
       said: isRecord(shown.said) ? shown.said : {},
       pasted: count(shown.pasted),
-      repeats: items(shown.repeats),
-      hinted: items(shown.hinted),
+      repeats: isRecord(shown.repeats) ? shown.repeats : {},
     };
   } catch {
     return { due: true };
@@ -421,15 +419,30 @@ const nextBack = (theirs: readonly OpenAsk[]): number | null => {
   return times.length ? Math.min(...times) : null;
 };
 
-/** What the person has answered, or does themselves, that `ask` names again: the exact thing. */
+/** What the person answered or agreed to, and what they do themselves; what is open or only hidden is neither. */
+const overIn = ({ theirs, settled, done, answered }: Asks): OpenAsk[] => [
+  ...theirs,
+  ...settled,
+  ...done,
+  ...answered,
+];
+
+/** The one of them that names the same exact thing as `ask`. */
 const repeatOf = (ask: OpenAsk, asks: Asks) => {
-  const over = [...asks.theirs, ...asks.settled, ...asks.done, ...asks.answered];
-  for (const old of over) {
+  for (const old of overIn(asks)) {
     if (old.item === ask.item || old.session !== ask.session) continue;
     const thing = sharedExact(ask.text, old.text);
-    if (thing) return { ask, old, thing, theirs: asks.theirs.includes(old) };
+    if (thing) return { ask: old, thing, theirs: asks.theirs.includes(old) };
   }
   return null;
+};
+
+/** How the item `ask` that a list brings back was over: in the same words, else by what it names. */
+const overBefore = (ask: OpenAsk, before: Asks, after: Asks): Over | null => {
+  const old = overIn(before).find(({ item }) => item === ask.item);
+  if (old && askKey(old.text) === askKey(ask.text))
+    return before.theirs.includes(old) ? "theirs" : "answered";
+  return repeatOf(ask, after) ? "named" : null;
 };
 
 const keep = (input: HookInput, found: readonly Found[]): void => {
@@ -451,12 +464,11 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   const known = withRepeated(read.value, said);
   let written = read.value.length;
   let news = false;
-  const hinted = last?.hinted ?? [];
   const listedNow = new Set<string>();
   const before = asksIn(known);
   for (const each of asked) {
     const { at } = each;
-    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0, once, hinted);
+    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0, once);
     const later = read.value.findIndex((row) => at !== undefined && Date.parse(row.at) > at);
     for (const item of kept) {
       said.set(item, later < 0 ? written : later);
@@ -476,11 +488,10 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   const after = asksIn(known);
   const open = new Set(after.open.map(({ item }) => item));
   for (const { item } of before.open) listedNow.delete(item);
-  const repeats = after.open.flatMap((ask) =>
-    listedNow.has(ask.item) && !hinted.includes(ask.item) && (ask.again || repeatOf(ask, after))
-      ? [ask.item]
-      : [],
-  );
+  const repeats = after.open.flatMap((ask) => {
+    const over = listedNow.has(ask.item) ? overBefore(ask, before, after) : null;
+    return over ? [[ask.item, over] as const] : [];
+  });
   if (news || last)
     writeShown(file, {
       ...last,
@@ -490,8 +501,7 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
       pasted: asked.some(({ via, by = via }) => by === "list") ? 0 : last?.pasted,
       said: Object.fromEntries([...said].filter(([item]) => open.has(item))),
       back: nextBack(after.theirs),
-      repeats: [...(last?.repeats ?? []), ...repeats],
-      hinted: [...hinted, ...repeats],
+      repeats: { ...last?.repeats, ...Object.fromEntries(repeats) },
     });
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
@@ -560,52 +570,32 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
 export const recordAnswerAsks = (input: HookInput, message: string | null): void =>
   recordRunAsks(input, message ? [{ text: message }] : []);
 
-/** So many repeats one hint names. */
+/** So many repeats the hint names. */
 const HINTS = 3;
 
-/** One line for each listed item that the person had answered or does themselves; the item stays open until the agent closes it. */
-const hintOf = (asks: Asks, items: readonly string[]): string | null => {
-  const lines = asks.open.flatMap((ask) => {
-    if (!items.includes(ask.item)) return [];
-    const found = repeatOf(ask, asks);
-    const id = shortId(ask);
-    if (!found && !ask.again) return [];
-    if (!found)
-      return [
-        `The user does [${id}] themselves. Not changed? End with \`- Yours: <what> [${id}]\`.`,
-      ];
-    const { old, theirs, thing } = found;
-    const what = `\`${cut(quoted(thing), 100)}\` [${shortId(old)}]`;
-    return [
-      `The user ${theirs ? "does this themselves" : "has answered this"}: ${what}. If [${id}] only repeats it, end with \`- Settled: repeated [${id}]\`.`,
-    ];
-  });
-  if (!lines.length) return null;
-  return [
-    "Workit: your list may ask again.",
-    ...lines.slice(0, HINTS),
-    "If it is really new, say so in one line: it stays open. List nothing again.",
-  ].join("\n");
-};
-
 /**
- * What the agent hears as it stops: its list has an item that names the same
- * command or path as one the person answered. Once for each item.
+ * One line for the listed items of `repeats` that are still open and may repeat
+ * what the person answered or does themselves. They stay open until the agent
+ * closes them; the match alone closes nothing.
  */
-export function repeatHint(input: HookInput): string | null {
-  try {
-    const at = personSession(input);
-    const file = at && shownFile(input, at);
-    const last = file ? readShown(file) : null;
-    if (!at || !file || !last?.repeats?.length) return null;
-    const read = asksInSession(input.cwd, at.session);
-    if (!read.ok) return null;
-    writeShown(file, { ...last, repeats: [] });
-    return hintOf(read.value, last.repeats);
-  } catch {
-    return null;
-  }
-}
+const hintOf = (asks: Asks, repeats: Readonly<Record<string, Over>>): string | null => {
+  const found = asks.open.flatMap((ask): string[] => {
+    const same = repeats[ask.item];
+    if (!same) return [];
+    const id = `[${shortId(ask)}]`;
+    if (same === "theirs") return [`${id} (theirs; if so, \`- Yours: <what> ${id}\`)`];
+    if (same === "answered") return [`${id} (answered)`];
+    const old = repeatOf(ask, asks);
+    return old
+      ? [
+          `${id} \`${cut(quoted(old.thing), 100)}\` (${old.theirs ? "theirs" : "answered"}, [${shortId(old.ask)}])`,
+        ]
+      : [];
+  });
+  if (!found.length) return null;
+  const more = found.length - HINTS;
+  return `Workit: your list may repeat what the user has answered or does themselves: ${found.slice(0, HINTS).join(" · ")}${more > 0 ? ` · ${more} more` : ""}. Only a repeat: end with \`- Settled: repeated [<id>]\`. Really new: leave it open.`;
+};
 
 const NOTE_LINES = 8;
 const NOTE_CHARS = 540;
@@ -807,7 +797,7 @@ export function openAsksNote(
     const parts = [
       full,
       own.length ? theirsNote(own) : null,
-      last.repeats?.length ? hintOf(read.value, last.repeats) : null,
+      hintOf({ ...read.value, open }, last.repeats ?? {}),
     ].filter((part) => part !== null);
     const text = parts.length ? parts.join("\n") : null;
     const note = spent < SESSION_CHARS ? text : left.length ? shortNote(left) : null;
@@ -823,7 +813,7 @@ export function openAsksNote(
       left: answered.map(shortId).join(" "),
       theirs: theirs.map(shortId).join(" "),
       back: nextBack(theirs),
-      repeats: [],
+      repeats: {},
       message,
       spent: spent + (note?.length ?? 0),
     });

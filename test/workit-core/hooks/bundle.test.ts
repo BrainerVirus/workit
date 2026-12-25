@@ -328,9 +328,9 @@ const HOOK_ENTRIES = [
 // `off` advises no other model (#1390, 2026-12-25, Bun 1.4.5): a limit in our own words, and the role of a dead
 // worker with the room its models have, take core run from 813,407 B to 816,206 B (+2,799 B). The ceiling is that plus 2 KiB.
 // What the person does themselves (#1396, 2026-12-25, Bun 1.4.5): that state and its day, and the hint for a command or
-// path that they answered (hooks/needs-code.ts), take core run from 816,206 B to 821,569 B (+5,363 B). The ceiling is
+// path that they answered (hooks/needs-code.ts), take core run from 816,206 B to 821,175 B (+4,969 B). The ceiling is
 // that plus 2 KiB.
-const BUDGET = 823_617;
+const BUDGET = 823_223;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

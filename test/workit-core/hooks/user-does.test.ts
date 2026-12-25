@@ -13,6 +13,7 @@ import {
   hookOutput,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
@@ -80,9 +81,9 @@ const sessionOf = (host: "claude-code" | "codex") => {
     idOf: (text: string) => shortId(find(text)),
     actor: { host: "terminal", session: null, agentId: null },
     /** The end of an answer; what the stop hook tells the agent, "" when it may stop. */
-    answers: (text: string, active = false): string => {
+    answers: (text: string): string => {
       const out = hookOutput(
-        say("stop", { last_assistant_message: text, stop_hook_active: active }),
+        say("stop", { last_assistant_message: text, stop_hook_active: false }),
       );
       return out ? String(JSON.parse(out).reason ?? "") : "";
     },
@@ -93,6 +94,11 @@ const sessionOf = (host: "claude-code" | "codex") => {
         if (name.endsWith(".seen")) rmSync(path.join(hooks, name));
       return hookOutput(say("user-prompt-submit", { prompt })) ?? "";
     },
+    /** What the agent gets after a compaction. */
+    compacted: (): string =>
+      hookOutput(
+        say(host === "codex" ? "session-start" : "session-start-compact", { source: "compact" }),
+      ) ?? "",
     state: () => {
       const read = readCatchUp(cwd, { session: id, env: {}, running: () => [] });
       if (!read.ok) throw new Error(read.error);
@@ -112,7 +118,7 @@ const leftToThem = (host: "claude-code" | "codex" = "claude-code"): Session => {
 };
 
 test.each(["claude-code", "codex"] as const)(
-  "%s: Given an item that the person does, When the agent lists the same command in new words, Then the stop tells it once, and one line closes the repeat",
+  "%s: Given an item that the person does, When the agent lists the same command in new words, Then the stop is free, their next message tells it in one line, and one line closes the repeat",
   (host) => {
     const session = leftToThem(host);
     expect(session.open()).toEqual([COLOR]);
@@ -120,33 +126,55 @@ test.each(["claude-code", "codex"] as const)(
     expect(session.writes()).toContain("the user does these themselves, do not list them again");
     expect(session.writes()).not.toContain("the user does these themselves");
 
-    const hint = session.answers(list(LOGIN_AGAIN));
-    // Shown as it is until the agent says something.
+    // No model turn of its own.
+    expect(session.answers(list(LOGIN_AGAIN))).toBe("");
     expect(session.open()).toEqual([COLOR, LOGIN_AGAIN]);
     const again = session.idOf(LOGIN_AGAIN);
-    expect(hint).toContain(`does this themselves: \`acme auth login\` [${session.idOf(LOGIN)}]`);
-    expect(hint).toContain(`- Settled: repeated [${again}]`);
-    // It follows the hint, with no message of the person in between.
-    expect(session.answers(`- Settled: repeated [${again}]`, true)).toBe("");
+    const note = session.writes();
+    expect(note).toContain(
+      `[${again}] \`acme auth login\` (theirs, [${session.idOf(LOGIN)}]). Only a repeat`,
+    );
+    expect(session.writes()).not.toContain("Only a repeat");
+    session.answers(`- Settled: repeated [${again}]`);
     expect(session.open()).toEqual([COLOR]);
     expect(session.theirs()).toEqual([LOGIN]);
   },
 );
 
-test("Given a hint that was wrong, When the agent says that the item is new, or nothing, Then it stays open, and no second hint comes for it", () => {
+test("Given a hint that was wrong, When the agent says that the item is new, or nothing, Then it stays open and the hint does not come again", () => {
   const session = leftToThem();
-  expect(session.answers(list(LOGIN_AGAIN))).toContain("If it is really new");
-  expect(session.answers("It is new: the token expired.", true)).toBe("");
-  expect(session.writes()).not.toContain("Settled: repeated");
-  expect(session.answers(list(`[${session.idOf(LOGIN_AGAIN)}] ${LOGIN_AGAIN}`))).toBe("");
+  session.answers(list(LOGIN_AGAIN));
+  expect(session.writes()).toContain("Really new: leave it open");
+  session.answers("It is new: the token expired.");
+  expect(session.writes()).not.toContain("Only a repeat");
+  session.answers(list(`[${session.idOf(LOGIN_AGAIN)}] ${LOGIN_AGAIN}`));
+  expect(session.writes()).not.toContain("Only a repeat");
   expect(session.open()).toEqual([COLOR, LOGIN_AGAIN]);
 });
 
-test("Given a repeat in a run that a stop hook continued, Then that stop is free, and the next message tells it", () => {
+test("Given five repeats in one answer, Then one line has them all, three by name", () => {
   const session = leftToThem();
-  expect(session.answers(list(LOGIN_AGAIN), true)).toBe("");
-  expect(session.writes()).toContain(`- Settled: repeated [${session.idOf(LOGIN_AGAIN)}]`);
-  expect(session.writes()).not.toContain("Settled: repeated");
+  session.answers(
+    list(
+      ...["now", "today", "first", "again", "soon"].map((when) => `Do \`acme auth login\` ${when}`),
+    ),
+  );
+  const note = session.writes();
+  expect(note.split("Only a repeat")).toHaveLength(2);
+  expect(note.split("(theirs, [")).toHaveLength(4);
+  expect(note).toContain("· 2 more. Only a repeat");
+});
+
+test("Given an open or a forgotten item with the same command, Then there is no hint: nobody answered it", () => {
+  const session = sessionOf("claude-code");
+  session.answers(list(LOGIN));
+  session.writes();
+  session.answers(list(LOGIN_AGAIN));
+  expect(session.writes()).not.toContain("Only a repeat");
+  for (let turn = 0; turn < 7; turn++) session.writes();
+  expect(session.open()).toEqual([]);
+  session.answers(list("The build stops until `acme auth login` ran"));
+  expect(session.writes()).not.toContain("Only a repeat");
 });
 
 test("Given an item that the person agreed to or answered, When its path is listed again, Then the hint says that they answered it", () => {
@@ -154,33 +182,87 @@ test("Given an item that the person agreed to or answered, When its path is list
   const plan = "Is `docs/plan.md` good enough to share?";
   session.answers(list(plan));
   settleAsk(session.cwd, session.actor, session.find(plan));
-  expect(session.answers(list("Read `docs/plan.md` and say yes"))).toContain(
-    "The user has answered this: `docs/plan.md`",
-  );
+  session.answers(list("Read `docs/plan.md` and say yes"));
+  expect(session.writes()).toMatch(/`docs\/plan\.md` \(answered, \[[0-9a-f]{6}\]\)/);
 });
 
-test("Given two different questions that name one file or one command, Then each has a row of its own; two to-dos with one command share a row and keep both ids", () => {
-  const rows = (...items: string[]) => {
+test("Given open items that name one file or one command, Then each has a row of its own: one click never closes two", () => {
+  for (const items of [
+    ["Delete `docs/plan.md` now", "Translate `docs/plan.md` to Spanish"],
+    ["Should I run `acme db reset`?", "Would `acme db reset` hurt the demo?"],
+    ["Reset staging with `acme db reset`", "Reset production with `acme db reset`"],
+    [LOGIN, LOGIN_AGAIN],
+  ]) {
     const session = sessionOf("claude-code");
-    expect(session.answers(list(...items))).toBe("");
-    const { open } = session.asks();
-    expect(open).toHaveLength(items.length);
-    return twinsOf(open).map((row) => row.length);
-  };
-  expect(rows("Delete `docs/plan.md` now", "Translate `docs/plan.md` to Spanish")).toEqual([1, 1]);
-  expect(rows("Should I run `acme db reset`?", "Would `acme db reset` hurt the demo?")).toEqual([
-    1, 1,
-  ]);
-  expect(rows(LOGIN, LOGIN_AGAIN)).toEqual([2]);
+    session.answers(list(...items));
+    expect(twinsOf(session.asks().open).map((row) => row.length)).toEqual([1, 1]);
+  }
 });
 
-test("Given the person's item, When the agent lists it by its id, Then it is open again and the agent hears whose it is", () => {
+test("Given an item that is over, When it is listed again in the same words, Then the hint names it each time", () => {
   const session = leftToThem();
-  const id = session.idOf(LOGIN);
-  expect(session.answers(list(`[${id}] ${LOGIN}`))).toContain(`- Yours: <what> [${id}]`);
-  expect(session.open()).toContain(LOGIN);
-  session.answers(`- Yours: the login [${id}]`, true);
-  expect(session.theirs()).toEqual([LOGIN]);
+  for (let time = 0; time < 2; time++) {
+    const id = session.idOf(LOGIN);
+    session.answers(list(time ? LOGIN : `[${id}] ${LOGIN}`));
+    expect(session.open()).toContain(LOGIN);
+    expect(session.writes()).toContain(`[${id}] (theirs; if so, \`- Yours: <what> [${id}]\`)`);
+    session.answers(`- Yours: the login [${id}]`);
+    expect(session.theirs()).toEqual([LOGIN]);
+    session.writes();
+  }
+  // Also one without any code.
+  settleAsk(session.cwd, session.actor, session.find(COLOR));
+  session.answers(list(COLOR));
+  expect(session.writes()).toContain(`[${session.idOf(COLOR)}] (answered). Only a repeat`);
+});
+
+test("Given a merge that the person does, When it is merged, Then it is over: neither theirs nor back on its day", () => {
+  const session = sessionOf("claude-code");
+  session.answers(list("Merge #12"));
+  leaveToPerson(session.cwd, session.actor, session.find("Merge #12"), Date.now() + 4 * 86_400_000);
+  appendObserved(session.cwd, {
+    type: "pr.merged",
+    pr: 12,
+    branch: "feat/x",
+    actor: session.actor,
+  });
+  const all = () => {
+    const read = readAsks(session.cwd, null);
+    if (!read.ok) throw new Error(read.error);
+    return [...read.value.open, ...read.value.theirs];
+  };
+  expect(all()).toEqual([]);
+  expect(session.writes()).not.toContain("Merge #12");
+  setSystemTime(Date.now() + 3.5 * 86_400_000);
+  expect(all()).toEqual([]);
+  expect(session.writes()).not.toContain("Merge #12");
+});
+
+test.each(["claude-code", "codex"] as const)(
+  "%s: Given the person's item and an open one, When a compaction ends, Then the recap has both, and the next message tells neither again",
+  (host) => {
+    const session = leftToThem(host);
+    const recap = session.compacted();
+    expect(recap).toContain(COLOR);
+    expect(recap).toContain("the person does these themselves");
+    expect(recap).toContain("acme auth login");
+    const note = session.writes();
+    expect(note).not.toContain(COLOR);
+    expect(note).not.toContain("acme auth login");
+  },
+);
+
+test("Given a record that cannot be written, Then its section alone is left out and says so", () => {
+  const session = leftToThem();
+  const state = session.state();
+  const broken = { ...state, theirs: [{ item: "a1b2c3d4e5f6" }] } as unknown as typeof state;
+  for (const use of ["full", "compacted", "brief"] as const) {
+    const recap = recapLines(broken, use).join("\n");
+    expect(recap, use).toContain(COLOR);
+    expect(recap, use).toMatch(
+      /the person does these themselves[^\n]*\n {2}left out, Workit could not write it/,
+    );
+  }
 });
 
 test("Given an item with a day, When that is near, Then it comes back once and the agent hears of it; without a day it never does", () => {

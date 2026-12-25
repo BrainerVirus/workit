@@ -48,8 +48,6 @@ export type OpenAsk = {
   /** The person does it by then: it comes back once, at `back`. */
   due?: string;
   back?: string;
-  /** The agent listed it again although the person does it. */
-  again?: true;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -322,7 +320,6 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
           ...known,
           expiring: false,
           answered: undefined,
-          again: undefined,
           hiddenAt: undefined,
           settled: text(row.answer),
           settledAt: row.at,
@@ -346,7 +343,6 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
       const recommend = text(row.recommend);
       const known = open.get(item) ?? expired.get(item) ?? settled.get(item) ?? theirs.get(item);
       const piece = text(row.piece) ?? known?.piece;
-      const again = theirs.has(item) && row.via === "list" && row.by === "list";
       const before = [known?.before ?? [], known ? known.text : []]
         .flat()
         .filter((old, at, all) => old !== words && all.indexOf(old) === at);
@@ -371,7 +367,6 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
         ...(before.length ? { before } : {}),
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
-        ...(again ? { again } : {}),
         ...(known?.back ? { due: known.due, back: known.back } : {}),
         via: viaOf(row.via),
         personWrote: false,
@@ -384,11 +379,12 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
       });
     } else {
       const fact = factOf(row);
-      for (const ask of fact ? [...open.values(), ...expired.values()] : []) {
+      for (const ask of fact ? [...open.values(), ...expired.values(), ...theirs.values()] : []) {
         ask.facts = ask.facts && ask.facts.filter((each) => each !== fact);
         if (ask.facts?.length !== 0) continue;
         open.delete(ask.item);
         expired.delete(ask.item);
+        theirs.delete(ask.item);
       }
     }
   }
@@ -435,22 +431,15 @@ export const turnsOpen = (rows: readonly StoredRow[], session: string): number |
   return own.length ? Math.max(...own.map(({ turns }) => turns)) : null;
 };
 
-/**
- * The items of `session` that its `Settled:` or `Yours:` line may close: those the
- * person wrote after, and the repeats that the agent was told of (`hinted`).
- */
+/** The items of `session` that its `Settled:` or `Yours:` line may close: those the person wrote after. */
 export const settledItems = (
   rows: readonly StoredRow[],
   session: string,
   ids: readonly string[],
-  hinted: readonly string[] = [],
 ): OpenAsk[] => {
   const { open, expired, theirs } = track(rows);
   return [...open.values(), ...expired.values(), ...theirs.values()].filter(
-    (ask) =>
-      ask.session === session &&
-      (ask.turns > 0 || hinted.includes(ask.item)) &&
-      ids.includes(shortId(ask)),
+    (ask) => ask.session === session && ask.turns > 0 && ids.includes(shortId(ask)),
   );
 };
 
@@ -506,12 +495,12 @@ export const waitingForPerson = (cwd: string, session: string | null): LedgerRes
   return read.ok ? { ok: true, value: read.value.open } : read;
 };
 
-/** `readAsks` of one session, for a hook: merges and releases are read only when one could settle an open ask. */
+/** `readAsks` of one session, for a hook: merges and releases are read only when one could settle an ask. */
 export const asksInSession = (cwd: string, session: string): LedgerResult<Asks> => {
   const rows = sessionAskRows(cwd, session);
   if (!rows.ok) return rows;
   const asks = asksIn(rows.value);
-  return asks.open.some((ask) => settledBy(ask.text))
+  return [...asks.open, ...asks.theirs].some((ask) => settledBy(ask.text))
     ? readAsks(cwd, session)
     : { ok: true, value: asks };
 };

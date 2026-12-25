@@ -1,7 +1,7 @@
 // The exact things an ask names in code marks: a whole command or a path
 // (docs/specs/say-once.md). The same one in two asks is a fact, whatever the
 // words around it. Alone it proves nothing: two questions may name one file. So
-// it only makes a hint for the agent, and a shared row for two to-dos.
+// it only makes a hint for the agent.
 
 /** A tool and its verb (`git push`, `bun test`) come up for many reasons; with a third word a command says what it does. */
 const COMMAND_WORDS = 3;
@@ -45,12 +45,3 @@ export const sharedExact = (one: string, two: string): string | null => {
     null
   );
 };
-
-/**
- * Two things to do with the same command. No question: "is it safe?" and "should
- * I run it?" name one command and need two answers. No path either: "delete" and
- * "translate" one file are two things to do, and a row closes as one.
- */
-export const sameToDo = (one: string, two: string): boolean =>
-  !/[?？]/u.test(one + two) &&
-  exactIn(one).commands.some((each) => exactIn(two).commands.includes(each));

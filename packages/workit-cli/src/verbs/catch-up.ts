@@ -57,6 +57,14 @@ const notedList = ({ noted }: CatchUp): string[] =>
       ]
     : ["Noted at a compaction: nothing"];
 
+/** What goes with `ask`: the row that the person reads, when it is their own act; an agent closes what it names. */
+const rowOf = (io: Io, actor: LedgerActor, open: OpenAsk[], ask: OpenAsk): OpenAsk[] => {
+  const row = byPerson(io, actor) ? twinsOf(open).find((each) => each.includes(ask)) : undefined;
+  return [ask, ...(row ?? []).filter((each) => each !== ask)];
+};
+
+const iso = (at: number): string => new Date(at).toISOString();
+
 const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: string): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
@@ -85,9 +93,7 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
       }),
     );
   const [ask] = named;
-  // Their own act on the row that they read; an agent closes what it names.
-  const row = byPerson(io, actor) ? twinsOf(open).find((each) => each.includes(ask)) : undefined;
-  const closing = [ask, ...(row ?? []).filter((each) => each !== ask)];
+  const closing = rowOf(io, actor, open, ask);
   for (const each of closing) {
     const written = settleAsk(io.cwd, actor, each);
     if (!written.ok) return emit(io, fail(written.code, written.error));
@@ -131,14 +137,23 @@ const leave = (
       }),
     );
   const [ask] = named;
-  const written = leaveToPerson(io.cwd, actor, ask, due);
-  if (!written.ok) return emit(io, fail(written.code, written.error));
-  const back = due === null ? "no reminder" : "it comes back once, shortly before";
-  return emit(io, ok({ userDoes: ask, due: due && new Date(due).toISOString() }), () =>
-    [
-      `the user does it: [${shortId(ask)}] ${readable(ask.text)}`,
-      `${back}; listed in workit catch-up --expired, done: --done ${shortId(ask)}`,
-    ].join("\n"),
+  const leaving = rowOf(io, actor, open, ask);
+  for (const each of leaving) {
+    const written = leaveToPerson(io.cwd, actor, each, due);
+    if (!written.ok) return emit(io, fail(written.code, written.error));
+  }
+  const back = due === null ? "no reminder" : `it comes back once, before ${dueDay(iso(due))} ends`;
+  return emit(
+    io,
+    ok({
+      userDoes: ask,
+      due: due === null ? null : iso(due),
+      ...(leaving.length > 1 ? { row: leaving.map(withId) } : {}),
+    }),
+    () => [
+      ...leaving.map((each) => `the user does it: [${shortId(each)}] ${readable(each.text)}`),
+      `${back}; listed in workit catch-up --expired, --reopen <id> if it waits again, --done <id> when it is done`,
+    ],
   );
 };
 
@@ -202,15 +217,32 @@ const sinceOf = (value: string, now: number): number | null => {
   return Number.isNaN(at) || at > now ? null : at;
 };
 
-/** `3d` from now, a date and time as ISO 8601, or a day, which ends at its local midnight; null for anything else or the past. */
+const WEEKDAYS = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
+
+/**
+ * When `--due` is, in epoch ms: a day (`2026-01-31`, `3d`, `friday`: the next one
+ * after today) lasts until its local midnight; else a date and time as ISO 8601, or
+ * `12h`. Null for anything else, for a date that no calendar has, and for the past.
+ */
 const dueOf = (value: string, now: number): number | null => {
-  let at: number;
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    const day = new Date(`${value}T00:00`);
-    day.setDate(day.getDate() + 1);
-    at = day.getTime();
-  } else if (/^\d{4}-/u.test(value)) at = Date.parse(value);
-  else at = now + (/[a-z]/iu.test(value) ? (parseDuration(value) ?? Number.NaN) : Number.NaN);
+  const word = value.toLowerCase();
+  const [, year, month, date, time] =
+    /^(\d{4})-(\d{2})-(\d{2})(t\d{2}:\d{2}.*)?$/u.exec(word) ?? [];
+  const days = /^(\d{1,4})d(?:ays?)?$/u.exec(word)?.[1];
+  const weekday = WEEKDAYS.findIndex((each) => word === each || word === each.slice(0, 3));
+  /** The midnight that ends the day `later` days after `from`. */
+  const endOf = (from: number, later: number): number => {
+    const day = new Date(from);
+    return new Date(day.getFullYear(), day.getMonth(), day.getDate() + later + 1).getTime();
+  };
+  let at = Number.NaN;
+  if (year) {
+    const day = new Date(Number(year), Number(month) - 1, Number(date));
+    if (day.getMonth() + 1 === Number(month) && day.getDate() === Number(date))
+      at = time ? Date.parse(value) : endOf(day.getTime(), 0);
+  } else if (days) at = endOf(now, Number(days));
+  else if (weekday >= 0) at = endOf(now, ((weekday - new Date(now).getDay() + 6) % 7) + 1);
+  else if (/[a-z]/u.test(word)) at = now + (parseDuration(value) ?? Number.NaN);
   return at > now ? at : null;
 };
 
@@ -252,7 +284,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (mine !== undefined) {
     const due = values.due === undefined ? null : dueOf(values.due.trim(), now);
     if (values.due !== undefined && due === null)
-      return invalid(`--due takes a coming day such as 2026-01-31 or 3d, not "${values.due}"`);
+      return invalid(
+        `--due takes a coming day such as 2026-01-31, 3d or friday, not "${values.due}"`,
+      );
     return leave(io, actor, session, mine, due);
   }
   const since = values.since === undefined ? null : sinceOf(values.since.trim(), now);
