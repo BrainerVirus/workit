@@ -312,7 +312,10 @@ const HOOK_ENTRIES = [
 // plus 2 KiB.
 // All five (#1369, #1371, #1373, #1372 and #1375, 2026-12-24, Bun 1.4.5) together take Claude Code's bundle,
 // now the largest, to 807,376 B and core run to 793,802 B. The ceiling is the largest plus 2 KiB.
-const BUDGET = 809_424;
+// The mask tells a value from a word that describes (2026-12-25, Bun 1.4.5): its rule and the describing
+// words of three languages (forge/redact.ts) take Claude Code's bundle from 807,376 B to 815,061 B
+// (+7,685 B) and core run to 801,487 B. The ceiling is the largest plus 2 KiB.
+const BUDGET = 817_109;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

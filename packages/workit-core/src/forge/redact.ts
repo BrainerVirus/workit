@@ -343,64 +343,66 @@ const MACHINE_MADE = /^(?:tokens?|(?:(?:api|access|private|licen[cs]e)[ _-]?)?ke
 
 const wordSet = (list: string): ReadonlySet<string> => new Set(list.split(/\s+/u));
 
-/** Words that hold a sentence together: none is a value. */
+/** Words that hold a sentence together: none is a value. The lists are without accents, see `folded`. */
 const GLUE = wordSet(
   `for of on in at to from with without by via per and or nor but if so as than then is are was were be been has have had
-  do does did will would can could may might should must need needs the a an this that these those it its they them you we i he she
-  my your our their his her what which who whom whose where why how when while until unless because since before after during
-  now today again once twice first last next here there too also only just still not never always already yet soon maybe
-  below above inside outside between instead anymore away together everywhere anywhere elsewhere than back out up down over off about into like something someone
-  anything nothing everything one two three four five six seven eight nine ten twelve another any no none every each all both
-  some more less most much many enough very quite really rather almost part half
-  de del para en y e o u es son era está están ser que se con com sin sem por como si não no na nos nas do da dos das em um uma
-  un una uno el la los las lo le su tu mi ya aún sólo solo también siempre nunca muy más menos muito mais ainda já sempre
-  debajo encima arriba abajo embaixo acima abaixo novamente hoy ahora antes después luego aquí ahí allí donde cuando cuándo dónde mientras hasta desde entre algo nada todo toda todos todas
-  hoje agora depois aqui ali onde quando até desde só também foi fue ha han há tiene tienen tem têm debe deben deve devem puede
-  pueden pode podem va vai cada otro otra outro outra dos tres cuatro cinco seis ocho duas dois três quatro oito`,
+  do does did will would can could may might should must need needs the a an this that these those it its they them you
+  we i he she my your our their his her what which who whom whose where why how when while until unless because since
+  before after during now today again once twice first last next here there too also only just still not never always
+  already yet soon maybe below above inside outside between instead anymore away together everywhere anywhere elsewhere
+  back out up down over off about into like something someone anything nothing everything one two three four five six
+  seven eight nine ten twelve another any no none every each all both some more less most much many enough very quite
+  really rather almost part half de del para en y e o u es son era esta estan ser que se con com sin sem por como si nao
+  na nos nas da dos das em um uma un una uno el la los las lo le su tu mi ya aun solo tambien siempre nunca muy mas menos
+  muito mais ainda ja sempre debajo encima arriba abajo embaixo acima abaixo novamente hoy ahora antes despues luego aqui
+  ahi alli donde cuando mientras hasta desde entre algo nada todo toda todos todas hoje agora depois ali onde quando ate
+  tambem foi fue ha han tiene tienen tem debe deben deve devem puede pueden pode podem va vai cada otro otra outro outra
+  tres cuatro cinco seis ocho duas dois quatro oito`,
 );
 /** How a password, a key or a token can be. */
 const STATE = wordSet(
-  `wrong right missing invalid valid empty blank set unset null undefined new old same different unique weak strong short long
-  shorter longer stronger weaker better worse easier safer newer older public private secret local global remote safe unsafe secure
-  insecure ready gone lost found known unknown correct incorrect ok okay fine good bad best dead stale live active inactive optional
-  mandatory available unavailable obsolete visible hidden broken intact plain read written sent kept held seen shown given taken
-  used due late wide big small large huge tiny full high low hard easy cheap expensive simple complex common random fixed static
-  dynamic real fake true false current previous default temporary permanent numeric composite single multiple identical
-  equal similar free open clear redundant present absent expire use enter rotate sensitive specific only important pending expiring
-  failing working changing primary main stolen forgotten bound chosen made built split cut put stuck left frozen overwritten rewritten
-  copied lower upper confusing insecure
-  numérica numérico insegura inseguro confusa confuso minúsculas mayúsculas maiúsculas primaria primario primária primário principal mala malo mal buena bueno bien bom boa bem incorrecta incorrecto correcta correcto incorreta incorreto correta correto errada
-  errado inválida inválido válida válido vacía vacío vazia vazio nueva nuevo nova novo vieja viejo velha velho antigua antiguo
-  antiga antigo actual atual misma mismo mesma mesmo igual iguales iguais distinta distinto diferente débil fuerte fraca fraco forte
-  corta corto larga largo curta curto longa longo secreta secreto pública público privada privado única único segura seguro lista
-  listo pronta pronto opcional obligatoria obligatorio obrigatória obrigatório necesaria necesario necessária necessário temporal
-  temporária temporário maestra mestra local global vigente pendiente pendente importante fácil difícil simples grande
-  pequeña pequena rota roto suficiente requerida requerido compartida compartido salva salvo`,
+  `wrong right missing invalid valid empty blank set unset null undefined new old same different unique weak strong short
+  long shorter longer stronger weaker better worse easier safer newer older public private secret local global remote
+  safe unsafe secure insecure ready gone lost found known unknown correct incorrect ok okay fine good bad best dead stale
+  live active inactive optional mandatory available unavailable obsolete visible hidden broken intact plain read written
+  sent kept held seen shown given taken used due late wide big small large huge tiny full high low hard easy cheap
+  expensive simple complex common random fixed static dynamic real fake true false current previous default temporary
+  permanent numeric composite single multiple identical equal similar free open clear redundant present absent expire use
+  enter rotate sensitive specific important pending expiring failing working changing primary main stolen forgotten bound
+  chosen made built split cut put stuck left frozen overwritten rewritten copied lower upper confusing numerica numerico
+  insegura inseguro confusa confuso minusculas mayusculas maiusculas primaria primario principal mala malo mal buena
+  bueno bien bom boa bem incorrecta incorrecto correcta correcto incorreta incorreto correta correto errada errado
+  invalida invalido valida valido vacia vacio vazia vazio nueva nuevo nova novo vieja viejo velha velho antigua antiguo
+  antiga antigo actual atual misma mismo mesma mesmo igual iguales iguais distinta distinto diferente debil fuerte fraca
+  fraco forte corta corto larga largo curta curto longa longo secreta secreto publica publico privada privado unica unico
+  segura seguro lista listo pronta pronto opcional obligatoria obligatorio obrigatoria obrigatorio necesaria necesario
+  necessaria necessario temporal temporaria temporario maestra mestra vigente pendiente pendente importante facil dificil
+  simples grande pequena rota roto suficiente requerida requerido compartida compartido salva salvo`,
 );
 /** What a password, a key or a token has, or is a part of. */
 const THING = wordSet(
-  `rule page file field form box column row list table view screen dialog window prompt input manager vault store storage policy
-  reset change check strength length size limit count format type kind name value pair hash salt header color colour layout template component minimum maximum auth login logout signup
-  flow step entry generator hint flag option setting variable parameter handler helper hook event test session error failure message
-  warning text label title button toggle tab menu link url path part section role id expiry age history icon mask pad digit character
-  letter server service provider database owner user team access request response protection encryption
-  regla página archivo campo formulario pantalla gestor límite formato tipo nombre valor longitud regra arquivo tela gerenciador
-  limite nome tamanho`,
+  `rule page file field form box column row list table view screen dialog window prompt input manager vault store storage
+  policy reset change check strength length size limit count format type kind name value pair hash salt header color
+  colour layout template component minimum maximum auth login logout signup flow step entry generator hint flag option
+  setting variable parameter handler helper hook event test session error failure message warning text label title button
+  toggle tab menu link url path section role id expiry age history icon mask pad digit character letter server service
+  provider database owner user team access request response protection encryption regla pagina archivo campo formulario
+  pantalla gestor limite formato tipo nombre valor longitud regra arquivo tela gerenciador nome tamanho`,
 );
 /** "expired", "readable", "passwordless"; not "hundred" or "alfred". */
 const STATE_ENDING =
-  /^\p{L}{2,}(?:(?<![bcdfghjklmnpqtvwxz]r)ed|able|ible|ável|ível|less|mente|(?:al|ent|ant|at|ous|iv|ow|ick|ful)e?ly)$/u;
+  /^\p{L}{2,}(?:(?<![bcdfghjklmnpqtvwxz]r)ed|able|ible|avel|ivel|less|mente|(?:al|ent|ant|at|ous|iv|ow|ick|ful)e?ly)$/u;
 /** "currently valid", "expiring soon", "guardada en …": alone they are also names of things ("butterfly", "morning", "helado"). */
 const LEADING_ENDING = /^\p{L}{3,}(?:[aeiou]ly|[bdlntw]ly|ing|[ai]d[oa]s?)$/u;
 /** "rotation", "handling"; not "station" or "spring". */
-const THING_ENDING = /^\p{L}{4,}(?:tions?|ci[oó]n(?:es)?|ções|ção|ing|[ai]d[oa]s?)$/u;
+const THING_ENDING = /^\p{L}{4,}(?:tions?|cion(?:es)?|coes|cao|ing|[ai]d[oa]s?)$/u;
 
 /**
  * Whether the word only tells about the secret. `after` is what follows it;
  * `things` where a noun can stand too ("use the token cache").
  */
 const describes = (given: string, after: string, things: boolean): boolean => {
-  const word = bare(given).toLowerCase();
+  const word = folded(given);
   const goesOn = !/[.?!:]$/u.test(given) && /^[^\S\n]+\p{L}/u.test(after);
   const known = (each: string) =>
     GLUE.has(each) ||
@@ -415,6 +417,10 @@ const describes = (given: string, after: string, things: boolean): boolean => {
 /** The word without the marks of a sentence or of Markdown around it. */
 const bare = (given: string): string =>
   given.replace(/^[*_~]{1,3}(?=\p{L})/u, "").replace(/[*_~?.!:…\])}>»”’]+$/u, "");
+
+/** As the lists have it: small and without accents. */
+const folded = (given: string): string =>
+  bare(given).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 /** Up to three words in one, each as words are written: "read-only", "and/or", "API". */
 const WORDS =
@@ -470,7 +476,7 @@ const keepsWord = (lead: string, given: string, at: number, whole: string): bool
   if (/^bearer\s/iu.test(lead)) return !looksSecret(given) && describes(given, "", true);
   // "the login and password fields" is no line of a .netrc; SECRET_SAID looks at it again.
   const between = /^(?:machine|login)\s+(\S+)\s+password\s+$/iu.exec(lead)?.[1];
-  if (between) return GLUE.has(between.toLowerCase());
+  if (between) return GLUE.has(folded(between));
   return offersChoice(lead, given, at, whole);
 };
 
@@ -488,7 +494,7 @@ const isValue = ({ name, before, link, sep, quote, given, after }: Said): boolea
   if (/[:=]/u.test(sep)) return true;
   // "pin GitHub Actions", "pin react@19.1.0": the verb, and no pin looks so.
   if (looksSecret(given)) return !(/^pin$/iu.test(name) && !link && !quote && PRODUCT.test(given));
-  if (quote) return Boolean(link) || !GLUE.has(bare(given).toLowerCase());
+  if (quote) return Boolean(link) || !GLUE.has(folded(given));
   if (SCHEME.test(given) && /^[^\S\n]+\p{L}/u.test(after))
     return !OBJECT.test(after) && !GLUE.has(/\p{L}+/u.exec(after)?.[0].toLowerCase() ?? "");
   if (MACHINE_MADE.test(name)) return false;
