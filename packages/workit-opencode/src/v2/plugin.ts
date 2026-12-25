@@ -21,7 +21,13 @@ import { createV2Lifecycle } from "./lifecycle";
 import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
-import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
+import {
+  createPanelChanges,
+  createPanels,
+  PANEL_RPC,
+  panelData,
+  type PanelData,
+} from "./catch-up-panel";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
@@ -539,12 +545,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       id = session.parentID;
     }
   };
-  /**
-   * Stamp what a session does, for the idle rule of its servers. A child's stamp
-   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
-   */
+  /** The lead of a session, and which of its subagents it is; the host is asked once for each. */
   const families = new Map<string, Promise<{ session: string; agent: string | null } | null>>();
-  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+  const familyOf = (sessionID: string) => {
     let family = families.get(sessionID);
     if (!family) {
       family = rootOf(sessionID).then(({ id, found }) => {
@@ -553,7 +556,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       });
       families.set(sessionID, family);
     }
-    const at = await family;
+    return family;
+  };
+  /**
+   * Stamp what a session does, for the idle rule of its servers. A child's stamp
+   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
+   */
+  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+    const at = await familyOf(sessionID);
     if (at) stampActivity(process.env, { ...at, agent: by ?? at.agent, busy, pid: process.pid });
   };
   const RUNS: Readonly<Record<string, boolean>> = {
@@ -816,10 +826,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   } catch {
     // An older host lacks one of them: then a run ends at its limit, as before.
   }
+  let panelChanges: ReturnType<typeof createPanelChanges> | null = null;
   try {
-    await ctx.rpc.register(PANEL_RPC, {
+    const { events } = await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
     });
+    panelChanges = createPanelChanges(root, shownPanels.sessions, (change) =>
+      events.emit("changed", change),
+    );
   } catch {
     // An older host has no RPC: the panel cannot be asked for again there.
   }
@@ -848,6 +862,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         resume: true,
       }),
   });
+  /** The panel of its lead shows what a run left: told once what it wrote is recorded. */
+  const tellPanel = async (sessionID: string): Promise<void> => {
+    // Without a panel the host is asked nothing.
+    const lead = panelChanges && (await familyOf(sessionID));
+    const session = lead && (await sessionFacts(ctx, lead.session));
+    if (session && sameWorkspace(root, session.directory))
+      panelChanges?.runEnded(lead.session, lead.agent === null);
+  };
   const failedHelpers = createFailedHelpers(ctx, root, async (id) => (await rootOf(id)).id);
   const subscription = new AbortController();
   const { signal } = subscription;
@@ -873,7 +895,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           } catch {
             // One event that cannot be handled must not cost the later ones.
           }
-          void stopControl.onEvent(event);
+          const judged = stopControl.onEvent(event);
+          if (RUNS[event.type] === false && typeof data?.sessionID === "string") {
+            const { sessionID } = data;
+            void judged.then(() => tellPanel(sessionID)).catch(() => undefined);
+          }
           undo.onEvent(event);
           void agreed.onEvent(event);
           if (event.type === "session.created") endOldWords();
@@ -901,6 +927,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   requests.resume();
   return async () => {
     subscription.abort();
+    panelChanges?.close();
     breaks.stop();
     nextModel.stop();
     const kept = requests.stop();

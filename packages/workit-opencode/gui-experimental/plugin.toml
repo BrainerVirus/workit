@@ -11,3 +11,9 @@ name = "small"
 
 [[stores]]
 name = "given"
+
+[[stores]]
+name = "sent"
+
+[[stores]]
+name = "drafts"

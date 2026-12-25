@@ -436,8 +436,10 @@ line in the conversation and the app asks again at its next start; to switch the
   one text after the other shows beside them. A click on a tab or on the text opens it. It stands still under the pointer and after its pause button.
   The app remembers your choice, also when it starts again, and news never opens the panel. It cannot be closed; without anything to show there is no bar.
 - **Agree, Reply.** Agree puts the question and that you agree with the recommendation into your next message; Reply opens a box for your own
-  words. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),
-  and open again when you undo the message. After a Reply the agent says what it settled.
+  words, and the row then shows them, with Edit. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),
+  and open again when you undo the message. A question with your reply waits, half full, until the agent's turn ends: then it is gone when the agent settled it, else open again.
+- **Always the newest.** A new question shows a second or two after the agent's turn ends, also while its subagents still work, and in each window. In Now the sign of what runs moves as long as you can see it.
+- **Not asked again.** "6 earlier questions, not asked again" counts what the agent listed before and nobody settled or repeated; `workit catch-up --expired` lists them.
 - **Links.** A point shows its pull request, or the version that brought it, when Workit recorded one. A click opens it in the browser.
 - **Again.** `/workit-catch-up`, or "Workit: show the catch-up" in the command palette, opens it big at any time as of now,
   without a message to the model.

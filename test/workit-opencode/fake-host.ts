@@ -43,7 +43,7 @@ export const fakeHost = async (
   lead: string,
   model: Record<string, unknown>,
   /** What the server knows when the plugin starts. */
-  known: { stored?: Stored[]; time?: Child["time"] } = {},
+  { rpc, ...known }: { stored?: Stored[]; time?: Child["time"]; rpc?: object } = {},
 ) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
@@ -102,6 +102,7 @@ export const fakeHost = async (
   });
   const stop = await definition.setup({
     location: { directory: root },
+    ...(rpc ? { rpc } : {}),
     session: {
       get: async ({ sessionID }: { sessionID: string }) => session(sessionID),
       list: async ({ parentID }: { parentID?: string }) => ({

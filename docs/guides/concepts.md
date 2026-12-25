@@ -114,7 +114,8 @@ and `git push` do not.
 An answer that does not name an item says nothing about it: it stays open. One that nobody
 settled or repeated during six of your messages is **probably answered**. It is no longer
 shown as waiting, but nothing is lost: `workit catch-up` counts such items, `--expired` lists
-them, `--done` closes one, and the agent hears of each once, so that it can list it again.
+them, `--done` closes one, and the agent hears of each once, so that it can list it again. The
+panel calls them "earlier questions, not asked again", since some may still be open.
 
 When you write, the agent gets the items it was not told of yet, with their ids, and only the
 ids of the others: after a new item, when a `?` item is about to expire, or, then all of them,
