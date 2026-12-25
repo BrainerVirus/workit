@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mkdirSync } from "./guarded-fs";
 import {
   CODEX_MARKETPLACE,
   CODEX_MARKETPLACE_URL,
@@ -50,38 +51,52 @@ export function hostCommand(
   const executable = findHostExecutable(name, options);
   if (!executable) throw new Error(missingExecutable(name));
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)) {
+    // Volta's .cmd hands the command's own name to volta.exe.
+    if (/^volta run %~n0 /m.test(readTextOr(executable)) && name !== "volta")
+      return { ...hostCommand("volta", ["run", name, ...args], options), purpose: `${name} CLI` };
+    const script = resolveWindowsShimScript(executable);
+    if (!script) throw new Error(`could not resolve the ${name} Windows shim to what it starts`);
+    if (/\.exe$/i.test(script))
+      return { command: script, args, cwd: options.cwd, purpose: `${name} CLI` };
     const node = findHostExecutable("node", options);
     if (!node) throw new Error(`Node.js is required to run the ${name} Windows shim`);
-    const script = resolveWindowsShimScript(executable);
-    if (!script)
-      throw new Error(`could not resolve the ${name} Windows shim to a JavaScript entrypoint`);
     return { command: node, args: [script, ...args], cwd: options.cwd, purpose: `${name} CLI` };
   }
   return { command: executable, args, cwd: options.cwd, purpose: `${name} CLI` };
 }
 
+/** What a `.cmd` shim starts: a script for Node, a program, or (classic Yarn) another shim. */
 export function resolveWindowsShimEntry(
   contents: string,
   shim: string,
   exists: (candidate: string) => boolean = existsSync,
 ): string | null {
   const root = path.win32.dirname(shim);
-  const matches = contents.matchAll(/(["']?)([^\r\n"']*node_modules[\\/][^\r\n"']+?\.js)\1/gi);
+  const matches = contents.matchAll(
+    /(?:%~?dp0%?[\\/]|[a-z]:[^"'\r\n]*node_modules[\\/])[^"'\r\n]+?\.(?:[cm]?js|exe|cmd)(?=["'\s]|$)/gi,
+  );
   for (const match of matches) {
-    const raw = match[2].replace(/%~?dp0%?/gi, root);
-    const candidate = path.win32.isAbsolute(raw) ? raw : path.win32.resolve(root, raw);
+    const raw = match[0].replace(/%~?dp0%?/gi, root);
+    const candidate = path.win32.resolve(root, raw);
+    // npm.cmd first asks this script for a prefix, then starts npm-cli.js.
+    if (/^(?:npm-prefix\.js|node\.exe)$/i.test(path.win32.basename(candidate))) continue;
     if (exists(candidate)) return candidate;
   }
   return null;
 }
 
-const resolveWindowsShimScript = (shim: string): string | null => {
+const readTextOr = (file: string): string => {
   try {
-    const contents = readFileSync(shim, "utf8");
-    return resolveWindowsShimEntry(contents, shim);
+    return readFileSync(file, "utf8");
   } catch {
-    return null;
+    return "";
   }
+};
+
+const resolveWindowsShimScript = (shim: string, depth = 0): string | null => {
+  const entry = resolveWindowsShimEntry(readTextOr(shim), shim);
+  if (!entry || !/\.cmd$/i.test(entry)) return entry;
+  return depth < 3 ? resolveWindowsShimScript(entry, depth + 1) : null;
 };
 
 export type HostInstallOptions = {
@@ -137,8 +152,11 @@ export function findHostExecutable(
   }
   const env = options.env ?? process.env;
   const home = options.home ?? env.HOME ?? os.homedir();
-  const suffixes = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
-  const dirs = (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  // npm puts a shell script without a suffix beside each .cmd: Windows cannot start it.
+  const suffixes = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  // A copy of Windows' environment keeps its spelling, `Path`.
+  const spelled = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const dirs = (env.PATH ?? env[spelled] ?? "").split(path.delimiter).filter(Boolean);
   dirs.push(path.join(home, ".local", "bin"), path.join(home, ".asdf", "shims"));
   for (const [base, tail] of [
     [path.join(home, ".local", "share", "fnm", "node-versions"), path.join("installation", "bin")],
@@ -635,6 +653,30 @@ export function runHostInstall(
   return { ok: true, results };
 }
 
+/** The environment a host command runs in: `home` and each host's folder below it. */
+export const hostEnv = (home: string, own: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...own, HOME: home };
+  env.CODEX_HOME = own.CODEX_HOME ?? path.join(home, ".codex");
+  env.CLAUDE_CONFIG_DIR = own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
+  env.XDG_CONFIG_HOME = own.XDG_CONFIG_HOME ?? path.join(home, ".config");
+  return env;
+};
+
+/**
+ * Codex refuses a CODEX_HOME that is not there: before an install into a Codex
+ * that was never started its own folder is made, as Codex makes it itself.
+ * Only an install calls this; a check or a preview creates nothing.
+ */
+export const makeCodexHome = (home: string, env: NodeJS.ProcessEnv = {}): void => {
+  const codexHome = path.join(home, ".codex");
+  if ((env.CODEX_HOME ?? codexHome) !== codexHome) return;
+  try {
+    mkdirSync(codexHome, { recursive: true });
+  } catch {
+    // Codex says why it cannot start; the other hosts go on.
+  }
+};
+
 /** Synchronous, bounded command runner for the synchronous setup Apply API. */
 export function runHostCommand(
   step: HostInstallCommand,
@@ -650,14 +692,7 @@ export function runHostCommand(
   const timeout = context.timeoutMs ?? 60_000;
   const result = spawnSync(step.command, step.args, {
     cwd: step.cwd,
-    env: (() => {
-      const home = context.home ?? context.env?.HOME ?? os.homedir();
-      const env: NodeJS.ProcessEnv = { ...process.env, ...context.env, HOME: home };
-      env.CODEX_HOME = context.env?.CODEX_HOME ?? path.join(home, ".codex");
-      env.CLAUDE_CONFIG_DIR = context.env?.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
-      env.XDG_CONFIG_HOME = context.env?.XDG_CONFIG_HOME ?? path.join(home, ".config");
-      return env;
-    })(),
+    env: hostEnv(context.home ?? context.env?.HOME ?? os.homedir(), context.env),
     encoding: "utf8",
     timeout,
     windowsHide: true,

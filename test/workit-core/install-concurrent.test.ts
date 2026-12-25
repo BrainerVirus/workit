@@ -293,6 +293,26 @@ test.if(process.platform === "win32")(
   },
 );
 
+// `workit uninstall` runs from the launcher it removes; a second line in it was
+// read too late, and a finished uninstall ended with exit code 1.
+test.if(process.platform === "win32").each([0, 7])(
+  "Given the CLI removes the workit.cmd that runs it, When it exits %d, Then so does workit.cmd, without a word",
+  async (code) => {
+    const { env, paths } = killedInSwap(tempHome(), "1.0.0");
+    writeLaunchers({ env, installNode: NODE });
+    writeFileSync(
+      entryOf(path.join(paths.versions, "1.0.0")),
+      `require("node:fs").rmSync(${JSON.stringify(path.dirname(paths.launcher))}, { recursive: true });process.exit(${code});`,
+    );
+    const ran = spawnSync(
+      process.env.ComSpec ?? "cmd.exe",
+      ["/d", "/s", "/c", `""${paths.launcher}" uninstall"`],
+      { encoding: "utf8", timeout: 30_000, windowsVerbatimArguments: true },
+    );
+    expect([ran.status, ran.stderr, existsSync(paths.launcher)]).toEqual([code, "", false]);
+  },
+);
+
 test.each(["1.0.0", "2.0.0"])(
   "Given an install killed inside a Windows swap from 1.0.0, When %s is installed, Then the version still in use is kept until the end and .current-old goes",
   async (version) => {

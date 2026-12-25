@@ -21,7 +21,12 @@ import {
 import { editConfigFile } from "@workit-dev/core/src/core/config";
 import { backupCopy, backupFolder, dropUnchanged, openBackup, stampBackup } from "./backups";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { describeInstall, describeInstallAt, listInstalls } from "../install/discover";
+import {
+  describeInstall,
+  describeInstallAt,
+  listInstalls,
+  persistentPath,
+} from "../install/discover";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
 import { resolveInstallNode } from "../install/node";
 import { installOwned, writeLaunchers } from "../install/owned";
@@ -704,10 +709,12 @@ export const pathFix = (
     linked: string;
     backup: string;
     left: { copy: { path: string }; command: string }[];
+    /** False when PATH lacks the launcher's folder: it comes before any removal. */
+    onPath?: boolean;
   },
 ): string => {
   const left = context.left.find((entry) => entry.copy.path === seen);
-  if (left) return left.command;
+  if (left && context.onPath !== false) return left.command;
   const { launcher, linked } = context;
   if (seen === linked && realpathOr(linked) !== realpathOr(launcher)) {
     const save = path.join(context.backup, "cli-copies", "launcher-place");
@@ -717,6 +724,18 @@ export const pathFix = (
   }
   if (seen === linked) return CLI_FIX;
   return posixLine(`export PATH=${shellQuote(path.dirname(linked))}:"$PATH" && command -v workit`);
+};
+
+/** Whether PATH has the launcher's folder, and the launcher runs the new version. */
+const launcherAnswers = (
+  { launcher, linked }: { launcher: string; linked: string },
+  version: string,
+  env: NodeJS.ProcessEnv,
+): boolean => {
+  const same = (dir: string) => realpathOr(dir) === realpathOr(path.dirname(linked));
+  if (!persistentPath(env).some(same)) return false;
+  const first = `${path.dirname(launcher)}${path.delimiter}${env.PATH ?? env.Path ?? ""}`;
+  return pathResolvedWorkit({ ...env, Path: undefined, PATH: first }).version === version;
 };
 
 /**
@@ -761,15 +780,18 @@ const applyCli = async (
       );
   }
   const launchers = writeLaunchers({ env, installNode: node.node });
+  // A copy goes only when the new command answers and PATH has it: on Windows
+  // Workit's folder may not be there yet, and the old copy is the one that runs.
+  const taken = removeCopies && launcherAnswers(launchers, cli.latest, env);
   const migration = await migrateCopies(migrationCopies(env), {
-    remove: removeCopies,
+    remove: taken,
     backup,
     env,
     node,
     run,
   });
   // A foreign file at the launcher's place that migration did not replace stays visible.
-  if (removeCopies && launchers.foreign) writeLaunchers({ env, installNode: node.node });
+  if (taken && launchers.foreign) writeLaunchers({ env, installNode: node.node });
   const details = [
     ...migration.removed.map((copy) =>
       copy.kind === "wrapper" && isSymbolicLink(copy.path)
@@ -795,7 +817,12 @@ const applyCli = async (
         ? `installed ${cli.latest} under ${cli.root}, but PATH runs ${seen.path} (${seen.version ?? seen.error ?? "unknown"}), not ${cli.latest}; \`workit\` does not reach the owned install until the fix below runs`
         : `installed ${cli.latest} under ${cli.root}, but ${seen.error ?? "no workit on PATH"}; put ${onPath} first on PATH (in your shell profile too)`,
       [`workit installs (which -a order, then other prefixes):`, ...listing, ...details],
-      pathFix(seen.path, { ...launchers, backup, left: migration.left }),
+      pathFix(seen.path, {
+        ...launchers,
+        backup,
+        left: migration.left,
+        onPath: persistentPath(env).some((dir) => realpathOr(dir) === realpathOr(onPath)),
+      }),
     );
     return alone ? missed : { ...missed, status: "updated" };
   }

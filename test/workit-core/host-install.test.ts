@@ -1,11 +1,22 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   installedHostApp,
   isCodexWorkitInstalled,
   planHostInstall,
+  findHostExecutable,
+  hostCommand,
+  makeCodexHome,
   resolveWindowsShimEntry,
   runHostCommand,
   runHostInstall,
@@ -156,6 +167,69 @@ test("Windows npm shims resolve a known JavaScript entrypoint without invoking c
   expect(entry).toBe(expected);
 });
 
+// The shims as npm 11 writes them.
+const DIR = "C:\\Users\\example\\npm";
+test.each([
+  [
+    "claude",
+    `@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n`,
+    `${DIR}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`,
+  ],
+  [
+    "codex",
+    `IF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`,
+    `${DIR}\\node_modules\\@openai\\codex\\bin\\codex.js`,
+  ],
+  [
+    "yarn's codex",
+    `@"%~dp0\\..\\Data\\global\\node_modules\\.bin\\codex.cmd"   %*\r\n`,
+    "C:\\Users\\example\\Data\\global\\node_modules\\.bin\\codex.cmd",
+  ],
+  [
+    ".bin/codex",
+    `@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\..\\@openai\\codex\\bin\\codex.js" %*\r\n)\r\n`,
+    "C:\\Users\\example\\npm\\@openai\\codex\\bin\\codex.js",
+  ],
+  [
+    "npm",
+    `SET "NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js"\r\nSET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"\r\n"%NODE_EXE%" "%NPM_CLI_JS%" %*\r\n`,
+    `${DIR}\\node_modules\\npm\\bin\\npm-cli.js`,
+  ],
+])("Given the .cmd of %s, Then what it starts is found", (name, shim, entry) => {
+  expect(resolveWindowsShimEntry(shim, `${DIR}\\${name}.cmd`, () => true)).toBe(entry);
+});
+
+test.skipIf(process.platform !== "win32")(
+  "Given npm's shell script beside a .cmd, When Windows looks the host up in `Path`, Then the .cmd wins",
+  () => {
+    const bin = temp("workit-windows-lookup-");
+    try {
+      executable(path.join(bin, "codex"));
+      executable(path.join(bin, "codex.cmd"));
+      expect(findHostExecutable("codex", { home: bin, env: { Path: bin } })).toBe(
+        path.join(bin, "codex.cmd"),
+      );
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  },
+);
+
+test.skipIf(process.platform !== "win32")(
+  "Given Volta's codex.cmd, When Workit runs codex, Then volta.exe gets its name",
+  () => {
+    const bin = temp("workit-windows-volta-");
+    try {
+      writeFileSync(path.join(bin, "codex.cmd"), "@echo off\r\nvolta run %~n0 %*\r\n");
+      writeFileSync(path.join(bin, "volta.exe"), "");
+      const { command, args } = hostCommand("codex", ["plugin"], { env: { Path: bin } });
+      expect([command, ...args]).toEqual([path.join(bin, "volta.exe"), "run", "codex", "plugin"]);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  },
+);
+
 test("native registration verification follows Codex version caches", () => {
   const home = temp("workit-host-verify-home-");
   const codexHome = path.join(home, ".codex");
@@ -192,6 +266,20 @@ test("native command context routes HOME and host data directories into the inje
       path.join(home, ".codex"),
       path.join(home, ".config"),
     ]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("Given Codex was never started, When a host command runs, Then it makes no folder; an install makes Codex's own", () => {
+  const home = temp("workit-codex-first-start-");
+  const codexHome = path.join(home, ".codex");
+  try {
+    runHostCommand({ command: process.execPath, args: ["-e", "0"], purpose: "look" }, { home });
+    makeCodexHome(home, { CODEX_HOME: path.join(home, "elsewhere") });
+    expect(readdirSync(home)).toEqual([]);
+    makeCodexHome(home);
+    expect(existsSync(codexHome)).toBe(true);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

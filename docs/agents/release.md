@@ -7,7 +7,8 @@ release qualification, branch names or commit messages.
 
 Releases run on a weekly train (#1054): CI's scheduled run on `main`, Monday
 06:17 UTC, calls the release workflow (semantic-release) once every gate passed
-on that commit, and releases everything merged since the last tag in one
+on that commit, including [an install, upgrade and uninstall on each
+system](testing.md#install-on-every-system), and releases everything merged since the last tag in one
 version (the highest bump wins). A push to `main` runs CI only. An urgent fix
 goes out early only when real work is blocked: `gh workflow run ci.yml --ref
 main -f reason="<the work it unblocks>"`, which runs the same gates first. A

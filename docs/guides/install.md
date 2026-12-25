@@ -141,8 +141,26 @@ target leaves the script a foreign file, reported and never moved.
   replaced still runs is kept, and the row says why.
   `workit gc` never removes these backups: delete the folder once you no longer need it
   ([config backups](cleanup.md#config-backups-of-upgrade-and-uninstall)).
+- A copy goes only when the new command runs and its folder is on PATH. Until then all stay, and
+  the CLI row names the line for PATH.
 - On `N`, in an agent's shell, or with `--json`, nothing is removed. The CLI row prints
   the exact commands that back up and remove each copy.
+
+### On Windows, from 4.1.0 or older
+
+The `workit upgrade` of those versions cannot start npm on Windows. Run this once; later
+upgrades are `workit upgrade` again:
+
+```powershell
+npx -y @workit-dev/cli@latest upgrade --yes
+```
+
+Then put `%LOCALAPPDATA%\workit\install\bin` on your PATH, open a new terminal, and remove the old
+npm copy, so that `workit` runs the new one:
+
+```powershell
+npm uninstall --global @workit-dev/cli
+```
 
 ## Checking
 
@@ -159,6 +177,10 @@ that installed the version, then the PATH `node`. Workit does not edit the Windo
 `%LOCALAPPDATA%\workit\install\bin` yourself. `current` is a junction. Replacing a junction
 takes two renames, so the swap is not atomic on Windows: the old link waits as `.current-old`,
 and the launcher runs it when `current` is missing. The next install removes it.
+
+Workit starts npm and the hosts through the `.cmd` files of npm, classic Yarn and Volta. A
+`.cmd` of your own that starts something in another way is not followed: put the host's own
+program or its npm install on PATH before it.
 
 ## Shell completion
 

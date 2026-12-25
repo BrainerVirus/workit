@@ -108,6 +108,7 @@ import {
   CLAUDE_MARKETPLACE_NAME,
   claudeConfigDir,
   claudeWorkitInstalls,
+  hostCommand,
   openCodeInstalledPlugin,
   type ClaudeWorkitInstall,
 } from "./host-install";
@@ -496,8 +497,20 @@ const findOnPath = (names: string[], env: NodeJS.ProcessEnv): string | null => {
   return null;
 };
 
+/** What to spawn for a command: Windows starts none by the name of its npm `.cmd`. */
+const spawnable = (bin: string, args: string[], env: NodeJS.ProcessEnv): [string, string[]] => {
+  if (process.platform === "win32" && !path.isAbsolute(bin))
+    try {
+      const found = hostCommand(bin, args, { env });
+      return [found.command, found.args];
+    } catch {
+      // Not there, or no npm shim: the spawn itself says so.
+    }
+  return [bin, args];
+};
+
 const versionOf = (bin: string, env: NodeJS.ProcessEnv, timeout?: number): string | null => {
-  const r = spawnSync(bin, ["--version"], { encoding: "utf8", env, timeout });
+  const r = spawnSync(...spawnable(bin, ["--version"], env), { encoding: "utf8", env, timeout });
   if (r.error) return null;
   return (r.stdout ?? "").trim();
 };
@@ -1522,7 +1535,7 @@ const lookUpLatest = (res: Resolved, pkgName: string): string | null => {
     res.env.WORKIT_DOCTOR_STALE_REGISTRY_CMD ?? (commandOnPath("npm", res.env) ? "npm" : null);
   if (!cmd) return null;
   try {
-    const r = spawnSync(cmd, ["view", pkgName, "version"], {
+    const r = spawnSync(...spawnable(cmd, ["view", pkgName, "version"], res.env), {
       encoding: "utf8",
       timeout: 20_000,
       env: res.env,

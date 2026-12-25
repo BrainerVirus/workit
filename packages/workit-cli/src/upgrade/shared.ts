@@ -6,7 +6,12 @@ import os from "node:os";
 import { createHash } from "node:crypto";
 import { redactText } from "@workit-dev/core/src/forge/redact";
 import { type HostId } from "../admin/detect-hosts";
-import { hostCommand, runHostCommand, type HostInstallCommand } from "../admin/host-install";
+import {
+  hostCommand,
+  hostEnv,
+  runHostCommand,
+  type HostInstallCommand,
+} from "../admin/host-install";
 import { type DoctorCheck } from "../admin/doctor";
 import { type HostInstallDiff, type SetupPreview } from "../admin/setup";
 import { type InstallNode } from "../install/node";
@@ -332,10 +337,6 @@ export const asyncRunner = (
         stdout: "",
         stderr: `Cannot safely execute batch shim ${step.command}`,
       });
-    const childEnv: NodeJS.ProcessEnv = { ...process.env, ...env, HOME: home };
-    childEnv.CODEX_HOME = env.CODEX_HOME ?? path.join(home, ".codex");
-    childEnv.CLAUDE_CONFIG_DIR = env.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
-    childEnv.XDG_CONFIG_HOME = env.XDG_CONFIG_HOME ?? path.join(home, ".config");
     return new Promise<CommandResult>((resolve) => {
       let stdout = "";
       let stderr = "";
@@ -350,7 +351,7 @@ export const asyncRunner = (
       try {
         child = spawn(step.command, step.args, {
           cwd: step.cwd,
-          env: childEnv,
+          env: hostEnv(home, env),
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
           shell: false,

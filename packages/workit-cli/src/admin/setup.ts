@@ -61,6 +61,7 @@ import {
   claudeConfigDir,
   openCodeInstalledPlugin,
   claudeRegistryProblem,
+  makeCodexHome,
   planHostInstall,
   runHostInstall,
   type HostCommandRunner,
@@ -1138,6 +1139,7 @@ export function applySetupPreview(
         });
         continue;
       }
+      if (mutation.platform === "codex") makeCodexHome(res.home, res.env);
       const installed = runHostInstall(mutation.commands, run);
       for (const { command, result } of installed.results) {
         entries.push({
