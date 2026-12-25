@@ -210,11 +210,29 @@ compactions (Haiku at 8 points, Opus at 4), by a session that did not build it:
 So it keeps as much, not more. What it brings is size: at all 8 points the next request was smaller than the one the person
 really sent there (an estimate against a measured number).
 
+**Three in a row.** With `auto` a session is tidied up again and again, so a summary is made of a summary. Three stretches of
+past talks and a made-up one, 54 items written down before any run (rules, decisions with their reason, dropped approaches, wishes,
+the next step), three tidy-ups against one at the end, Haiku on all four and Opus on two:
+
+| | Items | Three by `auto` | One by OpenCode |
+| --- | --- | --- | --- |
+| Rules | 29 | 27 | 26 |
+| Decisions with their reason | 27 | 26 | 23 |
+| Dropped approaches | 8 | 7 | 7 |
+| Wishes | 10 | 10 | 10 |
+| Next step | 6 | 6 | 5, one changed |
+| All | 80 | 76 (95%) | 71 (89%), one changed |
+
+No lasting rule was lost that OpenCode's keeps. Each tidy-up also writes rules and decisions to the ledger, and one that the third
+summary had lost came back that way. L: three, not ten; stretches of about 55,000 tokens, smaller than real ones; each run
+once, so a difference of a few items is within chance; two of the three real stretches are of one talk.
+
 | Point | State |
 | --- | --- |
-| Open questions and running work 100% there | Met at these 8 points; 20 were asked for |
-| Three breaks in a row lose at most 2 points more than one | Being measured |
-| Lasting items 98%, reasons 90%, no invented rule | Being measured, each counted by itself |
+| Open questions and running work 100% there | Met at the 8 points above; 20 were asked for |
+| Three breaks in a row lose at most 2 points more than one | Met: 5% lost against 10% |
+| Lasting items 98%, reasons 90% | Rules 27 of 29, decisions with their reason 26 of 27; better than OpenCode's own, below 98% |
+| No invented rule | Not met, in either: orders to helpers were told as rules of the person. Mended after it (["Whose rule"](catch-up.md#the-verb)), not measured again |
 | Cost at most 75% of today | Met in the replay below; not measured in real use |
 | The request of the compaction warm in 90% | The same bytes in the live runs; the part was not counted |
 
