@@ -64,6 +64,7 @@ const savedLines = (state: CatchUp): string[] => {
     `${item ? `[${shortId({ item })}] ` : ""}${kind}: "${cut(quoted(text), LISTED_CHARS)}"`;
   const kinds = [
     lastAskedFirst(state.needsYou).map((ask) => line("question", ask)),
+    state.theirs.map((ask) => line("the user does", ask)),
     state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
     state.rules.map((rule) => line("rule", rule)),
     state.decisions.map((decision) => line("decision", decision)),
@@ -261,12 +262,12 @@ const UNREAD =
  * for word is left out, but for what runs and what is asked, which always come
  * with their ids. `host`: what the host says is at work. `later`: the part that
  * was missing the first time. Not `whole`: the ledger could not be read, and the
- * text has what the host says and how to ask for the rest. `open`: the items that wait, for `toldByRecap`.
+ * text has what the host says and how to ask for the rest. `open` and `theirs`: the items that wait and those the person does, for `toldByRecap`.
  */
 export function recapAfterCompaction(
   input: HookInput,
   { summary, host, later = false }: { summary?: string; host?: HostWork; later?: boolean } = {},
-): { text: string; whole: boolean; open?: string[] } {
+): { text: string; whole: boolean; open?: string[]; theirs?: string[] } {
   const at = personSession(input);
   const own = host && masked(host);
   const textOf = (lines: readonly string[]): string =>
@@ -285,7 +286,7 @@ export function recapAfterCompaction(
       const lines = recapLines(state, "compacted", null, {
         since: readAsked(askedFile(input, at)).at,
         summary,
-        slices: slicesOf(input.cwd, at.session, state.needsYou),
+        slices: slicesOf(input.cwd, at.session, [...state.needsYou, ...state.theirs]),
         elsewhere: elsewhere(input.cwd, at.session, until),
         ...(own ? { host: own } : {}),
       });
@@ -293,6 +294,7 @@ export function recapAfterCompaction(
         text: textOf(lines),
         whole: true,
         open: state.needsYou.map(({ item }) => item),
+        theirs: state.theirs.map(shortId),
       };
     }
   } catch {

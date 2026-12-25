@@ -4,6 +4,9 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import fs, { mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { appendHookObserved, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
+import { leaveToPerson } from "@/packages/workit-core/src/hooks/needs-you";
+import { recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
+import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { checkpoint, fakeHost, textOf, user, type Child } from "./fake-host";
 
@@ -475,4 +478,36 @@ test("Given a PR that Workit saw closed unmerged, Then it is no longer among wha
   const recap = textOf((await host.request([checkpoint("msg_c", FORGETFUL)])).messages[1]);
   expect(recap).toContain("#23");
   expect(recap).not.toMatch(/#2[12]/u);
+});
+
+test("Given an item that the person does and an open question, When a compaction ends, Then its recap has both; when a list names the command again, the next message says so without a turn of its own", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await host.question("Sign in: run `acme auth login`");
+  const read = waitingForPerson(root, LEAD);
+  if (!read.ok) throw new Error(read.error);
+  leaveToPerson(root, actor, read.value[0]);
+  await host.question(QUESTION);
+  await host.compaction([user("hello", "msg_1")]);
+  const { messages } = await host.request(behind(user("go on", "msg_2")));
+  const recap = messages.map(textOf).join("\n");
+  expect(recap).toContain(QUESTION);
+  expect(recap).toMatch(/the person does these themselves[^\n]*\n {2}[0-9a-f]{6} "Sign in/u);
+
+  notes(host);
+  const list = "**Needs you**\n1. The upload needs `acme auth login` first";
+  recordAnswerAsks(
+    {
+      host: "opencode",
+      cwd: root,
+      session: { id: LEAD, agentId: null, agentType: null, parentId: null },
+      permissionMode: null,
+      transcriptPath: null,
+      event: { kind: "context.turn" },
+    },
+    list,
+  );
+  expect(host.state.sent).toEqual([]);
+  await host.prompt("and now", "msg_3");
+  expect(notes(host)).toMatch(/`acme auth login` \(theirs, \[[0-9a-f]{6}\]\)\. Only a repeat/u);
 });

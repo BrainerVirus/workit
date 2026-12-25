@@ -66,6 +66,14 @@ export const plain = (text: string, max: number): string =>
     max,
   );
 
+/** The last day before `due`, which for a day alone is the midnight that ends it. */
+export const dueDay = (due: string): string => {
+  const day = new Date(Date.parse(due) - 1);
+  return [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+};
+
 /** Local days between two times. */
 const daysAgo = (at: string, now: string): number =>
   Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY_MS);
@@ -431,9 +439,10 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
     const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
+    const due = ask.due ? ` · ${words.due(dueDay(ask.due))}` : "";
     const under = underRow(row, words, wordings, room.text);
     return [
-      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${wordings.get(ask)}${advice}${piece}`,
+      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${wordings.get(ask)}${advice}${piece}${due}`,
       ...(under ? [`     ${under}`] : []),
     ];
   });

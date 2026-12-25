@@ -18,6 +18,9 @@ export type HostWork = {
   shells: { id: string; command: string; what: string }[];
 };
 
+/** Lists all of it, whatever its age. */
+const ALL_OPEN = "workit catch-up --json --since 2020-01-01";
+
 /** After a compaction. `since`: when the summary was asked for; `summary`: its text; `host`: what the host says; `slices`: of the plan, free to begin; `elsewhere`: PRs of the session in other repositories, the last touched first. */
 export type Compacted = {
   since?: string;
@@ -73,14 +76,63 @@ const lastWorked = (
 const sha = (head: string | null): string => (head ? ` @ ${head.slice(0, 12)}` : "");
 const on = (branch: string | null): string => (branch ? ` [${branch}]` : "");
 
+/**
+ * The sections, each with its name in the count of what is not shown. Their order
+ * is the one after a compaction: what is lost first, first. A section takes its
+ * place from here, so one without a place does not compile.
+ */
+const PLACES = {
+  helpers: "helpers at work",
+  shells: "background commands",
+  questions: "questions",
+  theirs: "things the person does",
+  next: "next steps",
+  worked: "last work",
+  open: "not landed",
+  rules: "rules",
+  decisions: "decisions",
+  noted: "notes",
+  idle: "helpers that are done",
+  running: "running checks",
+  failed: "failures",
+  done: "done",
+  older: "older next steps",
+  decided: "choices made while the user was away",
+  dirty: "changed files",
+} as const;
+type Place = keyof typeof PLACES;
+const ORDER = Object.keys(PLACES);
+const rank = ({ place }: Section): number => ORDER.indexOf(place);
+
 /** `least`: so many entries stay, however little room there is. `inline`: its one entry stands on the title's line. */
 type Section = {
+  place: Place;
   title: string;
   lines: string[];
   count: number;
   in: readonly RecapFor[];
   least?: number;
   inline?: true;
+};
+/** What `make` gives, or `other` where the data is damaged: one bad record never costs the whole recap. */
+const guarded = <T>(make: () => T, other: T): T => {
+  try {
+    return make();
+  } catch {
+    return other;
+  }
+};
+const LEFT_OUT = [`left out, Workit could not write it: ${ALL_OPEN}`];
+/** A section whose entries cannot be made says so in their place: the others are not lost with it. */
+const sectionOf = (
+  place: Place,
+  title: string,
+  entries: () => string[],
+  where: readonly RecapFor[],
+  least?: number,
+): Section => {
+  const lines = guarded(entries, LEFT_OUT);
+  return { place, title, lines, count: lines.length, in: where, least };
 };
 /** Running helpers and open questions that are always named after a compaction. */
 const MOST_RUNNING = 20;
@@ -95,7 +147,7 @@ const afterSummary = (state: CatchUp, { since, summary }: Compacted): CatchUp =>
     told === null ? all : all.filter(({ text }) => !told.includes(flat(text)));
   // No time, no way to tell: the merges are most likely in it, a failure may still hold.
   const newer = <T extends { at: string }>(all: T[], unknown: T[]): T[] =>
-    since === undefined ? unknown : all.filter(({ at }) => at >= since);
+    !/^\d{4}-/u.test(String(since)) ? unknown : all.filter(({ at }) => at >= String(since));
   const { done, trouble } = state;
   return {
     ...state,
@@ -129,63 +181,38 @@ const hostSections = ({ helpers, shells }: HostWork, max: number, now: string): 
   const short = Math.min(max, 90);
   const line = ({ id, agent, what, state, at }: HostWork["helpers"][number]): string =>
     `${id} (${oneLine(agent, 30)}) "${oneLine(what, short)}" ${state} ${age(new Date(at).toISOString(), now)}`;
-  const running = helpers.filter(({ state }) => state === "running");
-  const idle = helpers.filter(({ state }) => state !== "running");
-  const section = (title: string, lines: string[], least?: number): Section => ({
-    title,
-    lines,
-    count: lines.length,
-    in: ["compacted"],
-    least,
-  });
+  const running = () => helpers.filter(({ state }) => state === "running");
+  const idle = () => helpers.filter(({ state }) => state !== "running");
+  const section = (place: Place, title: string, entries: () => string[], least?: number) =>
+    sectionOf(place, title, entries, ["compacted"], least);
   return [
     section(
+      "helpers",
       "helpers at work (you get each result; do not launch them again)",
-      running.map(line),
+      () => running().map(line),
       MOST_RUNNING,
     ),
     section(
+      "shells",
       "commands in the background (you go on when one ends)",
-      shells.map(
-        ({ id, command, what }) =>
-          `${id} "${oneLine(command, short)}"${what && what !== command ? ` for: "${oneLine(what, short)}"` : ""}`,
-      ),
+      () =>
+        shells.map(
+          ({ id, command, what }) =>
+            `${id} "${oneLine(command, short)}"${what && what !== command ? ` for: "${oneLine(what, short)}"` : ""}`,
+        ),
       6,
     ),
     section(
+      "idle",
       "helpers that are done and can go on (subagent with the sessionID)",
-      idle.map((each) => `${line(each)} ago`),
+      () => idle().map((each) => `${line(each)} ago`),
       2,
     ),
   ];
 };
 
-/** After a compaction, what is lost first, first: how each title begins, and its name in the count of what is not shown. */
-const AFTER = [
-  ["helpers at work", "helpers at work"],
-  ["commands in", "background commands"],
-  ["open questions", "questions"],
-  ["next", "next steps"],
-  ["last worked", "last work"],
-  ["not landed", "not landed"],
-  ["rules", "rules"],
-  ["decisions", "decisions"],
-  ["noted", "notes"],
-  ["helpers that", "helpers that are done"],
-  ["running", "running checks"],
-  ["failed", "failures"],
-  ["done", "done"],
-  ["an older", "older next steps"],
-] as const;
-const rank = ({ title }: Section): number => AFTER.findIndex(([each]) => title.startsWith(each));
 /** What only the host lists. */
-const OF_HOST: ReadonlySet<string> = new Set([
-  "helpers at work",
-  "background commands",
-  "helpers that are done",
-]);
-/** Lists all the rest, whatever its age. */
-const ALL_OPEN = "workit catch-up --json --since 2020-01-01";
+const OF_HOST: ReadonlySet<Place> = new Set(["helpers", "shells", "idle"]);
 
 const bytes = (lines: readonly string[]): number => Buffer.byteLength(`${lines.join("\n")}\n`);
 
@@ -194,9 +221,8 @@ type Shown = Section & { shown: number };
 const notShown = (all: readonly Shown[], cut: boolean): string[] => {
   const counts = (host: boolean): string[] =>
     all.flatMap((each) => {
-      const name = AFTER[rank(each)][1];
-      return each.count > each.shown && OF_HOST.has(name) === host
-        ? [`${each.count - each.shown} ${name}`]
+      return each.count > each.shown && OF_HOST.has(each.place) === host
+        ? [`${each.count - each.shown} ${PLACES[each.place]}`]
         : [];
     });
   const [host, own] = [counts(true), counts(false)];
@@ -256,117 +282,155 @@ const sections = (
   const cut = (text: string): string => oneLine(text, max);
   const all: readonly RecapFor[] = ["full", "compacted", "brief"];
   const full: readonly RecapFor[] = ["full"];
-  const section = (title: string, lines: string[], where = all, least?: number): Section => ({
-    title,
-    lines,
-    count: lines.length,
-    in: where,
-    least,
-  });
+  const section = (
+    place: Place,
+    title: string,
+    entries: () => string[],
+    where = all,
+    least?: number,
+  ) => sectionOf(place, title, entries, where, least);
   // After a compaction the pieces are in "not landed yet".
-  const running =
+  const running = () =>
     use === "compacted" ? state.running.filter(({ kind }) => kind !== "work") : state.running;
-  const fresh = done.merged.filter(({ isNew }) => isNew).length;
+  const doneTitle = (): string => {
+    if (use !== "full" || !done.merged.length) return "done";
+    const fresh = done.merged.filter(({ isNew }) => isNew).length;
+    return `done since ${done.since}${done.cut ? " (older rows not read)" : ""}: ${done.merged.length} merged${state.away ? `, ${fresh} new` : ""}`;
+  };
   return [
     section(
       "next",
-      next
-        ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
-        : state.ready.map(
-            ({ pr, title, branch }) =>
-              `ready to merge: #${pr} ${cut(title)}${on(branch)}: workit pr status --pr ${pr}`,
-          ),
+      "next",
+      () =>
+        next
+          ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
+          : state.ready.map(
+              ({ pr, title, branch }) =>
+                `ready to merge: #${pr} ${cut(title)}${on(branch)}: workit pr status --pr ${pr}`,
+            ),
       full,
     ),
     section(
       "next",
-      [
-        ...(next
-          ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
-          : []),
-        ...(compacted.slices ?? []),
+      "next",
+      () => [
+        ...guarded(
+          () =>
+            next ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`] : [],
+          LEFT_OUT,
+        ),
+        ...guarded(() => [...(compacted.slices ?? [])], LEFT_OUT),
       ],
       ["compacted"],
     ),
     {
-      ...section("last worked", lastWorked(worked, now, compacted), ["full", "compacted"]),
+      ...section(
+        "worked",
+        "last worked",
+        () => guarded(() => lastWorked(worked, now, compacted), lastWorked(worked, now, {})),
+        ["full", "compacted"],
+      ),
       inline: true as const,
     },
     section(
+      "older",
       "an older note on the next step, from before the last work",
-      state.movedOn && state.next
-        ? [
-            `"${cut(state.next.text)}"${on(state.next.branch)} (recorded ${age(state.next.at, now)} ago)`,
-          ]
-        : [],
+      () =>
+        state.movedOn && state.next
+          ? [
+              `"${cut(state.next.text)}"${on(state.next.branch)} (recorded ${age(state.next.at, now)} ago)`,
+            ]
+          : [],
       ["full", "compacted"],
     ),
     section(
+      "questions",
       "open questions to the person",
-      lastAskedFirst(state.needsYou).map(
-        (ask) =>
-          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
-      ),
+      () =>
+        lastAskedFirst(state.needsYou).map(
+          (ask) =>
+            `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
+        ),
       all,
       use === "compacted" ? MOST_ASKS : undefined,
     ),
     section(
+      "theirs",
+      "the person does these themselves, do not list them again",
+      () => state.theirs.map((ask) => `${shortId(ask)} "${cut(ask.text)}"`),
+      all,
+    ),
+    section(
+      "open",
       "not landed yet, as far as Workit saw",
-      [
-        ...state.open.map(
-          ({ branch, title, pr, checks, worktree }) =>
-            `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
+      () => [
+        ...guarded(
+          () =>
+            state.open.map(
+              ({ branch, title, pr, checks, worktree }) =>
+                `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
+            ),
+          LEFT_OUT,
         ),
-        ...(compacted.elsewhere ?? []).flatMap(({ repo, branch, title, pr, checks, state: at }) =>
-          at === "open"
-            ? [
-                `in the repository ${oneLine(repo ?? "", 60)}: ${branch}${title === branch ? "" : ` "${cut(title)}"`} #${pr}${checks ? ` checks ${checks}` : ""}`,
-              ]
-            : [],
+        ...guarded(
+          () =>
+            (compacted.elsewhere ?? []).flatMap(({ repo, branch, title, pr, checks, state: at }) =>
+              at === "open"
+                ? [
+                    `in the repository ${oneLine(repo ?? "", 60)}: ${branch}${title === branch ? "" : ` "${cut(title)}"`} #${pr}${checks ? ` checks ${checks}` : ""}`,
+                  ]
+                : [],
+            ),
+          LEFT_OUT,
         ),
       ],
       ["compacted"],
     ),
-    section(
-      "rules",
-      state.rules.map((rule) => cut(rule.text)),
-      ["full", "compacted"],
-    ),
-    section(
-      "decisions",
-      state.decisions.map(
-        (note) =>
-          `${cut(note.text)}${note.why ? ` (why: ${cut(note.why)})` : ""}${on(note.branch)}`,
-      ),
-      ["full", "compacted"],
-    ),
-    section(
-      "decided by an agent while the user was away",
-      state.decided.map(
-        ({ text, undo, branch }) => `"${cut(text)}" (undo: ${quoted(undo)})${on(branch)}`,
-      ),
-      full,
-    ),
-    section("noted at a compaction, not confirmed by the user", notedLines(state, max), [
+    section("rules", "rules", () => state.rules.map((rule) => cut(rule.text)), [
       "full",
       "compacted",
     ]),
     section(
-      "running",
-      running.map(
+      "decisions",
+      "decisions",
+      () =>
+        state.decisions.map(
+          (note) =>
+            `${cut(note.text)}${note.why ? ` (why: ${cut(note.why)})` : ""}${on(note.branch)}`,
+        ),
+      ["full", "compacted"],
+    ),
+    section(
+      "decided",
+      "decided by an agent while the user was away",
+      () =>
+        state.decided.map(
+          ({ text, undo, branch }) => `"${cut(text)}" (undo: ${quoted(undo)})${on(branch)}`,
+        ),
+      full,
+    ),
+    section(
+      "noted",
+      "noted at a compaction, not confirmed by the user",
+      () => notedLines(state, max),
+      ["full", "compacted"],
+    ),
+    section("running", "running", () =>
+      running().map(
         (item) =>
           `${item.kind} ${item.name}${on(item.branch)} ${age(item.since, now)} (${item.kind === "check" ? `pid ${item.ref}` : item.ref})`,
       ),
     ),
     section(
       "dirty",
-      checkout?.dirtyCount
-        ? [`${checkout.dirtyCount} file(s): ${oneLine(checkout.dirty.join(", "), max)}`]
-        : [],
+      "dirty",
+      () =>
+        checkout?.dirtyCount
+          ? [`${checkout.dirtyCount} file(s): ${oneLine(checkout.dirty.join(", "), max)}`]
+          : [],
       full,
     ),
-    section(
-      "failed",
+    section("failed", "failed", () =>
       state.trouble.map(
         (item) =>
           `${item.kind === "ci" ? `ci of #${item.pr}` : `${item.kind} ${item.name}`}${on(item.branch)}${sha(item.head)} ${age(item.at, now)} ago (row ${item.id})`,
@@ -374,7 +438,8 @@ const sections = (
     ),
     section(
       "done",
-      [
+      guarded(doneTitle, "done"),
+      () => [
         ...done.released.map(({ tag }) => `released ${tag}`),
         ...done.merged
           .toReversed()
@@ -384,14 +449,7 @@ const sections = (
       ],
       ["full", "compacted"],
     ),
-  ].map((each) =>
-    use === "full" && each.title === "done" && done.merged.length
-      ? {
-          ...each,
-          title: `done since ${done.since}${done.cut ? " (older rows not read)" : ""}: ${done.merged.length} merged${state.away ? `, ${fresh} new` : ""}`,
-        }
-      : each,
-  );
+  ];
 };
 
 /** The recap as lines, within its size. A section with nothing to say is left out. */
@@ -401,11 +459,12 @@ export const recapLines = (
   checkout: Checkout | null = null,
   compacted: Compacted = {},
 ): string[] => {
-  const shown = use === "compacted" ? afterSummary(state, compacted) : state;
+  // Where that fails it says again what the summary has.
+  const shown = use === "compacted" ? guarded(() => afterSummary(state, compacted), state) : state;
   const head =
     use === "full"
       ? [
-          `recap of ${state.session ? `session ${state.session}` : "the repository"}${checkout ? `, on ${checkout.branch ?? "(detached)"}${sha(checkout.head)}` : ""}`,
+          `recap of ${state.session ? `session ${state.session}` : "the repository"}${guarded(() => (checkout ? `, on ${checkout.branch ?? "(detached)"}${sha(checkout.head)}` : ""), "")}`,
         ]
       : [];
   const done = "answered, done or not true? workit catch-up --done <id>";
@@ -415,8 +474,8 @@ export const recapLines = (
         ...sections(shown, letters, checkout, use, compacted),
         ...(compacted.host ? hostSections(compacted.host, letters, state.now) : []),
       ],
-      shown.needsYou.length || (state.session && shown.noted.length) ? [done] : [],
-      state.done.cut,
+      shown.needsYou?.length || (state.session && shown.noted?.length) ? [done] : [],
+      state.done?.cut,
     );
   let lines: string[] = [];
   for (const [entries, letters] of ROOMS) {
@@ -432,7 +491,7 @@ export const recapLines = (
             ],
       );
     const tail = [
-      ...(shown.needsYou.length || (use !== "brief" && state.session && shown.noted.length)
+      ...(shown.needsYou?.length || (use !== "brief" && state.session && shown.noted?.length)
         ? [done]
         : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),

@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit doctor` no longer fails in a folder outside git, such as your home folder right after an upgrade: that it matches no workspace is an `info` line there. Workspaces inside one another, where the narrower one wins on purpose, are listed only inside a workspace; two that tie are still named everywhere (#1390)
 - With `models.whenUsedUp: off` Workit advises no other model, on any host: the notes to the agent, `workit models show` and `workit doctor` say in Workit's own words which limit is reached, until when, and `workit models clear`, without the host's sentence. `/workit-next-model` says that it is switched off when you named no second model. One that you named for a role is still used (#1390)
 - When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
+- What you said you will do yourself is not asked again: it leaves **Needs you**, and the agent is told once not to list it. The agent says so with a line in its answer, or you run `workit catch-up --user-does <id>`; `--due 2027-01-31` (or `3d`, `friday`) brings it back once, shortly before. When a list names the same command or path as something you answered or do yourself, or brings it again in the same words, the agent hears it with your next message and can close the repeat; until then you see it (#1396)
+- After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
 
 ## [4.2.0] - 2026-12-25
 

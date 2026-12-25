@@ -9,7 +9,7 @@ import { awayGoesDir, readAway, type Away } from "../catch-up-away";
 import { currentBranch } from "../git/rev";
 import { stepCount } from "../ledger-queries";
 import { clockOf, configuredLocale, wordsFor } from "../catch-up-words";
-import { quoted, shortId, waitingInSession } from "../needs-you";
+import { asksInSession, quoted, shortId, waitingInSession, type OpenAsk } from "../needs-you";
 import { resolveStore } from "../store/paths";
 import { freePieces } from "./free-pieces";
 import { isRecord } from "./hosts/fields";
@@ -152,10 +152,15 @@ const goOn = (pieces: readonly string[]): string =>
     ? `Go on with ${pieces.join(", then ")}.`
     : "No slice or recorded step is free: go on with an issue the user named, if there is one, else end your turn.";
 
+/** What a piece may wait for: an answer, or something that the person does themselves. */
+const blocking = (cwd: string, session: string): OpenAsk[] => {
+  const read = asksInSession(cwd, session);
+  return read.ok ? [...read.value.open, ...read.value.theirs] : [];
+};
+
 /** What is parked in `session`, and what goes on without the person. */
 export const wayOn = (cwd: string, session: string): string => {
-  const open = waitingInSession(cwd, session);
-  return goOn(freePieces(cwd, session, open.ok ? open.value : []));
+  return goOn(freePieces(cwd, session, blocking(cwd, session)));
 };
 
 /** The piece that a question of this checkout is about; null on the trunk, where nobody can tell. */
@@ -191,7 +196,7 @@ export function parkQuestions(input: HookInput, questions: unknown): string | nu
       ...(open.recommend ? [] : ['--recommend "<answer>"']),
       ...(open.piece ? [] : ["--piece <what it blocks>"]),
     ];
-    const pieces = freePieces(input.cwd, at.session, read.value);
+    const pieces = freePieces(input.cwd, at.session, blocking(input.cwd, at.session));
     return [
       `${since} Parked for them as ${ids}${parked.every(({ recommend }) => recommend) ? " with your recommendation" : ""}.`,
       ...(open && missing
@@ -245,7 +250,7 @@ export function awayStop(input: HookInput): Extract<HookDecision, { kind: "conti
     const read = waitingInSession(input.cwd, at.session);
     if (!read.ok) return null;
     const next = read.value.find(({ via, item }) => via !== "text" && !goes.items.includes(item));
-    const pieces = next ? freePieces(input.cwd, at.session, read.value) : [];
+    const pieces = next ? freePieces(input.cwd, at.session, blocking(input.cwd, at.session)) : [];
     if (!next || !pieces.length) return null;
     const steps = stepCount(input.cwd, at.session);
     if (!steps.ok || steps.value <= (goes.steps[at.store] ?? -1)) return null;
