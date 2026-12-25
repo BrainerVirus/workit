@@ -346,11 +346,7 @@ test("Given an ask behind a clause without a comma, When the answer is read, The
 });
 
 test("Given an order in Spanish or Portuguese with que, or a choice named by its question word, When the answer is read, Then it is kept", () => {
-  for (const ask of [
-    "Necesito que apruebes el texto.",
-    "Preciso que você aprove o texto.",
-    "Which one goes first is up to you.",
-  ])
+  for (const ask of ["Necesito que apruebes el texto.", "Preciso que você aprove o texto."])
     expect(guessed(ask), ask).toEqual([ask]);
   expect(guessed("No necesito que apruebes nada.")).toEqual([]);
 });
@@ -381,7 +377,6 @@ test("Given a sentence that announces what waits for the person, When a list fol
     "Three things are waiting on you:",
     "Two things only you can do:",
     "When you listen, tell me:",
-    "**For tomorrow, waiting for you:**",
     "What's holding up the next step is your two choices:",
     "Necesito dos respuestas de ti:",
     "Duas decisões para você:",

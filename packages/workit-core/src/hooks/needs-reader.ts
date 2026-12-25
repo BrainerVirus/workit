@@ -20,7 +20,7 @@ export type Ask = {
 export type AskList = { asks: Ask[]; own?: true; unsure?: Ask[] };
 
 const HEADING =
-  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|waiting (?:on|for) you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?|choices?|answers?)(?: (?:that )?i(?: still)? need from| for) you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/i;
+  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?|choices?|answers?)(?: (?:that )?i(?: still)? need from| for) you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/i;
 /** Of these only the list that the contract asks for, which has all that is open. */
 const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
@@ -99,7 +99,7 @@ const LEADS: readonly RegExp[] = [
   ),
   new RegExp(String.raw`\byou(?: still| also)? (?:need|have) to do (?:[a-z]+ )?${COUNTED}\b`, "i"),
   new RegExp(String.raw`\b(?:is|are)(?: still)? your (?:[a-z]+ )?${COUNTED}\b`, "i"),
-  /(?:^|[,;.] ?)(?:please |just )?(?:tell me|dime|me diga|(?:still |also )?(?:waiting|pending|open) (?:for|on) you)\W*$/iu,
+  /(?:^|[,;.] ?)(?:please |just )?(?:tell me|dime|me diga)\W*$/iu,
   /(?<!\p{L})(?:(?:necesito|falta[n]?|espero|preciso)(?!\p{L})[^.?!:]{0,40}(?:de ti|tuy[ao]s?|tus? (?:respuestas?|decisi[oó]n(?:es)?)|de você|suas? (?:respostas?|decis(?:ão|ões)))|(?:cosas|preguntas|decisiones|pasos|coisas|perguntas|decisões|passos)(?!\p{L})[^.?!:]{0,30}(?:para ti|te esperan?|solo tú|de tu lado|para você|esperam você|só você))(?!\p{L})/iu,
 ];
 /** Longer than this no sentence announces a list. */
