@@ -409,6 +409,14 @@ const registerOpencode = (home: string) => {
   );
 };
 
+// Both follow the running CLI, whatever version the manifests say: `upgrade` takes
+// every part to the newest version all of them have, so a host above the CLI's
+// published version would read "ahead, not taken back".
+const LATEST = pkg.version;
+const OLDER = `${Number(LATEST.split(".")[0]) - 1}.0.0`;
+const hostLine = (versions: string, status: string) =>
+  new RegExp(` opencode +${versions.replaceAll(".", "\\.")} +${status}\\n`);
+
 test("given --check with OpenCode, then the installed version and the outdated flag come from opencode api plugin.list", async () => {
   const t = setup(undefined, { locale: "en", updates: "prompt" });
   registerOpencode(t.home);
@@ -417,13 +425,13 @@ test("given --check with OpenCode, then the installed version and the outdated f
     home: t.home,
     env: t.env,
     run: opencodeService(
-      { version: "8.44.0", outdated: true },
-      { "@workit-dev/cli": pkg.version, "@workit-dev/opencode": "8.44.1" },
+      { version: OLDER, outdated: true },
+      { "@workit-dev/cli": pkg.version, "@workit-dev/opencode": LATEST },
     ),
     out: { write: (text: string) => void (out += text) },
   };
   expect(await runUpgradeCommand(["--check"], deps)).toBe(0);
-  expect(out).toMatch(/ opencode +8\.44\.0 -> 8\.44\.1 +update available\n/);
+  expect(out).toMatch(hostLine(`${OLDER} -> ${LATEST}`, "update available"));
   expect(out).not.toContain("installed version unknown");
   // Same version on the registry, but OpenCode says the plugin is outdated.
   out = "";
@@ -431,16 +439,16 @@ test("given --check with OpenCode, then the installed version and the outdated f
     await runUpgradeCommand(["--check", "--json"], {
       ...deps,
       run: opencodeService(
-        { version: "8.44.0", outdated: true },
-        { "@workit-dev/cli": pkg.version, "@workit-dev/opencode": "8.44.0" },
+        { version: LATEST, outdated: true },
+        { "@workit-dev/cli": pkg.version, "@workit-dev/opencode": LATEST },
       ),
     }),
   ).toBe(0);
   expect(JSON.parse(out).components).toContainEqual({
     component: "opencode",
     package: "@workit-dev/opencode",
-    installed: "8.44.0",
-    latest: "8.44.0",
+    installed: LATEST,
+    latest: LATEST,
     status: "update",
   });
 });
@@ -449,12 +457,12 @@ test("given --check where every probe takes 1 s, then the probes run at once beh
   const t = setup(undefined, { locale: "en", updates: "prompt" });
   registerOpencode(t.home);
   const run = opencodeService(
-    { version: "8.44.1" },
+    { version: LATEST },
     {
       "@workit-dev/cli": pkg.version,
-      "@workit-dev/opencode": "8.44.1",
-      "@workit-dev/codex": "8.44.1",
-      "@workit-dev/claude-code": "8.44.1",
+      "@workit-dev/opencode": LATEST,
+      "@workit-dev/codex": LATEST,
+      "@workit-dev/claude-code": LATEST,
     },
   );
   let probes = 0;
@@ -487,7 +495,7 @@ test("given --check where every probe takes 1 s, then the probes run at once beh
   expect(probes).toBeGreaterThanOrEqual(4);
   expect(Date.now() - began).toBeLessThan(3_000);
   expect(labels).toEqual(["Checking 4 hosts"]);
-  expect(out).toMatch(/ opencode +8\.44\.1 -> 8\.44\.1 +current\n/);
+  expect(out).toMatch(hostLine(`${LATEST} -> ${LATEST}`, "current"));
 });
 
 test("given --set-updates, then config.json keeps its other keys; a bad mode is a usage error", async () => {
