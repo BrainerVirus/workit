@@ -1,0 +1,446 @@
+// A session whose subscription is used up goes on with the next model of
+// `models.lead` (docs/specs/smart-breaks.md, "Before a usage limit"). The
+// events, frames and errors are the ones opencode 2.6.7 gave an isolated server.
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { clearExhausted, exhaustedProviders } from "@/packages/workit-core/src/core/model-fallback";
+import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
+import { fakeHost } from "./fake-host";
+
+const OPUS = { providerID: "claude-agent", id: "opus" };
+const GPT = { providerID: "openai", id: "gpt-6", variant: "high" };
+const GLM = { providerID: "other", id: "glm-5" };
+const LEADS = ["claude-agent/opus", "openai/gpt-6#high", "other/glm-5"];
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+const saved = { ...process.env };
+const KEYS = ["WORKIT_CONFIG_DIR", "WORKIT_CONFIG", "WORKIT_STATE_DIR"] as const;
+type Held = { at: number; run: () => void };
+let held: Held[] = [];
+let spies: { mockRestore: () => void }[] = [];
+let stops: (() => void)[] = [];
+let dir = "";
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 40; turn += 1) await new Promise((done) => setImmediate(done));
+};
+/** Time goes by, five minutes at a time, as a timer sees it. */
+const pass = async (ms: number): Promise<void> => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    setSystemTime(new Date(Math.min(end, Date.now() + 5 * MINUTE)));
+    const due = held.filter(({ at }) => at <= Date.now());
+    held = held.filter(({ at }) => at > Date.now());
+    for (const { run } of due) run();
+    await settle();
+  }
+};
+beforeEach(() => {
+  // Noon, so that a reset some hours later is the same day.
+  setSystemTime(new Date(new Date().setHours(12, 0, 0, 0)));
+  held = [];
+  const [real, clear] = [globalThis.setTimeout, globalThis.clearTimeout];
+  spies = [
+    spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms = 0) => {
+      if (ms < 1_000) return real(run, ms);
+      const timer = { at: Date.now() + ms, run, unref() {}, ref() {} };
+      held.push(timer);
+      return timer;
+    }) as never),
+    spyOn(globalThis, "clearTimeout").mockImplementation((timer?: unknown) => {
+      held = held.filter((each) => each !== timer);
+      if (typeof (timer as Held | undefined)?.run !== "function") clear(timer as never);
+    }),
+  ];
+  dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-next-model-")));
+  delete process.env.WORKIT_CONFIG;
+  process.env.WORKIT_CONFIG_DIR = dir;
+  process.env.WORKIT_STATE_DIR = path.join(dir, "state");
+});
+afterEach(() => {
+  for (const spy of spies.splice(0)) spy.mockRestore();
+  setSystemTime();
+  for (const stop of stops.splice(0)) stop();
+  cleanup();
+  for (const key of KEYS)
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  rmSync(dir, { recursive: true, force: true });
+});
+
+type Host = Awaited<ReturnType<typeof fakeHost>>;
+const set = (whenUsedUp: string | undefined, lead: string[] = LEADS) =>
+  writeFileSync(
+    path.join(dir, "workspaces.json"),
+    JSON.stringify({ models: { lead: { opencode: lead }, whenUsedUp } }),
+  );
+const boot = async (root: string, chosen?: Record<string, unknown>): Promise<Host> => {
+  const host = await fakeHost(root, LEAD, OPUS);
+  Object.assign(host.state, { others: [GPT, GLM], chosen });
+  stops.push(host.stop);
+  return host;
+};
+const inHours = (hours: number) => Math.floor((Date.now() + hours * HOUR) / 1000);
+/** What Claude Code says beside an answer. */
+const claude = (five: number, week = 0.4, reset = inHours(2)) => ({
+  rateLimit: {
+    status: "allowed",
+    unifiedWindows: {
+      five_hour: { utilization: five, resetsAt: reset },
+      seven_day: { utilization: week, resetsAt: inHours(70) },
+    },
+  },
+});
+/** One answered request of a run. */
+const step = async (
+  host: Host,
+  model: object,
+  tokens: number,
+  native?: object,
+  sessionID = LEAD,
+) => {
+  const cache = { read: tokens - 100, write: 0 };
+  await host.emit("session.step.started", { sessionID, model, started: Date.now() });
+  await host.emit("session.step.ended", {
+    sessionID,
+    finish: "stop",
+    tokens: { input: 10, output: 90, reasoning: 0, cache },
+    native,
+  });
+  await settle();
+};
+const begin = (host: Host) => {
+  host.state.time = { created: 1, updated: Date.now(), busy: Date.now() };
+  return host.emit("session.execution.started", { sessionID: LEAD });
+};
+const end = async (host: Host, how = "succeeded", more: object = {}) => {
+  const now = Date.now();
+  host.state.time = { created: 1, updated: now, busy: now - 5, idle: now };
+  host.state.outcome = how;
+  await host.emit(`session.execution.${how}`, { sessionID: LEAD, ...more });
+  await settle();
+};
+const claudeLimit = (hours = 2) => ({
+  type: "provider.quota",
+  message: "You've hit your 5-hour limit",
+  response: { body: JSON.stringify({ rateLimitType: "five_hour", resetsAt: inHours(hours) }) },
+});
+const codexLimit = (hours: number) => ({
+  type: "provider.quota",
+  message: "The usage limit has been reached",
+  status: 429,
+  response: {
+    body: JSON.stringify({ error: { type: "usage_limit_reached", resets_at: inHours(hours) } }),
+  },
+});
+/** The host tells of the change that was just asked for. */
+const heard = (host: Host) =>
+  host.emit("session.model.selected", { sessionID: LEAD, model: host.state.switched.at(-1) });
+const lines = (host: Host) => host.state.sent.map(({ description }) => description);
+
+test("Given `auto` and a large session near its limit, Then one compaction before it, the refused request goes on with the next named model, and after the reset, in a pause, the session is back", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.89));
+  expect(host.state.compacted).toEqual([]);
+  await step(host, OPUS, 400_000, claude(0.91));
+  await step(host, OPUS, 400_000, claude(0.92));
+  // Before the next request of the same run: the limit may not wait for its end.
+  expect(host.state.compacted).toEqual([{ sessionID: LEAD, delivery: "steer" }]);
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: "## Objective" });
+  await end(host);
+  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)[0]).toContain("claude-agent has used 91% of its 5-hour window");
+  expect(lines(host)[0]).toContain("openai/gpt-6");
+
+  await begin(host);
+  expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: true, delay: 0 } as never);
+  expect(host.state.switched).toEqual([GPT]);
+  await heard(host);
+  await step(host, GPT, 90_000);
+  await end(host);
+  expect(lines(host)).toHaveLength(2);
+  expect(lines(host)[1]).toMatch(/claude-agent\/opus is used up until 14:00.*openai\/gpt-6/u);
+
+  await pass(HOUR);
+  expect(host.state.switched).toEqual([GPT]);
+  await pass(HOUR + 6 * MINUTE);
+  expect(host.state.switched).toEqual([GPT, OPUS]);
+  await heard(host);
+  expect(lines(host)).toHaveLength(3);
+  expect(lines(host)[2]).toContain("back on it");
+  await pass(5 * HOUR);
+  expect(host.state.switched).toHaveLength(2);
+  expect(host.state.sent.every(({ resume }) => resume === false)).toBe(true);
+  expect(host.state.compacted).toHaveLength(1);
+});
+
+test("Given the reset came while the person works, Then the session comes back only once nothing was asked for some minutes and no helper runs", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit(1));
+  await heard(host);
+  await end(host);
+  await pass(58 * MINUTE);
+  for (let turn = 0; turn < 4; turn += 1) {
+    await begin(host);
+    await step(host, GPT, 90_000);
+    await end(host);
+    await pass(3 * MINUTE);
+  }
+  expect(host.state.switched).toEqual([GPT]);
+  const busy = { created: Date.now(), updated: Date.now(), busy: Date.now() };
+  host.state.children = [{ id: "ses_child", agent: "general", title: "t", time: busy }];
+  await pass(4 * MINUTE);
+  expect(host.state.switched).toEqual([GPT]);
+  host.state.children = [];
+  await pass(11 * MINUTE);
+  expect(host.state.switched).toEqual([GPT, OPUS]);
+});
+
+test.each([["auto"], ["ask"]])(
+  "Given `%s` and no second model in `models.lead`, Then one plain line names the setting and nothing else changes",
+  async (mode) => {
+    set(mode, ["claude-agent/opus"]);
+    const { root } = standingRepo();
+    const host = await boot(root);
+    for (const used of [0.91, 0.95]) {
+      await begin(host);
+      await step(host, OPUS, 400_000, claude(used));
+      await end(host);
+    }
+    await begin(host);
+    expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
+    await end(host, "failed", { error: claudeLimit() });
+    expect(lines(host)).toHaveLength(1);
+    expect(lines(host)[0]).toContain("models.lead");
+    expect([host.state.switched, host.state.compacted]).toEqual([[], []]);
+  },
+);
+
+test("Given `ask`, which is the default, Then one line with the choice, before the limit or at it, and never two; given `off`, Then none", async () => {
+  set(undefined);
+  const { root } = standingRepo();
+  const early = await boot(root);
+  await begin(early);
+  await step(early, OPUS, 400_000, claude(0.93));
+  await end(early);
+  await begin(early);
+  expect(await early.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
+  await end(early, "failed", { error: claudeLimit() });
+  expect(lines(early)).toHaveLength(1);
+  expect(lines(early)[0]).toMatch(/\/compact.*openai\/gpt-6.*models\.whenUsedUp=auto/u);
+  expect([early.state.switched, early.state.compacted]).toEqual([[], []]);
+
+  const { root: second } = standingRepo();
+  const late = await boot(second);
+  for (let turn = 0; turn < 2; turn += 1) {
+    await begin(late);
+    await late.refuse(OPUS, claudeLimit());
+    await end(late, "failed", { error: claudeLimit() });
+  }
+  expect(lines(late)).toHaveLength(1);
+  expect(lines(late)[0]).toMatch(/used up until 14:00.*openai\/gpt-6/u);
+
+  set("off");
+  const { root: third } = standingRepo();
+  const none = await boot(third);
+  await begin(none);
+  await step(none, OPUS, 400_000, claude(0.99));
+  await none.refuse(OPUS, claudeLimit());
+  await end(none, "failed", { error: claudeLimit() });
+  expect([lines(none), none.state.switched, none.state.compacted]).toEqual([[], [], []]);
+});
+
+test("Given the person changes the model by hand, Then it stays, also after the reset, until the next limit", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  await end(host);
+  host.state.chosen = GLM;
+  await host.emit("session.model.selected", { sessionID: LEAD, model: GLM });
+  await pass(3 * HOUR);
+  await begin(host);
+  await step(host, GLM, 90_000);
+  await end(host);
+  await pass(HOUR);
+  expect(host.state.switched).toEqual([GPT]);
+  await begin(host);
+  expect(await host.refuse(GLM, { type: "provider.quota", message: "spent" })).toMatchObject({
+    retry: true,
+  });
+  expect(host.state.switched).toEqual([GPT, OPUS]);
+});
+
+test("Given every named model is used up, Then each is tried once, the person is told once, and the first one that is free again takes over", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  const other = { type: "provider.quota", message: "spent", retryAfterMs: 9 * HOUR };
+  await begin(host);
+  expect(await host.refuse(OPUS, claudeLimit())).toMatchObject({ retry: true });
+  await heard(host);
+  expect(await host.refuse(GPT, codexLimit(4), 3)).toMatchObject({ retry: true });
+  await heard(host);
+  expect(await host.refuse(GLM, other, 4)).toEqual({ retry: false });
+  await end(host, "failed", { error: other });
+  for (let turn = 0; turn < 3; turn += 1) {
+    await begin(host);
+    expect(await host.refuse(GLM, other)).toEqual({ retry: false });
+    await end(host, "failed", { error: other });
+  }
+  expect(host.state.switched).toEqual([GPT, GLM]);
+  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)[0]).toMatch(/no model of models\.lead.*14:00/u);
+  await pass(2 * HOUR + 6 * MINUTE);
+  expect(host.state.switched).toEqual([GPT, GLM, OPUS]);
+});
+
+test("Given the next model refuses for another reason, Then the one after it is tried, once; the same fault on the person's own model is left alone", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  const fault = { type: "provider.auth", message: "Sign in again", status: 401 };
+  await begin(host);
+  expect(await host.refuse(OPUS, fault)).toEqual({ retry: false });
+  expect(host.state.switched).toEqual([]);
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  expect(await host.refuse(GPT, fault, 3)).toMatchObject({ retry: true });
+  await heard(host);
+  expect(await host.refuse(GLM, fault, 4)).toEqual({ retry: false });
+  expect(host.state.switched).toEqual([GPT, GLM]);
+});
+
+test("Given a restart while the session is on the other model, Then it still comes back, and a second start changes nothing", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const first = await boot(root);
+  await begin(first);
+  await first.refuse(OPUS, claudeLimit());
+  await end(first);
+  void first.stop();
+  held = [];
+  await pass(HOUR);
+  const host = await boot(root, GPT);
+  host.state.time = { created: 1, updated: 2, busy: Date.now() - HOUR, idle: Date.now() - HOUR };
+  await settle();
+  await pass(30 * MINUTE);
+  expect(host.state.switched).toEqual([]);
+  await pass(HOUR);
+  expect(host.state.switched).toEqual([OPUS]);
+  void host.stop();
+  const again = await boot(root, OPUS);
+  await pass(HOUR);
+  expect(again.state.switched).toEqual([]);
+});
+
+test("Given two windows, Then the session is tidied up once and comes back after the later reset", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.95, 0.98));
+  await step(host, OPUS, 400_000, claude(0.96, 0.99));
+  expect(host.state.compacted).toHaveLength(1);
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  await end(host);
+  await pass(2 * HOUR + 10 * MINUTE);
+  expect(host.state.switched).toEqual([GPT, OPUS]);
+  await heard(host);
+  await begin(host);
+  const week = { rateLimitType: "seven_day", resetsAt: inHours(60) };
+  await host.refuse(OPUS, { ...claudeLimit(), response: { body: JSON.stringify(week) } });
+  await heard(host);
+  await end(host);
+  await pass(59 * HOUR);
+  expect(host.state.switched).toEqual([GPT, OPUS, GPT]);
+  await pass(2 * HOUR);
+  expect(host.state.switched).toEqual([GPT, OPUS, GPT, OPUS]);
+});
+
+test("Given a week at 95%, Then it is not near: a hundredth of it is far more than one of five hours", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.5, 0.95));
+  expect(host.state.compacted).toEqual([]);
+  await step(host, OPUS, 400_000, claude(0.5, 0.97));
+  expect(host.state.compacted).toHaveLength(1);
+});
+
+test("Given a helper that hits the limit, Then neither it nor the session is moved; its reading counts for the session", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  expect(await host.refuse(OPUS, claudeLimit(), 2, "ses_child")).toEqual({ retry: false });
+  expect([host.state.switched, exhaustedProviders()]).toEqual([[], []]);
+  await step(host, OPUS, 400_000, claude(0.94), "ses_child");
+  expect(host.state.compacted).toEqual([]);
+  await step(host, OPUS, 400_000);
+  expect(host.state.compacted).toHaveLength(1);
+});
+
+test("Given a compaction that the limit refuses, Then the session moves, and that request is not sent again: the host would ask the old model", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await host.compaction([]);
+  expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
+  expect(host.state.switched).toEqual([GPT]);
+  await heard(host);
+  await host.request([]);
+  // The next request is refused as well: now it goes on.
+  expect(await host.refuse(GPT, codexLimit(3))).toMatchObject({ retry: true });
+});
+
+test("Given a session that reached its limit without a warning, Then it is tidied up on the next model, where it is large", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  await step(host, GPT, 400_000);
+  await step(host, GPT, 400_000);
+  expect(host.state.compacted).toEqual([{ sessionID: LEAD, delivery: "steer" }]);
+});
+
+test("Given ChatGPT's own frame, Then it is read like Claude's numbers", async () => {
+  set("auto", ["openai/gpt-6", "claude-agent/opus"]);
+  const { root } = standingRepo();
+  const host = await boot(root, GPT);
+  await begin(host);
+  const primary = { used_percent: 92, window_minutes: 300, reset_at: inHours(3) };
+  await host.frame({ type: "codex.rate_limits", rate_limits: { primary, secondary: null } });
+  await step(host, GPT, 400_000);
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: "" });
+  await end(host);
+  expect(host.state.compacted).toHaveLength(1);
+  expect(lines(host)[0]).toContain("openai has used 92% of its 5-hour window");
+});
+
+test("Given a mark that the person ends early, Then the session comes back in the next pause", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  await end(host);
+  clearExhausted("claude-agent");
+  await pass(15 * MINUTE);
+  expect(host.state.switched).toEqual([GPT, OPUS]);
+});

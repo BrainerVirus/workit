@@ -61,6 +61,11 @@ export const fakeHost = async (
     outcome: "succeeded",
     sent: [] as Sent[],
     compacted: [] as { sessionID: string; delivery?: string }[],
+    /** The model the session was put on, by anybody; without one it runs on the default. */
+    chosen: undefined as Record<string, unknown> | undefined,
+    /** Models the server has besides its default. */
+    others: [] as { providerID: string; id: string }[],
+    switched: [] as Record<string, unknown>[],
     ...known,
   };
   let deliver: (event: unknown) => void = () => {};
@@ -74,7 +79,7 @@ export const fakeHost = async (
     time: state.time,
     outcome: state.outcome,
     location: { directory: root },
-    ...(id === lead ? {} : { parentID: lead }),
+    ...(id === lead ? { model: state.chosen } : { parentID: lead }),
   });
   const stop = await definition.setup({
     location: { directory: root },
@@ -90,10 +95,17 @@ export const fakeHost = async (
         state.compacted.push(call);
         return { id: `msg_break_${state.compacted.length}` };
       },
+      switchModel: async ({ model: next }: { model: Record<string, unknown> }) => {
+        state.switched.push(next);
+        state.chosen = next;
+      },
     },
     model: {
       list: async () => ({
-        data: [{ ...state.model, limit: { context: state.window, output: 8_000 } }],
+        data: [state.model, ...state.others].map((one) => ({
+          ...one,
+          limit: { context: state.window, output: 8_000 },
+        })),
       }),
     },
     skill: domain,
@@ -146,6 +158,20 @@ export const fakeHost = async (
     },
     prompt: async (text: string, messageID: string, delivery = "steer") =>
       hooks.get("session.prompt")!({ sessionID: lead, messageID, prompt: { text }, delivery }),
+    /** A request that the provider refused; the event as the plugin leaves it. */
+    refuse: async (
+      ran: Record<string, unknown>,
+      error: Record<string, unknown>,
+      attempt = 2,
+      sessionID = lead,
+    ) => {
+      const event = { sessionID, model: ran, error, attempt, decision: { retry: false } };
+      await hooks.get("session.retry")!(event);
+      return event.decision;
+    },
+    /** A frame that the provider's websocket sent. */
+    frame: async (frame: object) =>
+      hooks.get("session.experimental.ws.receive")!({ frame: JSON.stringify(frame) }),
     idle: async (background: unknown[] = []) =>
       hooks.get("session.experimental.idle")?.({ sessionID: lead, background }),
     shellCall: async (id: string, input: Record<string, unknown>) =>

@@ -74,6 +74,8 @@ import {
   type SwitchNotices,
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
+import { createNextModel } from "./model-next";
+import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
 import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
@@ -217,6 +219,16 @@ const setup = async (ctx: Context): Promise<() => void> => {
       return session && sameWorkspace(root, session.directory) ? session : null;
     },
     hostWork.of,
+  );
+  const nextModel = createNextModel(
+    ctx,
+    root,
+    async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    (sessionID) => childRuns(ctx, sessionID),
+    breaks,
   );
   const away = createAway(root);
   const contextTool = createContextTool();
@@ -677,6 +689,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     await requests.typed(sessionID, event.prompt.text, String(event.messageID));
   });
   await ctx.session.hook("context", async (event) => {
+    nextModel.asks(String(event.sessionID), false);
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
     const alone = withoutLines(event.messages);
@@ -720,6 +733,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   };
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
+    nextModel.asks(sessionID, true);
     const session = await sessionFacts(ctx, sessionID);
     withoutLines(event.messages);
     // The copy it has, then a fresh one: the history shrinks.
@@ -739,6 +753,23 @@ const setup = async (ctx: Context): Promise<() => void> => {
     );
   } catch {
     // An older host has no such hook.
+  }
+  try {
+    await ctx.session.hook("retry", nextModel.onRetry);
+    // Only OpenAI's answers say it here; the request beside them, with its login, is not looked at.
+    const openai = { providerID: "openai" };
+    await ctx.session.hook(
+      "http.response",
+      ({ response }) => nextModel.read(openai.providerID, codexHeaders(response.headers)),
+      openai,
+    );
+    await ctx.session.hook(
+      "experimental.ws.receive",
+      ({ frame }) => nextModel.read(openai.providerID, codexFrame(frame)),
+      openai,
+    );
+  } catch {
+    // An older host lacks one of them: then a run ends at its limit, as before.
   }
   try {
     await ctx.rpc.register(PANEL_RPC, {
@@ -779,7 +810,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
           hostWork.onEvent(event);
           breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
-          void observeChildLimit(root, event, sessionPort, spawnNotes);
+          void observeChildLimit(root, event, sessionPort, spawnNotes).then(() =>
+            nextModel.onFailed(event),
+          );
+          nextModel.onEvent(event);
           try {
             await lifecycle.handleEvent(event);
           } catch {
@@ -808,9 +842,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
     }
   })();
   void breaks.resume();
+  void nextModel.resume();
   return () => {
     subscription.abort();
     breaks.stop();
+    nextModel.stop();
     stopRoleAgents();
   };
 };

@@ -126,7 +126,7 @@ const mayRetry = ({ at = 0, fails = 0 }: BreakState, answered: number, now: numb
 
 /** The state with the break that begins now, as a failure until `breakDone`: written first, so a crash in it counts too. */
 export const breakBegins = (
-  { idle, tokens, since }: BreakFacts,
+  { idle, tokens, since }: Pick<BreakFacts, "idle" | "tokens" | "since">,
   state: BreakState,
   now: number,
 ): BreakState => ({
@@ -191,9 +191,10 @@ const isState = (value: unknown): value is BreakState =>
     return part === undefined || typeof part === "number";
   });
 
-const stateFile = (input: HookInput): string | null => {
+/** What Workit keeps of one session, beside its marker; null outside a workspace. */
+export const sessionStateFile = (input: HookInput, kind: "break" | "next"): string | null => {
   const at = personSession(input);
-  return at && `${sessionMarkerFile(input, at.session, at.store)}.break`;
+  return at && `${sessionMarkerFile(input, at.session, at.store)}.${kind}`;
 };
 
 /**
@@ -202,7 +203,7 @@ const stateFile = (input: HookInput): string | null => {
  * where that is possible: else it would count so for ever.
  */
 export const readBreak = (input: HookInput): BreakState => {
-  const file = stateFile(input);
+  const file = sessionStateFile(input, "break");
   if (!file) return {};
   try {
     const state: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -218,7 +219,7 @@ export const readBreak = (input: HookInput): BreakState => {
 /** False when it cannot be kept: then there is no break, since nobody could tell that it was. */
 export const writeBreak = (input: HookInput, state: BreakState): boolean => {
   try {
-    const file = stateFile(input);
+    const file = sessionStateFile(input, "break");
     if (!file) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(state));
