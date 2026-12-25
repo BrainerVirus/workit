@@ -437,6 +437,7 @@ test("Given a step of a time to come, a wish not to act, a pointer or a letter t
     "After the paint dries I'll open the film here for you to watch.",
     "Please don't close the valve before then.",
     "Nothing for you to do yet.",
+    "**Still waiting on you:**",
     "Something you need to know first: the hull leaks.",
     "The old form stays beside it in case you need to go back.",
     "| Step | Needs you |\n|---|---|\n| paint | no |",

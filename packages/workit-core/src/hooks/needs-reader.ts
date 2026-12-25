@@ -25,6 +25,8 @@ const HEADING =
 const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
 const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
+/** A line that says of nothing that it waits; what stood under it was more often settled than open. */
+const BARE_WAITS = /^\W*(?:still |also )?(?:waiting|pending|open) (?:on|for) you\W*$/i;
 /** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
 const BARE_OTHER =
   /^[^\p{L}\p{N}?¿*+•-]{0,20}(?:te necesita|precisa de você)[^\p{L}\p{N}?]{0,20}(?:\d+[^\p{L}\p{N}?]{0,20})?$/iu;
@@ -691,7 +693,7 @@ export const readSentences = (text: string, mask = same): Ask[] => {
   const quiet = NOTHING_WAITS.test(lines.join("\n").replace(QUOTED, "…"));
   const paragraphs = lines
     // "**Needs you**: nothing" is no ask; with asks under it, readList has them.
-    .filter((line) => !HEADING.test(line) && !BARE_NEEDS_YOU.test(line))
+    .filter((line) => ![HEADING, BARE_NEEDS_YOU, BARE_WAITS].some((each) => each.test(line)))
     // The names of a table's columns ask nothing.
     .filter((line, at, all) => !TABLE_ROW.test(line) || !/^\s*\|[\s|:-]+$/.test(all[at + 1] ?? ""))
     .join("\n")
