@@ -1025,7 +1025,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ? ui.row({ gap: 4, my: -4, shrink: false, align: "center", ...more }, nodes)
       : null;
   /** The app's own small button does not show `pressed` on a lit row: its ground does. */
-  const held = (isHeld, button) => ui.box({ radius: 6, ...(isHeld ? { fill: "surface-press" } : {}) }, [button]);
+  const pressed = (isHeld, button) => ui.box({ radius: 6, ...(isHeld ? { fill: "surface-press" } : {}) }, [button]);
   const actsOf = (view, item, data, sessionId, mark) => {
     const { words } = data;
     const copy = copyOf(view, item, words);
@@ -1036,7 +1036,7 @@ module.exports = plugin.defineWindow((ctx) => {
       return actRow([
         copy,
         isReply(mark)
-          ? held(isReplying(sessionId, item.id), ui.button({
+          ? pressed(isReplying(sessionId, item.id), ui.button({
               key: `reply-${item.id}`,
               text: words.edit,
               size: "small",
@@ -1069,7 +1069,7 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => give(sessionId, item, act, words)),
         }),
       ),
-      held(isOpen, always
+      pressed(isOpen, always
         ? ui.button({
             key: `reply-${item.id}`,
             text: words.reply,
@@ -1261,32 +1261,25 @@ module.exports = plugin.defineWindow((ctx) => {
   // What is raised is drawn apart, and every frame of the window pays for it, also
   // those of a caret that blinks: so only while the light moves. The app draws
   // what is `matched` over the words until its spring has settled, which on a slow machine
-  // is long after: so the light is `matched` only as long as the tabs are raised.
+  // is long after. So before the tabs are lowered the light is drawn once as another one,
+  // which no transition holds; from there the next one starts.
   let lightAt;
   let lifted = false;
+  let held = false;
   let lower = null;
-  const goTo = (lit) => {
+  const lift = () => {
     if (lower) task.cancel(lower);
-    lightAt = lit;
-    changed.Fire();
-    lower = task.delay(LIFT, () => {
+    lower = task.delay(LIFT, async () => {
+      const own = lower;
+      held = false;
+      changed.Fire();
+      await task.wait();
+      // It moves again already.
+      if (lower !== own) return;
       lower = null;
       lifted = false;
       changed.Fire();
     });
-  };
-  /** Where the light is drawn now: one frame at its last place, raised, from which the app moves it. */
-  const lightOf = (tabs, lit, glides) => {
-    if (lit === lightAt) return lit;
-    if (!glides || !tabs.some(({ id }) => id === lightAt)) lightAt = lit;
-    else if (!lifted) {
-      lifted = true;
-      task.spawn(async () => {
-        await task.wait();
-        goTo(lit);
-      });
-    } else if (lower) task.defer(() => goTo(lit));
-    return lightAt;
   };
   /**
    * The tabs, with a light that goes to the one that is shown. The app draws what
@@ -1295,7 +1288,16 @@ module.exports = plugin.defineWindow((ctx) => {
    */
   const tabBar = (view, data, sessionId, lit) => {
     const glides = !still() && !narrow() && !(small.Get() && calm());
-    const light = lightOf(data.tabs, lit, glides);
+    if (lit !== lightAt) {
+      if (glides && lightAt !== undefined) {
+        lifted = true;
+        held = true;
+        task.defer(lift);
+      }
+      lightAt = lit;
+    }
+    // Lowered or in the transition; between the two it is the one that nothing holds.
+    const joins = glides && (held || !lifted);
     const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, gap: 6, align: "center" };
     const name = (text, own) =>
       ui.text(text, {
@@ -1307,15 +1309,15 @@ module.exports = plugin.defineWindow((ctx) => {
     const COUNT = { ...LABEL, color: "text-muted", tabular: true };
     const under = data.tabs.map(({ id, name: text, count }) =>
       ui.row({ ...place, key: `under-${id}`, role: "none" }, [
-        id === light
+        id === lit
           ? ui.box({
-              key: lifted ? "moving" : "light",
+              key: joins ? "light" : "still",
               pin: { left: 0, right: 0, top: 0, bottom: 0 },
               radius: 6,
               fill: isDark() ? "surface-2" : "surface-1",
               ...(isDark() ? {} : { border: "border-weak" }),
-              ...(glides && lifted
-                ? { matched: "workit-light", enter: id === lit ? `spring:${LIGHT}` : "none", exit: "none" }
+              ...(joins
+                ? { matched: "workit-light", enter: held ? `spring:${LIGHT}` : "none", exit: `spring:${LIGHT}` }
                 : { enter: "none", exit: "none" }),
             })
           : null,

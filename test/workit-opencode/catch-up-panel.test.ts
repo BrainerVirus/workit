@@ -1622,6 +1622,7 @@ test("Given a change that the server part tells, Then one of the windows asks, a
   for (const host of windows) expect(shown(host)).toStartWith("installer: tests | 40 min");
   // The light is at its tab.
   for (const host of windows) {
+    host.pass(1);
     await settle();
     host.pass(1);
   }
@@ -1734,28 +1735,30 @@ test("Given something that runs, Then its sign moves with one timer and without 
   expect(await moves()).toBe(false);
 });
 
-test("Given another tab, Then its content is there from the first frame without a fade, and the light takes part in the app's transition only while the tabs lie above it", async () => {
+test("Given another tab, Then its content is there from the first frame without a fade, and no transition holds the light any more when the tabs over it are lowered", async () => {
   const host = big();
-  const lights = () =>
-    all(host.draw("ses_a")).flatMap(({ props }) =>
-      props.key === "light" || props.key === "moving" ? [props.matched !== undefined] : [],
-    );
-  const raised = () => all(host.draw("ses_a")).some(({ props }) => props.raise);
   host.pass(1);
-  expect([lights(), raised()]).toEqual([[false], false]);
   for (const tab of ["now", "news", "needs", "news"]) {
     go(host, `tab-${tab}`);
+    /** How the light is drawn, step by step: raised or not, and which one it is. */
+    const seen: string[] = [];
     for (let step = 0; step < 8; step += 1) {
+      const nodes = all(host.draw("ses_a"));
       const view = keyed(host.draw("ses_a"), `view-${tab}`).props;
       expect([view.enter, view.exit].join()).not.toContain("fade");
-      expect(lights()).toEqual([raised()]);
-      await settle();
+      const light = nodes.find(({ props }) => props.key === "light" || props.key === "still")!;
+      const under = keyed(host.draw("ses_a"), `under-${tab}`);
+      expect(all(under)).toContain(light);
+      const now = `${nodes.some(({ props }) => props.raise) ? "raised" : "lowered"} ${light.props.matched ? "moves" : "still"}`;
+      if (seen.at(-1) !== now) seen.push(now);
       host.pass(0.1);
+      // The frame after it.
+      const next = all(host.draw("ses_a"));
+      const free = next.find(({ props }) => props.key === "still");
+      if (free) seen.push(`${next.some(({ props }) => props.raise) ? "raised" : "lowered"} still`);
+      await settle();
     }
-    expect([lights(), raised()]).toEqual([[false], false]);
-    expect(
-      all(keyed(host.draw("ses_a"), `under-${tab}`)).some(({ props }) => props.key === "light"),
-    ).toBe(true);
+    expect(seen).toEqual(["raised moves", "raised still", "lowered moves"]);
   }
 });
 
@@ -1941,8 +1944,9 @@ test("Given the tabs, Then they are raised only while the light moves: every fra
       while (rolls(host)[0] === "needs") host.pass(1);
     } else go(host, "tab-now");
     expect(raised()).toBe(1);
-    await settle();
     host.pass(0.6);
+    // The frame in which the light is let go.
+    await settle();
     expect(raised()).toBe(0);
   }
 });
@@ -2219,7 +2223,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "83356120f488db0ea7b470a2acc008ff98e76303eb2f6b3fab7fb0a390f72bec";
+const HASH = "95fdffb4e36e3760e878715fe8ac73b0e527abb5cd5e7e53ca2b6e41796e823d";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
