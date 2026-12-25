@@ -150,14 +150,20 @@ export type CatchUp = {
   ready: { pr: number; branch: string; title: string }[];
   /** What is begun and has not landed, newest first: open PRs and worktrees. */
   open: OpenPiece[];
-  /** Orders to the helpers that are still at work. */
+  /** The person's: a standing order with the id of a rule they confirmed, or marked `[user]`. */
   rules: Note[];
+  /** Orders to the helpers that are still at work: of a lead, never a rule of the person. */
+  orders: Note[];
   /** Decisions and rulings of pieces that have not landed, newest first. */
   decisions: Note[];
   /** What the agent chose while the person was away, newest first. */
   decided: (Note & { undo: string; isNew: boolean })[];
   /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
-  noted: (KeptNote & { isNew: boolean })[];
+  noted: (KeptNote & {
+    isNew: boolean;
+    /** A rule that a helper's session noted. In the words of an order it still counts: a lead passes the person's on. */
+    ofHelpers: boolean;
+  })[];
   /** What the ledger says of the PRs of that time, whichever session's; for links. */
   prs: PrFact[];
 };
@@ -515,8 +521,28 @@ const noteOf = (row: StoredRow, text: unknown, why: unknown): Note[] => {
     : [];
 };
 
-/** What is left of the orders: not cleared, and of a fanout with a piece that is not over. */
-const rulesIn = (rows: readonly StoredRow[], ended: ReadonlyMap<string, string>): Note[] => {
+/** The first six characters of each noted rule that the person confirmed. */
+const confirmedIn = (notes: readonly StoredRow[]): ReadonlySet<string> => {
+  const rules = new Set(notes.flatMap((row) => (row.kind === "rule" ? [str(row.item)] : [])));
+  return new Set(
+    notes.flatMap((row) =>
+      row.type === "record.dropped" && row.how === "confirmed" && rules.has(str(row.item))
+        ? [String(row.item).slice(0, 6)]
+        : [],
+    ),
+  );
+};
+
+/**
+ * What is left of the orders: not cleared, and of a fanout with a piece that is not
+ * over. One that names a rule the person confirmed, or is marked `[user]`, is theirs
+ * and outlives the fanout: better an order too many than a rule of theirs gone.
+ */
+const ordersIn = (
+  rows: readonly StoredRow[],
+  ended: ReadonlyMap<string, string>,
+  confirmed: ReadonlySet<string>,
+): Pick<CatchUp, "rules" | "orders"> => {
   const alive = new Set(
     rows.flatMap((row) =>
       row.type === "fanout.worktree.created" && (ended.get(row.branch ?? "") ?? "") <= row.at
@@ -533,14 +559,22 @@ const rulesIn = (rows: readonly StoredRow[], ended: ReadonlyMap<string, string>)
           order.fanout !== row.fanout || (str(row.target) !== null && order.id !== row.target),
       );
   }
+  const isRule = ({ what }: StoredRow): boolean =>
+    /\[user\]/i.test(str(what) ?? "") ||
+    (str(what)?.match(/\b[0-9a-f]{6}\b/g) ?? []).some((id) => confirmed.has(id));
   // Two fanouts may have the same order.
-  const texts = new Map(
-    active
-      .filter((order) => alive.has(str(order.fanout)))
-      .flatMap((order) => noteOf(order, order.what, null))
-      .map((note) => [note.text, note]),
-  );
-  return [...texts.values()].toReversed();
+  const once = (orders: readonly StoredRow[]): Note[] => [
+    ...new Map(
+      orders
+        .flatMap((order) => noteOf(order, order.what, null))
+        .toReversed()
+        .map((note) => [note.text, note]),
+    ).values(),
+  ];
+  return {
+    rules: once(active.filter(isRule)),
+    orders: once(active.filter((order) => !isRule(order) && alive.has(str(order.fanout)))),
+  };
 };
 
 /** The commit each branch ends at, of one git call: the local one, else origin's. */
@@ -801,7 +835,7 @@ const build = (
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
     open: openIn(rows, read.rows, over).map((each) => ({ ...each, title: nameOf(each.branch) })),
-    rules: rulesIn(rows, ended),
+    ...ordersIn(rows, ended, confirmedIn(read.notes)),
     decided: rows
       .filter((row) => row.type === "decided" && (counted(row.at) || sinceLeft(row.at)))
       .toReversed()
@@ -822,6 +856,7 @@ const build = (
         text: redactProse(note.text),
         why: prose(note.why),
         isNew: here === null ? counted(note.at) : isNew(note.at),
+        ofHelpers: note.kind === "rule" && note.session !== (lead ?? note.session),
       }))
       .toReversed(),
     decisions: rows

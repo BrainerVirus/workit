@@ -78,8 +78,8 @@ reads the text: with a token, or a real-looking value for a password, it is
 4. **Ship.** `workit pr create`, `workit ci wait` and `workit pr merge`, as far
    as your grant allows.
 
-On OpenCode a long session can [tidy up](docs/guides/concepts.md#a-long-session)
-at a good moment, and [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
+On OpenCode a long session [tidies up by itself](docs/guides/concepts.md#a-long-session)
+at a good moment, and can [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
 you named when a subscription is used up. Independent slices can run in
 parallel, one worktree each ([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
 

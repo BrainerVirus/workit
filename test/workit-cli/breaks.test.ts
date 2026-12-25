@@ -34,13 +34,13 @@ const breaks = async (args: string[], cwd = root) => {
   return { code: await run(args, io as never), text: out + err };
 };
 
-test("Given no setting, Then it says ask; a mode set for one workspace counts there alone, and a general one does not hide it", async () => {
+test("Given no setting, Then it says auto; a mode set for one workspace counts there alone, and a general one does not hide it", async () => {
   const own = path.join(root, "own");
-  expect((await breaks([])).text).toContain("breaks: ask");
-  expect((await breaks(["--set", "auto", "--workspace"], own)).text).toContain("auto in own");
-  expect((await breaks([], own)).text).toContain("breaks: auto");
-  expect((await breaks([])).text).toContain("breaks: ask");
-  expect((await breaks(["--set", "off"], own)).text).toContain("has its own: auto");
+  expect((await breaks([])).text).toContain("breaks: auto");
+  expect((await breaks(["--set", "ask", "--workspace"], own)).text).toContain("ask in own");
+  expect((await breaks([], own)).text).toContain("breaks: ask");
+  expect((await breaks([])).text).toContain("breaks: auto");
+  expect((await breaks(["--set", "off"], own)).text).toContain("has its own: ask");
   expect((await breaks([])).text).toContain("breaks: off");
 });
 
@@ -48,5 +48,5 @@ test("Given a mode that does not exist, --workspace alone or outside of any, The
   expect(await breaks(["--set", "always"])).toMatchObject({ code: expect.any(Number) });
   for (const args of [["--set", "always"], ["--workspace"], ["--set", "auto", "--workspace"]])
     expect((await breaks(args)).code).not.toBe(0);
-  expect((await breaks([])).text).toContain("breaks: ask");
+  expect((await breaks([])).text).toContain("breaks: auto");
 });

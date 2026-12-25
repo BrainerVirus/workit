@@ -16,12 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The guide says in one line why a setting is off or asks first: `models.whenUsedUp`, `requests`, `updates`, `idleServers`, the changelog and docs steps, and the merge and release grants (#1407)
 - A helper that died no longer goes unnoticed: the catch-up and the panel's **Now** show its title and why it stopped, until it is started again, a new helper takes over its branch (or, without a branch, its title), or the branch has landed. Of the reason only the error's code and first words are kept, never what you asked for. One that you or the agent stopped does not show, nor one that a usage limit ended, which is told already. On OpenCode and Claude Code; Codex does not say how a helper ended (#1387)
 - `workit changelog check` finds an entry under a release that did not ship it, and one that a release shipped and the file lost, in CI too. `--fix` moves what is surely misplaced, and names the rest (#1398)
 
+### Changed
+
+- A long OpenCode session tidies up by itself at a good moment, by default: a smaller session gives quicker and cheaper answers. Until now Workit only said that it was a good moment. If you never set `workit breaks`, this holds after the update; what you set stays. The first time, one line more says what it was. `workit breaks --set ask` asks again, `--set off` ends it (#1407)
+
 ### Fixed
 
-- On macOS a heavy check, or `workit lock wait`, that begins to wait just as the slot frees notices it within a few tenths of a second, instead of up to 2 seconds later (#1406)
+- After a compaction the agent no longer takes orders to its helpers ("no push", "do not edit the changelog") for rules of yours: it gets the rules that you confirmed or that are marked `[user]`, and what a compaction noted stays marked as not confirmed. `workit catch-up --noted` still lists the orders (#1407)
+- After a compaction the agent reads a question once: one that the compaction noted and the agent later asked in the same words is told as that question only, and not at all once you answered it (#1407)
 - `workit requests` and `workit doctor` name only a reason that still holds: a message that expired, was read or was taken back is no longer said to be tried again, one that a slow small model is reading is "being read", and a used-up limit is named only until it ends. With a ledger that can be read but not written (a full disk) the small model is asked no more often than the bounds allow, and the reason says so; once OpenCode unloads the plugin nothing more is read, what you typed until then is kept, and where that is not possible the reason says so (#1397)
 - `workit requests` reads a message also when the words it takes down have a hyphen ("re-sort the to-do list"): until now such a reading ended without a trace, and the message waited. Whatever stops a reading now leaves its reason in `workit requests` and `workit doctor` within a minute, and on OpenCode one that ended without a result is tried again by itself (#1393)
 - `workit doctor` no longer fails in a folder outside git, such as your home folder right after an upgrade: that it matches no workspace is an `info` line there. Workspaces inside one another, where the narrower one wins on purpose, are listed only inside a workspace; two that tie are still named everywhere (#1390)
@@ -29,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
 - What you said you will do yourself is not asked again: it leaves **Needs you**, and the agent is told once not to list it. The agent says so with a line in its answer, or you run `workit catch-up --user-does <id>`; `--due 2027-01-31` (or `3d`, `friday`) brings it back once, shortly before. When a list names the same command or path as something you answered or do yourself, or brings it again in the same words, the agent hears it with your next message and can close the repeat; until then you see it (#1396)
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
+- On macOS a heavy check, or `workit lock wait`, that begins to wait just as the slot frees notices it within a few tenths of a second, instead of up to 2 seconds later (#1406)
 - `workit ci wait --head <sha>` ends at once when the PR is at another head, with exit code 3 and both heads named, and no longer holds back a wait for the PR's real head; `workit stack land` stops within about a minute in the same case (#1384)
 - `workit upgrade` removes an old npm copy only when `workit` in a new terminal is then the new command: a file of your own at `~/.local/bin/workit` stays and is named, and a folder that is on PATH in this terminal only counts as not on PATH, with the line that adds it for good (#1389)
 - `workit help finding resolve` names the keys of its payload with an example; the start of a finding's id is enough

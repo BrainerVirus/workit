@@ -54,6 +54,18 @@ const run = async (cwd: string, session: string | null, args: string[], terminal
   return { code, out, err };
 };
 
+test("Given a lead's orders to a fanout at work, Then --agent tells no rule of the user, and --noted lists the orders as what they are", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  const at = { fanout: "sail", branch: "feat/sail", slice: "sail", path: root };
+  appendHookObserved(root, { type: "fanout.worktree.created", ...at, actor });
+  appendHookObserved(root, { type: "standing", fanout: "sail", what: "No push.", actor });
+  expect((await run(root, "s-a", ["--agent"])).out).not.toMatch(/^rules|No push/mu);
+  expect((await run(root, "s-a", ["--noted"])).out).toEndWith(
+    'Orders to helpers at work, not rules of the user: workit ledger standing list\n  "No push."\n',
+  );
+});
+
 test("Given a rule that a compaction saved, When --done takes its id, Then the recap has it no longer; another session cannot take it", async () => {
   const root = repo();
   appendHookObserved(root, {

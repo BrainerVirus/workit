@@ -19,6 +19,20 @@ A text that asks a person to run something builds the command with
 any directory, and an interactive zsh reads a trailing `# note` as arguments.
 A command for the agent, whose shell stands in the checkout, stays short.
 
+## Defaults
+
+**What helps most people is on by default**: a feature that is off reaches almost nobody. A setting is off, or
+asks first, only when it
+
+- can lose or break something,
+- sends or stores more than before,
+- spends another account, or publishes, or
+- helps only a few projects.
+
+Each such setting says its reason in one line beside it in the guide. A new default never changes what a person
+has set, for everything or for one workspace. Whoever makes a trial the default measures it first against what
+people have without it, not against perfect.
+
 ## Skills
 
 - Skills have one source, `packages/workit-core/skills/`. Each package's
