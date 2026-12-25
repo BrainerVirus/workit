@@ -196,13 +196,41 @@ Live on 2.6.7, isolated, the built plugin, `claude-agent` over a scripted API an
 
 ## Before `auto` may be the default
 
-A replay on at least 20 real break points, all of it:
+What it is measured against: OpenCode compacts a full session by itself, at whatever moment that is. So a break must
+lose nothing that this keeps. 8 points of 5 past talks that no earlier test used, the truth written before any run, 24 real
+compactions (Haiku at 8 points, Opus at 4), by a session that did not build it:
 
-- open questions and running work 100% there after it, lasting items 98%, reasons 90%, no invented rule;
-- three breaks in a row lose at most 2 points more than one;
-- cost at most 75% of today, and the request of the compaction warm in 90%.
+| | OpenCode's own | `auto` |
+| --- | --- | --- |
+| Open questions, steps for the person, running work, next step, lasting rules still there | 55 of 55 | 55 of 55 |
+| Wrongly called settled, started twice, merged early | 0 | 0 |
+| The recap shows as open what is settled, or repeats a question (of 12) | 4 and 4 | 4 and 4 |
 
-Not proven yet: the quality with real models, and the saving, are from a replay, not from use.
+So it keeps as much, not more. What it brings is size: at all 8 points the next request was smaller than the one the person
+really sent there (an estimate against a measured number).
+
+| Point | State |
+| --- | --- |
+| Open questions and running work 100% there | Met at these 8 points; 20 were asked for |
+| Three breaks in a row lose at most 2 points more than one | Being measured |
+| Lasting items 98%, reasons 90%, no invented rule | Being measured, each counted by itself |
+| Cost at most 75% of today | Met in the replay below; not measured in real use |
+| The request of the compaction warm in 90% | The same bytes in the live runs; the part was not counted |
+
+### The size to begin at
+
+200,000 and 300,000 tokens are the limits for every model, also for one with a window of a million. A replay of 12,782
+requests in 24 lead sessions of one person, 14 days, nearly all with that window, by the moments above:
+
+| Landed piece or pause over / any end over | Cost of today | Breaks | Median context |
+| --- | --- | --- | --- |
+| 200,000 / 300,000 (now) | 53% to 61% | 111 to 133 | 166,000 to 187,000 |
+| 300,000 / 400,000 | 61% to 66% | 70 to 76 | 206,000 to 219,000 |
+| 400,000 / 500,000 | 68% to 72% | 43 to 46 | 245,000 to 260,000 |
+
+The first number of each is with a recap of 1,500 tokens and one more request after it, the second with 40,000 tokens
+read again and ten. L: some of these sessions ran with `auto` already, so "today" is lower than without it.
+Not changed yet: 300,000 / 400,000 would take away more than a third of the breaks for 5 to 8 points of cost.
 
 ## Other hosts
 
