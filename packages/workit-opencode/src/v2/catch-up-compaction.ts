@@ -1,15 +1,20 @@
 // A compaction on OpenCode V2 (docs/specs/catch-up.md): the request starts with
 // the bytes of the session's last one, so the provider's prompt cache holds, and
 // ends with the lines Workit asks for; `session.compaction.ended` brings the
-// summary, whose new lines are saved; and the agent gets the recap with the next
-// prompt or after the next tool, never by a model call of its own.
+// summary, whose new lines are saved. The recap stands behind the checkpoint in
+// each request after it, always the same bytes: so the first answer has it, also
+// to a message or a result that came during the compaction, on every provider
+// and with no model call of its own (docs/specs/smart-breaks.md).
 import {
   compactionRequest,
+  RECAP_HEAD,
+  keepRecap,
+  keptRecap,
   recapAfterCompaction,
-  recapDue,
   recordCompaction,
-  setRecapDue,
   type HookInput,
+  type HostWork,
+  type KeptRecap,
 } from "@workit-dev/core/hooks";
 import type { SystemPart } from "./injection";
 
@@ -18,6 +23,8 @@ type Session = { id: string; parentID?: string };
 type Added = { before: SystemPart[]; after: SystemPart[] };
 
 const MAX_SESSIONS = 64;
+/** So many requests try to read the ledger; the first text says how the agent can. */
+const MOST_TRIES = 5;
 
 type Limits = { context: number; input?: number; output?: number };
 /**
@@ -51,6 +58,21 @@ export const roomIn = (
   return Math.min(limits.context - reserve, limits.input ?? limits.context) - used - after;
 };
 
+type Message = { id?: unknown; role?: unknown; content?: unknown };
+
+const textOf = ({ content }: Message): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.map((part) => String((part as SystemPart).text ?? "")).join("\n")
+      : "";
+
+/** The message that holds the summary (2.6.7). */
+const isCheckpoint = (message: Message): boolean =>
+  message.role === "user" &&
+  typeof message.id === "string" &&
+  textOf(message).startsWith("<conversation-checkpoint>");
+
 const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
   map.delete(key);
   map.set(key, value);
@@ -59,8 +81,9 @@ const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
 
 export const createCompactions = (root: string) => {
   const added = new Map<string, Added>();
-  /** Summaries whose session still has to get the recap; after a restart only a file says so. */
-  const summaries = new Map<string, string>();
+  const recaps = new Map<string, KeptRecap>();
+  /** Sessions whose provider keeps its own window instead of a checkpoint; their next request has the recap at its end. */
+  const native = new Set<string>();
   const input = ({ id, parentID }: Session): HookInput => ({
     host: "opencode",
     cwd: root,
@@ -94,22 +117,74 @@ export const createCompactions = (root: string) => {
       const text = messages?.length ? compactionRequest(input(session), room) : null;
       if (text) messages?.push({ role: "user", content: [{ type: "text", text }] });
     },
-    ended: (session: Session, summary: string): void => {
+    ended: (session: Session, summary: string, own: boolean): void => {
       recordCompaction(input(session), summary);
-      if (session.parentID !== undefined) return;
-      keep(summaries, session.id, summary);
-      setRecapDue(input(session), true);
+      if (own && session.parentID === undefined) native.add(session.id);
     },
-    waits: (sessionID: string): boolean =>
-      summaries.has(sessionID) || recapDue(input({ id: sessionID })),
-    /** The recap, once; `asks: false` when another note has the open questions. */
-    recap: (session: Session, asks: boolean): string | null => {
-      const summary = summaries.get(session.id);
+    /**
+     * Puts the recap behind the checkpoint of `messages`, made once per
+     * compaction with what `work` says then; without `work` (the request of the
+     * next compaction) only what it had. While the ledger could not be read the
+     * next requests try again, and what they find is added at the end of theirs.
+     * False when it was made now and the open questions are not in it.
+     */
+    recap: async (
+      session: Session,
+      messages: unknown[] | undefined,
+      work?: () => Promise<HostWork>,
+    ): Promise<boolean> => {
+      if (!messages || session.parentID !== undefined) return true;
+      const all = messages as Message[];
+      // Another instance of this plugin may have put it there already.
+      for (let at = all.length - 1; at >= 0; at -= 1)
+        if (all[at].id === undefined && textOf(all[at]).startsWith(RECAP_HEAD)) all.splice(at, 1);
       const own = input(session);
-      if (summary === undefined && !recapDue(own)) return null;
-      summaries.delete(session.id);
-      setRecapDue(own, false);
-      return recapAfterCompaction(own, { summary, asks });
+      const checkpoint =
+        all.findLast(isCheckpoint) ??
+        (native.has(session.id) ? all.findLast(({ id }) => typeof id === "string") : undefined);
+      // Of this checkpoint: from the file when another instance got further, else
+      // the one in memory, since a file that cannot be written has an old one.
+      const ours = (at: string): boolean =>
+        checkpoint ? at === checkpoint.id : all.some(({ id }) => id === at);
+      let recap = [recaps.get(session.id), keptRecap(own)]
+        .flatMap((each) => (each && ours(each.at) ? [each] : []))
+        .toSorted((a, b) => b.tries - a.tries)
+        .at(0);
+      const placeOf = (id: string): number => all.findLastIndex((message) => message.id === id);
+      let told = true;
+      if (work && checkpoint && recap?.at !== checkpoint.id) {
+        native.delete(session.id);
+        const summary = textOf(checkpoint);
+        const made = recapAfterCompaction(own, { summary, host: await work() });
+        recap = { at: String(checkpoint.id), ...made, tries: 1 };
+        told = made.whole && made.text !== "";
+        keepRecap(own, recap);
+      } else if (work && recap && !recap.whole && placeOf(recap.at) >= 0) {
+        const at = placeOf(recap.at);
+        const { text, whole } = recapAfterCompaction(own, {
+          summary: checkpoint && textOf(checkpoint),
+          later: true,
+        });
+        const tries = recap.tries + 1;
+        recap = { ...recap, tries, whole: whole || tries >= MOST_TRIES };
+        if (whole && text) recap.rest = { after: all.length - at - 1, text };
+        keepRecap(own, recap);
+      }
+      if (!recap) return told;
+      keep(recaps, session.id, recap);
+      const at = placeOf(recap.at);
+      if (at < 0) return told;
+      const put = (place: number, text: string): void => {
+        all.splice(place, 0, { role: "user", content: [{ type: "text", text }] });
+      };
+      if (recap.rest) {
+        let place = Math.min(all.length, at + 1 + recap.rest.after);
+        // Never between a tool call and its result.
+        while (all[place]?.role === "tool") place += 1;
+        put(place, recap.rest.text);
+      }
+      if (recap.text) put(at + 1, recap.text);
+      return told;
     },
   };
 };

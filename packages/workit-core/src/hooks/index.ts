@@ -62,11 +62,14 @@ export {
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
 export {
   compactionRequest,
+  keepRecap,
+  keptRecap,
+  RECAP_HEAD,
   recapAfterCompaction,
-  recapDue,
   recordCompaction,
-  setRecapDue,
+  type KeptRecap,
 } from "./compaction";
+export type { HostWork } from "../catch-up-agent";
 export { overviewOnReturn, type Overview } from "./catch-up-show";
 export {
   awayNote,

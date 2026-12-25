@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quote an item of the panel with a comment, as in the conversation
 - `workit catch-up --expired` also lists what an agent's answer closed, with its words, and `--reopen <id>` opens it again; on OpenCode, undoing your message does too
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
+- After a compaction the agent gets back what runs, what is open and what comes next, with ids, whatever the summary left out
+- A compaction also keeps approaches that were given up, with the reason
+- A long OpenCode session can tidy up at a good moment: when a piece of work is finished and you are not typing. `workit breaks --set ask|auto|off`: `ask`, the default, shows one line, `auto` does it by itself (#1365)
 
 ### Fixed
 

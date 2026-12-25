@@ -18,9 +18,11 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
+import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
+import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -200,6 +202,16 @@ const setup = async (ctx: Context): Promise<() => void> => {
     return ctx.session.synthetic({ ...message, metadata: { ...message.metadata, ...panel } });
   });
   const compactions = createCompactions(root);
+  const hostWork = createHostWork(ctx);
+  const breaks = createBreaks(
+    ctx,
+    root,
+    async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    hostWork.of,
+  );
   const away = createAway(root);
   const contextTool = createContextTool();
   const runFamily = (
@@ -411,12 +423,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
       const panel = overview && panelData(overview);
       if (overview && panel) shownPanels.sent(sessionID, overview);
-      const recap = point === "hold" ? null : compactions.recap(session, asks === null);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        const text = [point === "prompt" ? asks : null, recap, overview?.note, absent?.text]
+        const text = [point === "prompt" ? asks : null, overview?.note, absent?.text]
           .filter(Boolean)
           .join("\n");
         const told =
@@ -431,7 +442,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
         if (asks && !(told && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, recap, overview?.note, absent?.text].flatMap((text) =>
+      const notes: SystemPart[] = [asks, overview?.note, absent?.text].flatMap((text) =>
         text ? [{ type: "text", text }] : [],
       );
       injectNotes(session, modelKey(session.model), notes);
@@ -450,11 +461,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const back = observePerson(root, session, "!");
     if (back) overviews.set(sessionID, { ...back, at: Date.now() });
   };
-  /** A summary is written: its new lines are saved, and the session gets the recap at its next step. */
-  const observeSummary = async (sessionID: string, summary: string): Promise<void> => {
+  /** A summary is written: its new lines are saved. `native`: the provider keeps its own window. */
+  const observeSummary = async (
+    sessionID: string,
+    summary: string,
+    native: boolean,
+  ): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
-    compactions.ended(session, summary);
+    compactions.ended(session, summary, native);
     away.lost(sessionID);
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
@@ -523,6 +538,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // A write naming an approval ticket is refused before it runs (#864).
     checkWriteArgs(event.tool, event.input);
     if (event.tool === "shell") {
+      hostWork.shellCall(String(event.id), event.input);
       observeShellBefore(root, event, shellWorkdirs);
       // The ticket rides the shell's env (create.before): without a shell
       // domain a yes could never reach the verb, so nothing is asked here.
@@ -583,6 +599,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       return observeShellResult(root, event as never, failureMemo);
     }
     if (event.tool === "question" && event.status === "completed") {
+      breaks.present(String(event.sessionID));
       const child = await askedByChild(String(event.sessionID));
       if (child !== null) observeAnswer(root, event, child);
       return;
@@ -607,29 +624,31 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.tool.hook("execute.after", async (event) => {
     await observeAfter(event);
     // A model call follows every tool: what changed reaches a claude-agent session
-    // there, and an overview or a recap that had to wait any session.
+    // there, and an overview that had to wait any session.
     const sessionID = String(event.sessionID);
-    if (
-      claude.has(sessionID) ||
-      overviews.has(sessionID) ||
-      compactions.waits(sessionID) ||
-      away.waits(sessionID)
-    )
+    if (claude.has(sessionID) || overviews.has(sessionID) || away.waits(sessionID))
       await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
-  await ctx.session.hook("prompt", (event) =>
-    updateClaude(String(event.sessionID), {
+  await ctx.session.hook("prompt", (event) => {
+    breaks.typed(String(event.sessionID));
+    return updateClaude(String(event.sessionID), {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
-    }),
-  );
+    });
+  });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
+    const alone = withoutLines(event.messages);
+    if (session && sameWorkspace(root, session.directory)) {
+      const told = await compactions.recap(session, event.messages, () => hostWork.of(session.id));
+      if (!told) notTold(root, session);
+    }
+    if (alone) (event.messages as unknown[]).push(alone);
     // A new model starts on a fresh copy, so it needs no switch block.
     if (switched) claude.drop(String(event.sessionID));
     if (claude.context(session, event)) return;
@@ -666,16 +685,25 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
     const session = await sessionFacts(ctx, sessionID);
-    notTold(root, { id: sessionID });
+    withoutLines(event.messages);
     // The copy it has, then a fresh one: the history shrinks.
     if (claude.context(session, event)) claude.drop(sessionID);
     else if (!compactions.repeat(sessionID, event.system)) {
       injectAgentContext(root, session, lifecycle.directChildren, event.system);
       injectCompactionContext(root, sessionID, event.system);
     }
-    if (session && sameWorkspace(root, session.directory))
-      compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    // As in the last request, for its prompt cache.
+    await compactions.recap(session, event.messages);
+    compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
   });
+  try {
+    await ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
+      hostWork.onIdle(String(sessionID), background),
+    );
+  } catch {
+    // An older host has no such hook.
+  }
   try {
     await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
@@ -712,6 +740,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
           if (event.type in RUNS && typeof data?.sessionID === "string")
             void stampSession(data.sessionID, RUNS[event.type]);
           void stampShell(event);
+          hostWork.onEvent(event);
+          breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
           void observeChildLimit(root, event, sessionPort, spawnNotes);
           try {
@@ -721,8 +751,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
           }
           void stopControl.onEvent(event);
           if (event.type === "session.compaction.ended")
-            void observeSummary(event.data.sessionID, event.data.text);
+            void observeSummary(
+              event.data.sessionID,
+              event.data.text,
+              event.data.native !== undefined,
+            );
           if (event.type === "session.shell.started") {
+            breaks.present(event.data.sessionID);
             void observeShellLine(event.data.sessionID);
             void stampSession(event.data.sessionID, false, "person");
           }
@@ -733,8 +768,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (!signal.aborted) await pause(wait);
     }
   })();
+  void breaks.resume();
   return () => {
     subscription.abort();
+    breaks.stop();
     stopRoleAgents();
   };
 };

@@ -1,0 +1,160 @@
+// An OpenCode server as the plugin sees it, for a long lead session: its
+// messages, children, events and hooks. The shapes are the ones opencode 2.6.7
+// sent an isolated instance (docs/specs/smart-breaks.md).
+import definition from "@/packages/workit-opencode/src/v2/plugin";
+
+export type Message = {
+  id?: string;
+  role: string;
+  content: { type: string; text: string }[];
+  metadata?: Record<string, unknown>;
+};
+export type Child = {
+  id: string;
+  agent: string;
+  title: string;
+  outcome?: string;
+  time: { created: number; updated: number; busy?: number; idle?: number };
+};
+type Sent = {
+  sessionID: string;
+  text: string;
+  description: string;
+  metadata?: Record<string, unknown>;
+  resume?: boolean;
+};
+type Stored = { type: string; [key: string]: unknown };
+
+export const user = (text: string, id?: string): Message => ({
+  ...(id ? { id } : {}),
+  role: "user",
+  content: [{ type: "text", text }],
+});
+/** What the host puts in the place of all that was compacted. */
+export const checkpoint = (id: string, summary: string): Message =>
+  user(
+    `<conversation-checkpoint>\nThe following is a summary and serialized record of earlier conversation.\n\n<summary>\n${summary}\n</summary>\n</conversation-checkpoint>`,
+    id,
+  );
+export const textOf = (message: Message | undefined): string => message?.content[0].text ?? "";
+
+export const fakeHost = async (
+  root: string,
+  lead: string,
+  model: Record<string, unknown>,
+  /** What the server knows when the plugin starts. */
+  known: { stored?: Stored[]; time?: Child["time"] } = {},
+) => {
+  const hooks = new Map<string, (event: any) => Promise<void> | void>();
+  const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
+    hooks.set(`${domain}.${name}`, fn);
+    return { dispose: async () => {} };
+  };
+  const registry = { list: () => [], get: () => undefined, add() {}, update() {}, remove() {} };
+  const state = {
+    model,
+    window: 1_000_000,
+    children: [] as Child[],
+    /** The stored messages since the last compaction. */
+    stored: [] as Stored[],
+    time: { created: 1, updated: 2, busy: 1, idle: 2 } as Child["time"],
+    outcome: "succeeded",
+    sent: [] as Sent[],
+    compacted: [] as { sessionID: string; delivery?: string }[],
+    ...known,
+  };
+  let deliver: (event: unknown) => void = () => {};
+  const domain = {
+    list: async () => ({ data: [] }),
+    transform: async (fn: (editor: unknown) => void) => fn(registry),
+  };
+  /** On the default model 2.6.7 names none here, only on each answer. */
+  const session = (id: string) => ({
+    id,
+    time: state.time,
+    outcome: state.outcome,
+    location: { directory: root },
+    ...(id === lead ? {} : { parentID: lead }),
+  });
+  const stop = await definition.setup({
+    location: { directory: root },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => session(sessionID),
+      list: async ({ parentID }: { parentID?: string }) => ({
+        data: parentID === lead ? state.children : parentID ? [] : [session(lead)],
+      }),
+      hook: on("session"),
+      context: async () => state.stored,
+      synthetic: async (message: Sent) => void state.sent.push(message),
+      compact: async (call: { sessionID: string; delivery?: string }) => {
+        state.compacted.push(call);
+        return { id: `msg_break_${state.compacted.length}` };
+      },
+    },
+    model: {
+      list: async () => ({
+        data: [{ ...state.model, limit: { context: state.window, output: 8_000 } }],
+      }),
+    },
+    skill: domain,
+    command: domain,
+    permission: { hook: on("permission") },
+    shell: { hook: on("shell") },
+    tool: { ...domain, hook: on("tool") },
+    event: {
+      subscribe: ({ signal }: { signal: AbortSignal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise((resolve) => {
+              deliver = (value) => resolve({ done: false, value });
+              signal.addEventListener("abort", () => resolve({ done: true, value: undefined }));
+            }),
+        }),
+      }),
+    },
+  } as never);
+  const request = (sessionID: string, messages: Message[]) => ({
+    sessionID,
+    agent: "build",
+    model: state.model,
+    system: [{ type: "text", text: "You are an AI agent running in OpenCode." }],
+    messages: structuredClone(messages),
+    tools: {},
+    options: (state.model.providerID === "claude-agent"
+      ? { claudeCodeAgent: "", claudeCodeInstructions: "# Code Mode" }
+      : {}) as Record<string, string>,
+  });
+  return {
+    state,
+    stop: typeof stop === "function" ? stop : () => {},
+    /** One event of the host's stream, and time for what it starts to settle. */
+    emit: async (type: string, data: unknown = {}) => {
+      deliver({ type, data });
+      await new Promise((resolve) => setImmediate(resolve));
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    /** The messages of one model call as the plugin leaves them. */
+    request: async (messages: Message[], sessionID = lead) => {
+      const event = request(sessionID, messages);
+      await hooks.get("session.context")!(event);
+      return event;
+    },
+    compaction: async (messages: Message[], sessionID = lead) => {
+      const event = request(sessionID, messages);
+      await hooks.get("session.compaction")!(event);
+      return event;
+    },
+    prompt: async (text: string, messageID: string, delivery = "steer") =>
+      hooks.get("session.prompt")!({ sessionID: lead, messageID, prompt: { text }, delivery }),
+    idle: async (background: unknown[] = []) =>
+      hooks.get("session.experimental.idle")?.({ sessionID: lead, background }),
+    shellCall: async (id: string, input: Record<string, unknown>) =>
+      hooks.get("tool.execute.before")!({ tool: "shell", sessionID: lead, id, input }),
+    question: async (question: string) =>
+      hooks.get("tool.execute.before")!({
+        tool: "question",
+        sessionID: lead,
+        input: { questions: [{ question, options: [] }] },
+      }),
+  };
+};

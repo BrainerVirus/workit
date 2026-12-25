@@ -292,7 +292,12 @@ const HOOK_ENTRIES = [
 // What waits is said once (2026-12-24, Bun 1.4.5): the mark of a session, both texts of the rule, the
 // `Settled:` line and the note that names an item once take core run to 775,912 B. The ceiling is core
 // run plus 2 KiB.
-const BUDGET = 777_960;
+// After a compaction (#1365, 2026-12-24, Bun 1.4.5): what is open whatever its age, what the host has at
+// work, and a count of what does not fit (catch-up-agent.ts), and the free slices in a module of their
+// own take core run from 764,444 B to 767,687 B (+3,243 B). The ceiling is that plus 2 KiB.
+// #1369 and #1371 (2026-12-24, Bun 1.4.5) together take core run to 780,130 B. The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 782_178;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

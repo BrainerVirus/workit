@@ -35,6 +35,7 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | `person.seen` | the prompt hook, typed messages only, pasted text included | the next one |
 | question or to-do, with the recommendation | the question tool's hook, the stop hook | answered, see below |
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
+| dropped approach, with its reason | the compaction | as a note: 30 days, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
 | rule of the person | `standing`; the compaction | as a note: 30 days, or its piece landed; confirmed by a decision or `standing` with its id |
 | wish, not in an issue | the compaction | 30 days, or its piece landed, or the person drops it |
@@ -93,7 +94,7 @@ For old rows, in 188 moments of those sessions: 0.7% hidden by mistake, 90% of t
 
 ### What only the model knows: the compaction asks
 
-A compaction is a model turn that is paid anyway. Workit adds to its request: end with `## For the record <word>`, one line each for a new decision (why), lesson
+A compaction is a model turn that is paid anyway. Workit adds to its request: end with `## For the record <word>`, one line each for a new decision (why), dropped approach (why), lesson
 (what works), rule, wish, open question, only what is not in this list (the entries it has), never invent. A hook reads the lines and saves the new ones.
 
 | Host | Ask | Read | Tried |
@@ -136,14 +137,17 @@ came after the last `person.seen` before the absence and stands first; the older
 
 | | Catch-up (person) | Recap (agent) |
 | --- | --- | --- |
-| Order | needs you, done, running, trouble, next, decided for you | next, open questions, last request, rules, decisions and lessons, running, dirty paths, failed |
+| Order | needs you, done, running, trouble, next, decided for you | (after a compaction: below) next, open questions, last request, rules, decisions and lessons, running, dirty paths, failed |
 | Detail | plain words, at most a PR number | ids, paths, commands, commits |
-| Size | 25 lines, 300 tokens | 4 KB (1,200 tokens) in a new session or host; 300 tokens after a compaction |
+| Size | 25 lines, 300 tokens | 4 KB (1,200 tokens) in a new session or host; 4.4 KB (1,500 tokens) after a compaction |
 | Language | labels in the configured locale, items as written | as recorded |
 | By itself | first typed message after 30 min with 20 min of work or news (below); a session opens | after a compaction, a switch of agent or model, in a new session |
 
-After a compaction the summary is there, so the recap has only open questions, rules, what runs now, and facts newer than the summary; on OpenCode entries already in the summary's text
-are left out too (Claude Code gives the context back before a hook can read the summary). Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to write. Secrets are removed on write.
+**After a compaction** the summary is there, and it forgets: of 37 running helpers it named 22, 10 with their id ([smart-breaks.md](smart-breaks.md)). So the recap has, each from the host or the ledger as of then, never retold:
+helpers at work and background commands (OpenCode; ids, agent, what for; secrets masked), all open questions with their ids, the next step and the free slices of the plan, open PRs and worktrees, then rules, decisions and notes word for word, helpers that are done and can go on, and facts newer than the summary.
+What the summary says word for word is left out, but never what runs or is asked. Its open part has no time window. When it is too long entries get shorter first, then the last ones go, counted in one line with the command that lists them.
+On OpenCode it stands right behind the checkpoint in every request, the same bytes until the next compaction, also after a restart: the first answer has it, also to a message that came during the compaction, and it costs no turn and no notice. Claude Code gives the context back before a hook can read the summary, so nothing is left out there.
+Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to write. Secrets are removed on write.
 
 | Host | To the person, no model turn |
 | --- | --- |
