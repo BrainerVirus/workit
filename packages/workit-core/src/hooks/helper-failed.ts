@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { HELPER_FAILED, HELPER_FAILED_MS, HELPER_TAKEN_UP } from "../catch-up-helpers";
-import { redactProse, redactText } from "../forge/redact";
+import { firstSighting } from "../core/model-fallback";
+import { redactText } from "../forge/redact";
 import { appendHookObserved } from "../ledger";
 import { resolveStore } from "../store/paths";
 import type { HookInput } from "./protocol";
@@ -23,22 +24,46 @@ type Run = {
 };
 type Failed = Run & { helper: string; at: number };
 
-const MOST_READ = 4000;
-const MAX_REASON = 160;
 const MAX_TITLE = 200;
+const MAX_WORDS = 12;
+
+/** How an error names itself before its first clause: a class, a code of the system, a status. */
+const NAME =
+  /^(?:[A-Za-z_]{0,40}(?:Error|Exception)|API Error|E(?:CONNREFUSED|CONNRESET|TIMEDOUT|NOTFOUND|PIPE|AI_AGAIN)|(?:HTTP |status (?:code )?)?[45]\d\d)\b[:,]?\s*/iu;
+/** The words that errors of providers and networks are made of; none of them tells what somebody asked for. */
+const ERROR_WORDS: ReadonlySet<string> = new Set(
+  `a access account agent an and answer api at authentication authorization available bad balance be been billing
+  broke broken by cannot capacity closed code completed connect connection content context could credentials credit
+  denied did disconnected does due early empty ended error exceeded exceeds expired failed failure fetch filter
+  forbidden found from gateway has hang host in insufficient internal invalid is it key large length limit limits
+  long lost low max maximum missing model network no not of on output over overloaded parameter payload permission
+  prompt protocol provider quota rate reached refused rejected request requests reset resource response returned
+  schema server service socket status stopped stream supported temporarily terminated the timed timeout to token
+  tokens too tool unable unauthorized unavailable unexpected unknown unprocessable unreachable unsupported up was
+  while with without econnrefused econnreset etimedout enotfound epipe`.split(/\s+/u),
+);
+/** With one of these at its end a clause was cut in the middle. */
+const HANGING =
+  /(?: (?:a|an|and|at|be|been|by|could|did|does|due|from|has|in|is|it|no|not|of|on|the|to|was|while|with|without))+$/iu;
 
 /**
- * The host's error in one short line. A provider may quote the request in it,
- * so what stands in quotes at length, and a JSON body, is left out.
+ * The error's code or name and its first clause. A provider may repeat the
+ * request anywhere, with or without quotes, so the clause ends at the first
+ * sign or word that errors are not made of: too short before too much.
  */
 export const shortReason = (error: string): string => {
-  const line = redactProse(redactText(error.slice(0, MOST_READ)))
+  let rest = error.slice(0, 1000).trim();
+  let name = "";
+  for (let part = NAME.exec(rest); part?.[0]; part = NAME.exec(rest)) {
+    name += part[0];
+    rest = rest.slice(part[0].length);
+  }
+  const words = /^[A-Za-z]+(?: [A-Za-z]+)*(?![\p{L}\p{N}_-])/u.exec(rest)?.[0].split(" ") ?? [];
+  const end = words.findIndex((word) => !ERROR_WORDS.has(word.toLowerCase()));
+  const clause = words.slice(0, Math.min(end < 0 ? words.length : end, MAX_WORDS)).join(" ");
+  return `${name}${` ${clause}`.replace(HANGING, "").trim()}`
     .replaceAll(/\s+/gu, " ")
-    .replace(/\s*(?:\{|\[\{).*$/u, "")
-    .replaceAll(/(["`“])[^"`”]{25,}(?:["`”]|$)/gu, "$1…$1")
-    .trim();
-  const letters = Array.from(line);
-  return letters.length > MAX_REASON ? `${letters.slice(0, MAX_REASON - 1).join("")}…` : line;
+    .replace(/[\s:,]+$/u, "");
 };
 
 type Place = { store: string; dir: string };
@@ -116,9 +141,11 @@ export const recordHelperFailed = (cwd: string, run: Failed & { error: string })
 };
 
 /**
- * A run starts: it takes up its own failure (`helper` goes on), or as a new
- * helper (`createdAt`) the earlier ones of its branch, or those that its lead
- * gave the same title. One that was at work beside it takes up nothing. Never throws.
+ * A run starts and takes up what failed: its own failure (`helper` goes on), or
+ * as a new helper (`createdAt`) those of its branch. A failure without a branch
+ * is known by its title alone, which its lead may give to several: a new helper
+ * takes up one of them, the newest. One that was at work beside it takes up
+ * nothing. Never throws.
  */
 export const takeUpHelper = (
   cwd: string,
@@ -128,29 +155,47 @@ export const takeUpHelper = (
     const place = placeOf(cwd);
     if (!place) return;
     const { host, lead, helper, title, branch, createdAt } = run;
-    const isTaken = (failed: Failed): boolean =>
-      failed.host === host && failed.helper === helper
-        ? true
-        : createdAt !== undefined &&
-          createdAt >= failed.at &&
-          ((branch !== null && failed.branch === branch) ||
-            (title !== null && failed.title === title && failed.lead === lead));
-    const helpers = openAt(place).flatMap(({ file, failed }) => {
-      if (!isTaken(failed)) return [];
+    const open = openAt(place);
+    const own = open.filter(({ failed }) => failed.host === host && failed.helper === helper);
+    const before = open.filter(({ failed }) => createdAt !== undefined && createdAt >= failed.at);
+    const there = before.filter(({ failed }) => branch !== null && failed.branch === branch);
+    let taken = own.length ? own : there;
+    if (!taken.length && title !== null) {
+      const [newest] = before
+        .filter(
+          ({ failed }) =>
+            failed.branch === null &&
+            failed.host === host &&
+            failed.lead === lead &&
+            failed.title === title,
+        )
+        .toSorted((a, b) => b.failed.at - a.failed.at);
+      // Another plugin instance, or this one after a reload, sees the same start and would take the next one.
+      if (newest && (helper === null || firstSighting(`helper-start:${host}:${helper}`)))
+        taken = [newest];
+    }
+    for (const { file, failed } of taken) {
       try {
         // Of two instances that see the start, the one that removes it writes the row.
         fs.rmSync(file);
-        return [failed.helper];
       } catch {
-        return [];
+        continue;
       }
-    });
-    if (helpers.length)
-      appendHookObserved(
+      // Under the lead whose helper failed: its view reads only its own rows.
+      const written = appendHookObserved(
         cwd,
-        { type: HELPER_TAKEN_UP, helpers, branch, actor: { host, session: lead, agentId: helper } },
+        {
+          type: HELPER_TAKEN_UP,
+          helpers: [failed.helper],
+          branch: failed.branch,
+          actor: { host: failed.host, session: failed.lead, agentId: failed.helper },
+          by: { host, session: lead, agentId: helper },
+        },
         { store: { root: place.store, shared: true } },
       );
+      // Still red, so its next start has to find it.
+      if (!written.ok) fs.writeFileSync(file, JSON.stringify(failed), { flag: "wx" });
+    }
   } catch {
     // Fail open: the row goes when its branch lands, or in three days.
   }

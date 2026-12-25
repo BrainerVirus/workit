@@ -56,7 +56,7 @@ export const createFailedHelpers = (
     return { isChild: Boolean(parentID), title: title || null, created: time.created };
   };
   const onFailed = async (id: string, event: HostEvent, error: Data["error"]): Promise<void> => {
-    if (typeof error?.message !== "string" || error.type === "aborted") return;
+    if (error?.type === "aborted") return;
     const child = await childAt(id);
     if (!child?.isChild) return;
     recordHelperFailed(root, {
@@ -66,7 +66,7 @@ export const createFailedHelpers = (
       title: child.title,
       branch: await branchOf(ctx, root, id),
       at: typeof event.created === "number" ? event.created : Date.now(),
-      error: error.message,
+      error: typeof error?.message === "string" ? error.message : "",
     });
   };
   const onRun = async (id: string, isStep: boolean): Promise<void> => {

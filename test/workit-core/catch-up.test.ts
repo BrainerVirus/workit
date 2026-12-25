@@ -554,6 +554,13 @@ test("Given a helper whose run failed, Then the person and the agent read its ti
       },
     ]);
   }
+  const silent = stateOf(repo([helperFailed(HOUR, "ses_a", { reason: "" })]));
+  for (const [locale, text] of [
+    ["en", "the helper stopped with an error, no reason given"],
+    ["es", "el agente de apoyo se detuvo por un error, sin motivo indicado"],
+    ["pt", "o agente de apoio parou por um erro, sem motivo informado"],
+  ])
+    expect(person(silent, undefined, locale)).toContain(text);
   const names = (...rows: Row[]) =>
     stateOf(repo(rows)).trouble.map(({ kind, name }) => `${kind} ${name}`);
   const failed = helperFailed(HOUR, "ses_a");

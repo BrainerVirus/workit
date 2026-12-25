@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
-import { failedHelpers, HELPER_FAILED } from "./catch-up-helpers";
+import { failedHelpers, HELPER_FAILED, HELPER_TAKEN_UP } from "./catch-up-helpers";
 import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
@@ -658,7 +658,8 @@ const build = (
     }));
   const inHand = (branch: string): boolean => running.some((item) => item.branch === branch);
   /** Newest first; over with its branch, also when that is gone. */
-  const helpers = failedHelpers(rows, now)
+  const helpers = failedHelpers(read.rows, now)
+    .filter(({ actor }) => own(actor.session))
     .toReversed()
     .flatMap(({ id, at, branch, helper, title, reason }): Trouble[] =>
       branch !== null && (over(branch, at) || tipOf(branch) === undefined)
@@ -724,7 +725,9 @@ const build = (
   );
   const ends = [
     ...rows.flatMap((row) =>
-      row.type === "person.seen" || row.type === "check" ? [] : [ms(row.at)],
+      row.type === "person.seen" || row.type === "check" || row.type === HELPER_TAKEN_UP
+        ? []
+        : [ms(row.at)],
     ),
     ...checks.map(({ to }) => to),
   ];

@@ -338,7 +338,7 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
               kind: "subagent.stop",
               agentId: value.agent_id,
               agentType: optionalText(value.agent_type),
-              lastMessage: optionalText(value.last_assistant_message) ?? optionalText(value.error),
+              lastMessage: optionalText(value.last_assistant_message),
               stopHookActive: false,
               isFailure: true,
             },

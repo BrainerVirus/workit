@@ -44,7 +44,7 @@ const payload = (name: string, extra: Record<string, unknown>) =>
     transcript_path: path.join(root, "session.jsonl"),
     ...extra,
   });
-const failure = (id: string, text = "API Error: 500 the model broke") =>
+const failure = (id: string, text = "API Error: 500 the model failed") =>
   payload("stop-failure", { agent_id: id, last_assistant_message: text });
 const spawn = (input: Record<string, unknown>) =>
   payload("pre-tool-use-bash", { tool_name: "Agent", tool_input: input });
@@ -53,8 +53,18 @@ const send = (raw: unknown) => {
   expect(out.error).toBeNull();
   return out.json;
 };
-const trouble = () => {
-  const read = readCatchUp(root, { session: LEAD, env: process.env, running: () => [], stops: [] });
+const worktree = (branch: string): string => {
+  const tree = path.join(root, "tree");
+  const made = spawnSync("git", ["worktree", "add", "-q", "-b", branch, tree], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  expect(made.status, made.stderr).toBe(0);
+  return tree;
+};
+const trouble = (session: string | null = LEAD) => {
+  const read = readCatchUp(root, { session, env: process.env, running: () => [], stops: [] });
   if (!read.ok) throw new Error(read.error);
   return read.value.trouble.map(({ title, reason, branch }) => [title, reason, branch]);
 };
@@ -63,24 +73,18 @@ test("Given a subagent that an API error ends, Then the next catch-up has its ti
   const id = agent("a1", "Fix the sail");
   expect(send(failure(id))).toEqual({});
   send(failure(id));
-  expect(trouble()).toEqual([["Fix the sail", "API Error: 500 the model broke", null]]);
+  expect(trouble()).toEqual([["Fix the sail", "API Error: 500 the model failed", null]]);
   // Another agent that starts is no answer to it.
   send(payload("subagent-start", { agent_id: "a2" }));
   expect(trouble()).toHaveLength(1);
   send(payload("subagent-start", { agent_id: id }));
   expect(trouble()).toEqual([]);
-  send(failure(id, "API Error: 502 again"));
-  expect(trouble()).toEqual([["Fix the sail", "API Error: 502 again", null]]);
+  send(failure(id, "API Error: 502 Bad gateway"));
+  expect(trouble()).toEqual([["Fix the sail", "API Error: 502 Bad gateway", null]]);
 });
 
-test("Given a subagent that failed in a worktree, When another is launched for that worktree or with the same title, Then it is gone; an unlike or refused launch changes nothing", () => {
-  const tree = path.join(root, "tree");
-  const made = spawnSync("git", ["worktree", "add", "-q", "-b", "fix/sail", tree], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
-  expect(made.status, made.stderr).toBe(0);
+test("Given a subagent that failed in a worktree, When another is launched for that worktree or, without one, with the same title, Then it is gone; an unlike or refused launch changes nothing", () => {
+  const tree = worktree("fix/sail");
   send(failure(agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`)));
   send(failure(agent("a2", "Read the docs")));
   expect(trouble().map(([title, , branch]) => [title, branch])).toEqual([
@@ -142,19 +146,84 @@ test("Given a repository without a Workit store, Then a failure makes none", () 
   expect(readdirSync(path.join(root, ".git"))).not.toContain("workit");
 });
 
-test("Given an error of a provider, Then the reason is short and has no secret, no body and nothing it quotes of the request", () => {
-  const key = `sk-ant-api03-${"a1B2".repeat(12)}`;
-  expect(shortReason(`API Error: 401 key ${key} is no good`)).not.toContain(key);
-  expect(shortReason('API Error: 400 {"type":"error","message":"what the person wrote"}')).toBe(
-    "API Error: 400",
-  );
-  expect(shortReason('Bad input "please look at my private diary now" at 3')).toBe(
-    'Bad input "…" at 3',
-  );
-  expect(shortReason(`one\n  two ${"word ".repeat(200)}`)).toHaveLength(160);
+test("Given three helpers of one title that failed, When one new helper starts, Then it takes up the newest alone, and never one that has a branch", () => {
+  const tree = worktree("fix/sail");
+  send(failure(agent("a0", "Review it", `WORKTREE: ${tree}\nGo.`)));
+  for (const id of ["a1", "a2", "a3"]) {
+    send(failure(agent(id, "Review it"), `API Error: 50${id[1]}`));
+    // Two in one millisecond have no newest.
+    Bun.sleepSync(3);
+  }
+  const left = () => trouble().map(([, reason, branch]) => [reason, branch]);
+  expect(left()).toHaveLength(4);
+  const launch = (prompt: string) =>
+    send(spawn({ description: "Review it", prompt, subagent_type: "general-purpose" }));
+  launch("Go.");
+  expect(left()).toHaveLength(3);
+  expect(left()).not.toContainEqual(["API Error: 503", null]);
+  launch("Go.");
+  launch("Go.");
+  launch("Go.");
+  expect(left()).toEqual([["API Error: 500 the model failed", "fix/sail"]]);
+  launch(`WORKTREE: ${tree}\nGo.`);
+  expect(left()).toEqual([]);
+});
+
+test("Given a helper that failed, When another lead's helper takes over its branch, Then it is gone in the first lead's view too, and shows again only when it fails again", () => {
+  const tree = worktree("fix/sail");
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  send(failure(id));
+  expect([trouble().length, trouble("s-other").length, trouble(null).length]).toEqual([1, 0, 1]);
+  const prompt = `WORKTREE: ${tree}\nGo on.`;
+  const input = { description: "Take over", prompt, subagent_type: "general-purpose" };
+  send({ ...spawn(input), session_id: "s-other" });
+  expect([trouble().length, trouble("s-other").length, trouble(null).length]).toEqual([0, 0, 0]);
+  send(payload("subagent-start", { agent_id: id }));
+  send(failure(id));
+  expect(trouble()).toHaveLength(1);
+  send(payload("subagent-start", { agent_id: id }));
+  expect(trouble()).toEqual([]);
+});
+
+test("Given a failure without a word on why, Then it shows with an empty reason", () => {
+  send(payload("stop-failure", { agent_id: agent("a1", "Fix it"), last_assistant_message: null }));
+  expect(trouble()).toEqual([["Fix it", "", null]]);
+});
+
+test("Given an error of a provider, Then the reason is its code or name and first clause, and no word of the request", () => {
+  for (const [error, reason] of [
+    ["API Error: 500 Internal server error", "API Error: 500 Internal server error"],
+    ["API Error: Connection error.", "API Error: Connection error"],
+    ["prompt is too long: 213462 tokens > 200000 maximum", "prompt is too long"],
+    ["TypeError: fetch failed", "TypeError: fetch failed"],
+    ["connect ECONNREFUSED 127.0.0.1:80", "connect ECONNREFUSED"],
+    ["Overloaded", "Overloaded"],
+    ['API Error: 400 {"type":"error","message":"my diary"}', "API Error: 400"],
+    ["", ""],
+  ])
+    expect(shortReason(error), error).toBe(reason);
+  const said = "dear diary";
+  for (const quoted of [
+    `"${said}"`,
+    `'${said}'`,
+    `\`${said}\``,
+    `“${said}”`,
+    `‘${said}’`,
+    `«${said}»`,
+    `„${said}“`,
+    `: ${said}`,
+    said,
+    "querido diario",
+    "año nuevo",
+  ])
+    expect(shortReason(`Invalid content ${quoted} at 3`), quoted).toBe("Invalid content");
+  expect(shortReason(`400 ${said}`)).toBe("400");
+  expect(shortReason(said)).toBe("");
   // It goes into the ledger that way.
-  send(failure(agent("a1", "Fix the sail"), `API Error: 401 key ${key}`));
-  const rows = readLedger(root);
-  expect(JSON.stringify(rows)).toContain("API Error: 401 key");
-  expect(JSON.stringify(rows)).not.toContain(key);
+  const key = `sk-ant-api03-${"a1B2".repeat(12)}`;
+  send(failure(agent("a1", "Fix the sail"), `API Error: 401 Invalid key ${key} of ${said}`));
+  const rows = JSON.stringify(readLedger(root));
+  expect(rows).toContain("API Error: 401 Invalid key");
+  expect(rows).not.toContain(key);
+  expect(rows).not.toContain(said);
 });
