@@ -95,10 +95,13 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
     io,
     ok({ closed: ask, ...(closing.length > 1 ? { row: closing.map(withId) } : {}) }),
     () =>
-      closing.map(
-        (each) =>
-          `closed: ${closing.length > 1 ? `[${shortId(each)}] ` : ""}${readable(each.text)}`,
-      ),
+      closing.length > 1
+        ? [
+            ...closing.map((each) => `closed: [${shortId(each)}] ${readable(each.text)}`),
+            "Does one still wait? Open it again:",
+            ...closing.map((each) => `  workit catch-up --reopen ${shortId(each)}`),
+          ]
+        : [`closed: ${readable(ask.text)}`],
   );
 };
 
@@ -106,15 +109,21 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
 const openAgain = (io: Io, actor: LedgerActor, session: string | null, id: string): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
-  const { expired, settled } = read.value;
+  const { expired, settled, done } = read.value;
   const named =
-    id.length < 6 ? [] : [...expired, ...settled].filter(({ item }) => item.startsWith(id));
+    id.length < 6
+      ? []
+      : [...expired, ...settled, ...done].filter(({ item }) => item.startsWith(id));
   if (named.length !== 1)
     return emit(
       io,
-      fail("not_found", `--reopen takes the id of one item of --expired, not "${id}"`, {
-        unblock: "workit catch-up --expired",
-      }),
+      fail(
+        "not_found",
+        `--reopen takes the id of one item of --expired or one closed with --done, not "${id}"`,
+        {
+          unblock: "workit catch-up --expired",
+        },
+      ),
     );
   const row = reopenAsk(io.cwd, actor, named[0]);
   if (!row.ok) return emit(io, fail(row.code, row.error));

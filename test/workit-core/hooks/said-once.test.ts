@@ -22,7 +22,7 @@ import {
 } from "@/packages/workit-core/src/hooks/index";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
-import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { personLines, wordingsOf } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
@@ -228,10 +228,10 @@ test("Given open items, When a list tells them again without their ids, Then eac
     [
       "newer facts behind the same question",
       [
-        "Is a cabin meant to be built for this trip? The plan currently only has the `mast` drawing, and I'm assuming the cabin is still to come.",
+        "Is a cabin meant to be built for this trip? The plan currently only has the mast drawing, and I'm assuming the cabin is still to come.",
       ],
       [
-        "Is a cabin meant to be built for this trip? The plan currently only has the `mast` and `keel` drawings, and I'm assuming the cabin is still to come.",
+        "Is a cabin meant to be built for this trip? The plan currently only has the mast and keel drawings, and I'm assuming the cabin is still to come.",
       ],
     ],
   ] as const) {
@@ -253,7 +253,8 @@ test("Given open items, When a list tells them again without their ids, Then eac
     ).toEqual(asked.map((each, at) => [again[at], each]));
     const note = writes("and now?");
     for (const row of rows)
-      expect(note, name).toContain(`${row.map((ask) => `[${shortId(ask)}]`).join(" ")} "`);
+      for (const ask of row)
+        expect(note, name).toContain(`[${shortId(ask)}] "${ask.text.slice(0, 8)}`);
     // One line closes one of them.
     const [[newest, older]] = rows;
     answer(`Settled: it is one [${shortId(newest)}]`);
@@ -365,6 +366,11 @@ test("Given an open question, When a list has another one that differs in a word
     ["Should I push to main, or open a PR?", "Should I push to main?"],
     ["Merge the release branch now, or wait for the tests?", "Merge the release branch now?"],
     ["Should I keep the config, or drop it?", "Should I keep the config?"],
+    ["Port: which port should the API listen on?", "Port: which port should the store use?"],
+    [
+      "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 30 days?",
+      "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 90 days?",
+    ],
   ])
     for (const [first, then] of [
       [one, two],
@@ -379,6 +385,15 @@ test("Given an open question, When a list has another one that differs in a word
       expect(open.map(({ text }) => text).toSorted(), `${first} / ${then}`).toEqual(
         [first, then, "Which font?"].toSorted(),
       );
+      // The agent and the person can tell them apart, at any width.
+      const note = writes("and now?");
+      const words = open.map(
+        (ask) => new RegExp(`\\[${shortId(ask)}\\] "([^"]+)"`, "u").exec(note)?.[1],
+      );
+      expect(words, note).not.toContain(undefined);
+      expect(new Set(words).size, note).toBe(3);
+      for (const max of [160, 40])
+        expect(new Set(wordingsOf(open, max).values()).size, `${first} / ${then}`).toBe(3);
     }
 });
 
@@ -508,7 +523,7 @@ test("Given an answer that closed an item, When the person takes their message b
   expect(open().toSorted()).toEqual([BLUE, PASSWORD, TABS].toSorted());
 });
 
-test("Given an item the agent was told of, When the person writes again, Then it is not told again; with a new one it gets that one's words and only the id of the first, and all after a compaction", () => {
+test("Given an item the agent was told of, When the person writes again, Then it is not told again; with a new one it gets that one's words and the first in one line with its own, and all after a compaction", () => {
   const { input, answer, writes, id } = session();
   answer(list(BLUE));
   const first = writes();
@@ -518,8 +533,7 @@ test("Given an item the agent was told of, When the person writes again, Then it
   answer(list(PASSWORD));
   const second = writes();
   expect(second).toContain(`[${id(PASSWORD)}] "${PASSWORD}"`);
-  expect(second).toContain(`Also open: [${id(BLUE)}]`);
-  expect(second).not.toContain(BLUE);
+  expect(second).toContain(`Also open: [${id(BLUE)}] "${BLUE}"`);
   // What the agent closed itself is no news.
   answer(`Settled: it is blue [${id(BLUE)}]`);
   expect(writes()).toBe("");
@@ -689,4 +703,53 @@ test("Given a Claude Code session, When its directory moves to another repositor
   const text = say("session-start-compact", second, "now", { source: "compact" });
   expect(text).toContain("Workit keeps it");
   expect(elsewhere("before")).toBe(1);
+});
+
+test("Given two questions under one title, When the person answers one, Then the note has each id with its own words, also of one told before, and no id without words", () => {
+  for (const [first, second] of [
+    ["Port: which port should the API listen on?", "Port: which port should the store listen on?"],
+    ["Port: API. Which port should the API use?", "Port: store. Which port should the store use?"],
+    [
+      "Port: the port the API listens on. Options are 3000, 8080, or another number.",
+      "Port: the port the store listens on. Options are 5432, 3306, or another number.",
+    ],
+    ["License: CLI. Which license should it use?", "License: server. Which license should it use?"],
+    [
+      "License: CLI — Which license should it use?",
+      "License: Server — Which license should it use?",
+    ],
+  ]) {
+    for (const apartInTime of [false, true]) {
+      const { input, answer, writes, id, open } = session();
+      if (apartInTime) {
+        answer(list(first));
+        writes();
+        answer(list(second));
+      } else answer(list(first, second));
+      const note = writes("It is the second.");
+      for (const text of [first, second]) {
+        const words = new RegExp(`\\[${id(text)}\\] "([^"]+)"`, "u").exec(note)?.[1];
+        expect(words, note).toBeDefined();
+        expect(text.startsWith((words ?? "").split("…")[0]), note).toBe(true);
+      }
+      answer(`Settled: the second [${id(second)}]`);
+      expect(open()).toEqual([first]);
+      expect(asks(input.cwd).open).toHaveLength(1);
+    }
+  }
+});
+
+test("Given more open items than a note holds, Then those left out are counted and no id stands without words", () => {
+  const { answer, writes } = session();
+  const long = (at: number) =>
+    `Cleanup: should the nightly job that runs against the shared store remove every row that is older than the time that we agreed, ${at} days?`;
+  answer(list(...Array.from({ length: 6 }, (_, at) => long(at + 10))));
+  writes();
+  answer(list(...Array.from({ length: 11 }, (_, at) => long(at + 30))));
+  const note = writes();
+  const ids = [...note.matchAll(/\[[0-9a-f]{6}\]/gu)];
+  const worded = [...note.matchAll(/\[[0-9a-f]{6}\] "[^"]*?(\d+ days\?)"/gu)];
+  expect(worded).toHaveLength(ids.length);
+  expect(new Set(worded.map(([, days]) => days)).size, note).toBe(ids.length);
+  expect(note).toContain(`${17 - ids.length} more: workit catch-up`);
 });

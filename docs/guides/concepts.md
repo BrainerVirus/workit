@@ -94,8 +94,9 @@ them, per session, in the ledger:
 
 An agent changes an item by its id, so that other words for it do not make a second one.
 When it leaves the id out, there may be two. Questions of a session that may be about one thing
-stand in one row: the newest words, and under them each id and the other wordings, so that you can
-see whether they are. `workit catch-up --done <id>` in your own terminal closes the whole row,
+stand in one row: the newest words, and under them each other wording with its id, so that you can
+see whether they are. Two that differ in a number, a name in code marks or a "not" never share one.
+`workit catch-up --done <id>` in your own terminal closes the whole row and lists what it closed;
 `--reopen <id>` opens one of it again. An agent closes only the id that it names.
 
 An answer that does not name an item says nothing about it: it stays open. One that nobody

@@ -252,7 +252,7 @@ test("Given two questions under one title, When catch-up runs, Then they stand i
   ask(root, "s-a", "d1b2c3d4e5f6", { text: "License: for the server?" });
   const { out } = await run(root, "s-a", []);
   expect(out).toContain(
-    "  3. License: for the server?\n     [d1b2c3] [c1b2c3] License: for the CLI? I recommend: MIT\n",
+    "  3. License: for the server?\n     [d1b2c3] · [c1b2c3] License: for the CLI? I recommend: MIT\n",
   );
   expect(out).not.toContain("4. ");
   const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
@@ -262,17 +262,24 @@ test("Given two questions under one title, When catch-up runs, Then they stand i
     "closed: License: for the server?\n",
   );
   expect((await run(root, "s-a", [])).out).toContain("3. License: for the CLI?");
-  await run(root, "s-a", ["--reopen", "d1b2c3"]);
-  ask(root, "s-a", "d1b2c3d4e5f6", { text: "License: for the server?" });
+  expect((await run(root, "s-a", ["--reopen", "d1b2c3"])).out).toBe(
+    "open again: License: for the server?\n",
+  );
   const typed = spyOn(terminalDeps, "interactive").mockReturnValue(true);
   try {
     expect((await run(root, null, ["--done", "c1b2c3"])).out).toBe(
-      "closed: [c1b2c3] License: for the CLI?\nclosed: [d1b2c3] License: for the server?\n",
+      "closed: [c1b2c3] License: for the CLI?\nclosed: [d1b2c3] License: for the server?\n" +
+        "Does one still wait? Open it again:\n  workit catch-up --reopen c1b2c3\n  workit catch-up --reopen d1b2c3\n",
     );
   } finally {
     typed.mockRestore();
   }
   expect((await run(root, "s-a", [])).out).not.toContain("License");
+  // The line that it printed does what it says.
+  await run(root, null, ["--reopen", "c1b2c3"]);
+  const after = (await run(root, "s-a", [])).out;
+  expect(after).toContain("License: for the CLI?");
+  expect(after).not.toContain("server");
 });
 
 test("Given items that an agent's answers settled, When catch-up runs, Then it counts those of its own time and an older one whose words say that it is open, and --expired has all", async () => {

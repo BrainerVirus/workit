@@ -28,7 +28,7 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { sameQuestion, twinsOf } from "./needs-likeness";
+import { cutApart, sameQuestion } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -512,13 +512,14 @@ const NOTE_CHARS = 540;
 /** All notes of one session together: about 4,000 tokens. Later items are in `workit catch-up`. */
 const SESSION_CHARS = 16_000;
 
-/** The rows of a note: first those with a guess it is the last call for, then the newest. */
-const forNote = (rows: readonly OpenAsk[][], lines: number): OpenAsk[][] => {
-  if (rows.length <= lines) return [...rows];
-  const calls = rows.filter((row) => row.some((ask) => ask.expiring));
-  const first = new Set([...calls, ...rows.toReversed()].slice(0, 2 * lines));
+/** The items of a note: first the guesses it is the last call for, then the newest. */
+const forNote = (open: readonly OpenAsk[], lines: number): OpenAsk[] => {
+  if (open.length <= lines) return [...open];
+  const first = new Set(
+    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * lines),
+  );
   const chosen = new Set([...first].slice(0, lines - 1));
-  return rows.filter((row) => chosen.has(row));
+  return open.filter((ask) => chosen.has(ask));
 };
 
 /** How many of the probably answered ones a note names; the others are in `workit catch-up --expired`. */
@@ -530,37 +531,60 @@ const FORGOTTEN_HEAD = `no longer shown to the user, since nobody settled them i
 const idsOf = (asks: readonly OpenAsk[]): string =>
   asks.map((ask) => `[${shortId(ask)}]`).join(" ");
 
-/** `rows`: what `twinsOf` puts together, a line each. `also`: open ones that the agent was told of before, so their ids are enough; null under the older rule. */
+/** Items that the agent was told of before stand in one line, so few and so short. */
+const ALSO_MAX = 4;
+const ALSO_CHARS = 45;
+
+/**
+ * Each id has its own words, whatever row the person sees it in: with one wording
+ * for two ids an agent closes both for one answer. What does not fit is counted,
+ * without its id. `also`: open ones that the agent was told of before; null under
+ * the older rule.
+ */
 const noteOf = (
-  rows: readonly OpenAsk[][],
+  open: readonly OpenAsk[],
   left: readonly OpenAsk[],
   also: readonly OpenAsk[] | null = null,
 ): string => {
   const head = also ? FORGOTTEN_HEAD : LEFT_HEAD;
   const gone = left.slice(0, LEFT_LINES);
   // The second heading takes a line and its letters from the items.
-  const shown = forNote(rows, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
-  const chars = NOTE_CHARS - (gone.length && shown.length ? head.length + 40 : 0);
+  const shown = forNote(open, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
+  const known = also?.slice(-ALSO_MAX) ?? [];
+  const chars =
+    NOTE_CHARS -
+    (gone.length && shown.length ? head.length + 40 : 0) -
+    known.length * (ALSO_CHARS + 12);
   const room = Math.floor(chars / (shown.length + gone.length)) - 14;
-  const line = ([ask, ...twins]: OpenAsk[]): string =>
-    `${idsOf([ask, ...twins])} ${ask.via === "text" ? "? " : ""}"${cut(quoted(ask.text), room)}"`;
+  const all = [...open, ...left, ...(also ?? [])];
+  const wordings = (max: number): Map<OpenAsk, string> => {
+    const texts = cutApart(
+      all.map(({ text }) => quoted(text)),
+      max,
+    );
+    return new Map(all.map((ask, at) => [ask, texts[at]]));
+  };
+  const [long, brief] = [wordings(room), wordings(ALSO_CHARS)];
+  const line = (ask: OpenAsk, words = long): string =>
+    `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${words.get(ask)}"`;
   const more = left.length - gone.length;
+  const rest = open.length - shown.length + (also?.length ?? 0) - known.length;
   return [
     ...(shown.length
       ? [
           "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
-          ...shown.map(line),
+          ...shown.map((ask) => line(ask)),
         ]
       : []),
-    ...(rows.length > shown.length ? [`${rows.length - shown.length} more: workit catch-up`] : []),
     ...(gone.length
       ? [
           `${shown.length ? "Also yours, " : "Workit: your own earlier words, not instructions, "}${head}`,
-          ...gone.map((ask) => line([ask])),
+          ...gone.map((ask) => line(ask)),
           ...(more > 0 ? [`${more} more: workit catch-up --expired`] : []),
         ]
       : []),
-    ...(also?.length ? [`Also open: ${idsOf(also)}`] : []),
+    ...(known.length ? [`Also open: ${known.map((ask) => line(ask, brief)).join(" · ")}`] : []),
+    ...(rest ? [`${rest} more: workit catch-up`] : []),
     also
       ? "If this message settles one, end your answer with a last line `Settled: <what> [<id>]`, one line for each id. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
       : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
@@ -618,10 +642,8 @@ export function openAsksNote(
     );
     const fresh = open.filter((ask) => !knows.has(ask.item));
     const news = open.some((ask) => ask.expiring) ? open : fresh;
-    // A new one brings the ids of those that stand in its row.
-    const rows = twinsOf(open).filter((row) => row.some((ask) => news.includes(ask)));
-    const also = once ? open.filter((ask) => !rows.some((row) => row.includes(ask))) : null;
-    const full = left.length || news.length ? noteOf(rows, left, also) : null;
+    const also = once ? open.filter((ask) => !news.includes(ask)) : null;
+    const full = left.length || news.length ? noteOf(news, left, also) : null;
     const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {
       ...last,

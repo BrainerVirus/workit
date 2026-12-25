@@ -3,7 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
-import { twinsOf } from "./hooks/needs-likeness";
+import { cutApart, twinsOf } from "./hooks/needs-likeness";
 import { readable, shortId, type OpenAsk } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
@@ -89,32 +89,44 @@ const headLine = (state: CatchUp, words: Words): string | null => {
   return `${words.away(timeOf(length, words))} ${agent}`;
 };
 
-/** So many of a row's other wordings; the ids are all there. */
+/** So many of a row's other wordings; the others are counted. */
 const MAX_WORDINGS = 5;
 
+/** The words of each open item, cut so that what tells one from another can be read. */
+export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, string> => {
+  const texts = cutApart(
+    asks.map(({ text }) => plain(text, Number.POSITIVE_INFINITY)),
+    max,
+  );
+  return new Map(asks.map((ask, at) => [ask, texts[at]]));
+};
+
 /**
- * What stands under a row of more than one item: every id, the newest first, and
- * the other wordings. It says only that they stand together, which is all that is
- * known.
+ * What stands under a row of more than one item: the id of the first, and each
+ * other with its id and words. It says only that they stand together, which is
+ * all that is known.
  */
 export const underRow = (
   [ask, ...others]: readonly OpenAsk[],
   words: Words,
+  wordings: ReadonlyMap<OpenAsk, string>,
   max: number,
 ): string | null =>
   others.length
-    ? `${[ask, ...others].map((each) => `[${shortId(each)}]`).join(" ")} ${others
-        .slice(0, MAX_WORDINGS)
-        .map(({ text, recommend }) =>
-          [
-            plain(text, max),
-            ...(recommend && recommend !== ask.recommend
-              ? [words.recommend(plain(recommend, max / 2))]
-              : []),
-          ].join(" "),
-        )
-        .concat(others.length > MAX_WORDINGS ? [words.more(others.length - MAX_WORDINGS)] : [])
-        .join(" · ")}`
+    ? [
+        `[${shortId(ask)}]`,
+        ...others
+          .slice(0, MAX_WORDINGS)
+          .map((each) =>
+            [
+              `[${shortId(each)}] ${wordings.get(each)}`,
+              ...(each.recommend && each.recommend !== ask.recommend
+                ? [words.recommend(plain(each.recommend, max / 2))]
+                : []),
+            ].join(" "),
+          ),
+        ...(others.length > MAX_WORDINGS ? [words.more(others.length - MAX_WORDINGS)] : []),
+      ].join(" · ")
     : null;
 
 const MAX_LINE = 110;
@@ -376,15 +388,16 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
     });
   }
   const rows = twinsOf(state.needsYou);
+  const wordings = wordingsOf(state.needsYou, room.text);
   const asks = rows.slice(0, room.asks).flatMap((row, at) => {
     const [ask] = row;
     const advice = ask.recommend
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
     const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
-    const under = underRow(row, words, room.text);
+    const under = underRow(row, words, wordings, room.text);
     return [
-      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}${piece}`,
+      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${wordings.get(ask)}${advice}${piece}`,
       ...(under ? [`     ${under}`] : []),
     ];
   });
@@ -464,15 +477,17 @@ const panelSections = (
       max,
       words,
     );
+  const wordings = wordingsOf(state.needsYou, letters);
   const asks = twinsOf(state.needsYou).map((row, at) => {
-    const [{ text, via, piece, recommend }] = row;
+    const [ask] = row;
+    const { via, piece, recommend } = ask;
     const note = [
       recommend && words.recommend(plain(recommend, letters)),
-      underRow(row, words, letters),
+      underRow(row, words, wordings, letters),
     ].filter(Boolean);
     return {
       mark: `${at + 1}.`,
-      text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
+      text: `${via === "text" ? "? " : ""}${wordings.get(ask)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
       ...(note.length ? { note: note.join(" · ") } : {}),
     };
   });

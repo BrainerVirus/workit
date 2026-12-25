@@ -163,7 +163,12 @@ const toldAgain = (before: string, now: string): boolean => {
 /** What an item is about: what stands before its first mark, when that is short. */
 const TITLE = /^(.{1,40}?)(?:[:.?](?=\s|$)|(?= [—–] ))/u;
 const titleOf = (text: string): string[] =>
-  wordsOf((TITLE.exec(text.normalize("NFC").replaceAll("’", "'").trim())?.[1] ?? "").toLowerCase());
+  wordsOf(
+    (TITLE.exec(text.normalize("NFC").replaceAll("’", "'").trim())?.[1] ?? "")
+      .toLowerCase()
+      // "The colored-output behavior" names colored output.
+      .replaceAll(/(?<=\p{L})-(?=\p{L})/gu, " "),
+  );
 /** "Color" and "colored" by their first five letters. */
 const START = 5;
 const akin = (a: string, b: string): boolean =>
@@ -179,13 +184,91 @@ const twins = (a: string, b: string): boolean => {
   return names(one, two) || names(two, one);
 };
 
+const UNIT =
+  /^(?:%|percent|por ?ciento|[kmgt]i?b|ms|s|m|h|d|sec(?:ond)?s?|min(?:ute)?s?|hours?|days?|weeks?|months?|years?|segundos?|minutos?|horas?|d[ií]as?|semanas?|mes(?:es)?|m[eê]s|años?|anos?|times|veces|vezes)$/u;
+const COUNT =
+  /^(?:two|three|four|five|six|seven|eight|nine|ten|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|dois|duas|três|quatro|sete|oito|nove|dez)$/u;
+/** Numbers and versions, each with its unit. */
+const numbersIn = (words: readonly string[]): string[] =>
+  words.flatMap((word, at) =>
+    /\d/u.test(word) || COUNT.test(word)
+      ? [
+          `${word.replace(/^v(?=\d)/u, "")}${UNIT.test(words[at + 1] ?? "") ? ` ${words[at + 1]}` : ""}`,
+        ]
+      : [],
+  );
+const codeIn = (text: string): string[] =>
+  [...text.matchAll(/`([^`]+)`/gu)].map(([, name]) => name);
+
+const NOT =
+  /(?<!\p{L})(?:not|no|never|cannot|\p{L}+n't|without|nunca|jamás|sin|não|nao|sem|jamais)(?!\p{L})/u;
+/** "Yes or no?" turns nothing. */
+const EITHER =
+  /(?<!\p{L})(?:(?:yes|sí|si|sim) ?(?:\/|or|o|ou) ?(?:no|não)|(?:whether )?or not)(?!\p{L})/gu;
+/** One word of a pair in one question and the other in the other: they ask for opposite things. */
+const OPPOSITES = [
+  ["above|over|arriba|encima|acima", "below|under|abajo|debajo|abaixo"],
+  ["before|antes", "after|después|despues|depois"],
+  ["with|con|com", "without|sin|sem"],
+  [
+    "keep\\p{L}*|kept|mant(?:en|ien|ém|er)\\p{L}*|conserv\\p{L}*",
+    "delet\\p{L}*|remov\\p{L}*|drop\\p{L}*|discard\\p{L}*|borr\\p{L}*|elimin\\p{L}*|quit\\p{L}*|apag\\p{L}*|exclu\\p{L}*",
+  ],
+  ["add\\p{L}*|añad\\p{L}*|agreg\\p{L}*|adicion\\p{L}*", "remov\\p{L}*|quit\\p{L}*"],
+  [
+    "enabl\\p{L}*|activ\\p{L}*|habilit\\p{L}*",
+    "disabl\\p{L}*|desactiv\\p{L}*|deshabilit\\p{L}*|desabilit\\p{L}*",
+  ],
+  [
+    "allow\\p{L}*|permit\\p{L}*",
+    "den(?:y|ied)|block\\p{L}*|forbid\\p{L}*|prohib\\p{L}*|bloque\\p{L}*|proib\\p{L}*",
+  ],
+  ["start\\p{L}*", "stop\\p{L}*"],
+  ["more|más|mais", "less|fewer|menos"],
+  ["min(?:imum)?|mínim[oa]", "max(?:imum)?|máxim[oa]"],
+  ["public|públic[oa]", "private|privad[oa]"],
+].map((pair) => pair.map((words) => new RegExp(`(?<!\\p{L})(?:${words})(?!\\p{L})`, "u")));
+
+const other = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length > 0 &&
+  b.length > 0 &&
+  !(within(new Set(a), new Set(b)) && within(new Set(b), new Set(a)));
+
+/** What is asked, without what only explains: there a "not" turns nothing. */
+const askedIn = (flat: string): string => {
+  const sentences = flat.split(/(?<=[.?!]) /u);
+  const asking = sentences.filter((sentence) => sentence.endsWith("?"));
+  return (asking.length ? asking : sentences.slice(0, 1)).join(" ").replace(EITHER, " ");
+};
+
+/**
+ * Whether two items say so themselves that they ask for different things: another
+ * number, version, unit or name in code marks, a "not" in one of them, or
+ * opposite words. One that has no number says nothing of the other's.
+ */
+const apart = (a: string, b: string): boolean => {
+  const [one, two] = [a, b].map((text) =>
+    text.normalize("NFC").replaceAll("’", "'").toLowerCase().replace(/\s+/gu, " ").trim(),
+  );
+  return (
+    other(numbersIn(wordsOf(one)), numbersIn(wordsOf(two))) ||
+    other(codeIn(one), codeIn(two)) ||
+    NOT.test(askedIn(one)) !== NOT.test(askedIn(two)) ||
+    OPPOSITES.some(([left, right]) => {
+      const [l1, r1, l2, r2] = [left.test(one), right.test(one), left.test(two), right.test(two)];
+      return (l1 && !r1 && r2 && !l2) || (r1 && !l1 && l2 && !r2);
+    })
+  );
+};
+
 type Listed = Pick<OpenAsk, "text" | "session" | "via" | "at" | "saidAt">;
 
 /**
  * The open items as the rows that the person reads: those of one session that may
  * be about one thing stand together, the newest words first. Only the view is
  * loose. Each keeps its own id and closes by it, so two different questions in a
- * row are both there to read and none is lost. A guess stands alone.
+ * row are both there to read and none is lost. A guess stands alone, and so does
+ * what is `apart` from any other of the row.
  */
 export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   const rows: T[][] = [];
@@ -193,17 +276,74 @@ export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
     const row =
       ask.via === "text"
         ? undefined
-        : rows.find((each) =>
-            each.some(
-              (other) =>
-                other.via !== "text" &&
-                other.session === ask.session &&
-                twins(other.text, ask.text),
-            ),
+        : rows.find(
+            (each) =>
+              each[0].via !== "text" &&
+              each[0].session === ask.session &&
+              each.some(({ text }) => twins(text, ask.text)) &&
+              !each.some(({ text }) => apart(text, ask.text)),
           );
     if (row) row.unshift(ask);
     else rows.push([ask]);
   }
   const said = ({ saidAt, at }: Listed): string => saidAt ?? at;
   return rows.map((row) => row.toSorted((a, b) => said(b).localeCompare(said(a))));
+};
+
+const shorten = (text: string, max: number): string => {
+  const letters = Array.from(text);
+  return letters.length > max
+    ? `${letters
+        .slice(0, max - 1)
+        .join("")
+        .trimEnd()}…`
+    : text;
+};
+/** Words without which two questions still differ: "which port" and "what port" do not. */
+const contentOf = (word: string): string | null => {
+  const [own] = wordsOf(word.toLowerCase());
+  return own && !ASKING.has(own) ? own : null;
+};
+
+/**
+ * Texts that stand in one list, each at most `max` letters. Where a cut would
+ * leave out all in which one differs from another, its start is shortened
+ * instead and the part that differs is shown: "Cleanup: remove rows… 30 days?".
+ */
+export const cutApart = (texts: readonly string[], max: number): string[] => {
+  const all = texts.map((text) => {
+    const words = text.split(" ").map((word) => ({ word, own: contentOf(word) }));
+    return { text, words, has: new Set(words.map(({ own }) => own)) };
+  });
+  return all.map(({ text, words }) => {
+    const plain = shorten(text, max);
+    if (plain === text) return text;
+    // The words that stand whole before the cut.
+    const seen = plain.slice(0, -1).split(" ").length - 1;
+    const places = new Set<number>();
+    for (const rival of all) {
+      if (rival.text === text) continue;
+      let at = words.findIndex(({ own }) => own !== null && !rival.has.has(own));
+      // The same words in another order, or less of them.
+      if (at < 0) at = words.findIndex(({ word }, nth) => word !== rival.words[nth]?.word);
+      if (at >= seen) places.add(at);
+    }
+    if (!places.size) return plain;
+    const parts = [...places].toSorted((a, b) => a - b).slice(0, 3);
+    const head = Math.floor(max / (parts.length + 2));
+    const room = Math.floor((max - head) / parts.length) - 1;
+    const shown = parts.map((at, nth) => {
+      const word = Array.from(words[at].word);
+      // Of a long path the end says most.
+      if (word.length >= room) return `…${word.slice(1 - room).join("")}`;
+      // One word before it, when there is room, and what follows.
+      const start = at > 0 && word.length + words[at - 1].word.length + 2 < room ? at - 1 : at;
+      const rest = words
+        .slice(start, parts[nth + 1])
+        .map(({ word: each }) => each)
+        .join(" ");
+      return shorten(rest, room).replace(/…$/u, nth + 1 < parts.length ? "" : "…");
+    });
+    return `${shorten(text, head)} ${shown.join("… ")}`;
+  });
 };

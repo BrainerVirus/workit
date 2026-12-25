@@ -49,6 +49,8 @@ export type Asks = {
   expired: OpenAsk[];
   /** What an agent's `Settled:` line closed, newest first: nobody but the agent says so, so it stays to be seen. */
   settled: OpenAsk[];
+  /** What `--done` closed: shown nowhere, but `--reopen` finds it. */
+  done: OpenAsk[];
 };
 
 /** What shows an ask and what `--done` takes: the start of its item. */
@@ -225,6 +227,7 @@ const track = (rows: readonly StoredRow[]) => {
   const expired = new Map<string, Tracked>();
   const open = new Map<string, Tracked>();
   const settled = new Map<string, Tracked>();
+  const done = new Map<string, Tracked>();
   const fold = (ask: Tracked): void => {
     open.delete(ask.item);
     expired.set(ask.item, { ...ask, expiring: false, answered: true });
@@ -252,6 +255,10 @@ const track = (rows: readonly StoredRow[]) => {
         continue;
       }
       const closed = ask ?? expired.get(item);
+      if (row.how === "done") {
+        const known = closed ?? settled.get(item);
+        if (known) done.set(item, { ...known, expiring: false });
+      }
       settled.delete(item);
       if (row.how === "said" && closed)
         settled.set(item, {
@@ -273,6 +280,7 @@ const track = (rows: readonly StoredRow[]) => {
         .filter((old, at, all) => old !== words && all.indexOf(old) === at);
       expired.delete(item);
       settled.delete(item);
+      done.delete(item);
       if (row.via === "list" && (row.by ?? "list") === "list")
         for (const ask of open.values())
           if (ask.turns > 0 && ask.item !== item && own(ask)) {
@@ -308,7 +316,7 @@ const track = (rows: readonly StoredRow[]) => {
       }
     }
   }
-  return { open, expired, settled };
+  return { open, expired, settled, done };
 };
 
 /** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
@@ -325,7 +333,7 @@ export const worthALook = ({ settled = "", settledAt = "" }: OpenAsk, since: num
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
 export const asksIn = (rows: readonly StoredRow[]): Asks => {
-  const { open, expired, settled } = track(rows);
+  const { open, expired, settled, done } = track(rows);
   const plain = (asks: typeof open): OpenAsk[] =>
     [...asks.values()].map(
       ({ facts: _facts, turns: _turns, later: _later, old, ...ask }): OpenAsk =>
@@ -335,6 +343,7 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
     open: plain(open),
     expired: plain(expired).toSorted((a, b) => b.at.localeCompare(a.at)),
     settled: plain(settled).toReversed(),
+    done: plain(done).toReversed(),
   };
 };
 
@@ -394,7 +403,12 @@ export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks
     session === null ? asks : asks.filter((ask) => ask.session === session);
   return {
     ok: true,
-    value: { open: own(all.open), expired: own(all.expired), settled: own(all.settled) },
+    value: {
+      open: own(all.open),
+      expired: own(all.expired),
+      settled: own(all.settled),
+      done: own(all.done),
+    },
   };
 };
 
