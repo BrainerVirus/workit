@@ -283,7 +283,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
     const asked = wordings.get(ask) ?? "";
     const under = underRow(row, words, wordings, letters);
     const named = (each: OpenAsk): string => `[${shortId(each)}] ${wordings.get(each)}`;
-    const agreed = !under ? [] : row.every((each) => adviceOf(each) === advice) ? row : [ask];
+    const same = row.every((each) => adviceOf(each) === advice) ? row.slice(1) : [];
     const note = [
       advice,
       piece && words.blocks(plain(piece, letters)),
@@ -304,7 +304,11 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
             acts: [
               {
                 label: own.agree,
-                say: [own.agreedTo(advice), ...agreed.map(named)].join("\n"),
+                // The host puts the words of the first one above it.
+                say: [
+                  `${own.agreedTo(advice)}${under ? ` [${shortId(ask)}]` : ""}`,
+                  ...same.map(named),
+                ].join("\n"),
                 card: own.agreed,
                 main: true,
               },

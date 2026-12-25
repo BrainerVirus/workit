@@ -344,7 +344,7 @@ test("Given two questions in one row, Then Agree names the one whose recommendat
     expect(tab.items[0].note).toContain(`[a1b2c3] ${cli}`);
     return tab.items[0];
   };
-  const agreed = `Agreed with the recommendation: MIT\n[b1b2c3] ${server}`;
+  const agreed = "Agreed with the recommendation: MIT [b1b2c3]";
   for (const other of ["Apache", undefined]) expect(rowOf(other).acts![0].say).toBe(agreed);
   expect(rowOf("MIT").acts![0].say).toBe(`${agreed}\n[a1b2c3] ${cli}`);
   expect(rowOf("Apache").quote).toBe(
