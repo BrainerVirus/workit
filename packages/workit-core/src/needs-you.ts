@@ -58,11 +58,21 @@ export type Asks = {
 const isGuess = ({ via, firm }: OpenAsk): boolean => via === "text" && !firm;
 /** When it was last asked. */
 const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
-/** Guesses last; of both kinds the newest first, by when it was last asked. */
-export const surestFirst = (asks: readonly OpenAsk[]): OpenAsk[] =>
-  asks.toSorted(
-    (a, b) => Number(isGuess(a)) - Number(isGuess(b)) || lastAsked(b).localeCompare(lastAsked(a)),
-  );
+/** The rows of one answer are written one after the other, no further apart than this. */
+const TOGETHER_MS = 1000;
+/** Guesses last; of both kinds the newest first, by when it was last asked. What one answer asked keeps its order. */
+export const surestFirst = (asks: readonly OpenAsk[]): OpenAsk[] => {
+  const answers: OpenAsk[][] = [];
+  let before = Number.NEGATIVE_INFINITY;
+  for (const ask of asks.toSorted((a, b) => lastAsked(a).localeCompare(lastAsked(b)))) {
+    const at = Date.parse(lastAsked(ask));
+    if (at - before > TOGETHER_MS) answers.push([]);
+    answers.at(-1)?.push(ask);
+    before = at;
+  }
+  const newest = answers.toReversed().flat();
+  return [...newest.filter((ask) => !isGuess(ask)), ...newest.filter(isGuess)];
+};
 
 /** What shows an ask and what `--done` takes: the start of its item. */
 export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);

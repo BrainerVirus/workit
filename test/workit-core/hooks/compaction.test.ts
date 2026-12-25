@@ -830,3 +830,25 @@ test("Given a folder without git, Then the recap has at least what the host runs
   expect(recapAfterCompaction(input(cwd, "agent-1"), { host }).text).toBe("");
   expect(recapAfterCompaction(input(cwd)).text).toBe("");
 });
+
+test("Given three questions of one answer whose rows are milliseconds apart, and a later one, Then the later one is first and the three keep their order", () => {
+  const cwd = repo();
+  const at = Date.now() - HOUR;
+  const ask = (text: string, when: number) =>
+    appendHookObserved(
+      cwd,
+      {
+        type: "needs.asked",
+        item: `${text}aaaaaaaaaaaa`.slice(0, 12),
+        text,
+        via: "list",
+        by: "list",
+        actor,
+      },
+      { now: new Date(when) },
+    );
+  ["one1", "two2", "six6"].forEach((text, nth) => ask(text, at + nth * 3));
+  ask("new4", at + 60_000);
+  const asks = under(recapAfterCompaction(input(cwd)).text, "open questions");
+  expect(asks.map((line) => /"(.*)"/u.exec(line)?.[1])).toEqual(["new4", "one1", "two2", "six6"]);
+});
