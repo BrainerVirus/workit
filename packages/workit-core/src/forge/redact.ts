@@ -131,7 +131,7 @@ const decodesToSecret = (blob: string): boolean => {
 /** Mask secrets and strip terminal escapes. Works on whole (multi-line) text. */
 export function redactText(
   value: string,
-  /** Leaves an assignment as it is: prose has ones that assign nothing ("Token: per user or per team?"). */
+  /** Leaves an assignment, a `bearer` or a netrc match as it is: only sentences for the person pass it, never text for a forge. */
   keeps: (lead: string, given: string, at: number, whole: string) => boolean = () => false,
 ): string {
   let out = stripAnsi(value).replace(PRIVATE_KEY, "[REDACTED PRIVATE KEY]");
@@ -139,11 +139,15 @@ export function redactText(
   out = out.replace(URL_USERINFO, `$1${R}@`);
   for (const pattern of TOKEN_PATTERNS) out = out.replace(pattern, R);
   out = out.replace(CURL_USER, `$1$2${R}$2`);
-  out = out.replace(BEARER, `$1${R}`);
+  out = out.replace(BEARER, (match, lead: string, at: number, whole: string) =>
+    keeps(lead, match.slice(lead.length), at, whole) ? match : `${lead}${R}`,
+  );
   out = out.replace(QUOTED_ASSIGNMENT, (match, lead: string, quote: string, secret: string) =>
     secret.startsWith(R) ? match : `${lead}${quote}${R}${quote}`,
   );
-  out = out.replace(NETRC, `$1${R}`);
+  out = out.replace(NETRC, (match, lead: string, at: number, whole: string) =>
+    keeps(lead, match.slice(lead.length), at, whole) ? match : `${lead}${R}`,
+  );
   out = out.replace(SSHPASS, `$1${R}`);
   if (MYSQL.test(out)) out = out.split("\n").map(maskMysql).join("\n");
   out = out.replace(SECRET_FLAG, (match, flag: string, scheme?: string, quote?: string) => {
@@ -251,6 +255,8 @@ export function shortBody(value: string, max = 300): string {
 // prose: what an agent writes to a person, kept beyond the answer it stood in
 
 const EMAIL = /(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/gu;
+/** "react@19.1.0", which is no address. */
+const PACKAGE = /@v?\d+(?:\.\d+){1,2}(?:-[a-z]+(?:\.\d+)?)?\.?$/iu;
 const LINK = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s"'<>]+/giu;
 /** A page number or a plain word says something; anything else in a query or fragment may be a code. */
 const HARMLESS = /^(?:\d{1,6}|[a-z]{1,20}|[a-z]{1,15}(?:-[a-z]{1,15}){1,8}|[\w-]*\/[\w/-]*)$/iu;
@@ -284,8 +290,9 @@ const SECRET_WORD =
 /** Words that follow "password" in a sentence about one. */
 const ABOUT =
   "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
+/** The secret's name, a verb or "to" that may hand over, and the word after it. A second name is looked at by itself. */
 const SECRET_SAID = new RegExp(
-  String.raw`(?<![\p{L}\w-])(${SECRET_WORD}(?:[^\S\n]+(?:is|es|é|to|a|now))?(?:[^\S\n]*[:=][^\S\n]*|[^\S\n]+)["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
+  String.raw`(?<![\p{L}\w-])(?<name>${SECRET_WORD})(?:[^\S\n]+(?<link>(?:is|are|was|es|son|era|é|são)(?:[^\S\n]+(?:now|still|ahora|agora))?|to|a)(?![\p{L}\w])|(?![^\S\n]+${SECRET_WORD}(?![\p{L}\w])))(?<sep>[^\S\n]*[:=][^\S\n]*|[^\S\n]+)(?<quote>["'\x60]?)(?!\[REDACTED)(?<given>[\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
   "giu",
 );
 const PASSPHRASE =
@@ -295,9 +302,9 @@ const PASSPHRASE_LINE = new RegExp(
   String.raw`(?<![\p{L}\w-])((?:${PASSPHRASE}|(?:wi-?fi|user|login|admin|root|my|your|the|lab|db|mi|tu|la)[^\S\n]+pass)["'\x60]?(?:[^\S\n]+(?:is|are|es|é))?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
   "giu",
 );
-/** "the password for the lab is ana/secret": one slash and no file's ending. */
+/** "the password for the lab is ana/secret", "the password ana/secret": one slash and no file's ending. */
 const USER_SECRET = new RegExp(
-  String.raw`(?<![\p{L}\w-])(${PASSPHRASE}[^\n/]{0,40}?[\s"'\x60(])(?![\p{L}\w.@+-]+\/[^\s"'\x60,;)]*\.[a-z]{1,4}(?![\p{L}\w]))[\p{L}\w.@+-]+\/[^\s"'\x60,;)/]+(?![\p{L}\w/])`,
+  String.raw`(?<![\p{L}\w-])(${PASSPHRASE}(?:[^\n/.?!]{0,40}?[^\S\n](?:is|are|es|é)|[:=])?[\s"'\x60(]+)(?![\p{L}\w.@+-]+\/[^\s"'\x60,;)]*\.[a-z]{1,4}(?![\p{L}\w]))[\p{L}\w.@+-]+\/[^\s"'\x60,;)/]+(?![\p{L}\w/])`,
   "giu",
 );
 /** Letters, a digit and a sign in one word: how passwords look. */
@@ -314,47 +321,216 @@ export const redactDeep = <Value>(value: Value): Value => {
   ) as Value;
 };
 
-/** A word of a sentence: no digit, no sign and no capital inside, and not long. */
-const PLAIN = /^\p{L}\p{Ll}{0,18}[?.!:]*$/u;
-/**
- * "key", "token" and "pin" are also ordinary things. Nothing else is: not
- * "password", "secret" or "cookie", and no name of a file or a header.
- */
-const ORDINARY =
-  /^(?:(?:api|access|private|licen[cs]e) )?(?:keys?|tokens?|pin|otp)(?<then>:[^\S\n]+|[^\S\n]+)$/iu;
-const SCHEME = /^(?:bearer|basic|digest)$/iu;
-/** "… or …?", not "…, or not?". */
-const CHOICE = /\s(?:or|o|u|ou)\s+(?!(?:not|no|n[aã]o)(?!\p{L}))[^?]*\?$/iu;
-/** "use token abcdef": the word is what to use. */
-const HANDED =
-  /(?<!\p{L})(?:use|using|enter|type|paste|with|usa|con|ingresa)[^\S\n]+(?:(?:the|my|el|la|mi)[^\S\n]+)?$/iu;
+// The rule for a word behind "password", "token", "key" or "pin" in a sentence,
+// by what speaks for a value:
+//
+// 1. An assignment (`:` or `=`), a quote, or a word that looks like a secret
+//    (`looksSecret`) is masked wherever it stands.
+// 2. A person chooses a password or a pin, so a plain word can be one: it is
+//    masked where the sentence hands it over ("the password is hunter", "use
+//    password sunshine", "change the pin to gatito"). There, and only there, a
+//    word that describes ("is wrong", "use the password form") stays, and one
+//    that no list or ending knows is masked.
+// 3. Any other plain word stays: "Which password rule?", "the token to use". A
+//    machine makes tokens and keys, and none of those is a plain word.
+//
+// So "the password hunter works" and "the token is zebra" show their word. Only
+// the person and their agent read this text: what goes to a forge is masked by
+// `redactText` alone, without `keeps`.
+
+/** What a machine makes. */
+const MACHINE_MADE = /^(?:tokens?|(?:(?:api|access|private|licen[cs]e)[ _-]?)?keys?)$/iu;
+
+const wordSet = (list: string): ReadonlySet<string> => new Set(list.split(/\s+/u));
+
+/** Words that hold a sentence together: none is a value. */
+const GLUE = wordSet(
+  `for of on in at to from with without by via per and or nor but if so as than then is are was were be been has have had
+  do does did will would can could may might should must need needs the a an this that these those it its they them you we i he she
+  my your our their his her what which who whom whose where why how when while until unless because since before after during
+  now today again once twice first last next here there too also only just still not never always already yet soon maybe
+  below above inside outside between instead anymore away together everywhere anywhere elsewhere than back out up down over off about into like something someone
+  anything nothing everything one two three four five six seven eight nine ten twelve another any no none every each all both
+  some more less most much many enough very quite really rather almost part half
+  de del para en y e o u es son era está están ser que se con com sin sem por como si não no na nos nas do da dos das em um uma
+  un una uno el la los las lo le su tu mi ya aún sólo solo también siempre nunca muy más menos muito mais ainda já sempre
+  debajo encima arriba abajo embaixo acima abaixo novamente hoy ahora antes después luego aquí ahí allí donde cuando cuándo dónde mientras hasta desde entre algo nada todo toda todos todas
+  hoje agora depois aqui ali onde quando até desde só também foi fue ha han há tiene tienen tem têm debe deben deve devem puede
+  pueden pode podem va vai cada otro otra outro outra dos tres cuatro cinco seis ocho duas dois três quatro oito`,
+);
+/** How a password, a key or a token can be. */
+const STATE = wordSet(
+  `wrong right missing invalid valid empty blank set unset null undefined new old same different unique weak strong short long
+  shorter longer stronger weaker better worse easier safer newer older public private secret local global remote safe unsafe secure
+  insecure ready gone lost found known unknown correct incorrect ok okay fine good bad best dead stale live active inactive optional
+  mandatory available unavailable obsolete visible hidden broken intact plain read written sent kept held seen shown given taken
+  used due late wide big small large huge tiny full high low hard easy cheap expensive simple complex common random fixed static
+  dynamic real fake true false current previous default temporary permanent numeric composite single multiple identical
+  equal similar free open clear redundant present absent expire use enter rotate sensitive specific only important pending expiring
+  failing working changing primary main stolen forgotten bound chosen made built split cut put stuck left frozen overwritten rewritten
+  copied lower upper confusing insecure
+  numérica numérico insegura inseguro confusa confuso minúsculas mayúsculas maiúsculas primaria primario primária primário principal mala malo mal buena bueno bien bom boa bem incorrecta incorrecto correcta correcto incorreta incorreto correta correto errada
+  errado inválida inválido válida válido vacía vacío vazia vazio nueva nuevo nova novo vieja viejo velha velho antigua antiguo
+  antiga antigo actual atual misma mismo mesma mesmo igual iguales iguais distinta distinto diferente débil fuerte fraca fraco forte
+  corta corto larga largo curta curto longa longo secreta secreto pública público privada privado única único segura seguro lista
+  listo pronta pronto opcional obligatoria obligatorio obrigatória obrigatório necesaria necesario necessária necessário temporal
+  temporária temporário maestra mestra local global vigente pendiente pendente importante fácil difícil simples grande
+  pequeña pequena rota roto suficiente requerida requerido compartida compartido salva salvo`,
+);
+/** What a password, a key or a token has, or is a part of. */
+const THING = wordSet(
+  `rule page file field form box column row list table view screen dialog window prompt input manager vault store storage policy
+  reset change check strength length size limit count format type kind name value pair hash salt header color colour layout template component minimum maximum auth login logout signup
+  flow step entry generator hint flag option setting variable parameter handler helper hook event test session error failure message
+  warning text label title button toggle tab menu link url path part section role id expiry age history icon mask pad digit character
+  letter server service provider database owner user team access request response protection encryption
+  regla página archivo campo formulario pantalla gestor límite formato tipo nombre valor longitud regra arquivo tela gerenciador
+  limite nome tamanho`,
+);
+/** "expired", "readable", "passwordless"; not "hundred" or "alfred". */
+const STATE_ENDING =
+  /^\p{L}{2,}(?:(?<![bcdfghjklmnpqtvwxz]r)ed|able|ible|ável|ível|less|mente|(?:al|ent|ant|at|ous|iv|ow|ick|ful)e?ly)$/u;
+/** "currently valid", "expiring soon", "guardada en …": alone they are also names of things ("butterfly", "morning", "helado"). */
+const LEADING_ENDING = /^\p{L}{3,}(?:[aeiou]ly|[bdlntw]ly|ing|[ai]d[oa]s?)$/u;
+/** "rotation", "handling"; not "station" or "spring". */
+const THING_ENDING = /^\p{L}{4,}(?:tions?|ci[oó]n(?:es)?|ções|ção|ing|[ai]d[oa]s?)$/u;
 
 /**
- * Whether `given`, after `lead`, is only the next word of a sentence and no value:
- * "the key handler", and after a colon only where the sentence begins with it and
- * asks to choose ("API key: per user or per team?"). Everything else is a value.
+ * Whether the word only tells about the secret. `after` is what follows it;
+ * `things` where a noun can stand too ("use the token cache").
  */
-const isNextWord = (lead: string, given: string, at: number, whole: string): boolean => {
-  const then = ORDINARY.exec(lead)?.groups?.then;
-  if (then === undefined || !PLAIN.test(given) || SCHEME.test(given)) return false;
-  if (!then.startsWith(":")) return !HANDED.test(whole.slice(Math.max(0, at - 40), at));
+const describes = (given: string, after: string, things: boolean): boolean => {
+  const word = bare(given).toLowerCase();
+  const goesOn = !/[.?!:]$/u.test(given) && /^[^\S\n]+\p{L}/u.test(after);
+  const known = (each: string) =>
+    GLUE.has(each) ||
+    STATE.has(each) ||
+    STATE_ENDING.test(each) ||
+    (goesOn && LEADING_ENDING.test(each)) ||
+    (things && (THING.has(each) || THING.has(each.replace(/s$/u, "")) || THING_ENDING.test(each)));
+  // "read/write" tells, "ana/secret" does not; "case-sensitive" does by its end.
+  return word.split("/").every((part) => known(part) || known(part.split("-").at(-1) ?? part));
+};
+
+/** The word without the marks of a sentence or of Markdown around it. */
+const bare = (given: string): string =>
+  given.replace(/^[*_~]{1,3}(?=\p{L})/u, "").replace(/[*_~?.!:…\])}>»”’]+$/u, "");
+
+/** Up to three words in one, each as words are written: "read-only", "and/or", "API". */
+const WORDS =
+  /^(?:\p{L}\p{Ll}{0,19}|\p{Lu}{2,4}s?)(?:[-/’](?:\p{L}\p{Ll}{0,19}|\p{Lu}{2,4}s?)){0,2}$/u;
+/** Nobody can say it, or it is a row of the keyboard or the alphabet. */
+const UNSPEAKABLE =
+  /[bcdfghjklmnpqrstvwxz]{6}|^[bcdfghjklmnpqrstvwxz]{5,}$|^(?:qwert|asdf|zxcv|abcd)/iu;
+/** "2", "6-digit", "3rd", "30d", "2.4.0", "e.g", "docs/a1.md". */
+const SMALL_TALK =
+  /^(?:\d{1,2}|\d{1,3}(?:-\p{Ll}+|st|nd|rd|th|ms|min|[smhdk])|v?\d{1,3}(?:\.\d{1,3}){1,2}|\p{Ll}\.\p{Ll}|(?:[\w.@-]+\/)+[\w-]+\.[a-z]{2,4})$/u;
+
+/** "GitHub", "TypeScript", "react@19.1.0". */
+const PRODUCT = /^(?:\p{Lu}\p{Ll}{1,9}\p{Lu}\p{Ll}{1,9}|[a-z][a-z-]*@v?\d+(?:\.\d+){1,2})[.?]?$/u;
+
+/** A digit, a sign, a capital inside, a great length or letters nobody can say: no word of a sentence. */
+const looksSecret = (given: string): boolean => {
+  const word = bare(given);
+  if (!/[\p{L}\p{N}]/u.test(word)) return word.length > 3;
+  if (SMALL_TALK.test(word)) return false;
+  return !WORDS.test(word) || word.split(/[-/’]/u).some((part) => UNSPEAKABLE.test(part));
+};
+
+/** "use token …", "with my pin …", "log in with the lab password …"; never "with a password …". */
+const HANDS_OVER =
+  /(?<!\p{L})(?:use|uses|used|using|try|enter|type|paste|with|set|usa|usar|usando|utiliza|con|com|ingresa|ingrese|escribe|pon|prueba|digite|digita|coloque)[^\S\n]+(?:(?:the|my|your|our|this|el|la|mi|tu|su|esta|este|o|a|minha|meu|sua|seu|essa|esse)[^\S\n]+(?:\p{L}+[^\S\n]+)?)?$/iu;
+/** "change the password to …". */
+const CHANGES =
+  /(?<!\p{L})(?:set|reset|change|changed|update|updated|rotate|rotated|switch|switched|cambi(?:a|ar|e|é|o|ó|amos)|pon|actuali(?:za|zar|cé|zó)|mud(?:a|ar|e|ei|ou)|tro(?:ca|car|que|quei|cou)|alter(?:a|ar|e|ei|ou))(?!\p{L})[^\n.?!;]*$/iu;
+/** "Which password is …", "a token is …": of no certain one. */
+const ANY_ONE =
+  /(?:(?<!\p{L})(?:which|what|whose|an?|any|no|every|each|qu[eé]|cu[aá]l|qual|un|una|um|uma|cada|ning[uú]n|ninguna|nenhuma?)|^)[^\S\n]+$/iu;
+/** "to use the new one": what has an object is a verb. */
+const OBJECT =
+  /^[^\S\n]+(?:the|an?|it|them|this|that|these|my|your|our|its|their|la|el|los|las|un|una)(?!\p{L})/iu;
+/** "is part of", "is older than": what goes on so is no value. */
+const GOES_ON = /^[^\S\n]+(?:of|de|than|que)(?!\p{L})/iu;
+const SCHEME = /^(?:bearer|basic|digest)$/iu;
+
+/** "key", "token" and "pin" are also ordinary things: a choice may follow their colon. */
+const ORDINARY_COLON =
+  /^(?:(?:api|access|private|licen[cs]e) )?(?:keys?|tokens?|pin|otp):[^\S\n]+$/iu;
+/** "… or …?", not "…, or not?". */
+const CHOICE = /\s(?:or|o|u|ou)\s+(?!(?:not|no|n[aã]o)(?!\p{L}))[^?]*\?$/iu;
+/** "API key: per user or per team?", where the sentence begins with it. */
+const offersChoice = (lead: string, given: string, at: number, whole: string): boolean => {
+  if (!ORDINARY_COLON.test(lead) || looksSecret(given) || SCHEME.test(given)) return false;
   const rest = /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(at + lead.length))?.[0] ?? "";
-  return /(?:^|[.?!\n]\s*)$/u.test(whole.slice(0, at)) && CHOICE.test(rest);
+  return /(?:^|[.?!\n]\s*)[¿]?$/u.test(whole.slice(0, at)) && CHOICE.test(rest);
+};
+
+/** What `redactText` may leave in a sentence: see the rule above. */
+const keepsWord = (lead: string, given: string, at: number, whole: string): boolean => {
+  if (/^bearer\s/iu.test(lead)) return !looksSecret(given) && describes(given, "", true);
+  // "the login and password fields" is no line of a .netrc; SECRET_SAID looks at it again.
+  const between = /^(?:machine|login)\s+(\S+)\s+password\s+$/iu.exec(lead)?.[1];
+  if (between) return GLUE.has(between.toLowerCase());
+  return offersChoice(lead, given, at, whole);
+};
+
+type Said = {
+  name: string;
+  before: string;
+  link: string;
+  sep: string;
+  quote: string;
+  given: string;
+  after: string;
+};
+
+const isValue = ({ name, before, link, sep, quote, given, after }: Said): boolean => {
+  if (/[:=]/u.test(sep)) return true;
+  // "pin GitHub Actions", "pin react@19.1.0": the verb, and no pin looks so.
+  if (looksSecret(given)) return !(/^pin$/iu.test(name) && !link && !quote && PRODUCT.test(given));
+  if (quote) return Boolean(link) || !GLUE.has(bare(given).toLowerCase());
+  if (SCHEME.test(given) && /^[^\S\n]+\p{L}/u.test(after))
+    return !OBJECT.test(after) && !GLUE.has(/\p{L}+/u.exec(after)?.[0].toLowerCase() ?? "");
+  if (MACHINE_MADE.test(name)) return false;
+  if (/^(?:to|a)$/iu.test(link))
+    return CHANGES.test(before) && !OBJECT.test(after) && !describes(given, after, false);
+  // The "a" of "a senha" is "the".
+  const anyOne =
+    ANY_ONE.test(before) && !(/^senha/iu.test(name) && /(?<!\p{L})a\s+$/iu.test(before));
+  if (link) return !anyOne && !GOES_ON.test(after) && !describes(given, after, false);
+  // "set the pin colour to red" sets the colour.
+  if (/(?<!\p{L})set\s/iu.test(before) && /^[^\S\n]+to(?!\p{L})/iu.test(after)) return false;
+  return HANDS_OVER.test(before) && !describes(given, after, true);
 };
 
 /**
- * redactText for an agent's sentences: also addresses, codes in links and what
- * looks like the value after "password" or "key". What must not be kept in doubt
- * asks `talksOfSecret` instead.
+ * redactText for an agent's sentences: also addresses, codes in links and a
+ * value behind "password" or "key", by the rule above. What must not be kept in
+ * doubt asks `talksOfSecret` instead.
  */
 export const redactProse = (value: string): string =>
-  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`), isNextWord)
-    .replace(USER_SECRET, `$1${R}`)
-    .replace(EMAIL, "[e-mail]")
+  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`), keepsWord)
+    .replace(USER_SECRET, (all, lead: string) => {
+      const pair = all.slice(lead.length);
+      return !looksSecret(pair) && describes(pair, "", true) ? all : `${lead}${R}`;
+    })
+    .replace(EMAIL, (all) => (PACKAGE.test(all) ? all : "[e-mail]"))
     .replace(LINK, maskLink)
-    .replace(SECRET_SAID, (all, lead: string, given: string, at: number, whole: string) =>
-      isNextWord(lead, given, at, whole) ? all : `${lead}${R}`,
-    )
+    .replace(SECRET_SAID, (...found) => {
+      const { name, link = "", sep, quote, given } = found.at(-1) as Record<string, string>;
+      const [all, whole, at] = [found[0], found.at(-2) as string, found.at(-3) as number];
+      const said = {
+        before: whole.slice(Math.max(0, at - 80), at),
+        after: whole.slice(at + all.length, at + all.length + 40),
+        name,
+        link,
+        sep,
+        quote,
+        given,
+      };
+      if (!isValue(said) || (!link && offersChoice(`${name}${sep}`, given, at, whole))) return all;
+      return `${all.slice(0, all.length - given.length)}${R}`;
+    })
     .replace(PASSWORD_LIKE, R);
 
 /** What only a secret is called, in three languages. */
