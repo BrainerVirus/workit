@@ -431,18 +431,15 @@ Workit's own part in the server what is open now. "Not now" keeps the one
 line in the conversation and the app asks again at its next start; to switch the panel off, use its switch in
 **Settings > Extensions > Plugins**, which leaves the rest of Workit on.
 
-- **Close and reopen.** The x, or Escape inside the panel, closes it. `/workit-catch-up`, or "Workit: show the
-  catch-up" in the command palette, shows it again at any time as of now, without a message to the model.
-- **Make it small.** The button beside the x turns it into a chip at the right end of the row where the app shows
-  its subagents: one item after the other rolls through it, and a click opens the panel at that item. After two rounds long
-  items no longer run through but are cut, to save the battery. It stands still
-  under the pointer and after its pause button, which the Tab key reaches; the arrow keys on it go from item to item
-  and pause it too. With reduced motion the texts change without rolling. The app remembers your choice.
-- **Quote.** Point at an item, or go to it with the Tab and arrow keys, and press the sign at its right: a box opens
-  for a comment, and Enter puts the item with it into your next message. Without a comment it goes as a plain quote, and
-  a click on its card opens the app's own comment field. Text can still be selected and copied.
-- **Your next message** closes the panel; while questions wait for you it becomes the chip instead, and goes once they
-  are answered.
+- **Tabs.** Needs you, Now and What's new, right above the message box. The panel opens on the first one that has something.
+- **Make it small.** The arrow at the right, or Escape inside the panel, folds the content away; the bar with the tabs stays, and
+  one text after the other shows beside them. A click on a tab or on the text opens it. It stands still under the pointer and after its pause button.
+  The app remembers your choice, also when it starts again, and news never opens the panel. It cannot be closed; without anything to show there is no bar.
+- **Agree, Reply.** Agree puts the question and that you agree with the recommendation into your next message; Reply opens a box for your own
+  words. Nothing is sent before you send it, and Take back takes it out again.
+- **Links.** A point shows its pull request, or the version that brought it, when Workit recorded one. A click opens it in the browser.
+- **Again.** `/workit-catch-up`, or "Workit: show the catch-up" in the command palette, opens it big at any time as of now,
+  without a message to the model.
 
 The panel has the colors of the app and follows them. It was tried with OpenCode Desktop 2.6.7 (plugin contract
 1.22); an app that does not know the part shows the one line.

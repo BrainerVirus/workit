@@ -2,7 +2,7 @@
 // `event.system`; it forwards `event.options.claudeCodeInstructions` and the
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
-import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
 import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +13,9 @@ import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
 import { LEAD, addOrder, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
+import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
+
+setDefaultTimeout(SLOW_TEST_TIMEOUT_MS);
 
 const teardowns: Array<() => void> = [];
 let uptime: { mockRestore: () => void } | undefined;
@@ -724,11 +727,14 @@ test("Given a person who is back, When they type, Then one message before the pr
     // What the panel in OpenCode Desktop draws; the model does not get it.
     expect(message.metadata).toMatchObject({
       workitCatchUp: {
-        version: 1,
+        version: 2,
         title: expect.stringContaining("You were away 1 h 40 min."),
-        words: { close: "Close" },
-        sections: expect.arrayContaining([
-          { name: "Needs you", items: [{ mark: "1.", text: "Pick a color" }] },
+        words: { reply: "Reply" },
+        tabs: expect.arrayContaining([
+          expect.objectContaining({
+            name: "Needs you",
+            items: [expect.objectContaining({ text: "Pick a color" })],
+          }),
         ]),
       },
     });

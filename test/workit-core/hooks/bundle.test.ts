@@ -305,7 +305,9 @@ const HOOK_ENTRIES = [
 // core run to 770,687 B (+2,583 B). The ceiling is that plus 2 KiB.
 // #1369, #1371 and #1373 (2026-12-24, Bun 1.4.5) together take core run to 787,113 B. The ceiling is
 // core run plus 2 KiB.
-const BUDGET = 789_161;
+// #1369, #1371, #1373 and #1372 (2026-12-24, Bun 1.4.5) together take core run to 788,389 B. The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 790_437;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

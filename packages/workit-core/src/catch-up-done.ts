@@ -1,6 +1,8 @@
 // The Done part of the catch-up (docs/specs/catch-up.md): what merged, grouped
 // by the kind in each PR's title, and what was released.
 
+import { redactText } from "./forge/redact";
+
 export type Merged = {
   pr: number;
   at: string;
@@ -30,8 +32,9 @@ const CONVENTIONAL = /^([a-z]+)(?:\(([^)]*)\))?!?:\s+(\S.*)$/iu;
 
 /** A branch as words: "fix/setup-installer" is "setup installer". */
 export const pieceName = (branch: string | null): string | null =>
-  branch
-    ?.replace(/^[^/]+\//u, "")
+  // Before a secret is cut into words that nobody knows as one.
+  redactText(branch ?? "")
+    .replace(/^[^/]+\//u, "")
     .replaceAll(/[-_/]+/gu, " ")
     .trim() || null;
 

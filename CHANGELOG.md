@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A compaction also keeps approaches that were given up, with the reason
 - A long OpenCode session can tidy up at a good moment: when a piece of work is finished and you are not typing. `workit breaks --set ask|auto|off`: `ask`, the default, shows one line, `auto` does it by itself (#1365)
 - `workit models clear <provider[/model]>` ends a usage-limit mark by hand; `workit models show` prints it under each mark, and `workit doctor` tells you when a mark holds for more than a day
+- The panel has tabs right above the message box: **Needs you**, **Now** and **What's new**. **Agree** puts a question with its recommended answer into your message and **Reply** opens it for your own words; nothing is sent before you send it. A point links to its pull request, or to the release that brought it
+- The panel can no longer be closed, but made small: a bar with the tabs in the same place, beside which the points show one after the other. It stays small or big as you left it, also when the app starts again, and is gone while there is nothing to show. The app asks once more to enable the panel
 
 ### Fixed
 
@@ -35,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A usage limit that was lifted early no longer sends work to another model until its old reset: a later answer of a model that the limit covers ends the mark for all sessions (OpenCode, Claude Code), and at most once a day (once more after 3 hours without a known reset) a spawn tries a marked model. A limit of one model or Claude family no longer counts for the whole provider when its text says so ("Opus weekly limit"). The note about a limit is said once, not with each spawn
 - More limits are noticed, also when your own session hits them: on OpenCode the limits of OpenCode Go, of the free models, of ChatGPT and of a workspace or model budget, in Claude Code "out of extra usage" and "out of usage credits". The next worker then goes to a model that has room. While OpenCode Go is active on your account its free models do not run, so Workit leaves them out and says why
 - `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
+- A token, a password or a code in a recorded next step, a title, a branch or a name no longer shows in the catch-up, the panel, `workit handoff` or the recap, also not from older rows. Tokens of YouTrack, SonarQube, Hugging Face, PyPI, DigitalOcean and SendGrid are known too
 
 ### Changed
 

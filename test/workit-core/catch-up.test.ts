@@ -1,6 +1,6 @@
 // `workit catch-up`: one state, the person's text and the agent's recap, from
 // made-up ledgers written with their own times (docs/specs/catch-up.md).
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -8,12 +8,17 @@ import path from "node:path";
 import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { groupMerges, type Merged } from "@/packages/workit-core/src/catch-up-done";
-import { personLines, personPanel } from "@/packages/workit-core/src/catch-up-person";
+import { personLines } from "@/packages/workit-core/src/catch-up-person";
+import { personTabs } from "@/packages/workit-core/src/catch-up-tabs";
 import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
+import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
+
+// Each makes repositories, and on a busy machine git takes its time, in the hooks too.
+setDefaultTimeout(SLOW_TEST_TIMEOUT_MS);
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -540,8 +545,8 @@ test("Given a helper's piece with a check that runs, Then the person reads one l
   expect(shown).toContain(
     "Running    the menu: tests · 28 min\n           code checks · 1 h\n           docs (in the background) · 3 h\n           the menu · 7 h",
   );
-  const panel = personPanel({ ...state, running }, wordsFor("en"));
-  expect(panel?.sections.find(({ name }) => name === "Running")?.items).toHaveLength(4);
+  const panel = personTabs(place.root, { ...state, running }, { locale: "en" });
+  expect(panel?.tabs.find(({ id }) => id === "now")?.items).toHaveLength(4);
   expect(recapLines({ ...state, running }).join("\n")).toContain("work menu");
 });
 
@@ -658,29 +663,33 @@ const month = (count: number): Row[] =>
         };
   });
 
-test("Given 40,000 rows, Then an open question and an absence of any age are found, no merge is missed, and it takes under 200 ms of CPU", () => {
-  const place = repo([
-    ask(80 * 24 * HOUR, "e5e5e5e5e5e5", "Renew the certificate"),
-    ask(80 * 24 * HOUR, "f6f6f6f6f6f6", "Already done"),
-    ask(80 * 24 * HOUR, "a7a7a7a7a7a7", "Merge #3?"),
-    { type: "needs.settled", ago: 79 * 24 * HOUR, item: "f6f6f6f6f6f6", how: "done" },
-    { ...merge(70 * 24 * HOUR, 3, "fix: long ago") },
-    ...month(40_000),
-    seen(72 * HOUR),
-    ...Array.from({ length: 63 }, (_, at) => merge(70 * HOUR - at * HOUR, 10 + at, "fix(a): b")),
-  ]);
-  let least = Number.POSITIVE_INFINITY;
-  for (let run = 0; run < 5; run += 1) {
-    const before = process.cpuUsage();
-    const state = stateOf(place);
-    const { user, system } = process.cpuUsage(before);
-    least = Math.min(least, (user + system) / 1000);
-    expect(state.needsYou.map(({ text }) => text)).toEqual(["Renew the certificate"]);
-    expect(state.done.merged).toHaveLength(63);
-    expect(state.away?.from).toBe(new Date(NOW - 72 * HOUR).toISOString());
-  }
-  expect(least).toBeLessThan(200);
-});
+test(
+  "Given 40,000 rows, Then an open question and an absence of any age are found, no merge is missed, and it takes under 200 ms of CPU",
+  () => {
+    const place = repo([
+      ask(80 * 24 * HOUR, "e5e5e5e5e5e5", "Renew the certificate"),
+      ask(80 * 24 * HOUR, "f6f6f6f6f6f6", "Already done"),
+      ask(80 * 24 * HOUR, "a7a7a7a7a7a7", "Merge #3?"),
+      { type: "needs.settled", ago: 79 * 24 * HOUR, item: "f6f6f6f6f6f6", how: "done" },
+      { ...merge(70 * 24 * HOUR, 3, "fix: long ago") },
+      ...month(40_000),
+      seen(72 * HOUR),
+      ...Array.from({ length: 63 }, (_, at) => merge(70 * HOUR - at * HOUR, 10 + at, "fix(a): b")),
+    ]);
+    let least = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 5; run += 1) {
+      const before = process.cpuUsage();
+      const state = stateOf(place);
+      const { user, system } = process.cpuUsage(before);
+      least = Math.min(least, (user + system) / 1000);
+      expect(state.needsYou.map(({ text }) => text)).toEqual(["Renew the certificate"]);
+      expect(state.done.merged).toHaveLength(63);
+      expect(state.away?.from).toBe(new Date(NOW - 72 * HOUR).toISOString());
+    }
+    expect(least).toBeLessThan(200);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
 
 test("Given nobody seen for more than a week, Then the text says how long, and the count since when it knows", () => {
   const place = repo([
@@ -987,28 +996,27 @@ test("Given a gap over thirty minutes between two steps, Then it counts as work 
 });
 
 test("Given an answered item that a list left out, When the state is shown, Then the panel, the terminal and the recap have it nowhere under what waits, one line counts it, and Markdown marks are gone", () => {
-  const state = stateOf(
-    repo([
-      { ...ask(5 * HOUR, "a1a1a1a1a1a1", "Blue or green?"), by: "list" },
-      {
-        ...ask(
-          5 * HOUR,
-          "b1b1b1b1b1b1",
-          "Run `git add .` at `abc1234` and **approve** `git show abc1234`",
-        ),
-        by: "list",
-      },
-      { ...ask(5 * HOUR, "c1c1c1c1c1c1", "Post it?"), via: "text", by: "text" },
-      ...[4, 3, 2].map((ago) => seen(ago * HOUR)),
-      { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
-    ]),
-    { session: LEAD },
-  );
-  const words = wordsFor("en");
+  const place = repo([
+    { ...ask(5 * HOUR, "a1a1a1a1a1a1", "Blue or green?"), by: "list" },
+    {
+      ...ask(
+        5 * HOUR,
+        "b1b1b1b1b1b1",
+        "Run `git add .` at `abc1234` and **approve** `git show abc1234`",
+      ),
+      by: "list",
+    },
+    { ...ask(5 * HOUR, "c1c1c1c1c1c1", "Post it?"), via: "text", by: "text" },
+    ...[4, 3, 2].map((ago) => seen(ago * HOUR)),
+    { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
+  ]);
+  const state = stateOf(place, { session: LEAD });
   const line = "1 probably answered and 1 older guess hidden: workit catch-up --expired";
-  expect(personPanel(state, words)?.sections[0].items).toEqual([
-    { mark: "1.", text: "Run git add . and approve git show abc1234" },
-    { text: line },
+  const [needs] = personTabs(place.root, state, { locale: "en" })!.tabs;
+  expect(needs.count).toBe("1");
+  expect(needs.items.map(({ text }) => text)).toEqual([
+    "Run git add . and approve git show abc1234",
+    line,
   ]);
   const text = person(state);
   expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
@@ -1016,5 +1024,98 @@ test("Given an answered item that a list left out, When the state is shown, Then
   for (const use of ["full", "compacted", "brief"] as const)
     expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
   for (const locale of ["es", "pt-BR"])
-    expect(JSON.stringify(personPanel(state, wordsFor(locale))), locale).toContain("--expired");
+    expect(JSON.stringify(personTabs(place.root, state, { locale })), locale).toContain(
+      "--expired",
+    );
+});
+
+test("Given a token in each kind of row, also an old one, When the catch-up is made, Then no text of it has the token: not the state, the terminal, the panel or the recap", () => {
+  const token = `ghp_${"Ab1".repeat(12)}`;
+  const say = (what: string): string => `${what} with ${token}`;
+  const place = repo([
+    seen(5 * HOUR),
+    { ...ask(4 * HOUR, "a1a1a1a1a1a1", say("Deploy"), say("yes")), piece: say("piece") },
+    { ...ask(4 * HOUR, "b1b1b1b1b1b1", say("Old guess")), via: "text", by: "text" },
+    { type: "needs.settled", ago: 3 * HOUR, item: "b1b1b1b1b1b1", how: "left" },
+    { type: "handoff", ago: HOUR, next: say("Next"), note: say("note"), nextGiven: true },
+    { type: "ruling", ago: HOUR, what: say("ruled"), why: say("why") },
+    { type: "decision", ago: HOUR, what: say("decision"), why: say("why") },
+    { type: "decided", ago: HOUR, what: say("chosen"), why: say("why"), undo: say("git revert") },
+    {
+      type: "record.kept",
+      ago: HOUR,
+      item: "c1c1c1c1c1c1",
+      kind: "rule",
+      text: say("rule"),
+      why: say("why"),
+    },
+    merge(3 * HOUR, 5, say("fix: title")),
+    { ...merge(3 * HOUR, 6, null), branch: `fix/${token}` },
+    {
+      type: "commit.recorded",
+      ago: 3 * HOUR,
+      branch: "feat/piece-7",
+      subject: say("fix: subject"),
+    },
+    merge(2 * HOUR, 7, null),
+    { type: "released", ago: HOUR, tag: `v1.2.3-${token}` },
+    {
+      type: "check",
+      ago: HOUR,
+      name: `test ${token}`,
+      result: "failed",
+      branch: `fix/${token}-b`,
+      configured: true,
+    },
+    {
+      type: "pr.created",
+      ago: 2 * HOUR,
+      pr: 8,
+      branch: `fix/${token}-b`,
+      title: say("fix: check"),
+      url: `https://github.com/example/made-up/pull/8?${token}`,
+    },
+    {
+      type: "fanout.worktree.created",
+      ago: 10 * MINUTE,
+      slice: say("slice"),
+      path: os.tmpdir(),
+      branch: `fix/${token}-c`,
+      fanout: "f",
+    },
+    { type: "standing", ago: HOUR, what: say("order"), fanout: "f" },
+  ]);
+  const state = stateOf(place);
+  // Each of them is there, without its token.
+  const words = JSON.stringify(state);
+  for (const kind of [
+    "Deploy",
+    "Old guess",
+    "piece",
+    "Next",
+    "ruled",
+    "decision",
+    "chosen",
+    "rule",
+    "title",
+    "subject",
+    "v1.2.3",
+    "slice",
+    "order",
+    "fix: check".slice(5),
+  ])
+    expect(words, kind).toContain(kind);
+  const panel = JSON.stringify(
+    personTabs(place.root, state, {
+      locale: "en",
+      requests: [{ id: "q", words: say("A wish"), note: say("line"), state: "asked" }],
+    }),
+  );
+  expect(panel).toContain("A wish");
+  const shown = { words, panel, text: person(state), recap: recapLines(state).join("\n") };
+  for (const [name, text] of Object.entries(shown)) expect(text, name).not.toMatch(/ghp|Ab1Ab1/u);
+  // A title says "token" without having one.
+  expect(person(stateOf(repo([merge(HOUR, 1, "fix(auth): token refresh")])))).toContain(
+    "token refresh",
+  );
 });
