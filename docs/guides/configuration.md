@@ -829,9 +829,30 @@ prints the command under each mark, and `workit doctor` has a line
 }
 ```
 
-`models.lead` takes the same list form. No host lets Workit switch a running
-session's own model, so a lead whose provider is exhausted gets a one-line
-notice naming the next `models.lead` model to switch to. On OpenCode, a
+`models.lead` takes the same list form, and `models.whenUsedUp` says what a
+session of yours on OpenCode does when its subscription is nearly used up or at
+its limit:
+
+- `ask`, the default: one line names the next model of `models.lead`; you change
+  it with `/models`.
+- `auto`: a large session is compacted while the model still answers. At the
+  limit it goes on with the next model of `models.lead` that has room, without a
+  failed run, and in a pause after the reset it comes back. One line tells you of
+  each step. When you change the model yourself, it stays until the next limit.
+- `off`: nothing.
+
+```bash
+workit workspace set --global models.whenUsedUp=auto
+```
+
+Only models that you named in `models.lead` are used, never another provider, so
+name there only what may read the session. A workspace can have its own value. How near the limit is comes from Claude
+(`claude-agent`) and ChatGPT logins; with other providers it starts at the limit
+itself ([smart-breaks.md](../specs/smart-breaks.md#before-a-usage-limit)).
+
+On the other hosts Workit cannot switch a running session's own model: a lead
+whose provider is exhausted gets a one-line notice naming the next `models.lead`
+model to switch to. On OpenCode with `ask` or `off`, a
 lead that hit the limit itself gets it only when the limit is hit again: its next
 turn may show that it was lifted. `workit models show`
 lists the exhausted providers and their resets. The note on a spawn names the

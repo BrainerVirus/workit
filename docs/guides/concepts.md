@@ -178,6 +178,8 @@ model whose window is 275,000 tokens or more.
 When a compaction fails, Workit tries once more after half an hour of work, then stops and tells you once; `workit breaks --set auto` lets it try again. It never starts more than one in
 ten minutes in a session, and it cannot see a draft you have not sent.
 
+When your subscription is nearly used up, a session can tidy up and go on with the next model by itself: [`models.whenUsedUp`](configuration.md#usage-limit-fallback).
+
 The conversation above stays on your screen. The numbers and the limits: [smart-breaks.md](../specs/smart-breaks.md).
 
 ## Catch up
