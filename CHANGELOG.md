@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides ordinary words behind "key", "token" or "password" ("API key: per user or per team?")
+- What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides an ordinary word behind "key", "token" or "pin" ("API key: per user or per team?")
 - Catch-up: a question asked again in nearly the same words stays one item, with its earlier words under `--expired`
 - Catch-up: Running shows one line per branch, and Trouble ends when any session passes the check at the last commit, or the branch is merged, closed or deleted
 - Catch-up: on OpenCode a list cut by the token limit is one with its rest, paths keep their underscores, and the list's heading is also read as `__Needs you__`, `Te necesita:` and `Precisa de você:`
