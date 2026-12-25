@@ -130,6 +130,9 @@ it with `workit upgrade --set-updates=<mode>`:
 | `auto` | Say it is upgrading, run the full upgrade, then your command. A failed upgrade prints the per-host table and still runs your command with the old version |
 | `off` | Nothing; upgrade by hand with `workit upgrade` |
 
+It asks by default because an upgrade replaces the running command and the plugins of your coding agents, so you
+choose when.
+
 The command never waits on the network. The latest version is cached in Workit
 state (`~/.local/state/workit/update-check.json`) for 24 hours; a stale cache is
 refreshed by a detached background process that prints nothing, and an offline
@@ -198,7 +201,7 @@ global `timezone` in `config.json` (the setup wizard wrote it through 2.1.2; a
 work item's day comes from `youtrack.json`'s `timezone`, else `TZ`).
 
 Besides `updates`, `config.json` holds `idleServers` (`report`, `on` or `off`:
-[idle servers](processes.md#idle-servers-and-stacks)), `locale` (the language of Workit's
+[idle servers](processes.md#idle-servers-and-stacks); it only reports by default, since stopping a server can break work), `locale` (the language of Workit's
 prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers), `catchUp` (`auto`, the default, shows the
 [catch-up](concepts.md#catch-up) by itself when you are back, `off` never; set it with
@@ -207,7 +210,7 @@ session: `ask`, the default, `auto` or `off`, or an object with a `default` and 
 `workspaces`; set it with `workit breaks --set <mode> [--workspace]`),
 `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask
-for; only `workit requests` shows it), `requestsModels` (that small model by provider id, for
+for; only `workit requests` shows it; off because it sends and stores what you type, and is on trial), `requestsModels` (that small model by provider id, for
 a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
@@ -515,7 +518,8 @@ needs `--deps install` too. See
 ### Changelog and docs steps
 
 A workspace can add a Keep a Changelog step and a docs refresh to shipping.
-Both are off by default.
+Both are off by default, because they depend on the project: many keep no changelog, or write it and their docs in
+another way.
 
 - `changelog`: `off` (default), `update` or `create`. When it is on, the ship
   skill passes the PR's entry under `## [Unreleased]` as
@@ -832,7 +836,8 @@ prints the command under each mark, and `workit doctor` has a line
 session of yours on OpenCode does when its subscription is nearly used up or at
 its limit:
 
-- `ask`, the default: one line names the next model of `models.lead`. Type
+- `ask`, the default, because going on moves the whole conversation to another
+  account, which may cost money: one line names the next model of `models.lead`. Type
   `/workit-next-model` (also in the command palette) and Workit does for this
   limit what `auto` does always.
 - `auto`: a large session is compacted while the model still answers. At the

@@ -30,7 +30,8 @@ one verdict at the top of a stack covers its unchanged lower PRs
 **Autonomy grants.** Per-workspace grants in `~/.config/workit/workspaces.json`
 set the ceiling: `push`, `pr` and `rerun` are allowed by default; `merge` needs
 `true` or `verified`, and merges only with the verdict the PR's review lane
-asks for; `release` (tags and forge releases) is off until you grant it. `defaultEndpoint` is where an unnamed delivery request stops:
+asks for; `release` (tags and forge releases) is off until you grant it.
+Merging and releasing wait for your grant because they publish, and are hard to take back. `defaultEndpoint` is where an unnamed delivery request stops:
 `commit` (default), `pr`, `green` (babysit CI and threads until merge-ready,
 never merging) or `merged`; `workit grant show` reports the effective one.
 Raising a grant or the endpoint needs you at a terminal; agents can only lower
@@ -295,7 +296,7 @@ usual; only a new session there hears that you are away.
 
 ## What you asked for
 
-Off by default. With `"requests": "silent"` in [`config.json`](configuration.md#config-files) a small model reads each message you
+Off by default, because it sends and stores what you type, and is on trial. With `"requests": "silent"` in [`config.json`](configuration.md#config-files) a small model reads each message you
 type to a main session in Claude Code or OpenCode and takes down what you ask for, in your own words. Nothing shows in the chat, and your
 agent does not hear of it. `workit requests` lists it, `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
 was taken down, so that you can count what is missing or too much. When nothing is read, `workit requests` and `workit doctor` say why.
