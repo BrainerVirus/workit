@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The panel in OpenCode Desktop now moves like the app, keeps up while helpers work, and shows what you replied. Long texts open on a click, and so does the chat of a helper. A long session tidies up by itself at a good moment, and what you said you will do yourself is not asked again. After this update OpenCode asks once more to enable the panel; if it stays empty, start the app again.
+The panel in OpenCode Desktop now moves like the app, keeps up while helpers work, and shows what you replied. Long texts open on a click, and so does the chat of a helper. A helper that died shows, with the reason. On OpenCode a long session now tidies up by itself at a good moment (`workit breaks --set off` ends that), and what you said you will do yourself is not asked again. After this update OpenCode asks once more to enable the panel; if it stays empty, start the app again.
 
 ![The panel in OpenCode Desktop, with made-up work: a long question folds to one line with "Show more", earlier questions unfold, and "Still open" puts one back into the list](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel-reading.webp)
 
