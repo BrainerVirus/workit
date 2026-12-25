@@ -6,6 +6,7 @@
 // looser (`twinsOf`): there nothing melts, it only stands together.
 
 import type { OpenAsk } from "../needs-you";
+import { sameToDo } from "./needs-code";
 
 /** "Should I merge", "ok to merge" and "merge" ask the same. */
 const LEAD =
@@ -179,9 +180,9 @@ const names = (some: readonly string[], all: readonly string[]): boolean =>
 
 const again = (a: string, b: string): boolean => toldAgain(a, b) || toldAgain(b, a);
 
-/** Whether two items may be about one thing: told again, or one's title is in the other's. */
+/** Whether two items may be about one thing: told again, the same command to run, or one's title is in the other's. */
 const twins = (a: string, b: string): boolean => {
-  if (again(a, b)) return true;
+  if (again(a, b) || sameToDo(a, b)) return true;
   const [one, two] = [titleOf(a), titleOf(b)];
   return names(one, two) || names(two, one);
 };

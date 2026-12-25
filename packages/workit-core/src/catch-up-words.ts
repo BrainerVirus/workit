@@ -28,6 +28,7 @@ const en = {
   decided: "Decided for you",
   undo: (command: string) => `undo: ${command}`,
   blocks: (piece: string) => `blocks ${piece}`,
+  due: (day: string) => `yours, due ${day}`,
   notes: {
     decision: "decision",
     dropped: "dropped",
@@ -112,6 +113,7 @@ const es: Words = {
   decided: "Resuelto en tu ausencia",
   undo: (command) => `deshacer: ${command}`,
   blocks: (piece) => `frena ${piece}`,
+  due: (day) => `lo haces tú, para el ${day}`,
   notes: {
     decision: "decisión",
     dropped: "descartado",
@@ -197,6 +199,7 @@ const pt: Words = {
   decided: "Resolvido na sua ausência",
   undo: (command) => `desfazer: ${command}`,
   blocks: (piece) => `trava ${piece}`,
+  due: (day) => `você faz, até ${day}`,
   notes: {
     decision: "decisão",
     dropped: "descartado",

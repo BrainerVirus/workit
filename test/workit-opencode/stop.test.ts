@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs
 import path from "node:path";
 import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
+import { leaveToPerson } from "@/packages/workit-core/src/hooks/needs-you";
 import { settleAsk, waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { lastAssistantText } from "@/packages/workit-opencode/src/v2/stop";
@@ -439,6 +440,29 @@ test("Given a run that goes on after an answer with a list, When it ends, Then t
   settleAsk(root, { host: "cli", session: null, agentId: null }, read.value[0]);
   await plugin.ended("ses_main");
   expect(words()).toEqual(["Pick a color"]);
+});
+
+test("Given an item that the person does, When a run lists its command in new words, Then that run is resumed once with the hint, with two plugin instances too, and the agent's line closes the repeat", async () => {
+  const root = repo("commit");
+  const plugin = await boot(root, { ses_main: { outcome: "succeeded" } }, 2);
+  const says = async (text: string) => {
+    plugin.host.last = text;
+    return plugin.ended("ses_main");
+  };
+  const words = () => waiting(root).map(([, text]) => text);
+  expect(await says("**Needs you**\n1. Sign in: run `acme auth login`")).toEqual([]);
+  const read = waitingForPerson(root, null);
+  if (!read.ok) throw new Error(read.error);
+  leaveToPerson(root, { host: "cli", session: null, agentId: null }, read.value[0]);
+  expect(words()).toEqual([]);
+
+  const again = "The upload needs a login first, `acme auth login`";
+  expect(await says(`**Needs you**\n1. ${again}`)).toEqual(["ses_main"]);
+  expect(words()).toEqual([again]);
+  const [, close] = /(- Settled: repeated \[[0-9a-f]{6}\])/u.exec(plugin.resumed[0].text) ?? [];
+  expect(plugin.resumed[0].text).toContain("does this themselves: `acme auth login`");
+  expect(await says(close)).toEqual([]);
+  expect(words()).toEqual([]);
 });
 
 test("Given an answer that OpenCode reports as cut or failed, When its list lacks an answered item, Then the item stays; the message that goes on completes the list", async () => {

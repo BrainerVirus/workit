@@ -389,3 +389,39 @@ test("Given --set, Then config.json has it beside what was there, and a word it 
     else process.env.WORKIT_CONFIG_DIR = before;
   }
 });
+
+test("Given a thing to do, When --user-does takes its id, Then it no longer needs the person, --expired lists it with its day, and --done and --reopen find it", async () => {
+  const root = repo();
+  const day = new Date(Date.now() + 5 * 86_400_000);
+  const due = [day.getFullYear(), day.getMonth() + 1, day.getDate()]
+    .map((part) => String(part).padStart(2, "0"))
+    .join("-");
+  const left = await run(root, "s-a", ["--user-does", "a2b2c3", "--due", due]);
+  expect(left.out).toStartWith("the user does it: [a2b2c3] Change the lab password\n");
+  const seen = (await run(root, "s-a", [])).out;
+  expect(seen).not.toContain("password");
+  expect(seen).not.toContain("hidden");
+  expect((await run(root, "s-a", ["--expired"])).out).toContain(
+    `  a2b2c3  Change the lab password  (due ${due})`,
+  );
+  const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
+  expect(data.userDoes.map(({ id }: { id: string }) => id)).toEqual(["a2b2c3"]);
+  expect((await run(root, "s-a", ["--reopen", "a2b2c3"])).code).toBe(0);
+  expect((await run(root, "s-a", [])).out).toContain("Change the lab password");
+  await run(root, "s-a", ["--user-does", "a2b2c3"]);
+  expect((await run(root, "s-a", ["--done", "a2b2c3"])).out).toContain("closed: Change the lab");
+  expect((await run(root, "s-a", ["--expired"])).out).not.toContain("password");
+});
+
+test("Given --user-does without an item of that id, or --due with a day that is over or without an item, Then it changes nothing and says so", async () => {
+  const root = repo();
+  for (const args of [
+    ["--user-does", "1"],
+    ["--user-does", "ffffff"],
+    ["--user-does", "a2b2c3", "--due", "2020-01-01"],
+    ["--user-does", "a2b2c3", "--due", "soon"],
+    ["--due", "3d"],
+  ])
+    expect((await run(root, "s-a", args)).code, args.join(" ")).not.toBe(0);
+  expect((await run(root, "s-a", [])).out).toContain("Change the lab password");
+});

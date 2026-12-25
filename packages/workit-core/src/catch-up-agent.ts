@@ -311,6 +311,11 @@ const sections = (
       use === "compacted" ? MOST_ASKS : undefined,
     ),
     section(
+      "the person does these themselves, do not list them again",
+      state.theirs.map((ask) => `${shortId(ask)} "${cut(ask.text)}"`),
+      all,
+    ),
+    section(
       "not landed yet, as far as Workit saw",
       [
         ...state.open.map(

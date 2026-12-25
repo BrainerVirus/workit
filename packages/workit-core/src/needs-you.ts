@@ -8,8 +8,12 @@ import { askRows, sessionAskRows } from "./ledger-queries";
 /** How it was found: the answer's own list, the host's question tool, or read from its text (unsure). */
 export type AskedVia = "list" | "tool" | "text";
 
-/** The question tool returned an answer, `--done`, the agent's `Settled:` line, or a list left it out: then it is only hidden. */
-type Settled = "answered" | "done" | "said" | "left";
+/**
+ * The question tool returned an answer, `--done`, the agent's `Settled:` line, or a
+ * list left it out: then it is only hidden. `theirs`: the person does it themselves.
+ * An older version reads that as closed.
+ */
+type Settled = "answered" | "done" | "said" | "left" | "theirs";
 
 export type OpenAsk = {
   /** The same for every row of one question, also when its words change. */
@@ -35,12 +39,17 @@ export type OpenAsk = {
   answered?: true;
   /** Said once (hooks/said-once.ts): the messages of the person since it was last asked. */
   passed?: number;
-  /** The words with which the agent closed it, in an answer's `Settled:` line. */
+  /** The words with which the agent closed it, in an answer's `Settled:` or `Yours:` line. */
   settled?: string;
   /** When that was. */
   settledAt?: string;
   /** When it was hidden: left out, forgotten, or a guess that expired. */
   hiddenAt?: string;
+  /** The person does it by then: it comes back once, at `back`. */
+  due?: string;
+  back?: string;
+  /** The agent listed it again although the person does it. */
+  again?: true;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -53,6 +62,10 @@ export type Asks = {
   settled: OpenAsk[];
   /** What `--done` closed: shown nowhere, but `--reopen` finds it. */
   done: OpenAsk[];
+  /** What the person does themselves: nothing waits for an answer, so it is listed only when asked for. */
+  theirs: OpenAsk[];
+  /** What the question tool's answer closed. */
+  answered: OpenAsk[];
 };
 
 /** The rows of one answer are written one after the other, no further apart than this. */
@@ -241,12 +254,31 @@ export const ONCE_TURNS = 6;
 const forgotten = ({ passed, via }: Tracked): boolean =>
   via !== "text" && (passed ?? 0) >= ONCE_TURNS;
 
-const track = (rows: readonly StoredRow[]) => {
+const track = (rows: readonly StoredRow[], now = Date.now()) => {
   const expired = new Map<string, Tracked>();
   const open = new Map<string, Tracked>();
   const settled = new Map<string, Tracked>();
   const done = new Map<string, Tracked>();
+  const theirs = new Map<string, Tracked>();
+  const answered = new Map<string, Tracked>();
+  /** What the person does by a day comes back when that is near, as if it was asked then. */
+  const wake = (at: number): void => {
+    for (const ask of theirs.values()) {
+      if (!ask.back || Date.parse(ask.back) > at) continue;
+      theirs.delete(ask.item);
+      open.set(ask.item, {
+        ...ask,
+        saidAt: ask.back,
+        settled: undefined,
+        settledAt: undefined,
+        personWrote: false,
+        turns: 0,
+        ...(ask.passed === undefined ? {} : { passed: 0 }),
+      });
+    }
+  };
   for (const row of rows) {
+    wake(Date.parse(row.at));
     const item = text(row.item);
     const hide = (ask: Tracked): void => {
       open.delete(ask.item);
@@ -265,6 +297,7 @@ const track = (rows: readonly StoredRow[]) => {
         if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
         hide(ask);
       }
+      for (const ask of theirs.values()) if (own(ask)) ask.turns += 1;
     } else if (row.type === "needs.settled") {
       if (!item) continue;
       const ask = open.get(item);
@@ -272,12 +305,32 @@ const track = (rows: readonly StoredRow[]) => {
         if (ask && own(ask)) fold(ask);
         continue;
       }
-      const closed = ask ?? expired.get(item);
+      const closed = ask ?? expired.get(item) ?? theirs.get(item);
       if (row.how === "done") {
         const known = closed ?? settled.get(item);
         if (known) done.set(item, { ...known, expiring: false });
       }
+      if (row.how === "answered" && closed) answered.set(item, { ...closed, expiring: false });
+      const known = closed ?? settled.get(item) ?? done.get(item);
       settled.delete(item);
+      theirs.delete(item);
+      if (row.how === "theirs" && known) {
+        // Listed again and theirs again: the day still holds, unless it came.
+        const kept = known.back && Date.parse(known.back) > Date.parse(row.at) ? known : null;
+        const { due = kept?.due, back = kept?.back } = { due: text(row.due), back: text(row.back) };
+        theirs.set(item, {
+          ...known,
+          expiring: false,
+          answered: undefined,
+          again: undefined,
+          hiddenAt: undefined,
+          settled: text(row.answer),
+          settledAt: row.at,
+          due,
+          back,
+        });
+        done.delete(item);
+      }
       if (row.how === "said" && closed)
         settled.set(item, {
           ...closed,
@@ -291,14 +344,17 @@ const track = (rows: readonly StoredRow[]) => {
       const words = text(row.text);
       if (!item || !words) continue;
       const recommend = text(row.recommend);
-      const known = open.get(item) ?? expired.get(item) ?? settled.get(item);
+      const known = open.get(item) ?? expired.get(item) ?? settled.get(item) ?? theirs.get(item);
       const piece = text(row.piece) ?? known?.piece;
+      const again = theirs.has(item) && row.via === "list" && row.by === "list";
       const before = [known?.before ?? [], known ? known.text : []]
         .flat()
         .filter((old, at, all) => old !== words && all.indexOf(old) === at);
       expired.delete(item);
       settled.delete(item);
       done.delete(item);
+      theirs.delete(item);
+      answered.delete(item);
       if (row.via === "list" && (row.by ?? "list") === "list")
         for (const ask of open.values())
           if (ask.turns > 0 && ask.item !== item && own(ask)) {
@@ -315,6 +371,8 @@ const track = (rows: readonly StoredRow[]) => {
         ...(before.length ? { before } : {}),
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
+        ...(again ? { again } : {}),
+        ...(known?.back ? { due: known.due, back: known.back } : {}),
         via: viaOf(row.via),
         personWrote: false,
         expiring: false,
@@ -334,7 +392,8 @@ const track = (rows: readonly StoredRow[]) => {
       }
     }
   }
-  return { open, expired, settled, done };
+  wake(now);
+  return { open, expired, settled, done, theirs, answered };
 };
 
 /** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
@@ -350,8 +409,8 @@ export const worthALook = ({ settled = "", settledAt = "" }: OpenAsk, since: num
   Date.parse(settledAt) >= since || DOUBT.test(settled);
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
-export const asksIn = (rows: readonly StoredRow[]): Asks => {
-  const { open, expired, settled, done } = track(rows);
+export const asksIn = (rows: readonly StoredRow[], now = Date.now()): Asks => {
+  const { open, expired, settled, done, theirs, answered } = track(rows, now);
   const plain = (asks: typeof open): OpenAsk[] =>
     [...asks.values()].map(
       ({ facts: _facts, turns: _turns, later: _later, old, ...ask }): OpenAsk =>
@@ -362,6 +421,8 @@ export const asksIn = (rows: readonly StoredRow[]): Asks => {
     expired: plain(expired).toSorted((a, b) => b.at.localeCompare(a.at)),
     settled: plain(settled).toReversed(),
     done: plain(done).toReversed(),
+    theirs: plain(theirs).toReversed(),
+    answered: plain(answered).toReversed(),
   };
 };
 
@@ -374,15 +435,22 @@ export const turnsOpen = (rows: readonly StoredRow[], session: string): number |
   return own.length ? Math.max(...own.map(({ turns }) => turns)) : null;
 };
 
-/** The items of `session` that its `Settled:` line may close: those the person wrote after. */
+/**
+ * The items of `session` that its `Settled:` or `Yours:` line may close: those the
+ * person wrote after, and the repeats that the agent was told of (`hinted`).
+ */
 export const settledItems = (
   rows: readonly StoredRow[],
   session: string,
   ids: readonly string[],
+  hinted: readonly string[] = [],
 ): OpenAsk[] => {
-  const { open, expired } = track(rows);
-  return [...open.values(), ...expired.values()].filter(
-    (ask) => ask.session === session && ask.turns > 0 && ids.includes(shortId(ask)),
+  const { open, expired, theirs } = track(rows);
+  return [...open.values(), ...expired.values(), ...theirs.values()].filter(
+    (ask) =>
+      ask.session === session &&
+      (ask.turns > 0 || hinted.includes(ask.item)) &&
+      ids.includes(shortId(ask)),
   );
 };
 
@@ -426,6 +494,8 @@ export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks
       expired: own(all.expired),
       settled: own(all.settled),
       done: own(all.done),
+      theirs: own(all.theirs),
+      answered: own(all.answered),
     },
   };
 };
@@ -472,6 +542,26 @@ export const reopenedRow = (ask: OpenAsk) => ({
   // One item and no whole list, which would hide what it lacks.
   by: "other",
   ...(ask.passed === undefined ? {} : { once: true }),
+});
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The row that leaves `ask` to the person, who does it themselves. With `due`
+ * (epoch ms) it comes back once: a day before, or after half of a shorter time.
+ */
+export const theirsRow = (
+  ask: Pick<OpenAsk, "item" | "session">,
+  due: number | null = null,
+  now = Date.now(),
+) => ({
+  ...settledRow(ask, "theirs"),
+  ...(due === null
+    ? {}
+    : {
+        due: new Date(due).toISOString(),
+        back: new Date(due - Math.min(DAY_MS, (due - now) / 2)).toISOString(),
+      }),
 });
 
 /** `--reopen`: it still waits, whatever closed it. */

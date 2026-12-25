@@ -63,7 +63,7 @@ or a wait in other words ("when you say so, it goes up"); 156 came, nearly all r
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
 
-Out: the question tool returned an answer; a fact settles it (merged, released); or `--done <id>`. An id, not a position: another answer may have moved it.
+Out: the question tool returned an answer; a fact settles it (merged, released); the person does it themselves (`--user-does <id>`, [say-once.md](say-once.md#the-rule)); or `--done <id>`. An id, not a position: another answer may have moved it.
 In between: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
 A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; without it only nearly the same words count, below.
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
@@ -112,7 +112,7 @@ but costs a call and must be thought of; a session that never compacts has only 
 
 ## The verb
 
-`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--reopen <id>] [--json]`
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--json]`
 
 **One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
 

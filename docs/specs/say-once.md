@@ -66,6 +66,9 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
    **Agree in the panel needs no such line.** It is the person's own decision, so the message with the card closes the item once the agent gets it, as `--done` in their terminal does ([catch-up-panel.md](catch-up-panel.md#what-it-does)).
    **In doubt an item stays open**: a needless reminder is cheap, a lost question is not. So the form decides and never the words, which would need a list of "still open" in every language: words, then one id in brackets at the end of the line. Two ids in a line, text behind the id, a line in the middle, in a code block or a quote, or the end of an answer that was cut close nothing. Each line is judged by itself: a wrong one does not void the others. Right above a new **Needs you** list is an end too, since a weak model puts them there.
    A line can still be wrong in the right form ("none, all open [a1b2c3]"). So `workit catch-up --expired` has all that was closed this way, with those words, and `--reopen <id>` opens one again. The line of the probably answered ones, also of those that a list left out or nobody repeated, counts those of the time that the catch-up tells of: this absence, or without one the day; all of them for ever would be a number that nobody reads. An older one counts on, until `--done <id>` or `--reopen <id>`, when its own words say that something is open ("none", "not decided", "pendiente", "aberto" …; "MIT, not Apache" is an answer): that list of words only helps to find a wrong one, and closes and opens nothing. `workit catch-up --done <id>` stays for the terminal and for facts. The question tool, a merge and a release close as before.
+   **The person does it** (2026-12-25). "Sign in to the tool" is no question, and "I will" is no answer that ends it. So `- Yours: the login [a1b2c3]`, in the same exact form and under the same rules, or `workit catch-up --user-does <id>`, leaves the item to them (`needs.settled`, `how: "theirs"`; an older version reads it as closed).
+   It is not under Needs you, not counted, and in `--expired`, the JSON (`userDoes`) and the agent's recap. The note tells the agent once, in one line, not to list it again. What it blocks stays blocked. The name: `--mine` is the agent's own when an agent runs it, and `--yours` Workit's; "the user" is the same one whoever types.
+   `--due <day>` brings it back once, a day before the end of that day, or after half of a shorter time, as an item asked then. Without a day nothing does. A `Yours:` line cannot name a day, so that its form stays exact.
 5. **Forgotten.** An item that nobody closed or repeated during 6 messages of the person goes to the count line, and the agent hears of it once, so that it can list it again. `--expired` lists it. Never silently away.
 6. **Taken back.** On OpenCode, when the person undoes their message, what its cards of Agree and the answers after it closed is open again, and the agent is told of all that is open. The terminal app commits an undo before it sends the next message, so the prompt no longer shows one: the plugin follows the host's events `session.revert.*`, looks up the messages while the undo is only staged, and acts at the commit or at the prompt, whichever comes first (`v2/undo.ts`). A redo before that changes nothing. Claude Code and Codex tell a hook nothing of a rewind that we know of: there `--reopen` is the way.
 
@@ -75,6 +78,16 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 
 **New words.** A new item that asks nearly the same as an open one takes its place under the same id, with the earlier words kept ([strictly](catch-up.md#questions-in-and-out), `needs-likeness.ts`).
 In a session of the older rule that needs a whole list that no longer has the old one; here a list lacks everything that did not change, so only an old one in the same list keeps the two apart.
+
+**The same command or path** (`needs-code.ts`, 2026-12-25). One to-do came back four times in two days, each time in new words, after the person had said that they do it. The words prove nothing, but a command or path in code marks is the same or it is not.
+
+- A newly listed item that shares one with an item of the session that was settled, agreed to, answered in the question tool or left to the person makes a **hint**: "The user has answered this: `<it>` [id]. If [new id] only repeats it, end with `- Settled: repeated [new id]`." That line closes a hinted item also when the person wrote nothing since.
+- **Nothing is suppressed.** The item is open and shown from the start, and stays so if the agent says that it is new, or says nothing.
+- **When.** At the stop, as the other holds. It costs one request, so: one hint per item for ever, all of an answer in one, added to a hold that comes anyway, and none in a run that a hold began. There, and while a helper still works, the next message's note or the next stop has it.
+- **What counts.** A command of three words, or of two with a path; a path with a folder and an ending, a root (`/`, `~/`, `./`) or three parts. In the invented lists of the test, one word (`main`, `yes`, `retries`), a pair (`yes/no`, `origin/main`) and a tool with its verb (`git push`) stand in questions of different occasions; what somebody has to run once has more words. So `npm login` is missed: a missed one is shown twice, a wrong one costs a request. A command that was cut never counts.
+- **One row** for two open ones only when both are things to do (no `?`) with one command. "Delete" and "translate" one file, or "should I run it?" and "is it safe?", need two answers, and a row closes as one.
+
+The limits: code marks only, one session only, and lists only (no guess, no question tool, which has asked by then). Claude Code, Codex and OpenCode tell it at the stop; Codex and Claude Code were tried with their hook payloads, not with a person at them.
 
 **Told again without the id.** Asked what is open, a weak model lists the items in its own words and leaves the ids out. Then Workit keeps a second item. Nothing melts it into the first: a rule that is loose enough for all such wordings also takes "above 90%?" for "below 90%?", and a swallowed question is a loss.
 
@@ -232,6 +245,17 @@ Not tried on a model: Claude Code and Codex with a person at them. For these the
 | Answers that settled something: a list, each line with the right id | 5 of 5; one of them settled two |
 | Of them after a compaction | 2 of 2, both right above a new **Needs you** list, where the reader did not look at first |
 | Right ones closed / wrong ones | 6 of 6 / 0, once it looks there |
+
+**What the person does, and a repeat** (2026-12-25, Haiku, 4 single turns with the contract's sentence and the texts of the note and the hint, no tools, no host):
+
+| | |
+| --- | --- |
+| "I will do the login myself": the `Yours:` line in the exact form, with the right id | 1 of 1; it listed the other open item again |
+| The hint for a real repeat: `- Settled: repeated [<id>]`, no list | 1 of 1 |
+| A wrong hint, another question about the same file: nothing closed | 1 of 1 |
+| Told that an item is the person's, asked for the state: no list, one sentence that it waits for them | 1 of 1 |
+
+One turn each shows that the words can be followed, not how often.
 
 ## Left for later, by cost
 
