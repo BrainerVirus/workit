@@ -36,6 +36,7 @@ import {
   leaseQueue,
   leaseSlots,
   leaseWake,
+  lookAfter,
   liveHolders,
   parseWait,
   readGrants,
@@ -359,6 +360,7 @@ async function wait(args: string[], io: Io): Promise<number> {
   const wake = leaseWake(dir);
   const started = Date.now();
   let told = false;
+  let looks = 0;
   try {
     for (;;) {
       const holders = [...liveHolders(dir, settings.slots, {}, maxHold).values()];
@@ -415,7 +417,7 @@ async function wait(args: string[], io: Io): Promise<number> {
           `workit: waiting for a free heavy-check lease slot (${settings.slots}): held by ${heldBy}; up to ${formatWait(limit)}${timeout === null && settings.waitMs > 0 ? ", then once more" : ""}; ${estimate}\n`,
         );
       }
-      await wake.pause(Math.min(1000, Math.max(1, limit - waitedMs)));
+      await wake.pause(Math.min(lookAfter(looks++, 1000), Math.max(1, limit - waitedMs)));
     }
   } finally {
     wake.close();
