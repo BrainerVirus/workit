@@ -67,6 +67,11 @@ const ALLOW: Allow[] = [
     match: "XDG_CACHE_HOME",
     why: "pnpm's dlx cache, a package manager's location, not Workit's",
   },
+  {
+    file: "packages/workit-core/src/core/changelog-merge.ts",
+    match: "XDG_CONFIG_HOME",
+    why: "git's own user attributes file",
+  },
   { file: "packages/workit-cli/src/admin/doctor.ts", match: "path.join(scratch", why: SANDBOX },
   { file: "packages/workit-cli/src/upgrade/probes.ts", match: "path.join(scratch", why: SANDBOX },
   {

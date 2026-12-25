@@ -10,8 +10,8 @@ const CATEGORIES = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Secur
 // Port of scripts/changelog/apply-unreleased.py — merge Keep a Changelog
 // entries into ## [Unreleased] without duplicating ### headings.
 const CAT_RE = /^###\s+(?:Added|Changed|Deprecated|Removed|Fixed|Security)\s*$/i;
-const UNRELEASED_RE = /^##\s+\[Unreleased\]\s*$/i;
-const VERSION_RE = /^##\s+\[/;
+const UNRELEASED_RE = /^##\s+(?:\[Unreleased\]|Unreleased)\s*$/i;
+const VERSION_RE = /^##\s+(?:\[|\d+\.\d+\.\d+(?:\s|$)|Unreleased\s*$)/i;
 const BULLET_RE = /^([-*]\s+)(.+?)\s*$/;
 const HEADING_RE = /^###\s+/;
 

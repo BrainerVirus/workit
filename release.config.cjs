@@ -121,6 +121,9 @@ module.exports = {
       {
         publishCmd:
           "bun packages/workit-core/scripts/publish-changed-packages.ts ${lastRelease.gitTag}",
+        // The job summary names the one command that brings the roll and the
+        // manifests to main (docs/agents/release.md).
+        successCmd: "bun scripts/after-release.ts --summary",
       },
     ],
   ],

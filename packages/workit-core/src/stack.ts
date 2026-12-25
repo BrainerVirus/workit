@@ -43,6 +43,7 @@ import path from "node:path";
 import { requireGrant, type GrantDecision } from "./autonomy";
 import { pushTarget } from "./core/remotes";
 import { isProtectedTarget } from "./core/branch";
+import { gitKeepingChangelog } from "./core/changelog-merge";
 import { dropRef, pruneStale } from "./core/cleanup";
 import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
 import {
@@ -330,20 +331,27 @@ function gitRestack(
         error: firstLine(added),
       };
   }
-  const run = gitRun(
-    dir,
-    [
-      "-c",
-      "rebase.autoStash=false",
-      "-c",
-      "rebase.updateRefs=false",
-      "rebase",
-      "--no-autosquash",
-      "--onto",
-      input.onto,
-      input.from,
-    ],
-    stackDeps.rebaseTimeoutMs,
+  const at = dir;
+  const { run, unsure } = gitKeepingChangelog(
+    at,
+    (config) =>
+      gitRun(
+        at,
+        [
+          ...config,
+          "-c",
+          "rebase.autoStash=false",
+          "-c",
+          "rebase.updateRefs=false",
+          "rebase",
+          "--no-autosquash",
+          "--onto",
+          input.onto,
+          input.from,
+        ],
+        stackDeps.rebaseTimeoutMs,
+      ),
+    (config) => gitRun(at, [...config, "rebase", "--continue"], stackDeps.rebaseTimeoutMs),
   );
   if (!run.ok) {
     // Killed at the bound: the rebase stopped mid-way, which is not a conflict.
@@ -360,7 +368,7 @@ function gitRestack(
         ok: false,
         conflict: true,
         worktree: dir,
-        error: firstLine(run),
+        error: [firstLine(run), ...unsure].join("\n"),
       };
     if (!owner) gitRun(cwd, ["worktree", "remove", "--force", dir]);
     return { ok: false, conflict: false, worktree: dir, error: firstLine(run) };

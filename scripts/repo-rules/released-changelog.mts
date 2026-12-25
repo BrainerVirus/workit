@@ -17,6 +17,10 @@ import {
   shippedUnreleased,
   tagSnapshots,
 } from "../../packages/workit-core/src/core/changelog-roll.ts";
+import {
+  findingLine,
+  runChangelogCheck,
+} from "../../packages/workit-core/src/core/changelog-check.ts";
 import { TAG_PREFIX } from "../../packages/workit-core/scripts/analyze-release-scope.ts";
 
 export const RULE = "released-changelog";
@@ -50,4 +54,17 @@ export function scanReleasedChangelog(root: string): ReleasedHit[] {
     column: 1,
     message: `this [Unreleased] entry already shipped in ${version}. Fix: run \`workit changelog roll\`, which moves every released entry into its version's section. (${CITED})`,
   }));
+}
+
+/**
+ * What `workit changelog check` finds, an error: a new entry under a release, a
+ * shipped one that is lost, or one left in [Unreleased]. Silent where the tags are missing or
+ * old, as on a laptop; CI's own changelog gate fetches them and fails without.
+ */
+export function scanChangelogPlaces(root: string): string[] {
+  const run = runChangelogCheck({ cwd: root, path: FILE, tagPrefix: TAG_PREFIX });
+  if (!run.ok) return [];
+  return run.findings
+    .filter(({ kind }) => kind !== "no-release")
+    .map((finding) => `${findingLine(FILE, finding)} (workit/${RULE})`);
 }

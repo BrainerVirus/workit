@@ -2777,3 +2777,38 @@ test.skipIf(process.platform === "win32")(
     expect(forge.git("status", "--porcelain")).toBe("");
   },
 );
+
+// #1398: git merges these two without a conflict, the new entry under the release.
+test("stack sync: a changelog its merge is not sure of stops with the rebase in progress and the file unmerged, naming the line, the entry and the fix", async () => {
+  const forge = setup("github");
+  await plan(forge);
+  const log = (release: string, ...entries: string[]) =>
+    `# Changelog\n\n## [Unreleased]\n\n${release}### Fixed\n\n${entries.map((one) => `- ${one}\n`).join("")}`;
+  const commitLog = (branch: string, text: string) =>
+    onBranch(forge, branch, () => {
+      writeFileSync(path.join(forge.cwd, "CHANGELOG.md"), text);
+      forge.git("add", "CHANGELOG.md");
+      forge.git("commit", "-qm", "docs: changelog");
+    });
+  const sync = () => run(["stack", "sync", "--local", "--json"], forge.cwd);
+  commitLog("feature/a", log("", "alpha", "beta", "gamma", "delta"));
+  expect((await sync()).code).toBe(0);
+  commitLog("feature/b", log("", "alpha", "beta, better", "gamma", "delta", "brand new"));
+  expect((await sync()).code).toBe(0);
+  commitLog("feature/a", log("## [1.0.0] - 2026-01-01\n\n", "alpha", "beta", "gamma", "delta"));
+
+  const result = await sync();
+  expect(result.code, result.stdout).toBe(3);
+  const json = result.json();
+  expect(json.data.conflict).toBe("feature/b");
+  expect(json.error).toContain("Workit's merge would lose or repeat the line");
+  expect(json.error).toContain('"brand new"');
+  expect(json.error).toContain("workit changelog check --fix");
+  const unmerged = spawnSync("git", ["diff", "--name-only", "--diff-filter=U"], {
+    cwd: json.data.worktree,
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  expect(unmerged.stdout).toBe("CHANGELOG.md\n");
+});

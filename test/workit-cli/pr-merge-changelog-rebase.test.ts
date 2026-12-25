@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
@@ -93,6 +93,10 @@ const setup = (
     mainFiles?: Record<string, string>;
     featureFiles?: Record<string, string>;
     author?: string;
+    /** CHANGELOG.md at the fork point, on main and on the PR (default: an Unreleased line each). */
+    changelog?: { base: string | null; main: string | null; pr: string | null };
+    /** What the forge says of the PR (default: it conflicts). */
+    pr?: Pr;
     /** The checkout's o/r is a fork of up/r, so the PR comes from a fork. */
     fork?: boolean;
   } = {},
@@ -121,14 +125,21 @@ const setup = (
   };
   repo.git("fetch", "-q", "origin");
   repo.git("switch", "-q", "-c", "seed", "origin/main");
-  write({ "CHANGELOG.md": doc([]) });
+  const texts = options.changelog ?? {
+    base: doc([]),
+    main: doc(["main entry"]),
+    pr: doc(["x entry"]),
+  };
+  const changelog = (text: string | null): Record<string, string> =>
+    text === null ? {} : { "CHANGELOG.md": text };
+  write({ "seed.txt": "seed\n", ...changelog(texts.base) });
   const seed = commit("docs: changelog");
-  write({ "CHANGELOG.md": doc(["main entry"]), ...options.mainFiles });
+  write({ "main.txt": "main\n", ...changelog(texts.main), ...options.mainFiles });
   const baseTip = commit("feat: main side");
   repo.git("push", "-q", bare, "HEAD:refs/heads/main");
   repo.git("switch", "-q", "feature/x");
   repo.git("reset", "-q", "--hard", seed);
-  write({ "CHANGELOG.md": doc(["x entry"]), ...options.featureFiles });
+  write({ "x.txt": "x\n", ...changelog(texts.pr), ...options.featureFiles });
   const head = commit("feat: x side");
   repo.git("push", "-q", "-f", bare, "feature/x:refs/heads/feature/x");
   repo.git("branch", "-q", "-D", "seed");
@@ -136,7 +147,7 @@ const setup = (
   repo.subs["{{HEAD}}"] = head;
   repo.subs["{{BASE}}"] = baseTip;
 
-  let pr: Pr = "conflicts";
+  let pr: Pr = options.pr ?? "conflicts";
   let merged = 0;
   // A fork: GitHub reports o/r's parent, so the PR and its merge live in up/r.
   const owner = options.fork ? "up" : "o";
@@ -754,4 +765,123 @@ test("Given a local branch literally named origin/main pointing elsewhere, When 
   expect(remoteTip()).toBe(rebased);
   expect(changelogAt(bare, rebased)).toBe(doc(["main entry", "x entry"]));
   expect(merges()).toBe(0);
+});
+
+// #1398: the changelog as it was on 2026-12-25, its long lines cut. The PR rolls
+// 4.2.0; main got a new entry after the PR was cut. The forge merges the two
+// without a conflict and puts that entry under [4.2.0].
+const RACE = path.join(import.meta.dir, "../fixtures/changelog-roll-race");
+const race = (name: string) => readFileSync(path.join(RACE, `${name}.md`), "utf8");
+const live = () => ({ base: race("base"), main: race("main"), pr: race("pr") });
+const NEW_ENTRY = "- `workit requests` reads a message also when the words it takes down ha";
+const sectionOf = (text: string, name: string) =>
+  text.split(/^(?=## \[)/mu).find((section) => section.startsWith(`## [${name}]`)) ?? "";
+
+test("Given the live roll and a new entry on main that the forge merges without a conflict into the release, When pr merge runs, Then the entry stands under Unreleased on the rebased branch, nothing is merged and one line says why", async () => {
+  const { repo, bare, head, merges } = setup({ changelog: live(), pr: "passing" });
+  // What the forge would do: exit 0, and the entry in the release.
+  const plain = spawnSync(
+    "git",
+    [
+      "merge-file",
+      "-p",
+      path.join(RACE, "main.md"),
+      path.join(RACE, "base.md"),
+      path.join(RACE, "pr.md"),
+    ],
+    { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  expect(plain.status).toBe(0);
+  expect(sectionOf(plain.stdout, "4.2.0")).toContain(NEW_ENTRY);
+
+  const result = await run(["pr", "merge", "--method", "squash", "--json"], repo.cwd);
+  const envelope = result.json();
+  expect(envelope).toMatchObject({
+    ok: false,
+    unblock: "workit ci wait  # then: workit pr merge --method squash",
+    data: { reason: "rebased_pushed", rebased: { previous: head, changelog: ["CHANGELOG.md"] } },
+  });
+  expect(envelope.error).toStartWith(
+    "rebased_pushed: the forge's merge into main has no conflict, but would put an entry of CHANGELOG.md under the wrong heading (\"`workit requests` reads a message also",
+  );
+  const text = changelogAt(bare, envelope.data.rebased.head) as string;
+  expect(sectionOf(text, "Unreleased")).toBe(`## [Unreleased]\n\n### Fixed\n\n${NEW_ENTRY}\n\n`);
+  expect(sectionOf(text, "4.2.0")).toBe(sectionOf(race("pr"), "4.2.0"));
+  expect(merges()).toBe(0);
+});
+
+test("Given the live pair the other way round (main rolled, the PR has the new entry), When pr merge runs, Then the entry stands under Unreleased", async () => {
+  const { repo, bare } = setup({
+    changelog: { base: race("base"), main: race("pr"), pr: race("main") },
+    pr: "passing",
+  });
+  const result = await run(["pr", "merge", "--json"], repo.cwd);
+  const envelope = result.json();
+  expect(envelope.data.reason).toBe("rebased_pushed");
+  const text = changelogAt(bare, envelope.data.rebased.head) as string;
+  expect(sectionOf(text, "Unreleased")).toContain(NEW_ENTRY);
+  expect(sectionOf(text, "4.2.0")).toBe(sectionOf(race("pr"), "4.2.0"));
+});
+
+test("Given a changelog that merge=union keeps from the driver, When pr merge rebases the live pair, Then the wrong result is not pushed and the branch is put back", async () => {
+  const union = { ".gitattributes": "CHANGELOG.md merge=union\n" };
+  const made = setup({
+    changelog: live(),
+    pr: "passing",
+    mainFiles: union,
+    featureFiles: union,
+  });
+  const result = await run(["pr", "merge", "--json"], made.repo.cwd);
+  const envelope = result.json();
+  expect(envelope.data.reason).toBe("changelog_misplaced");
+  expect(envelope.error).toContain("under a release");
+  unchanged(made);
+});
+
+test.each([
+  ["no changelog at all", { base: null, main: null, pr: null }],
+  ["only main changed the changelog", { base: doc([]), main: doc(["main entry"]), pr: null }],
+  ["only the PR changed the changelog", { base: doc([]), main: null, pr: doc(["x entry"]) }],
+])(
+  "Given %s, When pr merge runs on a ready PR, Then it goes on to the verdict gate and never fetches",
+  async (_name, changelog) => {
+    const made = setup({ changelog, pr: "passing" });
+    // A fetch would fail here, and refuse.
+    made.repo.git("remote", "set-url", "origin", path.join(made.repo.root, "gone.git"));
+    const result = await run(["pr", "merge", "--json"], made.repo.cwd);
+    expect(result.json().data.reason).toBe("needs_verdict");
+    unchanged(made);
+  },
+);
+
+test("Given a PR that changes the changelog and a base tip that is neither here nor fetchable, When pr merge runs, Then it refuses instead of merging unchecked", async () => {
+  const made = setup({ changelog: live(), pr: "passing" });
+  made.repo.subs["{{BASE}}"] = "e".repeat(40);
+  made.repo.git("remote", "set-url", "origin", path.join(made.repo.root, "gone.git"));
+  const result = await run(["pr", "merge", "--json"], made.repo.cwd);
+  const envelope = result.json();
+  expect(envelope.data.reason).toBe("changelog_unchecked");
+  expect(envelope.unblock).toBe("git fetch origin main  # then: workit pr merge");
+  unchanged(made);
+});
+
+test("Given a changelog whose merge by the driver fails its own test, When pr merge runs, Then it refuses as changelog_misplaced and never asks the forge", async () => {
+  const at = (group: string) =>
+    `# Changelog\n\n## [Unreleased]\n\n${["Added", "Changed", "Security", "Fixed"]
+      .map(
+        (one) => `### ${one}\n\n- ${one} one\n- ${one} two\n${one === group ? "- moved\n" : ""}\n`,
+      )
+      .join("")}## [1.0.0] - 2026-01-01\n\n### Added\n\n- first\n`;
+  const made = setup({
+    changelog: { base: at("Added"), main: at("Fixed"), pr: at("Changed") },
+    pr: "passing",
+  });
+  const result = await run(["pr", "merge", "--method", "squash", "--json"], made.repo.cwd);
+  const envelope = result.json();
+  expect(envelope).toMatchObject({
+    ok: false,
+    data: { reason: "changelog_misplaced", conflicts: ["CHANGELOG.md"] },
+  });
+  expect(envelope.error).toContain("a person resolves it");
+  unchanged(made);
 });
