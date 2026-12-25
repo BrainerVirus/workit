@@ -172,7 +172,9 @@ An image for a model that takes none, a PDF and the ChatGPT websocket were not t
 
 `ask`, the default: one line with the choice, near the limit when there is much to carry over, else at it; never both. It names `/workit-next-model`, also in the command palette of the terminal app: what `auto` would do now, in this session and until this limit is over.
 Near the limit it compacts now and goes on at the limit; at the limit it goes on at once with the run that failed, which starts a turn. Words behind it are the next message. With no limit near it changes nothing and says so. With no second model in `models.lead` one line names that setting. `off`: nothing.
-Each line is for the person alone, comes when the run is over and starts no turn.
+Each line is for the person alone, comes when the run is over and starts no turn by itself.
+L: the line of `ask` waits in the session's inbox until the next message. When `/workit-next-model` without words behind it, or `/compact`, begins a compaction before that, OpenCode delivers the line after it and starts one short model turn, on the model that is nearly used up. The model is told to answer with one word, and the context is small by then.
+A plugin has no call to take a waiting line back (2.6.7). Holding the compaction until the next message would read the whole context once more, and the limit could come before it.
 
 **Work that must not go on with a weaker model** has no mark of its own yet. What there is: name in `models.lead` only models that are good enough, or set `whenUsedUp` to `ask` for that workspace.
 
