@@ -19,6 +19,7 @@ import {
 } from "../core/task-read";
 import { capabilitiesFor, type HostDescriptor } from "./descriptor";
 import type { HookInput } from "./protocol";
+import { saidOnce } from "./said-once";
 
 /**
  * Shown on every per-turn path while the checkout's 2.x store waits for the
@@ -277,6 +278,7 @@ export const sessionContextText = (
   options: { offer: boolean; addendum: string | null },
 ): string => {
   const session = { host: input.host, handle: input.session.id };
+  const once = saidOnce(input);
   let compact = "";
   let offer: string | null = null;
   try {
@@ -284,7 +286,7 @@ export const sessionContextText = (
     const listed = store.listTaskIndex();
     // Hooks never migrate (hot path, possibly a live 2.x writer): say how.
     if (migrationPending(listed))
-      return `<workit-contract>\n${invariantBootstrap({ cwd: input.cwd, host: input.host })}\n${MIGRATION_PENDING_NOTE}${options.addendum ? `\n${options.addendum}` : ""}\n</workit-contract>`;
+      return `<workit-contract>\n${invariantBootstrap({ cwd: input.cwd, host: input.host, once })}\n${MIGRATION_PENDING_NOTE}${options.addendum ? `\n${options.addendum}` : ""}\n</workit-contract>`;
     if (!listed.ok) throw new Error(listed.error);
     const entry =
       currentTaskEntry(listed.data, session, descriptor.context.task) ??
@@ -300,7 +302,7 @@ export const sessionContextText = (
   } catch {
     compact = "\n[workit diagnostic: task state unavailable]";
   }
-  return `<workit-contract>\n${invariantBootstrap({ cwd: input.cwd, host: input.host })}${compact}${offer ? `\n${offer}` : ""}${options.addendum ? `\n${options.addendum}` : ""}\n</workit-contract>`;
+  return `<workit-contract>\n${invariantBootstrap({ cwd: input.cwd, host: input.host, once })}${compact}${offer ? `\n${offer}` : ""}${options.addendum ? `\n${options.addendum}` : ""}\n</workit-contract>`;
 };
 
 /** The checkout holding `cwd` and its branch, read from the git dir (no spawn). */

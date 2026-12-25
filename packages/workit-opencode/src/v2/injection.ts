@@ -1,18 +1,31 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { childSessionId, judgeBranch, verdictCommand } from "@workit-dev/core/src/host-session";
+import type { HookInput } from "@workit-dev/core/hooks";
+import { saidOnce } from "@workit-dev/core/src/hooks/said-once";
 import { standingSinceStart } from "@workit-dev/core/src/hooks/standing";
 import { WORKER_ORDERS } from "@workit-dev/core/src/worker-orders";
 import { getWorkitBootstrap } from "../bootstrap";
 import { compactContextFor, unfinishedTaskOfferFor, workerContextFor } from "../runtime";
 import { sameWorkspace } from "../shared/session";
 
-export type SystemPart = { type?: unknown; text?: unknown };
+/** `once`: it states something, so it is not sent while the session's history still has it. */
+export type SystemPart = { type?: unknown; text?: unknown; once?: boolean };
 
 export type InjectionSession = {
   id: string;
   parentID?: string;
   directory?: string;
 };
+
+/** The session as a core hook reads it; a child has no agent id here, only its parent. */
+const inputOf = (root: string, session: InjectionSession): HookInput => ({
+  host: "opencode",
+  cwd: session.directory ?? root,
+  session: { id: session.id, agentId: null, agentType: null, parentId: session.parentID ?? null },
+  permissionMode: null,
+  transcriptPath: null,
+  event: { kind: "context.turn" },
+});
 
 const textPart = (text: string) => ({ type: "text" as const, text });
 
@@ -36,7 +49,9 @@ export const injectAgentContext = (
 ): void => {
   if (!session || !sameWorkspace(root, session.directory)) return;
   const bootstrap =
-    session.parentID === undefined ? getWorkitBootstrap(session.directory ?? root) : null;
+    session.parentID === undefined
+      ? getWorkitBootstrap(session.directory ?? root, saidOnce(inputOf(root, session)))
+      : null;
   const taskContext = compactContextFor(root, session.id);
   const workerContext = session.parentID
     ? workerContextFor(root, session.id, session.parentID, directChildren)
@@ -63,14 +78,7 @@ export const injectAgentContext = (
  * until the lead changes it again.
  */
 const standingFor = (root: string, session: InjectionSession): string | null =>
-  standingSinceStart({
-    host: "opencode",
-    cwd: session.directory ?? root,
-    session: { id: session.id, agentId: null, agentType: null, parentId: session.parentID ?? null },
-    permissionMode: null,
-    transcriptPath: null,
-    event: { kind: "context.turn" },
-  });
+  standingSinceStart(inputOf(root, session));
 
 const workerRole = (workerContext: string | null): unknown => {
   if (!workerContext) return null;
@@ -117,7 +125,7 @@ export const injectModelSwitch = (
   if (!session || !sameWorkspace(root, session.directory)) return;
   const contract = session.parentID
     ? workerContextFor(root, session.id, session.parentID, directChildren)
-    : getWorkitBootstrap(session.directory ?? root);
+    : getWorkitBootstrap(session.directory ?? root, saidOnce(inputOf(root, session)));
   const taskContext = compactContextFor(root, session.id);
   const parts = [
     contract,
@@ -142,7 +150,8 @@ export const injectHistoryOffer = (
     return;
   offeredSessions.add(session.id);
   const offer = unfinishedTaskOfferFor(root, "opencode", session.id);
-  if (offer && !hasMarker(system, "<workit-history-offer>")) system.push(textPart(offer));
+  if (offer && !hasMarker(system, "<workit-history-offer>"))
+    system.push({ ...textPart(offer), once: true });
 };
 
 /** Compaction keeps its normal model call: task context is appended as a text
@@ -187,6 +196,8 @@ const forward = (options: RequestOptions | undefined, text: string): boolean => 
 };
 
 const block = (marker: string, text: string): string => `<${marker}>${text}</${marker}>`;
+const digestOf = (text: unknown): string =>
+  createHash("sha256").update(String(text)).digest("hex").slice(0, 16);
 const texts = (parts: SystemPart[]): string[] =>
   parts.map((part) => part.text).filter((text): text is string => typeof text === "string");
 
@@ -205,7 +216,13 @@ const stateBlocks = (parts: SystemPart[]): Blocks =>
   );
 
 /** What an update message stores beside its text: its key and the state blocks it carries. */
-type UpdateMetadata = { source: string; update: string; blocks: Record<string, string> };
+type UpdateMetadata = {
+  source: string;
+  update: string;
+  blocks: Record<string, string>;
+  /** Digests of its notes; a message of an earlier version has none. */
+  notes?: string[];
+};
 
 /** The update messages a history still holds, oldest first. */
 const updatesIn = (messages: readonly RequestMessage[]): UpdateMetadata[] =>
@@ -231,7 +248,7 @@ type Send = (message: {
 /** An update that was sent and that no request's history has shown yet. */
 type Pending = {
   key: string;
-  notes: string[];
+  notes: SystemPart[];
   blocks: Blocks;
   /** The host accepted the send; before that no request can show it. */
   settled: boolean;
@@ -244,7 +261,7 @@ type Delivery = {
   frozen?: { text: string; blocks: Blocks; updates: UpdateMetadata[] };
   pending: Pending[];
   /** One-time notes that wait for the next update. */
-  held: string[];
+  held: SystemPart[];
 };
 
 /**
@@ -316,7 +333,7 @@ export const createClaudeDelivery = (
         : providerID === CLAUDE_AGENT,
     /** The notes still waiting, for a session that moved to another provider. */
     takeHeld: (sessionID: string): SystemPart[] =>
-      (sessions.get(sessionID)?.held.splice(0) ?? []).map(textPart),
+      texts(sessions.get(sessionID)?.held.splice(0) ?? []).map(textPart),
     /** The context hook: true when this request is claude-agent's and carries the frozen copy. */
     context: (
       session: InjectionSession | null,
@@ -368,13 +385,24 @@ export const createClaudeDelivery = (
     ): Promise<void> => {
       if (!sameWorkspace(root, session.directory)) return;
       const record = recordOf(session.id);
-      record.held.push(...texts(notes));
+      record.held.push(...notes);
       if (point === "hold") return;
+      // Compared only now: an undo in between may have taken the message that had it.
+      const known = new Set([
+        ...(record.frozen?.updates.flatMap((sent) => sent.notes ?? []) ?? []),
+        ...record.pending.flatMap((sent) => sent.notes.map(({ text }) => digestOf(text))),
+      ]);
+      const waiting = record.held.splice(0).filter(({ text, once }) => {
+        const digest = digestOf(text);
+        const news = typeof text === "string" && !(once && known.has(digest));
+        known.add(digest);
+        return news;
+      });
       const blocks = changedBlocks(session, record, point);
-      if (record.held.length === 0 && blocks.size === 0) return;
+      if (waiting.length === 0 && blocks.size === 0) return;
       const update: Pending = {
         key: randomUUID(),
-        notes: record.held.splice(0),
+        notes: waiting,
         blocks,
         settled: false,
         missed: 0,
@@ -384,12 +412,13 @@ export const createClaudeDelivery = (
         try {
           await send({
             sessionID: session.id,
-            text: [UPDATE_NOTE, ...update.notes, ...blocks.values()].join("\n"),
+            text: [UPDATE_NOTE, ...texts(update.notes), ...blocks.values()].join("\n"),
             description,
             metadata: {
               source: MESSAGE_SOURCE,
               update: update.key,
               blocks: Object.fromEntries(blocks),
+              notes: update.notes.map(({ text }) => digestOf(text)),
             },
             delivery: "steer",
             resume: false,

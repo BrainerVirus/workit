@@ -28,6 +28,7 @@ import {
   type LimitSeen,
 } from "@workit-dev/core/src/hooks/model-limit";
 import { sameWorkspace } from "../shared/session";
+import type { SystemPart } from "./injection";
 
 /** What the subagent tool's `model` takes: `providerID/modelID`, optionally `#variant`. */
 const opencodeSubagentModel = (value: string): string | null => {
@@ -38,8 +39,10 @@ const opencodeSubagentModel = (value: string): string | null => {
 const recordOf = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 
+/** `once`: the same words say nothing new; a second worker's death does. */
+type SpawnNote = { text: string; once?: boolean };
 /** Notes for a lead session, delivered on its next context build. */
-export type SpawnNotes = Map<string, string[]>;
+export type SpawnNotes = Map<string, SpawnNote[]>;
 
 /** Refuse a spawn whose TIER names no tier, before the launch gate reserves a worker for it. */
 export const refuseUnknownTier = (root: string, input: unknown): void => {
@@ -89,7 +92,11 @@ export const applySpawnModel = (
   if (choice.model && choice.model === agentModel) return;
   // In place: the host runs the tool with the object this hook received.
   if (choice.model) fields.model = choice.model;
-  if (choice.note) notes.set(event.sessionID, [...(notes.get(event.sessionID) ?? []), choice.note]);
+  if (choice.note)
+    notes.set(event.sessionID, [
+      ...(notes.get(event.sessionID) ?? []),
+      { text: choice.note, once: true },
+    ]);
 };
 
 /** Deaths a lead was told of, by who reported them: its failed call or the child's own event. */
@@ -119,7 +126,7 @@ const noteDeath = (
       ? recent.filter((death) => death !== twin)
       : [...recent, { from, prompt: worker.prompt, at }],
   );
-  if (!twin) notes.set(lead, [...(notes.get(lead) ?? []), redispatchNote(seen, worker)]);
+  if (!twin) notes.set(lead, [...(notes.get(lead) ?? []), { text: redispatchNote(seen, worker) }]);
 };
 
 const textOf = (value: unknown): string => {
@@ -243,25 +250,25 @@ export const injectLeadSwitch = (
   sessionID: string,
   model: string | null,
   told: SwitchNotices,
-  system: Array<{ type: "text"; text: string }>,
+  system: SystemPart[],
 ): void => {
   const notice = leadSwitchNotice(root, "opencode", model);
   if (!notice) return;
   const key = `${sessionID}\0${notice}`;
   if (told.has(key)) return;
   told.add(key);
-  system.push({ type: "text", text: `<workit-note>${notice}</workit-note>` });
+  system.push({ type: "text", text: `<workit-note>${notice}</workit-note>`, once: true });
 };
 
 /** Push and clear the spawn notes waiting for `sessionID`. */
 export const injectSpawnNotes = (
   notes: SpawnNotes,
   sessionID: string,
-  system: Array<{ type: "text"; text: string }>,
+  system: SystemPart[],
 ): void => {
   const pending = notes.get(sessionID);
   if (!pending) return;
   notes.delete(sessionID);
-  for (const text of pending)
-    system.push({ type: "text", text: `<workit-note>${text}</workit-note>` });
+  for (const { text, once } of pending)
+    system.push({ type: "text", text: `<workit-note>${text}</workit-note>`, once });
 };

@@ -57,6 +57,7 @@ import { compactionRequest, recapAfterCompaction, recordCompaction } from "./com
 import { overviewOnReturn } from "./catch-up-show";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
+import { markSaidOnce, ruleHere, saidOnce } from "./said-once";
 import {
   forgetNote,
   openAsksNote,
@@ -356,6 +357,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
       if (event.source !== "startup") forgetNote(input);
+      if (event.source === "startup" || event.source === "clear") markSaidOnce(input);
       if (!usable(descriptor.context.sessionStart)) return NONE;
       // A session without an id cannot be told apart from another one, so it
       // is offered on every startup and never recorded.
@@ -398,12 +400,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // A model switch (#435): the compact contract again, once.
       const text =
         input.model && modelSwitchedOnDisk(input)
-          ? [invariantBootstrap({ cwd: input.cwd, host: input.host }), turn]
+          ? [invariantBootstrap({ cwd: input.cwd, host: input.host, once: saidOnce(input) }), turn]
               .filter(Boolean)
               .join("\n")
           : turn;
       const decision = [
         promptNudge(input, event.prompt),
+        ruleHere(input),
         asks,
         overview?.note ?? null,
         awayNote(input),
