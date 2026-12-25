@@ -88,7 +88,7 @@ export const launcherCmd = (options: { root: string; installNode: string }): str
     'if defined WORKIT_NODE if exist "%WORKIT_NODE%" set "WORKIT_PICK=%WORKIT_NODE%"',
     `if not defined WORKIT_PICK if exist "${options.installNode}" set "WORKIT_PICK=${options.installNode}"`,
     'if not defined WORKIT_PICK set "WORKIT_PICK=node"',
-    '"%WORKIT_PICK%" "%WORKIT_ENTRY%" %*',
-    "exit /b %ERRORLEVEL%",
+    // One line: cmd has read it whole when `workit uninstall` removes this file under it.
+    '"%WORKIT_PICK%" "%WORKIT_ENTRY%" %* & exit /b',
     "",
   ].join("\r\n");
