@@ -90,6 +90,7 @@ Global flags:
   --json             Machine-readable output: {"ok","code","data","error"?,"unblock"?}
   --cwd <dir>        Run as if started in <dir>
   --session <id>     Act as session <id> (before the command; same as WORKIT_SESSION_ID=<id>, which it beats)
+  --allow-secret "<why>"  You, in your own terminal: send a text that Workit refused for a secret (posting commands, git push)
   --version          Print the CLI version
   -h, --help         Show usage for the command and subcommand before it (runs nothing)
   help <cmd> [<sub>] The same, as a command

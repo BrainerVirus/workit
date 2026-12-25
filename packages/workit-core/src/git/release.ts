@@ -13,7 +13,7 @@
 //   pushes production, the merge-back branches and the tag through the
 //   existing `--release` push, publishes the forge release and verifies it.
 // - publish is the one path that pushes a release branch (verbs/release.ts).
-import { REMOVE_SECRET, writeRefusal } from "../forge/outgoing";
+import { secretRefusal } from "../forge/outgoing";
 import { appendObserved, ledgerPath, withLedgerLock, type LedgerActor } from "../ledger";
 import { lastReleased, publishedTag, releaseRows } from "../ledger-queries";
 import { failure, success, type ForgeResult } from "../forge/types";
@@ -1520,13 +1520,16 @@ export type ReleaseNotesDecision =
 export function releaseNotesDecision(cwd: string, plan: NotesPlan): ReleaseNotesDecision {
   const decision = notesDecision(cwd, plan);
   // Here, before a tag or a push: the forge would refuse the body only after both.
-  const refusal = decision.publish ? writeRefusal([decision.body]) : null;
-  return decision.publish && refusal
+  const from = decision.publish
+    ? `the ${decision.source === "draft" ? "release notes draft" : "changelog section"} of ${plan.version},`
+    : "";
+  const refusal = decision.publish ? secretRefusal([{ from, text: decision.body }]) : null;
+  return refusal
     ? {
         publish: false,
         mode: decision.mode,
-        blocked: refusal,
-        unblock: `${REMOVE_SECRET}: the ${decision.source === "draft" ? "release notes draft" : "changelog section"} of ${plan.version}`,
+        blocked: refusal.error,
+        unblock: refusal.unblock,
       }
     : decision;
 }

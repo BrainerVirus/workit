@@ -5,11 +5,12 @@ import path from "node:path";
 import { actorFromEnv, appendObserved } from "@workit-dev/core/src/ledger";
 import {
   allowSecrets,
-  findSecrets,
-  nameSecrets,
   passwordLines,
   REMOVE_SECRET,
+  secretRefusal,
+  secretsIn,
 } from "@workit-dev/core/src/forge/outgoing";
+import { redactProse } from "@workit-dev/core/src/forge/redact";
 import { emit, fail, type Io } from "./output";
 import { forgeDeps } from "./verbs/forge-common";
 import { byPerson } from "./verbs/grant";
@@ -26,26 +27,33 @@ const FILE_FLAGS = new Set([
 ]);
 const MAX_FILE = 4 * 1024 * 1024;
 
-type Text = { from: string; text: string };
+type Text = { from: string; text: string; unread?: string };
 
-/** A file's text from the shell's directory, then `--cwd`; null for none, a binary or a huge one: the verb says why. */
-const fileText = (io: Io, file: string): string | null => {
+const checkable = (text: string): string | { unread: string } =>
+  text.length > MAX_FILE
+    ? { unread: "is over 4 MB" }
+    : text.includes("\0")
+      ? { unread: "has a NUL byte" }
+      : text;
+
+/** A file's text from the shell's directory, then `--cwd`; null for none (the verb says so), `unread` for one nobody can check. */
+const fileText = (io: Io, file: string): string | { unread: string } | null => {
   const shell = io.env.PWD;
   for (const dir of [...(shell && path.isAbsolute(shell) ? [shell] : []), io.cwd])
     try {
       const full = path.resolve(dir, file);
-      if (statSync(full).size > MAX_FILE) return null;
+      if (statSync(full).size > MAX_FILE) return { unread: "is over 4 MB" };
       const text = readFileSync(full, "utf8");
-      return text.includes("\0") ? null : text;
+      return checkable(text);
     } catch {
       // The next directory, or the verb's own refusal.
     }
   return null;
 };
 
-const stdin = (): string | null => {
+const stdin = (): string | { unread: string } | null => {
   try {
-    return forgeDeps.readStdin();
+    return checkable(forgeDeps.readStdin());
   } catch {
     return null;
   }
@@ -70,8 +78,9 @@ function textsOf(verb: string, args: readonly string[], io: Io): Text[] {
     if (file === null) return;
     // `workit youtrack --file -` names a file.
     const text = file === "-" && verb !== "youtrack" ? stdin() : fileText(io, file);
-    if (text !== null)
-      out.push({ from: file === "-" ? `${flag} (stdin)` : `${flag} ${file}`, text });
+    const from = file === "-" ? `${flag} (stdin)` : `${flag} ${file}`;
+    if (typeof text === "string") out.push({ from, text });
+    else if (text) out.push({ from, text: "", unread: text.unread });
   });
   return out;
 }
@@ -111,29 +120,37 @@ export async function checkOutgoing(
       );
   }
   const texts = textsOf(verb, rest, io);
-  const found = texts
-    .map(({ from, text }) => ({ from, secrets: findSecrets(text) }))
-    .filter(({ secrets }) => secrets.length > 0);
-  const named = found.map(({ from, secrets }) => `${from} ${nameSecrets(secrets)}`).join("; ");
-  if (found.length && why === null)
+  // A picture is attached as it is, and said so; a text that nobody can read is not sent.
+  const unread = texts.filter((each) => each.unread);
+  const attached = unread.filter(({ from }) => from.startsWith("--attach"));
+  const blind = unread.find((each) => !attached.includes(each));
+  if (blind && why === null)
     return emit(
       io,
-      fail("blocked", `secret_in_text: nothing was sent; the text holds a secret: ${named}`, {
-        data: { found },
-        unblock: `${REMOVE_SECRET}, or write a stand-in such as <token>; if it must go out, only the user can send it, in their own terminal, with ${ALLOW} "<why>"`,
-      }),
+      fail(
+        "blocked",
+        `text_unread: nothing was sent; ${blind.from} ${blind.unread}, so it cannot be read for secrets`,
+        { unblock: "send plain text under 4 MB" },
+      ),
     );
+  for (const { from, unread: reason } of attached)
+    io.stderr(`workit: warning: ${from} ${reason}: it was not read for secrets\n`);
   if (why !== null) {
     allowSecrets(true);
-    if (found.length)
-      appendObserved(io.cwd, {
-        type: "secret.allowed",
-        actor,
-        verb,
-        reason: why,
-        found: found.flatMap(({ secrets }) => secrets),
-      });
+    appendObserved(io.cwd, {
+      type: "secret.allowed",
+      actor,
+      verb,
+      reason: redactProse(why),
+      found: secretsIn(texts),
+    });
   }
+  const refusal = secretRefusal(texts);
+  if (refusal)
+    return emit(
+      io,
+      fail("blocked", refusal.error, { data: { found: refusal.found }, unblock: refusal.unblock }),
+    );
   const spoken = texts.flatMap(({ from, text }) =>
     passwordLines(text).map((line) => `${from} line ${line}`),
   );

@@ -19,7 +19,7 @@ import {
   type YtrackResult,
   type YtrackRun,
 } from "./youtrack-ytrack";
-import { writeRefusal } from "../forge/outgoing";
+import { writeRefusal, type SecretRefusal } from "../forge/outgoing";
 import { youTrackBaseUrl } from "./youtrack";
 
 export const YT_WRITE_GATE = "WORKIT_YT_WRITE";
@@ -174,6 +174,8 @@ type Ran =
       missing: boolean;
       /** The write surely did not land. */
       refused: boolean;
+      /** Workit did not send it: the text holds a secret. */
+      refusal?: SecretRefusal;
       /** `ytrack issue comment`. */
       what: string;
       /** `(exit 1): <stderr>`. */
@@ -193,6 +195,15 @@ const REFUSED =
 function ranFailure(out: YtrackResult, args: string[]): RanFailure {
   const what = `ytrack ${args.slice(0, 2).join(" ")}`;
   const base = { ok: false as const, status: out.status, what };
+  if (out.refusal)
+    return {
+      ...base,
+      missing: false,
+      refused: true,
+      detail: out.refusal.error,
+      error: out.refusal.error,
+      refusal: out.refusal,
+    };
   if (out.missing)
     return {
       ...base,
@@ -212,8 +223,7 @@ function ranFailure(out: YtrackResult, args: string[]): RanFailure {
     missing: false,
     refused:
       (out.status === YTRACK_EXIT.auth && !out.stderr.includes(" was posted (")) ||
-      (out.status === YTRACK_EXIT.failed &&
-        (REFUSED.test(out.stderr) || out.stderr.startsWith("secret_in_text"))),
+      (out.status === YTRACK_EXIT.failed && REFUSED.test(out.stderr)),
     detail,
     error: `${what} failed ${detail}`,
   };
@@ -239,15 +249,21 @@ function ranPlain(run: YtrackRun, args: string[]): Ran {
 
 /** The unblock for a failure that sent nothing: install ytrack, or log in to `host`. */
 const unblockFor = (ran: RanFailure, host: string | null): { unblock?: string } =>
-  ran.missing
-    ? { unblock: ytrackMissingUnblock(host) }
-    : ran.status === YTRACK_EXIT.auth
-      ? { unblock: ytrackLogin(host) }
-      : {};
+  ran.refusal
+    ? { unblock: ran.refusal.unblock }
+    : ran.missing
+      ? { unblock: ytrackMissingUnblock(host) }
+      : ran.status === YTRACK_EXIT.auth
+        ? { unblock: ytrackLogin(host) }
+        : {};
 
 const readFailure = (ran: RanFailure, host: string | null): IssueOutcome<never> => ({
   ok: false,
-  code: ran.status === null || ran.status === YTRACK_EXIT.auth ? "unavailable" : "failed",
+  code: ran.refusal
+    ? "blocked"
+    : ran.status === null || ran.status === YTRACK_EXIT.auth
+      ? "unavailable"
+      : "failed",
   error: ran.error,
   ...unblockFor(ran, host),
 });
@@ -269,7 +285,7 @@ export function ytrackBackend(send: YtrackRun, host: string | null = null): YouT
   const run: YtrackRun = (args, input) => {
     const refusal = writeRefusal(args, input);
     return refusal
-      ? { status: YTRACK_EXIT.failed, stdout: "", stderr: refusal, missing: false }
+      ? { status: YTRACK_EXIT.failed, stdout: "", stderr: "", missing: false, refusal }
       : send(args, input);
   };
   return {

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -126,7 +127,7 @@ test("Given the person at their own terminal with a reason, Then it is sent and 
         "--body-file",
         "-",
         "--allow-secret",
-        "a revoked one",
+        `a revoked one, not ${TOKEN}`,
         "--json",
       ],
       { cwd: root, env: rest, stdout: (text) => void (stdout += text), stderr: () => {} },
@@ -141,6 +142,76 @@ test("Given the person at their own terminal with a reason, Then it is sent and 
   expect(ledger).toContain('"type":"secret.allowed"');
   expect(ledger).toContain("a revoked one");
   expect(ledger).not.toContain(BODY);
+});
+
+const git = (cwd: string, ...args: string[]): string => {
+  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return result.stdout.trim();
+};
+
+/** A branch of two commits that raw git made, the first with a token, and a bare remote. */
+const toPush = () => {
+  const { root, runner } = setup();
+  const remote = path.join(path.dirname(root), "remote.git");
+  git(root, "remote", "set-url", "--push", "origin", remote);
+  git(root, "config", "user.email", "test@example.com");
+  git(root, "config", "user.name", "Test");
+  git(root, "switch", "-q", "-c", "feature/raw");
+  git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", `fix: a\n\nused ${TOKEN}`);
+  const id = git(root, "rev-parse", "--short", "HEAD");
+  git(root, "commit", "-q", "--allow-empty", "--no-verify", "-m", "fix: b");
+  return { root, runner, id, sent: () => git(remote, "branch", "--list", "feature/raw") };
+};
+
+test("Given a raw commit with a token in its body, When it is pushed, Then the push is refused with the commit and the line", async () => {
+  const { root, id, sent } = toPush();
+  const result = await run(["git", "push", "--set-upstream"], root);
+  expect(result.code, result.all).toBe(3);
+  expect(result.json().error).toContain(
+    `nothing was sent; the text holds a secret: the message of commit ${id} line 3 (a GitHub token)`,
+  );
+  expect(result.json().unblock).toMatch(/--amend.*an agent asks the user/u);
+  expect(result.all).not.toContain(BODY);
+  expect(sent()).toBe("");
+  // A commit that is on the remote already is not read again.
+  git(root, "update-ref", "refs/remotes/origin/there", id);
+  const after = await run(["git", "push", "--set-upstream"], root);
+  expect(after.code, after.all).toBe(0);
+  expect(sent()).toContain("feature/raw");
+});
+
+test("Given a raw commit with a token, When `pr create --fill` reads it, Then it is refused with the commit and nothing is posted", async () => {
+  const { root, runner, id } = toPush();
+  git(root, "remote", "set-url", "--push", "origin", "https://github.com/o/r.git");
+  const result = await run(["pr", "create", "--fill", "--base", "main"], root);
+  expect(result.code, result.all).toBe(3);
+  expect(result.json().error).toContain(`the message of commit ${id} line 3 (a GitHub token)`);
+  expect(runner.calls.filter((call) => call.method === "POST")).toEqual([]);
+});
+
+test("Given a text that cannot be read for secrets, Then it is refused; a picture is attached with a warning", async () => {
+  const { root, runner } = setup();
+  writeFileSync(path.join(root, "big.md"), "a\n".repeat(2_200_000));
+  writeFileSync(path.join(root, "nul.md"), `a\0${TOKEN}`);
+  for (const [file, why] of [
+    ["big.md", "is over 4 MB"],
+    ["nul.md", "has a NUL byte"],
+  ]) {
+    const argv = ["issue", "create", "--title", "t", "--body-file", file];
+    const result = await run(argv, root, { PWD: root });
+    expect([result.code, result.json().error]).toEqual([
+      3,
+      `text_unread: nothing was sent; --body-file ${file} ${why}, so it cannot be read for secrets`,
+    ]);
+  }
+  const shown = await run(
+    ["youtrack", "update", "ABC-1", "--markdown", "x", "--attach", "nul.md", "--show"],
+    root,
+    { PWD: root },
+  );
+  expect(shown.stderr).toContain("--attach nul.md has a NUL byte: it was not read for secrets");
+  expect(runner.calls).toEqual([]);
 });
 
 test("Given a stand-in and a password in plain words, Then it is sent, with a warning for the words", async () => {
