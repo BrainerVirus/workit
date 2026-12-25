@@ -48,9 +48,9 @@ workit git commit --amend (-m <msg> | --no-edit) # reword or extend the last com
 workit git commit --allow-empty -m "chore: retrigger"
 workit git push [--set-upstream] [--force-with-lease]   # `push -u origin <current branch>` is accepted; another branch name is refused
 workit git push --release main,develop,v<version>   # finish a release or hotfix (release grant); a comma list, a repeated flag, or both
-workit git rebase [<base> | --onto <base>]   # replay the branch onto its freshly fetched base (default origin/<trunk>; `rebase origin/main` is `--onto origin/main`, always fetched and read from refs/remotes, never a local branch named `origin/main`); a conflict only in the changelog is merged entry by entry and the rebase goes on, any other conflict aborts and lists the paths; then push --force-with-lease
+workit git rebase [<base> | --onto <base>]   # replay the branch onto its freshly fetched base (default origin/<trunk>; `rebase origin/main` is `--onto origin/main`, always fetched and read from refs/remotes, never a local branch named `origin/main`); a conflict only in the changelog is merged entry by entry and the rebase goes on, any other conflict aborts, lists the paths and names the merge that settles it; then push --force-with-lease
 workit git merge [<base>]   # merge the freshly fetched base (default origin/<trunk>) into the branch through the repo's hooks, when a rebase is unwanted or conflicts; history is kept, so the next workit git push needs no force
-workit git merge --continue [-m <msg>]   # after a conflict: stages the resolved paths (none may keep conflict markers) and commits the merge (linted message, session trailer, every commit hook)
+workit git merge --continue [-m <msg>]   # after a conflict: stages the resolved paths (none may keep conflict markers, and a changelog both sides changed has to be right) and commits the merge (linted message, session trailer, every commit hook)
 workit git merge --abort   # drop the merge in progress; the branch is back at its tip
 workit git hold --why "<the user's words>" | --clear   # the user said not yet: the Stop hook stops asking to push or open a PR for this branch
 ```
@@ -59,7 +59,8 @@ workit git hold --why "<the user's words>" | --clear   # the user said not yet: 
 rules, so the repository's `pre-commit` and `commit-msg` hooks run on it and
 it carries the Workit-Session trailer. A conflict stops with the merge in
 progress (exit non-zero, `conflicts` in `--json`): resolve the listed paths,
-then `workit git merge --continue`. A hook that refuses the merge commit
+then `workit git merge --continue`. A changelog is mended by the command the stop
+prints ([when a changelog stops a merge](changelog.md#when-a-changelog-stops-a-merge)). A hook that refuses the merge commit
 leaves the merge in progress too: fix what it named and run `--continue`.
 
 Raw git that skips the repository's hooks is refused in a Workit workspace:
@@ -581,7 +582,7 @@ workit pr ready [--undo] [--others-pr --reason <why>]   # mark the draft ready (
 workit pr edit [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>]
 workit pr threads                      # unresolved review threads, one line each with its id
 workit pr reply --thread <id> [--body-file <f|->] [--resolve]
-workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed, 4 still pending or another wait in flight
+workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed/another head, 4 still pending or another wait in flight
 workit ci wait --branch main           # a branch with no PR (the trunk after a merge): its push runs; --ref main is the same
 workit ci rerun [--check <name>… | --failed] --reason flake|infra [--force]   # once per PR head without --force
 workit ci rerun --ref <b> --failed --reason flake|infra   # the failed jobs of branch <b>'s latest run (a red base), once per head
@@ -599,7 +600,7 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/ci-readiness-dark.svg">
-  <img alt="CI readiness: asked in order, a head mismatch waits, a failing check fails at once, a pending check waits, passing with no required check missing is ready, an empty set past the grace where the forge says no CI runs is ready (no_ci), the override (pr merge --unreported-ok or unreportedChecks: allow) is ready, a missing required check waits, and an empty set waits (no_checks_yet inside the grace, checks_not_registered after it); in ci wait a ready head whose forge is still settling waits; ci wait exits 0 ready, 1 failed, 3 on conflicts or a closed PR, and while waiting polls with a growing delay until the timeout, then exits 4" src="../assets/diagrams/ci-readiness.svg">
+  <img alt="CI readiness: asked in order, a head mismatch waits (ci wait on a PR ends on it), a failing check fails at once, a pending check waits, passing with no required check missing is ready, an empty set past the grace where the forge says no CI runs is ready (no_ci), the override (pr merge --unreported-ok or unreportedChecks: allow) is ready, a missing required check waits, and an empty set waits (no_checks_yet inside the grace, checks_not_registered after it); in ci wait a ready head whose forge is still settling waits; ci wait exits 0 ready, 1 failed, 3 on conflicts or a closed PR, and while waiting polls with a growing delay until the timeout, then exits 4" src="../assets/diagrams/ci-readiness.svg">
 </picture>
 
 - `pr create` requires the branch to be pushed and checks the forge reports
@@ -706,7 +707,7 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 - A changelog that the forge would merge without a conflict, but with an entry under the
   wrong version, is brought up to date first, in the same way as the conflict below
   ([without the driver](changelog.md#without-the-driver)). When Workit's own merge is not
-  sure of it, `pr merge` refuses with `changelog_misplaced`, and a person resolves it.
+  sure of it, `pr merge` refuses with `changelog_misplaced` and names `workit git merge <base>`.
 - A PR the forge reports conflicting (or needing a rebase) is read locally
   first: `pr merge` fetches the base and asks git (`git merge-tree`, git
   2.38+) which paths conflict. When the only one is the workspace changelog
@@ -726,7 +727,7 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   `workit git push --force-with-lease`, `workit ci wait` and the merge; or
   the same merge with `--cwd <worktree>` when the branch is checked out in
   another worktree). A conflict in any other path refuses as before, naming
-  the paths (`conflicts` in `--json`), with `workit git rebase --onto <base>`
+  the paths (`conflicts` in `--json`), with `workit git merge <base>`
   as the unblock. When the base already contains the PR head by the time
   it rebases (the PR landed meanwhile), nothing is left to push: it puts the
   branch back at the PR head, pushes nothing and names `workit pr status`.
@@ -930,6 +931,10 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 - `ci wait --timeout` bounds the whole command, from resolving the forge and
   checking the account to the last poll. A conflicting PR stops the wait at
   once (`blocked: conflicts`): CI does not run on it.
+- `ci wait --head <sha>` on a PR whose head is another commit ends at once (exit
+  3, `data.reason: head_mismatch`) and names both. Only right after your own push,
+  or when this checkout cannot tell who pushed (a fork's branch), does it give the forge up to a
+  minute to report the new head.
 - One `ci wait` per PR and head runs at a time. A wait records itself under
   `<git common dir>/workit/ci-waits/` until it ends; a second `ci wait` on the
   same PR and head while that one is live exits busy (4, `data.state:
@@ -1301,7 +1306,9 @@ workit stack land [--name <n>] [--dry-run] [--max <n>] [--method squash|merge|re
   the child has another commit. A commit made on
   the child meanwhile stays in it. The branch must be judged again
   unless `workit ledger check` still accepts the verdict on its old head. On a conflict, resolve,
-  `git rebase --continue`, then `workit stack sync` again. Branches with merge
+  `git rebase --continue`, then `workit stack sync` again; when a changelog is
+  part of it, mend it with the printed command and `sync` goes on with the
+  rebase itself. Branches with merge
   commits are refused.
 - `sync` also notices a parent landed by squash on its own (its change has
   the same patch-id as one trunk commit) and rebases the child onto the trunk

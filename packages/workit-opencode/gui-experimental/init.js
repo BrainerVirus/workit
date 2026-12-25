@@ -64,11 +64,13 @@ const AGAIN = 5;
 const SETTLES = 0.5;
 /** So long a mark counts of which no window is known that has its card, in milliseconds. */
 const KEPT = 24 * 60 * 60 * 1000;
-/** What is typed into the field is saved after such a pause, for an app that ends without a word. */
+/** What is typed into the field is given to the app's store after such a pause; the app writes it to the disk later. */
 const PAUSE_SAVES = 0.5;
 /** The field has the keyboard after so many looks, this far apart: the first time the app gives it late or not at all. */
 const LOOKS = 40;
 const LOOK = 0.05;
+/** A field that loses the keyboard so soon after new data lost it by them. */
+const JUST = 1;
 /** So many sent messages are known with their cards, for an undo. */
 const SENT = 20;
 /** How long a text stands at least, and the letters a person reads in a second. */
@@ -131,6 +133,7 @@ const WORDS = [
   "edit",
   "quoted",
   "refused",
+  "waiting",
   "from",
   "more",
   "less",
@@ -179,6 +182,57 @@ const portion = (time, seconds) => Math.min(1, Math.max(0, time / seconds));
 const soft = (value) => value * value * (3 - 2 * value);
 const sprung = (how, time) => (time <= 0 ? 0 : time >= how.seconds ? 1 : how.at(time));
 
+// What the app's stores hold outlives this file: an update of the plugin reads what the
+// one before it wrote, in a window that stays open too. So all of it is looked at like
+// the data of the server part, and has the number of its form. 4.2.0 wrote none.
+/** Raise it with each change of what is stored that an older or a newer file would read wrongly. */
+const FORM = 1;
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const entriesOf = (value) => (isRecord(value) ? Object.entries(value) : []);
+const textsOf = (value) => (Array.isArray(value) ? value.filter(isText) : []);
+const readOpen = (value) =>
+  Object.fromEntries(entriesOf(value).filter(([, data]) => isText(data?.id) && readPanel({ workitCatchUp: data }) !== null));
+const readMarks = (value) =>
+  Object.fromEntries(entriesOf(value).flatMap(([id, mark]) => {
+    if (!isItem(mark?.item) || !isText(mark.tab) || !isMaybeText(mark.say) || !isMaybeText(mark.message)) return [];
+    // The print of its card came after 4.2.0; that of Agree can be told from the item.
+    const agree = mark.main === true && mark.item.acts?.find(({ main }) => main);
+    const card = Number.isFinite(mark.card) ? mark.card : agree ? printOf(`${mark.item.text}\n${agree.say}`) : undefined;
+    return [[id, { ...mark, card, by: textsOf(mark.by), at: Number.isFinite(mark.at) ? mark.at : 0 }]];
+  }));
+const readBatches = (value) =>
+  (Array.isArray(value) ? value : []).flatMap((batch) =>
+    isRecord(batch?.marks) && isMaybeText(batch.message)
+      ? [{ ...batch, marks: readMarks(batch.marks), known: textsOf(batch.known) }]
+      : []);
+/** The person's own words: kept in whatever form they are, as long as they can be read. */
+const readDrafts = (value) =>
+  Object.fromEntries(entriesOf(value).flatMap(([id, draft]) => {
+    const text = isText(draft) ? draft : draft?.text;
+    if (!isText(text)) return [];
+    return [[id, isItem(draft.item) ? { item: draft.item, tab: draft.tab, text } : { text }]];
+  }));
+/** A store whose value is read by `read`, which gives what is empty for what it cannot read; `any`: also from another form. */
+const formed = (store, read, any = false) => {
+  // The same object was read already.
+  const known = new WeakMap();
+  const readAll = (raw) => {
+    const isOurs = isRecord(raw) && "form" in raw;
+    return read(isOurs && raw.form !== FORM && !any ? undefined : isOurs ? raw.value : raw);
+  };
+  return {
+    Get: (...of) => {
+      const raw = store.Get(...of);
+      if (typeof raw !== "object" || raw === null) return readAll(raw);
+      if (!known.has(raw)) known.set(raw, readAll(raw));
+      return known.get(raw);
+    },
+    Set: (...args) => store.Set(...args.slice(0, -1), { form: FORM, value: args.at(-1) }),
+    Version: () => store.Version(),
+    Changed: store.Changed,
+  };
+};
+
 /** A link to a page of a host that the data allow, or null: nothing else is ever opened. */
 const HOST = /^https?:\/\/[^\s\\@/]+\/$/iu;
 const linkOf = ({ link }, { hosts }) =>
@@ -224,9 +278,9 @@ const rowsOf = ({ tabs }) =>
 
 // The only words here: the app lists the command before any data came.
 const COMMAND = {
-  en: { title: "Workit: show the catch-up", failed: "Workit cannot tell now what is open." },
-  es: { title: "Workit: mostrar el resumen", failed: "Workit no puede decir ahora qué está abierto." },
-  pt: { title: "Workit: mostrar o resumo", failed: "O Workit não consegue dizer agora o que está aberto." },
+  en: { title: "Workit: show the catch-up", failed: "Workit cannot tell now what is open.", broken: "Restart the app to see the panel" },
+  es: { title: "Workit: mostrar el resumen", failed: "Workit no puede decir ahora qué está abierto.", broken: "Reinicia la app para ver el panel" },
+  pt: { title: "Workit: mostrar o resumo", failed: "O Workit não consegue dizer agora o que está aberto.", broken: "Reinicie o app para ver o painel" },
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -235,20 +289,21 @@ module.exports = plugin.defineWindow((ctx) => {
   const Store = ctx.GetService("Store");
   const App = ctx.GetService("App");
   // In memory and shared by the app's windows.
-  const open = Store.Memory("open", {});
-  const seen = Store.Memory("seen", []);
-  /** Saved with the app: small or not, it stays as the person left it. */
-  const small = Store.Value("small", false);
+  const open = formed(Store.Memory("open", {}), readOpen);
+  const seen = formed(Store.Memory("seen", []), textsOf);
+  /** Saved with the app: small or not, it stays as the person left it. Yes or no has no form. */
+  const stored = Store.Value("small", false);
+  const small = { Get: () => stored.Get() === true, Set: (value) => stored.Set(value), Version: () => stored.Version() };
   /** What of a session's panel is in its message, by item: also after another session, or a restart. */
-  const marks = Store.SessionValue("given", {});
+  const marks = formed(Store.SessionValue("given", {}), readMarks);
   /** The cards of the last messages of a session, for the one that an undo puts back into the message box. */
-  const batches = Store.SessionValue("sent", []);
+  const batches = formed(Store.SessionValue("sent", []), readBatches);
   /** Words that were typed into a field that closed before they were in the message, by item. */
-  const drafts = Store.SessionValue("drafts", {});
+  const drafts = formed(Store.SessionValue("drafts", {}), readDrafts, true);
   const changed = ctx.CreateSignal();
   // A session's value tells the other windows nothing, one in memory does, though a
   // window in the background may draw later: `give` looks at the marks again.
-  const marked = Store.Memory("marked", 0);
+  const marked = formed(Store.Memory("marked", 0), (value) => (Number.isFinite(value) ? value : 0));
   marked.Changed.Connect(() => changed.Fire());
   const setMarks = (sessionId, own) => {
     marks.Set(sessionId, own);
@@ -257,9 +312,9 @@ module.exports = plugin.defineWindow((ctx) => {
   // Each window has a message box of its own for a session, so a mark names the
   // windows (`by`) whose box has its card, or may have it. Those that are open:
   const me = ctx.GetService("System").RandomId();
-  const windows = Store.Memory("windows", []);
+  const windows = formed(Store.Memory("windows", []), textsOf);
   /** The newest change of a session that a window asked for: the others do not ask again. */
-  const told = Store.Memory("told", {});
+  const told = formed(Store.Memory("told", {}), (value) => (isRecord(value) ? value : {}));
   windows.Set([...windows.Get(), me]);
   const still = () => App.ReducedMotion();
   let windowHeight = 800;
@@ -366,7 +421,12 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!open.Get()[sessionId]) void seek(sessionId);
     else if (Date.now() - (asked[sessionId] ?? 0) > FRESH * 1000) void renew(sessionId);
     // A turn may have ended while no window was there.
-    if (Sessions.Get(sessionId)?.busy === false) endSent(sessionId, false);
+    if (Sessions.Get(sessionId)?.busy === false) {
+      const known = batches.Get(sessionId) ?? [];
+      if (known.some((each) => each.message && !each.read))
+        batches.Set(sessionId, known.map((each) => (each.message ? { ...each, read: true } : each)));
+      endSent(sessionId, false);
+    }
     if (Object.keys(cards).length > 0) task.delay(SETTLES, tidy);
   };
   App.RouteChanged.Connect((route) => visit(route?.kind === "session" ? route.sessionId : undefined));
@@ -379,12 +439,30 @@ module.exports = plugin.defineWindow((ctx) => {
   const cards = {};
   const keyOf = (sessionId, item) => `${sessionId}\n${item}`;
   const marksOf = (sessionId) => (sessionId ? (marks.Get(sessionId) ?? {}) : {});
+  /** Words of a reply that did not reach the agent wait in its field, after those that are there. */
+  const keepSaid = (sessionId, id, { item, tab, say }) => {
+    const text = draftsOf(sessionId)[id]?.text;
+    if (text !== say) setDraft(sessionId, id, { item, tab, text: text ? `${text}\n${say}` : say });
+  };
   const unmark = (sessionId, items) => {
+    // Of a card that nobody saw the words are kept: it may never have been there.
+    for (const id of items) {
+      const mark = marksOf(sessionId)[id];
+      if (mark?.back && mark.say && !mark.read && !mark.message) keepSaid(sessionId, id, mark);
+    }
     const left = Object.entries(marksOf(sessionId)).filter(([item]) => !items.includes(item));
     for (const item of items) delete cards[keyOf(sessionId, item)];
-    setMarks(sessionId, Object.fromEntries(left));
+    // Another answer to it still waits in the queue: then the question has that one.
+    const others = items.flatMap((item) => {
+      const batch = queued(sessionId, item);
+      return batch ? [[item, { ...batch.marks[item], by: [], sent: true, read: false, message: batch.message }]] : [];
+    });
+    setMarks(sessionId, Object.fromEntries([...left, ...others]));
     changed.Fire();
   };
+  /** The message in the queue that has an answer to the item, as far as its events told. */
+  const queued = (sessionId, item) =>
+    (batches.Get(sessionId) ?? []).findLast((each) => each.message && !each.read && each.marks[item]);
   // What a mark is of: `main`, the answer that a button gives; `kind: "reply"`, the
   // person's own words, in `say`. After its message was sent (`sent`), which may wait in the
   // queue, the mark goes on until the turn that read it (`read`) is over: till then the
@@ -396,6 +474,11 @@ module.exports = plugin.defineWindow((ctx) => {
       mark.sent && (mark.read || !read) ? [item] : []);
     if (over.length > 0) unmark(sessionId, over);
   };
+  /** Two messages with the same cards: one was changed in the queue and is the other now. */
+  const hasSameCard = (one, other) => Object.entries(one.marks).some(([id, { card }]) => card !== undefined && other.marks[id]?.card === card);
+  /** The marks of a message without the person's words; `said`: the print of them. */
+  const bare = ({ marks: own }) =>
+    Object.fromEntries(Object.entries(own).map(([id, { say, ...mark }]) => [id, say ? { ...mark, said: printOf(say) } : mark]));
   /** The way of a sent message: into the queue, to the agent, or taken out again. */
   const follow = (type, sessionId, message, item) => {
     const own = marksOf(sessionId);
@@ -439,52 +522,104 @@ module.exports = plugin.defineWindow((ctx) => {
         setMarks(sessionId, { ...marksOf(sessionId), ...Object.fromEntries(said) });
         if (unsaid.length > 0 && open.Get()[sessionId]) void renew(sessionId);
       }
+      // Sent without any of the cards that were only supposed: they were not there.
+      const now = marksOf(sessionId);
+      const supposed = Object.keys(now).filter((id) => now[id].back && now[id].sent && !now[id].message);
+      if (at < 0 && supposed.length > 0) unmark(sessionId, supposed);
     } else if (type === "session.inbox.delivered") {
+      // The agent has them: the words are in the message, and kept here no more.
+      const known = batches.Get(sessionId) ?? [];
+      if (known.some((each) => each.message === message && !each.read))
+        batches.Set(sessionId, known.map((each) =>
+          each.message === message ? { ...each, marks: bare(each), read: true } : each));
       if (Object.values(own).some((mark) => mark.message === message))
         setMarks(sessionId, Object.fromEntries(Object.entries(own).map(([id, mark]) => [id, mark.message === message ? { ...mark, read: true } : mark])));
     } else if (type === "session.inbox.cancelled") {
-      const back = Object.entries(own).flatMap(([id, mark]) => (mark.message === message ? [id] : []));
+      // The questions are open again, and the words of a reply wait in its field, unless
+      // the message box turns out to have the cards again (`lookFor`).
+      const known = batches.Get(sessionId) ?? [];
+      const batch = known.find((each) => each.message === message);
+      const others = known.filter((each) => each !== batch);
+      // Each window hears of it, and any may be the one whose box has it now.
+      if (batch && !batch.read) batches.Set(sessionId, known.map((each) => (each === batch ? { ...each, marks: bare(each), read: true } : each)));
+      for (const [id, { item: of, tab, say }] of Object.entries(batch?.marks ?? {})) {
+        // One that was changed there goes on in the new message.
+        const goesOn = others.some((each) => each.message && !each.read && hasSameCard(each, batch) && each.marks[id]?.say === say);
+        if (say && !goesOn) keepSaid(sessionId, id, { item: of, tab, say });
+      }
+      const back = Object.keys(own).filter((id) => own[id].message === message);
       if (back.length > 0) unmark(sessionId, back);
-      bringBack(sessionId, message);
+      if (batch && !others.some((each) => each.message && !each.read && hasSameCard(each, batch))) void lookFor(sessionId, batch);
       if (sessionId === shownNow && open.Get()[sessionId]) void renew(sessionId);
     }
   };
   /** The marks `items` were sent: a later undo needs to know what the message had. */
   const keepBatch = (sessionId, items) => {
     const own = marksOf(sessionId);
-    // Without the person's words: they are in the message.
-    const batch = Object.fromEntries(items.map((item) => [item, { ...own[item], say: undefined }]));
+    // With the person's words until the agent has the message: the queue's undo does not bring them back.
+    const batch = Object.fromEntries(items.map((item) => [item, own[item]]));
     /** Which of them this window knows by their ids: the others it may have, as after a start. */
     const known = items.filter((item) => cards[keyOf(sessionId, item)]);
     batches.Set(sessionId, [...(batches.Get(sessionId) ?? []), { marks: batch, from: me, known }].slice(-SENT));
   };
   /**
-   * An undo, or a message taken out of the queue to change it, puts the message with its
-   * cards back into the message box of one window, before the event of it: there the
-   * questions have their answer again. The app gave the cards new ids and tells
-   * nobody, so only the person can take them out.
+   * An undo of a message that the agent had puts it with its cards back into the message
+   * box of one window, before the event of it: there the questions have their answer
+   * again. The app gave the cards new ids and tells nobody, so they cannot be seen
+   * here, and only the person can take them out.
    */
+  const isBackIn = (sessionId, batch) =>
+    Sessions.Routed()?.id === sessionId && Composer.Active() && !Composer.IsEmpty() && printOf(Composer.Text().trim()) === batch.typed;
   const bringBack = (sessionId, message) => {
     const batch = (batches.Get(sessionId) ?? []).find((each) => each.message === message);
-    const claim = () => {
-      if (Sessions.Routed()?.id !== sessionId || !Composer.Active() || Composer.IsEmpty()) return false;
-      if (printOf(Composer.Text().trim()) !== batch.typed) return false;
-      const own = { ...marksOf(sessionId) };
-      for (const [item, { sent: _sent, message: _message, read: _read, ...mark }] of Object.entries(batch.marks)) {
-        own[item] = { ...mark, by: [me], at: Date.now(), back: true };
-        delete cards[keyOf(sessionId, item)];
-      }
-      setMarks(sessionId, own);
-      changed.Fire();
-      // What else was in the box gave way to that message.
-      tidy();
-      return true;
-    };
+    const claim = () => isBackIn(sessionId, batch) && claimBox(sessionId, batch);
     if (batch && !claim()) task.delay(SETTLES, claim);
+  };
+  /** This window's message box has the cards of that message. */
+  const claimBox = (sessionId, batch, isReplaced = true) => {
+    const own = { ...marksOf(sessionId) };
+    for (const [item, { sent: _sent, message: _message, read: _read, ...mark }] of Object.entries(batch.marks)) {
+      own[item] = { ...mark, by: [me], at: Date.now(), back: true };
+      delete cards[keyOf(sessionId, item)];
+    }
+    setMarks(sessionId, own);
+    changed.Fire();
+    // What else was in the box gave way to that message.
+    tidy();
+    if (isReplaced) release(sessionId, mineIn(sessionId).filter((item) => !batch.marks[item] && !cards[keyOf(sessionId, item)]));
+    return true;
+  };
+  /**
+   * `/undo` takes a message out of the queue with its cards and replaces what is in the
+   * box; the button in the queue adds only its text to that, and the event is the same.
+   * The box is only read, never written: with more text before it, or a card that is
+   * still there, it was the button. Else nobody can tell: the question stays closed,
+   * with the person's words, until the box is empty or its message says what it has.
+   */
+  const lookFor = async (sessionId, batch) => {
+    const isWhole = () => isBackIn(sessionId, batch);
+    if (!isWhole()) await task.wait(SETTLES);
+    if (!isWhole()) return;
+    tidy();
+    if (Composer.Text() !== "" && mineIn(sessionId).some((item) => cards[keyOf(sessionId, item)])) return;
+    const words = Object.entries(batch.marks).map(([id, { said, say }]) => {
+      const draft = draftsOf(sessionId)[id]?.text;
+      return [id, draft !== undefined && printOf(draft) === (said ?? (say && printOf(say))) ? draft : undefined];
+    });
+    const own = marksOf(sessionId);
+    // One that has another answer in the message keeps that.
+    const free = words.filter(([id]) => !own[id] || own[id].sent);
+    claimBox(sessionId, { marks: Object.fromEntries(free.map(([id, say]) => [id, { ...batch.marks[id], say }])) }, false);
+    // Only now: the words are never nowhere.
+    for (const [id, say] of free) if (say) setDraft(sessionId, id);
   };
   Server.OnEvent("session.revert.staged").Connect(({ data }) => {
     const [sessionId, message] = [data?.sessionID, data?.revert?.messageID];
     if (!isText(sessionId) || !isText(message)) return;
+    // It is out of the queue in any case.
+    const known = batches.Get(sessionId) ?? [];
+    if (known.some((each) => each.message === message && !each.read))
+      batches.Set(sessionId, known.map((each) => (each.message === message ? { ...each, read: true } : each)));
     // What the person takes back was never answered; what still waits in the queue is.
     const own = marksOf(sessionId);
     const back = Object.keys(own).filter((id) => own[id].sent && (own[id].read || own[id].message === message));
@@ -548,7 +683,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const kept = [
       ...Object.values(own).flatMap(({ tab, item, sent, main, back }) =>
         sent ? [] : [{ tab, item: { ...item, ...(back ? {} : { ...over, struck: true }), ...(back && main ? { struck: true } : {}) } }]),
-      ...[...(field ? [field] : []), ...Object.values(draftsOf(sessionId))]
+      ...[...(field ? [field] : []), ...Object.values(draftsOf(sessionId)).filter((draft) => draft.item)]
         .filter(({ item }, nth, all) => !own[item.id] && all.findIndex((each) => each.item.id === item.id) === nth)
         .map(({ tab, item }) => ({ tab, item: { ...item, ...over, acts: undefined, quote: quoteText(item) } })),
     ].filter(({ item }) => !isKnown(item.id));
@@ -1341,10 +1476,20 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     });
   };
-  // A press on the message box closes the field first: this is not the person's doing.
-  Composer.FocusChanged.Connect((isFocused) => {
+  const takeAgain = () => {
     const own = replying;
-    if (isFocused && own?.seen) task.defer(() => replying === own && Popover.IsOpen("quote") && takeKeyboard(own));
+    if (own?.seen && !halts.inactive)
+      task.defer(() => replying === own && Popover.IsOpen("quote") && takeKeyboard(own));
+  };
+  // A press on the message box closes the field first: this is not the person's doing.
+  Composer.FocusChanged.Connect((isFocused) => isFocused && takeAgain());
+  // Nor is a loss right after new data came. Any other is: the Tab key goes to the button beside it.
+  let drawnAt = 0;
+  open.Changed.Connect(() => {
+    drawnAt = Date.now();
+  });
+  comment.FocusChanged.Connect((isFocused) => {
+    if (!isFocused && Date.now() - drawnAt < JUST * 1000) takeAgain();
   });
   const startReply = (sessionId, item, words) => {
     closeField();
@@ -1718,8 +1863,9 @@ module.exports = plugin.defineWindow((ctx) => {
     const isOpen = isReplying(sessionId, id);
     /** The person's own words, in place of the recommendation. */
     const own = isReply(mark) && (mark.say ? `${words.yours}: ${mark.say.replace(/\s+/gu, " ")}` : mark.sent ? words.yours : !place && words.quoted);
-    const note = place
-      ? [item.settled && item.note, place].filter(Boolean).join(". ")
+    const waits = mark && !mark.sent && queued(sessionId, item.id) && words.waiting;
+    const note = place || waits
+      ? [item.settled && item.note, place, waits].filter(Boolean).join(". ")
       : own && !item.settled
         ? undefined
         : item.note;
@@ -2324,33 +2470,46 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddSlot({
     id: "catch-up",
     at: "composer.before",
-    render: (view, { sessionId }) => {
-      const found = open.Get()[sessionId];
-      const data = found && { ...found, tabs: openTabs(found, sessionId) };
-      if (sessionId !== shownNow) task.defer(() => visit(sessionId));
-      const own = marksOf(sessionId);
-      if (Object.keys(own).length > 0 && !visited.has(sessionId)) task.defer(() => check(sessionId));
-      else if (Object.values(own).some(isMine) && Composer.IsEmpty()) task.defer(() => check(sessionId));
-      // Nothing to show yet: no bar, but for the person who asked.
-      const shows = data !== undefined && (data.asked === true || !isEmpty(data));
-      if (replying) {
-        const now = replying;
-        // Its row is not there any more: the app would leave the field without a place, and with the keyboard.
-        if (now.sessionId !== sessionId || !shows || small.Get()) task.defer(() => replying === now && closeField());
-        else if (!Popover.IsOpen("quote")) {
-          if (now.seen) task.defer(() => stopReplying(now));
-        } else now.seen = true;
+    render: (view, props) => {
+      try {
+        return drawAll(view, props);
+      } catch (error) {
+        // Nothing at all would not say why the panel is gone.
+        if (!isTold) console.error("workit: the panel cannot be drawn", error);
+        isTold = true;
+        return ui.row({ key: "broken", w: "full", h: BAR, px: 16, align: "center", fill: ground(), radius: RADIUS, shadow: "raised" }, [
+          ui.text(command.broken, { size: 13, lineHeight: 16, color: "text-muted" }),
+        ]);
       }
-      if (shows && small.Get()) roll(data, sessionId);
-      // A panel that goes from under the pointer does not say that it left.
-      else if (!shows) halts.pointer = false;
-      const theme = themeKey();
-      showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"));
-      const version = [sessionId, theme, open, small, marks, drafts, changed]
-        .map((each) => each?.Version?.() ?? each)
-        .concat(Composer.Quotable())
-        .join(":");
-      return view.Memo("catch-up", version, () => (shows ? panel(view, data, sessionId) : null));
     },
   });
+  let isTold = false;
+  const drawAll = (view, { sessionId }) => {
+    const found = open.Get()[sessionId];
+    const data = found && { ...found, tabs: openTabs(found, sessionId) };
+    if (sessionId !== shownNow) task.defer(() => visit(sessionId));
+    const own = marksOf(sessionId);
+    if (Object.keys(own).length > 0 && !visited.has(sessionId)) task.defer(() => check(sessionId));
+    else if (Object.values(own).some(isMine) && Composer.IsEmpty()) task.defer(() => check(sessionId));
+    // Nothing to show yet: no bar, but for the person who asked.
+    const shows = data !== undefined && (data.asked === true || !isEmpty(data));
+    if (replying) {
+      const now = replying;
+      // Its row is not there any more: the app would leave the field without a place, and with the keyboard.
+      if (now.sessionId !== sessionId || !shows || small.Get()) task.defer(() => replying === now && closeField());
+      else if (!Popover.IsOpen("quote")) {
+        if (now.seen) task.defer(() => stopReplying(now));
+      } else now.seen = true;
+    }
+    if (shows && small.Get()) roll(data, sessionId);
+    // A panel that goes from under the pointer does not say that it left.
+    else if (!shows) halts.pointer = false;
+    const theme = themeKey();
+    showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"));
+    const version = [sessionId, theme, open, small, marks, drafts, batches, changed]
+      .map((each) => each?.Version?.() ?? each)
+      .concat(Composer.Quotable())
+      .join(":");
+    return view.Memo("catch-up", version, () => (shows ? panel(view, data, sessionId) : null));
+  };
 });

@@ -6,7 +6,15 @@
 // Real git repositories and the real CLI entry; the package manager is a fake
 // `bun` on the PATH the CLI is given, so no test installs from a registry.
 import "@/test/shared/state-isolation";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -25,6 +33,9 @@ import { main } from "@/packages/workit-cli/src/main";
 import { parseDuration } from "@/packages/workit-core/src/duration";
 import { frozenInstall, installCommand } from "@/packages/workit-core/src/worktree-deps";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { spawnHeavyTimeout } from "../shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 let configHome: ConfigHome;
 beforeAll(() => {
@@ -402,7 +413,7 @@ describe.skipIf(process.platform === "win32")("workspace fanout.deps", () => {
     const byFlag = flagged.json().data as Made;
     expect(byFlag.deps.fallback).toStartWith("bun install --frozen-lockfile timed out after 2 s");
     expect(byFlag.notes.join("\n")).not.toContain("fanout.installTimeout");
-  }, 20_000);
+  });
 
   test("given values Workit does not read, then the defaults apply and the notes name each ignored value", async () => {
     workspaceFanout({ deps: "copy", installTimeout: "soon" });

@@ -2,9 +2,10 @@
 // SIGKILLed with its check releases nothing, so the poll bounds the wait; a
 // normal release wakes the waiter at once; and a waiter ahead whose own
 // workspace allows fewer slots does not hold back one that can use the slot.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import fs, { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { cancelWaiters } from "@/packages/workit-core/src/core/heavy-lease";
@@ -13,11 +14,13 @@ import {
   bootId,
   processStart,
   slotLeft,
+  updateLease,
   type AcquireOptions,
   type AcquireResult,
   type Clock,
   type LeaseRecord,
 } from "@/packages/workit-core/src/core/resources";
+import { until } from "@/test/shared/until";
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -112,14 +115,6 @@ const queued = (dir: string) => {
   }
 };
 
-const until = async (condition: () => boolean, ms = 5_000) => {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
-
 const release = (result: AcquireResult) => {
   if (result.ok) result.lease.release();
 };
@@ -146,7 +141,7 @@ test("Given a slot held by a process that is then SIGKILLed and 2 waiters queued
   expect((firstAt ?? Infinity) - diedAt).toBeLessThanOrEqual(5_000);
   release(got);
   expect((await second).ok).toBe(true);
-}, 20_000);
+});
 
 test("Given a waiter ahead whose workspace allows one slot, When the holder of slot 1 is SIGKILLed, Then a two-slot waiter behind it takes slot 1 within 5 s of polling", async () => {
   const dir = leasesDir();
@@ -174,22 +169,31 @@ test("Given a waiter ahead whose workspace allows one slot, When the holder of s
   release(got);
   cancelWaiters(dir, { session: "s-narrow" }, "test");
   expect(await narrow).toMatchObject({ ok: false, reason: "cancelled" });
-}, 20_000);
+});
 
-/** Real time, except that a poll longer than the settle step ends only when the waiter is woken. */
-const stalledPolls = (): Clock & { polls: () => number } => {
+/** Real time, except that the whole poll ends only when the waiter is woken. */
+const stalledPolls = (pollMs: number): Clock & { polls: () => number; wakes: () => number } => {
   let polls = 0;
+  let wakes = 0;
   return {
     now: () => Date.now(),
     polls: () => polls,
+    wakes: () => wakes,
     sleep: (ms, signal) =>
       new Promise((resolve) => {
-        if (ms <= 50) {
+        if (ms < pollMs) {
           setTimeout(resolve, ms);
           return;
         }
         polls += 1;
-        signal?.addEventListener("abort", () => resolve(), { once: true });
+        signal?.addEventListener(
+          "abort",
+          () => {
+            wakes += 1;
+            resolve();
+          },
+          { once: true },
+        );
       }),
   };
 };
@@ -198,16 +202,52 @@ test("Given a slot freed by a normal release, When waiters are queued, Then the 
   const dir = leasesDir();
   const holding = await acquireLease(waiter(dir, null, { check: "holder", session: "s-h" }));
   if (!holding.ok) throw new Error("the holder did not get the free slot");
-  const clock = stalledPolls();
+  const pollMs = 1_000;
+  const clock = stalledPolls(pollMs);
   const head = acquireLease(
-    waiter(dir, clock, { check: "head", session: "s-head", waitMs: 60_000, pollMs: 30_000 }),
+    waiter(dir, clock, { check: "head", session: "s-head", waitMs: 36_000_000, pollMs }),
   );
-  await until(() => queued(dir) === 1 && clock.polls() > 0);
+  await until(() => clock.polls() > 0);
+  // macOS starts a watch some time after fs.watch returns: the holder's heartbeats show when it is up.
+  while (clock.wakes() === 0) {
+    updateLease(holding.lease, { heartbeatAt: new Date().toISOString() });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  // No heartbeat from here on: one in each settle would keep the waiter from its next poll.
+  await until(() => clock.polls() > clock.wakes());
   holding.lease.release();
   // Its poll never ends on its own: only the release can wake it.
   const got = await head;
   expect(got.ok).toBe(true);
   release(got);
+});
+
+test("Given a file watch that starts too late to tell of a release, When the slot frees right after the first look, Then an early look takes it, not the poll", async () => {
+  const silent = spyOn(fs, "watch").mockImplementation((() =>
+    Object.assign(new EventEmitter(), { close: () => undefined })) as unknown as typeof fs.watch);
+  try {
+    const dir = leasesDir();
+    const holding = await acquireLease(waiter(dir, null, { check: "holder", session: "s-h" }));
+    if (!holding.ok) throw new Error("the holder did not get the free slot");
+    const time = fakeClock();
+    const from = time.at();
+    const pollMs = 30_000;
+    const clock: Clock = {
+      now: time.now,
+      sleep: (ms) => {
+        holding.lease.release();
+        return time.sleep(ms);
+      },
+    };
+    const got = await acquireLease(
+      waiter(dir, clock, { check: "head", session: "s-head", pollMs }),
+    );
+    expect(got.ok).toBe(true);
+    expect(time.at() - from).toBeLessThan(pollMs);
+    release(got);
+  } finally {
+    silent.mockRestore();
+  }
 });
 
 test("Given waiters with different slot counts, When slots free, Then each waiter ahead takes the lowest free slot it may use", () => {

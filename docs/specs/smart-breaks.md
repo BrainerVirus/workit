@@ -1,6 +1,6 @@
 # Breaks: a long session tidies up by itself
 
-Status: built for OpenCode (#1365), `ask` by default. Claude Code and Codex: [other hosts](#other-hosts).
+Status: built for OpenCode (#1365), `auto` by default (#1407). Claude Code and Codex: [other hosts](#other-hosts).
 
 One session goes on for days. Its context grows, every request reads all of it again, and that is most of the cost.
 A **break** is a compaction at a good moment, in the same session: nothing to hand over, no new session, no "continue".
@@ -79,7 +79,7 @@ The compaction's request asks for one more kind, a dropped approach with its rea
 - **The person first.** One timer per idle session; a message, a queued one or any run ends it. A `!` line and an answer to the question tool count as a message. L: a draft in the message box cannot be seen, so a break may begin while somebody writes; what they send then waits and is answered right after it. The call is `delivery: "queue"`, so a message of the same instant goes before it. No hook waits for any of it. After a restart the timer is set again from what the host says of the session.
 - "Nothing runs" counts helpers, background commands and checks. A dev server that the session left running therefore leaves only the large moment.
 
-`ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows three lines, all after the break, each a row of its own as [at a limit](#before-a-usage-limit): a line before it would cost a model turn, and OpenCode itself shows that it compacts.
+`ask` shows its line once per landed piece, and once between two compactions without one. `auto` shows three lines, and the first time in a person's setup a fourth that says why (`breaks-told` in the state folder), all after the break, each a row of its own as [at a limit](#before-a-usage-limit): a line before it would cost a model turn, and OpenCode itself shows that it compacts.
 OpenCode stores a line only with a text for the model, and an empty one reaches the provider as an empty message. So the line is marked, and Workit takes it out of every request: beside a message of the person, or a result, the model reads nothing of it.
 L: the line waits in the session's inbox, so a `/compact` typed right after it is followed by one short model turn. Only that turn, in which nobody wrote anything, is told to end.
 
@@ -104,6 +104,7 @@ Live on 2.6.7, isolated, the built plugin, scripted providers, sessions of 410,0
 ## The setting
 
 `breaks` in `config.json`: a mode, or a `default` and one per workspace name. `workit breaks --set ask|auto|off [--workspace]`.
+Nothing set is `auto`. What was set stays; a value or a file that cannot be read is `ask`, since somebody set something.
 
 ## Before a usage limit
 
@@ -196,13 +197,59 @@ Live on 2.6.7, isolated, the built plugin, `claude-agent` over a scripted API an
 
 ## Before `auto` may be the default
 
-A replay on at least 20 real break points, all of it:
+What it is measured against: OpenCode compacts a full session by itself, at whatever moment that is. So a break must
+lose nothing that this keeps. 8 points of 5 past talks that no earlier test used, the truth written before any run, 24 real
+compactions (Haiku at 8 points, Opus at 4), by a session that did not build it:
 
-- open questions and running work 100% there after it, lasting items 98%, reasons 90%, no invented rule;
-- three breaks in a row lose at most 2 points more than one;
-- cost at most 75% of today, and the request of the compaction warm in 90%.
+| | OpenCode's own | `auto` |
+| --- | --- | --- |
+| Open questions, steps for the person, running work, next step, lasting rules still there | 55 of 55 | 55 of 55 |
+| Wrongly called settled, started twice, merged early | 0 | 0 |
+| The recap shows as open what is settled, or repeats a question (of 12) | 4 and 4 | 4 and 4 |
 
-Not proven yet: the quality with real models, and the saving, are from a replay, not from use.
+So it keeps as much, not more. What it brings is size: at all 8 points the next request was smaller than the one the person
+really sent there (an estimate against a measured number).
+
+**Three in a row.** With `auto` a session is tidied up again and again, so a summary is made of a summary. Three stretches of
+past talks and a made-up one, 54 items written down before any run (rules, decisions with their reason, dropped approaches, wishes,
+the next step), three tidy-ups against one at the end, Haiku on all four and Opus on two:
+
+| | Items | Three by `auto` | One by OpenCode |
+| --- | --- | --- | --- |
+| Rules | 29 | 27 | 26 |
+| Decisions with their reason | 27 | 26 | 23 |
+| Dropped approaches | 8 | 7 | 7 |
+| Wishes | 10 | 10 | 10 |
+| Next step | 6 | 6 | 5, one changed |
+| All | 80 | 76 (95%) | 71 (89%), one changed |
+
+No lasting rule was lost that OpenCode's keeps. Each tidy-up also writes rules and decisions to the ledger, and one that the third
+summary had lost came back that way. L: three, not ten; stretches of about 55,000 tokens, smaller than real ones; each run
+once, so a difference of a few items is within chance; two of the three real stretches are of one talk.
+
+| Point | State |
+| --- | --- |
+| Open questions and running work 100% there | Met at the 8 points above; 20 were asked for |
+| Three breaks in a row lose at most 2 points more than one | Met: 5% lost against 10% |
+| Lasting items 98%, reasons 90% | Rules 27 of 29, decisions with their reason 26 of 27; better than OpenCode's own, below 98% |
+| No invented rule | Not met, in either: orders to helpers were told as rules of the person. Mended after it (["Whose rule"](catch-up.md#the-verb)), not measured again |
+| Cost at most 75% of today | Met in the replay below; not measured in real use |
+| The request of the compaction warm in 90% | The same bytes in the live runs; the part was not counted |
+
+### The size to begin at
+
+200,000 and 300,000 tokens are the limits for every model, also for one with a window of a million. A replay of 12,782
+requests in 24 lead sessions of one person, 14 days, nearly all with that window, by the moments above:
+
+| Landed piece or pause over / any end over | Cost of today | Breaks | Median context |
+| --- | --- | --- | --- |
+| 200,000 / 300,000 (now) | 53% to 61% | 111 to 133 | 166,000 to 187,000 |
+| 300,000 / 400,000 | 61% to 66% | 70 to 76 | 206,000 to 219,000 |
+| 400,000 / 500,000 | 68% to 72% | 43 to 46 | 245,000 to 260,000 |
+
+The first number of each is with a recap of 1,500 tokens and one more request after it, the second with 40,000 tokens
+read again and ten. L: some of these sessions ran with `auto` already, so "today" is lower than without it.
+Not changed yet: 300,000 / 400,000 would take away more than a third of the breaks for 5 to 8 points of cost.
 
 ## Other hosts
 

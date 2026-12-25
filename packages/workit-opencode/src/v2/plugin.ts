@@ -928,6 +928,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   })();
   void breaks.resume();
   void nextModel.resume();
+  requests.resume();
   return async () => {
     subscription.abort();
     awayChanges?.close();

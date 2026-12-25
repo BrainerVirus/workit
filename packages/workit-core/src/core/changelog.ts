@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { gitExec, runChangelogRoll, withChangelogLock } from "./changelog-roll";
+import { sectionEnd } from "./changelog-layout";
 import { writeFileAtomic } from "./safe-write";
 import { resolveWorkspaceRoot } from "./scripts";
 
@@ -68,16 +69,8 @@ export function splitUnreleased(text: string): [string, string, string] {
   }
   if (start === null) return [text, "", ""];
 
-  let end = lines.length;
-  for (let j = start + 1; j < lines.length; j++) {
-    const stripped = lines[j].replace(/\n$/, "");
-    // Next version heading ends Unreleased (ignore a stray second Unreleased)
-    if (VERSION_RE.test(stripped)) {
-      if (UNRELEASED_RE.test(stripped)) continue;
-      end = j;
-      break;
-    }
-  }
+  // Whatever its words: `## v1.0.0` or `## 2026-01-01` is no part of Unreleased.
+  const end = sectionEnd(text, start);
 
   const before = lines.slice(0, start + 1).join("");
   const body = lines.slice(start + 1, end).join("");
