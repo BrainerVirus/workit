@@ -283,7 +283,7 @@ const SECRET_WORD =
   "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
 /** Words that follow "password" in a sentence about one. */
 const ABOUT =
-  "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em|per|or|each|every|format|type|kind|length|size|strength|hash|hashing|hashes|rules?|form|input|hint|screen|login|generator|recovery|storage|owner|users?|teams?|ids?|usage|refresh|auth|bindings?|presses|entry|entries|required|optional|missing|invalid|valid|por|cada|ou|u)";
+  "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
 const SECRET_SAID = new RegExp(
   String.raw`(?<![\p{L}\w-])(${SECRET_WORD}(?:[^\S\n]+(?:is|es|é|to|a|now))?(?:[^\S\n]*[:=][^\S\n]*|[^\S\n]+)["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
   "giu",
@@ -292,7 +292,7 @@ const PASSPHRASE =
   "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?)";
 /** "password: four plain words": where it ends nobody knows, so the line goes. */
 const PASSPHRASE_LINE = new RegExp(
-  String.raw`(?<![\p{L}\w-])((?:${PASSPHRASE}|pass)["'\x60]?(?:[^\S\n]+(?:is|are|es|é))?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
+  String.raw`(?<![\p{L}\w-])((?:${PASSPHRASE}|(?:wi-?fi|user|login|admin|root|my|your|the|lab|db|mi|tu|la)[^\S\n]+pass)["'\x60]?(?:[^\S\n]+(?:is|are|es|é))?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
   "giu",
 );
 /** "the password for the lab is ana/secret": one slash and no file's ending. */
@@ -314,30 +314,32 @@ export const redactDeep = <Value>(value: Value): Value => {
   ) as Value;
 };
 
-const FAMILY = new RegExp(String.raw`(?<![\p{L}\w])(?:${PASSPHRASE}|pass)(?![\p{L}\w])`, "iu");
 /** A word of a sentence: no digit, no sign and no capital inside, and not long. */
-const PLAIN = /^["'\x60]?\p{L}\p{Ll}{0,18}["'\x60]?[?.!:]*$/u;
-/** Whether the sentence that goes on at `at` asks something. */
-const isAsked = (whole: string, at: number): boolean =>
-  /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(at))?.[0].endsWith("?") === true;
+const PLAIN = /^\p{L}\p{Ll}{0,18}[?.!:]*$/u;
+/**
+ * "key", "token" and "pin" are also ordinary things. Nothing else is: not
+ * "password", "secret" or "cookie", and no name of a file or a header.
+ */
+const ORDINARY =
+  /^(?:(?:api|access|private|licen[cs]e) )?(?:keys?|tokens?|pin|otp)(?<then>:[^\S\n]+|[^\S\n]+)$/iu;
+const SCHEME = /^(?:bearer|basic|digest)$/iu;
+/** "… or …?", not "…, or not?". */
+const CHOICE = /\s(?:or|o|u|ou)\s+(?!(?:not|no|n[aã]o)(?!\p{L}))[^?]*\?$/iu;
 /** "use token abcdef": the word is what to use. */
 const HANDED =
-  /(?<!\p{L})(?:use|using|enter|type|paste|with|usa|con|ingresa)[^\S\n]+(?:the[^\S\n]+|my[^\S\n]+|el[^\S\n]+|la[^\S\n]+)?$/iu;
+  /(?<!\p{L})(?:use|using|enter|type|paste|with|usa|con|ingresa)[^\S\n]+(?:(?:the|my|el|la|mi)[^\S\n]+)?$/iu;
 
 /**
- * Whether `given`, after `lead`, is only the next word of a sentence. What looks
- * like a secret never is. A plain word is one after "password", unless that is
- * in a question; after "key", "token", "pin" it is none, unless it is handed over.
+ * Whether `given`, after `lead`, is only the next word of a sentence and no value:
+ * "the key handler", and after a colon only where the sentence begins with it and
+ * asks to choose ("API key: per user or per team?"). Everything else is a value.
  */
 const isNextWord = (lead: string, given: string, at: number, whole: string): boolean => {
-  if (!PLAIN.test(given)) return false;
-  if (isAsked(whole, at)) return true;
-  // `api_key: abc` is a line of a file, "API key: per user" is not.
-  return (
-    !FAMILY.test(lead) &&
-    !/[_.-]/u.test(lead) &&
-    !HANDED.test(whole.slice(Math.max(0, at - 40), at))
-  );
+  const then = ORDINARY.exec(lead)?.groups?.then;
+  if (then === undefined || !PLAIN.test(given) || SCHEME.test(given)) return false;
+  if (!then.startsWith(":")) return !HANDED.test(whole.slice(Math.max(0, at - 40), at));
+  const rest = /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(at + lead.length))?.[0] ?? "";
+  return /(?:^|[.?!\n]\s*)$/u.test(whole.slice(0, at)) && CHOICE.test(rest);
 };
 
 /**
@@ -346,18 +348,7 @@ const isNextWord = (lead: string, given: string, at: number, whole: string): boo
  * asks `talksOfSecret` instead.
  */
 export const redactProse = (value: string): string =>
-  redactText(
-    value.replace(PASSPHRASE_LINE, (all, lead: string, at: number, whole: string) =>
-      isAsked(whole, at) &&
-      all
-        .slice(lead.length)
-        .split(/\s+/u)
-        .every((word) => PLAIN.test(word.replace(/[,;]$/u, "")))
-        ? all
-        : `${lead}${R}`,
-    ),
-    isNextWord,
-  )
+  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`), isNextWord)
     .replace(USER_SECRET, `$1${R}`)
     .replace(EMAIL, "[e-mail]")
     .replace(LINK, maskLink)
