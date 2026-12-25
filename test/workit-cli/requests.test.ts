@@ -105,6 +105,18 @@ test("Given two requests, When one is dropped, Then the list has the other and -
   expect(data.requests).toMatchObject([{ id: "b1b2c3", words: "no, red", state: "asked" }]);
 });
 
+test("Given a request with a title, Then the list shows it first, as the small model's, and the person's words under it", async () => {
+  const root = filled();
+  const said = { message: "a1", kind: "asked", words: "add a menu", title: "Menu at the top" };
+  writeFileSync(path.join(wordsOf(root), `${ITEM[0]}.open`), JSON.stringify([said]));
+  expect((await run(root)).out).toMatch(
+    /a1b2c3 {2}\S+ {2}Menu at the top {2}\(the small model's title\)\n +"add a menu"\n/u,
+  );
+  const { requests } = JSON.parse((await run(root, "--json")).out).data;
+  expect(requests[0]).toMatchObject({ title: "Menu at the top", words: "add a menu" });
+  expect(requests[1].title).toBeUndefined();
+});
+
 test("Given an id that names no open request, Then nothing is dropped", async () => {
   const root = filled();
   for (const id of ["a1b", "ffffff"]) expect((await run(root, "--drop", id)).code).not.toBe(0);

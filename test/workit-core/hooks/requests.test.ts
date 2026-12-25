@@ -30,7 +30,6 @@ import {
   ownText,
   requestFailure,
   requestModel,
-  standsIn,
   takeRequests,
   undoRequests,
   waitingRequests,
@@ -47,6 +46,7 @@ import {
 import { endOld, eraseAll, wordsIn, wordsKept } from "@/packages/workit-core/src/requests-texts";
 import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { mayNotAsk } from "@/packages/workit-core/src/hooks/requests-ask";
+import { standsIn } from "@/packages/workit-core/src/hooks/requests-proof";
 import { expectMod } from "@/packages/workit-core/src/hooks/requests-mod";
 
 const dirs: string[] = [];

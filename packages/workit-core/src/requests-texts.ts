@@ -25,6 +25,8 @@ export type Said = {
   message: string;
   kind: "asked" | "again" | "changed" | "dropped";
   words: string;
+  /** What it is about, in the small model's words, never the person's. */
+  title?: string;
 };
 
 type Env = NodeJS.ProcessEnv;

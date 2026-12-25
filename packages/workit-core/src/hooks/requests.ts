@@ -38,6 +38,7 @@ import { cut } from "./needs-you";
 import { personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { COMMAND } from "./requests-mod";
+import { PASTED, standsIn, titleFor } from "./requests-proof";
 import { ownWords } from "./skill-nudge";
 
 /** The cheap model of a provider, where one is known. Any other provider needs `requestsModels`. */
@@ -85,7 +86,6 @@ const LINES_MAX = 12;
 /** How long an adapter waits for the small model. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
-const PASTED = "[pasted text]";
 const FENCE = /^[ \t]*(```+|~~~+)[^]*?(?:^[ \t]*\1[^\n]*$|$(?![^]))/gmu;
 const QUOTED = /^[ \t]{0,3}>[^\n]*(?:\n[ \t]{0,3}>[^\n]*)*/gmu;
 
@@ -409,37 +409,23 @@ const NO_REQUEST =
   /^(?:(?:ok(?:ay)?|yes|yep|no|sure|please|pls|then|and|just|sí|si|sim|dale|bueno|por favor|porfa)[\s,.!]+)*(?:go (?:ahead|on|for it)|keep going|carry on|continue|proceed|do (?:it|that|so)|forget (?:it|that|about it)|never ?mind|leave it|drop it|skip (?:it|that)|adelante|sigue|contin[uú]a|hazlo|olv[ií]dalo|d[eé]jalo|pode (?:ir|seguir)|segue|esquece|deixa(?: pra lá)?|address (?:both|them|all))(?:[\s,]+(?:with (?:it|that|what you had)|then|now|please|pls|both|por favor|porfa|nom[aá]s))*[\s.!]*$/iu;
 
 const LINE =
-  /^(?:[-*]\s+)?(Asked|Changed|Dropped)\s*(?:\[([0-9a-f]{6})\])?\s*:\s*["“](.+)["”]\s*$/u;
+  /^(?:[-*]\s+)?(Asked|Changed|Dropped)\s*(?:\[([0-9a-f]{6})\])?\s*:\s*["“](.+)["”]\s*(?:\|\s*(.*))?$/u;
 
-const straight = (text: string): string =>
-  text.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"').replaceAll("\u00a0", " ");
+type Line = { kind: "asked" | "changed" | "dropped"; id?: string; words: string; title?: string };
 
-/** `quote` as it stands in `text`, whole words in one piece; null when it does not. */
-export const standsIn = (text: string, quote: string): string | null => {
-  const words = straight(quote.replaceAll('\\"', '"'))
-    .replace(/^[\s.…]+|[\s.,;…]+$/gu, "")
-    .split(/\s+/u)
-    .filter(Boolean);
-  if (!/\p{L}{2}/u.test(words.join(" "))) return null;
-  // No "-" here: with the `u` flag an escaped one outside a class is a syntax error.
-  const source = words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&")).join("\\s+");
-  const found = new RegExp(`(?<![\\p{L}\\p{N}])${source}(?![\\p{L}\\p{N}])`, "iu").exec(
-    straight(text),
-  );
-  if (!found) return null;
-  // `straight` keeps every position.
-  const own = text.slice(found.index, found.index + found[0].length);
-  // A quote over the place of a paste is not in one piece.
-  return own.includes(PASTED) || own.includes("[...]") ? null : own.replace(/\s+/gu, " ");
+/** The title, when it can stand beside the words and holds nothing like a secret. */
+const titleOf = (title: string | undefined, words: string, said: string): string | undefined => {
+  const found = titleFor(title, words, said);
+  return found && !talksOfSecret(found) && redactProse(found) === found ? found : undefined;
 };
-
-type Line = { kind: "asked" | "changed" | "dropped"; id?: string; words: string };
 
 /** The lines of `answer` that hold against the message and the open requests; null when it is no answer at all. */
 export const linesOf = (
   answer: string,
   text: string,
   open: ReadonlySet<string>,
+  /** What the small model was given beside the message. */
+  given = "",
 ): { lines: Line[]; refused: number } | null => {
   const raw = answer
     .slice(0, 8000)
@@ -458,7 +444,13 @@ export const linesOf = (
     const kind = name.toLowerCase() as Line["kind"];
     if (kind === "asked" ? id !== undefined || NO_REQUEST.test(words) : !id || !open.has(id))
       continue;
-    lines.push({ kind: kind === "changed" && WITHDRAWN.test(words) ? "dropped" : kind, id, words });
+    const title = titleOf(match[4], words, `${text}\n${given}`);
+    lines.push({
+      kind: kind === "changed" && WITHDRAWN.test(words) ? "dropped" : kind,
+      id,
+      words,
+      ...(title ? { title } : {}),
+    });
   }
   const low = lines.map(({ words }) => words.toLowerCase());
   const kept = lines.filter(({ kind, id }, at) => {
@@ -495,9 +487,14 @@ const takenFrom = (
   at: PersonSession,
 ): { taken: { row: Row; item: string; said: Said }[]; refused: number } | null => {
   const open = openFor(rows, at, message);
-  const read = linesOf(answer, text, new Set(open.map(({ id }) => id)));
+  const read = linesOf(
+    answer,
+    text,
+    new Set(open.map(({ id }) => id)),
+    open.map(({ words }) => words).join("\n"),
+  );
   if (!read) return null;
-  const taken = read.lines.map(({ kind, id, words: whole }, nth) => {
+  const taken = read.lines.map(({ kind, id, words: whole, title }, nth) => {
     const words = cut(whole, WORDS_MAX);
     // Words that say nothing alone ("fix it") are about another thing each time.
     const same =
@@ -512,7 +509,12 @@ const takenFrom = (
     return {
       row: { type: `request.${kind}`, item, message, ...(again ? { again } : {}) },
       item,
-      said: { message, kind: again ? ("again" as const) : kind, words },
+      said: {
+        message,
+        kind: again ? ("again" as const) : kind,
+        words,
+        ...(title ? { title } : {}),
+      },
     };
   });
   return { taken, refused: read.refused };

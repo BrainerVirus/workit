@@ -28,6 +28,8 @@ export type PersonRequest = {
   item: string;
   /** The person's own words, the newest ones; "(erased)" once those are gone. */
   words: string;
+  /** What it is about, in the small model's words, never the person's; none when it could not stand beside theirs. */
+  title?: string;
   erased?: true;
   /** What they said before, the first words first. */
   before?: string[];
@@ -82,14 +84,17 @@ const standing = (rows: readonly StoredRow[]): readonly StoredRow[] => {
 };
 
 /** The words of a request: the newest that asked or changed it, and those before. */
-const wordsNow = (said: readonly Said[]): Pick<PersonRequest, "words" | "before" | "erased"> => {
+const wordsNow = (
+  said: readonly Said[],
+): Pick<PersonRequest, "words" | "title" | "before" | "erased"> => {
   const asked = said.filter(({ kind }) => kind === "asked" || kind === "changed");
   // Those that joined it say the same.
   const own = asked.length ? asked : said.filter(({ kind }) => kind === "again");
-  const words = own.at(-1)?.words;
+  // An older title may say what was changed since.
+  const { words, title } = own.at(-1) ?? {};
   if (words === undefined) return { words: ERASED, erased: true };
   const before = own.slice(0, -1).map((each) => each.words);
-  return { words, ...(before.length ? { before } : {}) };
+  return { words, ...(title ? { title } : {}), ...(before.length ? { before } : {}) };
 };
 
 /** Every request that `rows` (oldest first) hold, in the order they were first asked; their words are in `dir`. */

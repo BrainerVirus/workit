@@ -27,10 +27,16 @@ const day = (at: string): string => at.slice(0, 10);
 
 const quoted = (words: string): string => (words === "(erased)" ? words : `"${flat(words)}"`);
 
-const requestLines = ({ id, at, words, before, state, droppedBy }: PersonRequest): string[] => [
-  `  ${id}  ${day(at)}  ${quoted(words)}${state === "dropped" ? `  (dropped${droppedBy === "person" ? " by your words" : ""})` : ""}`,
-  ...(before ?? []).map((old) => `          before: "${flat(old)}"`),
-];
+const requestLines = (request: PersonRequest): string[] => {
+  const { id, at, words, title, before, state, droppedBy } = request;
+  const end =
+    state === "dropped" ? `  (dropped${droppedBy === "person" ? " by your words" : ""})` : "";
+  return [
+    `  ${id}  ${day(at)}  ${title ? `${title}  (the small model's title)` : quoted(words)}${end}`,
+    ...(title ? [`          ${quoted(words)}`] : []),
+    ...(before ?? []).map((old) => `          before: "${flat(old)}"`),
+  ];
+};
 
 const HOW = {
   read: "nothing taken down",
