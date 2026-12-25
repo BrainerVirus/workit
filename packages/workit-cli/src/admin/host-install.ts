@@ -147,8 +147,8 @@ export function findHostExecutable(
   // npm puts a shell script without a suffix beside each .cmd: Windows cannot start it.
   const suffixes = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   // A copy of Windows' environment keeps its spelling, `Path`.
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-  const dirs = (env[pathKey] ?? "").split(path.delimiter).filter(Boolean);
+  const spelled = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const dirs = (env.PATH ?? env[spelled] ?? "").split(path.delimiter).filter(Boolean);
   dirs.push(path.join(home, ".local", "bin"), path.join(home, ".asdf", "shims"));
   for (const [base, tail] of [
     [path.join(home, ".local", "share", "fnm", "node-versions"), path.join("installation", "bin")],
@@ -656,14 +656,10 @@ export const hostEnv = (
   own: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv => {
   const codexHome = path.join(home, ".codex");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ...own,
-    HOME: home,
-    CODEX_HOME: own.CODEX_HOME ?? codexHome,
-    CLAUDE_CONFIG_DIR: own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude"),
-    XDG_CONFIG_HOME: own.XDG_CONFIG_HOME ?? path.join(home, ".config"),
-  };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...own, HOME: home };
+  env.CODEX_HOME = own.CODEX_HOME ?? codexHome;
+  env.CLAUDE_CONFIG_DIR = own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
+  env.XDG_CONFIG_HOME = own.XDG_CONFIG_HOME ?? path.join(home, ".config");
   // Windows runs it as `node …\\codex.js`.
   const codex = [step.command, step.args[0] ?? ""].some((file) =>
     /^codex(?:\.(?:js|exe))?$/i.test(path.basename(file)),

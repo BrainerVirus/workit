@@ -81,7 +81,7 @@ const ALLOW: Allow[] = [
   },
   {
     file: "packages/workit-cli/src/admin/host-install.ts",
-    match: "env.XDG_CONFIG_HOME = context.env",
+    match: "env.XDG_CONFIG_HOME = own.",
     why: "the child env a host CLI runs with (OpenCode reads its own config there)",
   },
   {
