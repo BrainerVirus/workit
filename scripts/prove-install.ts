@@ -83,13 +83,16 @@ const run = (
 ): Promise<Ran> => {
   const file = options.shell ? command : Bun.which(command, { PATH: env[pathKey(env)] });
   if (!file) return Promise.resolve({ status: 127, out: `${command} is not on PATH`, stdout: "" });
+  // Windows starts a .cmd only through its shell.
+  const batch = WINDOWS && /\.(?:cmd|bat)$/i.test(file);
+  const quoted = (value: string) => (batch && /[^\w.@/:=-]/.test(value) ? `"${value}"` : value);
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
-    const child = spawn(file, args, {
+    const child = spawn(quoted(file), args.map(quoted), {
       cwd: options.cwd ?? env.USERPROFILE ?? env.HOME,
       env,
-      shell: options.shell ?? false,
+      shell: options.shell ?? batch,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let ended = false;
@@ -252,7 +255,10 @@ const versions = async (home: Home, wanted: string): Promise<string> => {
 };
 
 /** Doctor rows that are right after an install nobody has used yet, and why. */
-const HOOK_TRUST = { codex_hooks: "Codex runs plugin hooks once the person trusts them in /hooks" };
+const ALWAYS = {
+  codex_hooks: "Codex runs plugin hooks once the person trusts them in /hooks",
+  heavy_scope: "a CI runner has no systemd user session",
+};
 const FIRST_START = { codex_agents: "Workit's Codex launcher copies them when Codex first starts" };
 
 const doctor = async (home: Home, explained: Record<string, string>): Promise<string> => {
@@ -384,7 +390,8 @@ const uninstall = async (home: Home): Promise<string> => {
   const file = Bun.which("workit", { PATH: home.env[pathKey(home.env)] });
   need(file, "workit is not on PATH");
   let screen = "";
-  const child = Bun.spawn([file!, "uninstall"], {
+  const command = WINDOWS ? ["cmd.exe", "/d", "/c", file!] : [file!];
+  const child = Bun.spawn([...command, "uninstall"], {
     cwd: home.dir,
     env: { ...home.env, TERM: "xterm-256color" },
     terminal: { cols: 200, rows: 100, data: (_terminal, chunk) => (screen += String(chunk)) },
@@ -455,7 +462,7 @@ const proveUpgrade = async (home: Home, candidate: string, release: () => void):
     must(`workit ${args.join(" ")}`, run(home.env, "workit", args));
   const installed = await step(`${PREVIOUS}: install`, async () => {
     // That version installs into Codex only once Codex was started.
-    mkdirSync(path.join(home.dir, ".codex"));
+    mkdirSync(path.join(home.dir, ".codex"), { recursive: true });
     const args = ["-y", `@workit-dev/cli@${PREVIOUS}`, "upgrade", "--hosts=none", "--cli", "--yes"];
     await must("npx upgrade --cli", run(home.env, "npx", args));
     await workit("install", `--hosts=${HOSTS}`, "--yes");
@@ -476,7 +483,7 @@ const proveUpgrade = async (home: Home, candidate: string, release: () => void):
     await workit("upgrade", "--yes");
     unchanged(before, await snapshot(home));
   });
-  await step("upgrade: doctor", () => doctor(home, HOOK_TRUST));
+  await step("upgrade: doctor", () => doctor(home, ALWAYS));
   const gone = await step("upgrade: uninstall", () => uninstall(home));
   if (gone) await step("upgrade: nothing left", () => leftovers(home));
   await step("upgrade: own settings kept by the uninstall", () => ownKept(home));
@@ -484,12 +491,12 @@ const proveUpgrade = async (home: Home, candidate: string, release: () => void):
 
 const proveFresh = async (home: Home, candidate: string, tarball: string): Promise<void> => {
   const installed = await step("fresh: npx <tarball> init --yes", async () => {
-    const spec = `file:${path.relative(home.dir, tarball).split(path.sep).join("/")}`;
+    const spec = `file:${path.relative(home.dir, realpathSync(tarball)).split(path.sep).join("/")}`;
     await must("init", run(home.env, "npx", ["-y", spec, "init", "--yes"]));
     return versions(home, candidate);
   });
   if (!installed) return;
-  await step("fresh: doctor", () => doctor(home, { ...HOOK_TRUST, ...FIRST_START }));
+  await step("fresh: doctor", () => doctor(home, { ...ALWAYS, ...FIRST_START }));
   await step("fresh: Claude Code hook", () => hook(home, "claude-code"));
   await step("fresh: Codex hook", () => hook(home, "codex"));
   await step("fresh: OpenCode loads the plugin", async () => {
