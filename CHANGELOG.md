@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A helper that died no longer goes unnoticed: the catch-up and the panel's **Now** show its title and why it stopped, until it is started again, a new helper takes over its branch (or, without a branch, its title), or the branch has landed. Of the reason only the error's code and first words are kept, never what you asked for. One that you or the agent stopped does not show, nor one that a usage limit ended, which is told already. On OpenCode and Claude Code; Codex does not say how a helper ended (#1387)
 - `workit changelog check` finds an entry under a release that did not ship it, and one that a release shipped and the file lost, in CI too. `--fix` moves what is surely misplaced, and names the rest (#1398)
 
+### Changed
+
+- A long OpenCode session tidies up by itself at a good moment, by default: a smaller session gives quicker and cheaper answers. Until now Workit only said that it was a good moment. If you never set `workit breaks`, this holds after the update; what you set stays. The first time, one line more says what it was. `workit breaks --set ask` asks again, `--set off` ends it (#1407)
+
 ### Fixed
 
 - After a compaction the agent reads a question once: one that the compaction noted and the agent later asked in the same words is told as that question only, and not at all once you answered it (#1407)

@@ -206,7 +206,7 @@ prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers), `catchUp` (`auto`, the default, shows the
 [catch-up](concepts.md#catch-up) by itself when you are back, `off` never; set it with
 `workit catch-up --set <mode>`), `breaks` (what happens at a good moment to compact a long OpenCode
-session: `ask`, the default, `auto` or `off`, or an object with a `default` and one mode per workspace name under
+session: `auto`, the default, `ask` or `off`, or an object with a `default` and one mode per workspace name under
 `workspaces`; set it with `workit breaks --set <mode> [--workspace]`),
 `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask

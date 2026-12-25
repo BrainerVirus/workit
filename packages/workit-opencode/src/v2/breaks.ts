@@ -11,6 +11,7 @@ import {
   breakMode,
   breakPossible,
   breakWorth,
+  firstBreak,
   forSettings,
   gaveUp,
   landedSince,
@@ -278,7 +279,10 @@ export const createBreaks = (
         if (own)
           lines.set(
             sessionID,
-            breakLines({ ...own, summary: tokens?.output ?? 0 }, configuredLocale()),
+            breakLines(
+              { ...own, summary: tokens?.output ?? 0, first: firstBreak() },
+              configuredLocale(),
+            ),
           );
       } else if (type === "session.execution.succeeded") {
         const own = lines.get(sessionID);

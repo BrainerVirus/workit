@@ -7,6 +7,7 @@ import { readCatchUp } from "./catch-up";
 import { runningChecks } from "./catch-up-checks";
 import { clockOf } from "./catch-up-words";
 import { configDir, editConfigFile } from "./core/config";
+import { stateDir } from "./core/workit-paths.mjs";
 import { resolveWorkspace } from "./core/workspaces";
 import { personSession } from "./hooks/person-seen";
 import type { HookInput } from "./hooks/protocol";
@@ -261,16 +262,30 @@ export const breaksWorkspace = (cwd: string): string | null => {
   }
 };
 
-/** `ask` when it is missing or cannot be read. */
+/** `auto` when nobody set it; `ask` when somebody set what cannot be read. */
 export const breakMode = (cwd: string): BreakMode => {
   try {
     const file = path.join(configDir(), "config.json");
     const { breaks } = JSON.parse(fs.readFileSync(file, "utf8")) as { breaks?: unknown };
-    const setting = settingOf(breaks);
-    const own = setting.workspaces?.[breaksWorkspace(cwd) ?? ""];
-    return [own, setting.default].find(isBreakMode) ?? "ask";
+    const { default: general, workspaces } = settingOf(breaks);
+    // Not `breaksWorkspace`: with a workspace that cannot be found out, its own mode is unknown.
+    const own = workspaces && workspaces[resolveWorkspace(cwd)?.name ?? ""];
+    const mode = own ?? general ?? "auto";
+    return isBreakMode(mode) ? mode : "ask";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "auto" : "ask";
+  }
+};
+
+/** True once in a person's setup: the first time that a session was tidied up. False where that cannot be kept. */
+export const firstBreak = (): boolean => {
+  try {
+    const dir = stateDir(process.env);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "breaks-told"), "", { flag: "wx" });
+    return true;
   } catch {
-    return "ask";
+    return false;
   }
 };
 
@@ -299,6 +314,8 @@ const EN = {
     `This session was tidied up at ${clock}${after ? `, after ${after}` : ""}. All of it still stands above.`,
   ended: (before: string, summary: string) =>
     `${before} tokens before, now a summary of ${summary}. What runs and what is open stays.`,
+  first:
+    "Workit did this so that answers come quicker and cheaper. Never again: workit breaks --set off",
   never: "Not by itself: workit breaks --set ask",
   stopped: [
     "This session could not be tidied up, twice in a row, so Workit no longer tries here.",
@@ -316,6 +333,8 @@ const WORDS: Readonly<Record<string, typeof EN>> = {
       `La sesión quedó ordenada a las ${clock}${after ? `, después de ${after}` : ""}. Arriba sigue completa.`,
     ended: (before, summary) =>
       `Antes ${before} tokens, ahora un resumen de ${summary}. Lo que corre y lo pendiente se mantiene.`,
+    first:
+      "Lo hizo Workit para responder más rápido y más barato. Nunca más: workit breaks --set off",
     never: "Para que no lo haga solo: workit breaks --set ask",
     stopped: [
       "No se pudo ordenar esta sesión, dos veces seguidas: Workit ya no lo intenta aquí.",
@@ -331,6 +350,8 @@ const WORDS: Readonly<Record<string, typeof EN>> = {
       `A sessão foi organizada às ${clock}${after ? `, depois de ${after}` : ""}. Acima ela continua completa.`,
     ended: (before, summary) =>
       `Antes ${before} tokens, agora um resumo de ${summary}. O que roda e o que está pendente continua.`,
+    first:
+      "Foi o Workit, para responder mais rápido e mais barato. Nunca mais: workit breaks --set off",
     never: "Para não fazer sozinho: workit breaks --set ask",
     stopped: [
       "Não foi possível organizar esta sessão, duas vezes seguidas: o Workit não tenta mais aqui.",
@@ -352,13 +373,15 @@ export const breakLines = (
     before,
     summary,
     piece,
-  }: { at: number; before: number; summary: number; piece: string | null },
+    first = false,
+  }: { at: number; before: number; summary: number; piece: string | null; first?: boolean },
   locale: string,
 ): string[] => {
   const words = wordsIn(locale);
   return [
     words.began(clockOf(new Date(at).toISOString()), piece),
     words.ended(before.toLocaleString(locale), summary.toLocaleString(locale)),
+    ...(first ? [words.first] : []),
     words.never,
   ];
 };

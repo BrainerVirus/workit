@@ -181,10 +181,13 @@ moment to compact it: a PR of the session merged or a release came out and nothi
 turn over 300,000; or a pause of four minutes. Never within three minutes after your last message, and only with a
 model whose window is 275,000 tokens or more.
 
-- `ask`, the default: one line says so, once per moment, and you type `/compact`.
-- `workit breaks --set auto`: Workit does it. Two lines tell you when and how much. What you type meanwhile waits
-  and is answered right after it; what you type before it began goes first, and there is no break.
-- `workit breaks --set off`: nothing. `--workspace` sets any of them for one workspace.
+Workit does it by itself, because a smaller session gives quicker and cheaper answers. It keeps as much as OpenCode's own
+compaction, not more; nothing you see goes away. Short lines tell you when, how much, and how to change it. What you
+type meanwhile waits and is answered right after it; what you type before it began goes first, and there is no break.
+
+- `workit breaks --set ask`: only one line says that it is a good moment, once per moment, and you type `/compact`.
+- `workit breaks --set off`: nothing. OpenCode still compacts a session that is full.
+- `workit breaks --set auto`: the default again. `--workspace` sets any of them for one workspace. What you set stays.
 
 When a compaction fails, Workit tries once more after half an hour of work, then stops and tells you once; `workit breaks --set auto` lets it try again. It never starts more than one in
 ten minutes in a session, and it cannot see a draft you have not sent.
