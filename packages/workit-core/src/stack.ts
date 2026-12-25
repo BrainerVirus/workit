@@ -58,6 +58,7 @@ import {
   buildStatusDoc,
   mergeGateForge,
   pollDelay,
+  PUSH_LAG_MS,
   waitVerdict,
   type CheckWaiver,
   type WaivedCheck,
@@ -2837,7 +2838,10 @@ export type LandOutcome = {
   notes: string[];
 };
 
-/** Poll the PR until its checks settle or the wait budget is spent (sleep-time based). */
+/**
+ * Poll the PR until its checks settle or the wait budget is spent (sleep-time
+ * based), or its head is still another one well after the restack's push.
+ */
 async function awaitChecks(
   ctx: Ctx,
   pr: number,
@@ -2851,6 +2855,8 @@ async function awaitChecks(
     if (!doc.ok) return doc;
     const verdict = waitVerdict(doc.data, { head, elapsedMs: waited });
     if (verdict.state !== "waiting" || waited >= options.timeoutMs) return doc;
+    // The restack just pushed `head`: the forge may lag, but another head that stays is a newer one.
+    if (verdict.reason === "head_mismatch" && waited >= PUSH_LAG_MS) return doc;
     const delay = Math.min(
       pollDelay(options.intervalMs, poll),
       Math.max(1, options.timeoutMs - waited),

@@ -660,6 +660,33 @@ test("stack land --max 1 lands only the root and stops with max_reached", async 
   expect(forge.prs.get(12)).toMatchObject({ base: "main", state: "open" });
 });
 
+test("stack land: given a restacked PR that somebody else pushed to meanwhile, then the land stops after about a minute, not at its CI timeout (#1384)", async () => {
+  const forge = setup("github");
+  await plan(forge);
+  await verdict(forge, "feature/a");
+  await verdict(forge, "feature/b");
+  const inner = forge.runner;
+  Object.assign(forgeDeps, {
+    runner: (...[bin, args, options]: Parameters<ForgeRunner>) => {
+      const answer = inner(bin, args, options);
+      const tip = forge.tip("feature/b");
+      return forge.prs.get(11)?.state === "merged" && args.includes("number=12") && tip
+        ? { ...answer, stdout: answer.stdout.replaceAll(tip, "f".repeat(40)) }
+        : answer;
+    },
+  });
+  let slept = 0;
+  forgeDeps.sleep = async (ms: number) => void (slept += ms);
+  const result = await run(["stack", "land", "--max", "2", "--json"], forge.cwd);
+  const data = result.json().data;
+  expect(
+    (data.landed ?? data.land.landed).map((item: { pr: number }) => item.pr),
+    result.stdout,
+  ).toEqual([11]);
+  expect(slept).toBeGreaterThan(0);
+  expect(slept).toBeLessThan(5 * 60_000);
+});
+
 test("stack land: a failing PR stops the run with not_ready and the unblock to inspect it", async () => {
   const forge = setup("github");
   await plan(forge);

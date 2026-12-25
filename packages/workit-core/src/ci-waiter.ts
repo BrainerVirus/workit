@@ -12,7 +12,7 @@ import { localLockHost, processStartOf } from "./core/store-lock";
 
 export type CiWaiter = {
   pr: number;
-  /** The head the wait is on: `--head`, else the PR head of its first poll; null before it. */
+  /** The head the wait is on: `--head`, else the PR head of its last poll; null before it. */
   head: string | null;
   pid: number;
   /** The pid's start, so a reused pid is not mistaken for the wait. */
@@ -108,7 +108,7 @@ const write = (file: string, waiter: CiWaiter): void => {
 };
 
 export type CiWaiterClaim = {
-  /** Record the head the wait is on once it is known. */
+  /** Record the PR's head for a wait that named none; one on `--head` keeps its own. */
   setHead: (head: string) => void;
   /** Remove the marker if it is still this process's. */
   release: () => void;
@@ -143,7 +143,8 @@ export const claimCiWaiter = (
   } catch {}
   return {
     setHead: (head) => {
-      if (waiter.head === head || !file || !ours()) return;
+      // The PR's head in the marker of a wait on another commit would hold back the wait on that head (#1384).
+      if (options.head !== null || waiter.head === head || !file || !ours()) return;
       waiter.head = head;
       try {
         write(file, waiter);

@@ -581,7 +581,7 @@ workit pr ready [--undo] [--others-pr --reason <why>]   # mark the draft ready (
 workit pr edit [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>]
 workit pr threads                      # unresolved review threads, one line each with its id
 workit pr reply --thread <id> [--body-file <f|->] [--resolve]
-workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed, 4 still pending or another wait in flight
+workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed/another head, 4 still pending or another wait in flight
 workit ci wait --branch main           # a branch with no PR (the trunk after a merge): its push runs; --ref main is the same
 workit ci rerun [--check <name>… | --failed] --reason flake|infra [--force]   # once per PR head without --force
 workit ci rerun --ref <b> --failed --reason flake|infra   # the failed jobs of branch <b>'s latest run (a red base), once per head
@@ -599,7 +599,7 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/ci-readiness-dark.svg">
-  <img alt="CI readiness: asked in order, a head mismatch waits, a failing check fails at once, a pending check waits, passing with no required check missing is ready, an empty set past the grace where the forge says no CI runs is ready (no_ci), the override (pr merge --unreported-ok or unreportedChecks: allow) is ready, a missing required check waits, and an empty set waits (no_checks_yet inside the grace, checks_not_registered after it); in ci wait a ready head whose forge is still settling waits; ci wait exits 0 ready, 1 failed, 3 on conflicts or a closed PR, and while waiting polls with a growing delay until the timeout, then exits 4" src="../assets/diagrams/ci-readiness.svg">
+  <img alt="CI readiness: asked in order, a head mismatch waits (ci wait on a PR ends on it), a failing check fails at once, a pending check waits, passing with no required check missing is ready, an empty set past the grace where the forge says no CI runs is ready (no_ci), the override (pr merge --unreported-ok or unreportedChecks: allow) is ready, a missing required check waits, and an empty set waits (no_checks_yet inside the grace, checks_not_registered after it); in ci wait a ready head whose forge is still settling waits; ci wait exits 0 ready, 1 failed, 3 on conflicts or a closed PR, and while waiting polls with a growing delay until the timeout, then exits 4" src="../assets/diagrams/ci-readiness.svg">
 </picture>
 
 - `pr create` requires the branch to be pushed and checks the forge reports
@@ -930,6 +930,9 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 - `ci wait --timeout` bounds the whole command, from resolving the forge and
   checking the account to the last poll. A conflicting PR stops the wait at
   once (`blocked: conflicts`): CI does not run on it.
+- `ci wait --head <sha>` on a PR whose head is another commit ends at once (exit
+  3, `data.reason: head_mismatch`) and names both. Only right after your own push
+  does it give the forge up to a minute to report the new head.
 - One `ci wait` per PR and head runs at a time. A wait records itself under
   `<git common dir>/workit/ci-waits/` until it ends; a second `ci wait` on the
   same PR and head while that one is live exits busy (4, `data.state:

@@ -1,9 +1,9 @@
 // `workit ci wait` and `workit ci rerun` (design §2.1, S10).
 //
 // wait: polls the PR's checks with a deterministic backoff until they pass
-// (exit 0), fail (exit 1), the PR is blocked (exit 3), or the timeout passes
-// with checks still pending (exit 4). The final payload carries the full
-// `pr status` document. On Claude, run it with `run_in_background: true`
+// (exit 0), fail (exit 1), the PR is blocked or its head is not the `--head`
+// waited for (exit 3, #1384), or the timeout passes with checks still pending
+// (exit 4). The final payload carries the full `pr status` document. On Claude, run it with `run_in_background: true`
 // instead of a sleep loop. A second wait on the same PR and head while one
 // is live (often moved to the background) reports that one and exits busy
 // instead of polling again (ci-waiter.ts). Passed CI on a PR the forge still
@@ -27,6 +27,8 @@ import {
   executeRerun,
   executeRunRerun,
   pollDelay,
+  PUSH_LAG_MS,
+  pushLags,
   recordPrStatus,
   selectPr,
   waitVerdict,
@@ -345,6 +347,26 @@ async function pollChecks(
         }
       }
       if (verdict.state !== "waiting") break;
+      if (
+        head &&
+        verdict.reason === "head_mismatch" &&
+        !(
+          elapsedMs < PUSH_LAG_MS &&
+          pushLags(io.cwd, {
+            remote: resolved.remote,
+            branch: status.head.branch,
+            head,
+            now: status.head.sha,
+          })
+        )
+      ) {
+        verdict = {
+          state: "blocked",
+          reason: "head_mismatch",
+          unblock: `workit ci wait --pr ${pr} --head ${status.head.sha}  # the PR's head now`,
+        };
+        break;
+      }
       const pending = doc.data.checks.pending;
       if (verdict.reason === "forge_settling")
         waiting.label(`Waiting for the forge: ${settling(doc.data)}`);
@@ -390,6 +412,7 @@ async function pollChecks(
       ? { failFast: true, stillRunning: doc.checks.pending }
       : {}),
     reason: verdict.reason,
+    ...(verdict.reason === "head_mismatch" ? { waitedHead: head, head: doc.head.sha } : {}),
     ...(expectedMissing.length > 0 ? { expectedMissing } : {}),
     ...(headRuns ? { runs: headRuns, rollupPending } : {}),
     polls,
@@ -431,7 +454,13 @@ async function pollChecks(
   if (verdict.state === "blocked")
     return emit(
       io,
-      fail("blocked", `CI wait blocked: ${verdict.reason}`, { data, unblock: verdict.unblock }),
+      fail(
+        "blocked",
+        verdict.reason === "head_mismatch"
+          ? `CI wait ended: the head of PR #${doc.number} is ${doc.head.sha}, not ${head}, which this wait is for`
+          : `CI wait blocked: ${verdict.reason}`,
+        { data, unblock: verdict.unblock },
+      ),
     );
   const retry = `workit ci wait --pr ${doc.number}${head ? ` --head ${head}` : ""}`;
   if (verdict.reason === "forge_settling")
