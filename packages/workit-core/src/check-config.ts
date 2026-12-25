@@ -37,7 +37,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_TIMEOUTS } from "./git/bounds";
 import { gitDirs } from "./git/facts";
 
 /** The package.json scripts that count as named checks when no checks config exists. */
@@ -180,7 +179,7 @@ const git = (cwd: string, args: string[]): string | null => {
   const run = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
+    timeout: 20_000,
     killSignal: "SIGKILL",
     windowsHide: true,
   });

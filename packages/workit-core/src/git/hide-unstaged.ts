@@ -28,7 +28,8 @@ import { createHash } from "node:crypto";
 // The default import: the tests stop the process at each of these calls.
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_TIMEOUTS } from "./bounds";
+
+const GIT_TIMEOUT_MS = 20_000;
 
 export const runGit = (cwd: string, args: string[], input?: string, index?: string) =>
   spawnSync("git", args, {
@@ -36,7 +37,7 @@ export const runGit = (cwd: string, args: string[], input?: string, index?: stri
     encoding: "utf8",
     input,
     ...(index ? { env: { ...process.env, PATH: process.env.PATH, GIT_INDEX_FILE: index } } : {}),
-    timeout: GIT_TIMEOUTS.local,
+    timeout: GIT_TIMEOUT_MS,
     killSignal: "SIGKILL",
     windowsHide: true,
   });
@@ -223,7 +224,7 @@ const merged = (dir: string, base: Content, original: Content, now: Content): Bu
   [original, base, now].forEach((content, index) => fs.writeFileSync(names[index], content.bytes));
   const run = spawnSync("git", ["merge-file", "-p", "-q", ...names], {
     cwd: dir,
-    timeout: GIT_TIMEOUTS.local,
+    timeout: GIT_TIMEOUT_MS,
     killSignal: "SIGKILL",
     maxBuffer: 1024 ** 3,
     windowsHide: true,

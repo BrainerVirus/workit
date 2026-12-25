@@ -286,7 +286,10 @@ test("G a held lease, W its check prints or its group uses CPU, T the heartbeat 
   const second = read();
   clock += 1000;
   beat.touch();
-  await until(() => read() !== second);
+  // Soon, counted in looks: they share the heartbeat's event loop, so a busy machine slows both alike.
+  let looks = 0;
+  await until(() => (looks += 1) > 200 || read() !== second);
+  expect(read()).not.toBe(second);
   beat.stop();
   got.lease.release();
 });

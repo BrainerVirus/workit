@@ -37,7 +37,6 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { gitStderr } from "./git/bounds";
 import { GIT_TIMEOUTS, gitCommonDir, pushRemoteName, resolveRef } from "./git/rev";
 import {
   activeStanding,
@@ -815,7 +814,7 @@ export const gitRun = (
     ok: run.status === 0,
     status: run.status,
     stdout: run.stdout ?? "",
-    stderr: gitStderr(run, args, timeoutMs),
+    stderr: run.error ? String(run.error.message) : (run.stderr ?? ""),
   };
 };
 

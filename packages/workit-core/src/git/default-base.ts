@@ -3,7 +3,6 @@
 // without importing each other.
 import { spawnSync } from "node:child_process";
 import { vcsConfig } from "../core/vcs-config";
-import { GIT_TIMEOUTS } from "./bounds";
 import { originHeadRef, resolveRef } from "./rev";
 
 const safeRef = (value: string): boolean => value.length > 0 && !value.startsWith("-");
@@ -83,13 +82,7 @@ function refTable(cwd: string): RefTable | null {
   const run = spawnSync(
     "git",
     ["for-each-ref", "--format=%(refname)%00%(objecttype)%00%(*objecttype)%00%(symref)"],
-    {
-      cwd,
-      encoding: "utf8",
-      timeout: GIT_TIMEOUTS.local,
-      killSignal: "SIGKILL",
-      windowsHide: true,
-    },
+    { cwd, encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", windowsHide: true },
   );
   if (run.status !== 0) return null;
   const refs = new Map<string, boolean>();

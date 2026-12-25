@@ -21,13 +21,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { configFilePath } from "../core/config";
-import { GIT_TIMEOUTS } from "./bounds";
 import { gitDirs } from "./facts";
 import { readHeadBranch, readHeadCommit } from "./refs-read";
 
 const MAX_BUFFER = 256 * 1024 * 1024;
 
-export { GIT_TIMEOUTS };
+/** Default bounds (ms) for git subprocesses; every network helper takes an override. */
+export const GIT_TIMEOUTS = { local: 20_000, worktree: 120_000, network: 15_000 } as const;
 
 type GitRun = { ok: boolean; stdout: string; stderr: string; timedOut: boolean };
 

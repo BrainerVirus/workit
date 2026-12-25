@@ -14,7 +14,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_TIMEOUTS } from "./bounds";
 
 /** Absolute paths as git prints them with --path-format=absolute; `top` is null in a bare repository or a git dir. */
 export type GitDirs = { top: string | null; gitDir: string; commonDir: string };
@@ -25,7 +24,7 @@ const revParse = (cwd: string, args: string[]): string[] | null => {
   const run = spawnSync("git", ["rev-parse", "--path-format=absolute", ...args], {
     cwd,
     encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
+    timeout: 20_000,
     killSignal: "SIGKILL",
     windowsHide: true,
   });
@@ -113,7 +112,7 @@ export function originUrl(cwd: string): string | null {
   const run = spawnSync("git", ["remote", "get-url", "origin"], {
     cwd,
     encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
+    timeout: 20_000,
     killSignal: "SIGKILL",
     windowsHide: true,
   });

@@ -67,7 +67,6 @@ import {
 } from "./forge/report";
 import type { ResolvedForge } from "./forge/resolve";
 import type { ForgeResult, MergeMethod, PrRef, PrState } from "./forge/types";
-import { gitStderr } from "./git/bounds";
 import { executePush, pushPreflight, recordedRemoteTip, type PushPlan } from "./git/ops";
 import {
   currentBranch,
@@ -219,7 +218,7 @@ const gitRun = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUTS.lo
   return {
     ok: run.status === 0,
     stdout: run.stdout ?? "",
-    stderr: gitStderr(run, args, timeoutMs),
+    stderr: run.error ? String(run.error.message) : (run.stderr ?? ""),
     timedOut: failure?.code === "ETIMEDOUT",
   };
 };

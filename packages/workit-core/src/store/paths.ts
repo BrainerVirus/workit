@@ -21,7 +21,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { folderSlug, folderStoreDir } from "../core/workit-paths.mjs";
 import { migrateFolderStore } from "./folder-store";
-import { GIT_TIMEOUTS, gitStderr } from "../git/bounds";
 
 export type StoreLocation = {
   /** The store directory. */
@@ -45,12 +44,12 @@ export type TaskKey = {
 
 const NOT_A_REPO = /not a git repository \(or any (of the parent directories|parent up to)/u;
 
-type GitRun = { ok: boolean; stdout: string; stderr: string; missing: boolean; timedOut: boolean };
+type GitRun = { ok: boolean; stdout: string; stderr: string; missing: boolean };
 const gitRun = (cwd: string, args: string[]): GitRun => {
   const run = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
+    timeout: 20_000,
     killSignal: "SIGKILL",
     windowsHide: true,
     env: {
@@ -65,8 +64,7 @@ const gitRun = (cwd: string, args: string[]): GitRun => {
   return {
     ok: run.status === 0,
     stdout: run.stdout ?? "",
-    stderr: gitStderr(run, args, GIT_TIMEOUTS.local),
-    timedOut: error?.code === "ETIMEDOUT",
+    stderr: error ? String(error.message) : (run.stderr ?? ""),
     missing: error?.code === "ENOENT",
   };
 };
@@ -233,7 +231,6 @@ export function resolveStore(root: string): StoreLocation | Error {
     };
   }
   if (run.missing || (!run.ok && NOT_A_REPO.test(run.stderr))) return outsideGit(root);
-  if (run.timedOut) return new Error(`cannot locate the workit store: ${run.stderr}`);
   return new Error(
     `cannot locate the workit store: git rev-parse failed (${run.stderr.trim().split("\n")[0] || "no output"}); fix the repository (git status should work here)`,
   );
