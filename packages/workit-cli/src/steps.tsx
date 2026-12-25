@@ -90,9 +90,11 @@ export function Wizard({
   // without it and get no preselection, so ambient machine state can never
   // leak into a test run.
   detection = emptyDetection(),
+  cliLine,
 }: {
   onExit: (complete: boolean, values?: SetupValues) => void;
   detection?: Record<HostId, HostDetection>;
+  cliLine?: string;
 }): JSX.Element {
   const [draft, dispatch] = useReducer(reducer, detection, (found) => {
     const initial = createInitialDraft();
@@ -153,6 +155,7 @@ export function Wizard({
         draft={draft}
         dispatch={dispatch}
         detection={detection}
+        cliLine={cliLine}
         onSearchQueryChange={(query) => {
           const search = searchRef.current;
           search.q = query;

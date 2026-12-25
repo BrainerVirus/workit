@@ -309,7 +309,7 @@ export function YtrackPathsLines({
   );
 }
 
-export function SummaryScreen({ draft, dispatch }: ScreenProps): JSX.Element {
+export function SummaryScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.Element {
   const policy = effectivePolicy(draft.values);
   // WZ-08: the summary renders the authoritative preview (read-only) — the
   // exact mutations Apply would perform. Malformed setup state (WZ-06)
@@ -417,6 +417,7 @@ export function SummaryScreen({ draft, dispatch }: ScreenProps): JSX.Element {
       {canApply ? (
         <Box flexDirection="column" gap={0}>
           <Text bold>Will apply:</Text>
+          {cliLine && <Text>{cliLine}</Text>}
           {mutationRows(preview.mutations).map((row) => (
             <Text key={row.key}>{row.text}</Text>
           ))}

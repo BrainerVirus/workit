@@ -25,6 +25,7 @@ import { applyWizardBranchPolicy } from "./logic";
 import { logger } from "./diagnostics";
 import { createProgress, type Progress } from "./progress";
 import { createStyle, type Style } from "./style";
+import { applyInitCli, cliRows, planInitCli } from "./upgrade/init-cli";
 import { dropSignalListenersAddedSince, snapshotSignalListeners } from "./steps/ink-signals";
 
 // The interactive wizards (`workit init`, `workit uninstall`). This is the
@@ -78,7 +79,7 @@ function printMalformedBlocked(state: SetupState): void {
   }
 }
 
-export async function runInit() {
+export async function runInit({ withCli = true }: { withCli?: boolean } = {}) {
   // RL-01: a malformed config.json used to throw inside the wizard's initial
   // draft (createInitialDraft -> readConfig) and die via the
   // unhandledRejection/uncaughtException handler. Detect it before render and
@@ -98,10 +99,12 @@ export async function runInit() {
     // No clear-screen here: this is an error path for scripts and pipes, and
     // the guidance must stay readable in their captured output.
     console.log("workit init requires an interactive terminal (TTY).");
+    console.log("In a script: `workit init --yes` sets up every coding agent it finds.");
     for (const line of setupCompletionGuidance()) console.log(line);
     process.exit(1);
   }
   const progress = initProgress();
+  const cli = withCli ? planInitCli() : null;
   logger.info(EVENT.installSteps, { step: "wizard_start" });
   const exits: Array<{ complete: boolean; values?: SetupValues }> = [];
   let done: () => void = () => {};
@@ -114,6 +117,7 @@ export async function runInit() {
       // Live auto-detect: installed hosts preselect, registered ones are
       // tagged.
       detection={progress.runSync("Detecting installed hosts", () => detectHosts())}
+      cliLine={cli?.line}
       onExit={(complete, values) => {
         exits.push({ complete, values });
         done();
@@ -152,6 +156,8 @@ export async function runInit() {
       printMalformedBlocked(preview.state);
       process.exit(1);
     }
+    // The command first; a failure names its fix and the hosts go on.
+    const outcome = cli && (await applyInitCli(cli, { progress }));
     // Blocking: host installs spawn the host CLIs and the post-apply doctor runs
     // inside, so the sphere comes from the helper process, not an Ink timer.
     const result = progress.runSync(
@@ -163,7 +169,9 @@ export async function runInit() {
     // proposal→write helper right after the setup preview; its status line joins
     // the summary below. The shared seam builds the hermetic env, so runInit and
     // its test cannot drift.
-    let exitCode = result.exitCode;
+    let exitCode = outcome?.status === "failed" ? 1 : result.exitCode;
+    if (cli && outcome)
+      for (const row of cliRows(outcome, cli.linked, stdoutStyle())) console.log(row);
     if (exit.values.branchPolicy) {
       const policy = exit.values.branchPolicy;
       const bp = progress.runSync(

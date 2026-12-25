@@ -442,6 +442,8 @@ export async function applyUpgrade(
     handoff?: (cli: HostOutcome) => Promise<number | undefined>;
     /** Back up and remove the other CLI installs (the y/N answer); false prints their commands. */
     removeCopies?: boolean;
+    /** The caller sets up the hosts next: a CLI that PATH does not reach yet is no failure. */
+    hostsFollow?: boolean;
   } = {},
 ): Promise<UpgradeResult> {
   const hosts: HostOutcome[] = [...plan.failed];
@@ -531,7 +533,7 @@ export async function applyUpgrade(
     let cli: HostOutcome;
     try {
       cli = await progress.run(
-        "Updating the CLI",
+        options.hostsFollow ? "Installing the CLI" : "Updating the CLI",
         () =>
           applyCli(
             plan.cli!,
@@ -541,7 +543,8 @@ export async function applyUpgrade(
             deps,
             options.removeCopies ?? false,
             // With no host in the plan the CLI is all that was asked for.
-            ![...plan.entries, ...plan.skipped, ...plan.failed].some((row) => row.host !== "cli"),
+            !options.hostsFollow &&
+              ![...plan.entries, ...plan.skipped, ...plan.failed].some((row) => row.host !== "cli"),
           ),
         statusOf,
         { signals: true },
