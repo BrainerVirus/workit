@@ -333,10 +333,12 @@ test("Given Spanish or Portuguese, Then no word of the panel is English", () => 
 type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
 type Listener = (event: any) => void;
 
+let windowCount = 0;
 /** What the app saves over a restart. */
 type Saved = Record<string, unknown>;
 /** The app: its services as far as the part uses them, and what it draws. */
-const app = (saved: Saved = {}) => {
+/** `memory`: what the windows of one app share, until it ends. */
+const app = (saved: Saved = {}, memory: Saved = {}) => {
   const listeners: [string, Listener][] = [];
   const slots: Record<string, (view: unknown, props: unknown) => Node | null> = {};
   const popovers: Record<string, (view: unknown, props: unknown) => Node> = {};
@@ -354,6 +356,7 @@ const app = (saved: Saved = {}) => {
     Get: () => values[name] ?? initial,
     Set: (next: unknown) => void (values[name] = structuredClone(next)),
     Version: () => JSON.stringify(values[name]),
+    Changed: signal(`store-${name}`),
   });
   const sessionValue = (values: Saved) => (name: string, initial: unknown) => {
     const all = (): Saved => (values[name] ?? {}) as Saved;
@@ -430,7 +433,7 @@ const app = (saved: Saved = {}) => {
       /** It changes nothing on a card that it does not know. */
       UpdateAttachment: (id: string) => is.cards.includes(id),
     },
-    Store: { Memory: value({}), Value: value(saved), SessionValue: sessionValue(saved) },
+    Store: { Memory: value(memory), Value: value(saved), SessionValue: sessionValue(saved) },
     App: {
       Locale: () => "en",
       ReducedMotion: () => is.reduced,
@@ -446,7 +449,11 @@ const app = (saved: Saved = {}) => {
     Layout: { Focus: note("focus") },
     Popover: { Open: note("open"), Close: note("close") },
     Toast: { Info: note("toast") },
-    System: { OpenExternal: note("browser"), CopyText: note("copy") },
+    System: {
+      RandomId: () => `window-${++windowCount}`,
+      OpenExternal: note("browser"),
+      CopyText: note("copy"),
+    },
   };
   const node =
     (kind: string) =>
@@ -500,6 +507,7 @@ const app = (saved: Saved = {}) => {
       SetText: (text: string) => void (editor.text = text),
     }),
     FocusChanged: signal("window-active"),
+    Disposing: signal("disposing"),
     AddSlot: ({ at, render }: { at: string; render: (typeof slots)[string] }) => {
       slots[at] = render;
     },
@@ -932,6 +940,7 @@ test("Given an agreed question, When the person goes to another page and back or
   expect(before).toEqual([]);
   const again = big(dataOf(), saved);
   again.is.filled = true;
+  again.pass(1);
   for (const each of [host, again]) {
     // Only the person can take that card out now, and the row says so.
     expect(shown(each)).toStartWith(
@@ -957,6 +966,95 @@ test("Given a message box that is empty only while a session comes, Then an agre
   host.is.filled = true;
   host.pass(3);
   expect(shown(host)).toContain("Needs you | 1 |");
+});
+
+/** Two windows of one app on one session; only the first has the card. */
+const twoWindows = async (saved: Saved = {}) => {
+  const memory: Saved = {};
+  const [one, two] = [app(saved, memory), app(saved, memory)];
+  one.message("ses_a", dataOf());
+  for (const host of [one, two]) host.pass(1);
+  press(one.draw("ses_a"), "Agree");
+  await settle();
+  for (const host of [two, one]) host.pass(2);
+  return { one, two, memory };
+};
+const sendIn = (host: Host): void => {
+  host.is.filled = false;
+  host.is.cards = [];
+  void host.fire("submitted", { sessionId: "ses_a" });
+  host.pass(2);
+};
+
+test("Given two windows on one session, When only one has the card, Then the other says where it is, and neither its empty box nor its own message ends the mark; sent or closed, the one with the card does", async () => {
+  for (const by of ["sent", "closed"]) {
+    const { one, two } = await twoWindows();
+    expect(shown(two)).toStartWith("Release 2.4.0? | In your message in another window | Change");
+    two.is.filled = true;
+    two.pass(1);
+    sendIn(two);
+    point(two);
+    for (const host of [one, two]) expect(shown(host), by).toContain("Needs you | 1 |");
+    expect(shown(one)).toContain("Take back");
+    if (by === "sent") {
+      sendIn(one);
+      expect(shown(two)).toStartWith("Change the lab password");
+    } else {
+      await one.fire("disposing", "window-close");
+      expect(shown(two)).toStartWith("Release 2.4.0? | yes, today | Agree");
+      expect(shown(two)).toContain("Needs you | 2 |");
+    }
+  }
+});
+
+test("Given two windows, When the one without the card closes, Then the mark stays", async () => {
+  const { one, two } = await twoWindows();
+  await two.fire("disposing", "window-close");
+  one.pass(2);
+  expect(shown(one)).toContain("Take back");
+});
+
+test("Given an app with two windows that starts again, Then the mark goes with the window whose box has something, in either order, and ends with its message", async () => {
+  for (const cardFirst of [true, false]) {
+    const saved = {};
+    const before = await twoWindows(saved);
+    for (const host of [before.one, before.two]) await host.fire("disposing", "quit");
+    const memory: Saved = {};
+    const [card, other] = [app(saved, memory), app(saved, memory)];
+    card.is.filled = true;
+    card.message("ses_a", dataOf());
+    for (const host of cardFirst ? [card, other] : [other, card]) {
+      host.draw("ses_a");
+      host.pass(2);
+    }
+    sendIn(other);
+    for (const host of [card, other]) expect(shown(host)).toContain("Needs you | 1 |");
+    expect(shown(card)).toContain("remove its card there");
+    sendIn(card);
+    expect(shown(other)).toStartWith("Change the lab password");
+  }
+});
+
+test("Given a mark of a window that is gone, Then it ends when the only window has an empty box, or after a day", async () => {
+  const saved = {};
+  const before = await twoWindows(saved);
+  for (const host of [before.one, before.two]) await host.fire("disposing", "quit");
+  const old = structuredClone(saved);
+  const only = big(dataOf(), saved);
+  only.pass(2);
+  expect(shown(only)).toContain("Needs you | 2 |");
+  const memory: Saved = {};
+  const [one] = [app(old, memory), app(old, memory)];
+  one.message("ses_a", dataOf());
+  one.draw("ses_a");
+  one.pass(2);
+  expect(shown(one)).toContain("Needs you | 1 |");
+  const later = app(old, memory);
+  later.pass(25 * 60 * 60, "ses_b");
+  later.message("ses_a", dataOf());
+  later.draw("ses_a");
+  later.pass(2);
+  expect(shown(later)).toContain("Needs you | 2 |");
 });
 
 test("Given questions that came while the person was on another page, When they come back to the same session, Then they are there at once", async () => {
@@ -1086,6 +1184,14 @@ test("Given a word longer than the row, an address say, Then it has places to br
   // Marked with the pointer it would be copied with those places: a button copies it without.
   for (const { text: drawn, props } of all(host.draw("ses_a")))
     if (drawn?.includes("\u200B")) expect(props.selectable).toBe(false);
+  const copy = all(host.draw("ses_a")).find(({ props }) => props.label === "Copy")!;
+  // On one line with the other buttons.
+  const line = all(host.draw("ses_a")).find(({ children }) => children.includes(copy))!;
+  expect(line.children.map(({ props }) => props.text ?? props.label)).toEqual([
+    "Copy",
+    "Agree",
+    "Reply",
+  ]);
   press(host.draw("ses_a"), "Copy");
   expect(host.did).toEqual([["copy", `${address}\n${address}`]]);
   press(host.draw("ses_a"), "Agree");
@@ -1605,7 +1711,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "00798cf46cc9733f09fb90769d5321ce05d16087d5b6aa6430d390f620409de7";
+const HASH = "c1ceef463d5b79cdd3231176c98ddd3805fd9dae34e1f8f5f3039b333d713f84";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

@@ -29,8 +29,13 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
   The mark is kept with the session, over other pages and restarts, until the message is sent, so an answer is never in it twice. A card taken out by hand is noticed when the pointer comes to the
   panel, or when the message box is empty. After another page or a restart the app gives its cards new ids and tells nobody: then only the person can take that card out, and the row says so instead of "Take back".
-  One that is answered elsewhere meanwhile says that too.
-  A count that is no plain number ("1/3") is never changed by the part.
+  If they do, while other words are in the box, the row stays agreed until the message is sent or the box is empty: the app has no way to list the cards or to learn their new ids.
+- **Several windows.** Each has a message box of its own for a session, so a mark names the windows that may have its card, and only those end it: by the message, an empty box, the card taken out, or by closing, since a
+  closed window's box is gone. The others show "In your message in another window". An app that quits brings its windows and boxes back: then the mark goes to each window whose box has something in it when the session
+  first comes on its screen. A mark without any window ends when the only one has an empty box, or after 24 h. A window in the background may show the change only when it is drawn next; a press there adds nothing.
+  One limit: with two windows after a restart, where only the one without the card was opened on the session and had words of its own, its message ends the mark.
+- **Counts.** One that is no plain number ("1/3") is never changed by the part.
+- **Answered elsewhere** while its card waits: the row says so and keeps its mark as long as the card.
 - **No secrets.** Every text loses tokens, passwords and addresses with codes where the state is built (`catch-up.ts`), so also those of old rows, in the panel, the terminal, the notices, the recap and `--json`.
   Titles, names, branches and addresses lose only what is a token by its form: the rule for sentences would also mask "token refresh" (14 of 1186 commit titles here).
 - **Long words** get places to break at every 8 letters, on the screen only. Names, states and links are cut at 160 points.
