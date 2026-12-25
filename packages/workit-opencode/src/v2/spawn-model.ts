@@ -18,6 +18,7 @@ import {
   resolveRoleModel,
   resolveRoleModels,
   roleForAgentType,
+  sessionModel,
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
@@ -212,6 +213,16 @@ const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string 
   }
 };
 
+/** The model of the session's last answer, or null. */
+const lastModel = async (port: ChildPort, sessionID: string): Promise<string | null> => {
+  try {
+    const messages = (await port.messages(sessionID)).map(recordOf);
+    return modelKey(messages.findLast((one) => one.type === "assistant")?.model);
+  } catch {
+    return null;
+  }
+};
+
 /**
  * A background subagent's launch completes at once, so its death arrives as
  * its own `session.execution.failed` event: when that error is a usage limit,
@@ -232,7 +243,9 @@ export const observeChildLimit = async (
     if (typeof sessionID !== "string" || typeof message !== "string") return;
     const child = await port.getSession(sessionID);
     if (!child || !sameWorkspace(root, child.directory)) return;
-    const model = modelKey(child.model);
+    // A session on the default model names none: the failed request does, or the last answer.
+    const model =
+      modelKey(child.model) ?? sessionModel(sessionID) ?? (await lastModel(port, sessionID));
     const held = model ? exhaustionFor(model, "opencode") : null;
     const seen = recordUsageLimit(message, {
       cwd: root,
