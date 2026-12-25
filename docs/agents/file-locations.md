@@ -56,7 +56,7 @@ imported once on the CLI's first open and deleted
 | `hook-runs/` | written by hooks, read by `workit doctor` | file | none needed: one per host and event |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
 | `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |
-| `requests/` | hooks and CLI (`requests-texts.ts`) | file: one dir per repository, 0700 and 0600, with the user's own words while `requests` is on: `<message>.txt`, `<item>.open` and `.closed`, `<host>.unread`, `store` ([requests.md](../specs/requests.md#what-is-sent-and-what-is-kept)) | at each kept message, in every repository: 14 days, an open request's words while it is open, all of a repository that is gone; `workit requests --forget` and `requests: off` remove the dir |
+| `requests/` | hooks and CLI (`requests-texts.ts`) | file: one dir per repository, 0700 and 0600, with the user's own words while `requests` is on: `<message>.txt`, `<item>.open` and `.closed`, `<host>.unread`, `store` ([requests.md](../specs/requests.md#what-is-sent-and-what-is-kept)) | at a session start, each kept message, `workit gc`, `requests` and `doctor`, in every repository: 14 days, an open request's words while it is open, all of a repository that is gone; `workit requests --forget` and `requests: off` remove the dir |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
 ### The account home (grants)

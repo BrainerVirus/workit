@@ -17,7 +17,7 @@ import {
   type ReadMessage,
 } from "@workit-dev/core/src/requests";
 import { endRequests } from "@workit-dev/core/src/hooks/requests";
-import { eraseAll } from "@workit-dev/core/src/requests-texts";
+import { endOld, eraseAll } from "@workit-dev/core/src/requests-texts";
 import { emit, fail, ok, type Io } from "../output";
 
 const USAGE = "workit requests [--all] | --review | --drop <id> | --forget [<id>] [--json]";
@@ -149,6 +149,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (values.drop !== undefined) return drop(io, values.drop.trim());
   if (values.forget) return forget(io, positionals[0]?.trim());
   endRequests(io.env);
+  endOld(io.env);
   if (values.review) return review(io);
   const read = readRequests(io.cwd, { env: io.env });
   if (!read.ok) return emit(io, fail(read.code, read.error));

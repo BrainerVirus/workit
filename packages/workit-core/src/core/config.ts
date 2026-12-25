@@ -473,6 +473,22 @@ export const requestsSetting = (
   return { mode: config?.requests ?? "off", models: config?.requestsModels ?? {} };
 };
 
+/**
+ * What config.json itself says of `requests`: `off` only in those words, `damaged`
+ * when it is there and cannot be read. What was kept is erased for the first alone.
+ */
+export const requestsSaid = (dir?: string): "off" | "damaged" | "other" => {
+  const file = path.join(dir ?? configDir(), "config.json");
+  if (!existsSync(file)) return "other";
+  try {
+    const said: unknown = JSON.parse(readSafe(file) ?? "");
+    if (!isConfigObject(said)) return "damaged";
+    return (said as { requests?: unknown }).requests === "off" ? "off" : "other";
+  } catch {
+    return "damaged";
+  }
+};
+
 /** Set `catchUp` in config.json, keeping every other key; throws when it cannot. */
 export const writeCatchUpMode = (mode: CatchUpMode): void => {
   const file = path.join(configDir(), "config.json");

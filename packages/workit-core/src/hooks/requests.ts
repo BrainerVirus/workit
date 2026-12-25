@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { requestsSetting } from "../core/config";
+import { requestsSaid, requestsSetting } from "../core/config";
 import { asksForSecret, redactProse, talksOfSecret } from "../forge/redact";
 import { appendHookObserved, type StoredRow } from "../ledger";
 import { requestRows } from "../ledger-queries";
@@ -112,10 +112,10 @@ const write = (input: HookInput, at: PersonSession, row: Row): boolean =>
 const digest = (...parts: string[]): string =>
   createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 12);
 
-/** The setting is off: what was kept goes, in every repository of this machine. Never throws. */
+/** config.json says off: what was kept goes, in every repository of this machine. Never throws. */
 export function endRequests(env?: NodeJS.ProcessEnv): void {
   try {
-    if (requestsSetting().mode === "off") eraseAll(env);
+    if (requestsSaid() === "off") eraseAll(env);
   } catch {
     // The next one that sees the setting tries again.
   }
@@ -241,12 +241,17 @@ const claim = (file: string): boolean => {
 };
 
 /** The open requests the small model may change or drop: the session's own first, then the newest of the others. */
-const openFor = (rows: readonly StoredRow[], { session, store }: PersonSession) => {
+const openFor = (
+  rows: readonly StoredRow[],
+  { session, store }: PersonSession,
+  message: string,
+): PersonRequest[] => {
   const now = Date.now();
   const open = requestsIn(rows, wordsAt(store))
     .filter(
-      ({ state, at, erased }) =>
-        state === "asked" && !erased && now - Date.parse(at) < OPEN_DAYS_MS,
+      // What this message asked for itself, before a crash, is not open to it.
+      ({ state, at, erased, message: asked }) =>
+        asked !== message && state === "asked" && !erased && now - Date.parse(at) < OPEN_DAYS_MS,
     )
     .toReversed();
   const own = open.filter((each) => each.session === session);
@@ -300,7 +305,7 @@ export function nextRequestReading(
       return null;
     }
     const { message, text } = next;
-    const open = openFor(rows.value, at);
+    const open = openFor(rows.value, at, message);
     const prompt = promptFor(text, open, answerEnd(answers.get(message)));
     return { message, system: REQUESTS_SYSTEM, prompt };
   } catch {
@@ -402,7 +407,7 @@ const takenFrom = (
   rows: readonly StoredRow[],
   at: PersonSession,
 ): { taken: { row: Row; item: string; said: Said }[]; refused: number } | null => {
-  const open = openFor(rows, at);
+  const open = openFor(rows, at, message);
   const read = linesOf(answer, text, new Set(open.map(({ id }) => id)));
   if (!read) return null;
   const taken = read.lines.map(({ kind, id, words: whole }, nth) => {

@@ -258,9 +258,10 @@ Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests b
   for another one the model you name in `requestsModels`. OpenCode does not mark pasted text, so there a paste without `>` is sent.
 - **What each message costs.** About 700 tokens: some $0.0001 with Haiku 5.5, on your plan or your key. A paid model never reads for a free session.
 - **What is kept, and where.** On this machine, in Workit's state folder (`requests/`), in files that only you can read: each message for 14 days, and the words of a request
-  while it is open and 14 days after it is closed. The ledger only gets ids and times, no word of yours.
+  while it is open and 14 days after it is closed. What has ended is deleted when a session starts, at your next message, and by `workit gc`, `workit requests` and
+  `workit doctor`. The ledger only gets ids and times, no word of yours.
 - **How to erase it.** `workit requests --forget` erases all of it at once, in every repository on this machine, and `--forget <id>` one request with the messages it stood in.
-  Setting `requests` to `off` erases all of it at your next message. What is gone shows as "(erased)".
+  Setting `requests` to `off` erases all of it at your next message; a `config.json` that cannot be read erases nothing. What is gone shows as "(erased)".
 - **Passwords.** Workit masks what it knows as a secret and leaves out a message that seems to hold a password, a key, a code or a pin. That is a help and no
   guarantee: one written in a way it does not know is kept like any other word until you erase it.
 

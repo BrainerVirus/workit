@@ -41,7 +41,7 @@ import {
   reviewRequests,
   whyNotRead,
 } from "@/packages/workit-core/src/requests";
-import { eraseAll, wordsIn } from "@/packages/workit-core/src/requests-texts";
+import { endOld, eraseAll, wordsIn } from "@/packages/workit-core/src/requests-texts";
 import { expectMod } from "@/packages/workit-core/src/hooks/requests-mod";
 
 const dirs: string[] = [];
@@ -613,4 +613,71 @@ test("Given request rows, Then the list of the work's steps does not show them",
   says(cwd, "add a menu", 'Asked: "add a menu"');
   const steps = listedRows(cwd, { last: 10 });
   expect(steps.ok && steps.value.rows).toEqual([]);
+});
+
+test("Given a config.json that is damaged, missing or says another word, Then nothing is read and nothing is erased", () => {
+  const cwd = repo();
+  says(cwd, "add a menu", 'Asked: "add a menu"');
+  const file = path.join(process.env.WORKIT_CONFIG!, "config.json");
+  for (const text of ['{"requests": "off"', "", "[]", '{"requests":"later"}', "{}", null]) {
+    if (text === null) rmSync(file);
+    else writeFileSync(file, text);
+    expect(noteRequestMessage(at(cwd), "add a footer")).toBeNull();
+    endRequests();
+    expect(everything(), String(text)).toContain("add a menu");
+  }
+  writeFileSync(file, "{");
+  expect(whyNotRead(cwd).join()).toContain("config.json cannot be read");
+  configure({ requests: "off" });
+  endRequests();
+  expect(everything()).toBe("");
+});
+
+test("Given words past their end, When a session starts, Then they are erased in every repository", () => {
+  const [one, two] = [repo(), repo()];
+  says(one, "add a menu", "NONE");
+  setSystemTime(Date.now() + 15 * DAY);
+  expect(endOld(process.env, { dryRun: true })).toBe(1);
+  expect(everything()).toContain("add a menu");
+  const event = {
+    cwd: two,
+    session_id: "ses_b",
+    hook_event_name: "SessionStart",
+    source: "startup",
+  };
+  expect(dispatchHook(claudeCodeAdapter, { ...event, transcript_path: "" }, {}).error).toBeNull();
+  expect(everything()).not.toContain("add a menu");
+});
+
+test("Given a folder whose store file is just being written, Then it is left until its end", () => {
+  const cwd = repo();
+  const dir = messages(cwd);
+  mkdirSync(dir, { recursive: true });
+  for (const half of [null, "", cwd.slice(1, 9)]) {
+    if (half !== null) writeFileSync(path.join(dir, "store"), half);
+    endOld();
+    expect(existsSync(dir), String(half)).toBe(true);
+  }
+  setSystemTime(Date.now() + 15 * DAY);
+  endOld();
+  expect(existsSync(dir)).toBe(false);
+});
+
+test("Given a message read again after its request row and before its read row, Then its words stay", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  const file = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+  noteRequestMessage(input, "add a dark mode toggle");
+  const { message } = nextRequestReading(input)!;
+  const answer = { text: 'Asked: "add a dark mode toggle"' };
+  takeRequests(input, message, answer);
+  // As if the process had died before its last row.
+  const rows = readFileSync(file, "utf8").split("\n");
+  writeFileSync(file, `${rows.filter((row) => !row.includes("request.read")).join("\n")}`);
+  const again = nextRequestReading(input)!;
+  expect(again.message).toBe(message);
+  // Its own request is not one that it may join, change or drop.
+  expect(again.prompt).toContain("Open items: none");
+  takeRequests(input, message, answer);
+  expect(requests(cwd).map(({ words }) => words)).toEqual(["add a dark mode toggle"]);
 });

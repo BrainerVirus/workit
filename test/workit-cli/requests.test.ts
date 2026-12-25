@@ -50,6 +50,7 @@ const filled = (): string => {
   mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
   const dir = wordsOf(root);
   mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "store"), path.join(root, ".git", "workit"));
   const typed = {
     a1: "add a menu\nand a footer",
     a2: "thanks",
@@ -159,4 +160,20 @@ test("Given the setting off, Then the list says that nothing is read, and what w
   configure("off");
   expect((await run(root)).out).toContain("off: nothing is read until");
   expect(existsSync(path.join(root, "state", "requests"))).toBe(false);
+});
+
+test("Given words past their end, Then the list and gc erase them, and a dry run does not", async () => {
+  for (const verb of [["requests"], ["gc"]]) {
+    const root = filled();
+    setSystemTime(Date.now() + 15 * 86_400_000);
+    const file = path.join(wordsOf(root), "a2.txt");
+    const call = (...args: string[]) =>
+      main(args, { cwd: root, env: envOf(root), stdout: () => {}, stderr: () => {} });
+    await call("gc", "--dry-run");
+    expect(existsSync(file)).toBe(true);
+    await call(...verb);
+    expect(existsSync(file), verb.join()).toBe(false);
+    expect((await run(root)).out).toContain("add a menu");
+    setSystemTime();
+  }
 });

@@ -2,7 +2,7 @@
 // and what is open, worked out from them at each read. The hooks write the rows
 // (hooks/requests.ts); `workit requests` shows them and drops one with `--drop`.
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
-import { requestsSetting } from "./core/config";
+import { requestsSaid, requestsSetting } from "./core/config";
 import { requestRows } from "./ledger-queries";
 import {
   eraseRequest,
@@ -78,7 +78,9 @@ const standing = (rows: readonly StoredRow[]): readonly StoredRow[] => {
 
 /** The words of a request: the newest that asked or changed it, and those before. */
 const wordsNow = (said: readonly Said[]): Pick<PersonRequest, "words" | "before" | "erased"> => {
-  const own = said.filter(({ kind }) => kind === "asked" || kind === "changed");
+  const asked = said.filter(({ kind }) => kind === "asked" || kind === "changed");
+  // Those that joined it say the same.
+  const own = asked.length ? asked : said.filter(({ kind }) => kind === "again");
   const words = own.at(-1)?.words;
   if (words === undefined) return { words: ERASED, erased: true };
   const before = own.slice(0, -1).map((each) => each.words);
@@ -257,6 +259,8 @@ export const whyNotRead = (
   cwd: string,
   { configDir, env }: { configDir?: string; env?: Env } = {},
 ): string[] => {
+  if (requestsSaid(configDir) === "damaged")
+    return ["nothing is read: config.json cannot be read; what was kept stays"];
   if (requestsSetting(configDir).mode === "off")
     return ['off: nothing is read until "requests": "silent" is in config.json'];
   const dir = wordsIn(cwd, env);

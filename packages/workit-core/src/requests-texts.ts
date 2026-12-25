@@ -9,6 +9,7 @@
 // A new file has an end from the start: `.open` comes last, once the row stands.
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./core/safe-write";
 import { folderSlug, stateDir } from "./core/workit-paths.mjs";
 import { resolveStore } from "./store/paths";
 
@@ -60,21 +61,43 @@ const isOver = (file: string): boolean => {
 
 const writeOwn = (file: string, text: string): void => {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(file, text, { mode: 0o600 });
+  // Whole or not at all: another process may read it now.
+  writeFileAtomic(file, text, 0o600);
   begin(file);
 };
 
-/** Removes, in every repository, what is past its end or whose repository is gone. */
-export const endOld = (env: Env = process.env): void => {
+/**
+ * Removes, in every repository, what is past its end or whose repository is gone;
+ * how many files that are, or with `dryRun` would be. Never throws.
+ */
+export const endOld = (env: Env = process.env, { dryRun = false } = {}): number => {
+  let ended = 0;
+  const end = (file: string, count = 1): void => {
+    try {
+      if (!dryRun) remove(file);
+      ended += count;
+    } catch {
+      // The next one tries again.
+    }
+  };
   const root = rootOf(env);
   for (const each of names(root)) {
     const dir = path.join(root, each);
+    const files = names(dir);
     const store = read(path.join(dir, STORE));
-    if (store === null ? isOver(dir) : !fs.existsSync(store)) remove(dir);
-    for (const name of names(dir))
-      if ([TEXT, CLOSED].some((ending) => name.endsWith(ending)) && isOver(path.join(dir, name)))
-        remove(path.join(dir, name));
+    // Without the name of its store, or with half of it, it is being made, or a crash left it.
+    if (store && path.isAbsolute(store) ? !fs.existsSync(store) : isOver(dir))
+      end(dir, files.length);
+    else
+      for (const name of files)
+        // Also what a crash left of a write.
+        if (
+          ![STORE, OPEN, UNREAD].some((ending) => name.endsWith(ending)) &&
+          isOver(path.join(dir, name))
+        )
+          end(path.join(dir, name));
   }
+  return ended;
 };
 
 /** Keeps the words of a message, for the repository with the store `store`. */
@@ -114,11 +137,12 @@ const writeWords = (dir: string, item: string, said: readonly Said[]): void => {
 };
 
 /** Adds what a message said of a request, before the ledger has the row. */
-export const addWords = (dir: string, item: string, said: Said): void =>
-  writeWords(dir, item, [
-    ...requestWords(dir, item).filter(({ message }) => message !== said.message),
-    said,
-  ]);
+export const addWords = (dir: string, item: string, said: Said): void => {
+  const before = requestWords(dir, item);
+  // Read once more after a crash, the message that asked for it does not only repeat it.
+  if (said.kind === "again" && before.some(({ message }) => message === said.message)) return;
+  writeWords(dir, item, [...before.filter(({ message }) => message !== said.message), said]);
+};
 
 /** Closes and opens the files as the requests are: `open` has the items of the open ones. */
 export const settleWords = (dir: string, open: ReadonlySet<string>): void => {

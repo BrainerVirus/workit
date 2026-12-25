@@ -58,6 +58,7 @@ import { overviewOnReturn } from "./catch-up-show";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
 import { expectMod } from "./requests-mod";
+import { endOld as endOldWords } from "../requests-texts";
 import {
   forgetNote,
   openAsksNote,
@@ -354,6 +355,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
       reapAtStart(input.cwd);
+      endOldWords();
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
       if (event.source !== "startup") forgetNote(input);

@@ -61,9 +61,9 @@ On OpenCode the host must list the model for that provider. On Claude Code a ses
 - **Kept in the ledger**, for good: that there was a message or a request, its id, state, time and session. No word, and no id made from the words.
 - **Kept in files**, `<state>/requests/<repository>/`, on this machine, readable by the user alone (0700, 0600): a message for 14 days; the words of a request for as long as it is
   open and 14 days after it is closed. A file has its end from the start and loses it only once the ledger has the open request, so a crash leaves none without one. The end is
-  carried out at the next kept message in any repository; until then nothing shows it. When a repository is gone, its words go too.
+  carried out in all repositories when a session starts, at each kept message, and by `workit gc`, `workit requests` and `workit doctor`; until then nothing shows it. When a repository is gone, its words go too.
 - **Erased**: `workit requests --forget` at once, in all repositories of this machine; `--forget <id>` the words of one request and of the messages it stood in; `requests: off` all
-  of it, at the next message or `workit requests`. A row whose words are gone reads "(erased)".
+  of it, at the next message or `workit requests`. Only a `config.json` that says `off` erases: with a damaged or missing one nothing is read and nothing is erased. A row whose words are gone reads "(erased)".
 - Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds the usual forms and no more.
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.

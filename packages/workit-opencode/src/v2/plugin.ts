@@ -72,6 +72,7 @@ import { childStillRuns, createStopControl, lastAssistantText, runInProgress } f
 import { registerCommands, registerSkills } from "./registry";
 import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
+import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
@@ -739,6 +740,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.created") endOldWords();
           if (event.type === "session.revert.staged")
             void requests.revert(event.data.sessionID, "staged");
           if (event.type === "session.revert.cleared")
