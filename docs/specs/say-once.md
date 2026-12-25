@@ -84,7 +84,9 @@ So what is kept is strict, and what is **shown** is loose (`twinsOf` in `needs-l
 
 Two that say themselves that they differ never share a row, whatever their titles: another number, version, unit or name in code marks (one that has none does not differ by it), a "not" in what only one of them asks, or opposite words (above and below, before and after, with and without, keep and delete). A guess (`?`) always stands alone.
 
-A row has the newest words first, and under them each other wording with its id. It never says that they are one question, since nobody knows: "License: for the CLI?" and "License: for the server?" stand in one row too, and both can be read. The counts of **Needs you** are rows. Where a text is cut and would lose what tells it from another open one, its start is shortened instead: "Cleanup: should the… 30 days?" beside "Cleanup: should the… 90 days?" (`cutApart`).
+Nor do two whose recommendations differ: "License: which one for the CLI? (I recommend: Apache)" and the same for the server with MIT are two questions, and to agree with a row has to mean one thing. The rule of titles needs this, since it looks at nothing but the title. The recommendations have to be the same words, but for articles, case and marks, or one of the items has none.
+
+A row has the newest words first, and under them each other wording with its id. It never says that they are one question, since nobody knows: "License: for the CLI?" and "License: for the server?" with one recommendation stand in one row too, and both can be read. The counts of **Needs you** are rows. Where a text is cut and would lose what tells it from another open one, its start is shortened instead: "Cleanup: should the… 30 days?" beside "Cleanup: should the… 90 days?" (`cutApart`).
 
 **The agent's note has no rows.** Each id stands with its own words. With one wording for two ids an agent took the person's answer to one question for both, and closed the other. The room of the note is shared by ids; the ones the agent was told before come in one short line, also with their words, and what does not fit is counted without its id.
 
@@ -206,7 +208,15 @@ A looser match in what is kept came next (`a75db85d`) and failed a second bench 
 | 406 real lists of 30 days: pairs of items of one list that stand in one row | 0 of 547 |
 | One talk of 8 turns on Haiku, live | nothing lost or wrongly closed; one question in two rows ("Give the command name …", "Choose the command name …"). Such a verb is manner of asking since; the same talk read again has one row |
 
-A third bench (`6cda810c`) failed on the note. In 10 talks two different questions stood in one row and the person answered one: in 5 of them the agent closed the other too, since the note had one wording beside both ids. With each id in its own words, 0 of the same 10 talks. That was a trial copy; the note here adds words to the ids told before, and has not been run on a model. In 12 talks of 8 turns nothing was lost or wrongly closed, and 2 showed one question in two rows. All 26 stored talks of the two benches read again with the rules above: 1 has a question in two rows (two Portuguese ones about comments), and 0 of 547 pairs of the real lists share a row.
+A third bench (`6cda810c`) failed on the note. In 10 talks two different questions stood in one row and the person answered one: in 5 of them the agent closed the other too, since the note had one wording beside both ids. With each id in its own words, 0 of the same 10 talks. That was a trial copy; the note here adds words to the ids told before, and has not been run on a model. In 12 talks of 8 turns nothing was lost or wrongly closed, and 2 showed one question in two rows. The 26 stored talks of the two benches, read again:
+
+| | without the rule of recommendations | with it |
+| --- | --- | --- |
+| 14 talks of the second bench with a question in two rows | 0 | 4 |
+| 12 talks of the third | 1 | 2 |
+| Pairs of items of one real list in one row | 0 of 547 (406 lists) | 0 of 549 (425 lists) |
+
+So the rule costs more than the bar allows for the nuisance (6 of 26, and 1 in 8 is the bar): a model that tells a question again also words its recommendation anew ("the project name, lowercase", "the project name, lowercase, no spaces"). It was taken for what a row then means. No question is lost by it.
 
 Not tried on a model: Claude Code and Codex with a person at them. For these there are the tests of the hooks.
 

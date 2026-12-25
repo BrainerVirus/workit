@@ -261,14 +261,20 @@ const apart = (a: string, b: string): boolean => {
   );
 };
 
-type Listed = Pick<OpenAsk, "text" | "session" | "via" | "at" | "saidAt">;
+type Listed = Pick<OpenAsk, "text" | "recommend" | "session" | "via" | "at" | "saidAt">;
+
+/** Two recommendations are two questions: to agree with a row has to mean one thing. */
+const advisesOther = (a: Listed, b: Listed): boolean => {
+  const [one, two] = [a, b].map(({ recommend = "" }) => wordsOf(recommend.toLowerCase()).join(" "));
+  return one !== "" && two !== "" && one !== two;
+};
 
 /**
  * The open items as the rows that the person reads: those of one session that may
  * be about one thing stand together, the newest words first. Only the view is
  * loose. Each keeps its own id and closes by it, so two different questions in a
  * row are both there to read and none is lost. A guess stands alone, and so does
- * what is `apart` from any other of the row.
+ * what is `apart` from any other of the row, or has another recommendation.
  */
 export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   const rows: T[][] = [];
@@ -281,7 +287,7 @@ export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
               each[0].via !== "text" &&
               each[0].session === ask.session &&
               each.some(({ text }) => twins(text, ask.text)) &&
-              !each.some(({ text }) => apart(text, ask.text)),
+              !each.some((one) => apart(one.text, ask.text) || advisesOther(one, ask)),
           );
     if (row) row.unshift(ask);
     else rows.push([ask]);

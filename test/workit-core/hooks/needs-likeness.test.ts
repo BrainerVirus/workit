@@ -199,3 +199,19 @@ test("Given long texts that differ only near the end, When they are cut, Then th
   expect(cutApart([`A ${"b ".repeat(40)}`, `C ${"b ".repeat(40)}`], 20)[0]).toMatch(/^A b b.*…$/u);
   expect(cutApart(["Same", "Same"], 40)).toEqual(["Same", "Same"]);
 });
+
+test("Given two items under one title, When their recommendations differ, Then each has its own row, also beside one that has none; the same one or none in one of them leaves one row", () => {
+  const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
+  const rows = (one?: string, two?: string) =>
+    rowsOf(item(cli, 1, { recommend: one }), item(server, 2, { recommend: two }));
+  expect(rows("Apache", "MIT")).toEqual([[cli], [server]]);
+  for (const [one, two] of [["MIT", "MIT"], ["MIT", "mit."], ["MIT"], [undefined, "MIT"], []])
+    expect(rows(one, two), `${one} / ${two}`).toEqual([[server, cli]]);
+  // The one without does not bring the two together.
+  const three = rowsOf(
+    item("License: which one?", 1),
+    item(cli, 2, { recommend: "Apache" }),
+    item(server, 3, { recommend: "MIT" }),
+  );
+  expect(three).toEqual([[cli, "License: which one?"], [server]]);
+});
