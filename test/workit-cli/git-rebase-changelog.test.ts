@@ -425,3 +425,27 @@ test.each(changelogForms)(
     }
   },
 );
+
+test("Given a changelog that is not UTF-8, When workit git rebase runs beside another entry, Then every byte is as git keeps it", async () => {
+  const repo = setup();
+  const file = path.join(repo.cwd, "CHANGELOG.md");
+  const text = (a: string, z: string) =>
+    Buffer.from(doc(["caf\u00e9", `b${a}`, "c", "d", "e", `f${z}`]), "latin1");
+  const commit = (branch: string, bytes: Buffer) => {
+    repo.git("switch", "-q", "-c", branch, "main");
+    writeFileSync(file, bytes);
+    repo.git("commit", "-q", "-am", `docs: ${branch}`);
+    repo.git("switch", "-q", "main");
+  };
+  writeFileSync(file, text("", ""));
+  repo.git("commit", "-q", "-am", "docs: latin");
+  repo.git("push", "-q", "origin", "main");
+  commit("feature/one", text("1", ""));
+  commit("feature/two", text("", "2"));
+  land(repo, "feature/one");
+  repo.git("switch", "-q", "feature/two");
+  const result = await run(["git", "rebase"], repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(readFileSync(file)).toEqual(text("1", "2"));
+  expect(repo.git("status", "--porcelain")).toBe("");
+});

@@ -247,7 +247,7 @@ export function movedEntries(text: string, other: string): string[] {
  * release; none in a changelog that Workit leaves to git.
  */
 export function enteredReleases(text: string, sides: string[]): string[] {
-  if (![text, ...sides].every(changelogLayout)) return [];
+  if (!sides.every(changelogLayout)) return [];
   const known = new Set(sides.flatMap((side) => placedEntries(side).map(({ place }) => place)));
   return placedEntries(text)
     .filter(({ section, place }) => section !== "unreleased" && !known.has(place))

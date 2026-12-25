@@ -70,6 +70,28 @@ const FORMS: Form[] = [
     read: false,
     ...bare(["1.2.0\n-----", "1.1.0\n-----", "1.0.0\n-----"]),
   },
+  ...(
+    [
+      ["### Version 2.0.0", "### Version 2.2.0", "### Version 2.1.0", "### Version 2.0.0"],
+      ["### pkg@1.1.0", "### pkg@1.2.0", "### pkg@1.1.0", "### pkg@1.0.0"],
+      ["### 2026-02-01", "### 2026-03-01", "### 2026-02-01", "### 2026-01-01"],
+      ["**1.1.0**", "**1.2.0**", "**1.1.0**", "**1.0.0**"],
+      ["1.1.0 in plain text", "1.2.0", "1.1.0", "1.0.0"],
+    ] as const
+  ).map(([name, ...heads]) => ({
+    name,
+    read: false,
+    ...bare([...heads], KEEP, "## Unreleased\n"),
+  })),
+  {
+    // Its releases hold plain entries, and no group anywhere.
+    name: "### Version 4.0.0 (2018-01-28) ###, as js-tokens",
+    read: false,
+    top: "## Unreleased\n",
+    next: "### Version 5.0.0 (2019-01-01) ###",
+    history:
+      "### Version 4.0.0 (2018-01-28) ###\n\n- Added: Support for ES2018.\n\n\n### Version 3.0.2 (2017-06-28) ###\n\n- No code changes. Just updates to the readme.\n",
+  },
   {
     name: "no Unreleased at all",
     read: false,

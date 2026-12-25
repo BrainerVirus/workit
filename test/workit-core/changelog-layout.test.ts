@@ -17,7 +17,12 @@ test("Given this repository's changelog, Then its layout is read and is the whol
 
 test.each([
   ["a shell comment in a code block", file("- run\n\n  ```sh\n  # install\n  ```\n")],
-  ["a rule under a blank line", file("- a\n\n---\n")],
+  [
+    "an introduction with a number, a picture and a comment",
+    file(
+      "In 4.3 it is faster.\n\n![Panel 2](a.webp)\n\n<!-- next -->\n### Fixed\n\n- a\n  more\n\n[x]: y\n",
+    ),
+  ],
   [
     "older releases under a heading of their own",
     file("- a\n", `${HISTORY}\n## Older releases\n\n- x\n`),
@@ -27,6 +32,13 @@ test.each([
 });
 
 test.each([
+  ["a rule under a blank line", file("- a\n\n---\n")],
+  ["bold text by itself", file("- new\n\n**1.0.0**\n\n- old\n")],
+  ["a title in plain text", file("1.0.0\nJanuary 2026\n\n### Added\n\n- old\n")],
+  ["text above entries without a group", file("First release\n\n- old\n")],
+  ["a group twice", file("### Fixed\n\n- a\n\n### Fixed\n\n- b\n")],
+  ["text in a group", file("### Fixed\n\nIn short.\n\n- a\n")],
+  ["a file that is not UTF-8", file("- caf\uFFFD\n")],
   ["a release heading in a code block", file("```md\n## [2.0.0]\n```\n")],
   ["a commented-out heading", file("<!--\n## [2.0.0]\n-->\n")],
   ["a code block that never ends", file("```\n- a\n")],

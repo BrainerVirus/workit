@@ -364,7 +364,11 @@ const withMergedUnreleased = (
   const released = new Map(
     [...releasedEntries(tAfter), ...releasedEntries(oAfter)].filter(([entry]) => !old.has(entry)),
   );
-  const { body, dropped, conflict } = mergeUnreleasedBody(bBody, oBody, tBody, released);
+  const merged = mergeUnreleasedBody(bBody, oBody, tBody, released);
+  const { dropped, conflict } = merged;
+  // At the end of the file no blank line follows, as none did.
+  const body =
+    bAfter || oAfter || tAfter ? merged.body : merged.body.replace(/(\r?\n)(?:\r?\n)+$/u, "$1");
   return {
     dropped,
     conflict,
@@ -388,7 +392,27 @@ export const CHANGELOG_DRIVER_COMMAND =
 /** The `.gitattributes` file `driver install` edits: the one at the work tree root. */
 export const gitattributesPath = (root: string): string => path.join(root, ".gitattributes");
 
-/** `git merge-file` over the three texts: git's own three-way merge, no driver. */
+/** `git merge-file` over three files, the result in `ours`, with the algorithm of `git merge`. */
+const mergeFiles = (dir: string, ours: string, base: string, theirs: string) => {
+  const args = (...algorithm: string[]) => [
+    "merge-file",
+    ...algorithm,
+    "-L",
+    "ours",
+    "-L",
+    "base",
+    "-L",
+    "theirs",
+    ours,
+    base,
+    theirs,
+  ];
+  const run = git(dir, args("--diff-algorithm=histogram"), { timeoutMs: 30_000 });
+  // Git before 2.44 does not know the option.
+  return run.status === 129 ? git(dir, args(), { timeoutMs: 30_000 }) : run;
+};
+
+/** The three texts through `mergeFiles`: git's own three-way merge, no driver. */
 export const plainMerge = (
   base: string,
   ours: string,
@@ -402,22 +426,7 @@ export const plainMerge = (
       return file;
     };
     const o = one("ours", ours);
-    const args = (...algorithm: string[]) => [
-      "merge-file",
-      ...algorithm,
-      "-L",
-      "ours",
-      "-L",
-      "base",
-      "-L",
-      "theirs",
-      o,
-      one("base", base),
-      one("theirs", theirs),
-    ];
-    // The algorithm of `git merge`; git before 2.44 does not know the option.
-    let run = git(dir, args("--diff-algorithm=histogram"), { timeoutMs: 30_000 });
-    if (run.status === 129) run = git(dir, args(), { timeoutMs: 30_000 });
+    const run = mergeFiles(dir, o, one("base", base), one("theirs", theirs));
     if (run.status === null || run.status > 127) return { error: gitError(run) };
     return { clean: run.status === 0, text: fs.readFileSync(o, "utf8") };
   } finally {
@@ -526,6 +535,24 @@ export const mergeChangelogText = (
     : { ...own, dropped: [], lost, entered: enteredReleases(own.text, [ours, theirs]) };
 };
 
+/** Read as text, such a file would lose bytes: git merges it on disk. */
+const notUtf8 = (...texts: string[]): boolean => texts.some((text) => text.includes("\uFFFD"));
+
+/** `file`'s index stages merged on disk, bytes and all; false when it conflicts or a stage is missing. */
+const mergeStages = (root: string, file: string): boolean => {
+  const out = git(root, ["checkout-index", "--stage=all", "--temp", "-z", "--", file]);
+  const [base, ours, theirs] = (out.stdout.split("\t")[0] ?? "").split(" ");
+  const temps = [base, ours, theirs].filter((one) => one && one !== ".");
+  try {
+    if (!out.ok || temps.length < 3) return false;
+    const run = mergeFiles(root, ours, base, theirs);
+    fs.copyFileSync(path.join(root, ours), path.join(root, file));
+    return run.status === 0;
+  } finally {
+    for (const one of temps) fs.rmSync(path.join(root, one), { force: true });
+  }
+};
+
 /**
  * Merge the three files git hands a merge driver, writing the result over
  * `ours`. Returns the exit code git expects: 0 clean, 1 a conflict. With `lost`
@@ -538,7 +565,12 @@ export const mergeChangelogFiles = (files: {
   theirs: string;
 }): { code: 0 | 1; error?: string; dropped?: string[]; unsure?: string } => {
   const read = (file: string) => fs.readFileSync(file, "utf8");
-  const result = mergeChangelogText(read(files.base), read(files.ours), read(files.theirs));
+  const texts = [files.base, files.ours, files.theirs].map(read);
+  if (notUtf8(...texts)) {
+    const run = mergeFiles(path.dirname(files.ours), files.ours, files.base, files.theirs);
+    return { code: run.status === 0 ? 0 : 1 };
+  }
+  const result = mergeChangelogText(texts[0], texts[1], texts[2]);
   if ("error" in result) return { code: 1, error: result.error };
   fs.writeFileSync(files.ours, result.text, "utf8");
   const { clean, dropped, lost, entered = [] } = result;
@@ -571,6 +603,8 @@ const resolveChangelogConflict = (
   const stage = (n: number) => git(root, ["show", `:${n}:${file}`]);
   const [base, ours, theirs] = [stage(1), stage(2), stage(3)];
   if (!ours.ok || !theirs.ok) return false;
+  if (notUtf8(base.stdout, ours.stdout, theirs.stdout))
+    return mergeStages(root, file) && git(root, ["add", "--", file]).ok;
   const result = mergeChangelogText(base.ok ? base.stdout : "", ours.stdout, theirs.stdout);
   if ("error" in result) return false;
   fs.writeFileSync(path.join(root, file), result.text, "utf8");

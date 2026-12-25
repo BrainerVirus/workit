@@ -25,9 +25,7 @@ again changes nothing.
 
 - Under `## [Unreleased]`, each `###` heading appears once. Entries keep ours first, then
   theirs; an identical entry on both sides appears once. An entry is its whole text, so two
-  "Updated dependencies:" with other lines below are two entries. Parts with a label of their own
-  (`#### core`, or `**core**` alone on a line) merge by themselves; a group with a table or a
-  numbered list after its entries is merged by git, line by line.
+  "Updated dependencies:" with other lines below are two entries.
 - An entry one side removed from the base stays removed, also when that side removed its whole
   `###` group.
 - An entry that either side moved into a `## [X.Y.Z]` section since the branches split is
@@ -36,8 +34,8 @@ again changes nothing.
   do not count: a new entry that repeats an old one ("Dependencies bumped.") is kept. When
   entries are left out, the driver prints one line to stderr, such as
   `workit: changelog merge left 2 Unreleased entries out, already in [1.2.0]`.
-- Other text under `## [Unreleased]` (above the first group, in a group, link definitions, the
-  later lines of an entry) follows the same rule: what one side changed or moved into a release,
+- Other text under `## [Unreleased]` (above the first group, link definitions, the later lines of an
+  entry) follows the same rule: what one side changed or moved into a release,
   and the other left alone, is changed or moved. The text above the entries goes by paragraph, so
   a release's introduction can move while the next one is written beside it. When both sides
   changed the same text, the driver leaves conflict markers around both and exits 1.
@@ -57,9 +55,14 @@ git's own, as without Workit, and nothing stops for it or is named as misplaced:
 - It needs one `## [Unreleased]` or `## Unreleased`, above every release.
 - It reads `## [1.0.0]`, `## 1.0.0`, `## v1.0.0`, `## Version 1.0.0` and `## Release 1.0.0`, with
   anything after them (a date, a link), and headings without a number such as `## Older releases`.
-- It leaves the file to git with any other release heading (`## 2026-01-01`, `## pkg@1.0.0`,
-  `# 1.0.0`, `### 1.0.1`, underlined headings), a heading inside a code block or a comment, or one
-  heading twice. There a new entry can land in a release that a roll made, as with git alone.
+- Under `[Unreleased]` it reads free text, then `###` groups, each once and without a digit in its
+  heading, that hold only entries with their indented lines, then link definitions. Comments may
+  stand anywhere, and entries need no group when no text stands above them. Text with a number in it
+  has to be a sentence: `1.0.0` by itself may be a release.
+- With anything else it leaves the file to git: another release heading (`## 2026-01-01`,
+  `# 1.0.0`, `### Version 1.0.0`, `**1.0.0**`), a `####` label, text or a table in a group, a
+  heading twice, or a file that is not UTF-8. There a new entry can land in a release that a roll
+  made, as with git alone.
 
 `workit` must be on the `PATH` of the process that runs git.
 
