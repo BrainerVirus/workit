@@ -601,6 +601,26 @@ const under = (recap: string, title: string): string[] => {
 const says = (cwd: string, message: string, at: number) =>
   recordRunAsks(input(cwd), [{ text: message, at }]);
 
+test("Given a noted question that an answer asks later in the same words, Then the recap has it once, and no longer once it is answered; another question stays", () => {
+  const cwd = repo();
+  compact(cwd, "- question: Blue or green sails?", "- question: Which rope for the mast?");
+  const count = () => {
+    const { text } = recapAfterCompaction(input(cwd));
+    return ["Blue or green sails?", "Which rope for the mast?"].map(
+      (words) => text.split(words).length - 1,
+    );
+  };
+  expect(count()).toEqual([1, 1]);
+  says(cwd, "**Needs you**\n1. Blue or green sails?", Date.now() + 60_000);
+  expect(asked(cwd)).toEqual(["Blue or green sails?"]);
+  expect(count()).toEqual([1, 1]);
+  const open = waitingForPerson(cwd, LEAD);
+  const [ask] = open.ok ? open.value : [];
+  appendObserved(cwd, { type: "needs.settled", item: ask.item, how: "answered", actor });
+  expect(asked(cwd)).toEqual([]);
+  expect(count()).toEqual([0, 1]);
+});
+
 test("Given fourteen old items and then a question in the text, Then the recap and the request have the last asked first, the recap has twelve and counts the rest, and all stay open", () => {
   const cwd = repo();
   const at = Date.now() + 60_000;
