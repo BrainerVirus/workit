@@ -1293,7 +1293,7 @@ function commitInTurn(
     const fix = hookFixCommand(output);
     return failure(
       "failed",
-      `git commit failed (${committed.timedOut ? committed.error : "a hook or git refused it"}):\n${output}${refusal ? `\n${refusal}` : ""}${unrestored ? `\n${unrestored}` : ""}`,
+      `git commit failed (${committed.error ?? "a hook or git refused it"}):\n${output}${refusal ? `\n${refusal}` : ""}${unrestored ? `\n${unrestored}` : ""}`,
       fix ? hookFixRoute(fix) : undefined,
     );
   }

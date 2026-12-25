@@ -164,6 +164,13 @@ export const fakeHost = async (
   });
   return {
     state,
+    /** A call of one of the plugin's tools by the agent. */
+    tool: async (name: string, input: unknown): Promise<any> => {
+      const { execute } = commands.get(name) as unknown as {
+        execute: (input: unknown, tool: object) => Promise<{ content: string }>;
+      };
+      return JSON.parse((await execute(input, { sessionID: lead })).content);
+    },
     stop: typeof stop === "function" ? stop : () => {},
     /** One event of the host's stream, and time for what it starts to settle. */
     emit: async (type: string, data: unknown = {}) => {

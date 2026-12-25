@@ -229,7 +229,7 @@ const subagentStartText = (
 ): string => {
   const text =
     whenAnswered(() => roleStartText(input, descriptor, event)) ??
-    "[workit diagnostic: git did not answer in time, so what this worker may do here and its session are not told]";
+    "[workit diagnostic: git did not answer, so what this worker may do here and its session are not told]";
   return workitRole(descriptor, event.agentType) ? `${WORKER_ORDERS}\n${text}` : text;
 };
 

@@ -19,7 +19,7 @@ import { appendHookObserved } from "@/packages/workit-core/src/ledger";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { observeShellBefore, observeShellResult } from "@/packages/workit-opencode/src/v2/shell";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
-import { hangGit, restoreGit } from "@/test/shared/helpers/hung-git";
+import { hangGit, killGit, restoreGit } from "@/test/shared/helpers/hung-git";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { tempRoot } from "./hook-fixtures";
 
@@ -164,6 +164,18 @@ test("Given a push whose target nobody could read, When the guard judges it, The
   expect(run(claudeCodeAdapter, bash("git lg")).permissionDecision).toBeUndefined();
 });
 
+test("Given a git that something kills, When an alias of a push is judged, Then it is denied with a retry that does not say time ran out", () => {
+  killGit("SIGKILL");
+  const { permissionDecision, permissionDecisionReason: why } = run(
+    claudeCodeAdapter,
+    bash("git p origin main"),
+  );
+  expect(permissionDecision).toBe("deny");
+  expect(why).toContain("`git config` was killed by SIGKILL");
+  expect(why).toContain("Run it again");
+  expect(why).not.toContain("in time");
+});
+
 test("Given a git that never answers, When a call that the forge or the CLI also gates is judged, Then it runs, and one line says that nobody checked it", () => {
   hangGit();
   const { permissionDecision, additionalContext } = run(
@@ -289,7 +301,13 @@ test("Given OpenCode, When git hangs, Then neither its permission nor its shell 
 });
 
 test("Given a stop, When the call is a write, Then only a path that this hook alone protects is denied", () => {
-  const stop = { stopped: true, command: "git config", ms: 3_000, printed: "" } as const;
+  const stop = {
+    stopped: true,
+    command: "git config",
+    ms: 3_000,
+    killedBy: null,
+    printed: "",
+  } as const;
   const write = (file: string): Pick<HookInput, "event" | "session"> => ({
     event: { kind: "write.pre", tool: "Edit", paths: [file], toolUseId: null },
     session: { id: "s1", agentId: null, agentType: null, parentId: null },

@@ -8,7 +8,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
 import { gitStops } from "@/packages/workit-core/src/git/run";
-import { hangGit, restoreGit } from "@/test/shared/helpers/hung-git";
+import { hangGit, killGit, restoreGit } from "@/test/shared/helpers/hung-git";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 setDefaultTimeout(spawnHeavyTimeout());
@@ -55,6 +55,16 @@ test.each([
     );
   },
 );
+
+test("Given a git that something kills, When workit pr status runs, Then it ends there and gives no advice about remotes or time", async () => {
+  const cwd = root();
+  const git = killGit("SIGTERM");
+  const { code, err } = await run(cwd, ["pr", "status"]);
+  expect(code).toBe(5);
+  expect(git.calls).toHaveLength(1);
+  expect(err).toContain("was killed by SIGTERM");
+  expect(err).not.toMatch(/in time|busy|add a remote|no remote/iu);
+});
 
 test("Given --json, When git never answers, Then stdout is one document that says it is unavailable", async () => {
   const cwd = root();

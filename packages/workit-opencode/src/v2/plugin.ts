@@ -1,6 +1,7 @@
 // Deep subpath on purpose: the package root re-exports the whole schema/effect
 // runtime, and only the identity `define` (plus its types) is used here. The
 // packed-artifact test proves the bundle stays free of @opencode/* imports.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { define, type Context } from "@opencode/plugin/promise/plugin";
 import type { ToolHooks } from "@opencode/plugin/promise/tool";
 import {
@@ -86,12 +87,7 @@ import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
-import {
-  GIT_TIMEOUTS,
-  GitStopped,
-  limitGitPerTurn,
-  withGitBudget,
-} from "@workit-dev/core/src/git/run";
+import { GitStopped, limitGitPerTurn } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS } from "@workit-dev/core/src/hooks/git-stopped";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
@@ -193,7 +189,10 @@ const resultContent = (value: unknown): { content: string } => ({
 
 const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   // OpenCode waits while Workit asks git: a git that hangs must not freeze it.
-  limitGitPerTurn(PLUGIN_GIT_MS);
+  // A tool call is what the agent asked for, and it may read a large repository:
+  // there git's own limits hold, over every await of the call and for it alone.
+  const toolCall = new AsyncLocalStorage<true>();
+  limitGitPerTurn(PLUGIN_GIT_MS, () => toolCall.getStore() === true);
   const root = ctx.location.directory;
   const sourceMarker = markSourcesLoaded(pluginSourceFiles);
   let staleSourcesWarned = false;
@@ -282,16 +281,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       nativeWorker: nativeWorkerFor(lifecycle.directChildren, session.id),
     });
     const run = core[family] as unknown as (request: unknown) => unknown;
-    let result: { ok: boolean };
-    try {
-      // The agent asked for this one, and it may hash a large worktree: git's own limits hold.
-      result = withGitBudget(GIT_TIMEOUTS.worktree, () => run.call(core, parsed.data)).value as {
-        ok: boolean;
-      };
-    } catch (error) {
-      if (!(error instanceof GitStopped)) throw error;
-      return failure("busy", `${error.message}; call it again`);
-    }
+    const result = run.call(core, parsed.data) as { ok: boolean };
     const { action, workerId: named } = parsed.data as { action: string; workerId?: string };
     if (family === "worker" && action === "cancel" && result.ok && named)
       lifecycle.workerCancelled(named);
@@ -311,64 +301,76 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
             resultContent(
               escalateToolFailure(failureMemo, String(tool.sessionID), spec.name, input, value),
             );
-          const session = await sessionFacts(ctx, tool.sessionID);
-          if (session === null || !sameWorkspace(root, session.directory))
-            return respond(
-              failure(
-                "permission_denied",
-                "OpenCode session location does not match the plugin checkout",
-              ),
-            );
-          if (spec.name === "workit_context")
-            return {
-              content: await contextTool.execute(input, { directory: root, sessionID: session.id }),
-            };
-          const store = new TaskStore(root);
-          const caller = toolCallerFor(
-            store,
-            session.id,
-            session.parentID,
-            lifecycle.directChildren,
-          );
-          const family = workitFamilyOf(spec.name);
-          if (caller.kind === "refused") return respond(failure("permission_denied", caller.text));
-          if (caller.kind === "bound" && family !== null)
-            return respond(
-              runFamily(
-                family,
-                input,
-                { ...session, id: caller.actor },
-                store,
-                caller.workerId,
-                false,
-                caller.binding,
-              ),
-            );
-          const workerId =
-            caller.kind === "legacy" || caller.kind === "bound" ? caller.workerId : null;
-          if (session.parentID !== undefined && workerId === null) {
-            const identity = childSessionId(session.parentID, session.id);
-            const lead = await sessionFacts(ctx, session.parentID);
-            const directChild =
-              lead !== null && lead.parentID === undefined && sameWorkspace(root, lead.directory);
-            const inspecting = childMayInspect(family, input);
-            if (!directChild || family === null || !(inspecting || childMayRecord(family, input)))
-              return respond(failure("permission_denied", childDenial(identity)));
-            if (inspecting)
-              return respond(
-                runFamily(family, input, { ...session, id: identity }, store, null, true),
-              );
-            if (childTaskMissing(store, input))
+          const run = async (): Promise<{ content: string }> => {
+            const session = await sessionFacts(ctx, tool.sessionID);
+            if (session === null || !sameWorkspace(root, session.directory))
               return respond(
                 failure(
-                  "not_found",
-                  "no task for this branch yet: the lead starts one (workit_task start) before a child records on it, or pass taskId",
+                  "permission_denied",
+                  "OpenCode session location does not match the plugin checkout",
                 ),
               );
-            return respond(runFamily(family, input, { ...session, id: identity }, store, null));
+            if (spec.name === "workit_context")
+              return {
+                content: await contextTool.execute(input, {
+                  directory: root,
+                  sessionID: session.id,
+                }),
+              };
+            const store = new TaskStore(root);
+            const caller = toolCallerFor(
+              store,
+              session.id,
+              session.parentID,
+              lifecycle.directChildren,
+            );
+            const family = workitFamilyOf(spec.name);
+            if (caller.kind === "refused")
+              return respond(failure("permission_denied", caller.text));
+            if (caller.kind === "bound" && family !== null)
+              return respond(
+                runFamily(
+                  family,
+                  input,
+                  { ...session, id: caller.actor },
+                  store,
+                  caller.workerId,
+                  false,
+                  caller.binding,
+                ),
+              );
+            const workerId =
+              caller.kind === "legacy" || caller.kind === "bound" ? caller.workerId : null;
+            if (session.parentID !== undefined && workerId === null) {
+              const identity = childSessionId(session.parentID, session.id);
+              const lead = await sessionFacts(ctx, session.parentID);
+              const directChild =
+                lead !== null && lead.parentID === undefined && sameWorkspace(root, lead.directory);
+              const inspecting = childMayInspect(family, input);
+              if (!directChild || family === null || !(inspecting || childMayRecord(family, input)))
+                return respond(failure("permission_denied", childDenial(identity)));
+              if (inspecting)
+                return respond(
+                  runFamily(family, input, { ...session, id: identity }, store, null, true),
+                );
+              if (childTaskMissing(store, input))
+                return respond(
+                  failure(
+                    "not_found",
+                    "no task for this branch yet: the lead starts one (workit_task start) before a child records on it, or pass taskId",
+                  ),
+                );
+              return respond(runFamily(family, input, { ...session, id: identity }, store, null));
+            }
+            if (family !== null) return respond(runFamily(family, input, session, store, workerId));
+            return respond(failure("not_found", `unknown Workit tool ${spec.name}`));
+          };
+          try {
+            return await toolCall.run(true, run);
+          } catch (error) {
+            if (!(error instanceof GitStopped)) throw error;
+            return respond(failure("busy", `${error.message}; call it again`));
           }
-          if (family !== null) return respond(runFamily(family, input, session, store, workerId));
-          return respond(failure("not_found", `unknown Workit tool ${spec.name}`));
         },
       });
     }

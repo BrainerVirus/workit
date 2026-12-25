@@ -33,11 +33,13 @@ export type GitAnswer<Out = string> = {
   error: string | null;
 };
 
-/** Git was stopped at its limit, or not started because a hook's budget was over (`ms` 0). */
+/** Git was stopped at its limit, killed by somebody else, or not started because a hook's budget was over (`ms` 0). */
 export type GitStop = {
   stopped: true;
   command: string;
   ms: number;
+  /** Who else ended it before its limit (a full memory, a person); null: time ran out. */
+  killedBy: NodeJS.Signals | null;
   /** What it had printed until then (a slow hook's lines): for a person to read, never an answer. */
   printed: string;
 };
@@ -105,6 +107,11 @@ let budget: Budget | null = null;
 /** What each synchronous stretch of an in-process host may spend on git; null elsewhere. */
 let perTurnMs: number | null = null;
 let turn: Budget | null = null;
+/** Whether the running code is a call that the bound of a turn does not hold. */
+let unbound: () => boolean = () => false;
+
+/** The budget that holds now. */
+const current = (): Budget | null => (budget === turn && unbound() ? null : budget);
 /** Set by the CLI: once a read was stopped and nothing was changed, no other call is started. */
 let endAtFirst = false;
 /** The last call of this process that was stopped, and the last one that changed something. */
@@ -116,12 +123,17 @@ export const noteChange = (what: string): void => {
   lastChange = what;
 };
 
-const stop = (args: readonly string[], ms: number, mayStop = false, printed = ""): GitStop => {
+const stop = (
+  args: readonly string[],
+  ms: number,
+  { mayStop, killedBy = null, printed = "" }: Partial<GitStop> & Pick<GitOptions, "mayStop">,
+): GitStop => {
   // The verb alone: an argument can hold a URL with a password.
   const found: GitStop = {
     stopped: true,
     command: `git ${fromVerb(args)[0] ?? ""}`.trim(),
     ms,
+    killedBy,
     printed,
   };
   if (mayStop) return found;
@@ -137,7 +149,7 @@ function spawned(
   /** Undefined: bytes (bun refuses the name "buffer" that node takes). */
   encoding: "utf8" | undefined,
 ): { run: SpawnSyncReturns<string | Buffer>; error: NodeJS.ErrnoException | undefined } | GitStop {
-  if (!budget && perTurnMs !== null) {
+  if (!budget && perTurnMs !== null && !unbound()) {
     const mine: Budget = { left: perTurnMs, stop: null };
     budget = turn = mine;
     setImmediate(() => {
@@ -147,8 +159,9 @@ function spawned(
   // A `catch` on the way took the first stop for something else: no second wait.
   if (endAtFirst && lastStop && !lastChange && !options.mayStop) throw new GitStopped(lastStop);
   const wanted = options.timeoutMs ?? GIT_TIMEOUTS.local;
-  const ms = budget ? Math.min(wanted, Math.floor(budget.left)) : wanted;
-  if (ms < 1) return stop(args, 0, options.mayStop);
+  const held = current();
+  const ms = held ? Math.min(wanted, Math.floor(held.left)) : wanted;
+  if (ms < 1) return stop(args, 0, options);
   const at = gitSeam.now();
   const run = gitSeam.spawn("git", [...args], {
     cwd,
@@ -160,11 +173,13 @@ function spawned(
     killSignal: "SIGKILL",
     windowsHide: true,
   });
-  if (budget) budget.left -= gitSeam.now() - at;
+  if (held) held.left -= gitSeam.now() - at;
   const error: NodeJS.ErrnoException | undefined = run.error;
-  if (error?.code === "ETIMEDOUT") {
+  // An output past maxBuffer is ended with a signal too: that one has an error of its own.
+  const killedBy = error ? null : run.signal;
+  if (error?.code === "ETIMEDOUT" || killedBy) {
     const printed = [run.stdout, run.stderr].map((text) => String(text ?? "")).filter(Boolean);
-    return stop(args, ms, options.mayStop, printed.join("\n"));
+    return stop(args, ms, { ...options, killedBy, printed: printed.join("\n") });
   }
   return { run, error };
 }
@@ -215,10 +230,12 @@ export class GitStopped extends Error {
 const seconds = (ms: number): string => `${Math.max(1, Math.round(ms / 1000))} s`;
 
 /** What happened, in one sentence: nothing about a repository that nobody has read. */
-export const stoppedText = ({ command, ms }: GitStop): string =>
-  ms === 0
-    ? `git did not answer in time (no time was left for \`${command}\`); the computer or the disk may be busy`
-    : `git did not answer in time (\`${command}\` was stopped after ${seconds(ms)}); the computer or the disk may be busy`;
+export const stoppedText = ({ command, ms, killedBy }: GitStop): string =>
+  killedBy
+    ? `git gave no answer (\`${command}\` was killed by ${killedBy})`
+    : ms === 0
+      ? `git did not answer in time (no time was left for \`${command}\`); the computer or the disk may be busy`
+      : `git did not answer in time (\`${command}\` was stopped after ${seconds(ms)}); the computer or the disk may be busy`;
 
 /** What to do about a stop: another try, and first a look when something was changed already. */
 export const stoppedWay = (changed: string | null = lastChange): string =>
@@ -256,7 +273,7 @@ export const askGitBytes = (
   options: GitOptions = {},
 ): GitAnswer<Buffer> => answered(callGitBytes(cwd, args, options));
 
-/** What a flow gets of a step: `timedOut` only for a change that was stopped. */
+/** What a flow gets of a step: `timedOut` only for a change that was stopped at its limit. */
 export type GitStepRun = Omit<GitAnswer, "stopped" | "missing"> & { timedOut: boolean };
 
 /** One git call of a flow that changes the repository; see the top of this file. */
@@ -271,11 +288,11 @@ export function gitStep(
   return {
     ok: false,
     status: null,
-    signal: "SIGKILL",
+    signal: call.killedBy ?? "SIGKILL",
     stdout: "",
     stderr: call.printed,
     error: stoppedText(call),
-    timedOut: true,
+    timedOut: call.killedBy === null,
   };
 }
 
@@ -290,14 +307,15 @@ export const unlessStopped = (error: unknown): void => {
  * has more than is left of that. Only for synchronous work.
  */
 export function withGitBudget<T>(ms: number, fn: () => T): { value: T; stop: GitStop | null } {
-  const outer = budget;
+  const before = budget;
+  const outer = current();
   const given = outer ? Math.min(ms, outer.left) : ms;
   const mine: Budget = { left: given, stop: null };
   budget = mine;
   try {
     return { value: fn(), stop: mine.stop };
   } finally {
-    budget = outer;
+    budget = before;
     if (outer) {
       outer.left -= given - mine.left;
       outer.stop ??= mine.stop;
@@ -309,9 +327,11 @@ export function withGitBudget<T>(ms: number, fn: () => T): { value: T; stop: Git
  * Bound git in a host that runs Workit in its own process (OpenCode): all the
  * git calls between two turns of the event loop share `ms`, whatever calls
  * them, so a git that hangs cannot freeze the host. Null takes the bound away.
+ * `except` says whether the running code is a call with git's normal limits.
  */
-export function limitGitPerTurn(ms: number | null): void {
+export function limitGitPerTurn(ms: number | null, except: () => boolean = () => false): void {
   perTurnMs = ms;
+  unbound = except;
   if (budget === turn) budget = null;
   turn = null;
 }

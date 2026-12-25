@@ -34,4 +34,27 @@ export const hangGit = (
   return { calls, spent: () => now };
 };
 
+/** A git that real git answers, after `ms` counted each time. */
+export const slowGit = (ms: number): HungGit => {
+  let now = 0;
+  const calls: string[][] = [];
+  gitSeam.now = () => now;
+  gitSeam.spawn = (command, args, options) => {
+    calls.push(args);
+    now += ms;
+    return real.spawn(command, args, options);
+  };
+  return { calls, spent: () => now };
+};
+
+/** A git that something else ends at once with `signal`. */
+export const killGit = (signal: NodeJS.Signals): HungGit => {
+  const calls: string[][] = [];
+  gitSeam.spawn = (_command, args) => {
+    calls.push(args);
+    return { pid: 0, output: [], status: null, signal, stdout: "", stderr: "" };
+  };
+  return { calls, spent: () => 0 };
+};
+
 export const restoreGit = (): void => void Object.assign(gitSeam, real);

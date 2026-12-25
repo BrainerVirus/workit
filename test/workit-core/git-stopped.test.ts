@@ -18,7 +18,7 @@ import {
   stoppedWay,
   withGitBudget,
 } from "@/packages/workit-core/src/git/run";
-import { hangGit, restoreGit } from "@/test/shared/helpers/hung-git";
+import { hangGit, killGit, restoreGit } from "@/test/shared/helpers/hung-git";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 setDefaultTimeout(spawnHeavyTimeout());
@@ -88,6 +88,14 @@ test("Given a commit whose hook hangs, When it is stopped, Then its error has th
   const said = gitError(gitStep("/", ["commit", "-m", "x"]));
   expect(said).toContain("`git commit` was stopped after 20 s");
   expect(said).toContain("lint: 3 files checked");
+});
+
+test("Given a git that something else killed, When it is read, Then it is stopped, not empty, and nobody says that time ran out; a killed change is a failed step", () => {
+  killGit("SIGTERM");
+  expect(() => remoteNames("/")).toThrow("git gave no answer (`git remote` was killed by SIGTERM)");
+  const step = gitStep("/", ["commit", "-m", "x"]);
+  expect(step).toMatchObject({ ok: false, timedOut: false, signal: "SIGTERM" });
+  expect(step.error).not.toContain("in time");
 });
 
 test("Given a git that something else killed, When its error is told, Then it does not say that time ran out", () => {
