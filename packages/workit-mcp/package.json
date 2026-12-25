@@ -1,6 +1,6 @@
 {
   "name": "@workit-dev/mcp",
-  "version": "13.0.0",
+  "version": "4.2.0",
   "private": false,
   "description": "The MCP server of Workit: its task tools, and read-only views of sessions, Git, pull requests and issues",
   "keywords": [

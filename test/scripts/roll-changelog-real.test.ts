@@ -53,10 +53,17 @@ const entryTexts = (text: string, version: string): string[] =>
 function unrolled(): string {
   const released = new Set(RELEASES);
   const kept = doc.sections.filter((s) => !released.has(s.name));
-  // Up to the end of [Unreleased], then the moved groups, then 0.x and the links.
-  const head = lines.slice(0, doc.sections[1]?.start).join("\n").trimEnd();
-  const moved = RELEASES.toReversed()
-    .map((v) => sectionText(v).split("\n").slice(1).join("\n").trim())
+  // A release's introduction stands first under [Unreleased], before any group,
+  // also when the next release has entries already; then the groups, 0.x and the links.
+  const open = sectionText("Unreleased").split("\n").slice(1).join("\n").trim();
+  const bodies = RELEASES.toReversed().map((v) => {
+    const body = sectionText(v).split("\n").slice(1).join("\n").trim();
+    const at = body.startsWith("### ") ? 0 : body.indexOf("\n### ") + 1;
+    return { intro: body.slice(0, at).trim(), groups: body.slice(at) };
+  });
+  const head = lines.slice(0, (doc.sections[0]?.start ?? 0) + 1).join("\n");
+  const moved = [...bodies.map(({ intro }) => intro), open, ...bodies.map(({ groups }) => groups)]
+    .filter(Boolean)
     .join("\n\n");
   const tail = lines.slice(kept[1]?.start).join("\n");
   return `${head}\n\n${moved}\n\n${tail}`;
