@@ -14,6 +14,7 @@ import {
   type LeaseRecord,
   type QueueStatus,
 } from "@/packages/workit-core/src/core/resources";
+import { until } from "@/test/shared/until";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -25,14 +26,6 @@ const leasesDir = () => {
   return path.join(dir, "leases");
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, ms = 5_000) => {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await sleep(5);
-  }
-};
-
 /** A pid that is certainly gone: a child that already exited. */
 const deadPid = (): number =>
   Number(
@@ -274,7 +267,7 @@ process.exit(0);`;
     const exited = new Promise<number | null>((resolve) =>
       child.on("exit", (code) => resolve(code)),
     );
-    await until(() => queueFiles(dir).length === 1, 15_000);
+    await until(() => queueFiles(dir).length === 1);
     child.kill("SIGTERM");
     expect(await exited).toBe(143);
     expect(queueFiles(dir)).toEqual([]);

@@ -25,6 +25,7 @@ import {
   type Clock,
   type LeaseRecord,
 } from "@/packages/workit-core/src/core/resources";
+import { until } from "@/test/shared/until";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -35,14 +36,6 @@ const leases = () => {
   dirs.push(dir);
   return path.join(dir, "leases");
 };
-const until = async (condition: () => boolean, ms = 5_000) => {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
-
 const GIB = 1024 ** 3;
 const MINUTE = 60_000;
 const DEAD = 999_901;

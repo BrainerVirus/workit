@@ -13,6 +13,7 @@ import {
   type ProcessCwd,
 } from "@/packages/workit-core/src/core/cleanup";
 import { removeDir } from "@/test/shared/helpers/remove-dir";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 const roots: string[] = [];
 const probe = { ...cwdProbe };
@@ -29,7 +30,7 @@ export const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, {
     cwd,
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: spawnHeavyTimeout(),
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
 

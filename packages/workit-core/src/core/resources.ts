@@ -1009,6 +1009,15 @@ const SETTLE_MS = 50;
 /** The files whose change can free a slot or move the queue: slots, tickets and cancel markers. */
 const WAKE_NAME = /^slot-\d+\.json$|^\d{15}-\d{16}-[\w-]+\.json(?:\.cancel)?$/u;
 
+/**
+ * How long a waiter's `look`-th wait (from 0) lasts: short at first, then
+ * `pollMs`. macOS starts a file watch some time after `fs.watch` returned and
+ * never reports what happened before, so a release in between is seen by an
+ * early look instead of only at the end of the poll.
+ */
+export const lookAfter = (look: number, pollMs: number): number =>
+  Math.min(pollMs, 100 * 2 ** look);
+
 export type LeaseWake = {
   /** Wait up to `ms`, ending soon after a slot or the queue changes. */
   pause: (ms: number) => Promise<void>;
@@ -1946,7 +1955,9 @@ export async function acquireLease(options: AcquireOptions): Promise<AcquireResu
       },
     };
   };
-  // Watching starts before the first read, so a release right after it still wakes this waiter.
+  // Watching starts before the first read, so a release right after it still wakes this waiter
+  // (on macOS an early look sees it: lookAfter).
+  let looks = 0;
   const wake = leaseWake(options.dir, clock, name, options.watch ?? true);
   try {
     for (;;) {
@@ -2105,7 +2116,9 @@ export async function acquireLease(options: AcquireOptions): Promise<AcquireResu
         });
         nextStatus = waited + (options.statusEveryMs ?? 30_000);
       }
-      await wake.pause(Math.min(options.pollMs ?? 2000, Math.max(1, limitMs - waited)));
+      const poll = options.pollMs ?? 2000;
+      const look = options.watch === false ? poll : lookAfter(looks++, poll);
+      await wake.pause(Math.min(look, Math.max(1, limitMs - waited)));
     }
   } catch (error) {
     return {

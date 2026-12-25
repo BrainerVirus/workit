@@ -34,6 +34,7 @@ import {
   type AcquireOptions,
   type LeaseRecord,
 } from "@/packages/workit-core/src/core/resources";
+import { until } from "@/test/shared/until";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -45,13 +46,6 @@ const leasesDir = () => {
   return path.join(dir, "leases");
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const until = async (condition: () => boolean, ms = 5_000) => {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await sleep(5);
-  }
-};
 const deadPid = (): number =>
   Number(
     spawnSync(process.execPath, ["-e", "console.log(process.pid)"], {
@@ -288,11 +282,14 @@ test("G a held lease, W its check prints or its group uses CPU, T the heartbeat 
   expect(read()).toBe(first);
   ticks = 20;
   clock += 1000;
-  await until(() => read() !== first, 1000);
+  await until(() => read() !== first);
   const second = read();
   clock += 1000;
   beat.touch();
-  await until(() => read() !== second, 1000);
+  // Soon, counted in looks: they share the heartbeat's event loop, so a busy machine slows both alike.
+  let looks = 0;
+  await until(() => (looks += 1) > 200 || read() !== second);
+  expect(read()).not.toBe(second);
   beat.stop();
   got.lease.release();
 });
@@ -316,7 +313,7 @@ test("G a held lease, W the heartbeat samples its group's RSS, T the peak is not
   beat.touch();
   const peakOnLease = () =>
     (JSON.parse(readFileSync(got.lease.file, "utf8")) as LeaseRecord).peakRssBytes;
-  await until(() => peakOnLease() === 900, 1000);
+  await until(() => peakOnLease() === 900);
   beat.stop();
   expect(measuredRss(dir, "test", got.lease.record.cwd)).toBe(900);
   got.lease.release();
@@ -352,7 +349,7 @@ test("G an RSS sample slower than the sampling interval, W the heartbeat runs, T
   await sleep(60);
   expect(calls).toBe(1);
   release(700);
-  await until(() => calls >= 2, 1000);
+  await until(() => calls >= 2);
   beat.stop();
   expect(measuredRss(dir, "test", got.lease.record.cwd)).toBe(700);
   got.lease.release();
