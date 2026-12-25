@@ -319,7 +319,9 @@ const HOOK_ENTRIES = [
 // session's own questions after another window showed the catch-up take core run to 796,928 B (+2,672 B). The
 // ceiling is that plus 2 KiB. With the last heads of the five and what tells each question in one window
 // alone, core run is 797,970 B; the ceiling is that plus 2 KiB.
-const BUDGET = 800_018;
+// The mask tells a value from a word that describes (2026-12-25, Bun 1.4.5): its rule and the describing
+// words of three languages (forge/redact.ts) take core run to 806,849 B (+8,879 B). The ceiling is that plus 2 KiB.
+const BUDGET = 808_897;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

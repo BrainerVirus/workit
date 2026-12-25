@@ -296,7 +296,7 @@ workit lock status                # who holds the lease; `workit lock wait` wait
 - **The scope (Linux).** If a user systemd manager is running and has the
   `memory` and `cpu` controllers delegated (cgroup v2), the check runs under
   `systemd-run --user --scope -p MemoryMax=<m> -p CPUQuota=<c>` as the unit
-  `workit-check-<id>-<pid>.scope`. When the check passes its limit, the
+  `workit-check-<id>-<pid>.scope` (`-2` and so on for a second run). When the check passes its limit, the
   kernel kills the check alone, not the desktop session. Without such a
   manager (no systemd, not delegated, macOS, Windows), the check runs as
   before and Workit says so once per session. If `systemd-run` itself fails

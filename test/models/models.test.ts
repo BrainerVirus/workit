@@ -4,11 +4,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MODELS, runModel, withConstants, type Model } from "@/scripts/models";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
-import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+import { modelTimeout } from "@/test/shared/timeouts";
 
 // `bun run models` checks the models themselves (the `models` CI job). These
 // tests hold them to the code, and the runner to failing when it checked nothing.
-setDefaultTimeout(spawnHeavyTimeout());
+// Each search is a process that loads the TypeScript compiler: 1 s of a core,
+// several under load, and two at a time.
+setDefaultTimeout(modelTimeout());
 
 const read = (file: string) => readFileSync(path.join(REPO_ROOT, file), "utf8");
 
@@ -168,8 +170,10 @@ test("a check that proves nothing fails", async () => {
     "does not load": `import { gone } from "./gone.ts";\n${COUNTER}export const g = () => gone();\n`,
     "invariant gone": COUNTER.replace("small", "little"),
   };
-  for (const [name, source] of Object.entries(cases))
-    expect(await run(source), name).toStartWith("FAIL counter: ");
+  const found = await Promise.all(
+    Object.entries(cases).map(async ([name, source]) => ({ name, text: await run(source) })),
+  );
+  for (const { name, text } of found) expect(text, name).toStartWith("FAIL counter: ");
 });
 
 test("a search that does not end fails with the model's name", async () => {
