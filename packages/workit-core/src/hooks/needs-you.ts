@@ -706,6 +706,24 @@ export function forgetNote(input: HookInput): void {
   }
 }
 
+/**
+ * The recap at the start after a compaction told all that is open: no note says
+ * it again. What the agent has not heard of being hidden still comes.
+ */
+export function toldByRecap(input: HookInput): void {
+  try {
+    const at = personSession(input);
+    const file = at && shownFile(input, at);
+    const last = file ? readShown(file) : null;
+    if (!at || !file || !last) return;
+    const read = asksInSession(input.cwd, at.session);
+    if (!read.ok) return;
+    writeShown(file, { ...last, told: read.value.open.map(({ item }) => item).join(" ") });
+  } catch {
+    // Fail open: the note tells it too.
+  }
+}
+
 type Question = Ask & {
   /** As the host sent it: the key of its answer on Claude Code. */
   asked: string;

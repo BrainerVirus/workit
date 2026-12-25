@@ -216,7 +216,6 @@ Not tried on a model: Claude Code and Codex with a person at them. For these the
 2. The CLI's lines while a check starts, waits or queues (187,000 tokens in helpers, more than all lists): shorter, and the advice once per session.
 3. The sentence before each update: fewer updates already bring fewer; a short form from the second on needs a try with a weak model, which may answer it.
 4. Standing orders: a change sends all orders since the start again, not only the new one.
-5. After a compaction on Claude Code the recap has the open items, and the note at the next message has them again.
-6. A new session that takes over asks the open items anew instead of under their ids.
-7. The note names items that the agent was told of before by their ids alone. An id with three or four words of the item may help a weak model; not measured, since no talk above came to that note.
-8. The bench of the repository asks one prompt per case. A case of several turns would keep the table above true.
+5. A new session that takes over asks the open items anew instead of under their ids.
+6. The note names items that the agent was told of before by their ids alone. An id with three or four words of the item may help a weak model; not measured, since no talk above came to that note.
+7. The bench of the repository asks one prompt per case. A case of several turns would keep the table above true.

@@ -682,6 +682,30 @@ test("Given a mark that nobody can refresh, When a day went by, Then the session
   }
 });
 
+test.each([
+  ["claude-code", claudeCodeAdapter, "startup"],
+  ["claude-code", claudeCodeAdapter, "resume"],
+  ["codex", codexAdapter, "startup"],
+] as const)(
+  "%s: Given open questions, When a compaction's recap has told them, Then the next message does not tell them again, and a later one tells a new question",
+  (file, adapter, began) => {
+    const cwd = repo();
+    const say = (name: string, extra: Record<string, unknown>) =>
+      hookOutput(
+        dispatchHook(adapter, fixture(file, name, cwd, { session_id: "c", ...extra }), {}),
+      );
+    const start = (source: string) =>
+      say(file === "codex" ? "session-start" : "session-start-compact", { source });
+    start(began);
+    say("user-prompt-submit", { prompt: "hello" });
+    say("stop", { last_assistant_message: list(BLUE) });
+    expect(start("compact")).toContain(BLUE);
+    expect(say("user-prompt-submit", { prompt: "go on" })).not.toContain(BLUE);
+    say("stop", { last_assistant_message: list(BLUE, TABS) });
+    expect(say("user-prompt-submit", { prompt: "and now" })).toContain(TABS);
+  },
+);
+
 test("Given a Claude Code session, When its directory moves to another repository, Then it has one rule: the text that it got is how its lists are read there", () => {
   const [first, second] = [repo(), repo()];
   const say = (name: string, cwd: string, id: string, extra: Record<string, unknown>) =>

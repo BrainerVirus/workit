@@ -1026,7 +1026,7 @@ test("Given an expired guess, When it is looked for, Then it is kept apart, newe
   expect(expired()).toEqual(["Should I send the mail?"]);
 });
 
-test("Given a note the agent got, When the person writes again, Then it is told again only for another open set, a guess about to expire, or after a compaction or a resume", () => {
+test("Given a note the agent got, When the person writes again, Then it is told again only for another open set, a guess about to expire, or after a resume; after a compaction the recap has told it", () => {
   const cwd = repo();
   const notes = () => {
     const note = told(CLAUDE, cwd).includes("catch-up");
@@ -1038,9 +1038,12 @@ test("Given a note the agent got, When the person writes again, Then it is told 
   answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
   // The set changed; the second message is the last one before the guess expires; then it is gone.
   expect([notes(), notes(), notes(), notes()]).toEqual([true, true, true, false]);
-  for (const source of ["compact", "resume"]) {
+  for (const [source, again] of [
+    ["compact", false],
+    ["resume", true],
+  ] as const) {
     send(CLAUDE, cwd, "session-start-compact", { source });
-    expect([notes(), notes()], source).toEqual([true, false]);
+    expect([notes(), notes()], source).toEqual([again, false]);
   }
 });
 

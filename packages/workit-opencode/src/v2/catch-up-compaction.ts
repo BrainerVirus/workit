@@ -10,6 +10,7 @@ import {
   RECAP_HEAD,
   keepRecap,
   keptRecap,
+  oldRecapWaits,
   recapAfterCompaction,
   recordCompaction,
   type HookInput,
@@ -126,7 +127,8 @@ export const createCompactions = (root: string) => {
       if (own) native.add(session.id);
     },
     /** The next request brings the recap, with all that is open: once per compaction. */
-    recapWaits: (sessionID: string): boolean => waits.delete(sessionID),
+    recapWaits: (sessionID: string): boolean =>
+      waits.delete(sessionID) || oldRecapWaits(input({ id: sessionID })),
     /**
      * Puts the recap behind the checkpoint of `messages`, made once per
      * compaction with what `work` says then; without `work` (the request of the

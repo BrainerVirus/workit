@@ -64,6 +64,7 @@ export {
   compactionRequest,
   keepRecap,
   keptRecap,
+  oldRecapWaits,
   RECAP_HEAD,
   recapAfterCompaction,
   recordCompaction,

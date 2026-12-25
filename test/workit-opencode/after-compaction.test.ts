@@ -123,6 +123,20 @@ test("Given a question asked right before a compaction, When the person writes, 
   expect(host.state.sent.map(({ text }) => text).join()).toContain("Which name?");
 });
 
+test("Given a compaction by an older version, When the person writes after the upgrade, Then the recap alone tells what is open", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await host.question("Tabs or one page?");
+  const hooks = path.join(root, ".git", "workit", "hooks");
+  const [asked] = [...new Bun.Glob("*.asks").scanSync(hooks)];
+  // It left an empty file: the recap has not come yet.
+  fs.writeFileSync(path.join(hooks, asked.replace(/asks$/u, "recap")), "");
+  await host.prompt("go on", "msg_2");
+  expect(host.state.sent).toEqual([]);
+  const { messages } = await host.request([checkpoint("msg_c", FORGETFUL), user("go on", "msg_2")]);
+  expect(textOf(messages[1])).toContain("Tabs or one page?");
+});
+
 test("Given a session without a compaction, one whose checkpoint was undone, or a helper's own, Then nothing is added", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
