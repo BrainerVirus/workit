@@ -643,13 +643,14 @@ test.skipIf(!userSystemd)(
           'cg=$(cut -d: -f3 /proc/self/cgroup); echo "$cg"; cat "/sys/fs/cgroup$cg/memory.max"',
         ],
       },
-      { memoryMax: "2G", cpuQuota: 2 },
+      // One core: a repo can only lower the limit, and two cores pinned leave a check just one.
+      { memoryMax: "2G", cpuQuota: 1 },
       {},
     );
     const result = await runEnv(root, ["check", "test", "--json"], env);
     expect(result.code, result.stderr).toBe(0);
     const data = result.json().data;
-    expect(data.scope).toMatchObject({ memoryMax: "2147483648", cpuQuota: "200%" });
+    expect(data.scope).toMatchObject({ memoryMax: "2147483648", cpuQuota: "100%" });
     expect(data.scope.unit).toMatch(/^workit-check-[0-9a-f]{8}-\d+\.scope$/u);
     expect(data.logTail).toHaveLength(2);
     expect(data.logTail[0]).toEndWith(`/${data.scope.unit}`);
