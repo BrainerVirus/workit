@@ -635,7 +635,7 @@
         right: 0;
         bottom: 0;
         z-index: 5;
-        grid-template-columns: 3rem 1fr 3rem;
+        grid-template-columns: min(3rem, 13vw) minmax(0, 1fr) min(3rem, 13vw);
         align-items: center;
         gap: 0.25rem;
         padding: 0.35rem max(0.5rem, env(safe-area-inset-right))
@@ -801,10 +801,11 @@
           margin: 0 0 var(--line) 1rem;
         }
         .install {
+          gap: 0 0.5rem;
           padding: 0 0.6rem;
         }
         .install code {
-          font-size: 0.8rem;
+          font-size: 0.7rem;
         }
         .ribbons {
           gap: 0.5rem;
@@ -1293,7 +1294,6 @@ workit pr merge --squash</pre>
                     src="assets/catch-up-panel.webp"
                     width="1770"
                     height="1098"
-                    decoding="async"
                     alt="OpenCode Desktop. You wrote that you are going to lunch, and the agent works on. Above the message box a panel lists two questions: show times in the harbor's own time zone or in the reader's, and publish 1.8.0 tonight. Each has the agent's recommendation and the buttons Agree and Reply. Its tabs are Needs you, 2; Now, 3; and What's new, 4."
                   />
                 </picture>
