@@ -22,6 +22,7 @@ import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
+import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
 import {
@@ -847,6 +848,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         resume: true,
       }),
   });
+  const failedHelpers = createFailedHelpers(ctx, root, async (id) => (await rootOf(id)).id);
   const subscription = new AbortController();
   const { signal } = subscription;
   void (async () => {
@@ -862,9 +864,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           hostWork.onEvent(event);
           breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
-          void observeChildLimit(root, event, sessionPort, spawnNotes).then(() =>
-            nextModel.onFailed(event),
-          );
+          const wasLimit = observeChildLimit(root, event, sessionPort, spawnNotes);
+          void wasLimit.then(() => nextModel.onFailed(event));
+          void failedHelpers.onEvent(event, wasLimit);
           nextModel.onEvent(event);
           try {
             await lifecycle.handleEvent(event);

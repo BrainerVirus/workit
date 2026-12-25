@@ -14,6 +14,8 @@ import {
   LIMITS_FILE,
 } from "@/packages/workit-core/src/core/model-fallback";
 import { resolveStateDir } from "@/packages/workit-core/src/core/logger";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
+import { FANOUT_TOKEN_FILE } from "@/packages/workit-core/src/hooks/worktree-confine";
 import { readLedger, summarizeRow } from "@/packages/workit-core/src/ledger";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -44,7 +46,16 @@ afterEach(() => {
 });
 
 type Hook = (event: any) => Promise<void> | void;
-type Facts = { parentID?: string; directory?: string; agent?: string; model?: typeof SONNET };
+type Facts = {
+  parentID?: string;
+  directory?: string;
+  agent?: string;
+  model?: typeof SONNET;
+  title?: string;
+  time?: { created: number };
+  /** What it was launched with, where that is not PROMPT. */
+  prompt?: string;
+};
 
 const until = async (what: string, met: () => boolean): Promise<void> => {
   for (let left = 400; !met(); left--) {
@@ -80,12 +91,16 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
         model: SONNET,
+        time: { created: 1 },
         ...sessions[sessionID],
         location: { directory: sessions[sessionID]?.directory ?? root },
       }),
       hook: on("session"),
-      context: async () => [
-        { type: "user", text: `You are a subagent spawned by another session.\n${PROMPT}` },
+      context: async ({ sessionID }: { sessionID: string }) => [
+        {
+          type: "user",
+          text: `You are a subagent spawned by another session.\n${sessions[sessionID]?.prompt ?? PROMPT}`,
+        },
       ],
       synthetic: async (message: (typeof sent)[number]) => {
         sent.push(message);
@@ -129,6 +144,7 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
     return event.system.map((part) => part.text).join("\n");
   };
   return {
+    sessions,
     sent,
     host,
     stream,
@@ -238,6 +254,115 @@ test("Given a background command of a session, When the turn is over, Then the s
   expect(readFileSync(file, "utf8")).toStartWith(`busy ${process.pid} `);
   await plugin.emit("shell.exited", { id: "sh_1", status: "exited" });
   await until("it is over", () => !existsSync(file));
+});
+
+/** The failed helpers that the catch-up of the lead shows. */
+const troubleIn = (root: string) => {
+  const read = readCatchUp(root, { session: LEAD, env: process.env, running: () => [], stops: [] });
+  if (!read.ok) throw new Error(read.error);
+  return read.value.trouble.map(({ kind, title, reason, branch }) => [kind, title, reason, branch]);
+};
+const BROKE = { type: "provider.invalid-request", message: "the model failed" };
+
+test("Given a helper whose run fails, Then the catch-up has its title and why and the lead gets no second word; When it runs again, Then it is gone", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, { [CHILD]: { parentID: LEAD, title: "Fix the sail" } });
+  const shown = [["helper", "Fix the sail", "the model failed", null]];
+  await plugin.emit("session.execution.failed", { sessionID: CHILD, error: BROKE });
+  await until("it shows", () => troubleIn(root).length > 0);
+  expect(troubleIn(root)).toEqual(shown);
+  expect(await plugin.context(LEAD)).not.toContain("the model failed");
+  expect(plugin.sent).toEqual([]);
+  // The lead's own run is not the helper's.
+  await plugin.emit("session.execution.started", { sessionID: LEAD });
+  await plugin.emit("session.step.started", { sessionID: LEAD });
+  await plugin.emit("session.execution.started", { sessionID: CHILD });
+  await until("it is gone", () => troubleIn(root).length === 0);
+  // A failure and a start at once are handled in their order.
+  await plugin.emit("session.execution.failed", { sessionID: CHILD, error: BROKE });
+  await plugin.emit("session.execution.started", { sessionID: CHILD });
+  await plugin.emit("session.execution.failed", { sessionID: CHILD, error: BROKE });
+  await until("it failed three times", () => failedRows(root) === 3);
+  expect(troubleIn(root)).toEqual(shown);
+});
+
+const failedRows = (root: string): number => {
+  const ledger = readLedger(root);
+  return ledger.ok ? ledger.value.rows.filter(({ type }) => type === "helper.failed").length : 0;
+};
+
+test("Given a helper that failed in a worktree, When a new one starts there, Then it is gone; one that was at work beside it, or works elsewhere, changes nothing", async () => {
+  const { root } = standingRepo();
+  const tree = path.join(root, "tree");
+  const made = spawnSync("git", ["worktree", "add", "-q", "-b", "fix/sail", tree], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  expect(made.status, made.stderr).toBe(0);
+  writeFileSync(path.join(root, ".git", "worktrees", "tree", FANOUT_TOKEN_FILE), "t");
+  const prompt = `WORKTREE: ${tree}\nGo.`;
+  const at = (created: number) => ({ parentID: LEAD, time: { created } });
+  const plugin = await boot(root, {
+    [CHILD]: { ...at(1), title: "Fix the sail", prompt },
+    ses_beside: { ...at(2), title: "Fix the sail", prompt },
+    ses_elsewhere: { ...at(Date.now() + 60_000), title: "Read the docs" },
+    ses_new: { ...at(Date.now() + 60_000), title: "Sail, second try", prompt },
+    ses_last: { ...at(1), title: "Paint the hull" },
+  });
+  await plugin.emit("session.execution.failed", { sessionID: CHILD, error: BROKE });
+  await until("it shows", () => troubleIn(root).length > 0);
+  expect(troubleIn(root)).toEqual([["helper", "Fix the sail", "the model failed", "fix/sail"]]);
+  for (const sessionID of ["ses_beside", "ses_elsewhere"])
+    await plugin.emit("session.step.started", { sessionID });
+  // What comes after them in the queue shows that they are through.
+  await plugin.emit("session.execution.failed", { sessionID: "ses_last", error: BROKE });
+  await until("the last one shows", () => failedRows(root) === 2);
+  expect(troubleIn(root)).toHaveLength(2);
+  await plugin.emit("session.step.started", { sessionID: "ses_new" });
+  await until("it is taken up", () => troubleIn(root).length === 1);
+  expect(troubleIn(root)[0][1]).toBe("Paint the hull");
+});
+
+test("Given helpers of one title, Then a new one takes up one failure, once, however often its steps are seen; one without a message shows with no reason", async () => {
+  const { root } = standingRepo();
+  const facts = (created: number) => ({ parentID: LEAD, title: "Review it", time: { created } });
+  const helpers = {
+    [CHILD]: facts(1),
+    ses_b: facts(2),
+    ses_c: facts(3),
+    ses_new: facts(Date.now() + 60_000),
+  };
+  const plugin = await boot(root, helpers);
+  await plugin.emit("session.execution.failed", { sessionID: CHILD, error: BROKE });
+  await plugin.emit("session.execution.failed", { sessionID: "ses_b", error: { type: "x" } });
+  await plugin.emit("session.execution.failed", { sessionID: "ses_c" });
+  await until("all show", () => troubleIn(root).length === 3);
+  expect(
+    troubleIn(root)
+      .map(([, , reason]) => reason)
+      .toSorted((a, b) => String(a).localeCompare(String(b))),
+  ).toEqual(["", "", "the model failed"]);
+  await plugin.emit("session.step.started", { sessionID: "ses_new" });
+  await until("one is taken up", () => troubleIn(root).length === 2);
+  // Another instance of the plugin, as after a reload, sees its next step.
+  const second = await boot(root, helpers);
+  await second.emit("session.step.started", { sessionID: "ses_new" });
+  await second.emit("session.execution.started", { sessionID: CHILD });
+  await until("the first goes on", () => troubleIn(root).length < 2);
+  expect(troubleIn(root)).toHaveLength(1);
+});
+
+test("Given a stop on purpose, a usage limit, or the lead's own failure, Then no helper shows as failed", async () => {
+  const { root } = standingRepo();
+  const plugin = await boot(root, { ses_last: { parentID: LEAD, title: "Paint the hull" } });
+  for (const reason of ["user", "shutdown", "superseded"])
+    await plugin.emit("session.execution.interrupted", { sessionID: CHILD, reason });
+  await plugin.emit("session.execution.failed", { sessionID: CHILD, error: QUOTA });
+  await plugin.emit("session.execution.failed", { sessionID: LEAD, error: BROKE });
+  await plugin.emit("session.execution.failed", { sessionID: "ses_last", error: BROKE });
+  await until("the last one shows", () => failedRows(root) > 0);
+  expect(troubleIn(root).map(([, title]) => title)).toEqual(["Paint the hull"]);
 });
 
 const verifier = () => ({ agent: "workit-verifier", description: "verify", prompt: PROMPT });
