@@ -90,7 +90,7 @@ and where it came from, the shape the tab "Your requests" takes. Its states are 
 | | How |
 | --- | --- |
 | Claude Code | the plugin's mod: `prompt.submit` with `origin` `composer` or `bridge`, `$.model.complete`; `bin/workit-hook.mjs` keeps the rows and tells where `config.json` is, since a mod cannot load `node:` modules. Off costs one such process per session and one read of the file per message. Undo: at the next typed message, what a rewind left of the transcript, by the words of the messages that went (`session.load` would tell it at once, but is not in every version). Claude Code 2.1.288 does not load the mod at all: it has no `process.hookEnv`, without which a mod cannot find its own folder. There nothing is read, and the prompt hook says so in `workit requests` and `workit doctor`; 2.1.358 loads it |
-| OpenCode | `ctx.experimental.generate.text` with the model named, after the `prompt` hook returned. It takes no system text and no limit on the answer; a host without it reads nothing. Undo: the events `session.revert.staged`, `cleared` and `committed`, since the terminal app commits one before it sends the next message, and `session.revert` at the prompt |
+| OpenCode | `ctx.experimental.generate.text` with the model named, after the `prompt` hook returned. It takes no system text and no limit on the answer; a host without it reads nothing. Undo: `v2/undo.ts`, one listener for all that an undo changes: the events `session.revert.staged`, `cleared` and `committed`, since the terminal app commits one before it sends the next message, and `session.revert` at the prompt |
 | Codex | none: it has no call beside the session |
 
 ## Numbers (2026-12-24)

@@ -394,12 +394,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
-  /** What the person takes back closed nothing, and the agent lost what it was told there. */
+  /** What the person takes back closed nothing and asked for nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
     async (sessionID) => await ctx.session.context({ sessionID }),
-    async (sessionID, { since }) => {
+    async (sessionID, { ids, since }) => {
       const session = await sessionFacts(ctx, sessionID);
-      if (session && sameWorkspace(root, session.directory)) observeUndo(root, session, since);
+      if (!session || !sameWorkspace(root, session.directory)) return;
+      observeUndo(root, session, since);
+      void requests.undone(sessionID, ids);
     },
   );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
@@ -636,15 +638,6 @@ const setup = async (ctx: Context): Promise<() => void> => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
   const generate = generateIn(ctx);
-  /** The messages, and from which on a staged undo takes them back; the next prompt commits it. */
-  const withUndo = async (sessionID: string) => {
-    const [{ revert }, messages] = await Promise.all([
-      ctx.session.get({ sessionID }),
-      ctx.session.context({ sessionID }),
-    ]);
-    const at = revert ? messages.findIndex(({ id }) => id === revert.messageID) : -1;
-    return { messages, revert, at };
-  };
   /** A session on the default model names none: that of its last answer, before one the host's default. */
   const modelInUse = async (sessionID: string) => {
     const messages = await ctx.session.context({ sessionID });
@@ -660,15 +653,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
     },
     models: async () => (await ctx.model.list()).data,
     answerBefore: async (sessionID, messageID) => {
-      const { messages, at } = await withUndo(sessionID);
-      const own = messages.findIndex(({ id }) => id === messageID);
-      const ends = [own, at].filter((each) => each >= 0);
-      return lastAssistantText(ends.length ? messages.slice(0, Math.min(...ends)) : messages);
-    },
-    undone: async (sessionID) => {
-      const { messages, revert, at } = await withUndo(sessionID);
-      if (!revert) return [];
-      return at < 0 ? [revert.messageID] : messages.slice(at).map(({ id }) => id);
+      const [{ revert }, messages] = await Promise.all([
+        ctx.session.get({ sessionID }),
+        ctx.session.context({ sessionID }),
+      ]);
+      // A staged undo takes back what came from its message on; the next prompt commits it.
+      const end = messages.findIndex(({ id }) => id === messageID || id === revert?.messageID);
+      return lastAssistantText(end < 0 ? messages : messages.slice(0, end));
     },
     generate:
       generate &&
@@ -677,14 +668,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
     breaks.typed(sessionID);
-    // Only the look at an undo is waited for: the prompt commits it.
-    const seen = requests.typed(sessionID, event.prompt.text, String(event.messageID));
     await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
     });
-    await seen;
+    // After what an undo took back, which the look above tells.
+    await requests.typed(sessionID, event.prompt.text, String(event.messageID));
   });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
@@ -798,12 +788,6 @@ const setup = async (ctx: Context): Promise<() => void> => {
           void stopControl.onEvent(event);
           undo.onEvent(event);
           if (event.type === "session.created") endOldWords();
-          if (event.type === "session.revert.staged")
-            void requests.revert(event.data.sessionID, "staged");
-          if (event.type === "session.revert.cleared")
-            void requests.revert(event.data.sessionID, "cleared");
-          if (event.type === "session.revert.committed")
-            void requests.revert(event.data.sessionID, "committed");
           if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(
