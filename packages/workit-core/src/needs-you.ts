@@ -60,6 +60,8 @@ export type Asks = {
 };
 
 const isGuess = ({ via, firm, brief }: OpenAsk): boolean => via === "text" && !firm && !brief;
+/** Listed, asked with the tool, or a direct question at the end of an answer: sure enough to be news, and to be named in another session. */
+export const isSure = ({ via, brief }: OpenAsk): boolean => via !== "text" || brief === true;
 /** When it was last asked. */
 const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 /** The rows of one answer are written one after the other, no further apart than this. */

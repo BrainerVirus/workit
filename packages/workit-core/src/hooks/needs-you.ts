@@ -428,6 +428,7 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   const known = withRepeated(read.value, said);
   let written = read.value.length;
   let news = false;
+  let wrote = false;
   for (const each of asked) {
     const { at } = each;
     const { kept, rows, said: items } = rowsFor(session, known, each, last?.pasted ?? 0, once);
@@ -444,11 +445,12 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
     );
     known.push(...stored);
     written += stored.length;
+    wrote ||= stored.length > 0;
     // The agent hears nothing of what the next message answers.
     news ||= stored.some((row) => row.brief !== true);
   }
   const open = new Set(asksIn(known).open.map(({ item }) => item));
-  if (news || last)
+  if (wrote || last)
     writeShown(file, {
       ...last,
       // A list that only repeats items is no news.

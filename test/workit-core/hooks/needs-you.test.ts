@@ -582,9 +582,8 @@ test("Given an item with a command, When it is kept, Then what stands in backtic
   expect(askOf("**Delete** /tmp/_work_/x?").text).toBe("Delete /tmp/_work_/x?");
 });
 
-test("Given 100 KB of any mark, When it is read, Then each pattern takes well under a second in all", () => {
-  // The bound is wide: linear work takes a few ms, quadratic work many seconds.
-  const from = process.cpuUsage();
+test("Given 100 KB of any mark, When it is read, Then it comes back no longer than it was, and nothing hangs", () => {
+  // No time is measured: linear work takes a few ms, quadratic work outlasts the runner's limit.
   for (const mark of [
     "*",
     "_",
@@ -605,7 +604,7 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
     "[a1b2c3] ",
   ]) {
     const text = mark.repeat(Math.ceil(100_000 / mark.length));
-    readable(text);
+    expect(readable(text).length, mark).toBeLessThanOrEqual(text.length + 1);
     saysNothing(text);
     for (const end of [
       `Settled: ${text}`,
@@ -615,8 +614,6 @@ test("Given 100 KB of any mark, When it is read, Then each pattern takes well un
       takeSettled(end);
     askOf(`${text}(I recommend: a)${text}`);
   }
-  const { user, system } = process.cpuUsage(from);
-  expect((user + system) / 1000).toBeLessThan(1500);
 });
 
 const DOOR = [

@@ -190,7 +190,7 @@ Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to wr
 
 | Host | To the person, no model turn |
 | --- | --- |
-| Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once |
+| Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once; from 2.1.326 on [a band above the prompt](#the-band-in-claude-code), with one line left in the conversation |
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
 | OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest, or [the panel](#the-panel-in-opencode-desktop) all of it. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
@@ -202,8 +202,44 @@ Running has only the checks and helpers there, not the background commands: thos
 Running has one line a piece (branch): the check that runs in it, else its helper; the agent's recap has all of them. The trunk is no piece.
 Trouble ends with a newer pass of the same check, or with a review of the same kind that comes after it in the way the merge gate orders them (the same function: not by the session that failed it on that commit or wrote it), with its merge, a closed PR or a deleted branch, whichever session did it. A result for another commit than the branch's last one changes nothing.
 No trouble does not mean that the gate lets it merge. It reads more than a prompt can wait for: a failed review still counts there after a rebase, an amended message or an empty commit, and a pass by a session that Workit did not issue does not.
+**Other sessions.** One window shows the catch-up, so its last line says what waits in the others: "2 more wait in another session: “Which color for the door?”". A session is named by the first words of its first question, since Workit knows no title of it; two are named, the rest counted. Only questions that are no guess, and a direct one at the end of an answer ([above](#questions-in-and-out)), of sessions that the person typed in within 14 days, so none of a helper. It does not count into Needs you, and has a row without buttons in the panel and the last line of the band.
+At the person's next message in such a session it shows its own open questions, once, also right after the other window: nobody told them there. So each question stands in full in one window: also a window that shows the view of the whole repository, having no news of its own, has only the line for it, and the line goes once the person typed in that session since they are back. What is asked there later is named again. That message is the answer to a direct question that only stood at the end of an answer: it is shown with it one last time, and from then on waits in no window. The band has it when it comes, and no more after that turn.
+A session that never asked, or has only other `?`, shows nothing, and so does one where they typed since.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
+
+### The band in Claude Code
+
+The plugin's mod draws the catch-up above the prompt, from the tabs of [the panel](catch-up-panel.md) (`personTabs`): the sentence on the absence, Needs you first, then the others as far as the rows reach, then how many are left, a button and `/workit-catch-up`.
+Both open all of it in the host's pane, as of now, which scrolls and which Escape closes. No model call.
+
+- **Big** at the return: at most 14 rows, two less than the host gives, and half of the screen. **Small** is one row with the absence and the counts: by its button and by the person's next message. "Open" makes it big again. The buttons: a click, or Ctrl+X, Tab, Enter.
+- **No close**, as in OpenCode: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, with the session, or at the end of the next turn once `catchUp` is `off`. The host's `[-]` hides the band of all plugins.
+- **Newest.** After each turn, and only while there is a band, a process of the plugin's own reads the same absence anew. Small stays small. Of two reads the one asked for last stands, whichever ends first.
+- **Said once.** When the band can be seen, the `systemMessage` is one line: the absence, the first thing that waits, how much is new. Else it is all of it, as before.
+- **Nothing gets lost.** A hook cannot ask the host whether a band shows. So the mod says it at each message (`shows`, the host's process, the time), and the prompt hook believes only a word of the same process and of the last 30 s. No word, `shows: false` or a damaged file: the whole text.
+  The mod takes what the hook left in any case. With nothing to draw (an absence with commits alone), no data, or a band that went out of sight meanwhile, it prints the whole text into the conversation: in doubt twice, never nowhere.
+  A message from the phone (Remote Control) is read there, so the mod says `shows: false` for it. The prompt does not wait for the mod: a word that comes too late shows the whole text.
+- **The way of the data.** Two small files in the plugin's data folder ([file-locations.md](../agents/file-locations.md#state-markers)). The hook leaves the absence and the text; the mod empties that file and asks `bin/workit-hook.mjs` (event `WorkitCatchUp`) for the tabs, which can cost a `git` call, so the prompt does not pay for it.
+- **Not taken over from the panel**: Agree, Reply, Undo and the other buttons that write into the message.
+
+What the band can do. Tried in a real terminal with a scripted provider (2.1.358, and as named); "docs" means only read in the documentation or the types:
+
+| Question | Answer |
+| --- | --- |
+| Rows | `maxRows`: in fullscreen what half of the screen leaves beside the prompt (10 of 30), for all plugins together; else the height of the terminal |
+| More than that | the host scrolls the whole band and adds `↓ n more`; it pushes other plugins' rows out of sight, so this band stays below it |
+| A button | a click (in fullscreen), or Ctrl+X, Tab, then Enter |
+| A key | none: a digit works from an empty message box, where it is also the start of a message; a letter works only while the band has the keyboard, where Enter does already. A chord (`action`) only names a command that the host has |
+| Drawn again | when its props change (a turn starts or ends, focus, scroll, width), and by `$.ui.invalidate`. It is asked once at the start, before any message: so the mod knows that there is a screen |
+| `isCollapsed` | the person folded the band with `[-]` or Ctrl+X Ctrl+A: nothing of any plugin shows, the hook is still asked, a mod cannot unfold it. It lasts until the person unfolds it or starts anew (docs). Then the conversation has the whole text |
+| Order | the settings hooks run inside the mod's `next(e)` of `prompt.submit`, so what the hook left is there when that returns |
+| `$.ui.log` | draws a line break as a broken sign: one line each |
+| Headless (`claude -p`) | the band is never asked for: no word, no file, no band |
+| Another plugin | its row stands below, also while this one gets small |
+| First version | 2.1.326, the first with `$.process.hookEnv` (tried; 2.1.319 and 2.1.322 show the whole text, without an error). `isCollapsed` came with 2.1.321, a row for each plugin with 2.1.323 (docs) |
+| Desktop app, VS Code | the test kit draws it for `desktop` and `vscode`. Not seen in the apps. VS Code has no hotkeys (docs) |
+| Team and Enterprise logins | a built-in guard may skip some hooks of a mod (docs). Not tried; without the mod's word the whole text shows |
 
 ### The panel in OpenCode Desktop
 

@@ -60,6 +60,12 @@ imported once on the CLI's first open and deleted
 | `requests/` | hooks and CLI (`requests-texts.ts`) | file: one dir per repository, 0700 and 0600, with the user's own words while `requests` is on: `<message>.txt`, `<item>.open` and `.closed`, `<host>.unread`, `store` ([requests.md](../specs/requests.md#what-is-sent-and-what-is-kept)) | at a session start, each kept message, `workit gc`, `requests` and `doctor`, in every repository: 14 days, an open request's words while it is open, all of a repository that is gone; `workit requests --forget` and `requests: off` remove the dir |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
+The Claude Code plugin also keeps two files a session in its own data folder, which the host names
+(`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin>/`), since its mod can neither load `workit-paths.mjs` nor read the
+environment: `catch-up-<session>.seen.json` (whether the band above the prompt can be seen, the host's
+process and the time) and `catch-up-<session>.back.json` (0600: the last absence and the catch-up's text, emptied as soon as the mod
+has read it). The next catch-up in any session removes those older than a day (`core/src/catch-up-band.ts`).
+
 ### The account home (grants)
 
 Grants, and the user's own ssh and git config that the remote checks trust,
@@ -153,7 +159,9 @@ recap an OpenCode session got after its last compaction (secrets masked) with th
 the same bytes, also after a restart; `.rules` the host's ids of the messages in which the person typed what sounds like a rule, never a word of them; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the
 session's messages is read by the small model; a minute old it no longer counts. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
-the catch-up for the absence that began then was shown; the next one replaces it.
+the catch-up for the absence that began then was shown; the next one replaces it. `catch-up.last-shown` is empty: its mtime is
+when that was. `skills-<session>.json.typed` is empty: when the person first typed in the session after it, and
+`catch-up-<epoch ms>-<session hash>.shown` says that the session showed its own questions then.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told
 of (`lost` once a compaction took that line or it did not arrive), and `.away-shown` the one whose line the person saw. The absence itself is per user, without words:
 `<state>/away.json` (`since`, `until`), and `<state>/away-goes/`, one file per session that says how often

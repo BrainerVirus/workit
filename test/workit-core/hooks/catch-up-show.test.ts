@@ -2,7 +2,15 @@
 // after 30 minutes in which the agent worked 20 or more (docs/specs/catch-up.md).
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import fs, { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -13,7 +21,11 @@ import {
   recordPersonSeen,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
-import { readCatchUp } from "@/packages/workit-core/src/catch-up";
+import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
+import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
+import { sessionMarkerFile } from "@/packages/workit-core/src/hooks/session-marker";
+import { readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
+import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "./hook-fixtures";
 
@@ -294,4 +306,209 @@ test("Given a question at the end of the last answer before an absence, Then the
   if (!now.ok) throw new Error(now.error);
   expect(now.value.needsYou).toEqual([]);
   expect(now.value.expired).toHaveLength(2);
+});
+
+/** Claude Code with this plugin's mod; `said`: its word on the band at this message. */
+const withMod = (cwd: string, said: unknown) => {
+  const saved = { data: process.env.CLAUDE_PLUGIN_DATA, pid: process.env.CLAUDE_PID };
+  const dir = tempRoot("workit-band-");
+  roots.push(dir);
+  const file = (kind: string) => path.join(dir, `catch-up-s-a.${kind}.json`);
+  if (said !== undefined)
+    writeFileSync(file("seen"), typeof said === "string" ? said : JSON.stringify(said));
+  process.env.CLAUDE_PLUGIN_DATA = dir;
+  process.env.CLAUDE_PID = "7";
+  try {
+    return { ...types(cwd), dir, back: file("back") };
+  } finally {
+    for (const [name, value] of [
+      ["CLAUDE_PLUGIN_DATA", saved.data],
+      ["CLAUDE_PID", saved.pid],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+};
+
+test("Given Claude Code with a band that can be seen, When the person is back, Then one line stays in the conversation and the band gets the absence and today's text, for the person alone", () => {
+  const { screen, back } = withMod(repo(AWAY), { shows: true, pid: "7", at: Date.now() });
+  expect(screen).toBe("You were away 1 h 40 min. Needs you: Pick a color");
+  const left = JSON.parse(readFileSync(back, "utf8"));
+  expect(left.view).toBe("session");
+  expect(Date.parse(left.away.to) - Date.parse(left.away.from)).toBe(100 * MINUTE);
+  expect(left.text).toStartWith("You were away 1 h 40 min. The agent worked the whole time.\n");
+  if (process.platform !== "win32") expect(statSync(back).mode & 0o077).toBe(0);
+});
+
+test("Given a collapsed band, a mod of another process or of before, damaged words or none, Then the conversation has all of it and nothing is left for the band", () => {
+  for (const said of [
+    undefined,
+    "{",
+    "null",
+    { shows: false, pid: "7", at: Date.now() },
+    { shows: true, pid: "8", at: Date.now() },
+    { shows: true, pid: "7", at: Date.now() - 5 * MINUTE },
+  ]) {
+    const { screen, back } = withMod(repo(AWAY), said);
+    expect(screen, JSON.stringify(said)).toContain("\n\nNeeds you\n  1. Pick a color\n");
+    expect(existsSync(back)).toBe(false);
+  }
+});
+
+test("Given the band asks again, Then it has the tabs of the same absence, also after the person typed, in the words of the locale and without secrets", () => {
+  const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  const cwd = repo([...AWAY, { ...ask(45, `Use ${secret}?`), item: "b1b2c3d4e5f6" }]);
+  const { back } = withMod(cwd, { shows: true, pid: "7", at: Date.now() });
+  const absence = JSON.parse(readFileSync(back, "utf8")) as BandAbsence;
+  setSystemTime(new Date(Date.now() + 10 * MINUTE));
+  writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ locale: "es" }));
+  const data = bandData(cwd, "s-a", absence)!;
+  expect(data).toMatchObject({ away: "1 h 40 min fuera", words: { open: "Abrir" } });
+  expect(data.absence.away).toEqual(absence.away);
+  expect(data.tabs[0].items.map(({ text }) => text)).toContain("Pick a color");
+  expect(JSON.stringify(data)).not.toContain(secret);
+});
+
+const inB = (row: Row): Row => ({ ...row, session: "s-b" });
+/** What the stop hook leaves once a session asked something. */
+const askedIn = (cwd: string, session: string) => {
+  const marker = sessionMarkerFile(
+    { ...input(cwd), host: "claude_code" },
+    session,
+    path.join(cwd, ".git", "workit"),
+  );
+  writeFileSync(`${marker}.asks`, "{}");
+};
+
+test("Given two sessions that both ask, When the person comes back to one, Then it names what waits in the other, and at their next message there the other shows its own questions, once", () => {
+  const cwd = repo([
+    ...AWAY,
+    seen(110, "s-b"),
+    inB({ ...ask(45, "Paint the fence?"), item: "b1b2c3d4e5f6" }),
+    merged(30, "s-b"),
+  ]);
+  for (const session of ["s-a", "s-b"]) askedIn(cwd, session);
+  const first = types(cwd, "s-a").screen!;
+  expect(first).toContain("  1. Pick a color\n");
+  expect(first).toEndWith("\n1 more waits in another session: “Paint the fence?”");
+  expect(types(cwd, "s-a").screen).toBeUndefined();
+
+  const { screen, model } = types(cwd, "s-b");
+  expect(screen).toBe("Needs you\n  1. Paint the fence?");
+  expect(model).toContain("what this session still asks the user is on their screen");
+  expect(types(cwd, "s-b").screen).toBeUndefined();
+});
+
+test("Given another window showed the catch-up, Then a session shows nothing that asks nothing, only guesses, or asked after the person typed there since; nor with the setting off", () => {
+  const guess = inB({ ...ask(45, "Paint the fence?"), item: "b1b2c3d4e5f6", via: "text" });
+  for (const [name, rows, asked] of [
+    ["nothing", [], false],
+    ["a guess", [guess], true],
+  ] as const) {
+    const cwd = repo([...AWAY, seen(110, "s-b"), ...rows]);
+    if (asked) askedIn(cwd, "s-b");
+    expect(types(cwd, "s-a").screen, name).toBeDefined();
+    expect(types(cwd, "s-b").screen, name).toBeUndefined();
+  }
+
+  const add = (cwd: string) => {
+    appendObserved(cwd, {
+      type: "needs.asked",
+      actor: { host: "claude_code", session: "s-b", agentId: null },
+      item: "b1b2c3d4e5f6",
+      text: "Paint the fence?",
+      via: "list",
+    });
+    askedIn(cwd, "s-b");
+  };
+  const here = repo([...AWAY, seen(110, "s-b")]);
+  types(here, "s-a");
+  types(here, "s-b");
+  add(here);
+  expect(types(here, "s-b").screen).toBeUndefined();
+
+  const off = repo([...AWAY, seen(110, "s-b")]);
+  types(off, "s-a");
+  add(off);
+  writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ catchUp: "off" }));
+  expect(types(off, "s-b").screen).toBeUndefined();
+});
+
+const FENCE = { ...ask(45, "Paint the fence?", "s-b"), item: "b1b2c3d4e5f6" };
+/** What a panel or a band of `session` reads now. */
+const stateIn = (cwd: string, session: string, isAll = false): CatchUp => {
+  const read = readCatchUp(cwd, {
+    session: isAll ? null : session,
+    here: session,
+    env: process.env,
+    running: () => [],
+  });
+  if (!read.ok) throw new Error(read.error);
+  return read.value;
+};
+
+test("Given a session without news of its own, When the person comes back to it, Then what another one asks is one line there, and stands in full in the other alone", () => {
+  const cwd = repo([seen(100), seen(110, "s-b"), ...work(100, 0, "s-b"), FENCE]);
+  askedIn(cwd, "s-b");
+  const { screen = "" } = types(cwd, "s-a");
+  expect(screen).toContain("\nNeeds you  nothing\n");
+  expect(screen).toEndWith("\n1 waits in another session: “Paint the fence?”");
+  expect(screen.match(/Paint the fence/gu)).toHaveLength(1);
+  expect(stateIn(cwd, "s-a", true)).toMatchObject({
+    needsYou: [],
+    elsewhere: [{ text: "Paint the fence?", count: 1 }],
+  });
+
+  expect(types(cwd, "s-b").screen).toBe("Needs you\n  1. Paint the fence?");
+  // Told there: no window names it any more, nor has it in full.
+  expect(stateIn(cwd, "s-a", true)).toMatchObject({ needsYou: [], elsewhere: [] });
+});
+
+test("Given a session that told its questions, When the other one shows its own, Then no line there names them, until the first one asks something new", () => {
+  const cwd = repo([...AWAY, seen(110, "s-b"), FENCE]);
+  for (const session of ["s-a", "s-b"]) askedIn(cwd, session);
+  // Back at this moment: nothing was told yet.
+  expect(types(cwd, "s-a").screen).toContain("1 more waits in another session");
+  expect(stateIn(cwd, "s-a").elsewhere).toHaveLength(1);
+  types(cwd, "s-b");
+  expect(stateIn(cwd, "s-b")).toMatchObject({ needsYou: [{ item: FENCE.item }], elsewhere: [] });
+  expect(stateIn(cwd, "s-a").elsewhere).toEqual([]);
+
+  setSystemTime(new Date(Date.now() + MINUTE));
+  appendObserved(cwd, {
+    type: "needs.asked",
+    actor: { host: "claude_code", session: "s-a", agentId: null },
+    item: "c1b2c3d4e5f6",
+    text: "Which roof?",
+    via: "list",
+  });
+  expect(stateIn(cwd, "s-b").elsewhere).toMatchObject([{ text: "Which roof?", count: 1 }]);
+});
+
+/** A direct question at the end of an answer. */
+const lastly = (row: Row): Row => ({ ...row, via: "text", brief: true });
+
+test("Given the last answer of another session ends with a question, When the person comes back here, Then it is named here until they type there, stands there in full at that message, and waits nowhere after it", () => {
+  const cwd = repo([...AWAY, seen(110, "s-b"), lastly(FENCE)]);
+  for (const session of ["s-a", "s-b"]) askedIn(cwd, session);
+  expect(types(cwd, "s-a").screen).toEndWith(
+    "\n1 more waits in another session: “Paint the fence?”",
+  );
+  expect(types(cwd, "s-b").screen).toBe("Needs you\n  1. ? Paint the fence?");
+  // That message answered it: also right after it no other window names or shows it.
+  for (const isAll of [false, true])
+    expect(stateIn(cwd, "s-a", isAll)).toMatchObject({ elsewhere: [] });
+  expect(stateIn(cwd, "s-a", true).needsYou.map(({ text }) => text)).toEqual(["Pick a color"]);
+  expect(stateIn(cwd, "s-b").needsYou).toEqual([]);
+});
+
+test("Given a band that comes with the person's return, Then it has the question that the last answer ended with, and the band that stands there after the turn has it no more", () => {
+  const cwd = repo([...AWAY, { ...lastly(ask(45, "Paint the hull?")), item: "d1b2c3d4e5f6" }]);
+  const { back } = withMod(cwd, { shows: true, pid: "7", at: Date.now() });
+  const absence = JSON.parse(readFileSync(back, "utf8")) as BandAbsence;
+  const needs = (isStanding: boolean) =>
+    bandData(cwd, "s-a", absence, isStanding)!.tabs[0].items.map(({ text }) => text);
+  expect(needs(false)).toContain("Paint the hull?");
+  expect(needs(true)).not.toContain("Paint the hull?");
+  expect(needs(true)).toContain("Pick a color");
 });

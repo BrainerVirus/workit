@@ -626,6 +626,8 @@ export type RecentWork = {
   checked: { from: number; to: number; session: string | null }[];
   /** When the person typed something (epoch ms, oldest first), of any age and session. */
   seen: number[];
+  /** When the person last typed in each session (epoch ms), of any age. */
+  typed: Map<string, number>;
   /** When the rows start, where that is later than the wanted time. */
   from: number | null;
 };
@@ -772,6 +774,7 @@ const olderRows = (
   byFact: (ask: StoredRow) => boolean,
   person: boolean,
   until: number,
+  typed: Map<string, number>,
 ): StoredRow[] => {
   const BLOCK = 1024 * 1024;
   const rows: StoredRow[] = [];
@@ -801,6 +804,13 @@ const olderRows = (
     if (facts) found.push(...FACT_TYPES.flatMap((type) => take(`${type}"`)));
     found.push(...take("record."));
     if (person) found.push(...take('person.seen"'));
+    // No row for it: how often they wrote decides what is still open, and counts only from the steps on.
+    for (const { start, end: stop } of linesWith(block, `${TYPE}person.seen"`)) {
+      const head = block.toString("latin1", start, Math.min(stop, start + 400));
+      const time = Date.parse(/"at":"([^"]+)"/u.exec(head)?.[1] ?? "");
+      const session = /"session":"([^"]+)"/u.exec(head)?.[1];
+      if (session && time > (typed.get(session) ?? 0)) typed.set(session, time);
+    }
     rows.push(...found.toSorted((a, b) => a.start - b.start).map(({ row }) => row));
     at += last;
   }
@@ -827,7 +837,15 @@ export const recentWork = (
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
       return {
         ok: true,
-        value: { rows: [], asks: [], notes: [], checked: [], seen: [], from: null },
+        value: {
+          rows: [],
+          asks: [],
+          notes: [],
+          checked: [],
+          seen: [],
+          typed: new Map(),
+          from: null,
+        },
       };
     return err("unavailable", `cannot read ${file}: ${(error as Error).message}`);
   }
@@ -835,7 +853,11 @@ export const recentWork = (
     const steps = stepsBack(fd, fs.fstatSync(fd).size, now, wanted, until);
     const { rows, checked, begin, floor, reached } = steps;
     // The wanted time is a guess until the person's last absence is known.
-    const old = olderRows(fd, begin, byFact, wanted([]) === floor, until);
+    const typed = new Map<string, number>();
+    const old = olderRows(fd, begin, byFact, wanted([]) === floor, until, typed);
+    for (const row of rows)
+      if (row.type === "person.seen" && row.actor.session)
+        typed.set(row.actor.session, Date.parse(row.at));
     const past = old.flatMap((row) => (row.type === "person.seen" ? [Date.parse(row.at)] : []));
     const seen = [...past, ...steps.seen];
     const late = !steps.whole || wanted(seen) < floor;
@@ -847,6 +869,7 @@ export const recentWork = (
         notes: [...old, ...rows].filter((row) => NOTED.has(row.type)),
         checked,
         seen,
+        typed,
         from: late ? reached : null,
       },
     };

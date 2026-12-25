@@ -126,15 +126,15 @@ const underRow = (
 
 const MAX_LINE = 110;
 
-/** The absence, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
+/** The absence if there was one, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
 export const returnLine = (state: CatchUp, words: Words): string => {
-  if (!state.away) return "";
-  const time = timeOf(Date.parse(state.away.to) - Date.parse(state.away.from), words);
-  const fresh = state.done.merged.filter(({ isNew }) => isNew).length;
+  const { away } = state;
+  const head = away && words.away(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
+  const fresh = away ? state.done.merged.filter(({ isNew }) => isNew).length : 0;
   const [[ask] = [], ...more] = twinsOf(state.needsYou);
   const done = fresh ? ` · ${words.labels.done}: ${fresh}` : "";
   const rest = more.length ? ` (+${more.length})` : "";
-  const start = `${words.away(time)} ${words.labels.needs}: `;
+  const start = `${head ? `${head} ` : ""}${words.labels.needs}: `;
   const room = Math.max(20, MAX_LINE - start.length - rest.length - done.length);
   return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
 };
@@ -146,6 +146,24 @@ export const unseenLine = (
 ): string => {
   const guesses = expired.filter((ask) => !ask.answered).length;
   return words.unseen(expired.length - guesses + settled.length, guesses);
+};
+
+const MAX_SESSIONS = 2;
+const MAX_FIRST_WORDS = 50;
+
+/** What waits in other sessions, which nothing here would tell; null when nothing does. */
+export const elsewhereLine = (
+  { elsewhere, needsYou }: Pick<CatchUp, "elsewhere" | "needsYou">,
+  words: Words,
+): string | null => {
+  if (!elsewhere.length) return null;
+  const names = elsewhere
+    .slice(0, MAX_SESSIONS)
+    .map(({ text }) => `“${plain(text, MAX_FIRST_WORDS)}”`);
+  const rest = elsewhere.length - names.length;
+  const count = elsewhere.reduce((sum, each) => sum + each.count, 0);
+  const named = [...names, ...(rest ? [words.more(rest)] : [])].join(", ");
+  return words.elsewhere(count, elsewhere.length, named, needsYou.length > 0);
 };
 
 /** The same, and how to see them. */
@@ -436,6 +454,8 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
   if (next.length) part(labels.next, next);
   part(words.decided, decidedRows(state, room, words), 3);
   part(labels.noted, notedRows(state, room, words));
+  const others = elsewhereLine(state, words);
+  if (others) lines.push(...wrapped(others, width, 0).map((text) => ({ label: "", text })));
   return lines;
 };
 
@@ -449,4 +469,14 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
     if (lines.length <= MAX_LINES && size <= MAX_CHARS) break;
   }
   return lines;
+};
+
+/** Only what waits for the person here. */
+export const needsText = (state: CatchUp, words: Words): string => {
+  const lines = personLines({ ...state, away: null }, words);
+  const end = lines.findIndex(({ label }) => label === words.labels.done);
+  return lines
+    .slice(0, end)
+    .map(({ label, text }) => label + text)
+    .join("\n");
 };

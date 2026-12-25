@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - At a compaction the summary also says which open questions look settled, what else still waits for you, and the next step. That closes nothing: you decide what is done. What may still wait for you is kept only when the agent really wrote it, and stands under **Noted**
 - Rules you gave in the chat ("from now on …", "never …") are quoted to the agent at a compaction, so that it can note them. Workit stores only which messages they were in, not your words
 - `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
+- Claude Code (2.1.326 and newer) shows the catch-up right above the prompt: what needs you first, then what is new. Your next message or a button makes it one small row, and `/workit-catch-up` shows all of it (#1140)
+- The catch-up says when something waits for you in another session of the repository, with its first words
 
 ### Fixed
 
@@ -47,7 +49,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
 - A token, a password or a code in a recorded next step, a title, a branch or a name no longer shows in the catch-up, the panel, `workit handoff` or the recap, also not from older rows. Tokens of YouTrack, SonarQube, Hugging Face, PyPI, DigitalOcean and SendGrid are known too
 - What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides an ordinary word behind "key", "token" or "pin" ("API key: per user or per team?")
-
 - After a compaction the agent sees the questions asked last first; older ones no longer push new ones out. An old next step no longer stands as the next one once work went on, and what was worked on last stands there as a fact
 - After a compaction the agent also knows its open pull requests in other repositories, and in a folder without git which helpers and commands still run (OpenCode)
 - Two questions with different recommendations, such as "A" and "B", no longer share a row, and a row has at most six questions, so that none is closed unseen

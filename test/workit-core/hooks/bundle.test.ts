@@ -312,15 +312,19 @@ const HOOK_ENTRIES = [
 // plus 2 KiB.
 // All five (#1369, #1371, #1373, #1372 and #1375, 2026-12-24, Bun 1.4.5) together take Claude Code's bundle,
 // now the largest, to 807,376 B and core run to 793,802 B. The ceiling is the largest plus 2 KiB.
-// Nothing that was asked goes missing (2026-12-25, Bun 1.4.5): the lists that a sentence announces and the
-// steps that are no question (hooks/needs-reader.ts), the next step from the last work, the PRs of other
-// repositories (catch-up-elsewhere.ts) and the typed rules (hooks/needs-rules.ts) take Claude Code's bundle from
-// 806,906 B to 819,798 B (+12,892 B). The ceiling is that plus 2 KiB. The summary's lines on now and the check of
-// a quote (hooks/needs-quotes.ts), without the word rules that went, take it to 821,337 B, and the questions that
-// the next message answers, on the last heads of the five, to 823,981 B. The ceiling is raised on purpose to that plus 2 KiB and no part is moved out here: what only Claude
-// Code's mod asks gets files of its own with the band (dist/catch-up.js, dist/requests.js), which takes about
-// 17 KB out of this bundle, and the ceiling ratchets down there.
-const BUDGET = 826_029;
+// What only the mod asks has files of its own (dist/catch-up.js, dist/requests.js; 2026-12-25, Bun 1.4.5):
+// Claude Code's bundle goes from 808,026 B to 790,973 B, and core run, now the largest, is 794,256 B.
+// The ceiling ratchets down to that plus 2 KiB.
+// What waits in other sessions (2026-12-25, Bun 1.4.5): who typed where, the line in three languages, and a
+// session's own questions after another window showed the catch-up take core run to 796,928 B (+2,672 B). The
+// ceiling is that plus 2 KiB. With the last heads of the five and what tells each question in one window
+// alone, core run is 797,970 B; the ceiling is that plus 2 KiB.
+// Nothing that was asked goes missing (2026-12-25, Bun 1.4.5): the steps and questions that stand in the text
+// (hooks/needs-reader.ts), the PRs of other repositories (catch-up-elsewhere.ts), the typed rules
+// (hooks/needs-rules.ts) and the summary's lines on now with the check of a quote (hooks/needs-quotes.ts) take
+// core run from 797,970 B to 814,706 B (+16,736 B). Raised on purpose: a compaction and the stop hook use them,
+// and both run in this bundle. The ceiling is that plus 2 KiB.
+const BUDGET = 816_754;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
