@@ -8,9 +8,14 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 
 1. **Beside the session.** At each message the person types in a lead session, a small model of the same provider reads it. No turn, no session,
    no title, no notice, no word in the main context. The prompt never waits for it.
-2. **Code decides, not the model.** It answers `Asked: "…"`, `Changed [id]: "…"` or `Dropped [id]: "…"`, one line each, or `NONE`. A line counts only
+2. **Code decides, not the model.** It answers `Asked: "…" | title`, `Changed [id]: "…" | title` or `Dropped [id]: "…" | title`, one line each, or `NONE`. A line counts only
    when its quote stands in the person's own words, in one piece and whole words, and its id was given to it. What is stored is the person's
    spelling, never the model's. Other lines are left out and counted (`refused`).
+   The model corrects typing while it copies, so a quote may differ from the message by a slip in a word (`hooks/requests-proof.ts`): one letter from 4 letters on, two from 8 on, two swapped ones in a shorter word, a space lost or
+   put in, an article more or less for every four words; the start of a word and the order stay. A word that turns the sense (not, never, no, only, nunca, sin, …) and everything with a digit must be there exactly, and one word alone is never matched
+   loosely. Limit: two real words a letter apart with the same start ("form" and "from") pass for one, and what is kept is what the person typed.
+   **The title** (60 letters at most) says what the line is about, and what "it" is. It is the model's, is marked so in `workit requests`, stands in the same file as the person's words and goes with them. It is left out when it repeats the words, when nothing in it
+   stands in the message or the open requests, or when it has a number or a "not" that is not there.
 3. **Nothing from a paste.** Pasted blocks that the host marks, fenced code and lines that start with `>` are cut out before the call; `[pasted text]`
    stands in their place. So the model cannot take a request from them. A message that is only a paste is not read.
 4. **Each message once, in order.** It waits as a ledger row until it is read. One reader per session, over all processes and plugin instances.
@@ -19,9 +24,9 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    tried for 15 minutes, and that try does not count. **On OpenCode all that waits is read by itself**, without the next message: after a failure 65 seconds
    later and then every 5 minutes; where a reading ends without a row (the host does not answer, a reader died with its claim) or 10 were read in one run, after 15 seconds first. The same goes on until a limit or a bound
    ends. A message given up after its three tries no longer holds up those behind it, and what waits from before a restart is read 15 seconds after the start. Only a session that the host does not tell of is left after three looks.
-   On Claude Code the next message is what begins it again. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
+   On Claude Code nothing begins it by itself: there a message that waits is read at the person's next one. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
    When the plugin is unloaded, nothing is read or tried again: no call to the model and no new try. An answer under way is still taken down. What was typed is kept in the ledger, also while the host has not told yet
-   whose session it is (asked when the message is typed) and also when it is typed during the unload; the next message in that session, after the next start, reads it.
+   whose session it is (asked when the message is typed) and also when it is typed during the unload; the next start reads it.
    The unload ends once that is written, after one second at most (a normal answer of the host took 300 ms), and does not wait for the small model. While something is not kept yet the reason says that it is lost, from before that
    wait on, so an unload that is cut off names it too; once nothing is open the earlier reason stands again.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
@@ -80,7 +85,7 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
   or a word that looks like a secret is masked anywhere; a plain word behind "password" or "pin" only where the sentence hands it over ("the password is hunter"); behind "token" or "key" a plain word stays,
   since a machine makes those. The password beside a login ("user ana, password hunter") is handed over too. So "the password hunter works" shows its word. Of 112 neutral sentences written after
   the rule it changes none (39 before), of 1,203 commit titles 2 (7 before).
-- **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
+- **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); since 2026-12-25 the instruction is about 170 tokens longer, by its letters, and each line has a title (not measured); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits. A reading that the ledger takes no row for (a full disk) counts for these and for the three tries too, in the
   memory of the process that made it; once the ledger takes rows again the message may be tried anew, and the calls still count.
 
@@ -127,6 +132,21 @@ turn was answered by a script. Two requests in one line count as one found and o
 - Undo live on OpenCode 2.6.7 with a scripted provider: 8 of 8 over its API, 5 of 5 with `/undo` in the terminal, and a redo kept the request.
 - Live with a scripted provider: OpenCode 2.6.7 (headless, quick messages, a command), Claude Code (quick messages, a marked paste, `claude -p`, `/rewind`); one real
   message through `claude-agent`.
+
+### Second instruction (2026-12-25)
+
+The first day of real use: 18 of 22 wishes, none invented. Missed were questions, rules for the work and two quotes with corrected typing. For the second instruction somebody who had not seen it wrote 56 messages with their truth, in English and
+Spanish: many typos, several wishes in one, replies to a quote, pictures, praise, questions, rules, changes and drops. Real Haiku through OpenCode's own call and the real code, one run each; a script matched the lines with the truth.
+
+| Set | Found | Too many |
+| --- | --- | --- |
+| Tuning half, first instruction with the new proof | 26 of 28 (93%) | 0 |
+| Tuning half, second instruction | 28 of 28 (100%) | 0 |
+| Unseen half, run once at the end | 27 of 28 (96%) | 1 of 28 lines (4%) |
+
+- Missed: a complaint about a password reset mail. The filter for secrets held it back, so the model never saw it. Too many: the yes itself, in "yes, turn it on, but only if ...".
+- Nothing was invented, no line lacked its proof, and 27 of the 28 lines had a title. With 28 wishes one miss is 3.6 points, and one run says little about the next.
+- The first instruction found more here than in real use, so this set is easier than the person's own messages. Expect less there.
 
 ## Limits
 
