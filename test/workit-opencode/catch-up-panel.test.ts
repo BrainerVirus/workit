@@ -348,7 +348,7 @@ test("Given two questions in one row, Then Agree names the one whose recommendat
   for (const other of ["Apache", undefined]) expect(rowOf(other).acts![0].say).toBe(agreed);
   expect(rowOf("MIT").acts![0].say).toBe(`${agreed}\n${cli} [a1b2c3]`);
   expect(rowOf("Apache").quote).toBe(
-    `${server} [b1b2c3]\nI recommend: MIT\n${cli} [a1b2c3]\nI recommend: Apache`,
+    `${server}\nI recommend: MIT\n${cli}\nI recommend: Apache\n[b1b2c3] [a1b2c3]`,
   );
 });
 

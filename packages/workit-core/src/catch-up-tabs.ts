@@ -297,7 +297,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
         ...(more > 0 ? [words.more(more)] : []),
       ].join(", "),
     );
-    // The ids are for the agent, behind the words: the app shows the start of a card.
+    // The ids are for the agent, behind the words: the box of Reply and a card show the start.
     const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
     const same = row.every((each) => adviceOf(each) === advice) ? row.slice(1) : [];
     const note = [
@@ -306,10 +306,14 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
       via === "text" && own.guess,
       others.length > 0 && (advice ? also : sentence(also)),
     ].filter(Boolean);
-    const quote = row.flatMap((each) => [
-      others.length ? named(each) : asked,
-      ...(each.recommend ? [words.recommend(adviceOf(each)!)] : []),
-    ]);
+    const quote = [
+      ...row.flatMap((each) => [
+        wordings.get(each),
+        ...(each.recommend ? [words.recommend(adviceOf(each)!)] : []),
+      ]),
+      // In the order of the questions.
+      ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
+    ];
     return {
       id: item,
       sign: "open",
