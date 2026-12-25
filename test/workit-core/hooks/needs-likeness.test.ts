@@ -207,6 +207,22 @@ test("Given two items under one title, When their recommendations differ, Then e
   expect(rows("Apache", "MIT")).toEqual([[cli], [server]]);
   for (const [one, two] of [["MIT", "MIT"], ["MIT", "mit."], ["MIT"], [undefined, "MIT"], []])
     expect(rows(one, two), `${one} / ${two}`).toEqual([[server, cli]]);
+  // The choice counts, not its reasons.
+  for (const [one, two] of [
+    ["MIT", "MIT, it is the simplest"],
+    ["MIT because it is short", "`MIT` (most use it)"],
+    ["the family name, in small letters", "the family name. Check it first."],
+    ["1.5", "1.5 — enough for all"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toHaveLength(1);
+  for (const [one, two] of [
+    ["MIT", "MIT or Apache"],
+    ["MIT", "MIT, or Apache"],
+    ["yes", "yes, but only the server"],
+    ["yes", "no"],
+    ["version 1.5", "version 1.6"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toHaveLength(2);
   // The one without does not bring the two together.
   const three = rowsOf(
     item("License: which one?", 1),
@@ -214,4 +230,14 @@ test("Given two items under one title, When their recommendations differ, Then e
     item(server, 3, { recommend: "MIT" }),
   );
   expect(three).toEqual([[cli, "License: which one?"], [server]]);
+});
+
+test("Given one question told again with another recommendation, Then it is one row with the newest first, and an item that only has the title and advises something else stays out of it", () => {
+  const [old, now] = ["Boat name: what name do you want?", "Boat name: what should it be called?"];
+  const first = item(old, 1, { recommend: "Heron" });
+  const second = item(now, 2, { recommend: "Kestrel" });
+  expect(rowsOf(first, second)).toEqual([[now, old]]);
+  const other = item("Boat name: for the second boat?", 3, { recommend: "Heron" });
+  expect(rowsOf(first, second, other)).toEqual([[now, old], [other.text]]);
+  expect(rowsOf(item("Retries: 3?", 1), item("Retries: 5?", 2))).toHaveLength(2);
 });

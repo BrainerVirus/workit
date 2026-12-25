@@ -239,7 +239,7 @@ test("Given open items, When a list tells them again without their ids, Then eac
     answer(list(...asked.map((each) => `${each} (I recommend: one)`)));
     const before = asks(input.cwd).open.map(({ item }) => item);
     writes("What is open?");
-    answer(list(...again.map((each) => `${each} (I recommend: one)`)));
+    answer(list(...again.map((each) => `${each} (I recommend: two)`)));
     const { open } = asks(input.cwd);
     expect(
       open.slice(0, before.length).map(({ item }) => item),
