@@ -131,6 +131,57 @@ const readPanel = (metadata) => {
   return known ? data : null;
 };
 
+// What the app's stores hold outlives this file: an update of the plugin reads what the
+// one before it wrote, in a window that stays open too. So all of it is looked at like
+// the data of the server part, and has the number of its form. 4.2.0 wrote none.
+/** Raise it with each change of what is stored that an older or a newer file would read wrongly. */
+const FORM = 1;
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const entriesOf = (value) => (isRecord(value) ? Object.entries(value) : []);
+const textsOf = (value) => (Array.isArray(value) ? value.filter(isText) : []);
+const readOpen = (value) =>
+  Object.fromEntries(entriesOf(value).filter(([, data]) => isText(data?.id) && readPanel({ workitCatchUp: data }) !== null));
+const readMarks = (value) =>
+  Object.fromEntries(entriesOf(value).flatMap(([id, mark]) => {
+    if (!isItem(mark?.item) || !isText(mark.tab) || !isMaybeText(mark.say) || !isMaybeText(mark.message)) return [];
+    // The print of its card came after 4.2.0; that of Agree can be told from the item.
+    const agree = mark.main === true && mark.item.acts?.find(({ main }) => main);
+    const card = Number.isFinite(mark.card) ? mark.card : agree ? printOf(`${mark.item.text}\n${agree.say}`) : undefined;
+    return [[id, { ...mark, card, by: textsOf(mark.by), at: Number.isFinite(mark.at) ? mark.at : 0 }]];
+  }));
+const readBatches = (value) =>
+  (Array.isArray(value) ? value : []).flatMap((batch) =>
+    isRecord(batch?.marks) && isMaybeText(batch.message)
+      ? [{ ...batch, marks: readMarks(batch.marks), known: textsOf(batch.known) }]
+      : []);
+/** The person's own words: kept in whatever form they are, as long as they can be read. */
+const readDrafts = (value) =>
+  Object.fromEntries(entriesOf(value).flatMap(([id, draft]) => {
+    const text = isText(draft) ? draft : draft?.text;
+    if (!isText(text)) return [];
+    return [[id, isItem(draft.item) ? { item: draft.item, tab: draft.tab, text } : { text }]];
+  }));
+/** A store whose value is read by `read`, which gives what is empty for what it cannot read; `any`: also from another form. */
+const formed = (store, read, any = false) => {
+  // The same object was read already.
+  const known = new WeakMap();
+  const readAll = (raw) => {
+    const isOurs = isRecord(raw) && "form" in raw;
+    return read(isOurs && raw.form !== FORM && !any ? undefined : isOurs ? raw.value : raw);
+  };
+  return {
+    Get: (...of) => {
+      const raw = store.Get(...of);
+      if (typeof raw !== "object" || raw === null) return readAll(raw);
+      if (!known.has(raw)) known.set(raw, readAll(raw));
+      return known.get(raw);
+    },
+    Set: (...args) => store.Set(...args.slice(0, -1), { form: FORM, value: args.at(-1) }),
+    Version: () => store.Version(),
+    Changed: store.Changed,
+  };
+};
+
 /** A link to a page of a host that the data allow, or null: nothing else is ever opened. */
 const HOST = /^https?:\/\/[^\s\\@/]+\/$/iu;
 const linkOf = ({ link }, { hosts }) =>
@@ -176,9 +227,9 @@ const gist = (rows) => rows.map(({ text }) => text.replace(/\d+/gu, "")).join("\
 
 // The only words here: the app lists the command before any data came.
 const COMMAND = {
-  en: { title: "Workit: show the catch-up", failed: "Workit cannot tell now what is open." },
-  es: { title: "Workit: mostrar el resumen", failed: "Workit no puede decir ahora qué está abierto." },
-  pt: { title: "Workit: mostrar o resumo", failed: "O Workit não consegue dizer agora o que está aberto." },
+  en: { title: "Workit: show the catch-up", failed: "Workit cannot tell now what is open.", broken: "Restart the app to see the panel" },
+  es: { title: "Workit: mostrar el resumen", failed: "Workit no puede decir ahora qué está abierto.", broken: "Reinicia la app para ver el panel" },
+  pt: { title: "Workit: mostrar o resumo", failed: "O Workit não consegue dizer agora o que está aberto.", broken: "Reinicie o app para ver o painel" },
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -187,20 +238,21 @@ module.exports = plugin.defineWindow((ctx) => {
   const Store = ctx.GetService("Store");
   const App = ctx.GetService("App");
   // In memory and shared by the app's windows.
-  const open = Store.Memory("open", {});
-  const seen = Store.Memory("seen", []);
-  /** Saved with the app: small or not, it stays as the person left it. */
-  const small = Store.Value("small", false);
+  const open = formed(Store.Memory("open", {}), readOpen);
+  const seen = formed(Store.Memory("seen", []), textsOf);
+  /** Saved with the app: small or not, it stays as the person left it. Yes or no has no form. */
+  const stored = Store.Value("small", false);
+  const small = { Get: () => stored.Get() === true, Set: (value) => stored.Set(value), Version: () => stored.Version() };
   /** What of a session's panel is in its message, by item: also after another session, or a restart. */
-  const marks = Store.SessionValue("given", {});
+  const marks = formed(Store.SessionValue("given", {}), readMarks);
   /** The cards of the last messages of a session, for the one that an undo puts back into the message box. */
-  const batches = Store.SessionValue("sent", []);
+  const batches = formed(Store.SessionValue("sent", []), readBatches);
   /** Words that were typed into a field that closed before they were in the message, by item. */
-  const drafts = Store.SessionValue("drafts", {});
+  const drafts = formed(Store.SessionValue("drafts", {}), readDrafts, true);
   const changed = ctx.CreateSignal();
   // A session's value tells the other windows nothing, one in memory does, though a
   // window in the background may draw later: `give` looks at the marks again.
-  const marked = Store.Memory("marked", 0);
+  const marked = formed(Store.Memory("marked", 0), (value) => (Number.isFinite(value) ? value : 0));
   marked.Changed.Connect(() => changed.Fire());
   const setMarks = (sessionId, own) => {
     marks.Set(sessionId, own);
@@ -209,9 +261,9 @@ module.exports = plugin.defineWindow((ctx) => {
   // Each window has a message box of its own for a session, so a mark names the
   // windows (`by`) whose box has its card, or may have it. Those that are open:
   const me = ctx.GetService("System").RandomId();
-  const windows = Store.Memory("windows", []);
+  const windows = formed(Store.Memory("windows", []), textsOf);
   /** The newest change of a session that a window asked for: the others do not ask again. */
-  const told = Store.Memory("told", {});
+  const told = formed(Store.Memory("told", {}), (value) => (isRecord(value) ? value : {}));
   windows.Set([...windows.Get(), me]);
   const still = () => App.ReducedMotion();
   let windowHeight = 800;
@@ -581,7 +633,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const kept = [
       ...Object.values(own).flatMap(({ tab, item, sent, main, back }) =>
         sent ? [] : [{ tab, item: { ...item, ...(back ? {} : { ...over, struck: true }), ...(back && main ? { struck: true } : {}) } }]),
-      ...[...(field ? [field] : []), ...Object.values(draftsOf(sessionId))]
+      ...[...(field ? [field] : []), ...Object.values(draftsOf(sessionId)).filter((draft) => draft.item)]
         .filter(({ item }, nth, all) => !own[item.id] && all.findIndex((each) => each.item.id === item.id) === nth)
         .map(({ tab, item }) => ({ tab, item: { ...item, ...over, acts: undefined, quote: quoteText(item) } })),
     ].filter(({ item }) => !isKnown(item.id));
@@ -1885,33 +1937,46 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.AddSlot({
     id: "catch-up",
     at: "composer.before",
-    render: (view, { sessionId }) => {
-      const found = open.Get()[sessionId];
-      const data = found && { ...found, tabs: openTabs(found, sessionId) };
-      if (sessionId !== shownNow) task.defer(() => visit(sessionId));
-      const own = marksOf(sessionId);
-      if (Object.keys(own).length > 0 && !visited.has(sessionId)) task.defer(() => check(sessionId));
-      else if (Object.values(own).some(isMine) && Composer.IsEmpty()) task.defer(() => check(sessionId));
-      // Nothing to show yet: no bar, but for the person who asked.
-      const shows = data !== undefined && (data.asked === true || !isEmpty(data));
-      if (replying) {
-        const now = replying;
-        // Its row is not there any more: the app would leave the field without a place, and with the keyboard.
-        if (now.sessionId !== sessionId || !shows || small.Get()) task.defer(() => replying === now && closeField());
-        else if (!Popover.IsOpen("quote")) {
-          if (now.seen) task.defer(() => stopReplying(now));
-        } else now.seen = true;
+    render: (view, props) => {
+      try {
+        return drawAll(view, props);
+      } catch (error) {
+        // Nothing at all would not say why the panel is gone.
+        if (!isTold) console.error("workit: the panel cannot be drawn", error);
+        isTold = true;
+        return ui.row({ key: "broken", w: "full", h: BAR, px: 16, align: "center", fill: ground(), radius: RADIUS, shadow: "raised" }, [
+          ui.text(command.broken, { size: 13, lineHeight: 16, color: "text-muted" }),
+        ]);
       }
-      if (shows && small.Get()) roll(data, sessionId);
-      // A panel that goes from under the pointer does not say that it left.
-      else if (!shows) halts.pointer = false;
-      const theme = themeKey();
-      showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"), theme);
-      const version = [sessionId, theme, open, small, marks, drafts, batches, changed]
-        .map((each) => each?.Version?.() ?? each)
-        .concat(Composer.Quotable())
-        .join(":");
-      return view.Memo("catch-up", version, () => (shows ? panel(view, data, sessionId) : null));
     },
   });
+  let isTold = false;
+  const drawAll = (view, { sessionId }) => {
+    const found = open.Get()[sessionId];
+    const data = found && { ...found, tabs: openTabs(found, sessionId) };
+    if (sessionId !== shownNow) task.defer(() => visit(sessionId));
+    const own = marksOf(sessionId);
+    if (Object.keys(own).length > 0 && !visited.has(sessionId)) task.defer(() => check(sessionId));
+    else if (Object.values(own).some(isMine) && Composer.IsEmpty()) task.defer(() => check(sessionId));
+    // Nothing to show yet: no bar, but for the person who asked.
+    const shows = data !== undefined && (data.asked === true || !isEmpty(data));
+    if (replying) {
+      const now = replying;
+      // Its row is not there any more: the app would leave the field without a place, and with the keyboard.
+      if (now.sessionId !== sessionId || !shows || small.Get()) task.defer(() => replying === now && closeField());
+      else if (!Popover.IsOpen("quote")) {
+        if (now.seen) task.defer(() => stopReplying(now));
+      } else now.seen = true;
+    }
+    if (shows && small.Get()) roll(data, sessionId);
+    // A panel that goes from under the pointer does not say that it left.
+    else if (!shows) halts.pointer = false;
+    const theme = themeKey();
+    showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"), theme);
+    const version = [sessionId, theme, open, small, marks, drafts, batches, changed]
+      .map((each) => each?.Version?.() ?? each)
+      .concat(Composer.Quotable())
+      .join(":");
+    return view.Memo("catch-up", version, () => (shows ? panel(view, data, sessionId) : null));
+  };
 });

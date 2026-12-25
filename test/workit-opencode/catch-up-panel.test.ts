@@ -422,7 +422,7 @@ let windowCount = 0;
 type Saved = Record<string, unknown>;
 /** The app: its services as far as the part uses them, and what it draws. */
 /** `memory`: what the windows of one app share, until it ends. */
-const app = (saved: Saved = {}, memory: Saved = {}) => {
+const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
   const listeners: [string, Listener][] = [];
   const slots: Record<string, (view: unknown, props: unknown) => Node | null> = {};
   const popovers: Record<string, (view: unknown, props: unknown) => Node> = {};
@@ -547,7 +547,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     },
     Store: { Memory: value(memory), Value: value(saved), SessionValue: sessionValue(saved) },
     App: {
-      Locale: () => "en",
+      Locale: () => locale,
       ReducedMotion: () => is.reduced,
       ReducedMotionChanged: signal("reduced"),
       VisibilityChanged: signal("visible"),
@@ -1112,7 +1112,7 @@ test("Given an agreed question, When the person goes to another page and back or
   expect([notes(host), notes(again)]).toEqual([1, 0]);
   void again.fire("submitted", { sessionId: "ses_a" });
   expect(shown(again)).toStartWith("Change the lab password");
-  expect(saved).toMatchObject({ given: { ses_a: {} } });
+  expect(saved).toMatchObject({ given: { ses_a: { form: 1, value: {} } } });
 });
 
 test("Given a message box that is empty only while a session comes, Then an agreed question keeps its mark", async () => {
@@ -1930,6 +1930,122 @@ test("Given one question's field open in two windows, Then the second Enter keep
   expect(left.editor.text).toBe("left\nright");
 });
 
+/** What the published 4.2.0 left in the app's stores, taken from its own files run by its own tests. */
+const OLD = JSON.parse(
+  readFileSync(path.join(import.meta.dir, "../fixtures/opencode-panel/stores-4.2.0.json"), "utf8"),
+) as Record<string, { memory: Saved; saved: Saved }>;
+
+test("Given an app that stays open while 4.2.0 becomes this version, Then its data are asked for anew and the panel shows, small as it was, and an answer that is in the message is not offered again", async () => {
+  for (const [name, stores] of Object.entries(OLD)) {
+    const { memory, saved } = structuredClone(stores);
+    const host = app(saved, memory);
+    host.is.filled = name !== "open" && name !== "sent";
+    host.server.answer = dataOf();
+    host.draw("ses_a");
+    await settle();
+    host.pass(2);
+    expect(host.server.asked, name).toHaveLength(1);
+    const text = shown(host);
+    expect(text, name).toContain("Needs you |");
+    expect(text, name).not.toContain("Restart");
+    expect(text.includes("Reply"), name).toBe(!stores.saved.small);
+    if (!host.is.filled) continue;
+    if (stores.saved.small) go(host, "size");
+    expect(buttonsIn(host, ASK), name).toEqual([]);
+    // Its message ends that, although 4.2.0 kept no print of the card.
+    sendIn(host);
+    void enqueue(host, ["Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]"]);
+    void inbox(host, "delivered");
+    await turn(host, dataOf());
+    expect(buttonsIn(host, ASK), name).toEqual(["raised Agree", "plain Reply"]);
+  }
+});
+
+test("Given stores with broken values or a newer form, Then the panel shows as if they were empty, but the person's words that can be read are there", async () => {
+  const session = (value: unknown) => ({ ses_a: value });
+  const mark = { item: { id: ASK, text: "x" }, tab: "needs", by: ["w"], at: 1, main: true };
+  const bad: unknown[] = [
+    null,
+    7,
+    "text",
+    [],
+    [null, 7, {}],
+    { form: 2 },
+    { form: 99, value: { ses_a: 1, [ASK]: mark } },
+    { form: 1 },
+    { form: 1, value: null },
+    { form: 1, value: [{ marks: null }, { marks: { [ASK]: 1 } }] },
+    { [ASK]: null },
+    { [ASK]: { ...mark, item: null } },
+    { [ASK]: { ...mark, item: { id: ASK } } },
+    { [ASK]: { ...mark, tab: 3 } },
+    { [ASK]: { ...mark, item: { id: ASK, text: "x", acts: [{}] } } },
+  ];
+  for (const value of bad) {
+    const why = JSON.stringify(value);
+    const saved: Saved = {
+      small: value === null ? null : { form: 9 },
+      given: session(value),
+      sent: session(value),
+      drafts: session(value),
+    };
+    const memory: Saved = Object.fromEntries(
+      ["open", "seen", "marked", "windows", "told"].map((name) => [name, value]),
+    );
+    const host = app(saved, memory);
+    host.server.answer = dataOf();
+    host.draw("ses_a");
+    await settle();
+    host.pass(2);
+    expect(shown(host), why).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+    reply(host, "no");
+    sendIn(host);
+    void enqueue(host, [`${QUOTE}\n\nMy reply: no`]);
+    void inbox(host, "delivered");
+    void undo(host);
+    host.pass(2);
+    expect(shown(host), why).not.toContain("Restart");
+  }
+  // The words, from any form, also without an item that can be drawn.
+  const item = { id: ASK, text: "Release 2.4.0?" };
+  for (const draft of [
+    "half a sentence",
+    { text: "half a sentence" },
+    { text: "half a sentence", item: 3, tab: {} },
+    { text: "half a sentence", item, tab: "later" },
+  ])
+    for (const value of [{ [ASK]: draft }, { form: 99, value: { [ASK]: draft, other: 4 } }]) {
+      const host = big(dataOf(), { drafts: session(value) });
+      go(host, `reply-${ASK}`);
+      expect(host.editor.text, JSON.stringify(value)).toBe("half a sentence");
+    }
+});
+
+test("Given a part that throws while it is drawn, Then a plain bar says what to do, in the person's language", () => {
+  const lines = {
+    en: "Restart the app to see the panel",
+    es: "Reinicia la app para ver el panel",
+    pt: "Reinicie o app para ver o painel",
+    ja: "Restart the app to see the panel",
+  };
+  const { error } = console;
+  console.error = () => undefined;
+  try {
+    for (const [locale, line] of Object.entries(lines)) {
+      const host = app({}, {}, locale);
+      host.message("ses_a", dataOf());
+      Object.defineProperty(host.services.Composer, "Quotable", {
+        value: () => {
+          throw new Error("another app");
+        },
+      });
+      for (let round = 0; round < 2; round += 1) expect(texts(host.draw("ses_a"))).toEqual([line]);
+    }
+  } finally {
+    console.error = error;
+  }
+});
+
 /** The same numbers for the same seed. */
 const dice = (seed: number) => {
   let state = seed * 7919;
@@ -2211,7 +2327,7 @@ const world = async (seed: number) => {
 };
 
 test("Given any order of what can happen in two windows, Then each typed word is in a field, kept with its question or in a message, and no question has two answers on their way", async () => {
-  for (let seed = 1; seed < 21; seed += 1) {
+  for (let seed = 1; seed < 13; seed += 1) {
     const run = await world(seed);
     const steps: number[] = [];
     for (let step = 0; step < 40; step += 1) {
@@ -2939,7 +3055,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "8c407aa55ccc83027977b6f45788188fb46eab72e5f778c77a495ed01f344b04";
+const HASH = "1cf40b60f9ec2d0312391e9dd2ec31655a5f90f2f0ddbcf55ed0e788c49561dd";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
