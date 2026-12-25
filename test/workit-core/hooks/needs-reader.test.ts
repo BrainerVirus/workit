@@ -1,7 +1,7 @@
 // What an answer says is waiting for the person: the **Needs you** list, else
 // the sentences that ask. The answers are made up in the shapes of real ones.
 import { expect, test } from "bun:test";
-import { readList, readSentences } from "@/packages/workit-core/src/hooks/needs-reader";
+import { readLed, readList, readSentences } from "@/packages/workit-core/src/hooks/needs-reader";
 
 test("Given a Needs you list, When it is read, Then each numbered line is one ask with its recommendation, in any language", () => {
   const answer = [
@@ -326,6 +326,7 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
       const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
       const from = process.cpuUsage();
       readList(answer);
+      readLed(answer);
       readSentences(answer);
       // CPU time: a loaded machine makes the clock run on.
       const { user, system } = process.cpuUsage(from);
@@ -376,4 +377,84 @@ test("Given a sentence that nothing needs the person, When it is about a part, T
     for (const order of ["I need your approval to merge.", "Tell me which color to use."])
       expect(guessed(`${whole}\n\n${order}`), whole).toEqual([order]);
   }
+});
+
+const led = (answer: string) => readLed(answer).map((ask) => ask.text);
+
+test("Given a sentence that announces what waits for the person, When a list follows, Then its items are the asks and the sentence is none", () => {
+  for (const lead of [
+    "**I still need two choices from you:**",
+    "The boat is painted. Two things need you:",
+    "When you're back, these three need you, in this order:",
+    "Before the race, you still need to do two things in the harbor office:",
+    "Three things are waiting on you:",
+    "Two things only you can do:",
+    "When you listen, tell me:",
+    "**For tomorrow, waiting for you:**",
+    "What's holding up the next step is your two choices:",
+    "Necesito dos respuestas de ti:",
+    "Duas decisões para você:",
+  ]) {
+    const answer = `The sails are in.\n\n${lead}\n1. **The hull:** blue or green? I'd pick blue.\n2. Sign the form.\n\nThe crew goes on.`;
+    expect(led(answer), lead).toEqual([
+      "The hull: blue or green? I'd pick blue.",
+      "Sign the form.",
+    ]);
+    expect(guessed(answer), lead).toEqual([]);
+  }
+  // Under an item only what stands further in belongs to it.
+  expect(
+    led(
+      "- The check gave 3 warnings. Two of them need you:\n  - close the valve;\n  - call the port.\n- The mast is up.",
+    ),
+  ).toEqual(["close the valve;", "call the port."]);
+  expect(readList("## Decisions I need from you\n1. Which mast?")?.asks).toEqual([
+    { text: "Which mast?" },
+  ]);
+});
+
+test("Given a sentence before a list that says something else of it, When the answer is read, Then its items are no asks", () => {
+  for (const lead of [
+    "Two things you should know before the race:",
+    "Two things I'll fix before you sail:",
+    "The crew works on your two choices:",
+    "The next block needs a decision from you, because it touches the keel:",
+    "Nothing here needs you:",
+    "Tell me when it's done, and I'll:",
+    "What I found:",
+  ])
+    expect(led(`${lead}\n- the hull leaks\n- the sail is torn`), lead).toEqual([]);
+});
+
+const firm = (answer: string) =>
+  readSentences(answer).flatMap((ask) => (ask.firm ? [ask.text] : []));
+
+test("Given a step that only the person can take and no question, When the answer is read, Then it is kept as said outright, wherever it stands", () => {
+  for (const step of [
+    "The draft of the logbook is ready for you to read: `notes/log.md`.",
+    "Your open task: the first trial of the boat.",
+    "The first trial of the boat is still pending, whenever you can fit it in.",
+    "The port blocks agents, so you'll need to run this yourself.",
+    "It ends with the exact commands for you to run.",
+    "Here is the letter, shown whole for your review before it goes out.",
+    "Please run the harbor command above now.",
+    "The letter needs your OK on this text.",
+    "La carta va adjunta para tu revisión.",
+    "O rascunho está pronto para você revisar.",
+  ])
+    expect(firm(`${step}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.`), step).toEqual([step]);
+});
+
+test("Given a step of a time to come, a wish not to act, a pointer or a letter to somebody else, When the answer is read, Then nothing is said outright", () => {
+  for (const answer of [
+    "I'll have the letter ready for your review tonight.",
+    "After the paint dries I'll open the film here for you to watch.",
+    "Please don't close the valve before then.",
+    "Nothing for you to do yet.",
+    "Something you need to know first: the hull leaks.",
+    "The old form stays beside it in case you need to go back.",
+    "| Step | Needs you |\n|---|---|\n| paint | no |",
+    "The letter:\n\n---\n\nHola @marta, la carta va adjunta para tu revisión.\n\n---\n\nIt is saved.",
+  ])
+    expect(firm(answer), answer).toEqual([]);
 });

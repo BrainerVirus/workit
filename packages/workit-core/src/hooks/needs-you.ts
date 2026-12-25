@@ -33,6 +33,7 @@ import {
   askKey,
   continued,
   isVague,
+  readLed,
   readList,
   readSentences,
   saysNothing,
@@ -41,6 +42,7 @@ import {
   type AskList,
   type Closing,
 } from "./needs-reader";
+import { noteRule } from "./needs-rules";
 import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { saidOnce } from "./said-once";
@@ -144,11 +146,13 @@ const askedRow = (
   const kept = anew ? undefined : known?.recommend;
   const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : kept;
   const piece = ask.piece ?? known?.piece;
+  const firm = next.via === "text" && (ask.firm || known?.firm);
   const told =
     known?.text === text &&
     known.recommend === recommend &&
     known.piece === piece &&
-    known.via === next.via;
+    known.via === next.via &&
+    (known.firm ?? false) === (firm ?? false);
   // Repeated after a message of the person, only a guess counts its messages anew.
   if (told && !again && !(next.via === "text" && known.personWrote)) return null;
   return {
@@ -159,6 +163,7 @@ const askedRow = (
     ...(piece ? { piece } : {}),
     ...(anew ? { anew } : {}),
     via: next.via,
+    ...(firm ? { firm } : {}),
     by,
   };
 };
@@ -292,6 +297,7 @@ const rowsFor = (
     settled.findLast(({ id }) => id === shortId(ask))?.words ?? "";
   return {
     kept: kept.map(({ item }) => item),
+    said: [...said],
     rows: [
       ...left.map((ask): Row => settledRow(ask, "left")),
       ...closed.map((ask): Row => {
@@ -339,7 +345,8 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): Store
  * the oldest open item was last asked, null when none is open: so an answer that
  * says that nothing waits costs a read only when it may be believed. `pasted`:
  * how many since the last read were only a pasted text. `said`: how many rows
- * the session had when a list last repeated an open item, which writes none.
+ * the session had when a list last repeated an open item, which writes none;
+ * `last`: when each open item was last said, for the same reason.
  */
 type Shown = {
   due?: boolean;
@@ -350,6 +357,7 @@ type Shown = {
   turns?: number | null;
   pasted?: number;
   said?: Record<string, number>;
+  last?: Record<string, string>;
 };
 
 const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
@@ -365,6 +373,7 @@ const readShown = (file: string): Shown | null => {
       due: shown.due === true,
       spent: count(shown.spent),
       said: isRecord(shown.said) ? shown.said : {},
+      last: isRecord(shown.last) ? shown.last : {},
       pasted: count(shown.pasted),
     };
   } catch {
@@ -410,12 +419,14 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   if (!read.ok) return;
   const { session } = person;
   const said = new Map(Object.entries(last?.said ?? {}));
+  const latest = new Map(Object.entries(last?.last ?? {}));
   const known = withRepeated(read.value, said);
   let written = read.value.length;
   let news = false;
   for (const each of asked) {
     const { at } = each;
-    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0, once);
+    const { kept, rows, said: items } = rowsFor(session, known, each, last?.pasted ?? 0, once);
+    for (const item of items) latest.set(item, new Date(at ?? Date.now()).toISOString());
     const later = read.value.findIndex((row) => at !== undefined && Date.parse(row.at) > at);
     for (const item of kept) {
       said.set(item, later < 0 ? written : later);
@@ -439,6 +450,7 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
       turns: turnsOpen(known, session),
       pasted: asked.some(({ via, by = via }) => by === "list") ? 0 : last?.pasted,
       said: Object.fromEntries([...said].filter(([item]) => open.has(item))),
+      last: Object.fromEntries([...latest].filter(([item]) => open.has(item))),
     });
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
@@ -484,14 +496,16 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
         const { closed, text } = part ? { closed: [], text: said } : takeSettled(said);
         const list = text.trim() ? readList(text, redactProse) : null;
         const last = nth === length - 1;
+        // "Two things need you:" and its items: a list that has not all that is open.
+        const led = list || !text.trim() ? [] : readLed(text, redactProse);
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
-        const nothing = !list && !part && saysNothing(text);
+        const nothing = !list && !led.length && !part && saysNothing(text);
         // What is not the agent's whole list says nothing about what it lacks.
         const by = list?.own && !part ? {} : { by: "other" as const };
         const settled = closed.length ? closed : undefined;
         return [
-          ...(list || settled
-            ? [{ list: list ?? { asks: [] }, via: "list" as const, at, ...by, settled }]
+          ...(list || led.length || settled
+            ? [{ list: list ?? { asks: led }, via: "list" as const, at, ...by, settled }]
             : []),
           ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
           { list: { asks: unsure }, via: "text", at },
@@ -618,6 +632,7 @@ export function openAsksNote(
   try {
     const at = typedByPerson(input, prompt);
     if (!at) return null;
+    noteRule(input, prompt ?? "", message);
     const file = shownFile(input, at);
     const last = readShown(file);
     const again = message !== undefined && last?.message === message;
@@ -693,6 +708,16 @@ export function reopenSince(input: HookInput, since: number | null): void {
     // Fail open: `workit catch-up --expired` still has what an answer closed.
   }
 }
+
+/** `asks` with the time at which an answer last said each: a list that only repeats one writes no row. */
+export const withLastSaid = (input: HookInput, asks: readonly OpenAsk[]): OpenAsk[] => {
+  const at = personSession(input);
+  const last = (at && readShown(shownFile(input, at))?.last) ?? {};
+  return asks.map((ask) => {
+    const said = last[ask.item];
+    return said && said > (ask.saidAt ?? ask.at) ? { ...ask, saidAt: said } : ask;
+  });
+};
 
 /** The agent lost the note or never got it (a compaction, a resume, an undo, a failed send): the next message tells it again. */
 export function forgetNote(input: HookInput): void {

@@ -236,8 +236,6 @@ const MAX_ROLL = { needs: 5, now: 3, news: 3 } as const;
 const ROLL_LETTERS = 200;
 /** Of what is over, so many requests stand there at first. */
 const OVER_AT_FIRST = 2;
-/** So many of a row's other questions stand under it; the rest are counted. */
-const MAX_ALSO = 5;
 
 const SIGNS = {
   asked: "open",
@@ -290,15 +288,13 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
     /** An older recommendation counts only while the newest words have none. */
     const olderOf = (each: OpenAsk) => (advice || !each.recommend ? null : adviceOf(each)!);
     const asked = wordings.get(ask) ?? "";
-    const more = others.length - MAX_ALSO;
     const also = own.alsoAsked(
-      [
-        ...others.slice(0, MAX_ALSO).map((each) => {
+      others
+        .map((each) => {
           const older = olderOf(each);
           return `“${wordings.get(each)}”${older ? ` (${words.recommend(older)})` : ""}`;
-        }),
-        ...(more > 0 ? [words.more(more)] : []),
-      ].join(", "),
+        })
+        .join(", "),
     );
     // The ids are for the agent, behind the words: the box of Reply and a card show the start.
     const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;

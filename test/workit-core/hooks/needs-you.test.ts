@@ -1246,3 +1246,43 @@ test("Given two sessions, When each asks, Then both are kept, and reading never 
   expect(open(cwd).map((ask) => ask.session)).toEqual(["claude-session-1", "other"]);
   expect(() => recordAnswerAsks({ session: {} } as never, list(COLOR))).not.toThrow();
 });
+
+test("Given a guess and a step said outright, When the person writes, Then the guess is hidden after two messages and the step after six", () => {
+  const cwd = repo();
+  const step = "The logbook is ready for you to read.";
+  answers(CLAUDE, cwd, `${step}\n\nShould I paint the hull?`);
+  expect(open(cwd).map(({ text, firm }) => [text, firm ?? false])).toEqual([
+    [step, true],
+    ["Should I paint the hull?", false],
+  ]);
+  const after = (messages: number) => {
+    for (let nth = 0; nth < messages; nth += 1) {
+      forget(cwd);
+      writes(CLAUDE, cwd);
+    }
+    return texts(cwd);
+  };
+  expect(after(3)).toEqual([step]);
+  expect(after(3)).toEqual([step]);
+  expect(after(1)).toEqual([]);
+  expect(hidden(cwd).map(([text]) => text)).toContain(step);
+});
+
+test("Given a sentence that announces two items, When a whole list follows without a message, Then both are open, and only a whole list hides one", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, "Two things need you:\n1. Which mast?\n2. Sign the form.");
+  expect(open(cwd)).toMatchObject([
+    { text: "Which mast?", via: "list" },
+    { text: "Sign the form.", via: "list" },
+  ]);
+  writes(CLAUDE, cwd, "the short one");
+  answers(
+    CLAUDE,
+    cwd,
+    "One thing is left, and two things need you:\n1. Sign the form.\n2. Pay the berth.",
+  );
+  expect(texts(cwd)).toEqual(["Which mast?", "Sign the form.", "Pay the berth."]);
+  writes(CLAUDE, cwd, "paid");
+  answers(CLAUDE, cwd, list("Sign the form."));
+  expect(texts(cwd)).toEqual(["Sign the form."]);
+});

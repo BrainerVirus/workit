@@ -27,6 +27,8 @@ export type OpenAsk = {
   /** The piece of work that waits for the answer: a slice, a branch or an issue. */
   piece?: string;
   via: AskedVia;
+  /** From the text, but said outright: a step only the person can take, or "needs your OK". */
+  firm?: true;
   /** The person wrote to the session after it was last asked. */
   personWrote: boolean;
   /** A guess from the text that is hidden from the person's next message on, unless an answer repeats it. */
@@ -52,6 +54,15 @@ export type Asks = {
   /** What `--done` closed: shown nowhere, but `--reopen` finds it. */
   done: OpenAsk[];
 };
+
+const isGuess = ({ via, firm }: OpenAsk): boolean => via === "text" && !firm;
+/** When it was last asked. */
+const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
+/** Guesses last; of both kinds the newest first, by when it was last asked. */
+export const surestFirst = (asks: readonly OpenAsk[]): OpenAsk[] =>
+  asks.toSorted(
+    (a, b) => Number(isGuess(a)) - Number(isGuess(b)) || lastAsked(b).localeCompare(lastAsked(a)),
+  );
 
 /** What shows an ask and what `--done` takes: the start of its item. */
 export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);
@@ -220,6 +231,8 @@ const stale = ({ old, via, turns, later }: Tracked): boolean =>
  * after 6, none after 10 (docs/specs/say-once.md).
  */
 export const ONCE_TURNS = 6;
+/** After so many messages a guess is hidden at the next one; what was said outright stands as long as a listed item. */
+const guessTurns = ({ firm }: Tracked): number => (firm ? ONCE_TURNS : UNSURE_TURNS);
 const forgotten = ({ passed, via }: Tracked): boolean =>
   via !== "text" && (passed ?? 0) >= ONCE_TURNS;
 
@@ -242,8 +255,8 @@ const track = (rows: readonly StoredRow[]) => {
         ask.personWrote = ask.turns > 0;
         if (ask.passed !== undefined) ask.passed += 1;
         if (stale(ask) || forgotten(ask)) fold(ask);
-        ask.expiring = ask.via === "text" && ask.turns === UNSURE_TURNS;
-        if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
+        ask.expiring = ask.via === "text" && ask.turns === guessTurns(ask);
+        if (ask.via !== "text" || ask.turns <= guessTurns(ask)) continue;
         open.delete(ask.item);
         expired.set(ask.item, ask);
       }
@@ -298,6 +311,7 @@ const track = (rows: readonly StoredRow[]) => {
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
         via: viaOf(row.via),
+        ...(row.firm === true ? { firm: true as const } : {}),
         personWrote: false,
         expiring: false,
         facts: settledBy(words),
@@ -451,6 +465,7 @@ export const reopenedRow = (ask: OpenAsk) => ({
   ...(ask.recommend ? { recommend: ask.recommend } : {}),
   ...(ask.piece ? { piece: ask.piece } : {}),
   via: ask.via,
+  ...(ask.firm ? { firm: true } : {}),
   // One item and no whole list, which would hide what it lacks.
   by: "other",
   ...(ask.passed === undefined ? {} : { once: true }),
