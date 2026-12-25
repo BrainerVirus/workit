@@ -811,8 +811,30 @@ module.exports = plugin.defineWindow((ctx) => {
     const from = awaited.get(name);
     if (from === undefined) return;
     awaited.delete(name);
-    if (Math.abs(from - size) > 0.5) start(name, how, { from, to: size });
+    if (veil?.names.includes(name)) lift();
+    else if (Math.abs(from - size) > 0.5) start(name, how, { from, to: size });
     changed.Fire();
+  };
+  // Rows that a press shows or hides are neither new nor over: one edge goes over all of
+  // them, from the first to the last, so no two lie over each other. `names`: in their order.
+  /** @type {{ names: string[], opens: boolean } | null} */
+  let veil = null;
+  const veiled = () => veil.names.reduce((sum, name) => sum + (sizes.get(name) ?? 0), 0);
+  /** All of them have been measured: the edge goes. */
+  const lift = () => {
+    if (!veil.names.some((name) => awaited.has(name))) start("veil", SMOOTH, { from: 0, to: veiled() });
+  };
+  const isVeiled = (name) =>
+    veil !== null && veil.names.includes(name) && (motions.has("veil") || (veil.opens && veil.names.some((each) => awaited.has(each))));
+  /** How much of it the edge has left free. */
+  const veilOver = (name) => {
+    if (!motions.has("veil")) return 0;
+    let free = reached("veil");
+    for (const each of veil.names) {
+      if (each === name) break;
+      free -= sizes.get(each) ?? 0;
+    }
+    return Math.min(sizes.get(name) ?? 0, Math.max(0, free));
   };
   /** The size it is drawn with now; undefined: its own. */
   const sizeNow = (name) => (motions.has(name) ? reached(name) : awaited.get(name));
@@ -820,6 +842,8 @@ module.exports = plugin.defineWindow((ctx) => {
     motions.delete(name);
     awaited.delete(name);
   };
+
+  const rowName = (id) => `row:${id}`;
 
   /** What is new and lit, by name, with the timer that ends it. */
   const lights = new Map();
@@ -930,10 +954,21 @@ module.exports = plugin.defineWindow((ctx) => {
   // Each text is one line until the person wants all of it, and a row with others inside
   // is closed. Open they stay so, by session, over each refresh; in memory only.
   const opened = new Set();
+  /** How high a row was before its text was opened, and the rows whose text closes now. */
+  const low = new Map();
+  const closing = new Set();
   const isOpened = (sessionId, id) => opened.has(keyOf(sessionId, id));
   const toggle = (sessionId, id) => {
     const key = keyOf(sessionId, id);
-    if (!opened.delete(key)) opened.add(key);
+    const name = rowName(id);
+    if (!opened.delete(key)) {
+      opened.add(key);
+      low.set(name, sizes.get(name));
+    } else if (low.get(name) !== undefined && !still()) {
+      // The long text stays until the edge is over it.
+      closing.add(name);
+      start(name, SMOOTH, { from: sizeNow(name) ?? sizes.get(name), to: low.get(name) });
+    }
     // What comes was there before, so it is not lit.
     showing = true;
     changed.Fire();
@@ -1303,7 +1338,6 @@ module.exports = plugin.defineWindow((ctx) => {
   let listed = { of: "", order: [] };
   const faces = new Map();
   const leaving = new Set();
-  const rowName = (id) => `row:${id}`;
   const letGo = (id) => {
     for (const name of [rowName(id), `in:${id}`, `out:${id}`, `turn:${id}`]) forget(name);
     faces.delete(id);
@@ -1322,8 +1356,19 @@ module.exports = plugin.defineWindow((ctx) => {
       listed = { of, order: ids };
       return items;
     }
+    const hides = lit ? [] : listed.order.filter((id) => !ids.includes(id) && !leaving.has(id) && faces.has(id) && sizes.has(rowName(id)));
+    if (hides.length > 0) {
+      for (const id of hides) leaving.add(id);
+      veil = { names: hides.map(rowName), opens: false };
+      start("veil", SMOOTH, { from: veiled(), to: 0 });
+    }
+    const shows = lit ? [] : ids.filter((id) => !listed.order.includes(id) || leaving.has(id));
+    if (shows.length > 0) {
+      motions.delete("veil");
+      veil = { names: shows.map(rowName), opens: true };
+    }
     for (const id of listed.order) {
-      if (ids.includes(id)) continue;
+      if (ids.includes(id) || (leaving.has(id) && isVeiled(rowName(id)))) continue;
       if (!leaving.has(id) && faces.has(id) && sizes.has(rowName(id))) {
         leaving.add(id);
         start(rowName(id), SMOOTH, { from: sizeNow(rowName(id)) ?? sizes.get(rowName(id)), to: 0 });
@@ -1335,8 +1380,9 @@ module.exports = plugin.defineWindow((ctx) => {
       if (listed.order.includes(id) && !leaving.has(id)) continue;
       letGo(id);
       expects(rowName(id), 0);
+      if (!lit) continue;
       start(`in:${id}`, even(SNAPPY.seconds), { to: SNAPPY.seconds, wait: 0.07 });
-      if (lit) light(rowName(id));
+      light(rowName(id));
     }
     // What goes stays behind the one that it was behind.
     const order = [...ids];
@@ -1400,7 +1446,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const name = rowName(id);
     const sub = own || note || "";
     /** All of its words are shown. */
-    const isWide = isOpened(sessionId, id) && item.inside === undefined;
+    if (closing.has(name) && !motions.has(name)) {
+      closing.delete(name);
+      sizes.set(name, low.get(name));
+    }
+    const isWide = (isOpened(sessionId, id) || closing.has(name)) && item.inside === undefined;
     const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
     const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}`, sign: item.sign, was: last?.was };
     if (last && !goes) {
@@ -1415,10 +1465,12 @@ module.exports = plugin.defineWindow((ctx) => {
     if (was) was.was = undefined;
     const turns = was !== undefined && motions.has(`turn:${id}`);
     const time = turns ? reached(`turn:${id}`) : TURN;
-    const high = sizeNow(name);
+    const isUnder = isVeiled(name);
+    const high = isUnder ? veilOver(name) : sizeNow(name);
     const isComing = motions.has(`in:${id}`);
     const inside = isComing ? reached(`in:${id}`) : 1;
-    const outside = goes ? reached(`out:${id}`, 1) : 0;
+    const fadesOut = goes && !isUnder;
+    const outside = fadesOut ? reached(`out:${id}`, 1) : 0;
     const grown = isComing ? sprung(SNAPPY, inside) : 1;
     const fades = isComing ? portion(inside, 0.18) : 1 - outside;
 
@@ -1489,7 +1541,7 @@ module.exports = plugin.defineWindow((ctx) => {
       return there === 1 ? {} : { offset: { x: 6 * (1 - there), y: 0 }, opacity: there };
     };
     return ui.box(
-      { key: `slot-${id}`, w: "full", ...(high === undefined ? {} : { h: high, ...(isComing || goes ? {} : { clip: true }) }), ...placed },
+      { key: `slot-${id}`, w: "full", ...(high === undefined ? {} : { h: high, ...(isComing || fadesOut ? {} : { clip: true }) }), ...placed },
       [
         ui.row(
           {
@@ -1497,8 +1549,8 @@ module.exports = plugin.defineWindow((ctx) => {
             // What goes is over already for who does not see it.
             role: goes ? "none" : "listitem",
             // What comes and goes has its foot where it will be, or was; what gets longer its head.
-            ...(high === undefined ? { w: "full" } : { pin: { left: 0, right: 0, [isComing || goes ? "bottom" : "top"]: 0 } }),
-            ...(isComing || goes ? { opacity: Math.max(0, fades), scale: isComing ? 0.98 + 0.02 * grown : 1 - 0.03 * outside, offset: { x: 0, y: 10 * (1 - grown) } } : {}),
+            ...(high === undefined ? { w: "full" } : { pin: { left: 0, right: 0, [isComing || fadesOut ? "bottom" : "top"]: 0 } }),
+            ...(isComing || fadesOut ? { opacity: Math.max(0, fades), scale: isComing ? 0.98 + 0.02 * grown : 1 - 0.03 * outside, offset: { x: 0, y: 10 * (1 - grown) } } : {}),
             gap: 10,
             px: 8,
             py: 7,
@@ -1525,10 +1577,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted", w: "full" }) : null,
               ]),
               // At the end of the first line, and in the same place when it is open.
-              isWide || isCut ? moreButton(view, data, sessionId, id, isWide) : null,
+              isWide || isCut ? moreButton(view, data, sessionId, id, isOpened(sessionId, id)) : null,
             ]),
             // In the middle of the closed row, and it stays there when the row gets longer.
-            goes ? null : ui.box({ key: "does", shrink: false, my: -4, ...(sub ? { mt: 5.5 } : {}) }, [actsOf(view, item, data, sessionId, mark, columns, wayIn)]),
+            fadesOut ? null : ui.box({ key: "does", shrink: false, my: -4, ...(sub ? { mt: 5.5 } : {}) }, [actsOf(view, item, data, sessionId, mark, columns, wayIn)]),
             item.meta
               ? ui.text(item.meta, {
                   key: "meta",

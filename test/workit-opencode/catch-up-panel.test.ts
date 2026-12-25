@@ -2129,6 +2129,18 @@ test("Given a row that gets longer, Then its head and its buttons stay where the
   expect(isRising(frames.filter((high) => high !== undefined))).toBe(true);
   expect(frames.at(-1)).toBeUndefined();
   expect(buttons()).toEqual(before);
+  // Closed again, the long text stays until the edge is over it.
+  go(host, `more-${ASK}`);
+  const back: [number | undefined, string[]][] = [];
+  for (let nth = 0; nth < 60 && (nth === 0 || slot().props.h !== undefined); nth += 1) {
+    back.push([slot().props.h, linesIn(host, ASK)]);
+    tellSizes(host, () => 49);
+    await host.frame();
+  }
+  expect(back[0]).toEqual([97, ["whole", "whole"]]);
+  expect(isRising(back.map(([high]) => -(high ?? 49)))).toBe(true);
+  expect(back.filter(([high]) => high! > 50).every(([, lines]) => lines[0] === "whole")).toBe(true);
+  expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
 });
 
 test("Given a helper at work, When its row is pressed, Then its chat opens; a row without a chat does nothing and does not light up", () => {
@@ -2229,6 +2241,32 @@ test("Given questions that the agent did not ask again, Then a press unfolds onl
   await settle(host);
   expect(host.did).toEqual([["toast", "Workit could not save that. Nothing changed."]]);
   expect(shown(host)).toContain("Which font?");
+});
+
+test("Given rows that a press unfolds and folds, Then one edge goes over all of them, so that in no frame two lie over each other, and none fades or is lit", async () => {
+  const host = await stepped(panelOf({ needsYou: [], expired: EARLIER }));
+  go(host, "tab-needs");
+  await film(host, () => 0);
+  const inside = ["earlier-e3b2c3d4e5f6", "earlier-e1b2c3d4e5f6"];
+  const rows = () => inside.map((id) => keyed(host.draw("ses_a"), `slot-${id}`)).filter(Boolean);
+  const heights = () =>
+    rows().map(({ props, children }) => {
+      if (props.h === undefined) return 49;
+      const [row] = children;
+      expect([props.clip, row.props.pin.top, row.props.opacity]).toEqual([true, 0, undefined]);
+      return props.h as number;
+    });
+  /** The second one shows only when the first is there as a whole. */
+  const inOrder = ([first, second]: number[]) =>
+    first === undefined || second === 0 || first === 49;
+  for (const way of [1, -1]) {
+    keyed(host.draw("ses_a"), "item-hidden").props.onPress();
+    const frames = await film(host, heights);
+    expect(frames.every(inOrder)).toBe(true);
+    const sums = frames.map((each) => way * each.reduce((sum, high) => sum + high, 0));
+    expect([isRising(sums), new Set(sums).size > 15]).toEqual([true, true]);
+    expect(rows()).toHaveLength(way > 0 ? 2 : 0);
+  }
 });
 
 test("Given what another session asked, or no session at all, Then nothing of it can be written from here", () => {
@@ -2789,7 +2827,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "6f6c360c498ac4fd0d88bea47805848edaf091457709bc31b06ac5f03b758d25";
+const HASH = "b91eaa2241916430679a9155e3e2a05cf8cb87659efdbe13f440e240170f91c1";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
