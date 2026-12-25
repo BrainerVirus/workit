@@ -783,7 +783,8 @@
           transform: none;
         }
         .slip dl {
-          grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+          /* One column as soon as two do not fit. */
+          grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
           overflow-wrap: anywhere;
         }
         .ledger.places td:first-child {
@@ -1421,9 +1422,12 @@ workit setup</pre>
                   io.unobserve(e.target);
                 }
             },
-            { threshold: 0.25 },
+            // Never a share of the folio: with large text one is taller than many screens.
+            { threshold: 0, rootMargin: "0px 0px -15% 0px" },
           );
           folios.forEach((f) => io.observe(f));
+          // Whatever happens, nothing stays blank for longer than a second.
+          setTimeout(() => folios.forEach(open), 1000);
           requestAnimationFrame(() => open(document.getElementById("top")));
         }
 
