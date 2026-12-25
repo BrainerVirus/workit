@@ -23,8 +23,11 @@ import { twinsOf } from "./hooks/needs-likeness";
 import { shortId, type OpenAsk } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
-/** A button of an item: it puts the item with `say` under it into the message, on a card named `card`. */
-type PanelAct = { label: string; say: string; card?: string; main?: true };
+/**
+ * A button of an item: it puts the item with `say` under it into the message, on a card named `card`.
+ * The first one is raised, but one that takes something back (`undo`) never is.
+ */
+type PanelAct = { label: string; say: string; card?: string; main?: true; undo?: true };
 export type PanelItem = {
   /** The same as long as it is about the same thing. */
   id: string;
@@ -464,7 +467,7 @@ const newsItems = (context: Context): PanelItem[] => {
         text: chosen,
         note: words.decided,
         // The command as it was written: a cut one would do something else.
-        acts: [{ label: own.undo, say: own.undoIt(undo) }],
+        acts: [{ label: own.undo, say: own.undoIt(undo), undo: true }],
         quote: `${chosen}\n${words.undo(undo)}`,
       };
     }),
@@ -477,7 +480,7 @@ const newsItems = (context: Context): PanelItem[] => {
         note: own.noted(words.notes[note.kind]),
         acts: [
           ...(note.kind === "rule" ? [{ label: own.keep, say: own.keepIt }] : []),
-          { label: own.drop, say: drop },
+          { label: own.drop, say: drop, undo: true },
         ],
       };
     }),

@@ -44,6 +44,8 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   field again, with the words; the new card replaces the old one) and **Take back**; Agree is not beside it, so a question has one answer in the message at a time. Sent, it has no buttons and waits until the turn that read it is over: then it is gone if it was settled,
   else open again with its newest words. A reply settles nothing by itself. Taken out of the queue, or undone, it is open at once. A question with an answer, agreed or replied, is not counted and does not roll.
   It is the mark of Agree with a kind (`kind: "reply"`, `say`, and once sent `sent`, `message`, `read`), so another page, a restart, a second window and an empty box do the same to it. The person's words are only in that mark, in the app's store, and go with it. With no words the row says "In your message".
+- **One look for the buttons of all rows and tabs.** The main one is raised as Agree is (Edit, Keep as rule, and Reply where nothing is recommended), the next one plain as Reply is. What takes something back (Take back, Undo, Drop: `undo` in the data) is always plain, also alone.
+  Each stands in a column as wide as its widest name, so nothing jumps when Agree and Reply become Edit and Take back.
 - **Several windows.** Each has a message box of its own for a session, so a mark names the windows that may have its card, and only those end it: by the message, an empty box, the card taken out, or by closing, since a
   closed window's box is gone. The others show "In your message in another window". An app that quits brings its windows and boxes back: then the mark goes to the first window whose box has something in it when the session
   comes on its screen. A mark without any window ends when the only one has an empty box, or after 24 h. A window in the background may show the change only when it is drawn next; a press there adds nothing.
@@ -74,7 +76,7 @@ part's files.
 | `hosts[]` | what a link must start with, each `https://<host>/`: the forge of the origin, and the issue tracker that Workit's configuration names, when there are requests; empty: no links |
 | `tabs[]` | `id`, `name`, `none` (what stands there without items), `items`, `roll`; if wanted `count` (any text), and `first` with `more`: so many items at first, the others behind a button that says `more` |
 | `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`; none or any other has the ring of `open`), `quiet` (it only says something), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `quote` |
-| `acts[]` | `label`, `say` (goes under the item's text into the message); if wanted `card` (the name on its card) and `main`: it answers the item, which is then struck through and gone once it is sent, and its buttons show without the pointer |
+| `acts[]` | `label`, `say` (goes under the item's text into the message); if wanted `card` (the name on its card), `undo` (it takes something back) and `main`: it answers the item, which is then struck through and gone once it is sent, and its buttons show without the pointer |
 | `tabs[].roll[]` | `text`; if wanted `item`, the id of the item it is about |
 
 The server part makes the tab of the requests from `PersonRequest[]` (`catch-up-tabs.ts`): `id`, `words`, `state`, and if wanted `note`, `link`, `acts`. An empty list shows the tab with its `none`; no list, no tab.

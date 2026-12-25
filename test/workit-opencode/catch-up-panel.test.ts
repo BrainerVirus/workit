@@ -171,7 +171,9 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
     ["done", "Before", undefined],
   ]);
   expect(tabsOf().tabs[2]).toMatchObject({ first: 5, more: "Show 1 more" });
-  expect(news[3].acts).toEqual([{ label: "Undo", say: "Undo this: `git revert --no-edit abc`" }]);
+  expect(news[3].acts).toEqual([
+    { label: "Undo", say: "Undo this: `git revert --no-edit abc`", undo: true },
+  ]);
   expect(news[4].acts!.map(({ label }) => label)).toEqual(["Keep as rule", "Drop"]);
 });
 
@@ -1274,8 +1276,8 @@ test("Given a list of requests with buttons, a line under the words, no link or 
   // What waits for the person is there without the pointer.
   const hidden = (label: string): boolean =>
     all(host.draw("ses_a")).some(
-      ({ props, children }) =>
-        props.revealOnHover && children.some((child) => child.props.text === label),
+      (node) =>
+        node.props.revealOnHover === true && all(node).some(({ props }) => props.text === label),
     );
   expect([hidden("Agree"), hidden("Drop it")]).toEqual([false, true]);
   press(host.draw("ses_a"), "Agree");
@@ -1566,9 +1568,13 @@ test("Given every tab in every state and language, Then each row has a sign, and
   ];
   for (const locale of ["en", "es", "pt"])
     for (const state of states)
-      for (const { id, items, count, roll } of tabsOf(state, { locale, requests: REQUESTS }).tabs) {
+      for (const { id, items, none, count, roll } of tabsOf(state, { locale, requests: REQUESTS })
+        .tabs) {
         for (const { sign } of items)
           expect(["open", "work", "done", "bad", "run"]).toContain(sign);
+        // No sentence with a full stop among rows without one.
+        const said = items.filter((item) => item.quiet).map(({ text }) => text);
+        for (const text of [none, ...said]) expect(text).not.toEndWith(".");
         const quiet = items.filter((item) => item.quiet);
         for (const { acts, quote } of quiet) expect([acts, quote]).toEqual([undefined, undefined]);
         const spoken = new Set(quiet.map((item) => item.id));
@@ -1585,6 +1591,38 @@ test("Given every tab in every state and language, Then each row has a sign, and
   for (const { props } of all(big().draw("ses_a")))
     if (props.role === "listitem")
       expect([props.hover, props.cursor]).toEqual([undefined, undefined]);
+});
+
+/** The buttons of a row: raised or plain, and the names that its place keeps free. */
+const buttonsIn = (host: Host, item: string): string[] =>
+  all(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ kind, props }) =>
+    kind === "button" ? [`${props.variant === "ghost" ? "plain" : "raised"} ${props.text}`] : [],
+  );
+const placesIn = (host: Host, item: string): string[] =>
+  all(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ props, children }) =>
+    props.key?.startsWith("cell-") ? [children[0].children.map(({ text }) => text).join("/")] : [],
+  );
+
+test("Given the buttons of any row, Then the main one is raised, the next one and what takes something back are plain, and each keeps its place when others come", async () => {
+  const host = big();
+  expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
+  // Without a recommendation the reply is the main one.
+  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
+  const places = placesIn(host, ASK);
+  expect(places).toEqual(["Edit/Agree", "Take back/Reply"]);
+  expect(placesIn(host, "b1b2c3d4e5f6")).toEqual(places.slice(1));
+  reply(host, "no");
+  await settle();
+  expect(buttonsIn(host, ASK)).toEqual(["raised Edit", "plain Take back"]);
+  expect(placesIn(host, ASK)).toEqual(places);
+  press(host.draw("ses_a"), "Take back");
+  press(host.draw("ses_a"), "Agree");
+  await settle();
+  expect(buttonsIn(host, ASK)).toEqual(["plain Take back"]);
+  expect(placesIn(host, ASK)).toEqual(places);
+  go(host, "tab-news");
+  expect(buttonsIn(host, "d")).toEqual(["plain Undo"]);
+  expect(buttonsIn(host, "c1b2c3d4e5f6")).toEqual(["raised Keep as rule", "plain Drop"]);
 });
 
 test("Given nothing new since the person was here, Then What's new says so above the newest things done today, uncounted, with the others behind its button", () => {
@@ -2223,7 +2261,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "cc4f55b8f10e7656bc629a8d96ff2ff5b049d88d3ac8e8d91987f3c78ffb2425";
+const HASH = "154fcfbd5af620ea8824756fbae0132dad2ebc7aa7655cb91b1851b882059be5";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

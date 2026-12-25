@@ -1024,73 +1024,72 @@ module.exports = plugin.defineWindow((ctx) => {
   /** What can be done with an item: its own buttons and a reply, or only a sign for a reply. */
   const actRow = (nodes, more) =>
     nodes.some(Boolean)
-      ? ui.row({ gap: 4, my: -4, shrink: false, align: "center", ...more }, nodes)
+      ? ui.row({ gap: 4, my: -4, shrink: false, align: "center", ...more }, nodes.filter(Boolean))
       : null;
-  /** The app's own small button does not show `pressed` on a lit row: its ground does. */
-  const pressed = (isHeld, button) => ui.box({ radius: 6, ...(isHeld ? { fill: "surface-press" } : {}) }, [button]);
-  const actsOf = (view, item, data, sessionId, mark) => {
+  /** The names of an item's buttons, the main one first; what is not an answer has its reply as a sign. */
+  const namesOf = (item, words) => [...(item.acts ?? []).map(({ label }) => label), ...(isAsk(item) ? [words.reply] : [])];
+  /** Every name that the last button of a row in this tab can have, and the one before it: as wide as the widest, so nothing moves when one takes the place of another. */
+  const columnsOf = ({ items }, words) => {
+    const all = items.map((item) => namesOf(item, words));
+    return {
+      main: [...new Set([words.edit, ...all.flatMap((names) => names.at(-2) ?? [])])],
+      last: [...new Set([words.takeBack, ...all.flatMap((names) => names.at(-1) ?? [])])],
+    };
+  };
+  const NAME = { size: 13, weight: "medium", noWrap: true, px: 9, color: "text-chrome" };
+  /** A button in its column, or the free place of one. */
+  const cell = (key, names, button, isHeld) =>
+    ui.box({ key: `cell-${key}`, h: 24, shrink: false, radius: 6, ...(isHeld ? { fill: "surface-press" } : {}) }, [
+      ui.col({ h: 24, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, NAME))),
+      button && ui.box({ pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.button({ size: "small", w: "full", ...button })]),
+    ].filter(Boolean));
+  /**
+   * One look for all rows: the main button is raised, the next one plain, and what
+   * takes something back is plain also when it stands alone. One that is held shows its ground.
+   */
+  const lookOf = (isMain, isHeld) => ({ ...(isMain && !isHeld ? {} : { variant: "ghost" }), pressed: isHeld });
+  const actsOf = (view, item, data, sessionId, mark, columns) => {
     const { words } = data;
     const copy = copyOf(view, item, words);
     // Without its id only the person can take a card out, and what was sent is sent.
     if (mark && !cards[keyOf(sessionId, item.id)]) return actRow([copy]);
-    const answer = view.Handler(() => startReply(sessionId, item, words));
+    const key = `reply-${item.id}`;
+    const isOpen = isReplying(sessionId, item.id);
+    const onPress = view.Handler(() => startReply(sessionId, item, words));
+    /** Where the sign for a reply stands on a row that is no question. */
+    const sign = isAsk(item) ? null : ui.box({ key: "sign", w: 24, h: 24, shrink: false });
     if (mark)
       return actRow([
         copy,
-        isReply(mark)
-          ? pressed(isReplying(sessionId, item.id), ui.button({
-              key: `reply-${item.id}`,
-              text: words.edit,
-              size: "small",
-              variant: "ghost",
-              pressed: isReplying(sessionId, item.id),
-              onPress: answer,
-            }))
-          : null,
-        ui.button({
+        cell("main", columns.main, isReply(mark) && { key, text: words.edit, ...lookOf(true, isOpen), onPress }, isOpen),
+        cell("last", columns.last, {
           key: "back",
           text: words.takeBack,
-          size: "small",
-          variant: "ghost",
+          ...lookOf(false, false),
           onPress: view.Handler(() => takeBack(sessionId, item)),
         }),
+        sign,
       ]);
     if (!Composer.Quotable() || item.quiet) return actRow([copy]);
-    const isOpen = isReplying(sessionId, item.id);
-    const acts = item.acts ?? [];
+    const buttons = (item.acts ?? []).map((act, nth) => ({
+      key: `act-${nth}-${item.id}`,
+      text: act.label,
+      ...lookOf(nth === 0 && act.undo !== true, false),
+      onPress: view.Handler(() => give(sessionId, item, act, words)),
+    }));
     // What waits for the person shows its buttons, the rest under the pointer.
     const always = isAsk(item);
-    const buttons = [
-      copy,
-      ...acts.map((act, nth) =>
-        ui.button({
-          key: `act-${nth}-${item.id}`,
-          text: act.label,
-          size: "small",
-          ...(act.main ? {} : { variant: "ghost" }),
-          onPress: view.Handler(() => give(sessionId, item, act, words)),
-        }),
-      ),
-      pressed(isOpen, always
-        ? ui.button({
-            key: `reply-${item.id}`,
-            text: words.reply,
-            size: "small",
-            variant: "ghost",
-            pressed: isOpen,
-            onPress: answer,
-          })
-        : ui.iconButton({
-            key: `reply-${item.id}`,
-            icon: "comment",
-            size: "small",
-            label: words.reply,
-            help: words.reply,
-            pressed: isOpen,
-            onPress: answer,
-          })),
-    ];
-    return actRow(buttons, always || isOpen ? {} : { revealOnHover: true });
+    if (always) buttons.push({ key, text: words.reply, ...lookOf(buttons.length === 0, isOpen), onPress });
+    const cells = buttons.map((button, nth) => {
+      const place = ["last", "main"][buttons.length - 1 - nth];
+      return cell(place ?? button.key, columns[place] ?? [button.text], button, button.key === key && isOpen);
+    });
+    const ofSign = always
+      ? null
+      : ui.box({ key: "sign", radius: 6, ...(isOpen ? { fill: "surface-press" } : {}) }, [
+          ui.iconButton({ key, icon: "comment", size: "small", label: words.reply, help: words.reply, pressed: isOpen, onPress }),
+        ]);
+    return actRow([copy, ...cells, ofSign], always || isOpen ? {} : { revealOnHover: true });
   };
 
   const WORDS_OF = { size: 13, lineHeight: 16, wrap: true, selectable: true };
@@ -1109,7 +1108,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ctx.GetService("System").CopyText([item.text, item.note].filter(Boolean).join("\n"))),
         })
       : null;
-  const itemRow = (view, item, data, sessionId) => {
+  const itemRow = (view, item, data, sessionId, columns) => {
     const mark = marksOf(sessionId)[item.id];
     const key = keyOf(sessionId, item.id);
     const { words } = data;
@@ -1166,7 +1165,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ? ui.text(breakable(note), { ...inks(note), color: over ? "text-faint" : "text-muted" })
             : null,
         ]),
-        actsOf(view, item, data, sessionId, mark),
+        actsOf(view, item, data, sessionId, mark, columns),
         item.meta
           ? ui.text(item.meta, {
               size: 13,
@@ -1201,6 +1200,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const key = `${data.id}-${tab.id}`;
     const cut = tab.first > 0 && isText(tab.more) && whole[key] !== true;
     const items = cut ? tab.items.slice(0, tab.first) : tab.items;
+    const columns = columnsOf(tab, data.words);
     return ui.box(
       {
         key: `view-${tab.id}`,
@@ -1235,7 +1235,7 @@ module.exports = plugin.defineWindow((ctx) => {
               : ui.frame(
                   // One stop of the Tab key; the arrows go from one button to the next.
                   { role: "list", label: tab.name, w: "full", focusGroup: true },
-                  items.map((item) => itemRow(view, item, data, sessionId)),
+                  items.map((item) => itemRow(view, item, data, sessionId, columns)),
                 ),
             cut
               ? ui.row({ pl: 26, pt: 2, pb: 4 }, [
