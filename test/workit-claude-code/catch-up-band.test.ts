@@ -12,6 +12,7 @@ import {
   parseBand,
   roomOf,
   type BandData,
+  type Item,
   type Tab,
 } from "@/packages/workit-claude-code/hooks/catch-up-view";
 import { runClaudeHook } from "@/packages/workit-claude-code/src/hook";
@@ -22,30 +23,27 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-const tab = (id: string, count: number, sign = "open"): Tab =>
-  ({
-    id,
-    name: id,
-    count: String(count || ""),
-    none: "nothing",
-    items: Array.from({ length: count }, (_, at) => ({
-      id: `${id}${at}`,
-      sign,
-      text: `${id} ${at}`,
-    })),
-    roll: [],
-  }) as unknown as Tab;
+const tab = (id: string, count: number, sign: Item["sign"] = "open"): Tab => ({
+  id,
+  name: id,
+  count: String(count || ""),
+  none: "nothing",
+  items: Array.from({ length: count }, (_, at) => ({
+    id: `${id}${at}`,
+    sign,
+    text: `${id} ${at}`,
+  })),
+});
 const absence = { away: { from: "2026-12-25T08:00:00.000Z" }, view: "session" };
-const data = (...tabs: Tab[]): BandData =>
-  ({
-    version: 1,
-    words: { small: "s", open: "o", all: "a", more: "{count} more" },
-    absence,
-    title: "Away",
-    away: "2 h",
-    hosts: [],
-    tabs,
-  }) as unknown as BandData;
+const data = (...tabs: Tab[]): BandData => ({
+  version: 1,
+  words: { small: "s", open: "o", all: "a", more: "{count} more" },
+  absence,
+  title: "Away",
+  away: "2 h",
+  hosts: [],
+  tabs,
+});
 const shown = (tabs: Tab[], rows: number) => {
   const { lines, rest } = linesIn(tabs, rows);
   return [...lines.map((line) => ("head" in line ? line.head.id : line.item.text)), rest];

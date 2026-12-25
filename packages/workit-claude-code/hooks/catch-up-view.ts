@@ -1,12 +1,28 @@
 // What the band above the prompt shows of the catch-up (docs/specs/catch-up.md):
 // reading the data of the plugin's own process, and which lines fit. Without a
 // `claude-code` import, so the repo's tests load it.
-import type { BandData } from "@workit-dev/core/src/catch-up-band-tabs";
-
-export type { BandAbsence } from "@workit-dev/core/src/catch-up-band";
-export type { BandData } from "@workit-dev/core/src/catch-up-band-tabs";
-export type Tab = BandData["tabs"][number];
-export type Item = Tab["items"][number];
+/** What core's `bandData` (catch-up-band-tabs.ts) answers, as far as it is drawn; the core is not beside an installed plugin. */
+export type Item = {
+  id: string;
+  sign: "open" | "work" | "run" | "done" | "bad" | "none";
+  text: string;
+  note?: string;
+  meta?: string;
+  link?: { label: string; url: string };
+};
+export type Tab = { id: string; name: string; count: string; none: string; items: Item[] };
+/** The absence it tells of, given back as it came. */
+export type BandAbsence = { away: object | null; view: string };
+export type BandData = {
+  version: number;
+  words: { small: string; open: string; all: string; more: string };
+  absence: BandAbsence;
+  title: string;
+  away: string;
+  /** What a link must start with. */
+  hosts: string[];
+  tabs: Tab[];
+};
 export type Line = { head: Tab } | { item: Item };
 
 const VERSION = 1;
