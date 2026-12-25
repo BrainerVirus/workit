@@ -333,7 +333,10 @@ const HOOK_ENTRIES = [
 // A helper that died (#1387, 2026-12-25, Bun 1.4.5): its row, the start that takes it up and Claude Code's agents
 // (hooks/helper-failed.ts, hooks/helper-agents.ts) take core run from 821,175 B to 827,903 B (+6,728 B). The ceiling
 // is that plus 2 KiB.
-const BUDGET = 829_951;
+// A stopped git call is no empty answer (#1412, 2026-12-25, Bun 1.4.5): the one runner with its budget (git/run.ts)
+// and what a guard answers without git (hooks/git-stopped.ts) take core run from 828,782 B (with #1415) to
+// 830,747 B (+1,965 B). The ceiling is that plus 2 KiB.
+const BUDGET = 832_795;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
