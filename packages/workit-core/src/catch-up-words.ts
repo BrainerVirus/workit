@@ -91,6 +91,8 @@ const en = {
     check: (what: string) => `${what} failed`,
     review: "the review found a problem",
     ci: "the checks on the server failed",
+    helper: (why: string) =>
+      `the helper stopped with an error${why ? `: ${why}` : ", no reason given"}`,
   } satisfies Record<Trouble["kind"], unknown>,
   failingFor: (time: string) => `for ${time}`,
   inHand: "being worked on",
@@ -179,6 +181,8 @@ const es: Words = {
     check: (what) => `falló: ${what}`,
     review: "la revisión encontró un problema",
     ci: "fallaron las comprobaciones del servidor",
+    helper: (why) =>
+      `el agente de apoyo se detuvo por un error${why ? `: ${why}` : ", sin motivo indicado"}`,
   },
   failingFor: (time) => `hace ${time}`,
   inHand: "ya se está viendo",
@@ -267,6 +271,8 @@ const pt: Words = {
     check: (what) => `falhou: ${what}`,
     review: "a revisão encontrou um problema",
     ci: "as verificações do servidor falharam",
+    helper: (why) =>
+      `o agente de apoio parou por um erro${why ? `: ${why}` : ", sem motivo informado"}`,
   },
   failingFor: (time) => `há ${time}`,
   inHand: "já está sendo visto",

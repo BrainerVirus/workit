@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `workit changelog check` finds an entry under a release that did not ship it, and one that a release shipped and the file lost, in CI too. `--fix` moves what is surely misplaced, and names the rest (#1398)
+- A helper that died no longer goes unnoticed: the catch-up and the panel's **Now** show its title and why it stopped, until it is started again, a new helper takes over its branch (or, without a branch, its title), or the branch has landed. Of the reason only the error's code and first words are kept, never what you asked for. One that you or the agent stopped does not show, nor one that a usage limit ended, which is told already. On OpenCode and Claude Code; Codex does not say how a helper ended (#1387)
 
 ## [4.2.0] - 2026-12-25
 

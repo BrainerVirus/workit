@@ -534,7 +534,7 @@ export const observeClaudeAnswer = (transcript: string | null, now: Date = new D
 };
 
 /** The first user prompt of a subagent transcript (its spawn prompt), or null. */
-const firstPrompt = (file: string): string | null => {
+export const firstPrompt = (file: string): string | null => {
   for (const line of start(file).split("\n")) {
     const entry = parse(line);
     if (entry?.type === "user") return textOf(entry.message) || null;
@@ -542,11 +542,11 @@ const firstPrompt = (file: string): string | null => {
   return null;
 };
 
-/** The agent type of a subagent transcript, from the file that Claude Code keeps beside it, or null. */
-const agentTypeOf = (file: string): string | null => {
+/** What the file that Claude Code keeps beside a subagent transcript says of `key`, or null. */
+export const agentMeta = (file: string, key: "agentType" | "description"): string | null => {
   try {
-    const type = parse(readFileSync(file.replace(/\.jsonl$/u, ".meta.json"), "utf8"))?.agentType;
-    return typeof type === "string" ? type : null;
+    const value = parse(readFileSync(file.replace(/\.jsonl$/u, ".meta.json"), "utf8"))?.[key];
+    return typeof value === "string" ? value : null;
   } catch {
     return null;
   }
@@ -627,7 +627,7 @@ export const scanClaudeTranscripts = (
         {
           label: `worker ${path.basename(file, ".jsonl")}`,
           prompt: firstPrompt(file),
-          agent: agentTypeOf(file),
+          agent: agentMeta(file, "agentType"),
           accept: claudeAgentModel,
         },
         now,
