@@ -125,6 +125,41 @@ workit changelog release 1.4.0 [--date 2026-11-25] [--notes-out notes.md] [--not
   by its line (`CHANGELOG.md:12 is already under [1.3.0]`); delete it from `[Unreleased]` and
   rerun. A bad version or date exits 2.
 
+### Checking the releases
+
+```bash
+workit changelog check [--fix] [--path CHANGELOG.md] [--tag-prefix v]
+```
+
+`check` exits 1 when the changelog no longer says what a release shipped, and names each entry,
+where it belongs and what mends it:
+
+- An entry under `## [x.y.z]` that the changelog at that release's tag does not have under any
+  heading. `--fix` moves it to the same group of `[Unreleased]`.
+- Text under `[Unreleased]` that a release has word for word. `--fix` takes it out there. A new
+  entry with the words of an old one needs words of its own, since a roll would refuse it too.
+- A version newer than the oldest release tag that has no tag. When the tags are missing or
+  cannot be read, `check` fails as well: it never passes unchecked.
+
+A released entry may be corrected, moved to another group, moved back to `[Unreleased]` or
+deleted. `check` counts to tell a correction from a new entry: a correction takes the place of an
+entry that the release shipped and that is now gone from the file, a new entry replaces nothing.
+So a group of a release may hold as many unknown entries as it lost, and what follows an entry's
+first 100 characters is never compared. When one group has a correction and a new entry, `check`
+names both and `--fix` leaves them to you. It does not see a new entry in a group from which a
+released one was deleted.
+
+In CI, run it on the merged result (what a `pull_request` run of GitHub Actions checks out) and on
+the trunk. One commit per tag is enough:
+
+```bash
+git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
+npx -y @workit-dev/cli changelog check --tag-prefix v
+```
+
+A flow that writes the version's section before it makes the tag (a release PR) fails the check
+until the tag exists; run it on the other PRs only.
+
 The file is replaced through a temporary file and a rename, keeping its mode and CRLF line
 endings. `workit doctor` warns (`changelog_released`) when `[Unreleased]` holds entries a release
 tag already shipped, with their count and the oldest release, and names `workit changelog roll`;

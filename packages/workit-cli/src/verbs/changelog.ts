@@ -8,7 +8,7 @@
 // (`@file` reads it from a file, `-` from stdin). Before adding them, apply
 // moves the [Unreleased] entries a release tag already holds into that
 // release, as `workit changelog roll` does. `roll` and `release` live in
-// changelog-roll.ts.
+// changelog-roll.ts, `check` in changelog-check.ts.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -22,6 +22,7 @@ import {
   mergeChangelogFiles,
 } from "@workit-dev/core/src/core/changelog-merge";
 import { emit, fail, ok, type Io } from "../output";
+import { runCheck } from "./changelog-check";
 import { runRelease, runRoll } from "./changelog-roll";
 import { parseFlags, readAllStdin, usage } from "./forge-common";
 
@@ -80,6 +81,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ]);
   }
   if (sub === "roll") return runRoll(rest, io);
+  if (sub === "check") return runCheck(rest, io);
   if (sub === "release") return runRelease(rest, io);
   if (sub !== "apply") return usage(io, `unknown subcommand "${sub ?? ""}"`, USAGE);
   const flags = parseFlags(rest, {

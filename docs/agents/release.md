@@ -58,7 +58,23 @@ under `[Unreleased]` and names the roll command. It
 is a warning, never a failure: release notes do not need a rolled `main`, and
 a failure would make every open branch carry a conflicting roll after each
 release. The rule reads the local `workit-dev-v*` tags and reports nothing in
-a checkout without them, such as CI's `fast checks` job (depth 1, no tags).
+a checkout without them.
+
+An entry in the wrong place is an error, not a warning (#1398): a forge merges
+the changelog without the merge driver, and after a roll it puts a new entry
+under the new version with no conflict. Three things stand against it:
+
+- `workit pr merge` compares the forge's merge with the driver's and brings the
+  branch up to date first ([guide](../guides/changelog.md#without-the-driver)).
+- The `changelog` gate of `fast checks` runs `workit changelog check` on the
+  merged result and on each push to `main`. The job fetches one commit per
+  release tag for it and fails when it cannot. `bun run lint` runs the same
+  check with the tags a laptop has.
+- `main` accepts only a PR that is up to date, so GitHub's merge button cannot
+  merge a stale one. Its **Update branch** button merges without the driver: the
+  wrong entry is then on the branch, and that branch's CI is red. If one still
+  reached `main`, the push run there is red, and so is the release train until
+  `workit changelog check --fix` is merged.
 
 The roll writes nothing and exits 1 when `[Unreleased]` holds an entry that
 its release's section already has (a merge put back what a roll moved), or

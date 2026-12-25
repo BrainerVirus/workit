@@ -1364,6 +1364,12 @@ export const VERBS: readonly VerbEntry[] = [
           "Roll, then move the rest of [Unreleased] into ## [x.y.z] - <date>; --notes-out writes that version's entries as release notes (--notes-format github: between workit:changelog markers, at most 24,000 characters); a rerun changes nothing",
       },
       {
+        name: "check",
+        usage: "workit changelog check [--fix] [--path CHANGELOG.md] [--tag-prefix <prefix>]",
+        summary:
+          "Fail when a release's section has an entry that is not in the changelog at its tag, or [Unreleased] has one a release shipped word for word (for CI, with the tags fetched); --fix moves it back",
+      },
+      {
         name: "merge",
         usage: "workit changelog merge <base> <ours> <theirs>",
         summary: "Git merge driver: keep both sides' Unreleased entries",

@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
 - A new changelog entry no longer lands in a version that is already released. A forge merges the changelog without Workit's merge driver, and after a roll it put such an entry under the new version without any conflict. `workit pr merge` now sees that before it merges and brings the branch up to date first; `workit git rebase`, `workit git merge` and `workit stack sync` keep the entry in place also without the driver installed. The driver itself moves the text above the groups with a roll in both directions, and leaves a conflict where both sides changed the same text (#1398)
 
+### Added
+
+- `workit changelog check` tells you when an entry stands under a release that did not ship it, or when `[Unreleased]` still has one that a release did; `--fix` puts it where it belongs. Run it in CI with the release tags fetched. A corrected entry of a release passes (#1398)
+
 ## [4.2.0] - 2026-12-25
 
 Leave your agent alone for an hour, and see in one look what needs you, what goes on and what is new. OpenCode Desktop shows it in a panel with tabs above the message box, Claude Code in a band above the prompt. A question is listed once, and Workit keeps it until it is settled. After this update OpenCode asks once more to enable the panel.

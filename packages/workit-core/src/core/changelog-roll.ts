@@ -45,7 +45,7 @@ interface Section {
   groups?: Group[];
 }
 
-interface Doc {
+export interface ChangelogDoc {
   preamble: string[];
   sections: Section[];
   links: string[];
@@ -75,9 +75,10 @@ export const trimBlank = (lines: string[]): string[] => {
   return out;
 };
 
-const isUnreleased = (section: Section): boolean => section.name.toLowerCase() === "unreleased";
+export const isUnreleased = (section: Section): boolean =>
+  section.name.toLowerCase() === "unreleased";
 
-export function parseChangelog(text: string): Doc {
+export function parseChangelog(text: string): ChangelogDoc {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   let end = trimBlank(lines).length;
   let linkStart = end;
@@ -96,7 +97,7 @@ export function parseChangelog(text: string): Doc {
 }
 
 /** The groups of a section's body; `start` is the 0-based index of the heading line. */
-const sectionGroups = (section: Section): Group[] =>
+export const sectionGroups = (section: Section): Group[] =>
   parseGroups(section.raw.slice(1), section.start + 2);
 
 /**
@@ -141,7 +142,7 @@ const collapse = (entry: Entry): string =>
  * it first shipped in. `full` is the whole text, used when two entries share
  * the start.
  */
-const entryKeys = (entry: Entry): { short: string; full: string } => {
+export const entryKeys = (entry: Entry): { short: string; full: string } => {
   const full = collapse(entry);
   return { short: full.slice(0, KEY_LENGTH), full };
 };
@@ -170,8 +171,11 @@ function changelogKeys(text: string, sections = new Map<string, string[]>()): Se
   return keys;
 }
 
+/** `Fixed` for `### Fixed`, "" for the text above the first group. */
+export const groupName = (group: Group): string => (group.heading ?? "").replace(GROUP, "").trim();
+
 /** An entry's first words, for a message that has to name it. */
-const entryTitle = (entry: Entry): string => {
+export const entryTitle = (entry: Entry): string => {
   const text = entry.lines.join(" ").replace(BULLET, "").replace(/\s+/g, " ").trim();
   return text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text;
 };
@@ -182,13 +186,7 @@ const placedEntries = (text: string) =>
     sectionGroups(section).flatMap((group) =>
       group.entries.map((entry) => ({
         section: section.name.toLowerCase(),
-        place: [
-          section.name,
-          (group.heading ?? "").replace(GROUP, "").trim(),
-          entryKeys(entry).full,
-        ]
-          .join("\n")
-          .toLowerCase(),
+        place: [section.name, groupName(group), entryKeys(entry).full].join("\n").toLowerCase(),
         title: entryTitle(entry),
       })),
     ),
@@ -234,7 +232,7 @@ const renderSection = (section: Section): string[] => {
   return body.length > 0 ? [section.heading, "", ...body] : [section.heading];
 };
 
-function renderChangelog(doc: Doc): string {
+export function renderChangelog(doc: ChangelogDoc): string {
   const parts = [
     trimBlank(doc.preamble).join("\n"),
     ...doc.sections.map((s) => renderSection(s).join("\n")),
@@ -430,7 +428,7 @@ export function rollChangelog(text: string, opts: RollOptions): RollResult {
 }
 
 /** [Unreleased] compares from the newest tag; each new version links its own diff. */
-function rollLinks(doc: Doc, opts: RollOptions): string[] {
+function rollLinks(doc: ChangelogDoc, opts: RollOptions): string[] {
   const prefix = opts.tagPrefix;
   const base = repoBase(doc.links);
   if (base === null) return doc.links;
