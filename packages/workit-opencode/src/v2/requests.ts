@@ -389,6 +389,8 @@ export const createRequests = (
     },
     /** What waits from before a restart is read by itself, soon after this start. Never throws. */
     resume: (): void => {
+      // No timer where nothing waits, as with the setting off.
+      if (!waitingSessions(root, "opencode").length) return;
       resuming = setTimeout(() => {
         for (const sessionID of waitingSessions(root, "opencode"))
           if (!left.has(sessionID)) void chain(sessionID, () => read(sessionID));
