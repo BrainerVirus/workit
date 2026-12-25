@@ -103,8 +103,15 @@ export type NextState = {
   tidied?: Limit;
   /** The person asked for `auto` in this session, until this limit is over (epoch ms). */
   auto?: number;
-  /** Not said yet: who was sent the conversation since the session left `who`; `on` is the one that goes on. */
-  moved?: { who: string; reset: number; sent: string[]; on: string | null; after: number };
+  /** Not said yet: who was sent the conversation since the session left `who`; `on` is the one that goes on, or did until the person picked another (`theirs`). */
+  moved?: {
+    who: string;
+    reset: number;
+    sent: string[];
+    on: string | null;
+    after: number;
+    theirs?: true;
+  };
   /** Lines not said yet. */
   unsaid?: string[];
 };
@@ -182,6 +189,8 @@ const EN = {
   wentOn: (who: string, until: string, next: string) =>
     `Workit: ${who} is used up until ${until}. The whole conversation went to ${next}, which goes on; the session comes back after that in a pause.`,
   silent: (models: string) => `The whole conversation was also sent to ${models}, with no answer.`,
+  theirs: (who: string, until: string, next: string) =>
+    `Workit: ${who} is used up until ${until}. The whole conversation went to ${next}; you chose another model since, and the session stays there.`,
   back: (home: string) => `Workit: ${home} has room again. This session is back on it.`,
 };
 type Words = typeof EN;
@@ -207,6 +216,8 @@ const WORDS: Readonly<Record<string, Words>> = {
     wentOn: (who, until, next) =>
       `Workit: ${who} se agotó hasta ${until}. Toda la conversación pasó a ${next}, que sigue; la sesión vuelve después, en una pausa.`,
     silent: (models) => `Toda la conversación se envió también a ${models}, sin obtener respuesta.`,
+    theirs: (who, until, next) =>
+      `Workit: ${who} se agotó hasta ${until}. Toda la conversación pasó a ${next}; después elegiste otro modelo, y la sesión se queda ahí.`,
     back: (home) => `Workit: ${home} vuelve a tener espacio. Esta sesión volvió a ese modelo.`,
   },
   pt: {
@@ -234,6 +245,8 @@ const WORDS: Readonly<Record<string, Words>> = {
     wentOn: (who, until, next) =>
       `Workit: ${who} se esgotou até ${until}. A conversa inteira foi para ${next}, que continua; a sessão volta depois, em uma pausa.`,
     silent: (models) => `A conversa inteira também foi enviada a ${models}, sem resposta.`,
+    theirs: (who, until, next) =>
+      `Workit: ${who} se esgotou até ${until}. A conversa inteira foi para ${next}; depois você escolheu outro modelo, e a sessão fica nele.`,
     back: (home) => `Workit: ${home} tem espaço de novo. Esta sessão voltou para ele.`,
   },
 };
@@ -274,10 +287,10 @@ export const nextLines = (locale: string) => {
     /** All that was not said yet, in its order: every model that was sent the conversation by name. */
     unsaid: ({ moved, unsaid = [] }: NextState): string[] => {
       if (!moved) return unsaid;
-      const { who, reset, sent, on, after } = moved;
+      const { who, reset, sent, on, after, theirs } = moved;
       const silent = sent.filter((one) => one !== on);
       const line = [
-        on ? words.wentOn(who, until(reset), on) : "",
+        on ? words[theirs ? "theirs" : "wentOn"](who, until(reset), on) : "",
         silent.length ? `${on ? "" : "Workit: "}${words.silent(silent.join(", "))}` : "",
       ];
       return unsaid.toSpliced(after, 0, line.filter(Boolean).join(" "));

@@ -731,3 +731,39 @@ test("Given no limit is near, When the person types the command, Then nothing ch
   expect(lines(host)).toHaveLength(1);
   expect(lines(host)[0]).toContain("not near its limit");
 });
+
+test("Given the person picks a model while the next one works, Then the line says who got the conversation and that the session stays, not that it comes back", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  await pick(host, QWEN);
+  await end(host);
+  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)[0]).toMatch(/went to openai\/gpt-6; you chose another model since/u);
+  expect(lines(host)[0]).not.toMatch(/comes back|goes on/u);
+});
+
+test.each([["ended"], ["failed"]])(
+  "Given the command near the limit, Then its line comes once the compaction %s: beside it, it would cost a turn",
+  async (how) => {
+    set("ask");
+    const { root } = standingRepo();
+    const host = await boot(root, OPUS);
+    await begin(host);
+    await step(host, OPUS, 400_000, claude(0.93));
+    await end(host);
+    const tokens = { input: 10, output: 90, reasoning: 0, cache: { read: 399_900, write: 0 } };
+    host.state.stored.push({ type: "assistant", model: OPUS, tokens });
+    await host.command("workit-next-model");
+    await settle();
+    expect([host.state.compacted.length, lines(host).length]).toEqual([1, 1]);
+    await begin(host);
+    await host.emit(`session.compaction.${how}`, { sessionID: LEAD, text: "" });
+    await end(host);
+    expect(lines(host)).toHaveLength(2);
+    expect(lines(host)[1]).toContain("when claude-agent is used up, this session goes on with");
+  },
+);

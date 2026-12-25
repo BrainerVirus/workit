@@ -108,8 +108,8 @@ export const createNextModel = (
   const again = new Map<string, Set<string>>();
   /** Sessions whose request now is a compaction: the host asks that one again on the old model. */
   const compacting = new Set<string>();
-  /** The line of a compaction that Workit began, for when it is done. */
-  const tidying = new Map<string, string>();
+  /** The line for when a compaction that Workit began is over: beside it, it would cost a turn. `always`: also true when that failed. */
+  const tidying = new Map<string, { line: string; always: boolean }>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Counts what makes a look at a session old. */
   const turns = new Map<string, number>();
@@ -139,10 +139,12 @@ export const createNextModel = (
     await ctx.session.switchModel({ sessionID: id, model });
     return true;
   };
-  /** The session stays where it is, for good. */
-  const stay = (id: string): void => {
+  /** The session stays where it is, for good; `theirs`: where the person put it. */
+  const stay = (id: string, theirs = false): void => {
     away.delete(id);
-    writeNext(inputOf(id), settled(readNext(inputOf(id))));
+    const state = settled(readNext(inputOf(id)));
+    const moved = theirs && state.moved ? { ...state.moved, theirs: true as const } : state.moved;
+    writeNext(inputOf(id), { ...state, moved });
   };
   /** The same request once more, on the model that the session is on by then. */
   const askAgain = (id: string, event: Refused): void => {
@@ -205,8 +207,8 @@ export const createNextModel = (
     const ours = !!state.on && !!at && sameChoice(state.on, at);
     if (state.on && !ours) {
       // The person chose another model since.
-      stay(id);
-      state = settled(state);
+      stay(id, true);
+      state = settled(readNext(inputOf(id)));
     }
     if (at && !sameModel(at, model)) {
       // The session is elsewhere by now: by the person's pick, or by another request of the same moment.
@@ -249,10 +251,20 @@ export const createNextModel = (
     tokens: number,
     limit: { provider: string; reset: number },
     line?: string,
-  ): void => {
-    if (!breakPossible(tokens) || stillOpen(state.tidied, limit.provider, Date.now())) return;
-    if (!writeNext(inputOf(id), { ...state, tidied: limit }) || !breaks.early(id, tokens)) return;
-    if (line) tidying.set(id, line);
+    always = false,
+  ): boolean => {
+    if (!breakPossible(tokens) || stillOpen(state.tidied, limit.provider, Date.now())) return false;
+    if (!writeNext(inputOf(id), { ...state, tidied: limit }) || !breaks.early(id, tokens))
+      return false;
+    if (line) tidying.set(id, { line, always });
+    return true;
+  };
+  /** The compaction is over: its line waits for the end of the run now. */
+  const tidied = (id: string, done: boolean): void => {
+    compacting.delete(id);
+    const own = tidying.get(id);
+    tidying.delete(id);
+    if (own && (done || own.always)) writeNext(inputOf(id), say(readNext(inputOf(id)), own.line));
   };
 
   /** After an answer: is its window nearly used up, or is the session on another model with all it had? */
@@ -376,7 +388,10 @@ export const createNextModel = (
     }
     // The person changed it while nobody listened: that stays.
     const theirs = at && !samePlace(at, (begun ? state.from : on) ?? null);
-    if (theirs) return stay(id);
+    if (theirs) {
+      stay(id, true);
+      return flush(id);
+    }
     const over = markOf(home);
     const pause = Math.max(session.idle ?? 0, session.busy ?? 0) + WARM_MS - Date.now();
     if (over || helper || session.undoStaged || pause > 0 || modeOf(state) !== "auto")
@@ -409,12 +424,12 @@ export const createNextModel = (
       const now = readNext(inputOf(id)).on;
       if (session?.model && now && sameChoice(session.model, now)) return;
       drop(id);
-      return stay(id);
+      return stay(id, true);
     }
     if (previous && !(from && sameChoice(previous, from))) {
       // Their pick came in the same moment, and Workit's change went over it.
       drop(id);
-      stay(id);
+      stay(id, true);
       await ctx.session.switchModel({ sessionID: id, model: plainRef(previous) });
     } else if (sameChoice(home, on)) stay(id);
   };
@@ -441,12 +456,12 @@ export const createNextModel = (
     if (!session || session.parentID !== undefined) return;
     const { model, tokens } = await lastOf(id, session);
     const state = readNext(inputOf(id));
-    const next = async (): Promise<void> => {
+    const next = async (compacts = false): Promise<void> => {
       if (prompt.text.trim())
         await ctx.session.prompt({ ...prompt, sessionID: id, delivery } as Parameters<
           Context["session"]["prompt"]
         >[0]);
-      else if (session.running !== true) flush(id);
+      else if (session.running !== true && !compacts) flush(id);
     };
     if (!model) return next();
     const { providerID } = model;
@@ -466,10 +481,11 @@ export const createNextModel = (
     }
     const auto = { ...state, auto: reset, refused: undefined };
     if (!mark) {
-      const ready = say(auto, words().ready(providerID, found.next));
-      if (!writeNext(inputOf(id), ready)) return;
-      tidy(id, ready, tokens, { provider: providerID, reset });
-      return next();
+      if (!writeNext(inputOf(id), auto)) return;
+      const ready = words().ready(providerID, found.next);
+      const begun = tidy(id, auto, tokens, { provider: providerID, reset }, ready, true);
+      if (!begun) writeNext(inputOf(id), say(readNext(inputOf(id)), ready));
+      return next(begun);
     }
     const at = modelOf(session);
     if (!leave(id, auto, { from: at, model, next: found.next }, reset)) return;
@@ -519,15 +535,9 @@ export const createNextModel = (
         consider(sessionID, ran, sizeOf(tokens)).catch(() => {});
       } else if (type === "session.model.selected" && model)
         onSelected(sessionID, model, previous).catch(() => {});
-      else if (type === "session.compaction.failed") {
-        compacting.delete(sessionID);
-        tidying.delete(sessionID);
-      } else if (type === "session.compaction.ended") {
-        compacting.delete(sessionID);
-        const line = tidying.get(sessionID);
-        tidying.delete(sessionID);
-        if (line) writeNext(inputOf(sessionID), say(readNext(inputOf(sessionID)), line));
-      } else if (type === "session.execution.started") {
+      else if (type === "session.compaction.failed") tidied(sessionID, false);
+      else if (type === "session.compaction.ended") tidied(sessionID, true);
+      else if (type === "session.execution.started") {
         drop(sessionID);
         // It may have left before this server started.
         if (readNext(inputOf(sessionID)).home) away.add(sessionID);
