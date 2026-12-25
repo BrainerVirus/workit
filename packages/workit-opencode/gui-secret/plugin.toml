@@ -1,0 +1,7 @@
+id = "workit-secret"
+name = "Workit: secret field"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.js"
+description = "A hidden field for a password or a login code that one command needs"
+capabilities = ["server-rpc"]
