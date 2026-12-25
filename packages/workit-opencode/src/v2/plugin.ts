@@ -143,10 +143,16 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
   }
 };
 
-/** Whether a direct child of the session runs now; the host lists the latest updated first. */
-const childRuns = async (ctx: Context, parentID: string): Promise<boolean> => {
+/**
+ * Whether a direct child of the session runs now; the host lists the latest updated first.
+ * `since`: one that gave no sign of life from then on does not count.
+ */
+const childRuns = async (ctx: Context, parentID: string, since = 0): Promise<boolean> => {
   const { data } = await ctx.session.list({ parentID, limit: 100 });
-  return data.some((child) => childStillRuns(child.time, Date.now()));
+  return data.some(
+    ({ time }) =>
+      childStillRuns(time, Date.now()) && Math.max(time.busy ?? 0, time.updated ?? 0) >= since,
+  );
 };
 
 /** What the host shows of the session's direct children, one just launched as running. */
@@ -220,6 +226,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     },
     hostWork.of,
   );
+  const loaded = Date.now();
   const nextModel = createNextModel(
     ctx,
     root,
@@ -227,7 +234,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
       const session = await sessionFacts(ctx, sessionID);
       return session && sameWorkspace(root, session.directory) ? session : null;
     },
-    (sessionID) => childRuns(ctx, sessionID),
+    // A helper that a crash of the server ended still looks like one at work.
+    (sessionID) => childRuns(ctx, sessionID, loaded),
     breaks,
   );
   const away = createAway(root);

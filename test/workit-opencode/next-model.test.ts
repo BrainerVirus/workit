@@ -321,7 +321,7 @@ test("Given the next model refuses for another reason, Then the one after it is 
   expect(host.state.switched).toEqual([GPT, GLM]);
 });
 
-test("Given a restart while the session is on the other model, Then it still comes back, and a second start changes nothing", async () => {
+test("Given a restart while the session is on the other model, also by a crash with a helper at work, Then it still comes back, and a second start changes nothing", async () => {
   set("auto");
   const { root } = standingRepo();
   const first = await boot(root);
@@ -332,6 +332,8 @@ test("Given a restart while the session is on the other model, Then it still com
   held = [];
   await pass(HOUR);
   const host = await boot(root, GPT);
+  const killed = { created: 1, updated: Date.now() - HOUR, busy: Date.now() - HOUR };
+  host.state.children = [{ id: "ses_child", agent: "general", title: "t", time: killed }];
   host.state.time = { created: 1, updated: 2, busy: Date.now() - HOUR, idle: Date.now() - HOUR };
   await settle();
   await pass(30 * MINUTE);
@@ -444,3 +446,19 @@ test("Given a mark that the person ends early, Then the session comes back in th
   await pass(15 * MINUTE);
   expect(host.state.switched).toEqual([GPT, OPUS]);
 });
+
+test.each([["auto"], ["ask"]])(
+  "Given `%s` in a repository where Workit keeps nothing, Then the session is not moved, since nobody could bring it back, and no line repeats",
+  async (mode) => {
+    set(mode);
+    const { root } = standingRepo();
+    rmSync(path.join(root, ".git", "workit"), { recursive: true, force: true });
+    const host = await boot(root);
+    for (let turn = 0; turn < 2; turn += 1) {
+      await begin(host);
+      expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
+      await end(host, "failed", { error: claudeLimit() });
+    }
+    expect([host.state.switched, lines(host)]).toEqual([[], []]);
+  },
+);

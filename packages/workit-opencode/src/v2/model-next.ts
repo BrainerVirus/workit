@@ -110,11 +110,12 @@ export const createNextModel = (
     asked.set(sessionID, [...(asked.get(sessionID) ?? []), model]);
     await ctx.session.switchModel({ sessionID, model });
   };
-  /** That no model is left, once until the first of them is free. */
-  const tellNone = (id: string, state: NextState, who: string, reset: number, all: Next) => {
-    if (stillOpen(state.told, ALL, Date.now())) return state;
-    lines.set(id, words().none(who, reset, all));
-    return { ...state, told: { provider: ALL, reset: all.free ?? reset } };
+  /** Keeps `state`, and says that no model is left: once until the first of them is free, and never when that cannot be kept. */
+  const tellNone = (id: string, state: NextState, who: string, reset: number, all: Next): void => {
+    const input = inputOf(id);
+    if (stillOpen(state.told, ALL, Date.now())) return void writeNext(input, state);
+    if (writeNext(input, { ...state, told: { provider: ALL, reset: all.free ?? reset } }))
+      lines.set(id, words().none(who, reset, all));
   };
 
   const onRetry = async (event: Refused): Promise<void> => {
@@ -152,7 +153,7 @@ export const createNextModel = (
     const reset = Date.parse((limit ?? markOf(state.home ?? model))?.until ?? "") || Date.now();
     const { next } = found;
     if (!next || moved > found.others) {
-      writeNext(input, tellNone(id, { ...state, refused }, nameOf(model), reset, found));
+      tellNone(id, { ...state, refused }, nameOf(model), reset, found);
       return;
     }
     // Written first: a crash from here on still finds the way back.
@@ -195,8 +196,7 @@ export const createNextModel = (
     const limit = { provider: providerID, reset: near.resetsAt };
     const found = nextLead(root, model, has, { refused: state.refused, spent: providerID });
     if (!found.next) {
-      const told = tellNone(id, state, providerID, near.resetsAt, found);
-      if (told !== state) writeNext(input, told);
+      tellNone(id, state, providerID, near.resetsAt, found);
     } else if (mode === "auto") {
       tidy(limit, words().tidied(providerID, near, found.next));
     } else if (
@@ -226,9 +226,11 @@ export const createNextModel = (
       const reset = Date.parse(mark.until);
       const found = nextLead(root, model, has);
       if (!found.next) {
-        writeNext(input, tellNone(id, state, nameOf(model), reset, found));
-      } else if (!stillOpen(state.told, model.providerID, Date.now())) {
-        writeNext(input, { ...state, told: { provider: model.providerID, reset } });
+        tellNone(id, state, nameOf(model), reset, found);
+      } else if (
+        !stillOpen(state.told, model.providerID, Date.now()) &&
+        writeNext(input, { ...state, told: { provider: model.providerID, reset } })
+      ) {
         lines.set(id, words().askHit(nameOf(model), reset, found.next));
       }
       flush(id);
