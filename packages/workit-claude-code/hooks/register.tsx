@@ -74,7 +74,7 @@ const bandPort = ($: EngineInterface): BandPort => ({
   session: () => $.session.id(),
   read: (file) => $.fs.read(file),
   write: (file, text) => $.fs.write(file, text),
-  ask: (last) => askHook($, "WorkitCatchUp", { last }),
+  ask: (last, isStanding) => askHook($, "WorkitCatchUp", { last, isStanding }),
   log: (text) => $.ui.log(text),
   redraw: () => $.ui.invalidate("ui.render"),
 });
@@ -145,7 +145,14 @@ export const register: Register = (on) => {
     const resize = (small: boolean) => () => catchUp.resize(bandPort($), small);
     return isSmall || rows < MIN_ROWS
       ? smallBand({ ui, data, onOpen: resize(false) })
-      : bigBand({ ui, data, rows, onSmall: resize(true), onAll: () => openAll($) });
+      : bigBand({
+          ui,
+          data,
+          rows,
+          columns: e.props.bodyColumns,
+          onSmall: resize(true),
+          onAll: () => openAll($),
+        });
   });
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {

@@ -68,6 +68,7 @@ test(
       "agents/implementer.md",
       "dist/workit-hook.js",
       "dist/catch-up.js",
+      "dist/requests.js",
       "dist/workit.js",
       "skills/review/SKILL.md",
       "assets/templates/workit-contract.md",

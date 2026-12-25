@@ -11,8 +11,8 @@ export type BandPort = {
   session(): Promise<string>;
   read(file: string): Promise<string>;
   write(file: string, text: string): Promise<void>;
-  /** The catch-up as of now, from the plugin's own process (src/catch-up.ts). */
-  ask(last: BandAbsence | null): Promise<unknown>;
+  /** The catch-up as of now, from the plugin's own process (src/catch-up.ts); `isStanding`: for a band that stands there. */
+  ask(last: BandAbsence | null, isStanding?: boolean): Promise<unknown>;
   /** A line in the conversation that the model does not get. */
   log(text: string): void;
   redraw(): void;
@@ -36,6 +36,9 @@ export const createBandFlow = () => {
   let band: Band | null = null;
   /** Whether the person can see it; null as long as the host never asked for it, as in a headless run. */
   let shows: boolean | null = null;
+  /** Reads end in any order: the last one that was asked for wins. */
+  let asked = 0;
+  let drawn = 0;
 
   const newest = async (port: BandPort, last: BandAbsence | null): Promise<BandData | null> =>
     parseBand(await port.ask(last).catch(() => null));
@@ -46,9 +49,11 @@ export const createBandFlow = () => {
     port.redraw();
   };
 
-  const announce = async (port: BandPort): Promise<void> => {
+  /** A message from the phone is read there, where no band is. */
+  const announce = async (port: BandPort, { origin }: Prompt): Promise<void> => {
+    const said = { shows: shows && origin?.kind === "composer", at: Date.now() };
     const pid = (await port.env()).CLAUDE_PID ?? null;
-    await port.write(await fileOf(port, "seen"), JSON.stringify({ shows, pid, at: Date.now() }));
+    await port.write(await fileOf(port, "seen"), JSON.stringify({ ...said, pid }));
   };
 
   /** What the prompt hook left for the band. */
@@ -61,11 +66,13 @@ export const createBandFlow = () => {
     const { away, view, text } = parsed(left);
     const session = await port.session();
     const data = await newest(port, away && view ? { away, view } : null);
-    if (data) band = hasNews(data) ? { session, data, isSmall: false } : null;
-    // One by one: the host draws no line break in a line of a mod.
-    else if (typeof text === "string")
-      for (const line of text.split("\n")) if (line.trim()) port.log(line);
+    band = data && hasNews(data) ? { session, data, isSmall: false } : null;
     port.redraw();
+    // The hook made it one line in the conversation. Where no band says the rest (nothing
+    // to draw, or out of sight by now), it stands there whole: twice rather than nowhere.
+    // One by one: the host draws no line break in a line of a mod.
+    if ((!band || !shows) && typeof text === "string")
+      for (const line of text.split("\n")) if (line.trim()) port.log(line);
   };
 
   return {
@@ -78,19 +85,23 @@ export const createBandFlow = () => {
     submitted: (port: BandPort, prompt: Prompt): void => {
       if (!typedHere(prompt)) return;
       resize(port, true);
-      if (shows !== null) void announce(port).catch(() => {});
+      if (shows !== null) void announce(port, prompt).catch(() => {});
     },
-    /** After it ran. */
+    /** After it ran: what it left is taken also when the band went out of sight meanwhile. */
     entered: async (port: BandPort, prompt: Prompt): Promise<void> => {
-      if (shows && typedHere(prompt)) await take(port).catch(() => {});
+      if (shows !== null && typedHere(prompt)) await take(port).catch(() => {});
     },
-    /** What was answered goes, what is new comes, of the same absence. */
+    /** What was answered goes, what is new comes, of the same absence; with the setting off, all goes. */
     turnEnded: async (port: BandPort): Promise<void> => {
       const before = band;
       if (!before) return;
-      const data = await newest(port, before.data.absence);
-      if (!data || band !== before) return;
-      if (hasNews(data)) before.data = data;
+      const nth = ++asked;
+      const answer = await port.ask(before.data.absence, true).catch(() => null);
+      const isOff = (answer as { isOff?: unknown } | null)?.isOff === true;
+      const data = parseBand(answer);
+      if ((!data && !isOff) || band !== before || nth < drawn) return;
+      drawn = nth;
+      if (data && hasNews(data)) before.data = data;
       else band = null;
       port.redraw();
     },

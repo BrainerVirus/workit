@@ -93,10 +93,14 @@ test("Given damaged data or another version, Then there is no band", () => {
 });
 
 const TYPED = { origin: { kind: "composer" } };
+const PHONE = { origin: { kind: "bridge" } };
+const BACK = "/data/catch-up-s-a.back.json";
+const SEEN = "/data/catch-up-s-a.seen.json";
 /** A session with a band on the screen; `answers`: what the plugin's process says, one after the other. */
 const screen = (answers: unknown[]) => {
   const files = new Map<string, string>();
   const asked: unknown[] = [];
+  const logged: string[] = [];
   const port: BandPort = {
     env: async () => ({ CLAUDE_PLUGIN_DATA: "/data", CLAUDE_PID: "7" }),
     session: async () => "s-a",
@@ -106,7 +110,7 @@ const screen = (answers: unknown[]) => {
       asked.push(last);
       return answers.shift();
     },
-    log: () => {},
+    log: (text) => void logged.push(text),
     redraw: () => {},
   };
   const flow = createBandFlow();
@@ -116,9 +120,10 @@ const screen = (answers: unknown[]) => {
     files,
     flow,
     port,
-    comeBack: () => {
-      files.set("/data/catch-up-s-a.back.json", JSON.stringify({ ...absence, text: "Away" }));
-      return flow.entered(port, TYPED);
+    logged,
+    comeBack: (prompt = TYPED) => {
+      files.set(BACK, JSON.stringify({ ...absence, text: "Away\n\nDone  3 commits" }));
+      return flow.entered(port, prompt);
     },
   };
 };
@@ -147,8 +152,76 @@ test("Given one absence, Then its file is taken once, and another conversation d
   await flow.entered(port, TYPED);
   expect(asked).toHaveLength(1);
   // Nothing of the person's text stays there.
-  expect(files.get("/data/catch-up-s-a.back.json")).toBe("");
+  expect(files.get(BACK)).toBe("");
   expect(flow.of("s-b")).toBeNull();
+});
+
+const WHOLE = ["Away", "Done  3 commits"];
+
+test("Given an absence with nothing to draw, as with commits alone, Then the conversation has the whole text", async () => {
+  const { comeBack, flow, logged } = screen([data(tab("needs", 0))]);
+  await comeBack();
+  expect(flow.of("s-a")).toBeNull();
+  expect(logged).toEqual(WHOLE);
+});
+
+test("Given a band that goes out of sight after the word to the hook, before its file or while it is read, Then the conversation has the whole text, and the band waits", async () => {
+  const before = screen([data(tab("needs", 1))]);
+  before.flow.seen(false);
+  await before.comeBack();
+  expect(before.logged).toEqual(WHOLE);
+  expect(before.flow.of("s-a")).not.toBeNull();
+
+  const meanwhile = screen([]);
+  meanwhile.port.ask = async () => {
+    meanwhile.flow.seen(false);
+    return data(tab("needs", 1));
+  };
+  await meanwhile.comeBack();
+  expect(meanwhile.logged).toEqual(WHOLE);
+
+  const inSight = screen([data(tab("needs", 1))]);
+  await inSight.comeBack();
+  expect(inSight.logged).toEqual([]);
+});
+
+test("Given a message from the phone, Then the hook is told that no band shows, also right after one from here", async () => {
+  const { files, flow, port } = screen([]);
+  const told = async (prompt: typeof TYPED) => {
+    files.delete(SEEN);
+    flow.submitted(port, prompt);
+    await Bun.sleep(1);
+    return JSON.parse(files.get(SEEN)!);
+  };
+  expect(await told(TYPED)).toMatchObject({ shows: true, pid: "7" });
+  expect(await told(PHONE)).toMatchObject({ shows: false, pid: "7" });
+});
+
+test("Given the setting off, When a turn ends, Then the band goes", async () => {
+  const { comeBack, flow, port } = screen([data(tab("needs", 1)), { isOff: true }]);
+  await comeBack();
+  await flow.turnEnded(port);
+  expect(flow.of("s-a")).toBeNull();
+});
+
+test("Given two reads that end in the other order, Then the one asked for last stands; when that one fails, the other does", async () => {
+  for (const [last, count] of [
+    [data(tab("needs", 1)), "1"],
+    [{}, "3"],
+  ] as const) {
+    const { comeBack, flow, port } = screen([data(tab("needs", 2))]);
+    await comeBack();
+    const older = Promise.withResolvers<unknown>();
+    const newer = Promise.withResolvers<unknown>();
+    const reads = [older.promise, newer.promise];
+    port.ask = () => reads.shift()!;
+    const ends = [flow.turnEnded(port), flow.turnEnded(port)];
+    newer.resolve(last);
+    await ends[1];
+    older.resolve(data(tab("needs", 3)));
+    await ends[0];
+    expect(flow.of("s-a")).toMatchObject({ data: { tabs: [{ count }] } });
+  }
 });
 
 test("Given an answer that fails at the end of a turn, Then the band stays as it was", async () => {
@@ -158,17 +231,35 @@ test("Given an answer that fails at the end of a turn, Then the band stays as it
   expect(flow.of("s-a")).toMatchObject({ data: { tabs: [{ count: "1" }] } });
 });
 
-test("Given the mod asks the plugin's process, Then it answers with a band that the mod accepts", async () => {
+test("Given the mod asks the plugin's process, Then it answers with a band that the mod accepts; with the setting off, a band that stands ends", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wk-band-"));
   dirs.push(dir);
   spawnSync("git", ["init", "-q"], { cwd: dir, timeout: 30_000 });
   const ledger = path.join(dir, ".git", "workit", "ledger");
   mkdirSync(ledger, { recursive: true });
   writeFileSync(path.join(ledger, "ledger.jsonl"), "");
-  let out = "";
-  const payload = { hook_event_name: "WorkitCatchUp", session_id: "s-a", cwd: dir, last: null };
-  await runClaudeHook([JSON.stringify(payload)], { write: (chunk: string) => (out += chunk) });
-  expect(parseBand(JSON.parse(out))?.tabs.map(({ id }) => id)).toEqual(["needs", "now", "news"]);
+  const ask = async (more = {}): Promise<unknown> => {
+    let out = "";
+    const payload = { hook_event_name: "WorkitCatchUp", session_id: "s-a", cwd: dir, last: null };
+    await runClaudeHook([JSON.stringify({ ...payload, ...more })], {
+      write: (chunk: string) => (out += chunk),
+    });
+    return JSON.parse(out);
+  };
+  const ids = ["needs", "now", "news"];
+  expect(parseBand(await ask())?.tabs.map(({ id }) => id)).toEqual(ids);
+
+  const saved = process.env.WORKIT_CONFIG;
+  process.env.WORKIT_CONFIG = dir;
+  try {
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ catchUp: "off" }));
+    expect(await ask({ isStanding: true })).toEqual({ isOff: true });
+    // The person's own command still shows it.
+    expect(parseBand(await ask())?.tabs.map(({ id }) => id)).toEqual(ids);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_CONFIG;
+    else process.env.WORKIT_CONFIG = saved;
+  }
 });
 
 const SPAWN = { encoding: "utf8", timeout: 50_000 } as const;
@@ -186,7 +277,7 @@ test.skipIf(!hasClaude)(
     );
     const run = spawnSync("claude", ["plugin", "test", dir], SPAWN);
     expect(run.status, run.stdout + run.stderr).toBe(0);
-    expect(run.stdout).toContain("9 pass");
+    expect(run.stdout).toContain("11 pass");
   },
   60_000,
 );

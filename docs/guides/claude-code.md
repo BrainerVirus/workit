@@ -108,7 +108,7 @@ the message box: what needs you first, then what goes on and what is new. It nee
 2.1.326 or newer; an older one, and a band you collapsed, show all of it in the conversation instead.
 
 ```text
-You were away 1 h 40 min. The agent worked the whole time.  0: Make small
+You were away 1 h 40 min. The agent worked the whole time.  [ Make small ]
 Needs you 2
   ○ Which color should the button have? · blue, as in the header
   ○ Publish 2.4.0 tonight? · yes
@@ -116,13 +116,15 @@ What’s new 1
   ✓ The last day counts
 ```
 
-- **Small.** Press `0` in an empty message box, click "Make small", or just write your next message: one row with
-  the counts stays. "Open" makes it big again: click it, or press Ctrl+X, Tab and Enter.
+- **Small.** Click "Make small", or just write your next message: one row with the counts stays. "Open" makes it
+  big again. Without a mouse: Ctrl+X, Tab, then Enter.
 - **All of it.** "Show all" or `/workit-catch-up` opens a pane with everything as of now, with links to the pull
   requests and releases that Workit recorded. It costs no model turn; Escape closes it.
-- **It keeps up.** After each turn what was answered goes and what is new comes. With nothing left, the row goes.
-- **Out of the way.** `[-]` or Ctrl+X Ctrl+A is Claude Code's own switch: it hides what every plugin shows there.
-  `workit catch-up --set off` turns the catch-up off.
+- **It keeps up.** After each turn what was answered goes and what is new comes.
+- **Get rid of it.** The row goes by itself when nothing is left, and with `/clear`. `workit catch-up --set off` turns
+  the catch-up off: a row that is there goes at the end of the next turn, and none comes back until `--set auto`;
+  `/workit-catch-up` still works. `[-]` or Ctrl+X Ctrl+A is Claude Code's own switch: it hides what every plugin shows there.
+- **From your phone.** A message through Remote Control gets the whole text in the conversation.
 
 It is built for the Desktop app and VS Code too, and tested there only with Claude Code's test kit; in VS Code the
 buttons have no keys.

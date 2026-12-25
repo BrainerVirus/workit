@@ -171,12 +171,13 @@ nothing to show costs 0 to 4 ms.
 The plugin's mod draws the catch-up above the prompt, from the tabs of [the panel](catch-up-panel.md) (`personTabs`): the sentence on the absence, Needs you first, then the others as far as the rows reach, then how many are left, a button and `/workit-catch-up`.
 Both open all of it in the host's pane, as of now, which scrolls and which Escape closes. No model call.
 
-- **Big** at the return: at most 14 rows, two less than the host gives, and half of the screen. **Small** is one row with the absence and the counts: by the button, by `0` in an empty message box, and by the person's next message. "Open" makes it big again (click, or Ctrl+X, Tab, Enter).
-- **No close**, as in OpenCode: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, or with the session. The host's `[-]` hides the band of all plugins.
-- **Newest.** After each turn, and only while there is a band, a process of the plugin's own reads the same absence anew. Small stays small.
+- **Big** at the return: at most 14 rows, two less than the host gives, and half of the screen. **Small** is one row with the absence and the counts: by its button and by the person's next message. "Open" makes it big again. The buttons: a click, or Ctrl+X, Tab, Enter.
+- **No close**, as in OpenCode: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, with the session, or at the end of the next turn once `catchUp` is `off`. The host's `[-]` hides the band of all plugins.
+- **Newest.** After each turn, and only while there is a band, a process of the plugin's own reads the same absence anew. Small stays small. Of two reads the one asked for last stands, whichever ends first.
 - **Said once.** When the band can be seen, the `systemMessage` is one line: the absence, the first thing that waits, how much is new. Else it is all of it, as before.
 - **Nothing gets lost.** A hook cannot ask the host whether a band shows. So the mod says it at each message (`shows`, the host's process, the time), and the prompt hook believes only a word of the same process and of the last 30 s. No word, `shows: false` or a damaged file: the whole text.
-  If the mod then cannot draw, it prints the text it got into the conversation. The prompt does not wait for the mod: a word that comes too late shows the whole text.
+  The mod takes what the hook left in any case. With nothing to draw (an absence with commits alone), no data, or a band that went out of sight meanwhile, it prints the whole text into the conversation: in doubt twice, never nowhere.
+  A message from the phone (Remote Control) is read there, so the mod says `shows: false` for it. The prompt does not wait for the mod: a word that comes too late shows the whole text.
 - **The way of the data.** Two small files in the plugin's data folder ([file-locations.md](../agents/file-locations.md#state-markers)). The hook leaves the absence and the text; the mod empties that file and asks `bin/workit-hook.mjs` (event `WorkitCatchUp`) for the tabs, which can cost a `git` call, so the prompt does not pay for it.
 - **Not taken over from the panel**: Agree, Reply, Undo and the other buttons that write into the message.
 
@@ -187,7 +188,7 @@ What the band can do. Tried in a real terminal with a scripted provider (2.1.358
 | Rows | `maxRows`: in fullscreen what half of the screen leaves beside the prompt (10 of 30), for all plugins together; else the height of the terminal |
 | More than that | the host scrolls the whole band and adds `↓ n more`; it pushes other plugins' rows out of sight, so this band stays below it |
 | A button | a click (in fullscreen), or Ctrl+X, Tab, then Enter |
-| A key | a digit alone works from an empty message box, as long as its button is in sight; a letter only while the band has the keyboard. `0`, since an answer often starts with another digit |
+| A key | none: a digit works from an empty message box, where it is also the start of a message; a letter works only while the band has the keyboard, where Enter does already. A chord (`action`) only names a command that the host has |
 | Drawn again | when its props change (a turn starts or ends, focus, scroll, width), and by `$.ui.invalidate`. It is asked once at the start, before any message: so the mod knows that there is a screen |
 | `isCollapsed` | the person folded the band with `[-]` or Ctrl+X Ctrl+A: nothing of any plugin shows, the hook is still asked, a mod cannot unfold it. It lasts until the person unfolds it or starts anew (docs). Then the conversation has the whole text |
 | Order | the settings hooks run inside the mod's `next(e)` of `prompt.submit`, so what the hook left is there when that returns |

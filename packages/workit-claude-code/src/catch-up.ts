@@ -4,12 +4,19 @@
 // loads it for that event alone.
 import type { BandAbsence } from "@workit-dev/core/src/catch-up-band";
 import { bandData, type BandData } from "@workit-dev/core/src/catch-up-band-tabs";
+import { catchUpMode } from "@workit-dev/core/src/core/config";
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** `last`: what the mod got before, to stay with the same absence; empty when it cannot be told. */
-export const catchUpStep = (payload: Record<string, unknown>): BandData | Record<string, never> => {
+/**
+ * `last`: what the mod got before, to stay with the same absence; empty when it cannot be told.
+ * A band that stands there (`isStanding`) ends with the setting; what the person asks for does not.
+ */
+export const catchUpStep = (
+  payload: Record<string, unknown>,
+): BandData | { isOff: true } | Record<string, never> => {
   try {
+    if (payload.isStanding === true && catchUpMode() === "off") return { isOff: true };
     const last = (payload.last ?? null) as BandAbsence | null;
     return bandData(text(payload.cwd), text(payload.session_id), last) ?? {};
   } catch {

@@ -153,6 +153,28 @@ for (const surface of ["terminal", "desktop", "vscode"] as const)
     await ui.unmount();
   });
 
+test("no button has a key: a digit or a letter is the start of a message", async ($, on) => {
+  world(on as never);
+  const ui = await $.ui.mount(band("terminal"));
+  await $.prompt.submit(typed());
+  await settle($);
+  const keys = async () => JSON.stringify(await ui.drawn());
+  expect(await keys()).not.toContain("hotkey");
+  await ui.press({ key: "small" });
+  expect(await keys()).not.toContain("hotkey");
+});
+
+test("a narrow band leaves the command out of the line for the rest", async ($, on) => {
+  world(on as never);
+  const ui = await $.ui.mount(band("terminal", { bodyColumns: 35 }));
+  await $.prompt.submit(typed());
+  await settle($);
+  expect(await ui.find({ key: "all" })).toBeDefined();
+  expect(await ui.find({ type: "Text", text: "/workit-catch-up" })).toBeUndefined();
+  await ui.redraw({ ...band("terminal").props, bodyColumns: 45 });
+  expect(await ui.find({ type: "Text", text: "/workit-catch-up" })).toBeDefined();
+});
+
 test("the pane has all of it, with links only to the hosts of the catch-up", async ($, on) => {
   world(on as never);
   const ui = await $.ui.mount(band("terminal"));

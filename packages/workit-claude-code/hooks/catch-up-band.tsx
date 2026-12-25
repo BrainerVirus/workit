@@ -21,12 +21,18 @@ type Props = {
   ui: Elements;
   data: BandData;
   rows: number;
+  columns: number;
   onSmall: () => void;
   onAll: () => Promise<unknown>;
 };
 
-export const bigBand = ({ ui: { Box, Text, Button }, data, rows, onSmall, onAll }: Props) => {
+export const bigBand = ({ ui, data, rows, columns, onSmall, onAll }: Props) => {
+  const { Box, Text, Button } = ui;
   const { lines, rest } = linesIn(data.tabs, rows);
+  const more = `  ${data.words.more.replace("{count}", String(rest))}`;
+  const command = `/${CATCH_UP}`;
+  // Two gaps, and the brackets of the button.
+  const isWide = more.length + data.words.all.length + command.length + 8 <= columns;
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" columnGap={2}>
@@ -34,7 +40,7 @@ export const bigBand = ({ ui: { Box, Text, Button }, data, rows, onSmall, onAll 
           {data.title}
         </Text>
         <Box flexShrink={0}>
-          <Button key="small" label={data.words.small} hotkey="0" plain onPress={onSmall} />
+          <Button key="small" label={data.words.small} autoFocus onPress={onSmall} />
         </Box>
       </Box>
       {lines.map((line) =>
@@ -55,9 +61,13 @@ export const bigBand = ({ ui: { Box, Text, Button }, data, rows, onSmall, onAll 
       )}
       {rest > 0 && (
         <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>{`  ${data.words.more.replace("{count}", String(rest))}`}</Text>
-          <Button key="all" label={data.words.all} onPress={onAll} />
-          <Text dimColor>{`/${CATCH_UP}`}</Text>
+          <Text dimColor wrap="truncate-end">
+            {more}
+          </Text>
+          <Box flexShrink={0}>
+            <Button key="all" label={data.words.all} onPress={onAll} />
+          </Box>
+          {isWide && <Text dimColor>{command}</Text>}
         </Box>
       )}
     </Box>

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Build the Claude Code plugin payload:
 //   dist/workit-hook.js  the hook entry (src/hook.ts → core/hooks claude-code)
-//   dist/catch-up.js     what the hook entry loads for the mod's band alone
+//   dist/catch-up.js, dist/requests.js  what the hook entry loads for the plugin's own mod alone
 //   dist/workit.js       the bundled workit CLI for bin/workit
 //   assets/templates/    templates the bundled CLI resolves at runtime
 //   skills/<name>/       generated from workit-core/skills: `workit-review`
@@ -84,7 +84,8 @@ if (!skillsOnly) {
   mkdirSync(dist, { recursive: true });
   // Minified: every hook is a fresh node process, so parse time is startup time.
   bundle(path.join(packageDir, "src", "hook.ts"), path.join(dist, "workit-hook.js"), true);
-  bundle(path.join(packageDir, "src", "catch-up.ts"), path.join(dist, "catch-up.js"), true);
+  for (const step of ["catch-up", "requests"])
+    bundle(path.join(packageDir, "src", `${step}.ts`), path.join(dist, `${step}.js`), true);
   bundle(path.join(packagesDir, "workit-cli", "src", "main.ts"), path.join(dist, "workit.js"));
   const assets = path.join(target, "assets");
   rmSync(assets, { recursive: true, force: true });

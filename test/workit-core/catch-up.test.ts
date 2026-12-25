@@ -1093,6 +1093,18 @@ test("Given a token in each kind of row, also an old one, When the catch-up is m
     { type: "standing", ago: HOUR, what: say("order"), fanout: "f" },
   ]);
   const state = stateOf(place);
+  // So does each row that a panel or a band draws of what runs, failed, comes next and was chosen.
+  const [, now, news] = personTabs(place.root, state, { locale: "en" })!.tabs;
+  for (const [items, sign, text] of [
+    [now.items, "run", "[REDACTED]"],
+    [now.items, "bad", "check"],
+    [now.items, "open", "Next"],
+    [news.items, "done", "chosen"],
+  ] as const) {
+    const row = items.find((each) => each.sign === sign && each.text.includes(text));
+    expect(row, `${sign} ${text}`).toBeDefined();
+    expect(JSON.stringify(row)).not.toContain(token);
+  }
   // Each of them is there, without its token.
   const words = JSON.stringify(state);
   for (const kind of [
