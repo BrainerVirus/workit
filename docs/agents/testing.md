@@ -305,17 +305,24 @@ failed `cd` a script goes on in the checkout.
 
 ### Timeouts
 
-`bun scripts/test.ts` (both tiers and every CI shard) passes a 15 s per-test
-default instead of bun's 5 s: git- and spawn-heavy tests stretch past 5 s when
-files share the machine, in CI and in a local full run. A `--timeout` you pass
-wins. The numbers live in one place, `test/shared/timeouts.ts`; never write a
-per-test number for load:
+`bun scripts/test.ts` (both tiers and every CI shard) passes a 120 s per-test
+default instead of bun's 5 s. It is there to end a test that hangs, not to
+judge speed: bun kills the children of a test past its budget, so a tight one
+shows as "git was killed" on a busy machine. A `--timeout` you pass wins. The
+numbers live in one place, `test/shared/timeouts.ts`; never write a per-test
+number for load, as a lower one takes the default away:
 
-- `spawnHeavyTimeout()`: 15 s, 45 s on Windows. Use it for a file whose tests
-  run git or spawn the CLI (`setDefaultTimeout(spawnHeavyTimeout())`) or as the
-  third argument of one such test.
+- `spawnHeavyTimeout()`: the same 120 s for a plain `bun test <file>`. Use it
+  for a file whose tests run git or spawn the CLI
+  (`setDefaultTimeout(spawnHeavyTimeout())`) or as the third argument of one
+  such test.
 - `windowsScaled(ms)`: a budget you need for another reason (a worker deadline,
   a spawn `timeout`) scaled 3x on Windows.
+
+Wait for a condition, with the test's own budget as the only bound. `fs.watch`
+on macOS returns before the watch is up and never reports what happened until
+then: fire the event by hand (`lease-own-wake.test.ts`), or change the file
+until the first event arrives (`lease-wake.test.ts`).
 
 A timeout under load is a symptom first: look for a held handle (an EBUSY `rm`
 on Windows wants `rmSync(..., { maxRetries, retryDelay })`), a busy-wait, a

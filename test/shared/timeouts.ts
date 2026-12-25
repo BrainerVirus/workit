@@ -7,10 +7,12 @@ const WINDOWS_SLOWDOWN = 3;
 
 /**
  * The default per-test timeout `bun scripts/test.ts` passes (`--timeout`) to the
- * unit and packaging tiers and to every CI shard: a test that spawns a process
- * or runs git stretches past bun's 5 s default when files share the machine.
+ * unit and packaging tiers and to every CI shard. It only ends a test that
+ * hangs: past it bun also kills the test's child processes, so a budget near a
+ * slow run's time reads as "git was killed" on a busy machine (#1406: 15 s was
+ * passed at load 12 to 18). A passing test never waits for it.
  */
-export const LOADED_TIMEOUT_MS = 15_000;
+export const LOADED_TIMEOUT_MS = 120_000;
 
 /** `ms` on Linux and macOS, `WINDOWS_SLOWDOWN` times `ms` on Windows. */
 export const windowsScaled = (ms: number): number =>
@@ -18,21 +20,18 @@ export const windowsScaled = (ms: number): number =>
 
 /**
  * The budget for one test that runs git or spawns several processes (a repo
- * fixture, a CLI child per assertion): 15 s, 45 s on Windows. Pass it as the
- * third argument to `test`, or to `setDefaultTimeout` for a file of them.
+ * fixture, a CLI child per assertion). Pass it as the third argument to
+ * `test`, or to `setDefaultTimeout` for a file of them, so that a plain
+ * `bun test <file>` has it too.
  */
-export const spawnHeavyTimeout = (): number => windowsScaled(LOADED_TIMEOUT_MS);
+export const spawnHeavyTimeout = (): number => LOADED_TIMEOUT_MS;
 
-/**
- * The budget for a generated-model test (a fixed-seed loop of ~100 config
- * writes and resolutions): about 1-2 s on a dev machine, past 15 s on a loaded
- * macOS CI runner (three red runs on 2026-12-08). 60 s, 180 s on Windows.
- */
-export const modelTimeout = (): number => windowsScaled(60_000);
+/** The budget for a generated-model test (a fixed-seed loop of ~100 config writes and resolutions). */
+export const modelTimeout = (): number => windowsScaled(LOADED_TIMEOUT_MS);
 
 /**
  * The budget for a shared hook that removes temp dirs. It is registered before
- * a file can set its own default, so it would get the run's 15 s: deleting a
+ * a file can set its own default, so it would get bun's own 5 s in a plain `bun test`: deleting a
  * worker's temp root took 17 s on a Windows runner.
  */
 export const REMOVE_HOOK_MS = 120_000;
