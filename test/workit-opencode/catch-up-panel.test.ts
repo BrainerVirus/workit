@@ -2216,7 +2216,8 @@ const dice = (seed: number) => {
  * Two windows of an app on one session, its queue and its undo as 2.6.7 has them. Each
  * thing the person types is a word of its own, so it can be looked for afterwards.
  */
-const world = async (seed: number) => {
+/** `first`: the steps to begin with, by their place in `ways`, all in one window and for one question. */
+const world = async (seed: number, first: number[] = []) => {
   const roll = dice(seed);
   const saved: Saved = {};
   let memory: Saved = {};
@@ -2464,8 +2465,10 @@ const world = async (seed: number) => {
   return {
     step: async (): Promise<number> => {
       // Answers, messages and undos more often than the rest.
-      const way = roll(2) ? [0, 1, 2, 6, 8, 9, 10][roll(7)] : roll(ways.length);
-      const [host, item] = [hosts[roll(2)], asks[roll(2)].item];
+      const given = first.shift();
+      const way = given ?? (roll(2) ? [0, 1, 2, 6, 8, 9, 10][roll(7)] : roll(ways.length));
+      const [host, item] =
+        given === undefined ? [hosts[roll(2)], asks[roll(2)].item] : [hosts[0], asks[0].item];
       const before = doubles();
       await ways[way](host, item);
       // An undo can put a second one into the box: that is the app's own doing.
@@ -2520,14 +2523,43 @@ const world = async (seed: number) => {
   };
 };
 
+const play = async (seed: number, first?: number[]): Promise<void> => {
+  const run = await world(seed, first);
+  const steps: number[] = [];
+  for (let step = 0; step < 40; step += 1) {
+    steps.push(await run.step());
+    expect(run.faults(), `seed ${seed}: ${steps.join(" ")}`).toEqual([]);
+  }
+};
+
 test("Given any order of what can happen in two windows, Then each typed word is in a field, kept with its question or in a message, and no question has two answers on their way", async () => {
-  for (let seed = 1; seed < 13; seed += 1) {
-    const run = await world(seed);
-    const steps: number[] = [];
-    for (let step = 0; step < 40; step += 1) {
-      steps.push(await run.step());
-      expect(run.faults(), `seed ${seed}: ${steps.join(" ")}`).toEqual([]);
-    }
+  for (let seed = 1; seed < 13; seed += 1) await play(seed);
+});
+
+test("Given the way of seed 97 (reply, sent, read, undone, sent again, out of the queue), Then no word is lost, whatever comes after it", async () => {
+  // Seed 97 of a later form of `world` found it; here its steps are fixed, since a seed's
+  // steps change with the list of ways. Each seed takes the message out in its own way.
+  for (let seed = 97; seed < 103; seed += 1) await play(seed, [0, 1, 2, 8, 9, 10, 8, 11]);
+});
+
+test("Given a reply that the agent read, When it is undone, sent again and taken out of the queue, Then Reply has its words, whatever its quote and its words look like", async () => {
+  for (const say of ["not yet", "two: parts\n\nMy reply: and more"]) {
+    const host = big();
+    const text = `${QUOTE}\n\nMy reply: ${say}`;
+    reply(host, say);
+    sendIn(host);
+    void enqueue(host, [text]);
+    void inbox(host, "delivered");
+    await turn(host, dataOf());
+    void undo(host);
+    await settle();
+    sendIn(host);
+    void enqueue(host, [text], "m2");
+    expect(shown(host)).toContain("Your reply: ");
+    void inbox(host, "cancelled", "m2");
+    await settle();
+    go(host, `reply-${ASK}`);
+    expect(host.editor.text).toBe(say);
   }
 });
 
@@ -3249,7 +3281,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "3aae2d5160966a6f19cf6ca7ba9955612f42de51d408da7ea7dcbfd9438bbbb3";
+const HASH = "a4c984c6e90d56d3fc0bd0de7a43d01de13b11ff0019d54d0ff5e1265aca56ab";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
