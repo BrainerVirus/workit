@@ -1,13 +1,10 @@
 // Replay a branch onto its freshly fetched base: the engine behind `workit git
 // rebase` and `pr merge`'s changelog-only conflict path (#923). A conflict
 // aborts the rebase, so the branch is left exactly where it was; a rewrite is
-// recorded. A conflict only in the workspace changelog that merges entry by
-// entry (both sides appended under Unreleased) is settled and the rebase goes
-// on (#791).
+// recorded. A changelog both sides changed is merged by the driver's rules,
+// whether git calls it a conflict (#791) or not (#1398), and the rebase goes on.
 import { isProtectedTarget } from "../core/branch";
-import { isChangelogPath } from "../core/changelog-gate";
-import { resolveChangelogConflict } from "../core/changelog-merge";
-import { workspaceChangelog } from "../core/workspaces";
+import { gitKeepingChangelog } from "../core/changelog-merge";
 import { defaultBase } from "../git/default-base";
 import { git, gitError, inProgressFailure, operationInProgress } from "../git/ops";
 import {
@@ -32,7 +29,7 @@ export type RebaseOutcome = {
   rebased: boolean;
   /** Commits on the branch after the base, once rebased. */
   commits: number;
-  /** Changelog paths whose Unreleased-only conflict was merged on the way. */
+  /** Changelog paths both sides changed, merged by the driver's rules on the way. */
   changelogMerged: string[];
   /** The command that publishes the result; null when nothing changed. */
   next: string | null;
@@ -89,32 +86,6 @@ const conflictedPaths = (cwd: string): string[] =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-/**
- * While the rebase stops on conflicts that are all in changelog paths and
- * each merges cleanly, stage the merges and continue. Returns the last run
- * and the paths it settled; any other conflict is left for the caller.
- */
-function continueThroughChangelog(
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-  first: ReturnType<typeof git>,
-): { run: ReturnType<typeof git>; merged: string[] } {
-  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok) return { run: first, merged: [] };
-  const root = top.stdout.trim();
-  const { paths } = workspaceChangelog(root);
-  const merged = new Set<string>();
-  let run = first;
-  while (!run.ok && operationInProgress(cwd)?.operation === "rebase") {
-    const conflicts = conflictedPaths(cwd);
-    if (!conflicts.length || !conflicts.every((file) => isChangelogPath(paths, file))) break;
-    if (!conflicts.every((file) => resolveChangelogConflict(root, file))) break;
-    for (const file of conflicts) merged.add(file);
-    run = git(cwd, ["rebase", "--continue"], { env, timeoutMs: GIT_TIMEOUTS.worktree });
-  }
-  return { run, merged: [...merged] };
-}
-
 /** A conflict: the rebase was aborted; `conflicts` names the paths. */
 export type RebaseConflict = {
   ok: false;
@@ -161,13 +132,24 @@ export function rebaseOnto(
     );
 
   const rebaseEnv = { ...env, GIT_EDITOR: "true" };
-  const started = git(
+  const rebase = (args: string[]) =>
+    git(cwd, args, { env: rebaseEnv, timeoutMs: GIT_TIMEOUTS.worktree });
+  const { run, merged: changelogMerged } = gitKeepingChangelog(
     cwd,
-    // The resolved commit, not the name: `origin/main` may also be a local branch.
-    ["-c", "rebase.autoStash=false", "-c", "rebase.updateRefs=false", "rebase", "--quiet", baseSha],
-    { env: rebaseEnv, timeoutMs: GIT_TIMEOUTS.worktree },
+    (config) =>
+      rebase([
+        ...config,
+        "-c",
+        "rebase.autoStash=false",
+        "-c",
+        "rebase.updateRefs=false",
+        "rebase",
+        "--quiet",
+        // The resolved commit, not the name: `origin/main` may also be a local branch.
+        baseSha,
+      ]),
+    (config) => rebase([...config, "rebase", "--continue"]),
   );
-  const { run, merged: changelogMerged } = continueThroughChangelog(cwd, rebaseEnv, started);
   if (!run.ok) {
     const conflicts = conflictedPaths(cwd);
     const stopped = operationInProgress(cwd) !== null;

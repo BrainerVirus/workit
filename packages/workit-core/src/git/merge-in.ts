@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isProtectedTarget } from "../core/branch";
+import { gitKeepingChangelog } from "../core/changelog-merge";
 import type { LedgerActor } from "../ledger";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { defaultBase } from "./default-base";
@@ -217,14 +218,27 @@ export function mergeIn(
   const message = options.message?.trim() || `chore: merge ${base} into ${branch}`;
   // --no-commit: the merge commit is gitCommit's, so it runs every commit hook
   // and carries the session trailer; -m seeds MERGE_MSG for --continue.
-  const started = git(
-    cwd,
-    ["-c", "merge.autoStash=false", "merge", "--no-ff", "--no-commit", "-m", message, baseSha],
-    { env, timeoutMs: GIT_TIMEOUTS.worktree },
+  const { run: started } = gitKeepingChangelog(cwd, (config) =>
+    git(
+      cwd,
+      [
+        ...config,
+        "-c",
+        "merge.autoStash=false",
+        "merge",
+        "--no-ff",
+        "--no-commit",
+        "-m",
+        message,
+        baseSha,
+      ],
+      { env, timeoutMs: GIT_TIMEOUTS.worktree },
+    ),
   );
   const inProgress = operationInProgress(cwd)?.operation === "merge";
-  if (!started.ok) {
-    const conflicts = conflictedPaths(cwd);
+  const conflicts = started.ok ? [] : conflictedPaths(cwd);
+  // Exit 1 with nothing left unmerged: only changelogs stopped it, and they are settled.
+  if (!started.ok && !(started.status === 1 && inProgress && !conflicts.length)) {
     if (conflicts.length && inProgress)
       return {
         ok: false,

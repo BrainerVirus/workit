@@ -170,6 +170,52 @@ function changelogKeys(text: string, sections = new Map<string, string[]>()): Se
   return keys;
 }
 
+/** An entry's first words, for a message that has to name it. */
+const entryTitle = (entry: Entry): string => {
+  const text = entry.lines.join(" ").replace(BULLET, "").replace(/\s+/g, " ").trim();
+  return text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text;
+};
+
+/** Every entry of a changelog under its section and group, in file order. */
+const placedEntries = (text: string) =>
+  parseChangelog(text).sections.flatMap((section) =>
+    sectionGroups(section).flatMap((group) =>
+      group.entries.map((entry) => ({
+        section: section.name.toLowerCase(),
+        place: [
+          section.name,
+          (group.heading ?? "").replace(GROUP, "").trim(),
+          entryKeys(entry).full,
+        ]
+          .join("\n")
+          .toLowerCase(),
+        title: entryTitle(entry),
+      })),
+    ),
+  );
+
+/**
+ * The entries of `text` that `other` does not hold at the same place (section
+ * and `###` group), or holds fewer times, and the other way round; their order
+ * within a group does not count. Empty when both say the same.
+ */
+export function movedEntries(text: string, other: string): string[] {
+  const left = new Map<string, { n: number; title: string }>();
+  for (const { place, title } of placedEntries(text))
+    left.set(place, { n: (left.get(place)?.n ?? 0) + 1, title });
+  for (const { place, title } of placedEntries(other))
+    left.set(place, { n: (left.get(place)?.n ?? 0) - 1, title });
+  return [...new Set([...left.values()].filter(({ n }) => n !== 0).map(({ title }) => title))];
+}
+
+/** The entries under a release in `text` that none of `sides` holds in that release. */
+export function enteredReleases(text: string, sides: string[]): string[] {
+  const known = new Set(sides.flatMap((side) => placedEntries(side).map(({ place }) => place)));
+  return placedEntries(text)
+    .filter(({ section, place }) => section !== "unreleased" && !known.has(place))
+    .map(({ title }) => title);
+}
+
 /** The Markdown lines of `groups`: each `###` heading once, then its bullets. */
 export const renderGroups = (groups: Group[]): string[] => {
   const out: string[] = [];

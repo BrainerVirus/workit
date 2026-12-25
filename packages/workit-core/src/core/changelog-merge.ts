@@ -6,63 +6,75 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitError, git } from "../git/ops";
-import { workspaceChangelog } from "./workspaces";
+import { gitError, git, operationInProgress } from "../git/ops";
+import { GIT_TIMEOUTS } from "../git/rev";
+import { DEFAULT_CHANGELOG_PATH, workspaceChangelog } from "./workspaces";
+import { isChangelogGlob, isChangelogPath } from "./changelog-gate";
+import { enteredReleases, movedEntries } from "./changelog-roll";
 import { bulletBlocks, hasUnreleasedHeading, splitSections, splitUnreleased } from "./changelog";
 
-type Section = { heading: string; id: string; preamble: string[]; blocks: Map<string, string[]> };
+type Section = { heading: string; id: string; prose: string; blocks: Map<string, string> };
 
 const headingId = (heading: string): string =>
   heading
-    .replace(/\r?\n$/u, "")
     .replace(/^###\s+/u, "")
     .trim()
     .toLowerCase();
 
-const withNewline = (line: string): string => (line.endsWith("\n") ? line : `${line}\n`);
+const LINK_DEFINITION = /^\[[^\]]+\]:\s+\S/u;
+/** The id of the link definitions, which stand after the last group. */
+const LINKS = "\n";
 
-const parseBody = (body: string): { preamble: string[]; sections: Section[] } => {
-  const [preamble, raw] = splitSections(body);
+const withoutBlankEdges = (lines: string[]): string =>
+  lines
+    .join("")
+    .replace(/^(?:[ \t]*\n)+/u, "")
+    .trimEnd();
+
+/**
+ * An Unreleased body as sections: the text and entries above the first `###`
+ * (id ""), each group once, and the link definitions.
+ */
+const parseBody = (body: string): Section[] => {
+  const lines = body.replaceAll("\r\n", "\n").split(/(?<=\n)/u);
+  const [above, groups] = splitSections(
+    lines.filter((line) => !LINK_DEFINITION.test(line)).join(""),
+  );
   const sections: Section[] = [];
-  for (const one of raw) {
-    const id = headingId(one.heading);
+  for (const { heading, body: own } of [{ heading: "", body: above }, ...groups]) {
+    const id = headingId(heading);
     let section = sections.find((s) => s.id === id);
     if (!section) {
-      section = { heading: one.heading, id, preamble: [], blocks: new Map() };
+      section = { heading: heading.trimEnd(), id, prose: "", blocks: new Map() };
       sections.push(section);
     }
-    for (const [key, lines] of bulletBlocks(one.body)) {
-      const kept = lines.map(withNewline);
-      if (key === null) {
-        if (kept.some((line) => line.trim())) section.preamble.push(...kept);
-        continue;
-      }
-      while (kept.length > 1 && !kept[kept.length - 1].trim()) kept.pop();
-      if (!section.blocks.has(key)) section.blocks.set(key, kept);
+    for (const [key, block] of bulletBlocks(own)) {
+      const text = withoutBlankEdges(block);
+      if (key !== null) {
+        if (!section.blocks.has(key)) section.blocks.set(key, text);
+      } else if (text) section.prose += `${section.prose ? "\n\n" : ""}${text}`;
     }
   }
-  return { preamble: preamble.map(withNewline), sections };
+  const links = lines.map((line) => line.trimEnd()).filter((line) => LINK_DEFINITION.test(line));
+  sections.push({
+    heading: "",
+    id: LINKS,
+    prose: "",
+    blocks: new Map(links.map((link) => [link, link])),
+  });
+  return sections;
 };
 
 /**
- * Ours, then theirs; a bullet one side dropped from base stays dropped, also
- * when that side dropped its whole `###` group (a roll empties Unreleased).
+ * What one side changed or took away and the other left alone is changed or
+ * taken away. When both changed it, both stand between git's conflict markers:
+ * that is for a person.
  */
-const mergeBlocks = (
-  base: Map<string, string[]> | undefined,
-  ours: Map<string, string[]> | undefined,
-  theirs: Map<string, string[]> | undefined,
-): Map<string, string[]> => {
-  const out = new Map<string, string[]>();
-  for (const [key, lines] of ours ?? []) {
-    if (base?.has(key) && !theirs?.has(key)) continue;
-    out.set(key, lines);
-  }
-  for (const [key, lines] of theirs ?? []) {
-    if (out.has(key) || base?.has(key)) continue;
-    out.set(key, lines);
-  }
-  return out;
+const settle = (base = "", ours = "", theirs = ""): { text: string; conflict: boolean } => {
+  if (ours === theirs || theirs === base) return { text: ours, conflict: false };
+  if (ours === base) return { text: theirs, conflict: false };
+  const text = ["<<<<<<< ours", ours, "=======", theirs, ">>>>>>> theirs"];
+  return { text: text.filter(Boolean).join("\n"), conflict: true };
 };
 
 const VERSION_HEADING = /^##\s+\[([^\]]+)\]/u;
@@ -81,46 +93,57 @@ const releasedKeys = (text: string): Map<string, string> => {
 /**
  * The merged `## [Unreleased]` body (everything after that heading line).
  * `released` maps the keys of bullets released since the merge base to their
- * version: a roll moved them there, so the merge never puts them back. Each
- * entry left out for that pushes its version onto `dropped`.
+ * version: a roll moved them there, so the merge never puts them back; the
+ * version of each entry left out for that is in `dropped`.
  */
-export const mergeUnreleasedBody = (
+const mergeUnreleasedBody = (
   base: string,
   ours: string,
   theirs: string,
-  released: ReadonlyMap<string, string> = new Map(),
-  dropped: string[] = [],
-): string => {
-  if (ours === theirs || theirs === base) return ours;
-  if (ours === base && ![...releasedKeys(theirs).keys()].some((key) => released.has(key)))
-    return theirs;
-  const b = parseBody(base);
-  const o = parseBody(ours);
-  const t = parseBody(theirs);
-  const ids = [...new Set([...o.sections, ...t.sections].map((s) => s.id))];
-  const sectionOf = (side: { sections: Section[] }, id: string) =>
-    side.sections.find((s) => s.id === id);
-  let out = o.preamble.join("") || t.preamble.join("");
-  for (const id of ids) {
-    const mine = sectionOf(o, id);
-    const theirsOne = sectionOf(t, id);
-    const baseOne = sectionOf(b, id);
-    const merged = mergeBlocks(baseOne?.blocks, mine?.blocks, theirsOne?.blocks);
-    const blocks: string[][] = [];
-    for (const [key, lines] of merged) {
-      const version = released.get(key);
-      if (version === undefined) blocks.push(lines);
-      else dropped.push(version);
+  released: ReadonlyMap<string, string>,
+): { body: string; dropped: string[]; conflict: boolean } => {
+  const whole = (body: string) => ({ body, dropped: [], conflict: false });
+  const holdsReleased = (body: string) =>
+    [...releasedKeys(body).keys()].some((key) => released.has(key));
+  if (ours === theirs || (theirs === base && !holdsReleased(ours))) return whole(ours);
+  if (ours === base && !holdsReleased(theirs)) return whole(theirs);
+  const [b, o, t] = [base, ours, theirs].map(parseBody);
+  const dropped: string[] = [];
+  let conflict = false;
+  const settled = (...versions: Parameters<typeof settle>): string => {
+    const one = settle(...versions);
+    conflict ||= one.conflict;
+    return one.text;
+  };
+  const ids = [...new Set([...o, ...t].map((s) => s.id))].filter((id) => id !== LINKS);
+  const parts: string[] = [];
+  for (const id of [...ids, LINKS]) {
+    const [was, mine, other] = [b, o, t].map((side) => side.find((s) => s.id === id));
+    const prose = settled(was?.prose, mine?.prose, other?.prose);
+    const blocks: string[] = [];
+    // Ours, then theirs.
+    for (const key of new Set([...(mine?.blocks.keys() ?? []), ...(other?.blocks.keys() ?? [])])) {
+      const inBoth = mine?.blocks.has(key) && other?.blocks.has(key);
+      const version = was?.blocks.has(key) && !inBoth ? undefined : released.get(key);
+      if (version !== undefined) dropped.push(version);
+      else
+        blocks.push(settled(was?.blocks.get(key), mine?.blocks.get(key), other?.blocks.get(key)));
     }
-    // A section both sides emptied (or one emptied that the other left alone),
-    // or one holding only released bullets, is dropped.
-    if (!blocks.length && ((baseOne && (!mine || !theirsOne)) || merged.size)) continue;
-    const prose = (mine ?? theirsOne)?.preamble.join("") ?? "";
-    const heading = (mine ?? theirsOne)!.heading;
-    out += `${withNewline(heading)}\n${prose}${blocks.flat().join("")}\n`;
+    const entries = blocks.filter(Boolean).join("\n");
+    const heading = (mine ?? other)?.heading ?? "";
+    // A group that a side emptied goes; one that never had an entry stays.
+    const emptied =
+      (was && (!mine || !other)) || [was, mine, other].some((s) => s?.blocks.size || s?.prose);
+    if (!entries && !prose && (emptied || !heading)) continue;
+    parts.push([heading, prose, entries].filter(Boolean).join("\n\n"));
   }
-  // The joins above add bare LF; a CRLF file keeps CRLF throughout.
-  return ours.includes("\r\n") ? out.replace(/\r?\n/gu, "\r\n") : out;
+  const body = parts.length ? `\n${parts.join("\n\n")}\n\n` : "\n";
+  // A CRLF file keeps CRLF throughout.
+  return {
+    body: ours.includes("\r\n") ? body.replaceAll("\n", "\r\n") : body,
+    dropped,
+    conflict,
+  };
 };
 
 /**
@@ -128,11 +151,11 @@ export const mergeUnreleasedBody = (
  * outside Unreleased can still differ. null when a file has no Unreleased
  * heading (the caller falls back to a plain three-way merge).
  */
-export const withMergedUnreleased = (
+const withMergedUnreleased = (
   base: string,
   ours: string,
   theirs: string,
-): { base: string; ours: string; theirs: string; dropped: string[] } | null => {
+): { base: string; ours: string; theirs: string; dropped: string[]; conflict: boolean } | null => {
   if (![base, ours, theirs].every(hasUnreleasedHeading)) return null;
   const [bBefore, bBody, bAfter] = splitUnreleased(base);
   const [oBefore, oBody, oAfter] = splitUnreleased(ours);
@@ -143,13 +166,13 @@ export const withMergedUnreleased = (
   const released = new Map(
     [...releasedKeys(tAfter), ...releasedKeys(oAfter)].filter(([key]) => !old.has(key)),
   );
-  const dropped: string[] = [];
-  const merged = mergeUnreleasedBody(bBody, oBody, tBody, released, dropped);
+  const { body, dropped, conflict } = mergeUnreleasedBody(bBody, oBody, tBody, released);
   return {
     dropped,
-    base: bBefore + merged + bAfter,
-    ours: oBefore + merged + oAfter,
-    theirs: tBefore + merged + tAfter,
+    conflict,
+    base: bBefore + body + bAfter,
+    ours: oBefore + body + oAfter,
+    theirs: tBefore + body + tAfter,
   };
 };
 
@@ -167,17 +190,12 @@ export const CHANGELOG_DRIVER_COMMAND =
 /** The `.gitattributes` file `driver install` edits: the one at the work tree root. */
 export const gitattributesPath = (root: string): string => path.join(root, ".gitattributes");
 
-/**
- * Three-way merge of changelog text: the Unreleased bodies merge entry by entry
- * and the rest goes through `git merge-file`. `clean` is false when conflict
- * markers are left in `text`.
- */
-export const mergeChangelogText = (
+/** `git merge-file` over the three texts: git's own three-way merge, no driver. */
+export const plainMerge = (
   base: string,
   ours: string,
   theirs: string,
-): { clean: boolean; text: string; dropped: string[] } | { error: string } => {
-  const merged = withMergedUnreleased(base, ours, theirs) ?? { base, ours, theirs, dropped: [] };
+): { clean: boolean; text: string } | { error: string } => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workit-changelog-merge-"));
   try {
     const one = (name: string, text: string) => {
@@ -185,7 +203,7 @@ export const mergeChangelogText = (
       fs.writeFileSync(file, text, "utf8");
       return file;
     };
-    const o = one("ours", merged.ours);
+    const o = one("ours", ours);
     const run = git(
       dir,
       [
@@ -197,20 +215,36 @@ export const mergeChangelogText = (
         "-L",
         "theirs",
         o,
-        one("base", merged.base),
-        one("theirs", merged.theirs),
+        one("base", base),
+        one("theirs", theirs),
       ],
       { timeoutMs: 30_000 },
     );
     if (run.status === null || run.status > 127) return { error: gitError(run) };
-    return {
-      clean: run.status === 0,
-      text: fs.readFileSync(o, "utf8"),
-      dropped: merged.dropped,
-    };
+    return { clean: run.status === 0, text: fs.readFileSync(o, "utf8") };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+};
+
+/**
+ * Three-way merge of changelog text: the Unreleased bodies merge entry by entry
+ * and the rest goes through `git merge-file`. `clean` is false when conflict
+ * markers are left in `text`.
+ */
+export const mergeChangelogText = (
+  base: string,
+  ours: string,
+  theirs: string,
+): { clean: boolean; text: string; dropped: string[] } | { error: string } => {
+  const merged = withMergedUnreleased(base, ours, theirs);
+  if (!merged) {
+    const run = plainMerge(base, ours, theirs);
+    return "error" in run ? run : { ...run, dropped: [] };
+  }
+  const { dropped, conflict } = merged;
+  const run = plainMerge(merged.base, merged.ours, merged.theirs);
+  return "error" in run ? run : { clean: run.clean && !conflict, text: run.text, dropped };
 };
 
 /**
@@ -230,18 +264,166 @@ export const mergeChangelogFiles = (files: {
 };
 
 /**
- * Settle a conflicted changelog path during a rebase or merge without the
- * driver installed: merge its index stages and stage the result. False (and
- * nothing touched) when a stage is missing or the merge leaves markers.
+ * Settle a conflicted changelog path during a rebase or merge: merge its index
+ * stages and stage the result. False when a side deleted it, or when the merge
+ * leaves markers, which are then in the file: the stop below leaves none.
  */
-export const resolveChangelogConflict = (root: string, file: string): boolean => {
+const resolveChangelogConflict = (root: string, file: string): boolean => {
   const stage = (n: number) => git(root, ["show", `:${n}:${file}`]);
   const [base, ours, theirs] = [stage(1), stage(2), stage(3)];
-  if (!base.ok || !ours.ok || !theirs.ok) return false;
-  const result = mergeChangelogText(base.stdout, ours.stdout, theirs.stdout);
-  if ("error" in result || !result.clean) return false;
+  if (!ours.ok || !theirs.ok) return false;
+  const result = mergeChangelogText(base.ok ? base.stdout : "", ours.stdout, theirs.stdout);
+  if ("error" in result) return false;
   fs.writeFileSync(path.join(root, file), result.text, "utf8");
-  return git(root, ["add", "--", file]).ok;
+  return result.clean && git(root, ["add", "--", file]).ok;
+};
+
+/** The user's own `core.attributesFile`, which the stop below stands in for. */
+const userAttributes = (root: string): string => {
+  const set = git(root, ["config", "--type=path", "--get", "core.attributesFile"]);
+  const home = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+  try {
+    return fs.readFileSync(
+      set.ok ? path.resolve(root, set.stdout.trim()) : path.join(home, "git", "attributes"),
+      "utf8",
+    );
+  } catch {
+    return "";
+  }
+};
+
+/** Whether the driver merges `file`: a configured changelog, or one .gitattributes gives it. */
+const isDriverPath = (root: string, paths: readonly string[], file: string): boolean =>
+  isChangelogPath(paths, file) ||
+  git(root, ["check-attr", "-z", "merge", "--", file]).stdout.split("\0")[2] === CHANGELOG_DRIVER;
+
+/**
+ * Run a git command that merges, with every changelog merged by the driver's
+ * rules in this process. Git merges a changelog both sides changed without a
+ * conflict when the lines allow it, and a new entry then lands under the
+ * version a roll just made (#1398). So for this command the driver only says
+ * "conflict": git stops, the changelogs are settled here, and `resume` goes on.
+ * It needs neither an installed driver nor `workit` on PATH. Any other
+ * conflict is left to the caller. `merged` names the changelogs settled.
+ */
+export const gitKeepingChangelog = <T extends { ok: boolean }>(
+  cwd: string,
+  run: (config: string[]) => T,
+  resume?: (config: string[]) => T,
+): { run: T; merged: string[] } => {
+  const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok) return { run: run([]), merged: [] };
+  const root = top.stdout.trim();
+  const { paths } = workspaceChangelog(root);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "workit-changelog-stop-"));
+  try {
+    const attributes = path.join(dir, "attributes");
+    const named = [...paths, ...(paths.every(isChangelogGlob) ? [DEFAULT_CHANGELOG_PATH] : [])];
+    fs.writeFileSync(
+      attributes,
+      [
+        userAttributes(root),
+        ...named.map((one) => `${JSON.stringify(`/${one}`)} merge=${CHANGELOG_DRIVER}`),
+        "",
+      ].join("\n"),
+    );
+    const config = [
+      "-c",
+      `core.attributesFile=${attributes}`,
+      "-c",
+      `merge.${CHANGELOG_DRIVER}.driver=exit 1`,
+    ];
+    const merged = new Set<string>();
+    let last = run(config);
+    while (!last.ok && operationInProgress(cwd)) {
+      const conflicts = git(root, ["diff", "--name-only", "-z", "--diff-filter=U"])
+        .stdout.split("\0")
+        .filter(Boolean);
+      const settled = conflicts.filter(
+        (file) => isDriverPath(root, paths, file) && resolveChangelogConflict(root, file),
+      );
+      for (const file of settled) merged.add(file);
+      if (!resume || !conflicts.length || settled.length < conflicts.length) break;
+      last = resume(config);
+    }
+    return { run: last, merged: [...merged] };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+/** What the forge's merge would make of one changelog, and what the driver makes of it. */
+export type ForgeChangelog = { file: string; stray: string[] };
+
+/** The changelogs among `paths` that `head` or `base` changed since `fork`. */
+const changelogsChanged = (cwd: string, paths: readonly string[], fork: string, tip: string) => {
+  const run = git(cwd, ["diff", "--name-only", "-z", "--no-renames", fork, tip]);
+  return run.stdout.split("\0").filter((file) => file && isChangelogPath(paths, file));
+};
+
+/** Whether `head` changed a changelog since it left `base` (any older `base` will do). */
+export const headChangesChangelog = (cwd: string, base: string, head: string): boolean => {
+  const fork = git(cwd, ["merge-base", base, head]);
+  if (!fork.ok) return false;
+  const root = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
+  const { paths } = workspaceChangelog(root);
+  return changelogsChanged(cwd, paths, fork.stdout.trim(), head).length > 0;
+};
+
+/**
+ * The changelogs where the forge's merge of `head` into `base` puts an entry
+ * under another heading than the driver does: the forge merges without any
+ * driver, and without a conflict (#1398). `stray` names the first words of the
+ * entries that would stand elsewhere. Two git reads when one side only changed
+ * a changelog.
+ */
+export const forgeMisplaced = (cwd: string, base: string, head: string): ForgeChangelog[] => {
+  const forked = git(cwd, ["merge-base", base, head]);
+  if (!forked.ok) return [];
+  const fork = forked.stdout.trim();
+  const root = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
+  const { paths } = workspaceChangelog(root);
+  const mine = changelogsChanged(cwd, paths, fork, head);
+  if (!mine.length) return [];
+  const both = new Set(changelogsChanged(cwd, paths, fork, base));
+  const files = mine.filter((file) => both.has(file));
+  if (!files.length) return [];
+  // No attributes at all, as on the forge; git before 2.41 ignores the variable
+  // and takes the driver's stand-in instead.
+  const empty = git(cwd, ["hash-object", "-t", "tree", "--stdin"], { input: "" }).stdout.trim();
+  const tree = git(
+    cwd,
+    [
+      "-c",
+      `merge.${CHANGELOG_DRIVER}.driver=git merge-file %A %O %B`,
+      "merge-tree",
+      "--write-tree",
+      "--no-messages",
+      base,
+      head,
+    ],
+    { env: { ...process.env, GIT_ATTR_SOURCE: empty }, timeoutMs: GIT_TIMEOUTS.worktree },
+  );
+  // A conflict: the forge does not merge it either.
+  if (tree.status === 1) return [];
+  const at = (rev: string, file: string): string | null => {
+    const shown = git(cwd, ["show", `${rev}:${file}`]);
+    return shown.ok ? shown.stdout : null;
+  };
+  return files.flatMap((file) => {
+    const [was, ours, theirs] = [at(fork, file) ?? "", at(base, file), at(head, file)];
+    if (ours === null || theirs === null) return [];
+    // Git before 2.38 has no merge-tree --write-tree.
+    const plain = tree.ok ? null : plainMerge(was, ours, theirs);
+    if (plain && ("error" in plain || !plain.clean)) return [];
+    const forge = plain ? plain.text : at(tree.stdout.trim(), file);
+    const driver = mergeChangelogText(was, ours, theirs);
+    if (forge === null || "error" in driver) return [];
+    const stray = driver.clean
+      ? movedEntries(forge, driver.text)
+      : enteredReleases(forge, [ours, theirs]);
+    return stray.length ? [{ file, stray }] : [];
+  });
 };
 
 /**

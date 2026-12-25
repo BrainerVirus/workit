@@ -61,7 +61,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
         );
       }
       // Exit 1 is git's "conflict": the markers are already in <ours>.
-      if (merged.code !== 0) io.stderr("workit: changelog conflict outside [Unreleased]\n");
+      if (merged.code !== 0)
+        io.stderr("workit: changelog conflict: both sides changed the same text\n");
       return merged.code;
     } catch (error) {
       return emit(io, fail("failed", error instanceof Error ? error.message : String(error)));

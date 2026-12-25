@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
 - What you said you will do yourself is not asked again: it leaves **Needs you**, and the agent is told once not to list it. The agent says so with a line in its answer, or you run `workit catch-up --user-does <id>`; `--due 2027-01-31` (or `3d`, `friday`) brings it back once, shortly before. When a list names the same command or path as something you answered or do yourself, or brings it again in the same words, the agent hears it with your next message and can close the repeat; until then you see it (#1396)
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
+- A new changelog entry no longer lands in a version that is already released. A forge merges the changelog without Workit's merge driver, and after a roll it put such an entry under the new version without any conflict. `workit pr merge` now sees that before it merges and brings the branch up to date first; `workit git rebase`, `workit git merge` and `workit stack sync` keep the entry in place also without the driver installed. The driver itself moves the text above the groups with a roll in both directions, and leaves a conflict where both sides changed the same text (#1398)
 
 ## [4.2.0] - 2026-12-25
 

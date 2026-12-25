@@ -33,6 +33,10 @@ again changes nothing.
   do not count: a new entry that repeats an old one ("Dependencies bumped.") is kept. When
   entries are left out, the driver prints one line to stderr, such as
   `workit: changelog merge left 2 Unreleased entries out, already in [1.2.0]`.
+- Other text under `## [Unreleased]` (above the first group, in a group, link definitions, the
+  later lines of an entry) follows the same rule: what one side changed or moved into a release,
+  and the other left alone, is changed or moved. When both sides changed it, the driver leaves
+  conflict markers around both texts and exits 1.
 - Anything outside `## [Unreleased]` merges with git's normal three-way rules. When both sides
   edit the same released text, the driver exits 1 and leaves git's conflict markers, so
   nothing is lost silently.
@@ -41,14 +45,23 @@ again changes nothing.
 
 ### Without the driver
 
-`workit git rebase` applies the same merge itself, so a branch rebases without the driver too.
-When every conflict is in a configured changelog path and merges cleanly as above, it stages the
-merge, continues and names the file in its output. Any other conflict aborts the rebase and
-leaves the branch where it was.
+`workit git rebase`, `workit git merge` and `workit stack sync` apply the same merge themselves to
+each configured changelog that both sides changed, so they need neither the installed driver nor
+`workit` on the `PATH`. That holds also where git sees no conflict: after a roll, git alone puts an
+entry written meanwhile under the version the roll made. Any other conflict stops them as before
+(a rebase is aborted and leaves the branch where it was).
 
 `workit pr merge` on a PR that conflicts with its base only in the changelog rebases it the same
 way, pushes it with `--force-with-lease` and stops, printing `workit ci wait` and the same merge as
 the next commands; any other conflict is refused with an exact `workit git rebase` command.
+
+A forge never runs the driver, so before it merges, `pr merge` also works out what the forge would
+make of a changelog that both sides changed (`git merge-tree` without attributes). When an entry
+would stand under another version or group than the driver puts it, `pr merge` takes the same way
+as for a conflict and says so in one line (`rebased_pushed`, or `changelog_misplaced` when it may
+not rebase the branch itself). This needs no tags and no setting. A PR that does not touch a
+changelog costs a few local git reads, and one that alone touches it no fetch while the base tip is
+here. When the base cannot be fetched to compare, it refuses with `changelog_unchecked`.
 
 `workit fanout check` never reports a configured changelog path as out of a slice's scope: the
 lead writes that entry on each slice branch.
