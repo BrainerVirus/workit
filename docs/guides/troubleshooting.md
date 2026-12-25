@@ -26,6 +26,7 @@ maps common symptoms to those ids.
 | An agent could edit a Workit-guarded file (`workspaces.json` and its seal, approvals, issued sessions) | `native_deny` | `workit setup` in your own terminal writes each host's own deny rules (Claude Code, OpenCode) |
 | A heavy check waits with no holder named, or names "memory pressure" | `pressure_gate`, `heavy_scope` | The machine is over its pressure line; `workit lock status` shows the budget. A failing `heavy_scope` names the systemd `Delegate` fix. See [checks](checks.md) |
 | `youtrack.writes: auto` posts to any YouTrack | `youtrack_writes` | Name the allowed hosts in `youtrack.autoHosts` ([YouTrack guide](youtrack.md)) |
+| `npx @workit-dev/cli init` ends with `unknown option`, or installs an old version | none | npx takes a copy it finds before it looks for a newer one: `npx @workit-dev/cli@latest init` |
 | OpenCode Desktop asks to enable the plugin "Workit" | none | It is the panel that shows what needs you; see [why it asks, and when again](#opencode-desktop-asks-to-enable-workit) |
 | The panel or the band with the catch-up is not there | none | Often there is nothing to show; see [The panel or the band is not there](#the-panel-or-the-band-is-not-there) |
 | `workit requests` stays empty | `requests` | The row says why: off, no small model for your provider, a limit, a bound, or a Claude Code that does not load the mod ([what you asked for](concepts.md#what-you-asked-for)) |

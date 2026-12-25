@@ -32,6 +32,10 @@
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://brainervirus.github.io/workit/social-preview.png" />
+    <script>
+      // Only with a script does the ink wait for its folio to open.
+      document.documentElement.classList.add("js");
+    </script>
     <style>
       /* Tokens: ledger paper, green ruling, the red money rule, iron-gall ink, stamp violet. */
       :root {
@@ -52,7 +56,7 @@
         --text: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
         --mono:
           ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-        --line: 32px; /* one ruled line */
+        --line: 2rem; /* one ruled line */
         --margin: 7.5rem; /* the folio column, left of the red rule */
       }
       @media (prefers-color-scheme: dark) {
@@ -86,7 +90,7 @@
       body {
         margin: 0;
         color: var(--ink);
-        font: 17px/var(--line) var(--text);
+        font: 1.0625rem/var(--line) var(--text);
         -webkit-font-smoothing: antialiased;
       }
       a {
@@ -205,7 +209,10 @@
         padding-top: calc(var(--line) * 3);
       }
       .cover h1 {
-        font-size: clamp(4rem, 13vw, 9.5rem);
+        /* Never wider than a phone, however large the reader's text is. */
+        font-size: min(clamp(4rem, 13vw, 9.5rem), 20vw);
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
         line-height: 1;
         font-style: italic;
         letter-spacing: -0.035em;
@@ -235,6 +242,8 @@
       }
       .install {
         display: inline-flex;
+        flex-wrap: wrap;
+        max-width: 100%;
         gap: 0.75rem;
         align-items: center;
         padding: 0 1rem;
@@ -244,6 +253,8 @@
         border-radius: 3px;
       }
       .install code {
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: 0.95rem;
       }
       .copy {
@@ -329,11 +340,11 @@
       }
 
       /* Ink goes down one row at a time when a folio opens (and once, on load, for the cover). */
-      .ink {
+      .js .ink {
         clip-path: inset(0 100% 0 0);
         transition: clip-path 0.55s cubic-bezier(0.3, 0.1, 0.3, 1) calc(var(--i, 0) * 160ms);
       }
-      .open .ink {
+      .js .open .ink {
         clip-path: inset(0 0 0 0);
       }
 
@@ -447,11 +458,11 @@
         }
       }
       @media (prefers-reduced-motion: no-preference) {
-        .stamp {
+        .js .stamp {
           opacity: 0;
           transform: rotate(-9deg) scale(1.9);
         }
-        .open .stamp {
+        .js .open .stamp {
           animation: thump 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.25) 1.05s forwards;
         }
         @keyframes thump {
@@ -611,7 +622,7 @@
       }
       @media (prefers-reduced-motion: reduce) {
         .index a,
-        .ink {
+        .js .ink {
           transition: none;
         }
       }
@@ -735,10 +746,10 @@
       }
       @media (max-width: 760px) {
         :root {
-          --margin: 3.25rem;
+          --margin: min(3.25rem, 14vw);
         }
         body {
-          font-size: 16px;
+          font-size: 1rem;
         }
         .body {
           padding: 0 1rem 0 1rem;
@@ -750,7 +761,30 @@
           display: none;
         }
         .ledger td.seq {
-          width: 4rem;
+          width: min(4rem, 20vw);
+        }
+        /* Large text wraps inside its cell; it never pushes the table off the screen. */
+        .ledger th,
+        .ledger td.what {
+          overflow-wrap: anywhere;
+        }
+        .ledger td.res {
+          white-space: normal;
+        }
+        .ledger td.seq,
+        .ledger td.res {
+          font-size: min(1rem, 6vw);
+        }
+        .note {
+          overflow-wrap: anywhere;
+        }
+        /* Straight: tilted, a slip that large text makes tall leaves the page. */
+        .slip {
+          transform: none;
+        }
+        .slip dl {
+          grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+          overflow-wrap: anywhere;
         }
         .ledger.places td:first-child {
           width: 42%;
@@ -771,15 +805,13 @@
         }
         .install code {
           font-size: 0.8rem;
-          white-space: nowrap;
         }
         .ribbons {
           gap: 0.5rem;
-          flex-wrap: nowrap;
         }
         .ribbon {
           width: auto;
-          flex: 1;
+          flex: 1 1 5.5rem;
           padding: 0.5rem 0.5rem 1.4rem;
           font-size: 0.9rem;
         }
@@ -827,6 +859,22 @@
         }
         .ribbon small {
           font-size: 0.72rem;
+        }
+      }
+      /* On paper everything is written already, and nothing floats over it. */
+      @media print {
+        .js .ink {
+          clip-path: none;
+          transition: none;
+        }
+        .js .stamp {
+          opacity: 0.9;
+          transform: rotate(-9deg);
+          animation: none;
+        }
+        .index,
+        .pager {
+          display: none;
         }
       }
     </style>
@@ -884,7 +932,8 @@
         <div class="body">
           <h1>Workit</h1>
           <p class="lede">
-            Workflow rails for coding agents, and a ledger of what really happened.
+            Let a coding agent work for hours, and know what it really did. For Claude Code,
+            OpenCode and Codex.
           </p>
           <p>
             The agent decides what to do. The <code>workit</code> CLI does the how: branch, commit,
@@ -894,7 +943,7 @@
           </p>
           <div class="actions">
             <span class="install"
-              ><code id="install-cmd">npx @workit-dev/cli init</code
+              ><code id="install-cmd">npx @workit-dev/cli@latest init</code
               ><button class="copy" type="button" data-copy="install-cmd">Copy</button></span
             >
             <a href="https://github.com/BrainerVirus/workit#get-started">Quickstart</a>
@@ -953,9 +1002,9 @@
             <h2 id="hosts-h">One book, bound for every host</h2>
             <p>
               Workit is one core with a native integration for each coding agent you run: a plugin
-              for Claude Code, a plugin for OpenCode, and skills plus the CLI for Codex. The rules,
-              the verbs and the ledger are the same everywhere, so switching hosts mid-task does not
-              change what counts as done.
+              for Claude Code, one for OpenCode and one for Codex. The rules, the verbs and the
+              ledger are the same everywhere, so switching hosts mid-task does not change what
+              counts as done.
             </p>
             <div class="ribbons ink" style="--i: 0" role="list" aria-label="Supported hosts">
               <div class="ribbon cc" role="listitem">
@@ -964,9 +1013,7 @@
               <div class="ribbon oc" role="listitem">
                 OpenCode<small>plugin, tools, prompts</small>
               </div>
-              <div class="ribbon cx" role="listitem">
-                Codex<small>skills, CLI, AGENTS.md</small>
-              </div>
+              <div class="ribbon cx" role="listitem">Codex<small>plugin, hooks, agents</small></div>
             </div>
             <div class="spine ink" style="--i: 2">
               workit core: one set of verbs, one ledger, one threat model
@@ -974,7 +1021,7 @@
             <pre
               class="cmd"
             ><span class="c"># pick your hosts once; everything after is the same on each</span>
-npx @workit-dev/cli init
+npx @workit-dev/cli@latest init
 workit doctor</pre>
           </div>
         </section>
@@ -1219,9 +1266,9 @@ workit pr merge --squash</pre>
             <h2 id="away-h">You were away, and the page was kept</h2>
             <p>
               Say that you are going to lunch, and the agent goes on without you. What only you can
-              decide waits, with the agent's recommendation, and other work does not wait for it.
-              When you are back, Workit shows it once: what needs you, what goes on now and what is
-              new.
+              decide waits, with the agent's recommendation, and other work does not wait for it;
+              Codex asks as usual. When you are back, Workit shows it once: what needs you, what
+              goes on now and what is new.
             </p>
             <figure class="plate ink" style="--i: 0">
               <div class="mount">
@@ -1246,7 +1293,6 @@ workit pr merge --squash</pre>
                     src="assets/catch-up-panel.webp"
                     width="1770"
                     height="1098"
-                    loading="lazy"
                     decoding="async"
                     alt="OpenCode Desktop. You wrote that you are going to lunch, and the agent works on. Above the message box a panel lists two questions: show times in the harbor's own time zone or in the reader's, and publish 1.8.0 tonight. Each has the agent's recommendation and the buttons Agree and Reply. Its tabs are Needs you, 2; Now, 3; and What's new, 4."
                   />
@@ -1327,11 +1373,12 @@ workit sessions continue-in 3f2a --host codex</pre>
           <h2 id="start-h">Open your own book</h2>
           <p>
             Node.js 24 or newer. The setup wizard installs the <code>workit</code> command, finds
-            your hosts, installs Workit into the ones you pick and writes your config. Then let
-            agents run the delivery verbs without a prompt, if you want them to.
+            your hosts, installs Workit into the ones you pick and writes your config. It shows
+            everything it will do, and asks before it does it. Then let agents run the delivery
+            verbs without a prompt, if you want them to.
           </p>
           <pre class="cmd">
-npx @workit-dev/cli init
+npx @workit-dev/cli@latest init
 workit doctor
 workit setup</pre>
           <p>

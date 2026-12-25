@@ -212,6 +212,16 @@ test("each stop of the tour is in both of its lists, in order, under its own num
   expect(numbers).toEqual(stops.map((_, index) => index + 1));
 });
 
+test("init is always shown with @latest: a bare npx runs an older global copy", () => {
+  // Troubleshooting names the bare form as the symptom.
+  const bare = [...DOCS(), TOUR].filter(
+    (rel) =>
+      rel !== "docs/guides/troubleshooting.md" &&
+      /npx (?:-y )?@workit-dev\/cli init/u.test(readRepo(rel) ?? ""),
+  );
+  expect(bare).toEqual([]);
+});
+
 // A count in prose goes stale without a sign ("sixteen skills" when there were thirteen).
 const COUNTED =
   /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty)\s+(?:method\s+)?skills\b/iu;

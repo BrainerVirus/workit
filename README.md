@@ -6,10 +6,11 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-  <img alt="Workit: workflow rails for coding agents, and a ledger of what really happened. A check that exited 0, a verdict by another session and a merge, stamped Verified." src="docs/assets/banner.svg" width="880">
+  <img alt="Workit: let a coding agent work for hours, and know what it really did. A check that exited 0, a verdict by another session and a merge, stamped Verified." src="docs/assets/banner.svg" width="880">
 </picture>
 
-**Let a coding agent work for hours, and know what it really did.**
+Let a coding agent work for hours, and know what it really did. For **Claude
+Code, OpenCode and Codex**, in the terminal and on the desktop.
 
 - **You can leave.** What only you can decide waits, with the agent's
   recommendation. When you are back, one look shows what needs you, what goes
@@ -20,11 +21,10 @@
 - **You set the limit.** Push, open a PR, merge: each workspace says how far an
   agent may go without asking.
 
-For **Claude Code, OpenCode and Codex** (terminal and desktop). You need
-Node.js 24 or newer:
+You need Node.js 24 or newer:
 
 ```bash
-npx @workit-dev/cli init   # installs the CLI, and Workit into the coding agents you pick
+npx @workit-dev/cli@latest init   # installs the CLI, and Workit into the coding agents you pick
 ```
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/catch-up-panel-dark.webp"><img alt="OpenCode Desktop after an absence of 1 h 40 min. A panel above the message box lists two questions, each with a recommendation and the buttons Agree and Reply. Its tabs: Needs you, Now, What's new." src="docs/assets/catch-up-panel.webp" width="760"></picture><br><em>Back from lunch, in OpenCode Desktop, with made-up work.</em></p>
@@ -34,7 +34,9 @@ an illustrated tour ([source](docs/how-it-works.html)).
 
 ## Get started
 
-Before it changes anything, the wizard shows what it will do and asks once. Then:
+The command above starts a setup wizard of about ten steps. At the end it shows
+everything it will do, and asks before it does it; `--yes` instead takes the
+defaults. Then:
 
 ```bash
 workit doctor   # one row per check, each naming its fix
@@ -66,8 +68,8 @@ every host, so switching mid-task does not change what counts as done.
 1. **Start.** Settle with your agent what to build, as usual.
 2. **Leave.** Say "I'm going to lunch, go on". The agent proves each step with
    `workit check`, and another session reviews. A question for you waits while
-   other work goes on. [Away](docs/guides/concepts.md#i-am-away) allows nothing
-   that was not allowed before.
+   other work goes on; Codex asks it as usual.
+   [Away](docs/guides/concepts.md#i-am-away) allows nothing new.
 3. **Come back.** At your first message the
    [catch-up](docs/guides/concepts.md#catch-up) shows what needs you.
 4. **Ship.** `workit pr create`, `workit ci wait` and `workit pr merge`, as far

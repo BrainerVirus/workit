@@ -6,10 +6,11 @@ hooks find a Node 24+ on their own
 `workit doctor` (row `hook_node`) shows which one they use. The
 setup wizard installs the `workit` command, detects your hosts, installs Workit
 into the ones you pick with their native commands, and writes your global config.
-It shows what it will do and asks once:
+It has about ten steps, shows at the end everything it will do, and asks before
+it does it. `--yes` instead takes the defaults for every coding agent it finds:
 
 ```bash
-npx @workit-dev/cli init
+npx @workit-dev/cli@latest init
 workit doctor
 workit setup           # optional: let agents run Workit's delivery verbs without a prompt
 ```
