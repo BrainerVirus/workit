@@ -150,7 +150,7 @@ export const createNextModel = (
     if (!limit && !(state.on && moved > 0)) return;
     const refused = [...(state.refused ?? []), ...(limit ? [] : [nameOf(model)])];
     const found = nextLead(root, model, has, { refused });
-    const reset = Date.parse((limit ?? markOf(state.home ?? model))?.until ?? "") || Date.now();
+    const reset = Date.parse((markOf(state.home ?? model) ?? limit)?.until ?? "") || Date.now();
     const { next } = found;
     if (!next || moved > found.others) {
       tellNone(id, { ...state, refused }, nameOf(model), reset, found);

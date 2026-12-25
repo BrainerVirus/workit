@@ -462,3 +462,18 @@ test.each([["auto"], ["ask"]])(
     expect([host.state.switched, lines(host)]).toEqual([[], []]);
   },
 );
+
+test("Given two models refuse one after the other, Then the one line names the first with its own reset, and the model that goes on", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit(2));
+  await heard(host);
+  await host.refuse(GPT, codexLimit(4), 3);
+  await heard(host);
+  await step(host, GLM, 90_000);
+  await end(host);
+  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)[0]).toMatch(/claude-agent\/opus is used up until 14:00.*other\/glm-5/u);
+});
