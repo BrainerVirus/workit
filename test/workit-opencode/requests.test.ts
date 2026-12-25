@@ -74,6 +74,7 @@ const boot = (
   session: Record<string, unknown> = {},
   timeoutMs = 5_000,
   againMs?: readonly number[],
+  limits: { hostMs?: number } = {},
 ) => {
   const calls: { prompt: string; model: { id: string; providerID: string } }[] = [];
   const facts = { id: "ses_a", model: OPUS, viewed: 1 as number | undefined, ...session };
@@ -104,7 +105,7 @@ const boot = (
         return generate(prompt);
       },
     },
-    { timeoutMs, hostMs: 50, promptMs: 5, ...(againMs ? { againMs } : {}) },
+    { timeoutMs, hostMs: 50, promptMs: 5, ...(againMs ? { againMs } : {}), ...limits },
   );
   stops.push(requests.stop);
   return {
@@ -709,7 +710,7 @@ test("Given a host that never tells whose session it is, When the plugin goes, T
   expect(whyNotRead(root).join()).toContain("unloaded before it could keep a message");
 });
 
-test("Given a first message that no screen has shown, When the plugin goes, Then its loss is said, and it is kept once somebody looks or writes", async () => {
+test("Given a first message that no screen has shown, When the plugin goes, Then nothing is said, as a script's run looks the same, and it is kept once somebody looks or writes", async () => {
   const again = {
     looks: async ({ viewed }: ReturnType<typeof boot>) => viewed("ses_a"),
     writes: async ({ typed }: ReturnType<typeof boot>) => typed("ses_a", "and a footer", "msg_2"),
@@ -719,9 +720,9 @@ test("Given a first message that no screen has shown, When the plugin goes, Then
     const plugin = boot(root, async () => "NONE", { viewed: undefined });
     await plugin.typed("ses_a", "add a menu", "msg_1");
     expect(whyNotRead(root)).toEqual([]);
-    void plugin.stop();
-    expect(whyNotRead(root).join()).toContain("no screen had shown the session yet");
-    // `opencode run` looks the same, so no word of it is on the disk.
+    await plugin.stop();
+    expect(whyNotRead(root)).toEqual([]);
+    // Nor is a word of it on the disk.
     expect(kept(root)).toEqual([]);
     await act(plugin);
     expect(kept(root), how).toContainEqual(["add a menu", "waiting"]);
@@ -831,4 +832,47 @@ test("Given the plugin in a host, When its unload has ended, Then what was just 
   await prompt("add a footer", "msg_2");
   await stop();
   expect(kept(root).map(([text]) => text)).toEqual(["add a menu", "add a footer"]);
+});
+
+test("Given a host that has not told yet, When the plugin goes, Then the loss is said at once, and taken back when the message is kept", async () => {
+  const cases = [
+    { facts: {}, rows: [["add a menu", "waiting"]] },
+    // A script's run, a subagent: nothing of the person's was lost.
+    { facts: { viewed: undefined }, rows: [] },
+    { facts: { parentID: "ses_lead" }, rows: [] },
+  ];
+  for (const { facts, rows } of cases) {
+    const root = repo();
+    let go: () => void = () => {};
+    const { hook, stop, host: box } = boot(root, async () => "NONE", facts);
+    box.before.session = () => new Promise<void>((resolve) => (go = resolve));
+    await hook("ses_a", "add a menu", "msg_1");
+    const ended = stop();
+    // A host that cuts the unload off here leaves this.
+    expect(whyNotRead(root).join()).toContain("unloaded before it could keep a message");
+    go();
+    await ended;
+    expect(kept(root)).toEqual(rows);
+    expect(whyNotRead(root)).toEqual([]);
+  }
+});
+
+test("Given a reason from before, When an unload keeps the message after all, Then that reason stands again", async () => {
+  const root = repo();
+  const { hook, typed, stop, facts } = boot(root, async () => "NONE");
+  Object.assign(facts, { model: { id: "gpt", providerID: "openai" } });
+  await typed("ses_a", "add a menu", "msg_1");
+  await hook("ses_a", "add a footer", "msg_2");
+  await stop();
+  expect(whyNotRead(root).join()).toContain("no small model is known for openai");
+});
+
+test("Given a host that no longer answers, When the plugin goes, Then its end does not wait as long as a look at the host may take", async () => {
+  const root = repo();
+  const plugin = boot(root, async () => "NONE", {}, 5_000, undefined, { hostMs: 60_000 });
+  plugin.host.before.session = never;
+  await plugin.hook("ses_a", "add a menu", "msg_2");
+  // Would run into the test's own limit.
+  await plugin.stop();
+  expect(whyNotRead(root).join()).toContain("unloaded before it could keep a message");
 });
