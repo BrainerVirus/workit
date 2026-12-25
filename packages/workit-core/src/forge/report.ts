@@ -1,15 +1,7 @@
 // `workit pr status` / `ci wait` / `ci rerun` logic (design §2.1, S10): one
 // forge-neutral status document, the `next` priority, the CI-wait verdict,
 // and rerun planning with the rerun-once rule.
-import {
-  aheadBehind,
-  currentBranch,
-  fetchRefs,
-  hasCommit,
-  headSha,
-  mergeBase,
-  resolveRef,
-} from "../git/rev";
+import { aheadBehind, currentBranch, fetchRefs, hasCommit, headSha, resolveRef } from "../git/rev";
 import { appendObserved, type LedgerActor } from "../ledger";
 import { loadCheckConfig, gateCheckNames } from "../check-config";
 import { branchLane } from "../core/policy/lane";
@@ -737,10 +729,11 @@ export function waitVerdict(
 export const PUSH_LAG_MS = 60_000;
 
 /**
- * Whether the PR's reported `now` is only the head from before the push of
- * `head`: this checkout last saw the branch at `head` on the remote, holds
- * `now`, and `now` is not built on `head`. Any other head is a newer one, and
- * no check of `head` is left to wait for (#1384).
+ * Whether the PR's reported `now` may be only the head from before the push of
+ * `head` (#1384): this checkout last saw the branch at `head` on the remote and
+ * holds `now`, or it has no tracking ref (a fork) and cannot tell. Another tip
+ * there, or a commit nobody here made, is a newer head: no check of `head` is
+ * left to wait for.
  */
 export function pushLags(
   cwd: string,
@@ -748,12 +741,7 @@ export function pushLags(
 ): boolean {
   const { remote, branch, head, now } = target;
   const pushed = resolveRef(cwd, `refs/remotes/${remote}/${branch}`);
-  return (
-    pushed !== null &&
-    pushed.startsWith(head) &&
-    hasCommit(cwd, now) &&
-    mergeBase(cwd, pushed, now) !== pushed
-  );
+  return pushed === null || (pushed.startsWith(head) && hasCommit(cwd, now));
 }
 
 /**

@@ -304,6 +304,8 @@ async function pollChecks(
   // The last poll's CI presence for `status` (#1003): the final document
   // reuses it, since a read past the deadline would come back unknown.
   let presence: CiPresence | undefined;
+  // The forge may only be late with this checkout's push.
+  let lags = false;
   const waiting = progressFor(io).start("Waiting for CI");
   const abort = (...args: [Parameters<typeof forgeFail>[1], Record<string, unknown>?]) => {
     waiting.end("failed");
@@ -347,25 +349,24 @@ async function pollChecks(
         }
       }
       if (verdict.state !== "waiting") break;
-      if (
-        head &&
-        verdict.reason === "head_mismatch" &&
-        !(
-          elapsedMs < PUSH_LAG_MS &&
-          pushLags(io.cwd, {
-            remote: resolved.remote,
-            branch: status.head.branch,
-            head,
-            now: status.head.sha,
-          })
-        )
-      ) {
-        verdict = {
-          state: "blocked",
-          reason: "head_mismatch",
-          unblock: `workit ci wait --pr ${pr} --head ${status.head.sha}  # the PR's head now`,
-        };
-        break;
+      if (head && verdict.reason === "head_mismatch") {
+        const now = status.head.sha;
+        lags = pushLags(io.cwd, {
+          remote: resolved.remote,
+          branch: status.head.branch,
+          head,
+          now,
+        });
+        if (!lags || elapsedMs >= PUSH_LAG_MS) {
+          verdict = {
+            state: "blocked",
+            reason: "head_mismatch",
+            unblock: lags
+              ? `workit ci wait --pr ${pr} --head ${head}  # when you just pushed it; for the head the forge reports: --head ${now}`
+              : `workit ci wait --pr ${pr} --head ${now}  # the PR's head now`,
+          };
+          break;
+        }
       }
       const pending = doc.data.checks.pending;
       if (verdict.reason === "forge_settling")
@@ -457,7 +458,9 @@ async function pollChecks(
       fail(
         "blocked",
         verdict.reason === "head_mismatch"
-          ? `CI wait ended: the head of PR #${doc.number} is ${doc.head.sha}, not ${head}, which this wait is for`
+          ? lags
+            ? `CI wait ended: after ${seconds(elapsedMs)} the forge still reports ${doc.head.sha} as the head of PR #${doc.number}, not ${head}, which this wait is for`
+            : `CI wait ended: the head of PR #${doc.number} is ${doc.head.sha}, not ${head}, which this wait is for`
           : `CI wait blocked: ${verdict.reason}`,
         { data, unblock: verdict.unblock },
       ),

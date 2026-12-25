@@ -931,8 +931,9 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   checking the account to the last poll. A conflicting PR stops the wait at
   once (`blocked: conflicts`): CI does not run on it.
 - `ci wait --head <sha>` on a PR whose head is another commit ends at once (exit
-  3, `data.reason: head_mismatch`) and names both. Only right after your own push
-  does it give the forge up to a minute to report the new head.
+  3, `data.reason: head_mismatch`) and names both. Only right after your own push,
+  or when this checkout cannot tell who pushed (a fork's branch), does it give the forge up to a
+  minute to report the new head.
 - One `ci wait` per PR and head runs at a time. A wait records itself under
   `<git common dir>/workit/ci-waits/` until it ends; a second `ci wait` on the
   same PR and head while that one is live exits busy (4, `data.state:

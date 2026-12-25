@@ -80,6 +80,7 @@ const pushed = (repo: ForgeRepo): string => {
 test("Given a PR whose head moved past the one waited for, When ci wait --head runs, Then it ends on the first poll, exits 3 and names both heads", async () => {
   const world = setup((_, repo) => repo.head);
   const old = world.repo.git("rev-parse", "HEAD^");
+  world.repo.git("update-ref", "refs/remotes/origin/feature/x", world.repo.head);
   const result = await wait(world.repo, old);
   expect(result.code, result.stdout).toBe(3);
   expect(result.json()).toMatchObject({
@@ -119,6 +120,28 @@ test("Given a forge that still reports the head from before the push, When ci wa
   expect(result.code, result.stdout).toBe(0);
   expect(result.json().data).toMatchObject({ reason: "passing", polls: 3 });
   expect(markers).toEqual([next, next, next]);
+});
+
+test("Given an own force push that drops the last commit, and a forge that still reports it, When ci wait --head runs, Then it waits for the pushed head", async () => {
+  let dropped = "";
+  const world = setup((poll, repo) => (poll < 2 ? repo.head : dropped));
+  dropped = world.repo.git("rev-parse", "HEAD^");
+  world.repo.git("update-ref", "refs/remotes/origin/feature/x", dropped);
+  const result = await wait(world.repo, dropped);
+  expect(result.code, result.stdout).toBe(0);
+  expect(result.json().data.polls).toBe(3);
+});
+
+test("Given no tracking ref for the PR's branch (a fork), When the head is another, Then it waits the minute and does not call that one the PR's head now", async () => {
+  const world = setup(() => "f".repeat(40));
+  world.repo.git("update-ref", "-d", "refs/remotes/origin/feature/x");
+  const result = await wait(world.repo, world.repo.head);
+  expect(result.code, result.stdout).toBe(3);
+  expect(world.clock()).toBeGreaterThanOrEqual(60_000);
+  expect(world.clock()).toBeLessThan(3 * 60_000);
+  expect(result.json().error).toContain("the forge still reports");
+  expect(result.json().unblock).toStartWith(`workit ci wait --pr 12 --head ${world.repo.head}`);
+  expect(result.stdout).not.toContain("the PR's head now");
 });
 
 test("Given a forge that never reports the pushed head, When ci wait --head runs, Then it ends after about a minute, not at its timeout", async () => {
