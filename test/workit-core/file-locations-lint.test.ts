@@ -36,6 +36,11 @@ const HOST_HOME =
 const SANDBOX = "a throwaway sandbox env handed to a child probe";
 
 const ALLOW: Allow[] = [
+  {
+    file: "packages/workit-opencode/src/v2/secret.ts",
+    match: "homedir()",
+    why: "shortens the checkout's path to ~ on the screen",
+  },
   ...["os.homedir()", "APPDATA", "XDG_DATA_HOME", "Application Support"].map((match) => ({
     file: NODE_RESOLVE_COPIES,
     match,

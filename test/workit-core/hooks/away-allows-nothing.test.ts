@@ -35,6 +35,8 @@ const READERS = [
   "packages/workit-cli/src/verbs/away.ts",
   // The table of verbs loads the verb.
   "packages/workit-cli/src/verbs/registry.ts",
+  // Asks the person for a value: while they are away it asks nothing and runs nothing.
+  "packages/workit-cli/src/verbs/secret.ts",
   "packages/workit-core/src/catch-up-away.ts",
   "packages/workit-core/src/hooks/away.ts",
   "packages/workit-core/src/hooks/handle.ts",
@@ -43,6 +45,7 @@ const READERS = [
   "packages/workit-core/src/hooks/stop.ts",
   "packages/workit-opencode/src/v2/catch-up-away.ts",
   "packages/workit-opencode/src/v2/plugin.ts",
+  "packages/workit-opencode/src/v2/secret.ts",
   "packages/workit-opencode/src/v2/stop.ts",
 ];
 

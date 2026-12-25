@@ -80,6 +80,7 @@ export default {
         return null;
       },
     });
-    return watchSecrets(context, SECRET_RPC);
+    // An older host has no RPC: the question goes to the browser there.
+    return typeof context.client?.rpc === "function" ? watchSecrets(context, SECRET_RPC) : () => {};
   },
 };

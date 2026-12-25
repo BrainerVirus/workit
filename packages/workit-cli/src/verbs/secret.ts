@@ -8,12 +8,14 @@ import { openInBrowser } from "@workit-dev/core/src/secret/browser";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
 import { createSecretQuestions, NOT_RUN } from "@workit-dev/core/src/secret/questions";
 import { refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
-import { emit, fail, type Io } from "../output";
+import { emit, fail, ok, type Io } from "../output";
 
 const USAGE = 'workit secret run --name "<what>" --why "<reason>" [--env <VAR>] -- <command>';
 
 /** Shorter than the time after which Claude Code stops a command, two minutes. */
 const ANSWER_MS = 100_000;
+
+const FLAGS = new Set(["--name", "--why", "--env"]);
 
 type Asked = { name: string; why: string; env?: string; command: string };
 
@@ -22,9 +24,8 @@ const parse = (argv: readonly string[]): Asked | null => {
   if (argv[0] !== "run" || end < 0) return null;
   const given: Record<string, string> = {};
   for (let at = 1; at < end; at += 2) {
-    const flag = /^--(name|why|env)$/u.exec(argv[at])?.[1];
-    if (!flag || at + 1 >= end) return null;
-    given[flag] = argv[at + 1];
+    if (!FLAGS.has(argv[at]) || at + 1 >= end) return null;
+    given[argv[at].slice(2)] = argv[at + 1];
   }
   const { name, why, env } = given;
   return name && why ? { name, why, env, command: argv.slice(end + 1).join(" ") } : null;
@@ -63,6 +64,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     signal: stopped.signal,
     base: io.env,
   });
-  io.stdout(output);
+  if (io.json) emit(io, ok({ exit, output }));
+  else io.stdout(output);
   return exit ?? 1;
 }
