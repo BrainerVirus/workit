@@ -462,8 +462,9 @@ const settledIn = (line: string): Closing | null => {
   return id && !ANY_ID.test(words) ? { id: id.toLowerCase(), words } : null;
 };
 
-/** What the last lines of an answer settle, one item each, and the answer without them. Each is judged by itself. */
-export const takeSettled = (text: string): { closed: Closing[]; text: string } => {
+type Settling = { closed: Closing[]; text: string };
+
+const settledAtEnd = (text: string): Settling => {
   const lines = text.trimEnd().split("\n");
   const closed: Closing[] = [];
   const wrong: string[] = [];
@@ -481,6 +482,26 @@ export const takeSettled = (text: string): { closed: Closing[]; text: string } =
   const quote = /^\s*>/.test(above.at(-1) ?? "") && lines[end]?.trim() !== "";
   if (!closed.length || fences % 2 || quote) return { closed: [], text };
   return { closed, text: [...above, ...wrong].join("\n") };
+};
+
+/**
+ * What the last lines of an answer settle, one item each, and the answer without
+ * them. Each is judged by itself. Those right above a "Needs you" list count too:
+ * with something new to ask, a weak model puts them there.
+ */
+export const takeSettled = (text: string): Settling => {
+  const last = settledAtEnd(text);
+  const lines = last.text.split("\n");
+  const at = lines.findLastIndex(
+    (line) => BARE_NEEDS_YOU.test(line) || OWN_HEADING.test(HEADING.exec(line)?.[1] ?? ""),
+  );
+  const above = settledAtEnd(lines.slice(0, Math.max(0, at)).join("\n"));
+  return above.closed.length
+    ? {
+        closed: [...above.closed, ...last.closed],
+        text: [above.text, "", ...lines.slice(at)].join("\n"),
+      }
+    : last;
 };
 
 /** `text` with a line break before each item, and none elsewhere. */

@@ -25,7 +25,10 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   what was answered goes, what is new comes, counted since the same absence.
 - **Agree** puts the question into the message, and under it "Agreed with the recommendation: …", on a card named "Agreed · Workit". The app makes the card's first line from the start of the
   text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
-  A row of several questions ([one answer for all](say-once.md)) has the newest words and recommendation, the others under it in words; Agree and Reply name each with its id, which only the agent needs.
+  A row of several questions ([one answer for all](say-once.md)) has the newest words and recommendation, the others under it in words; Agree names each with its id, and Reply those of a row of several.
+- **Agreed is settled.** When a message with a card of Agree is sent, the prompt hook closes its questions itself (`needs.settled`, `how: "done"`, with the message's id), whatever the agent answers, and before the catch-up and the agent's note are made. The app hands over the cards apart from the text
+  (`metadata.comments`: `type: "note"`, `origin: "workit"`, the title of Agree), so a typed or pasted text that looks like one closes nothing. The ids on the card say which questions; each also has to be asked still in the words on the card and with that advice, so one that changed while the card waited stays open.
+  A card whose text the person changed closes nothing, nor does a Reply: the agent reads those. An undo of the message opens the questions again, by the message's id.
   Undo, Keep as rule and Drop do as Agree does, with their own words and the command as it was written. Nothing is sent by a button.
   An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
   The mark is kept with the session, over other pages and restarts, until the message is sent, so an answer is never in it twice. A card taken out by hand is noticed when the pointer comes to the
@@ -35,6 +38,8 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   closed window's box is gone. The others show "In your message in another window". An app that quits brings its windows and boxes back: then the mark goes to the first window whose box has something in it when the session
   comes on its screen. A mark without any window ends when the only one has an empty box, or after 24 h. A window in the background may show the change only when it is drawn next; a press there adds nothing.
   One limit: after a restart with two windows, when that first one is the one without the card but with words of its own, its message ends the mark; the card is still in the other window's box, and only the person can take it out.
+- **One number.** What's new counts each release, merge, choice made for the person and note that came since they left (`newsOf`), and the line in the conversation says the same number under the same name. Done in the terminal counts its merges and releases.
+- **No absence that a session had no part in.** One that began after the return says "As of 13:05", with what is new today.
 - **Counts.** One that is no plain number ("1/3") is never changed by the part.
 - **Answered elsewhere** while its card waits: the row says so and keeps its mark as long as the card.
 - **No secrets.** Every text loses tokens, passwords and addresses with codes where the state is built (`catch-up.ts`), so also those of old rows, in the panel, the terminal, the notices, the recap and `--json`.

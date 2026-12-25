@@ -430,6 +430,11 @@ test("Given the last lines of an answer, When they are read, Then each closes on
     // A wrong one says nothing about the others.
     [`- Settled: license is MIT [${A}]\n- Settled: name [${B}], color [${C}]`, [A]],
     [`Settled: license is MIT [${A}]\nSettled: the name\nSettled: color is blue [${C}]`, [A, C]],
+    // Right above the list of what is new, but not further up.
+    [`- Settled: license is MIT [${A}]\n\n**Needs you**\n1. Which color?`, [A]],
+    [`- Settled: MIT [${A}]\n\n## Needs you\n1. Which color?\n\n- Settled: flow [${B}]`, [A, B]],
+    [`- Settled: license is MIT [${A}]\n\nI go on.\n\n**Needs you**\n1. Which color?`, []],
+    [`\`\`\`\n- Settled: MIT [${A}]\n\n**Needs you**\n1. x\n\`\`\``, []],
     // Two ids in a line, whatever its words say.
     [`Settled: license is MIT [${C}], the color is still open [${A}]`, []],
     [`Settled: none of [${A}], [${B}], [${C}]`, []],
