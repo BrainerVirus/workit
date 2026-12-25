@@ -102,7 +102,7 @@ export const withPath = (
   return { ...Object.fromEntries(rest), PATH: dirs.join(platform === "win32" ? ";" : ":") };
 };
 
-/** The one command that puts `dir` first on PATH in every new terminal. */
+/** The one command that puts `dir` first on PATH in every new terminal, and (POSIX) in this one. */
 export const profileLine = (
   env: NodeJS.ProcessEnv,
   dir: string,
@@ -125,7 +125,7 @@ export const profileLine = (
           .find((name) => existsSync(name)) ?? path.join(home, ".profile"));
   const line = `export PATH=${shellQuote(dir)}:"$PATH"`;
   return posixLine(
-    `printf '\\n%s\\n' ${shellQuote(line)} >> ${shellQuote(file)} && tail -n 1 ${shellQuote(file)}`,
+    `printf '\\n%s\\n' ${shellQuote(line)} >> ${shellQuote(file)} && ${line} && command -v workit`,
     platform,
   );
 };

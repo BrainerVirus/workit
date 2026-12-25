@@ -165,12 +165,15 @@ test("Given the launcher's folder is not on PATH, Then the command is installed,
   env.PATH = env.PATH!.split(":").slice(1).join(":");
   const { code, out } = await init("--yes");
   expect(existsSync(linked)).toBe(true);
-  expect(out).toContain(`run: export PATH=${path.dirname(linked)}:"$PATH"`);
+  // For every new terminal and for this one.
+  const line = `export PATH=${path.dirname(linked)}:"$PATH"`;
+  expect(out).toContain(`run: printf '\\n%s\\n' '${line}' >> `);
+  expect(out).toContain(` && ${line} && command -v workit`);
   expect(code, out).toBe(0);
   // The next run finds it installed, and still says why no shell does.
   const again = await init("--yes");
   expect(again.out).toContain(`workit ${RUNNING} is installed, but its folder is not on PATH`);
-  expect(again.out).toContain(`run: export PATH=${path.dirname(linked)}:"$PATH"`);
+  expect(again.out).toContain(` && ${line} && command -v workit`);
   expect(again.out).not.toContain("Installed   ");
   expect(npm).toHaveLength(1);
   expect(again.code).toBe(0);
