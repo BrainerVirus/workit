@@ -26,8 +26,12 @@ export type PersonRequest = {
   /** What shows it and what `--drop` takes: the start of its item. */
   id: string;
   item: string;
-  /** The person's own words, the newest ones; "(erased)" once those are gone. */
+  /** The person's own words, the newest ones, a whole sentence; "(erased)" once those are gone. */
   words: string;
+  /** What of `words` the request is; none where it was kept before that was. */
+  part?: string;
+  /** What it is about, in the small model's words, never the person's; none when it could not stand beside theirs. */
+  title?: string;
   erased?: true;
   /** What they said before, the first words first. */
   before?: string[];
@@ -57,7 +61,7 @@ export type ReadMessage = {
   how: "read" | "waiting" | "failed" | "expired" | "withheld";
   /** Lines of the small model that broke a rule and were left out. */
   refused: number;
-  taken: { what: Said["kind"]; id: string; words: string }[];
+  taken: { what: Said["kind"]; id: string; words: string; part?: string }[];
 };
 
 /** So often a message is given to the small model before it is left alone. */
@@ -82,14 +86,22 @@ const standing = (rows: readonly StoredRow[]): readonly StoredRow[] => {
 };
 
 /** The words of a request: the newest that asked or changed it, and those before. */
-const wordsNow = (said: readonly Said[]): Pick<PersonRequest, "words" | "before" | "erased"> => {
+const wordsNow = (
+  said: readonly Said[],
+): Pick<PersonRequest, "words" | "part" | "title" | "before" | "erased"> => {
   const asked = said.filter(({ kind }) => kind === "asked" || kind === "changed");
   // Those that joined it say the same.
   const own = asked.length ? asked : said.filter(({ kind }) => kind === "again");
-  const words = own.at(-1)?.words;
+  // An older title may say what was changed since.
+  const { words, part, title } = own.at(-1) ?? {};
   if (words === undefined) return { words: ERASED, erased: true };
   const before = own.slice(0, -1).map((each) => each.words);
-  return { words, ...(before.length ? { before } : {}) };
+  return {
+    words,
+    ...(part ? { part } : {}),
+    ...(title ? { title } : {}),
+    ...(before.length ? { before } : {}),
+  };
 };
 
 /** Every request that `rows` (oldest first) hold, in the order they were first asked; their words are in `dir`. */
@@ -168,11 +180,12 @@ export const messagesIn = (rows: readonly StoredRow[], dir: string | null): Read
     const item = str(row.item);
     if (!item) continue;
     const kind = row.type === "request.asked" && row.again === true ? "again" : row.type.slice(8);
-    const words = requestWords(dir, item).find((said) => said.message === message)?.words ?? ERASED;
+    const said = requestWords(dir, item).find((each) => each.message === message);
     known.taken.push({
       what: kind as Said["kind"],
       id: item.slice(0, ID_LETTERS),
-      words,
+      words: said?.words ?? ERASED,
+      ...(said?.part ? { part: said.part } : {}),
     });
   }
   return [...messages.values()].map(({ tries: _tries, ...message }) => {
@@ -285,6 +298,12 @@ export const claimState = (file: string): "live" | "dead" | null => {
   return Date.now() - stat.mtimeMs > READING_MS ? "dead" : "live";
 };
 
+/** When a message of `host` that waits is read; OpenCode's plugin begins by itself, Claude Code's mod does not. */
+const nextTry = (host: string): string =>
+  host === "opencode"
+    ? "by itself within a few minutes while OpenCode runs"
+    : "at the next message";
+
 /** What the last readings say when they gave nothing, while that still counts for the message of the last one. */
 const failing = (rows: readonly StoredRow[], messages: readonly ReadMessage[]): string | null => {
   const last = rows.filter((row) => row.type === "request.read").slice(-3);
@@ -300,7 +319,7 @@ const failing = (rows: readonly StoredRow[], messages: readonly ReadMessage[]): 
   const all = last.length === 3 && last.every((row) => row.how === "failed");
   return `the last ${all ? "3 readings" : "reading"} failed (${why})${said}; ${
     own.how === "waiting"
-      ? `a message is tried again at the next one, ${MAX_TRIES} times at most`
+      ? `the message is tried again ${nextTry(own.host)}, ${MAX_TRIES} times at most`
       : `the message was tried ${MAX_TRIES} times and is not tried again`
   }`;
 };
@@ -330,8 +349,8 @@ const stuck = (
       ? `the message of ${since} is being read now`
       : `a message waits since ${since} behind one that is being read now`;
   return claim === "dead" && isFirst
-    ? `a message waits since ${since} and its reading never ended; it is tried again at the next message`
-    : `a message waits since ${since}; it is read at the next message`;
+    ? `a message waits since ${since} and its reading never ended; it is tried again ${nextTry(host)}`
+    : `a message waits since ${since}; it is read ${nextTry(host)}`;
 };
 
 /** Each reason why nothing, or not everything, is read now; empty when all is well. */
