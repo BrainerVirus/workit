@@ -67,6 +67,8 @@ export const fakeHost = async (
     stored: [] as Stored[],
     time: { created: 1, updated: 2, busy: 1, idle: 2 } as Child["time"],
     outcome: "succeeded",
+    /** An undo that the next prompt commits. */
+    revert: undefined as { messageID: string } | undefined,
     sent: [] as Sent[],
     compacted: [] as { sessionID: string; delivery?: string }[],
     /** The model the session was put on, by anybody; without one it runs on the default. */
@@ -91,6 +93,7 @@ export const fakeHost = async (
     id,
     time: state.time,
     outcome: state.outcome,
+    ...(state.revert ? { revert: state.revert } : {}),
     location: { directory: root },
     ...(id === lead ? { model: state.chosen } : { parentID: lead }),
   });

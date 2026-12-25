@@ -208,15 +208,6 @@ export const keptRecap = (input: HookInput): KeptRecap | null => {
   }
 };
 
-/** A version before this one left an empty file: a compaction whose recap has not come yet. */
-export const oldRecapWaits = (input: HookInput): boolean => {
-  try {
-    return fs.statSync(recapFile(input) ?? "").size === 0;
-  } catch {
-    return false;
-  }
-};
-
 export function keepRecap(input: HookInput, recap: KeptRecap): void {
   try {
     const file = recapFile(input);

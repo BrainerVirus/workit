@@ -52,9 +52,6 @@ const TIME_WORD = String.raw`(?:\d|(?:in|at|on|later|tomorrow|soon)\b|(?:${[...W
 const LIMIT_END = String.raw`(?=\s*(?:\|\d{10}\b|(?:[∙·•|,:\-–—.]\s*)?(?:$|\(?(?:resets?|try again)\s+${TIME_WORD})))`;
 /** Provider error shapes, never a bare phrase: prose about limits is not one. */
 const LIMIT_PATTERNS = [
-  // Claude Code and Codex: "You've hit your weekly limit · resets 7pm", "You've hit your usage limit."
-  // A limit of how much at once ("your rate limit", "your output token limit") is none.
-  /\byou(?:'|\u2019)?ve (?:hit|reached) your\b(?![^.\n]{0,40}\b(?:rate|requests?|concurren\w*|tokens?|output|context)\b[^.\n]{0,40}\blimit\b)[^.\n]{0,40}\blimit\b/iu,
   // Claude Code past its plan: "You're out of extra usage · resets 7pm (UTC)", "You're out of usage credits."
   /\b(?:you(?:'|\u2019)re|your org(?:anization)? is) out of (?:extra usage|usage credits|usage)(?=\s*(?:$|[·.]))/imu,
   // ChatGPT's plan, the whole message.
@@ -63,12 +60,33 @@ const LIMIT_PATTERNS = [
   // the message or runs into its reset, so a report quoting "the 5-hour limit reached message" is none.
   new RegExp(String.raw`\bclaude(?: ai)? usage limit reached${LIMIT_END}`, "imu"),
   new RegExp(
-    String.raw`\b(?:5-hour|five-hour|weekly|daily|session|opus|sonnet|fable|haiku) limit reached${LIMIT_END}`,
+    String.raw`\b(?:5-hour|five-hour|weekly|daily|monthly|session|opus|sonnet|fable|haiku)(?: (?:token|request))? limit reached${LIMIT_END}`,
     "imu",
   ),
   /\busage limit\b[^\n]{0,200}\b(?:try again|resets?) (?:in|at)\b/iu,
   /\byou exceeded your current quota\b|\binsufficient_quota\b/iu,
 ];
+/**
+ * Claude Code and Codex: "You've hit your weekly limit · resets 7pm", "You've hit
+ * your usage limit.", and a line that is only a limit and its reset ("Weekly
+ * token limit · resets 7pm").
+ */
+const NAMED_LIMITS = [
+  /\byou(?:'|\u2019)?ve (?:hit|reached) your\b[^.\n]{0,40}\blimit\b/iu,
+  new RegExp(
+    String.raw`^\s*(?:\w*Error:\s*)?(?:[\w-]+ ){1,4}limit\s*[∙·•|]\s*(?:resets?|try again)\s+${TIME_WORD}`,
+    "imu",
+  ),
+];
+/** A limit of how much at once is none, unless it is a plan's: its window or its reset says so. */
+const AT_ONCE = /\b(?:rate|requests?|concurren\w*|tokens?|output|context)\b/iu;
+const PLAN_WINDOW =
+  /\b(?:(?:5|five)[- ]hour|session|daily|weekly|monthly)\b[^.\n]{0,40}\blimit\b/iu;
+const PAST_PLAN = /\bout of (?:extra usage|usage credits|usage)\b/iu;
+const HOURS_AWAY_MS = 3_600_000;
+const hoursAway = (resetAt: Date | null, now: Date): boolean =>
+  resetAt !== null && resetAt.getTime() - now.getTime() >= HOURS_AWAY_MS;
+
 /** A 429 or rate_limit counts only with a quota word or a long wait. */
 const RATE_LIMIT =
   /\brate_limit(?:_error)?\b|"type":\s*"rate_limit|\bstatus(?:code)?["':\s]+429\b|^\s*(?:\w+Error:\s*)?429\b/imu;
@@ -206,7 +224,10 @@ const providerIn = (text: string): string | null => {
 export const parseUsageLimit = (text: string, now: Date = new Date()): UsageLimit | null => {
   if (!text || text.length > 20_000) return null;
   const resetAt = resetFrom(text, now);
-  const limit = LIMIT_PATTERNS.some((pattern) => pattern.test(text));
+  const named = NAMED_LIMITS.map((pattern) => pattern.exec(text)?.[0]).find(Boolean);
+  const limit =
+    LIMIT_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (!!named && (!AT_ONCE.test(named) || PLAN_WINDOW.test(named) || hoursAway(resetAt, now)));
   const longRateLimit =
     RATE_LIMIT.test(text) && resetAt !== null && resetAt.getTime() - now.getTime() >= LONG_WAIT_MS;
   if (!limit && !longRateLimit) return null;
@@ -246,7 +267,8 @@ export type HostLimit = Omit<Scope, "model" | "resetKnown"> & {
  * Mark the provider of a usage limit in `text` exhausted. `model` is the model
  * that ran (its provider wins over one the text names); `host` resolves a bare
  * model name; `said` is what the host itself says of the limit, whatever the
- * wording of the text (empty: only that it is one; false: that it is none), and `retryAfterMs` is the wait it gave, used
+ * wording of the text (empty: only that it is one; false: another fault, so only
+ * a text that names a plan's window, a reset hours away or extra usage counts), and `retryAfterMs` is the wait it gave, used
  * when the text names no reset. Null when this is no usage limit or names no
  * provider.
  */
@@ -262,12 +284,13 @@ export const recordUsageLimit = (
   },
 ): LimitSeen | null => {
   const now = context.now ?? new Date();
-  if (context.said === false) return null;
   const limit =
     parseUsageLimit(text, now) ??
     (context.said ? { provider: providerIn(text), resetAt: null } : null);
   if (!limit) return null;
-  const { family: saidFamily, resetAt: saidReset, reason: words, ...said } = context.said ?? {};
+  const isPlan = PLAN_WINDOW.test(text) || PAST_PLAN.test(text) || hoursAway(limit.resetAt, now);
+  if (context.said === false && !isPlan) return null;
+  const { family: saidFamily, resetAt: saidReset, reason: words, ...said } = context.said || {};
   const resetAt =
     (saidReset && saidReset > now ? saidReset : null) ??
     limit.resetAt ??
