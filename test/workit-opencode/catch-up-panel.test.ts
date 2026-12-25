@@ -59,6 +59,7 @@ const FULL = {
     { item: "a1b2c3d4e5f6", text: "Release 2.4.0?", recommend: "yes, today", via: "list" },
     { item: "b1b2c3d4e5f6", text: "Change the lab password", via: "text", piece: "storage" },
   ],
+  elsewhere: [],
   expired: [],
   settled: [],
   done: {

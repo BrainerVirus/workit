@@ -312,10 +312,16 @@ const HOOK_ENTRIES = [
 // plus 2 KiB.
 // All five (#1369, #1371, #1373, #1372 and #1375, 2026-12-24, Bun 1.4.5) together take Claude Code's bundle,
 // now the largest, to 807,376 B and core run to 793,802 B. The ceiling is the largest plus 2 KiB.
+// What only the mod asks has files of its own (dist/catch-up.js, dist/requests.js; 2026-12-25, Bun 1.4.5):
+// Claude Code's bundle goes from 808,026 B to 790,973 B, and core run, now the largest, is 794,256 B.
+// The ceiling ratchets down to that plus 2 KiB.
+// What waits in other sessions (2026-12-25, Bun 1.4.5): who typed where, the line in three languages, and a
+// session's own questions after another window showed the catch-up take core run to 796,928 B (+2,672 B). The
+// ceiling is that plus 2 KiB. With the last heads of the five and what tells each question in one window
+// alone, core run is 797,970 B; the ceiling is that plus 2 KiB.
 // The mask tells a value from a word that describes (2026-12-25, Bun 1.4.5): its rule and the describing
-// words of three languages (forge/redact.ts) take Claude Code's bundle from 807,376 B to 816,256 B
-// (+8,880 B) and core run to 802,682 B. The ceiling is the largest plus 2 KiB.
-const BUDGET = 818_304;
+// words of three languages (forge/redact.ts) take core run to 806,849 B (+8,879 B). The ceiling is that plus 2 KiB.
+const BUDGET = 808_897;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
