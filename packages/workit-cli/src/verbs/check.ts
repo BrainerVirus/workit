@@ -58,6 +58,7 @@
 //   command passed but the evidence could not be recorded, the recording
 //   error's code (busy 4, unavailable 5) so a green run is never mistaken for
 //   recorded evidence.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -540,7 +541,8 @@ type HeavyRun = {
   lease: HeldLease | null;
   leaseReport: LeaseReport | null;
   scope: ScopeReport;
-  wrapper: string[] | null;
+  /** The prefix that starts the next run in a scope of its own name; null runs it plainly. */
+  wrapper: (() => string[]) | null;
   env: NodeJS.ProcessEnv;
 };
 
@@ -869,13 +871,24 @@ async function prepareHeavy(
       env,
     };
   }
-  const unit = `workit-check-${(lease?.record.id ?? "nolease0").slice(0, 8)}-${process.pid}`;
-  if (lease) updateLease(lease, { scope: `${unit}.scope` });
+  const name = `workit-check-${(lease?.record.id ?? randomUUID()).slice(0, 8)}-${process.pid}`;
+  const scope = {
+    unit: `${name}.scope`,
+    memoryMax: settings.memoryMax,
+    cpuQuota: settings.cpuQuota,
+  };
+  let runs = 0;
   return {
     lease,
     leaseReport,
-    scope: { unit: `${unit}.scope`, memoryMax: settings.memoryMax, cpuQuota: settings.cpuQuota },
-    wrapper: scopePrefix(unit, settings),
+    scope,
+    wrapper: () => {
+      runs += 1;
+      const unit = runs === 1 ? name : `${name}-${runs}`;
+      scope.unit = `${unit}.scope`;
+      if (lease) updateLease(lease, { scope: scope.unit });
+      return scopePrefix(unit, settings);
+    },
     env,
   };
 }
@@ -1394,7 +1407,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           // The check's group keeps the lease held if workit itself is killed.
           ...(lease ? { onSpawn: (pid: number) => recordGroup(lease, pid) } : {}),
         }),
-      heavy?.wrapper ?? null,
+      heavy?.wrapper?.() ?? null,
       options.full
         ? { onStdout: beat(io.json ? io.stderr : io.stdout), onStderr: beat(io.stderr) }
         : // One bounded writer (below) is the only path from the child to the agent.
@@ -1404,6 +1417,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
               stderrTail = (stderrTail + text).slice(-STDERR_KEEP_CHARS);
             }),
           },
+      heavy?.wrapper ?? undefined,
     );
     if (heavy && scoped.fallback) {
       io.stderr(

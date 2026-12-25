@@ -49,10 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - More limits are noticed, also when your own session hits them: on OpenCode the limits of OpenCode Go, of the free models, of ChatGPT and of a workspace or model budget, in Claude Code "out of extra usage" and "out of usage credits". The next worker then goes to a model that has room. While OpenCode Go is active on your account its free models do not run, so Workit leaves them out and says why
 - `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
 - A token, a password or a code in a recorded next step, a title, a branch or a name no longer shows in the catch-up, the panel, `workit handoff` or the recap, also not from older rows. Tokens of YouTrack, SonarQube, Hugging Face, PyPI, DigitalOcean and SendGrid are known too
-- What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides an ordinary word behind "key", "token" or "pin" ("API key: per user or per team?")
 - After a compaction the agent sees the questions asked last first; older ones no longer push new ones out. An old next step no longer stands as the next one once work went on, and what was worked on last stands there as a fact
 - After a compaction the agent also knows its open pull requests in other repositories, and in a folder without git which helpers and commands still run (OpenCode)
 - Two questions with different recommendations, such as "A" and "B", no longer share a row, and a row has at most six questions, so that none is closed unseen
+- What Workit keeps of an agent's words masks a password after "is:" ("the password is: …"), and no longer hides an ordinary word in a question, an error or a task ("Which password rule do you want?", "The pin is wrong", "API key: per user or per team?"), in English, Spanish and Portuguese. A plain word behind "password" or "pin" is masked where the sentence hands it over ("the password is …", "use password …", "user ana, password …"); behind "token" or "key" only what looks like a secret, is quoted or stands after `:` or `=`. Tokens of Shopify and Google OAuth are masked too
+- A heavy check on a machine with one core, or pinned to one, gets that core instead of 1% of it, and one whose systemd scope name is taken starts under another name
 
 ### Changed
 

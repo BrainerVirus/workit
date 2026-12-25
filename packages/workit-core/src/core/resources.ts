@@ -265,8 +265,9 @@ function resolveWith(
   host: HostShape,
 ): { settings: ResourceSettings; warnings: string[]; budget: Budget } {
   let memory = Math.floor(host.totalMemBytes * DEFAULT_MEMORY_SHARE);
+  // Never under one core: a machine with one would run a check at 1%.
   let cpu = Math.max(
-    1,
+    100,
     Math.min(
       Math.round(host.cpus * DEFAULT_CPU_SHARE * 100),
       (host.cpus - reserveCores(host.cpus)) * 100,
@@ -2220,6 +2221,8 @@ export async function runScoped(
   run: (wrapper: readonly string[] | null, sinks: Sinks) => Promise<CheckRun>,
   wrapper: readonly string[] | null,
   sinks: Sinks,
+  /** The wrapper with a new unit name, for one more try when systemd says the first name is taken. */
+  renamed?: () => readonly string[],
 ): Promise<{ result: CheckRun; fallback: string | null }> {
   if (!wrapper) return { result: await run(null, sinks), fallback: null };
   let state = "deciding" as "deciding" | "passing" | "held";
@@ -2254,8 +2257,10 @@ export async function runScoped(
     result.exitCode !== 0 &&
     lines.length === 1 &&
     SCOPE_START_FAILURE.test(lines[0])
-  )
+  ) {
+    if (renamed && /was already loaded/u.test(lines[0])) return runScoped(run, renamed(), sinks);
     return { result: await run(null, sinks), fallback: lines[0] };
+  }
   flush();
   return { result, fallback: null };
 }
