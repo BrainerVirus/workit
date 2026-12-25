@@ -43,7 +43,7 @@ import path from "node:path";
 import { requireGrant, type GrantDecision } from "./autonomy";
 import { pushTarget } from "./core/remotes";
 import { isProtectedTarget } from "./core/branch";
-import { gitKeepingChangelog } from "./core/changelog-merge";
+import { gitKeepingChangelog, ownMergeLine } from "./core/changelog-merge";
 import { dropRef, pruneStale } from "./core/cleanup";
 import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
 import {
@@ -279,7 +279,7 @@ const trackedDirt = (dir: string): boolean => {
 };
 
 export type RestackOutcome =
-  | { ok: true; head: string }
+  | { ok: true; head: string; note?: string }
   | {
       ok: false;
       conflict: boolean;
@@ -332,7 +332,7 @@ function gitRestack(
       };
   }
   const at = dir;
-  const { run } = gitKeepingChangelog(
+  const { run, own } = gitKeepingChangelog(
     at,
     (config) =>
       gitRun(
@@ -376,7 +376,7 @@ function gitRestack(
   if (!owner) gitRun(cwd, ["worktree", "remove", "--force", dir]);
   const head = branchTip(cwd, input.branch);
   return head
-    ? { ok: true, head }
+    ? { ok: true, head, ...(own.length ? { note: `${input.branch}: ${ownMergeLine(own)}` } : {}) }
     : {
         ok: false,
         conflict: false,
@@ -2417,6 +2417,7 @@ export function syncStack(
               );
         }
         newTip = rebased.head;
+        if (rebased.note) outcome.notes.push(rebased.note);
         step.restack = { from, onto: parentTip, head: newTip, carried: null };
       }
     }

@@ -62,7 +62,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
         );
       }
       // Exit 1 is git's "conflict": the markers are already in <ours>.
-      if (merged.code !== 0)
+      if (merged.lost !== undefined)
+        io.stderr(
+          `workit: changelog conflict: Workit's merge would lose or repeat the line "${merged.lost}", so the file holds git's own merge; look whether each new entry is under [Unreleased]\n`,
+        );
+      else if (merged.code !== 0)
         io.stderr("workit: changelog conflict: both sides changed the same text\n");
       return merged.code;
     } catch (error) {

@@ -1,5 +1,5 @@
 // `workit changelog check [--fix]`: an entry under a release that did not ship
-// it, or one that a release shipped and [Unreleased] still has. Local only: the
+// it, one that a release shipped and the file lost, or that [Unreleased] still has. Local only: the
 // file and the repo's tags. Exit 1 when something is wrong or cannot be checked.
 import {
   findingLine,
@@ -11,10 +11,8 @@ import { parseFlags, usage } from "./forge-common";
 
 const CHECK_USAGE = "workit changelog check [--fix] [--path CHANGELOG.md] [--tag-prefix <prefix>]";
 
-const mendedLine = (file: string, { kind, title, version }: ChangelogFinding): string =>
-  kind === "repeated"
-    ? `${file}: took "${title}" out of [Unreleased]; it is in [${version}]`
-    : `${file}: moved "${title}" from [${version}] to [Unreleased]`;
+const mendedLine = (file: string, { title, version, belongs }: ChangelogFinding): string =>
+  `${file}: moved "${title}" from [${version}] to [${belongs ?? "Unreleased"}]`;
 
 export function runCheck(argv: string[], io: Io): number {
   const flags = parseFlags(argv, { path: "value", "tag-prefix": "value", fix: "boolean" });
@@ -40,7 +38,7 @@ export function runCheck(argv: string[], io: Io): number {
       io,
       fail("failed", findings.map((one) => findingLine(path, one)).join("\n"), {
         data: { path, tagPrefix, tags, findings, mended },
-        ...(findings.some((one) => one.certain && one.kind !== "no-release")
+        ...(findings.some((one) => one.certain)
           ? { unblock: "workit changelog check --fix  # then commit the changelog" }
           : {}),
       }),

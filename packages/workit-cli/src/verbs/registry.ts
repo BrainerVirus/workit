@@ -1367,7 +1367,7 @@ export const VERBS: readonly VerbEntry[] = [
         name: "check",
         usage: "workit changelog check [--fix] [--path CHANGELOG.md] [--tag-prefix <prefix>]",
         summary:
-          "Fail when a release's section has an entry that is not in the changelog at its tag, or [Unreleased] has one a release shipped word for word (for CI, with the tags fetched); --fix moves it back",
+          "Fail when a release's section has an entry that is not in the changelog at its tag, has lost one, or [Unreleased] repeats one (for CI, with the tags fetched); --fix moves what is surely misplaced",
       },
       {
         name: "merge",

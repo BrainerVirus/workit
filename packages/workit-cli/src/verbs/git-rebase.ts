@@ -4,6 +4,7 @@
 // conflict only in the workspace changelog that merges entry by entry (both
 // sides appended under Unreleased) is settled and the rebase goes on (#791).
 // The engine lives in core (forge/merge-rebase-onto.ts), shared with `pr merge`.
+import { ownMergeLine } from "@workit-dev/core/src/core/changelog-merge";
 import { rebaseOnto, type RebaseOutcome } from "@workit-dev/core/src/forge/merge-rebase-onto";
 import { emit, ok, type Io } from "../output";
 import { forgeFail } from "./forge-common";
@@ -29,6 +30,7 @@ export function rebase(onto: string | null, io: Io): number {
                 `changelog: kept both sides' Unreleased entries in ${data.changelogMerged.join(", ")}`,
               ]
             : []),
+          ...(data.changelogOwn.length ? [ownMergeLine(data.changelogOwn)] : []),
           ...(data.recorded && "error" in data.recorded
             ? [`ledger: not recorded (${data.recorded.error})`]
             : []),

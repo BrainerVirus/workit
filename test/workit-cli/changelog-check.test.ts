@@ -79,7 +79,7 @@ test("Given a new entry under a release whose tag does not have it, When it is c
   const red = await check();
   expect(red.code).toBe(1);
   expect(red.stderr).toContain(
-    'CHANGELOG.md:14 "brand new" is under [1.1.0], but release 1.1.0 does not have it. It belongs under [Unreleased], Fixed. Fix: workit changelog check --fix',
+    'CHANGELOG.md:14 "brand new" is under [1.1.0], but release 1.1.0 does not have it. It belongs under [Unreleased], Fixed. Fix: workit changelog check --fix. If it is meant so, put this line under the heading of [1.1.0]: <!-- corrected 1.1.0: 1 new, 0 gone -->',
   );
   const fixed = await check("--fix");
   expect(fixed.code).toBe(0);
@@ -93,7 +93,6 @@ test.each([
   ["every entry corrected", file("", ["- beta!", "- delta!"], ["- alpha!"])],
   ["an entry moved back to Unreleased", file("### Fixed\n\n- delta\n\n", ["- beta"])],
   ["an entry moved to another group", file("", ["- beta"], ["- alpha", "- delta"])],
-  ["a released entry taken out", file("", ["- beta"])],
   ["a new entry under Unreleased", file("### Fixed\n\n- new\n\n", ["- beta", "- delta"])],
 ])("Given %s, When it is checked, Then it passes", async (_name, text) => {
   releases();
@@ -114,7 +113,7 @@ test("Given a correction and a new entry in one group, When it is checked, Then 
   expect(read()).toBe(text);
 });
 
-test("Given text of a release that is still in Unreleased word for word, When it is checked, Then it fails, and --fix takes it out there", async () => {
+test("Given text of a release that is still in Unreleased word for word, When it is checked, Then it fails naming it, and --fix leaves it to a person", async () => {
   releases();
   const intro = "Read this first.\n\n";
   write(file(intro, ["- beta", "- delta"]).replace("### Added", `${intro}### Added`));
@@ -123,9 +122,9 @@ test("Given text of a release that is still in Unreleased word for word, When it
   const red = await check();
   expect(red.code).toBe(1);
   expect(red.stderr).toContain('CHANGELOG.md:5 "Read this first." is under [Unreleased]');
-  expect((await check("--fix")).code).toBe(0);
-  expect(read().match(/Read this first/gu)).toHaveLength(1);
-  expect(read()).toContain("## [1.1.0] - 2026-02-01\n\nRead this first.\n");
+  const before = read();
+  expect((await check("--fix")).code).toBe(1);
+  expect(read()).toBe(before);
 });
 
 test("Given a checkout without the release tags, When it is checked, Then it fails and says how to get them", async () => {
@@ -151,4 +150,100 @@ test("Given a changelog without any release, When it is checked, Then it passes 
   git("init", "-q", "-b", "main");
   write("# Changelog\n\n## [Unreleased]\n\n### Added\n\n- alpha\n");
   expect((await check()).code).toBe(0);
+});
+
+/** Fails without the line the finding prints, passes with it, and --fix moves nothing. */
+const needsAccepting = async (text: string, counts: string) => {
+  write(text);
+  const red = await check("--fix");
+  expect(red.code).toBe(1);
+  expect(read()).toBe(text);
+  const line = `<!-- corrected 1.1.0: ${counts} -->`;
+  expect(red.stderr).toContain(line);
+  const heading = "## [1.1.0] - 2026-02-01\n";
+  const accepted = text.replace(heading, `${heading}\n${line}\n`);
+  write(accepted);
+  expect(await check()).toMatchObject({ code: 0, stderr: "" });
+  return { red, accepted };
+};
+
+test.each([
+  ["an entry split in two", file("", ["- beta one", "- beta two", "- delta"]), "2 new, 1 gone"],
+  [
+    "an introduction written later",
+    file("", ["- beta", "- delta"]).replace("### Added", "Read this.\n\n### Added"),
+    "1 new, 0 gone",
+  ],
+  [
+    "a corrected entry in another group",
+    file("", ["- beta"], ["- alpha", "- delta, better"]),
+    "1 new, 1 gone",
+  ],
+])(
+  "Given %s, When it is checked, Then --fix moves nothing and the printed line accepts it",
+  async (_name, text, counts) => {
+    releases();
+    await needsAccepting(text, counts);
+  },
+);
+
+test("Given a released entry that was deleted and accepted, When a new entry lands in its group, Then the check still finds it", async () => {
+  releases();
+  const { red, accepted } = await needsAccepting(file("", ["- beta"]), "0 new, 1 gone");
+  expect(red.stderr).toContain('"delta" (Fixed) was shipped in 1.1.0 and is no longer in the file');
+  write(accepted.replace("- beta\n", "- beta\n- brand new\n"));
+  const again = await check();
+  expect(again.code).toBe(1);
+  expect(again.stderr).toContain('"brand new" is under [1.1.0]');
+});
+
+test("Given an entry of an older release under a newer one, When it is checked, Then it fails naming the older one, and --fix moves it there", async () => {
+  releases();
+  write(
+    file("", ["- beta", "- delta", "- first"]).replace(
+      "### Fixed\n\n- first\n",
+      "### Added\n\n- zero\n",
+    ),
+  );
+  // 1.0.0 shipped both.
+  const both = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- zero\n\n### Fixed\n\n- first\n";
+  const now = read();
+  write(both);
+  git("commit", "-q", "-am", "1.0.0 again");
+  git("tag", "-f", "v1.0.0");
+  write(`${both.replace("### Added", "### Added\n\n- alpha")}- beta\n- delta\n`);
+  git("commit", "-q", "-am", "1.1.0 again");
+  git("tag", "-f", "v1.1.0");
+  write(now);
+  const red = await check();
+  expect(red.code).toBe(1);
+  expect(red.stderr).toContain(
+    '"first" is under [1.1.0], but release 1.0.0 shipped it. It belongs under [1.0.0], Fixed',
+  );
+  expect((await check("--fix")).code).toBe(0);
+  expect(read()).toEndWith("### Added\n\n- zero\n\n### Fixed\n\n- first\n");
+});
+
+test("Given a release whose tag has no changelog, When it is checked, Then one clear line says so and how to accept it", async () => {
+  releases();
+  git("rm", "-q", "--cached", "CHANGELOG.md");
+  git("commit", "-q", "-m", "no changelog");
+  git("tag", "-f", "v1.1.0");
+  const { red } = await needsAccepting(file("", ["- beta", "- delta"]), "3 new, 0 gone");
+  expect(red.stderr).toContain(
+    "the tag of release 1.1.0 has no CHANGELOG.md, so its entries cannot be compared",
+  );
+});
+
+test("Given headings without brackets, When checked, Then they are read; and one in another form is named as unreadable", async () => {
+  releases();
+  const bare = (text: string) => text.replace(/^## \[(\d.*?)\]/gmu, "## $1");
+  write(bare(file("", ["- beta", "- delta"])));
+  expect((await check("--tag-prefix", "v")).code).toBe(0);
+  write(bare(file("", ["- beta", "- brand new", "- delta"])));
+  expect((await check("--tag-prefix", "v")).stderr).toContain('"brand new" is under [1.1.0]');
+  write(file("", ["- beta"]).replace("## [1.1.0]", "## v1.1.0"));
+  const odd = await check("--tag-prefix", "v");
+  expect(odd.code).toBe(1);
+  expect(odd.stderr).toContain("CHANGELOG.md:5: not checked: this release heading cannot be read");
 });

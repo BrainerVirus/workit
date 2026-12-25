@@ -13,7 +13,8 @@
 // new main, so the PR cannot get old. It never replaces a commit that someone
 // else put on that branch.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { TAG_PREFIX } from "../packages/workit-core/scripts/analyze-release-scope";
 import { syncManifests } from "../packages/workit-core/scripts/sync-release-manifests";
@@ -147,18 +148,23 @@ function openPr(dryRun: boolean): void {
   const branch = `chore/after-${version}`;
   const subject = subjectOf(version);
   const dir = path.join(worktreeRoot(REPO), `after-${version}`);
+  if (dryRun) return tryOut(REPO, version);
   const tip = ownRemoteTip(REPO, branch, subject);
+  const before = git(REPO, "for-each-ref", "--format=%(objectname)", `refs/heads/${branch}`);
   // Without --force: a worktree with changes in it stays, and the command stops.
   if (existsSync(dir)) git(REPO, "worktree", "remove", dir);
   git(REPO, "worktree", "add", "--quiet", "--no-track", "-B", branch, dir, "origin/main");
   let committed = false;
   try {
-    committed = commitAfter(dir, version, dryRun);
+    const files = changeAll(dir, version);
+    if (files.length) workit(dir, ["git", "commit", "--message", subject, "--", ...files]);
+    committed = files.length > 0;
   } finally {
     // Until the commit there is only this command's own work in it.
     if (!committed) {
       git(REPO, "worktree", "remove", "--force", dir);
-      git(REPO, "branch", "-D", branch);
+      if (before) git(REPO, "branch", "--force", branch, before);
+      else git(REPO, "branch", "-D", branch);
     }
   }
   if (!committed) return;
@@ -174,23 +180,36 @@ function openPr(dryRun: boolean): void {
   );
 }
 
-/** Makes the commit in `dir`; false when there is nothing to do, or for a dry run. */
-function commitAfter(dir: string, version: string, dryRun: boolean): boolean {
+/** What the command would change, tried in a throwaway checkout: no branch or worktree of yours is touched. */
+export function tryOut(
+  root: string,
+  version: string,
+  change: (dir: string, version: string) => string[] = changeAll,
+): void {
+  const scratch = mkdtempSync(path.join(os.tmpdir(), "workit-after-release-"));
+  const dir = path.join(scratch, "main");
+  try {
+    git(root, "worktree", "add", "--quiet", "--detach", dir, "origin/main");
+    const files = change(dir, version);
+    if (files.length)
+      console.log(`would change ${files.length} files on main:\n${git(dir, "diff", "--stat")}`);
+  } finally {
+    if (existsSync(dir)) git(root, "worktree", "remove", "--force", dir);
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Makes every change in `dir`; the files changed, none when there is nothing to do. */
+function changeAll(dir: string, version: string): string[] {
   if (!behindRelease(dir)) {
     console.log(`main is up to date with release ${version}; nothing to do`);
-    return false;
+    return [];
   }
   bringUpToDate(dir, version);
   // The lockfile names the workspace versions, and the hooks need the install.
   run(dir, "bun", ["install"]);
   run(dir, "bun", ["run", "write:budget"]);
-  const files = git(dir, "diff", "--name-only").split("\n").filter(Boolean);
-  if (dryRun) {
-    console.log(`would change ${files.length} files on main:\n${git(dir, "diff", "--stat")}`);
-    return false;
-  }
-  workit(dir, ["git", "commit", "--message", subjectOf(version), "--", ...files]);
-  return true;
+  return git(dir, "diff", "--name-only").split("\n").filter(Boolean);
 }
 
 if (import.meta.main) {

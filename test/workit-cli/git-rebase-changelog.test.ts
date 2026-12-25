@@ -184,3 +184,37 @@ test("Given a merge where the changelog's released text and another file conflic
   expect(changelog(repo)).toContain("<<<<<<< ours\n- first, mine\n=======\n- first, theirs\n");
   expect(changelog(repo)).toContain("- two\n- one\n");
 });
+
+// Each side moved the entry to another group: the driver would keep it twice.
+const inGroup = (group: string) =>
+  `# Changelog\n\n## [Unreleased]\n\n${["Added", "Changed", "Deprecated", "Fixed"]
+    .map((one) => `### ${one}\n\n- ${one} one\n- ${one} two\n${one === group ? "- moved\n" : ""}\n`)
+    .join("")}## [1.0.0] - 2026-01-01\n\n### Added\n\n- first\n`;
+
+test.each([["rebase"], ["merge"]])(
+  "Given a changelog where the driver's result would repeat a line, When workit git %s runs, Then git's own merge is kept and the output says so",
+  async (verb) => {
+    const repo = setup();
+    repo.write("CHANGELOG.md", inGroup("Added"));
+    repo.git("commit", "-q", "-am", "docs: before");
+    repo.git("push", "-q", "origin", "main");
+    slice(repo, "feature/one", { "CHANGELOG.md": inGroup("Fixed") });
+    slice(repo, "feature/two", { "CHANGELOG.md": inGroup("Changed") });
+    land(repo, "feature/one");
+    const own = spawnSync("git", ["merge-tree", "--write-tree", "feature/one", "feature/two"], {
+      cwd: repo.cwd,
+      encoding: "utf8",
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(own.status).toBe(0);
+    repo.git("switch", "-q", "feature/two");
+    const result = await run(["git", verb], repo.cwd);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("changelog: kept git's own merge of CHANGELOG.md");
+    expect(result.stdout).not.toContain("kept both sides'");
+    expect(changelog(repo).trim()).toBe(
+      repo.git("show", `${own.stdout.trim()}:CHANGELOG.md`).trim(),
+    );
+  },
+);

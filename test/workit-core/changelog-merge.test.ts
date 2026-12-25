@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mergeChangelogFiles } from "@/packages/workit-core/src/core/changelog-merge";
+import { lineAstray, mergeChangelogFiles } from "@/packages/workit-core/src/core/changelog-merge";
 import { movedEntries, rollChangelog } from "@/packages/workit-core/src/core/changelog-roll";
 
 const dirs: string[] = [];
@@ -371,4 +371,118 @@ test("Given entries without a group, When both sides add one, Then both are kept
   const { code, text } = merge(doc("- a\n\n"), doc("- a\n- b\n\n"), doc("- c\n- a\n\n"));
   expect(code).toBe(0);
   expect(text).toBe(doc("- a\n- b\n- c\n\n"));
+});
+
+test("Given two entries with one first line, When they are merged with another change in either direction, Then both are kept", () => {
+  const two = "- Updated dependencies:\n  - react\n- Updated dependencies:\n  - ink\n";
+  const base = doc("### Changed\n\n- old\n\n");
+  const added = doc(`### Changed\n\n- old\n${two}\n`);
+  const other = doc("### Changed\n\n- old\n- Updated dependencies:\n  - zod\n\n");
+  for (const [ours, theirs] of [
+    [added, other],
+    [other, added],
+    [roll(base), added],
+    [added, roll(base)],
+  ]) {
+    const { code, text } = merge(base, ours, theirs);
+    expect(code).toBe(0);
+    expect(text).toContain("  - react\n");
+    expect(text).toContain("  - ink\n");
+  }
+});
+
+test("Given a result that lost, doubled or invented a line, Then lineAstray names it, and a removal by one side is none", () => {
+  const [base, ours, theirs] = ["a\nb\n", "a\nb\nc\n", "b\n"];
+  expect(lineAstray(base, ours, theirs, "b\nc\n")).toBeNull();
+  expect(lineAstray(base, ours, theirs, "b\n")).toBe("c");
+  expect(lineAstray(base, ours, theirs, "a\nb\nc\n")).toBe("a");
+  expect(lineAstray(base, ours, theirs, "b\nb\nc\n")).toBe("b");
+  expect(lineAstray(base, ours, theirs, "b\nc\nx\n")).toBe("x");
+});
+
+// Changelogs as projects write them: the merge is right, or it is a conflict.
+test("Given random changelogs with equal first lines, labelled parts, tables and numbered lists, When merged in either direction, Then no line is lost or doubled, new entries stay in their part, and both directions agree", () => {
+  let clean = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const pick = random(seed);
+    const label = [(n: string) => `#### ${n}`, (n: string) => `**${n}**`, null][pick(3)];
+    const odd = ["", "", "", "| a | b |\n| - | - |\n| 1 | 2 |\n\n", "1. one\n2. two\n\n"][pick(5)];
+    let n = 0;
+    const entry = (who: string) =>
+      pick(2) ? `- Updated dependencies:\n  - ${who} ${n++}` : `- ${who} ${n++}`;
+    type Part = { name: string | null; entries: string[] };
+    const groups = ["Added", "Fixed"].map((group) => ({
+      group,
+      parts: (label ? ["core", "cli"] : [null]).map((name): Part => ({
+        name,
+        entries: Array.from({ length: 1 + pick(3) }, () => entry("old")),
+      })),
+    }));
+    const print = (extra: Map<string, string[]> = new Map()) =>
+      doc(
+        groups
+          .map(({ group, parts }) => {
+            const body = parts.map(({ name, entries }) => {
+              const all = [...entries, ...(extra.get(`${group}/${name}`) ?? [])];
+              return `${name && label ? `${label(name)}\n\n` : ""}${all.join("\n")}\n\n`;
+            });
+            return `### ${group}\n\n${body.join("")}${group === "Fixed" ? odd : ""}`;
+          })
+          .join(""),
+      );
+    const more = (who: string) => {
+      const extra = new Map<string, string[]>();
+      for (let i = 0; i <= pick(2); i++) {
+        const { group, parts } = groups[pick(2)];
+        const key = `${group}/${parts[pick(parts.length)].name}`;
+        extra.set(key, [...(extra.get(key) ?? []), entry(who)]);
+      }
+      return extra;
+    };
+    const base = print();
+    const mine = more("mine");
+    const added = print(mine);
+    const other = pick(2) ? roll(base) : print(more("theirs"));
+    const [one, two] = [merge(base, added, other), merge(base, other, added)];
+    expect([seed, one.lost, two.lost]).toEqual([seed, undefined, undefined]);
+    expect([seed, one.code]).toEqual([seed, two.code]);
+    for (const { code, text } of [one, two]) {
+      // No conflict is hidden, and no text is lost in one.
+      expect([seed, text.includes("<<<<<<<")]).toEqual([seed, code === 1]);
+      expect([seed, lineAstray(base, added, other, text, code === 0)]).toEqual([seed, null]);
+      if (code === 1) continue;
+      clean++;
+      const unreleased = unreleasedOf(text).split(/^## \[1\.1\.0\]/mu)[0];
+      for (const [key, entries] of mine) {
+        const [group, name] = key.split("/");
+        const inGroup = unreleased.split(`### ${group}\n`)[1]?.split("\n### ")[0] ?? "";
+        const part = label
+          ? (inGroup.split(`${label(name)}\n`)[1]?.split(/^(?:####|\*\*)/mu)[0] ?? "")
+          : inGroup;
+        for (const fresh of entries)
+          expect([seed, key, part]).toEqual([seed, key, expect.stringContaining(fresh)]);
+      }
+    }
+  }
+  // Most of them need nobody.
+  expect(clean).toBeGreaterThan(200);
+});
+
+test("Given releases without brackets, When both sides add an entry, Then the old releases stay as they were", () => {
+  const old = "## 1.0.0\n\n### Added\n\n- first\n\n## 0.9.0\n\n### Added\n\n- zero\n";
+  const bare = (entries: string) => `# C\n\n## [Unreleased]\n\n### Added\n\n${entries}\n${old}`;
+  const { code, text } = merge(bare("- a\n"), bare("- a\n- b\n"), bare("- a\n- c\n"));
+  expect(code).toBe(0);
+  expect(text).toBe(bare("- a\n- b\n- c\n"));
+});
+
+test("Given a result that would repeat a line, When the driver runs, Then it is a conflict that names the line, and the file holds git's own merge", () => {
+  const at = (added: string, changed: string, fixed: string) =>
+    doc(
+      `### Added\n\n- a\n- aa\n${added}\n### Changed\n\n- c\n- cc\n${changed}\n### Security\n\n- s\n- ss\n\n### Fixed\n\n- f\n- ff\n${fixed}\n`,
+    );
+  const [base, ours, theirs] = [at("- x\n", "", ""), at("", "- x\n", ""), at("", "", "- x\n")];
+  const result = merge(base, ours, theirs);
+  expect(result).toMatchObject({ code: 1, lost: "- x" });
+  expect(result.text).toBe(at("", "- x\n", "- x\n"));
 });

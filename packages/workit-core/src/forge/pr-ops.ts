@@ -547,6 +547,8 @@ export type MergeOutcome = {
   head: string;
   method: MergeMethod;
   mergeSha: string | null;
+  /** Changelogs the forge merged that could not be compared: Workit's own merge was not safe. */
+  changelogUnsure?: string[];
   /**
    * `required`: the gate asked for a verdict (false under lane none or a
    * bypass); `accepted`: an accepted independent verdict covers the head;
@@ -1308,6 +1310,7 @@ export async function mergePullRequest(
     );
   let check: ReturnType<typeof checkVerdictsCovered>;
   let gate: ReturnType<typeof prLaneGate>;
+  let changelogUnsure: string[] = [];
   try {
     // The forge merges the changelog without the driver, and can put a new entry
     // under a version a roll made without any conflict (#1398).
@@ -1322,6 +1325,7 @@ export async function mergePullRequest(
         `${misplaced.unblock}  # then: ${again}`,
         { reason: "changelog_unchecked" },
       );
+    changelogUnsure = misplaced.unsure ?? [];
     if (misplaced.files.length) {
       const why = `changelog_misplaced: ${misplacedLine(misplaced.files, doc.base)}`;
       const refusal: MergeRefusal = { reason: "changelog_misplaced" };
@@ -1655,6 +1659,7 @@ export async function mergePullRequest(
       method: input.method,
       mergeSha: merged.data.mergeSha,
       verdict,
+      ...(changelogUnsure.length ? { changelogUnsure } : {}),
       unverified,
       othersPr,
       unreported,

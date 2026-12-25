@@ -9,6 +9,7 @@ import {
   mergeIn,
   type MergeInOutcome,
 } from "@workit-dev/core/src/git/merge-in";
+import { ownMergeLine } from "@workit-dev/core/src/core/changelog-merge";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { emit, ok, type Io } from "../output";
 import { forgeFail, parseFlags, usage } from "./forge-common";
@@ -28,6 +29,7 @@ const lines = (data: MergeInOutcome): string[] => {
       : `merged ${data.base} (${short(data.baseSha)}) into ${data.branch}: ${short(data.head)} ${data.commit?.message.split("\n", 1)[0] ?? ""}`.trimEnd();
   return [
     head,
+    ...(data.changelogOwn?.length ? [ownMergeLine(data.changelogOwn)] : []),
     ...(data.commit?.notes ?? []).map((note) => `note: ${note}`),
     ...(data.commit && "error" in data.commit.recorded
       ? [`ledger: not recorded (${data.commit.recorded.error})`]

@@ -1,15 +1,17 @@
 // `bun run after-release` (#1398): what main lacks of the newest release, the
 // roll with the manifests, and the branch it may replace. Temp repos with a
 // bare origin; the push and the PR are the CLI's own verbs, tested there.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { SYNC_MANIFEST_PATHS } from "@/packages/workit-core/scripts/sync-release-manifests";
-import { behindRelease, bringUpToDate, ownRemoteTip } from "@/scripts/after-release";
+import { behindRelease, bringUpToDate, ownRemoteTip, tryOut } from "@/scripts/after-release";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
+
+setDefaultTimeout(60_000);
 
 const roots: string[] = [];
 afterEach(() => {
@@ -53,6 +55,7 @@ const released = () => {
   commit(root, "feat: shipped");
   git(root, "tag", "workit-dev-v1.1.0");
   git(root, "push", "-q", "origin", "main");
+  git(root, "fetch", "-q", "origin");
   return root;
 };
 const commit = (root: string, subject: string) => {
@@ -90,6 +93,27 @@ test("Given a branch with only this command's commit, When it runs again, Then i
   expect(() => ownRemoteTip(root, "chore/after-1.1.0", subject)).toThrow(
     "test: follow the new version",
   );
+});
+
+test("Given an open branch and worktree for the release, When it is tried with --dry-run, Then neither is touched and nothing of the trial is left", () => {
+  const root = released();
+  const dir = path.join(path.dirname(root), "open");
+  git(root, "worktree", "add", "-q", "-b", "chore/after-1.1.0", dir, "main");
+  writeFileSync(path.join(dir, "mine.txt"), "not committed\n");
+  const state = () => [
+    git(root, "worktree", "list"),
+    git(root, "for-each-ref"),
+    git(dir, "status", "--porcelain"),
+  ];
+  const before = state();
+  const seen: string[] = [];
+  tryOut(root, "1.1.0", (at) => {
+    seen.push(at);
+    return bringUpToDate(at, "1.1.0");
+  });
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).not.toBe(dir);
+  expect(state()).toEqual(before);
 });
 
 test("Given the release's own commands and scripts, Then its last step names the command, which exists", () => {

@@ -2020,6 +2020,11 @@ async function merge(argv: string[], io: Io): Promise<number> {
           ]
         : []),
       ...(data.baseCi.note ? [data.baseCi.note] : []),
+      ...(data.changelogUnsure
+        ? [
+            `changelog: the forge merged ${data.changelogUnsure.join(", ")}, and Workit could not compare it safely; check the merged file with: workit changelog check`,
+          ]
+        : []),
       ...(data.mergeBack.length
         ? [
             `merge back: ${data.base} is the ${data.mergeBackTrack} production branch; bring it into ${data.mergeBack.join(", ")}`,

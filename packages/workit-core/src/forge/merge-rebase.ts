@@ -112,7 +112,7 @@ function driverMerges(cwd: string, base: string, head: string, file: string): bo
   const [ancestor, ours, theirs] = [show(fork.stdout.trim()), show(base), show(head)];
   if (!ancestor.ok || !ours.ok || !theirs.ok) return false;
   const merged = mergeChangelogText(ancestor.stdout, ours.stdout, theirs.stdout);
-  return !("error" in merged) && merged.clean;
+  return !("error" in merged) && merged.clean && merged.lost === undefined;
 }
 
 /** The other worktree of this repository that has `branch` checked out, or null. */
@@ -137,7 +137,9 @@ export function misplacedByForge(
   cwd: string,
   resolved: ResolvedForge,
   pr: { base: string; baseSha: string | null; head: string },
-): { ok: true; files: ForgeChangelog[] } | { ok: false; why: string; unblock: string } {
+):
+  | { ok: true; files: ForgeChangelog[]; unsure?: string[] }
+  | { ok: false; why: string; unblock: string } {
   const { base, baseSha, head } = pr;
   const ref = `refs/remotes/${resolved.baseRemote}/${base}`;
   const older = resolveRef(cwd, ref);
@@ -151,11 +153,11 @@ export function misplacedByForge(
           unblock: `git fetch ${resolved.remote} ${head}`,
         };
   if (baseSha && hasCommit(cwd, baseSha))
-    return { ok: true, files: forgeMisplaced(cwd, baseSha, head) };
+    return { ok: true, ...forgeMisplaced(cwd, baseSha, head) };
   if (older && !headChangesChangelog(cwd, older, head)) return { ok: true, files: [] };
   const fetched = fetchRefs(cwd, resolved.baseRemote, [`+refs/heads/${base}:${ref}`]);
   const tip = fetched.ok ? resolveRef(cwd, ref) : null;
-  if (tip) return { ok: true, files: forgeMisplaced(cwd, tip, head) };
+  if (tip) return { ok: true, ...forgeMisplaced(cwd, tip, head) };
   return {
     ok: false,
     why: `the PR changes the changelog, and ${resolved.baseRemote}/${base} could not be fetched to see where the forge would put its entries (${fetched.ok ? "no such branch" : fetched.error})`,

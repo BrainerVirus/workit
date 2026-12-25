@@ -62,9 +62,12 @@ export interface TagSnapshot {
   /** YYYY-MM-DD the tag was made. */
   date: string;
   keys: Set<string>;
+  /** The tag has no changelog at that path. */
+  missing?: boolean;
 }
 
-const SECTION = /^##\s+\[([^\]]+)\]/;
+/** `## [1.0.0]`, and `## 1.0.0` as changesets writes it. */
+const SECTION = /^##\s+(?:\[([^\]]+)\]|(\d+\.\d+\.\d+|unreleased)(?=\s|$))/i;
 const GROUP = /^###\s+/;
 const BULLET = /^[-*]\s+/;
 const LINK = /^\[[^\]]+\]:\s+\S/;
@@ -93,7 +96,8 @@ export function parseChangelog(text: string): ChangelogDoc {
   const sections: Section[] = [];
   for (const [index, line] of lines.slice(0, end).entries()) {
     const match = SECTION.exec(line);
-    if (match) sections.push({ name: match[1] ?? "", heading: line, start: index, raw: [line] });
+    if (match)
+      sections.push({ name: match[1] ?? match[2] ?? "", heading: line, start: index, raw: [line] });
     else if (sections.length === 0) preamble.push(line);
     else sections[sections.length - 1]?.raw.push(line);
   }
@@ -593,7 +597,7 @@ export function tagSnapshots(exec: Exec, prefix: string, file = "CHANGELOG.md"):
       keys = changelogKeys(text, sections);
       byText.set(text, keys);
     }
-    return { ...row, keys };
+    return { ...row, keys, ...(text === "" ? { missing: true } : {}) };
   });
 }
 

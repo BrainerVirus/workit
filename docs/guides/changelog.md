@@ -24,7 +24,10 @@ again changes nothing.
 ### What the driver does
 
 - Under `## [Unreleased]`, each `###` heading appears once. Entries keep ours first, then
-  theirs; an identical entry on both sides appears once.
+  theirs; an identical entry on both sides appears once. An entry is its whole text, so two
+  "Updated dependencies:" with other lines below are two entries. Parts with a label of their own
+  (`#### core`, or `**core**` alone on a line) merge by themselves; a group with a table or a
+  numbered list after its entries is merged by git, line by line.
 - An entry one side removed from the base stays removed, also when that side removed its whole
   `###` group.
 - An entry that either side moved into a `## [X.Y.Z]` section since the branches split is
@@ -41,6 +44,12 @@ again changes nothing.
 - Anything outside `## [Unreleased]` merges with git's normal three-way rules. When both sides
   edit the same released text, the driver exits 1 and leaves git's conflict markers, so
   nothing is lost silently.
+
+Before a result is used, its lines are counted against the three versions, without looking at
+entries or groups. If a line would be lost or repeated, the driver's result is thrown away: the file
+gets git's own merge, and the driver exits 1 and names the line, so a person looks. `workit git
+rebase`, `workit git merge` and `workit stack sync` go on with git's own merge and say so, and
+`workit pr merge` does not hold such a file against the forge.
 
 `workit` must be on the `PATH` of the process that runs git.
 
@@ -136,19 +145,29 @@ workit changelog check [--fix] [--path CHANGELOG.md] [--tag-prefix v]
 where it belongs and what mends it:
 
 - An entry under `## [x.y.z]` that the changelog at that release's tag does not have under any
-  heading. `--fix` moves it to the same group of `[Unreleased]`.
-- Text under `[Unreleased]` that a release has word for word. `--fix` takes it out there. A new
-  entry with the words of an old one needs words of its own, since a roll would refuse it too.
-- A version newer than the oldest release tag that has no tag. When the tags are missing or
-  cannot be read, `check` fails as well: it never passes unchecked.
+  heading, or that an older release shipped.
+- An entry the release shipped that is no longer in the file.
+- Text under `[Unreleased]` that a release has word for word. Delete it there, or, when it is new,
+  say it in other words: a roll would refuse it too.
+- A version newer than the oldest release tag that has no tag, or whose tag has no changelog. It
+  never passes unchecked: without tags, or with a release heading it cannot read (`## [1.0.0]` and
+  `## 1.0.0` are read), it fails and says so.
 
-A released entry may be corrected, moved to another group, moved back to `[Unreleased]` or
-deleted. `check` counts to tell a correction from a new entry: a correction takes the place of an
-entry that the release shipped and that is now gone from the file, a new entry replaces nothing.
-So a group of a release may hold as many unknown entries as it lost, and what follows an entry's
-first 100 characters is never compared. When one group has a correction and a new entry, `check`
-names both and `--fix` leaves them to you. It does not see a new entry in a group from which a
-released one was deleted.
+A corrected entry passes: in one group, as many unknown entries as shipped ones that are gone. What
+follows an entry's first 100 characters is not compared, and an entry may move to another group or
+back to `[Unreleased]`. Anything else that is meant (an entry split in two, a later introduction, a
+deleted entry) needs one line under the release's heading, which `check` prints ready to copy:
+
+```markdown
+## [1.2.0] - 2026-02-01
+
+<!-- corrected 1.2.0: 2 new, 1 gone -->
+```
+
+It accepts just that difference: an entry that lands there later changes the count, and is found.
+
+`--fix` moves an entry only when it is sure: a bullet that is new to the release, or an older
+release's, while everything else in that release is as it was shipped. It names the rest.
 
 In CI, run it on the merged result (what a `pull_request` run of GitHub Actions checks out) and on
 the trunk. One commit per tag is enough:

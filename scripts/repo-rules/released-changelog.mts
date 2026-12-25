@@ -57,8 +57,8 @@ export function scanReleasedChangelog(root: string): ReleasedHit[] {
 }
 
 /**
- * What `workit changelog check` finds, an error: a new entry under a release,
- * or a shipped one left in [Unreleased]. Silent where the tags are missing or
+ * What `workit changelog check` finds, an error: a new entry under a release, a
+ * shipped one that is lost, or one left in [Unreleased]. Silent where the tags are missing or
  * old, as on a laptop; CI's own changelog gate fetches them and fails without.
  */
 export function scanChangelogPlaces(root: string): string[] {

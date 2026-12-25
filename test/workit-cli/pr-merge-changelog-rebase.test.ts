@@ -864,3 +864,26 @@ test("Given a PR that changes the changelog and a base tip that is neither here 
   expect(envelope.unblock).toBe("git fetch origin main  # then: workit pr merge");
   unchanged(made);
 });
+
+test("Given a changelog whose merge by the driver fails its own test, When pr merge runs, Then the forge's merge is not called wrong", async () => {
+  const at = (group: string) =>
+    `# Changelog\n\n## [Unreleased]\n\n${["Added", "Changed", "Security", "Fixed"]
+      .map(
+        (one) => `### ${one}\n\n- ${one} one\n- ${one} two\n${one === group ? "- moved\n" : ""}\n`,
+      )
+      .join("")}## [1.0.0] - 2026-01-01\n\n### Added\n\n- first\n`;
+  const made = setup({
+    changelog: { base: at("Added"), main: at("Fixed"), pr: at("Changed") },
+    pr: "passing",
+  });
+  const verdict = await run(
+    ["ledger", "verdict", "verified", "--how", "exercised it", "--json"],
+    made.repo.cwd,
+    "reviewer-2",
+  );
+  expect(verdict.code, verdict.stdout).toBe(0);
+  const result = await run(["pr", "merge", "--method", "squash"], made.repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(made.merges()).toBe(1);
+  expect(result.stdout).toContain("Workit could not compare it safely");
+});

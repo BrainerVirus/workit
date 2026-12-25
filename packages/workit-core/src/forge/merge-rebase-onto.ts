@@ -31,6 +31,8 @@ export type RebaseOutcome = {
   commits: number;
   /** Changelog paths both sides changed, merged by the driver's rules on the way. */
   changelogMerged: string[];
+  /** Changelog paths where git's own merge was kept, the driver's being unsafe. */
+  changelogOwn: string[];
   /** The command that publishes the result; null when nothing changed. */
   next: string | null;
   recorded: { id: string } | { error: string } | null;
@@ -134,7 +136,11 @@ export function rebaseOnto(
   const rebaseEnv = { ...env, GIT_EDITOR: "true" };
   const rebase = (args: string[]) =>
     git(cwd, args, { env: rebaseEnv, timeoutMs: GIT_TIMEOUTS.worktree });
-  const { run, merged: changelogMerged } = gitKeepingChangelog(
+  const {
+    run,
+    merged: changelogMerged,
+    own: changelogOwn,
+  } = gitKeepingChangelog(
     cwd,
     (config) =>
       rebase([
@@ -208,6 +214,7 @@ export function rebaseOnto(
     rebased,
     commits,
     changelogMerged,
+    changelogOwn,
     next,
     recorded,
   });
