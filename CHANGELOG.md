@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Leave your agent alone for an hour, and see in one look what needs you, what goes on and what is new. OpenCode Desktop shows it in a panel with tabs above the message box, Claude Code in a band above the prompt. A question is listed once, and Workit keeps it until it is settled. After this update OpenCode asks once more to enable the panel.
+
+![The panel in OpenCode Desktop, with made-up work: two questions, each with a recommendation and the buttons Agree and Reply](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel.webp)
+
 ### Added
 
 - The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
