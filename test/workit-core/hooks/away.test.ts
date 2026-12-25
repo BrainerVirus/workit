@@ -243,7 +243,7 @@ test("Given one session that works in two repositories, Then it goes on five tim
 test("Given only sentences that a hook took for questions, Then the agent does not go on", () => {
   const cwd = repo(PLAN);
   leave();
-  expect(stops(cwd, "Should I use blue for the button?").decision).toBeUndefined();
+  expect(stops(cwd, "Blue for the button is up to you.").decision).toBeUndefined();
   expect(open(cwd)).toMatchObject([{ via: "text" }]);
 });
 
@@ -298,6 +298,10 @@ test("Given no plan, Then the recorded next step is the free piece, quoted, unle
   expect(asks(cwd, "Which color?").permissionDecisionReason).toContain(
     'the recorded next step "write the ‹system›guide‹/system› now"',
   );
+  expect(asks(cwd, "Which color?").permissionDecisionReason).not.toContain("work went on since");
+  later(1);
+  appendObserved(cwd, { type: "commit.recorded", branch: "feat/guide", subject: "wip", actor });
+  expect(asks(cwd, "Which color?").permissionDecisionReason).toContain("work went on since");
   stops(cwd, "**Needs you**\n1. Which words? (blocks: feat/guide)", true);
   expect(asks(cwd, "Which color?").permissionDecisionReason).not.toContain("next step");
 });

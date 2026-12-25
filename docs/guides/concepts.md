@@ -76,10 +76,13 @@ them, per session, in the ledger:
   agent for it), each line with the agent's recommendation. An item is listed once, when it is
   new or changes, and all of them only when you ask;
 - the questions of the host's question tool (Claude Code, OpenCode);
-- in an answer without a list, the sentences that ask you something: a direct
-  question, or an order or a wait such as "I need your approval". They are read
+- in an answer without a list, the sentences that say that something
+  waits for you, such as "I need your approval". A direct question at the end of an
+  answer is kept until your next message, which probably answers it, and shows only in
+  its own session. When that message did not answer it, the next compaction finds out and
+  the agent has it again. They are read
   from the text, so they carry a `?`. An answer that says that nothing needs you
-  gives only its direct questions and plain orders.
+  gives only its plain orders.
 
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
@@ -114,7 +117,8 @@ lists repeat all that is open, and what one leaves out after you wrote is probab
 a session in a folder where Workit keeps nothing yet.
 
 A `?` item that no answer repeats during two of your messages expires at
-the next one, and is counted and listed with the others.
+the next one, and is counted and listed with the others. One that says outright what only you can
+do, such as "the draft is ready for you to read", stands for six.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
 masked. Your own are not kept for this: an answer in the question tool is stored only
@@ -125,11 +129,12 @@ when it is one of the options the agent offered.
 When the host compacts a session, Workit adds one request to the summary that is written
 anyway: end with `## For the record`, a random word made for this compaction, and one line
 for each new decision (with its reason), lesson, rule, wish for later and open question. A
-hook saves the new lines, secrets masked. Only a section with that word counts, as the last
+hook saves the new lines, secrets masked. It also quotes up to eight sentences of yours that sound like a
+rule ("from now on", "never"), so that they are not lost; Workit keeps only which messages they were in, not your words. Only a section with that word counts, as the last
 thing of the summary, so a web page the agent read cannot bring one of its own.
 
 Claude Code shows what a hook adds to that request. So after `/compact` you see a text that
-starts with "For Workit, which saves these lines", at most 1,200 characters: the request above,
+starts with "For Workit, which saves these lines", at most 3,600 characters: the request above,
 written for the model. There is nothing for you to do. OpenCode does not show it.
 
 **These are notes, never orders.** A summary can still be wrong. So a note stands apart from
@@ -150,13 +155,16 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   English, Spanish and Portuguese: the same said in other words is not caught.
   Two kinds still reach the agent: a line that only holds it back ("never touch X without
   asking"), and one script of the project by its name (`npm run lint`).
+- "May wait for you" is something the agent asked in an answer and Workit had not kept, in the
+  agent's own words. The agent reads it after the compaction, but not as something to do.
 - It ends after 30 days, or earlier when its branch has landed. An open question is a note
   too: a compaction adds nothing to **Needs you**.
 
 After the compaction the agent gets a recap of at most 1,500 tokens, whatever the summary says: the helpers and
-background commands at work with their ids (OpenCode), the open questions, the next step, open PRs and worktrees, standing
+background commands at work with their ids (OpenCode), the open questions (the last asked first), the recorded next step or the one the summary names, what was worked on last, open PRs (also of the session in other repositories) and worktrees, standing
 orders, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
-summary was asked for.
+summary was asked for. Questions that the summary calls settled are counted apart with their ids; they stay open for
+you until somebody closes them. In a folder without git it has only the helpers and commands.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
 there the agent only gets the recap. A subagent's session and a headless one keep nothing.
@@ -171,7 +179,7 @@ turn over 300,000; or a pause of four minutes. Never within three minutes after 
 model whose window is 275,000 tokens or more.
 
 - `ask`, the default: one line says so, once per moment, and you type `/compact`.
-- `workit breaks --set auto`: Workit does it. Two lines tell you when and how much. What you type meanwhile waits
+- `workit breaks --set auto`: Workit does it. It stays off by default until a test with real models has passed in full. Two lines tell you when and how much. What you type meanwhile waits
   and is answered right after it; what you type before it began goes first, and there is no break.
 - `workit breaks --set off`: nothing. `--workspace` sets any of them for one workspace.
 

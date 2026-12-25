@@ -202,8 +202,9 @@ const numbersIn = (words: readonly string[]): string[] =>
 const codeIn = (text: string): string[] =>
   [...text.matchAll(/`([^`]+)`/gu)].map(([, name]) => name);
 
-const NOT =
-  /(?<!\p{L})(?:not|no|never|cannot|\p{L}+n't|without|nunca|jamás|sin|não|nao|sem|jamais)(?!\p{L})/u;
+/** Also of a quote's sentence (needs-quotes.ts). */
+export const NOT =
+  /(?<!\p{L})(?:not|no|nor|neither|never|cannot|\p{L}+n't|without|nunca|jamás|sin|ni|nem|não|nao|sem|jamais)(?!\p{L})/u;
 /** "Yes or no?" turns nothing. */
 const EITHER =
   /(?<!\p{L})(?:(?:yes|sí|si|sim) ?(?:\/|or|o|ou) ?(?:no|não)|(?:whether )?or not)(?!\p{L})/gu;
@@ -270,20 +271,31 @@ const REASON = /[;:(]|[.,](?=\s|$)| [—–-] | (?:because|since|porque|ya que|p
 /** What so goes on is still the choice: "MIT, or Apache", "yes, but only the server". */
 const GOES_ON =
   /^[\s,]*(?:and|or|but|only|except|unless|plus|y|o|pero|solo|sólo|salvo|e|ou|mas|só|exceto)(?!\p{L})/u;
+/** Its words, or as it stands where all of them are small ones: "A" names an option. */
+const named = (text: string): string =>
+  wordsOf(text).join(" ") || text.replace(/[^\p{L}\p{N}]/gu, "");
 /** The choice that a recommendation names, without its reasons: "MIT, it is the simplest" is "MIT". */
 const choiceOf = (recommend = ""): string => {
   const flat = recommend.normalize("NFC").toLowerCase().trim();
   const end = REASON.exec(flat);
   const goesOn = end && GOES_ON.test(flat.slice(end.index + end[0].length));
-  return wordsOf(end && !goesOn ? flat.slice(0, end.index) : flat).join(" ");
+  return named(end && !goesOn ? flat.slice(0, end.index) : flat);
 };
-const advisesOther = (a: Listed, b: Listed): boolean => {
-  const [one, two] = [choiceOf(a.recommend), choiceOf(b.recommend)];
-  return one !== "" && two !== "" && one !== two;
+/** What stands behind a colon: the choice itself in "option: keep", a reason in "MIT: the simplest". Nobody can tell which. */
+const behindColon = (recommend = ""): string => {
+  const at = recommend.search(/:(?=\s)/u);
+  return at < 0 ? "" : choiceOf(recommend.slice(at + 1));
 };
+const differ = (one: string, two: string): boolean => one !== "" && two !== "" && one !== two;
+const advisesOther = (a: Listed, b: Listed): boolean =>
+  differ(choiceOf(a.recommend), choiceOf(b.recommend)) ||
+  differ(behindColon(a.recommend), behindColon(b.recommend));
 /** One row has one answer: a question told again has its newest advice; under a like title both have to advise the same. */
 const mayShare = (a: Listed, b: Listed): boolean =>
   !apart(a.text, b.text) && (again(a.text, b.text) || !advisesOther(a, b));
+
+/** More questions than this no row shows whole, and an answer to a row closes all of it. */
+const ROW_MAX = 6;
 
 /**
  * The open items as the rows that the person reads: those of one session that may
@@ -291,7 +303,7 @@ const mayShare = (a: Listed, b: Listed): boolean =>
  * loose. Each keeps its own id and closes by it, so two different questions in a
  * row are both there to read and none is lost. A guess stands alone, and so does
  * what is `apart` from any other of the row, or only has its title and advises
- * another choice.
+ * another choice. What goes past `ROW_MAX` begins a row of its own.
  */
 export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   const rows: T[][] = [];
@@ -301,6 +313,7 @@ export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
         ? undefined
         : rows.find(
             (each) =>
+              each.length < ROW_MAX &&
               each[0].via !== "text" &&
               each[0].session === ask.session &&
               each.some(({ text }) => twins(text, ask.text)) &&
@@ -311,6 +324,31 @@ export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   }
   const said = ({ saidAt, at }: Listed): string => saidAt ?? at;
   return rows.map((row) => row.toSorted((a, b) => said(b).localeCompare(said(a))));
+};
+
+/** The same words, whatever their case, marks and spaces. */
+const plainWords = (text = ""): string =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[\p{P}`~\s]+/gu, " ")
+    .trim();
+
+/**
+ * The open items as an agent reads them: only those with the same words, advice
+ * and piece are one line with all ids. One wording for two questions made agents
+ * close both for one answer, so nothing here goes by meaning.
+ */
+export const sameWords = <T extends Pick<OpenAsk, "text" | "recommend" | "piece" | "session">>(
+  open: readonly T[],
+): T[][] => {
+  const lines = new Map<string, T[]>();
+  for (const ask of open) {
+    const { text, recommend, piece, session } = ask;
+    const key = JSON.stringify([plainWords(text), plainWords(recommend), piece, session]);
+    lines.set(key, [...(lines.get(key) ?? []), ask]);
+  }
+  return [...lines.values()];
 };
 
 const shorten = (text: string, max: number): string => {

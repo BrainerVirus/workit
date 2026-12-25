@@ -6,7 +6,15 @@
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
 import { noteRows } from "./ledger-queries";
 
-export const NOTE_KINDS = ["decision", "dropped", "lesson", "rule", "wish", "question"] as const;
+export const NOTE_KINDS = [
+  "decision",
+  "dropped",
+  "lesson",
+  "rule",
+  "wish",
+  "question",
+  "waits",
+] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 
 /** No note counts longer. */
@@ -105,7 +113,10 @@ export const notesIn = (rows: readonly StoredRow[]): KeptNote[] => {
         text,
         why: str(row.why),
         source: "compaction",
-        forPerson: !restricts(text, str(row.why)) && [text, str(row.why) ?? ""].some(risky),
+        // What an answer asked and Workit did not keep: the person knows whether it still waits.
+        forPerson:
+          kind === "waits" ||
+          (!restricts(text, str(row.why)) && [text, str(row.why) ?? ""].some(risky)),
       });
   }
   return [...notes.values()].filter(({ item }) => !dropped.has(item));

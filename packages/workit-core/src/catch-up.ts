@@ -87,6 +87,19 @@ type OpenPiece = {
   worktree: string | null;
 };
 
+/** The piece a session worked on last, by its newest step, and how it stands as far as the ledger says. */
+export type Worked = {
+  at: string;
+  branch: string;
+  title: string;
+  pr: number | null;
+  /** Of its PR; null without one. */
+  state: PrFact["state"] | null;
+  checks: string | null;
+  /** The name of another repository. */
+  repo?: string;
+};
+
 type Note = { id: string; at: string; branch: string | null; text: string; why: string | null };
 
 export type CatchUp = {
@@ -120,8 +133,12 @@ export type CatchUp = {
   running: (RunningItem & { title: string | null })[];
   /** Newest first. */
   trouble: Trouble[];
-  /** The newest step somebody wrote down that has not landed since. */
+  /** The newest step somebody wrote down that has not landed since, when its session did nothing after it. */
   next: Note | null;
+  /** The same, when its session went on since: no next step, only an old note. */
+  olderNext: Note | null;
+  /** What was worked on last; null when no step has a branch. */
+  worked: Worked | null;
   /** PRs whose recorded checks and independent review passed at the head they still have. */
   ready: { pr: number; branch: string; title: string }[];
   /** What is begun and has not landed, newest first: open PRs and worktrees. */
@@ -147,6 +164,19 @@ const iso = (at: number): string => new Date(at).toISOString();
  * is no secret: those, branches and addresses go through `redactDeep` at the end.
  */
 const prose = (text: string | null): string | null => text && redactProse(text);
+
+/** The rows that say that somebody worked on a branch. */
+const WORKED: ReadonlySet<string> = new Set([
+  "commit.recorded",
+  "push.verified",
+  "pr.created",
+  "pr.status",
+  "pr.merged",
+  "delivery.verified",
+  "verdict",
+  "fanout.worktree.created",
+]);
+const isWork = (row: StoredRow): boolean => row.branch !== null && WORKED.has(row.type);
 
 const byCli = (row: StoredRow): boolean => row.observer === "workit_cli";
 
@@ -616,6 +646,39 @@ const build = (
       str(row.next) &&
       !over(row.branch, row.at),
   );
+  const sameLead = (row: StoredRow): boolean =>
+    row.actor.session !== null &&
+    step !== undefined &&
+    step.actor.session !== null &&
+    leadOf(row.actor.session) === leadOf(step.actor.session);
+  // A PR is news at once; a commit soon after the note may still belong to what was done before it.
+  const movedOn =
+    step !== undefined &&
+    rows.some(
+      (row) =>
+        row.at > step.at &&
+        isWork(row) &&
+        sameLead(row) &&
+        (row.type === "pr.created" ||
+          mergedPr(row) !== null ||
+          ms(row.at) - ms(step.at) > QUIET_MS),
+    );
+  const written = step ? (noteOf(step, step.next, step.note)[0] ?? null) : null;
+  const prs = prFactsIn(read.rows);
+  const newest = rows.findLast(isWork);
+  const workedOn = (row: StoredRow | undefined): Worked | null => {
+    if (!row?.branch) return null;
+    const { at, branch } = row;
+    const fact = prs.findLast((each) => each.branch === branch);
+    return {
+      at,
+      branch,
+      title: nameOf(branch),
+      pr: fact?.pr ?? null,
+      state: fact?.state ?? null,
+      checks: fact?.checks ?? null,
+    };
+  };
   const replaced = new Set(rows.flatMap((row) => str(row.supersedes) ?? []));
   const checks = read.checked.flatMap(({ from, to, session: of }) =>
     own(of) ? [{ from, to }] : [],
@@ -647,7 +710,13 @@ const build = (
             absence.to - work.last <= STEP_MS &&
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
-    ...waitingAt(read, { session, here: shower, back, now, since: wanted }),
+    ...waitingAt(read, {
+      session,
+      here: shower,
+      back,
+      now,
+      since: wanted,
+    }),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -686,7 +755,9 @@ const build = (
         title: TRUNK.test(each.branch) ? each.branch : nameOf(each.branch),
         inHand: inHand(each.branch),
       })),
-    next: step ? noteOf(step, step.next, step.note)[0] : null,
+    next: movedOn ? null : written,
+    olderNext: movedOn ? written : null,
+    worked: workedOn(newest),
     ready: readyIn(read.rows, byBranch, voided, now)
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
@@ -723,7 +794,7 @@ const build = (
       )
       .toReversed()
       .flatMap((row) => noteOf(row, row.what, row.why)),
-    prs: prFactsIn(read.rows),
+    prs,
   });
 };
 
@@ -765,9 +836,7 @@ const waitingAt = (
     back,
     now,
     since,
-  }: Pick<Scope, "session" | "here" | "back" | "now"> & {
-    since: number;
-  },
+  }: Pick<Scope, "session" | "here" | "back" | "now"> & { since: number },
 ): Pick<CatchUp, "needsYou" | "expired" | "settled" | "elsewhere"> => {
   const all = waiting(asks, session, since);
   if (here === null) return { ...all, elsewhere: [] };
@@ -791,7 +860,10 @@ const waitingAt = (
   });
   return {
     ...all,
-    needsYou: all.needsYou.filter((ask) => !others.has(ask.session ?? "")),
+    // What only stood at the end of an answer is for the window that has the answer.
+    needsYou: all.needsYou.filter(
+      (ask) => !others.has(ask.session ?? "") && !(ask.brief && ask.session !== here),
+    ),
     elsewhere: elsewhere.toSorted((a, b) => b.at.localeCompare(a.at)),
   };
 };

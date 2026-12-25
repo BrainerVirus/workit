@@ -55,10 +55,43 @@ Since 2026-12-24 a session that starts says each item once, and its lists hide n
 | Asking sentences found in the text | 34, 2 false (fresh sample: 10 of 14, 0 false) | fallback, marked `?` |
 | A verb the agent calls | one tool call each, and easily forgotten | only to close or correct |
 
-**What counts as an asking sentence.** A direct question near the end, or an order or a wait in the main clause ("tell me which", "I need your approval", "once you approve it, I publish it").
-Not: a relative or conditional clause, quoted words, a sentence about the list itself, "as you decided"; and in an answer that says of the whole that nothing needs the person, only a direct question or a plain order ("I need your approval to …", "tell me which").
+**What counts as an asking sentence.** An order or a wait in the main clause ("I need your approval", "waiting for your OK", "up to you").
+Not: a relative or conditional clause, quoted words, a sentence about the list itself, "as you decided"; and in an answer that says of the whole that nothing needs the person, only a plain order ("I need your approval to …").
 Measured on 6,110 answers without a list (one machine, read by the author of the change): 1,231 guesses before, 1,270 after. 117 went, of them about 24 real asks, most in a relative clause ("the next step, which needs you to …")
 or a wait in other words ("when you say so, it goes up"); 156 came, nearly all real ("once it's done, tell me"). Wrong among 80 statements drawn at random: 13 before, 6 after.
+**Rules that were taken out** (2026-12-25). At 13 break points of talks that no rule was made on, 33 items were shown as open; each was read by hand and given to the rule that found it. A rule with more wrong or repeated items than right ones went:
+
+| Rule | Right | Settled, no question or a repeat |
+| --- | --- | --- |
+| "waiting on you" as a heading over a list (back for a shorter time, below) | 2 | 6 |
+| a direct question near the end of an answer without a list (the same) | 0 | 3 |
+| "run this in your terminal", "only you can …" | 0 | 2 |
+| "your call", "your approval" with no need beside it | 0 | 2 |
+| "tell me …" | 0 | 1 |
+| "once you approve it, …" | 0 | 1 |
+| "one thing that needs your decision is …" | 0 | 1 |
+
+What stays: the agent's own list (2 right, 1 not), "questions for you", and a need said outright (3 and 4; without the heading, which said two of them too, 4 and 3).
+**And once more, with one bar** (2026-12-25): a rule by words stays only with three right hits in 41 break points and 84 answers that a reviewer wrote to break it. In doubt an old or repeated item is shown; nothing open is hidden, melted or reworded. Out went:
+
+| Rule | Right hits |
+| --- | --- |
+| "please …" as a step; steps in Spanish and Portuguese; "still pending, whenever you can" | 1 each |
+| lists announced by "for you:", "I need …", "you need to do …", "your two choices", and in Spanish or Portuguese | 0 to 2 |
+| a question that the answer puts to itself or answers with yes or no; politeness in Spanish and Portuguese | 0 or 1 |
+| names, labels and addresses that end in "?"; lists of questions that are only told of; facts below a question; a letter to somebody else | 1 or 2, the letter 0 once the Spanish steps were gone |
+| lines that begin with a condition or only name what follows; "something you need to know"; "Your next step: none" | 0 to 2 |
+A list of words fits the talks it was made on. What it misses now is asked of the model, which has read the talk: `waits` and `settled` [below](#what-only-the-model-knows-the-compaction-asks).
+
+**What the next message answers** (`brief` in the row). A direct question in the last paragraph of a whole answer ("Should I post it?"), an item under a heading that says no more than "waiting on you", and one "question for you:" or "decision for you:" are open until the person's next typed message in that session. Then they are probably answered: hidden, counted, under `--expired`.
+Most such questions are answered at once, and an agent that still wants to know asks again, which opens it again; a list that has it keeps it as a listed item. So only the panel of that session and a break in a pause have it: not another window, not the catch-up at the person's return, whose message is taken for the answer. The agent is told nothing about them while it still has the talk. The next [compaction](#what-only-the-model-knows-the-compaction-asks) asks about each once, so one that the message did not answer comes back.
+Taken too: "tell me which one you prefer" and "say the word". Not taken: a question further up, one in a quote, a code block or a table, "Anything else?", "Does that help?", "Makes sense?", and the end of an answer that was cut.
+A question with a sentence behind it counts when its words put it to the person ("should I", "do you", "which", "A or B"); else the sentence is taken for its answer ("Who calls this? Only the CLI does."). L: by its form "Where should it live? `docs/` is full." is no different, so it is missed, and so is "Your call: ship now or wait." On the 84 answers 10 are missed and 14 give a false item (4.1: 10 and 10); the false ones are mostly gone with the person's next message.
+
+**A list that a sentence announces.** In an answer without a list under a heading, a sentence that says that what follows waits for the person ("I still need two choices from you:", "Two things need you:", "tell me:") makes its items asks that are said outright, as a step below (`readLed`): they hide nothing and end after six messages.
+The sentence itself is none then. **A step is no question.** "The draft is ready for you to read", "you'll need to push the tag", "your open task: …", "needs your OK" say outright what only the person can do or give (`firm` in the row). It is still read from the text, so it has its `?`, but it stands for six messages of theirs like a listed item, not two, and comes before the guesses.
+Not: what is still to come ("I'll have it ready for your review"), a wish not to act, and a column's name. An offer of the agent ("If you want, I can …") says nothing of the kind and is none; "If you want it live today, approve the release." in a list is an item like any other.
+In 428 whole lists of 30 days these rules add and take no item.
 
 The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
 `(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
@@ -104,7 +137,21 @@ A compaction is a model turn that is paid anyway. Workit adds to its request: en
 | Codex | `PreCompact` output is ignored | no summary in `PostCompact` | docs only: facts and notes, no lines |
 
 Rows `record.kept` and `record.dropped`, of the session. A question is a note too, never an item of Needs you, and none that was ever asked comes back. Left out: a last line without an end (a cut answer),
-the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list (12 entries; the whole request 600 tokens, on Claude Code, which shows it to the person, 300 in a shorter wording).
+the form itself, a saved or dropped line by its id or its words. Other words for a saved one are left to the model, which has the list (12 entries or more; the whole request at most 900 tokens, in a shorter wording on Claude Code, which shows it to the person). The limit is Workit's own: Claude Code cuts at 10,000 characters. When it is too long the entries get shorter, then the other entries go, then the rules, and the questions last.
+**How things stand now.** Three more kinds of line, of this moment and not for a month. None of them closes anything, or opens it for the person:
+
+- `settled [id]`: an open question of the list that was answered or is done; the request says that one which is postponed, promised or without its approval is not. Words behind the id that say so themselves ("no, still open") turn the line into the next one. The list has the open questions first, at most eight. Only an id that is open counts. The recap then leaves the question out of its open ones and says in one line how many the summary calls settled, with their ids and first words, and that `--done <id>` closes one. When an answer lists it again it stands there again. The person sees no difference: their panel and `workit catch-up` have it open.
+- `waits [id]`: a question of the list marked "perhaps answered" that is not. These stood at the end of an answer and were hidden by the next message. Each is asked about until a summary came with its section: a compaction that failed, had no room or left the section out uses nothing up. The recap then has the question among the open ones, until a later summary calls it settled; no panel has it. The same goes for a `waits` or `question` line with its words.
+- `waits: "<quote>"`: what the agent asked and the list does not have. It counts only when the quote stands in an answer of the agent: on OpenCode in the conversation that the compaction hook gets, on Claude Code in the end of the transcript (4 MB). It has to be there word for word; only case, Markdown marks, spaces and the kind of dash and quotation mark may differ, and secrets are masked on both sides. A part of a sentence does not count when the rest of it, or the line that leads to its list, has a "not" (English, Spanish, Portuguese): "do not delete the records" never becomes "delete the records". Not the agent's reasoning, a tool's result, a helper's answer, or a line that quotes somebody. It is a note for the person (`?`, "may wait for you"), and the recap has its words, as nothing for the agent to do.
+- `next: <step> (holds: <what>)`: the recap has it in quotes as the summary's, beside what the ledger says was worked on last, and only until the next compaction.
+
+They are rows of the session, `record.kept`. The person's own words stay out of the ledger ([requests](requests.md#what-is-sent-and-what-is-kept)): a `waits` holds the agent's words from its own answer, as a question of Needs you always did, without the lines in which it quotes somebody, masked and at most 200 characters, five in one compaction. L: an agent that repeats the person's words in a sentence of its own brings them along, as in Needs you.
+`/compact`, a break and the host's own compaction take the same path. Codex shows no summary to a hook, so there the recap has the facts alone. With real models: [smart-breaks](smart-breaks.md#before-auto-may-be-the-default).
+
+**What the person said for all that follows.** A rule that they typed once and nobody recorded was often lost. So the request also quotes at most eight sentences of theirs that sound like one ("from now on", "never", "must be", "don't use"; `needs-rules.ts`), and asks for a `rule:` line for each that still holds; the model decides.
+Their words are stored nowhere: the prompt hook writes down only the id of the message, and the text is taken from the conversation that the host hands over, on Claude Code from its transcript. So a page or a tool's result cannot bring one. L: a list of words finds only a part. Of 74 lasting wishes in the 20 break points it quotes 11; how many more rows a model writes for it was not measured.
+On Claude Code only a row that a person typed counts: `origin` says so (2.1.358), and in older transcripts a row without the marks of a summary, a hook, a skill, a tool or a program. Its own compaction summary is a user row too, and a page quoted there is not the person.
+
 **Notes, not orders.** A page that the agent read could bring the heading, and its "always push" became a rule. So the heading has a random word of that compaction and must be the only and last such section, outside fences and quotes;
 each entry says "noted at a compaction, not confirmed"; one of any kind with a risky word (allow, skip, push, merge, release, deploy, delete …) or a shell command goes to the person alone (`?`; other words are missed), but for "never … without asking" in one clause and one project script by its name; the repository's recap has only their count.
 A weak model wrote the right heading and word in 6 of 6 turns, invented and repeated nothing, and kept neither of two pages' rules; with a list given it left out one new wish and one question too. Cost: about 100 output tokens. A note at the moment (`ledger ruling`) is exact and survives a crash,
@@ -145,6 +192,10 @@ came after the last `person.seen` before the absence and stands first; the older
 
 **After a compaction** the summary is there, and it forgets: of 37 running helpers it named 22, 10 with their id ([smart-breaks.md](smart-breaks.md)). So the recap has, each from the host or the ledger as of then, never retold:
 helpers at work and background commands (OpenCode; ids, agent, what for; secrets masked), all open questions with their ids, the next step and the free slices of the plan, open PRs and worktrees, then rules, decisions and notes word for word, helpers that are done and can go on, and facts newer than the summary.
+**Questions** come by when an answer last said them, also in a list that wrote no row (`last` in the session's `.asks` file), guesses last: at most 12 when room is short, the rest counted.
+**The next step** is the recorded one only while its session did nothing after it: a PR opened or merged since, or other work more than half an hour later, makes it an older note, which stands at the end with its age. Beside it stands one line of facts, `last worked: #12 [fix/a], open, checks passed, 2h ago`, and never what to do about it: a guessed step was wrong at 2 of 13 new break points and old at 1. A step comes only from a recorded one, from the plan, or in quotes from the summary.
+**Outside a git repository** Workit keeps nothing, so the recap there has only what the host says is at work. After a restart of OpenCode it is made anew.
+**Other repositories.** A PR of the session elsewhere is in the ledger of that repository. The live-session markers in the state dir say in which checkouts the session or a helper wrote last (`catch-up-elsewhere.ts`), at most 20 repositories. L: where another session wrote in the same checkout since, its marker is gone, and so is the way there.
 What the summary says word for word is left out, but never what runs or is asked. Its open part has no time window. When it is too long entries get shorter first, then the last ones go, counted in one line with the command that lists them.
 On OpenCode it stands right behind the checkpoint in every request, the same bytes until the next compaction, also after a restart: the first answer has it, also to a message that came during the compaction, and it costs no turn and no notice. Claude Code gives the context back before a hook can read the summary, so nothing is left out there.
 Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to write. Secrets are removed on write.
@@ -164,7 +215,8 @@ Running has one line a piece (branch): the check that runs in it, else its helpe
 Trouble ends with a newer pass of the same check, or with a review of the same kind that comes after it in the way the merge gate orders them (the same function: not by the session that failed it on that commit or wrote it), with its merge, a closed PR or a deleted branch, whichever session did it. A result for another commit than the branch's last one changes nothing.
 No trouble does not mean that the gate lets it merge. It reads more than a prompt can wait for: a failed review still counts there after a rebase, an amended message or an empty commit, and a pass by a session that Workit did not issue does not.
 **Other sessions.** One window shows the catch-up, so its last line says what waits in the others: "2 more wait in another session: “Which color for the door?”". A session is named by the first words of its first question, since Workit knows no title of it; two are named, the rest counted. Only questions that are no guess, of sessions that the person typed in within 14 days, so none of a helper. It does not count into Needs you, and has a row without buttons in the panel and the last line of the band.
-At the person's next message in such a session it shows its own open questions, once, also right after the other window: nobody told them there. So each question stands in full in one window: also a window that shows the view of the whole repository, having no news of its own, has only the line for it, and the line goes once the person typed in that session since they are back. What is asked there later is named again. A session that never asked, or asks only a `?`, shows nothing, and so does one where they typed since.
+At the person's next message in such a session it shows its own open questions, once, also right after the other window: nobody told them there. So each question stands in full in one window: also a window that shows the view of the whole repository, having no news of its own, has only the line for it, and the line goes once the person typed in that session since they are back. What is asked there later is named again. A question that only stood at the end of an answer is in no window but its own.
+A session that never asked, or asks only a `?`, shows nothing, and so does one where they typed since.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
 

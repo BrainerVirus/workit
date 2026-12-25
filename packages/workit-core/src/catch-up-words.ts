@@ -33,6 +33,7 @@ const en = {
     rule: "rule",
     wish: "wish",
     question: "question",
+    waits: "may wait for you",
   },
   noted: (all: number, fresh: number) =>
     `${all} at a compaction, not confirmed by you, ${fresh} new: workit catch-up --noted`,
@@ -116,6 +117,7 @@ const es: Words = {
     rule: "regla",
     wish: "deseo",
     question: "pregunta",
+    waits: "quizás te espera",
   },
   noted: (all, fresh) =>
     `${all} al compactar, sin confirmar por ti, ${fresh} de ahora: workit catch-up --noted`,
@@ -200,6 +202,7 @@ const pt: Words = {
     rule: "regra",
     wish: "desejo",
     question: "pergunta",
+    waits: "talvez espere por você",
   },
   noted: (all, fresh) =>
     `${all} ao compactar, sem sua confirmação, ${fresh} de agora: workit catch-up --noted`,

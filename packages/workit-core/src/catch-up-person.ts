@@ -89,9 +89,6 @@ export const headLine = (state: CatchUp, words: Words): string | null => {
   return `${words.away(timeOf(length, words))} ${agent}`;
 };
 
-/** So many of a row's other wordings; the others are counted. */
-const MAX_WORDINGS = 5;
-
 /** The words of each open item, cut so that what tells one from another can be read. */
 export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, string> => {
   const texts = cutApart(
@@ -116,17 +113,14 @@ const underRow = (
   others.length
     ? [
         `[${shortId(ask)}]`,
-        ...others
-          .slice(0, MAX_WORDINGS)
-          .map((each) =>
-            [
-              `[${shortId(each)}] ${wordings.get(each)}`,
-              ...(each.recommend && !ask.recommend
-                ? [words.recommend(plain(each.recommend, max / 2))]
-                : []),
-            ].join(" "),
-          ),
-        ...(others.length > MAX_WORDINGS ? [words.more(others.length - MAX_WORDINGS)] : []),
+        ...others.map((each) =>
+          [
+            `[${shortId(each)}] ${wordings.get(each)}`,
+            ...(each.recommend && !ask.recommend
+              ? [words.recommend(plain(each.recommend, max / 2))]
+              : []),
+          ].join(" "),
+        ),
       ].join(" · ")
     : null;
 

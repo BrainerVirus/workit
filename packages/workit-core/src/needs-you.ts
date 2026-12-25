@@ -27,6 +27,12 @@ export type OpenAsk = {
   /** The piece of work that waits for the answer: a slice, a branch or an issue. */
   piece?: string;
   via: AskedVia;
+  /** From the text, but said outright: a step only the person can take, or "needs your OK". */
+  firm?: true;
+  /** From the text: a direct question at the end of an answer, or an item that only waits. The person's next message is taken for its answer. */
+  brief?: true;
+  /** When that message came. */
+  endedAt?: string;
   /** The person wrote to the session after it was last asked. */
   personWrote: boolean;
   /** A guess from the text that is hidden from the person's next message on, unless an answer repeats it. */
@@ -51,6 +57,25 @@ export type Asks = {
   settled: OpenAsk[];
   /** What `--done` closed: shown nowhere, but `--reopen` finds it. */
   done: OpenAsk[];
+};
+
+const isGuess = ({ via, firm, brief }: OpenAsk): boolean => via === "text" && !firm && !brief;
+/** When it was last asked. */
+const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
+/** The rows of one answer are written one after the other, no further apart than this. */
+const TOGETHER_MS = 1000;
+/** Guesses last; of both kinds the newest first, by when it was last asked. What one answer asked keeps its order. */
+export const surestFirst = (asks: readonly OpenAsk[]): OpenAsk[] => {
+  const answers: OpenAsk[][] = [];
+  let before = Number.NEGATIVE_INFINITY;
+  for (const ask of asks.toSorted((a, b) => lastAsked(a).localeCompare(lastAsked(b)))) {
+    const at = Date.parse(lastAsked(ask));
+    if (at - before > TOGETHER_MS) answers.push([]);
+    answers.at(-1)?.push(ask);
+    before = at;
+  }
+  const newest = answers.toReversed().flat();
+  return [...newest.filter((ask) => !isGuess(ask)), ...newest.filter(isGuess)];
 };
 
 /** What shows an ask and what `--done` takes: the start of its item. */
@@ -220,6 +245,8 @@ const stale = ({ old, via, turns, later }: Tracked): boolean =>
  * after 6, none after 10 (docs/specs/say-once.md).
  */
 export const ONCE_TURNS = 6;
+/** After so many messages a guess is hidden at the next one; what was said outright stands as long as a listed item. */
+const guessTurns = ({ firm }: Tracked): number => (firm ? ONCE_TURNS : UNSURE_TURNS);
 const forgotten = ({ passed, via }: Tracked): boolean =>
   via !== "text" && (passed ?? 0) >= ONCE_TURNS;
 
@@ -241,9 +268,14 @@ const track = (rows: readonly StoredRow[]) => {
         ask.turns += 1;
         ask.personWrote = ask.turns > 0;
         if (ask.passed !== undefined) ask.passed += 1;
+        // One that was parked has not been read yet.
+        if (ask.brief && ask.turns > 0) {
+          fold({ ...ask, endedAt: row.at });
+          continue;
+        }
         if (stale(ask) || forgotten(ask)) fold(ask);
-        ask.expiring = ask.via === "text" && ask.turns === UNSURE_TURNS;
-        if (ask.via !== "text" || ask.turns <= UNSURE_TURNS) continue;
+        ask.expiring = ask.via === "text" && ask.turns === guessTurns(ask);
+        if (ask.via !== "text" || ask.turns <= guessTurns(ask)) continue;
         open.delete(ask.item);
         expired.set(ask.item, ask);
       }
@@ -298,6 +330,8 @@ const track = (rows: readonly StoredRow[]) => {
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
         via: viaOf(row.via),
+        ...(row.firm === true ? { firm: true as const } : {}),
+        ...(row.brief === true ? { brief: true as const } : {}),
         personWrote: false,
         expiring: false,
         facts: settledBy(words),
@@ -319,6 +353,9 @@ const track = (rows: readonly StoredRow[]) => {
   return { open, expired, settled, done };
 };
 
+/** Whether words that close something say themselves that it is not. */
+export const doubts = (words: string): boolean => DOUBT.test(words);
+
 /** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
 const DOUBT =
   /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|(?:not|\p{L}+n['’]t)(?: \p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda|faltam)(?!\p{L})/iu;
@@ -329,7 +366,7 @@ const DOUBT =
  * only help to find a wrong one, so a language they lack loses nothing else.
  */
 export const worthALook = ({ settled = "", settledAt = "" }: OpenAsk, since: number): boolean =>
-  Date.parse(settledAt) >= since || DOUBT.test(settled);
+  Date.parse(settledAt) >= since || doubts(settled);
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
 export const asksIn = (rows: readonly StoredRow[]): Asks => {
@@ -451,6 +488,8 @@ export const reopenedRow = (ask: OpenAsk) => ({
   ...(ask.recommend ? { recommend: ask.recommend } : {}),
   ...(ask.piece ? { piece: ask.piece } : {}),
   via: ask.via,
+  ...(ask.firm ? { firm: true } : {}),
+  ...(ask.brief ? { brief: true } : {}),
   // One item and no whole list, which would hide what it lacks.
   by: "other",
   ...(ask.passed === undefined ? {} : { once: true }),

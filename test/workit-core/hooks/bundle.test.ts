@@ -321,7 +321,16 @@ const HOOK_ENTRIES = [
 // alone, core run is 797,970 B; the ceiling is that plus 2 KiB.
 // The mask tells a value from a word that describes (2026-12-25, Bun 1.4.5): its rule and the describing
 // words of three languages (forge/redact.ts) take core run to 806,849 B (+8,879 B). The ceiling is that plus 2 KiB.
-const BUDGET = 808_897;
+// Nothing that was asked goes missing (2026-12-25, Bun 1.4.5): the steps and questions that stand in the text
+// (hooks/needs-reader.ts), the PRs of other repositories (catch-up-elsewhere.ts), the typed rules
+// (hooks/needs-rules.ts) and the summary's lines on now with the check of a quote (hooks/needs-quotes.ts) take
+// core run from 797,970 B to 814,706 B (+16,736 B). Raised on purpose: a compaction and the stop hook use them,
+// and both run in this bundle. After its review: what tells a question to the person from one that the answer
+// answers itself, in three languages, the rows for repeated items and the hidden questions of a compaction take
+// it to 822,220 B (+7,514 B). The ceiling is that plus 2 KiB.
+// With the mask above it was 831,145 B; without the word rules that had fewer than three right hits it is
+// 825,190 B. The ceiling is that plus 2 KiB.
+const BUDGET = 827_238;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

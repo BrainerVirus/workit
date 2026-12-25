@@ -156,7 +156,7 @@ ledger), the ids of the open items and the host's message id at the last note, a
 the characters of all notes, never a text. `skills-<session>.json.compact` holds the time
 at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it holds the
 recap an OpenCode session got after its last compaction (secrets masked) with the host's id of that checkpoint, since each request needs
-the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the
+the same bytes, also after a restart; `.rules` the host's ids of the messages in which the person typed what sounds like a rule, never a word of them; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the
 session's messages is read by the small model; a minute old it no longer counts. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it. `catch-up.last-shown` is empty: its mtime is

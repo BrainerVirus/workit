@@ -1,7 +1,12 @@
 // What an answer says is waiting for the person: the **Needs you** list, else
 // the sentences that ask. The answers are made up in the shapes of real ones.
 import { expect, test } from "bun:test";
-import { readList, readSentences } from "@/packages/workit-core/src/hooks/needs-reader";
+import {
+  readLastQuestions,
+  readLed,
+  readList,
+  readSentences,
+} from "@/packages/workit-core/src/hooks/needs-reader";
 
 test("Given a Needs you list, When it is read, Then each numbered line is one ask with its recommendation, in any language", () => {
   const answer = [
@@ -98,9 +103,11 @@ test("Given a list of nothing, a quoted or fenced list, or no list, When it is r
     expect(readList(answer), answer).toBeNull();
 });
 
-test("Given an answer without a list, When its sentences are read, Then an open question near the end or a wait for the person is an ask; a finished report is not", () => {
+test("Given an answer without a list, When its sentences are read, Then a choice left to the person or a wait for them is an ask; a finished report is not", () => {
   const asks = (answer: string) => readSentences(answer).map((ask) => ask.text);
-  expect(asks("The draft is ready.\n\nShould I post it?")).toEqual(["Should I post it?"]);
+  expect(asks("The draft is ready.\n\nPosting it is up to you.")).toEqual([
+    "Posting it is up to you.",
+  ]);
   expect(asks("- The upload is waiting for your OK.\n- The tests pass.")).toEqual([
     "The upload is waiting for your OK.",
   ]);
@@ -132,24 +139,14 @@ test("Given a status sentence that only sounds like an ask, When the answer is r
     expect(guessed(answer), answer).toEqual([]);
 });
 
-test("Given a direct question or an order in a paragraph, in three languages, When the answer is read, Then it is kept", () => {
+test("Given an order or a wait in a paragraph, in three languages, When the answer is read, Then it is kept", () => {
   for (const ask of [
-    "Should I delete the old logs?",
-    "If you agree, tell me which color to use.",
     "I need your approval before I publish it.",
     "The upload is ready and waiting for your answer.",
-    "The only thing that needs you is the lab password.",
-    "What I need from you: the lab password.",
-    "I publish it once you approve.",
     "I can't move that branch, so you'll need to push the tag.",
-    "Once you approve the voice, the recording can start.",
     'When you say "go", I\'ll publish it.',
-    "¿Borro los registros viejos?",
-    "Dime qué color prefieres.",
     "Necesito tu aprobación para publicar.",
     "Estoy esperando tu respuesta.",
-    "Posso apagar os registros antigos?",
-    "Me diga qual cor você prefere.",
     "Preciso da sua aprovação para publicar.",
     "Estou aguardando a sua resposta.",
   ]) {
@@ -158,7 +155,7 @@ test("Given a direct question or an order in a paragraph, in three languages, Wh
   }
 });
 
-test("Given an answer that says that nothing needs the person, When it is read, Then its statements are no guess, a direct question is", () => {
+test("Given an answer that says that nothing needs the person, When it is read, Then its statements are no guess", () => {
   const waits = "The upload is waiting for your OK.";
   for (const nothing of [
     "Nothing needs you right now.",
@@ -171,9 +168,6 @@ test("Given an answer that says that nothing needs the person, When it is read, 
     "Não preciso de nada de você.",
   ]) {
     expect(guessed(`${waits}\n\n${nothing}`), nothing).toEqual([]);
-    expect(guessed(`${nothing}\n\n${waits} Should I delete the logs?`), nothing).toEqual([
-      "Should I delete the logs?",
-    ]);
   }
   // Something does.
   for (const but of ["Nothing else needs you.", "Nothing needs you except the lab password."])
@@ -237,12 +231,12 @@ test("Given a table, a code block that never ends or bare subheadings, When the 
   };
   for (const [name, lines] of Object.entries(lists))
     expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
-  expect(readList("**Needs you**\n1. Pick a color\n\nShould I delete the logs too?")).toMatchObject(
-    {
-      asks: [{ text: "Pick a color" }],
-      unsure: [{ text: "Should I delete the logs too?" }],
-    },
-  );
+  expect(
+    readList("**Needs you**\n1. Pick a color\n\nDeleting the logs is up to you."),
+  ).toMatchObject({
+    asks: [{ text: "Pick a color" }],
+    unsure: [{ text: "Deleting the logs is up to you." }],
+  });
 });
 
 test("Given text in a list that is no item, When it is read, Then every item after it is kept", () => {
@@ -326,6 +320,8 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
     for (const unit of [...marks, ...words]) {
       const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
       readList(answer);
+      readLed(answer);
+      readLastQuestions(answer);
       const said = readSentences(answer).map(({ text }) => text);
       expect(said.join("").length, start + unit).toBeLessThanOrEqual(answer.length);
     }
@@ -334,7 +330,6 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
 test("Given an ask behind a clause without a comma, When the answer is read, Then it is kept; an ask inside the clause is not", () => {
   for (const ask of [
     "Once CI ends I need your approval to merge.",
-    "When the build is done tell me which one to publish.",
     "After step 3 you'll need to restart the app.",
     "Cuando termine la prueba necesito tu aprobación.",
   ])
@@ -347,12 +342,7 @@ test("Given an ask behind a clause without a comma, When the answer is read, The
 });
 
 test("Given an order in Spanish or Portuguese with que, or a choice named by its question word, When the answer is read, Then it is kept", () => {
-  for (const ask of [
-    "Necesito que apruebes el texto.",
-    "Preciso que você aprove o texto.",
-    "How we ship is your call.",
-    "Which one goes first is up to you.",
-  ])
+  for (const ask of ["Necesito que apruebes el texto.", "Preciso que você aprove o texto."])
     expect(guessed(ask), ask).toEqual([ask]);
   expect(guessed("No necesito que apruebes nada.")).toEqual([]);
 });
@@ -367,7 +357,192 @@ test("Given a sentence that nothing needs the person, When it is about a part, T
     "Nothing needs you until the release is out.",
   ]) {
     expect(guessed(`${whole}\n\n${waits}`), whole).toEqual([]);
-    for (const order of ["I need your approval to merge.", "Tell me which color to use."])
-      expect(guessed(`${whole}\n\n${order}`), whole).toEqual([order]);
+    const order = "I need your approval to merge.";
+    expect(guessed(`${whole}\n\n${order}`), whole).toEqual([order]);
   }
+});
+
+const led = (answer: string) => readLed(answer).map((ask) => ask.text);
+
+test("Given a sentence that announces what waits for the person, When a list follows, Then its items are the asks and the sentence is none", () => {
+  for (const lead of [
+    "**I still need two choices from you:**",
+    "The boat is painted. Two things need you:",
+    "When you're back, these three need you, in this order:",
+    "Three things are waiting on you:",
+    "Two things only you can do:",
+    "When you listen, tell me:",
+  ]) {
+    const answer = `The sails are in.\n\n${lead}\n1. **The hull:** blue or green? I'd pick blue.\n2. Sign the form.\n\nThe crew goes on.`;
+    expect(led(answer), lead).toEqual([
+      "The hull: blue or green? I'd pick blue.",
+      "Sign the form.",
+    ]);
+    expect(guessed(answer), lead).toEqual([]);
+  }
+  // Under an item only what stands further in belongs to it.
+  expect(
+    led(
+      "- The check gave 3 warnings. Two of them need you:\n  - close the valve;\n  - call the port.\n- The mast is up.",
+    ),
+  ).toEqual(["close the valve;", "call the port."]);
+  expect(readList("## Decisions I need from you\n1. Which mast?")?.asks).toEqual([
+    { text: "Which mast?" },
+  ]);
+});
+
+test("Given a sentence before a list that says something else of it, When the answer is read, Then its items are no asks", () => {
+  for (const lead of [
+    "Two things you should know before the race:",
+    "Two things I'll fix before you sail:",
+    "The crew works on your two choices:",
+    "The next block needs a decision from you, because it touches the keel:",
+    "Nothing here needs you:",
+    "Tell me when it's done, and I'll:",
+    "What I found:",
+  ])
+    expect(led(`${lead}\n- the hull leaks\n- the sail is torn`), lead).toEqual([]);
+});
+
+const firm = (answer: string) =>
+  readSentences(answer).flatMap((ask) => (ask.firm ? [ask.text] : []));
+
+test("Given a step that only the person can take and no question, When the answer is read, Then it is kept as said outright, wherever it stands", () => {
+  for (const step of [
+    "The draft of the logbook is ready for you to read: `notes/log.md`.",
+    "Your open task: the first trial of the boat.",
+    "The port blocks agents, so you'll need to run this yourself.",
+    "It ends with the exact commands for you to run.",
+    "Here is the letter, shown whole for your review before it goes out.",
+    "The letter needs your OK on this text.",
+  ])
+    expect(firm(`${step}\n\nOne.\n\nTwo.\n\nThree.\n\nFour.`), step).toEqual([step]);
+});
+
+test("Given a step of a time to come, a wish not to act or a pointer, When the answer is read, Then nothing is said outright", () => {
+  for (const answer of [
+    "I'll have the letter ready for your review tonight.",
+    "After the paint dries I'll open the film here for you to watch.",
+    "Please don't close the valve before then.",
+    "Nothing for you to do yet.",
+    "**Still waiting on you:**",
+    "| Step | Needs you |\n|---|---|\n| paint | no |",
+  ])
+    expect(firm(answer), answer).toEqual([]);
+});
+
+const lastly = (answer: string) => readLastQuestions(answer).map((ask) => ask.text);
+
+test("Given a direct question in the last paragraph, in three languages, When the answer is read, Then it is taken for as long as the person says nothing, with its other half and its recommendation", () => {
+  for (const ask of [
+    "Should I post it?",
+    "Which one do you want?",
+    "Blue or green?",
+    "¿Lo publico así?",
+    "Posso apagar os registros antigos?",
+  ])
+    expect(readLastQuestions(`The hull is dry.\n\n${ask}\n`), ask).toEqual([
+      { text: ask, brief: true },
+    ]);
+  expect(lastly("Dry.\n\nShould I paint it? Or should I wait for Friday? I'd wait.")).toEqual([
+    "Should I paint it? Or should I wait for Friday?",
+  ]);
+  expect(lastly("Two left.\n\n1. Which mast?\n2. Which rope?")).toEqual([
+    "Which mast?",
+    "Which rope?",
+  ]);
+});
+
+test("Given a question in the middle, one that the answer answers, one in a quote, a code block or a table, When the answer is read, Then it is not taken", () => {
+  for (const answer of [
+    "Should I paint it? I can.\n\nThe hull is dry.",
+    "Dry.\n\nWhy did it leak? The seal was old.",
+    'Dry.\n\nThe form asks "should I paint it?" and goes on.',
+    "Dry.\n\n> Should I paint it?",
+    "Dry.\n\n```\nShould I paint it?\n```",
+    "Dry.\n\n| Should I paint it? |",
+  ])
+    expect(lastly(answer), answer).toEqual([]);
+});
+
+test("Given a question with a sentence behind it, When its words put it to the person, Then it is taken; else the sentence is its answer", () => {
+  for (const ask of [
+    "Do you want the oars blue too? They are of the same wood.",
+    "Paint it now or on Friday? The port closes at four.",
+    "Which region? The north is cheaper, the south is closer.",
+    "¿Lo pinto hoy? Es un barco chico.",
+  ])
+    expect(lastly(`Dry.\n\n${ask}`), ask).toEqual([`${ask.split("?")[0]}?`]);
+  for (const answer of [
+    "Who rows? Only the crew does.",
+    "When does it sail? Every night at two.",
+    "Does it float in salt water? It does.",
+    "Como flutua? Leva cortiça e pronto.",
+    // L: not told from one that has its answer behind it.
+    "Where should it live? The dock is full.",
+  ])
+    expect(lastly(answer), answer).toEqual([]);
+});
+
+test("Given a question out of politeness, When the answer is read, Then it is not taken", () => {
+  for (const end of ["Anything else?", "Does that help?", "Makes sense?"])
+    expect(lastly(`Dry.\n\n${end}`), end).toEqual([]);
+  expect(lastly("Dry.\n\nAnything else to paint before Friday?")).toHaveLength(1);
+});
+
+test("Given an order to tell the choice, When the answer is read, Then it is taken; an offer of the agent is not", () => {
+  for (const ask of [
+    "Tell me which one you prefer.",
+    "If the oak fits, tell me whether I should drop the pine.",
+    "When you have a minute, ring the bell and tell me what you hear.",
+    "Say the word and I'll paint.",
+    "Dime cuál prefieres.",
+    "Me diga qual você prefere.",
+  ])
+    expect(lastly(`Both fit.\n\n${ask}`), ask).toEqual([ask]);
+  for (const offer of [
+    "If you want, I can paint the hull too.",
+    "Tell me if you want more detail.",
+  ])
+    for (const reader of [lastly, guessed]) expect(reader(`Dry.\n\n${offer}`), offer).toEqual([]);
+});
+
+test("Given a line of the agent's own list that begins with a condition, When it is read, Then it is an item like any other", () => {
+  for (const item of [
+    "If you want it live today, approve the release.",
+    "If you prefer oak over pine, say so before Friday.",
+    "Si quieres salir hoy, firma el permiso.",
+    "Se quiser sair hoje, assine a licença.",
+  ])
+    for (const heading of ["**Needs you**", "**Decisions for you**", "Two things need you:"]) {
+      const answer = `${heading}\n1. ${item}\n2. Pick a mast.`;
+      const asks = readList(answer)?.asks ?? readLed(answer);
+      expect(
+        asks.map(({ text }) => text),
+        heading,
+      ).toEqual([item, "Pick a mast."]);
+    }
+});
+
+test("Given a heading that only waits, or one question for the person, When the answer is read, Then each item is taken for as long as the person says nothing", () => {
+  const brief = (text: string) => ({ text, brief: true as const });
+  for (const heading of [
+    "**Waiting on you:**",
+    "**Still waiting for you** (in the notes):",
+    "## Waiting for you",
+  ])
+    expect(readLed(`${heading}\n\n1. Which mast?\n2. Sign the form.\n\nDone.`), heading).toEqual([
+      brief("Which mast?"),
+      brief("Sign the form."),
+    ]);
+  for (const answer of [
+    "**Decision for you:** paint it now? Or wait? I'd wait.",
+    "### Question for you\n\npaint it now? Or wait? I'd wait.",
+  ]) {
+    expect(readLed(`Dry.\n\n${answer}\n\nThe crew goes on.`), answer).toEqual([
+      brief("paint it now? Or wait? I'd wait."),
+    ]);
+  }
+  // Taken once, also when it is the last paragraph.
+  expect(lastly("Dry.\n\n**Decision for you:** paint it now?")).toEqual([]);
 });

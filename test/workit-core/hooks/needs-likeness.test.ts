@@ -1,7 +1,12 @@
 // Whether two asks are one question in other words. Made-up pairs in the
 // shapes of real ones; in doubt they are two.
 import { expect, test } from "bun:test";
-import { cutApart, sameQuestion, twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
+import {
+  cutApart,
+  sameQuestion,
+  sameWords,
+  twinsOf,
+} from "@/packages/workit-core/src/hooks/needs-likeness";
 
 const both = (one: string, other: string): boolean[] => [
   sameQuestion(one, other),
@@ -240,4 +245,57 @@ test("Given one question told again with another recommendation, Then it is one 
   const other = item("Boat name: for the second boat?", 3, { recommend: "Heron" });
   expect(rowsOf(first, second, other)).toEqual([[now, old], [other.text]]);
   expect(rowsOf(item("Retries: 3?", 1), item("Retries: 5?", 2))).toHaveLength(2);
+});
+
+test("Given one letter or a labelled choice as advice, When it differs, Then the items of a like title share no row", () => {
+  const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
+  const rows = (one: string, two: string) =>
+    rowsOf(item(cli, 1, { recommend: one }), item(server, 2, { recommend: two }));
+  for (const [one, two] of [
+    ["A", "B"],
+    ["B", "A"],
+    ["option A", "option B"],
+    ["option: keep", "option: delete"],
+    ["Option: keep, it is short", "Option: delete, it is short"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toEqual([[cli], [server]]);
+  for (const [one, two] of [
+    ["A", "a."],
+    ["option: keep", "Option: keep, it is short"],
+    ["MIT", "MIT: the simplest"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toHaveLength(1);
+});
+
+test("Given eight questions under one title, Then no row has more than six, and each question is in one", () => {
+  const asks = Array.from(
+    { length: 8 },
+    (_, at) => `Berth: which one for boat ${"abcdefgh"[at]}x?`,
+  );
+  const rows = rowsOf(...asks.map((text, at) => item(text, at + 1)));
+  expect(rows.map((row) => row.length)).toEqual([6, 2]);
+  expect(rows.flat().toSorted()).toEqual(asks);
+});
+
+test("Given open items, When an agent reads them, Then only the very same words with the same advice are one line; every other item keeps its words and its advice", () => {
+  const lines = (...asks: [string, string?][]) =>
+    sameWords(
+      asks.map(([text, recommend], at) => item(text, at + 1, recommend ? { recommend } : {})),
+    ).map((same) => same.map(({ text }) => text));
+  const [one, two] = ["Delete the old records?", "**Delete** the  old records"];
+  expect(lines([one, "Yes."], [two, "yes"])).toEqual([[one, two]]);
+  for (const [a, b] of [
+    [
+      ["Delete the old records?", "yes"],
+      ["Delete the old records and the backups?", "no"],
+    ],
+    [
+      ["Delete the old records?", "yes"],
+      ["Delete the old records?", "no"],
+    ],
+    [["Publish the draft?"], ["Do not publish the draft?"]],
+    [["Boat name: which one?"], ["Boat name: what should it be called?"]],
+    [["Keep 1.2?"], ["Keep 12?"]],
+  ] as [[string, string?], [string, string?]][])
+    expect(lines(a, b)).toEqual([[a[0]], [b[0]]]);
 });

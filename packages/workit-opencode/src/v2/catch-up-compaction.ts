@@ -92,6 +92,8 @@ const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
 export const createCompactions = (root: string) => {
   const added = new Map<string, Added>();
   const recaps = new Map<string, KeptRecap>();
+  /** The agent's answers that the compaction at work sums up: a quote in the summary has to stand there. */
+  const answers = new Map<string, string[]>();
   /** Sessions whose provider keeps its own window instead of a checkpoint; their next request has the recap at its end. */
   const native = new Set<string>();
   /** Sessions whose person was not told of the open items in a note, since the next request has a recap of them. */
@@ -126,11 +128,28 @@ export const createCompactions = (root: string) => {
     },
     /** Asks for the lines behind the last message; the host's own request follows it (2.6.7). */
     ask: (session: Session, messages: unknown[] | undefined, room?: number): void => {
-      const text = messages?.length ? compactionRequest(input(session), room) : null;
+      const said = ((messages ?? []) as Message[]).flatMap((message) =>
+        message.role === "user" && typeof message.id === "string"
+          ? [{ id: message.id, text: textOf(message) }]
+          : [],
+      );
+      const text = messages?.length ? compactionRequest(input(session), room, said) : null;
+      // Its reasoning is no answer: the person did not read it.
+      const own = ((messages ?? []) as Message[]).flatMap(({ role, content }) =>
+        role !== "assistant"
+          ? []
+          : typeof content === "string"
+            ? [content]
+            : (Array.isArray(content) ? (content as Stored[]) : []).flatMap((part) =>
+                part.type === "text" ? [String((part as SystemPart).text ?? "")] : [],
+              ),
+      );
+      if (text) keep(answers, session.id, own);
       if (text) messages?.push({ role: "user", content: [{ type: "text", text }] });
     },
     ended: (session: Session, summary: string, own: boolean): void => {
-      recordCompaction(input(session), summary);
+      recordCompaction(input(session), summary, answers.get(session.id));
+      answers.delete(session.id);
       if (session.parentID !== undefined) return;
       if (own) native.add(session.id);
     },
@@ -166,7 +185,13 @@ export const createCompactions = (root: string) => {
         return "all";
       }
       const ids = [has?.text, has?.rest?.text].flatMap((text) =>
-        [...(text ?? "").matchAll(/^ {2}([0-9a-f]{6}) /gmu)].map(([, id]) => id),
+        [
+          ...(text ?? "").matchAll(/^ {2}([0-9a-f]{6}) /gmu),
+          // Those that the summary calls settled stand in one line.
+          ...(/^the summary calls .*$/mu.exec(text ?? "")?.[0] ?? "").matchAll(
+            / ([0-9a-f]{6})\b/gu,
+          ),
+        ].map(([, id]) => id),
       );
       return { ids: new Set(ids), at: last.time?.created ?? 0 };
     },
