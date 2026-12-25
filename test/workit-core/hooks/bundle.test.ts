@@ -323,8 +323,10 @@ const HOOK_ENTRIES = [
 // (hooks/needs-reader.ts), the PRs of other repositories (catch-up-elsewhere.ts), the typed rules
 // (hooks/needs-rules.ts) and the summary's lines on now with the check of a quote (hooks/needs-quotes.ts) take
 // core run from 797,970 B to 814,706 B (+16,736 B). Raised on purpose: a compaction and the stop hook use them,
-// and both run in this bundle. The ceiling is that plus 2 KiB.
-const BUDGET = 816_754;
+// and both run in this bundle. After its review: what tells a question to the person from one that the answer
+// answers itself, in three languages, the rows for repeated items and the hidden questions of a compaction take
+// it to 822,220 B (+7,514 B). The ceiling is that plus 2 KiB.
+const BUDGET = 824_268;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
