@@ -289,10 +289,15 @@ const HOOK_ENTRIES = [
 // languages (hooks/needs-likeness.ts) and an item's place in the next list take core run from
 // 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
 // merge gate's rule for what ends a failed review stayed under it.
+// What waits is said once (2026-12-24, Bun 1.4.5): the mark of a session, both texts of the rule, the
+// `Settled:` line and the note that names an item once take core run to 776,419 B. The ceiling is core
+// run plus 2 KiB.
 // After a compaction (#1365, 2026-12-24, Bun 1.4.5): what is open whatever its age, what the host has at
 // work, and a count of what does not fit (catch-up-agent.ts), and the free slices in a module of their
 // own take core run from 764,444 B to 767,687 B (+3,243 B). The ceiling is that plus 2 KiB.
-const BUDGET = 769_735;
+// #1369 and #1371 (2026-12-24, Bun 1.4.5) together take core run to 781,013 B. The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 783_061;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

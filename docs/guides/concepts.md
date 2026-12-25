@@ -73,7 +73,8 @@ An agent that works for hours asks things that later answers bury. Workit keeps
 them, per session, in the ledger:
 
 - the **Needs you** list at the end of an answer (the session contract asks the
-  agent for it), each line with the agent's recommendation;
+  agent for it), each line with the agent's recommendation. An item is listed once, when it is
+  new or changes, and all of them only when you ask;
 - the questions of the host's question tool (Claude Code, OpenCode);
 - in an answer without a list, the sentences that ask you something: a direct
   question, or an order or a wait such as "I need your approval". They are read
@@ -83,24 +84,36 @@ them, per session, in the ledger:
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
 - you answer it in the question tool;
+- your answer in the chat settled it: the agent ends its next answer with a line such as
+  `Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
+  wrong: `workit catch-up` counts what was closed so since the day you were last here, `--expired` lists all of it with the agent's words, and
+  `--reopen <id>` opens it again. On OpenCode, undoing your message opens it too;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).
 
-An agent repeats an item by its id, so that other words for it do not make a second one.
+An agent changes an item by its id, so that other words for it do not make a second one.
+When it leaves the id out, there may be two. Questions of a session that may be about one thing
+stand in one row: the newest words, and under them each other wording with its id, so that you can
+see whether they are. Two that differ in a number, a name in code marks, or a "not" never share one, nor do two
+of one title for which the agent recommends different things.
+`workit catch-up --done <id>` in your own terminal closes the whole row and lists what it closed;
+`--reopen <id>` opens one of it again. An agent closes only the id that it names.
 
-What you answer in the chat is **probably answered** once you wrote and the agent's
-next **Needs you** list leaves it out, or once you wrote twice and the agent says that nothing
-needs you. It is no longer shown as waiting, but nothing is lost: `workit catch-up`
-counts such items, `--expired` lists them, `--done` closes one, and the agent hears
-of each once, so that it can list it again. As long as you wrote nothing, a list
-that leaves an item out changes nothing. Items from before this rule are hidden when
-you wrote several messages since.
+An answer that does not name an item says nothing about it: it stays open. One that nobody
+settled or repeated during six of your messages is **probably answered**. It is no longer
+shown as waiting, but nothing is lost: `workit catch-up` counts such items, `--expired` lists
+them, `--done` closes one, and the agent hears of each once, so that it can list it again.
 
-When you write, the agent gets the open items with their ids, so that it closes what
-is done: only when something was asked since it was last told, when a `?` item is
-about to expire, or after a compaction or a resume, and at most about 4,000 tokens in
-a session. A `?` item that no answer repeats during two of your messages expires at
+When you write, the agent gets the items it was not told of yet, with their ids, and only the
+ids of the others: after a new item, when a `?` item is about to expire, or, then all of them,
+after a compaction or a resume, and at most about 4,000 tokens in a session.
+
+A session that began with a Workit from before this rule keeps the older one to its end: its
+lists repeat all that is open, and what one leaves out after you wrote is probably answered. So does
+a session in a folder where Workit keeps nothing yet.
+
+A `?` item that no answer repeats during two of your messages expires at
 the next one, and is counted and listed with the others.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links

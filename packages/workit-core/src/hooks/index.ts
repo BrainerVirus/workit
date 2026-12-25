@@ -31,14 +31,18 @@ export { liveOwner } from "../core/live-session";
 export { asksUser, stopDecision, stopObligation, type StopObligation } from "./stop";
 export { callKey, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
 export { recordPersonSeen } from "./person-seen";
+export { markSaidOnce, saidOnce } from "./said-once";
 export {
   forgetNote,
+  noteMayCome,
   openAsksNote,
+  type Recapped,
   recordAnswerAsks,
   recordRunAsks,
   type Answer,
   recordAnswers,
   recordQuestions,
+  reopenSince,
 } from "./needs-you";
 export { promptNudge, recordSkillLoad, shellNudge, skillFileIn } from "./skill-nudge";
 export { isWriteTool, writePaths } from "./hosts/fields";

@@ -45,6 +45,9 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 
 ### Questions: in and out
 
+Since 2026-12-24 a session that starts says each item once, and its lists hide nothing: [said once](say-once.md). What is below about repeating all, "nothing needs you" and
+**probably answered** holds for the sessions that began before that, and where Workit keeps nothing.
+
 | Way in | On 41 real asks in 180 answers read by hand | Verdict |
 | --- | --- | --- |
 | The host's question tool, seen by a hook | exact; 144 calls beside about 800 answers with an ask in the text | take it |
@@ -109,7 +112,7 @@ but costs a call and must be thought of; a session that never compacts has only 
 
 ## The verb
 
-`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--json]`
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--reopen <id>] [--json]`
 
 **One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
 

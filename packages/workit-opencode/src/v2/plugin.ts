@@ -57,8 +57,11 @@ import {
   observePerson,
   observeQuestion,
   observeSkillLoad,
+  observeStart,
+  observeUndo,
   openForPerson,
 } from "./skills";
+import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -98,8 +101,8 @@ type V2Session = {
   busy?: number;
   idle?: number;
   updated?: number;
-  /** An undo the next prompt will commit, which also deletes messages sent before that. */
-  undoStaged?: boolean;
+  /** The first message that an undo takes back, which the next prompt will commit; it also deletes messages sent before that. */
+  undoStaged?: string;
 };
 
 const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session | null> => {
@@ -126,7 +129,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       busy: session.time?.busy,
       idle: session.time?.idle,
       updated: session.time?.updated,
-      undoStaged: session.revert !== undefined,
+      undoStaged: session.revert?.messageID,
     };
   } catch {
     return null;
@@ -327,7 +330,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
   const approvalAsks: ApprovalAsks = new Map();
-  /** Notes said once: the history offer, spawn notes and the usage-limit switch. */
+  /** The history offer, spawn notes and the usage-limit switch. */
   const injectNotes = (session: V2Session | null, model: string | null, system: SystemPart[]) => {
     injectHistoryOffer(root, session, historyOfferSessions, system);
     if (!session) return;
@@ -386,6 +389,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
+  /** What the person takes back closed nothing, and the agent lost what it was told there. */
+  const undo = createUndoWatch(
+    async (sessionID) => await ctx.session.context({ sessionID }),
+    async (sessionID, { since }) => {
+      const session = await sessionFacts(ctx, sessionID);
+      if (session && sameWorkspace(root, session.directory)) observeUndo(root, session, since);
+    },
+  );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
@@ -393,13 +404,26 @@ const setup = async (ctx: Context): Promise<() => void> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
+      // No run of it ended yet, and none is under way.
+      if (session && prompt && session.idle === undefined && !session.running)
+        observeStart(root, session);
+      // Before this message gets its row: what is taken back came earlier.
+      if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
-      if (session?.undoStaged && prompt) notTold(root, session);
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
-          ? openForPerson(root, session, prompt)
+          ? openForPerson(
+              root,
+              session,
+              prompt,
+              await compactions.recapped(
+                session,
+                async () => await ctx.session.context({ sessionID }),
+                session.undoStaged,
+              ),
+            )
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
@@ -637,7 +661,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
     if (claude.context(session, event)) return;
     compactions.remember(String(event.sessionID), event.system, () => {
       injectAgentContext(root, session, lifecycle.directChildren, event.system);
-      injectNotes(session, modelKey(event.model), event.system);
+      // Part of this request alone, so it is sent each time: no history has it.
+      const notes: SystemPart[] = [];
+      injectNotes(session, modelKey(event.model), notes);
+      for (const { text } of notes) event.system.push({ type: "text", text: String(text) });
       event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
       if (session) injectSkillNudge(root, session, event.messages, event.system);
       if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
@@ -730,6 +757,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          undo.onEvent(event);
           if (event.type === "session.compaction.ended")
             void observeSummary(
               event.data.sessionID,

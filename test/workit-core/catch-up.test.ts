@@ -260,7 +260,9 @@ test("Given far too much of everything, Then 25 lines and 300 tokens hold at any
       ...Array.from({ length: 50 }, (_, at) =>
         merge(5 * HOUR + at, at + 1, `fix(a${at}): ${long}`),
       ),
-      ...Array.from({ length: 14 }, (_, at) => ask(HOUR + at, `${at + 10}`.repeat(6), long, long)),
+      ...Array.from({ length: 14 }, (_, at) =>
+        ask(HOUR + at, `${at + 10}`.repeat(6), `${at} ${long}`, long),
+      ),
       ...Array.from({ length: 8 }, (_, at) =>
         verdict(HOUR, "failed", `fix/${at}-${"word-".repeat(20)}`),
       ),
@@ -369,7 +371,9 @@ test("Given huge notes, Then the recap keeps its size and still has every sectio
         what: long,
         why: long,
       })),
-      ...Array.from({ length: 30 }, (_, at) => ask(HOUR + at, `${at + 10}`.repeat(6), long, long)),
+      ...Array.from({ length: 30 }, (_, at) =>
+        ask(HOUR + at, `${at + 10}`.repeat(6), `${at} ${long}`, long),
+      ),
       ...Array.from({ length: 60 }, (_, at) => merge(HOUR + at, at + 1, long)),
       next(MINUTE, long),
     ]),

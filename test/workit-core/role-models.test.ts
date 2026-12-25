@@ -283,9 +283,11 @@ test("G an OpenCode implementer spawn, W its prompt says TIER: high, T it runs o
       agent: "workit-implementer",
       prompt: "TIER: high\nWORKTREE: /w/x",
     };
-    const notes = new Map<string, string[]>();
+    const notes: Parameters<typeof applySpawnModel>[2] = new Map();
     applySpawnModel(cwd, { sessionID: "ses_lead", input }, notes);
     expect(input.model).toBe("openai/big");
-    expect((notes.get("ses_lead") ?? []).join("\n")).toContain("TIER: high read as hard");
+    expect((notes.get("ses_lead") ?? []).map(({ text }) => text).join("\n")).toContain(
+      "TIER: high read as hard",
+    );
   });
 });

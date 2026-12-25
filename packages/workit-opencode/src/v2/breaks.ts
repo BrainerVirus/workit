@@ -46,7 +46,7 @@ type Session = {
   running?: boolean;
   outcome?: string;
   idle?: number;
-  undoStaged?: boolean;
+  undoStaged?: string;
 };
 
 const sizeOf = ({ input, output, cache }: Tokens): number =>

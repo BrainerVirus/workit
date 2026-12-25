@@ -107,6 +107,141 @@ test("Given a compaction, Then its recap stands there with the same bytes in the
   expect(textOf(next.messages[1])).not.toContain("ses_aaa");
 });
 
+/** As the host lists a compaction of now. */
+const compacted = (id: string, more = {}) => ({
+  id,
+  type: "compaction",
+  status: "completed",
+  time: { created: Date.now() + 1 },
+  ...more,
+});
+/** A question, then a compaction that ended; `sent` gives the notes since it was last asked. */
+const askedThenCompacted = async (root: string) => {
+  const host = await boot(root);
+  await host.question("Tabs or one page?");
+  await host.compaction([user("hello", "msg_1")]);
+  host.state.stored = [compacted("msg_c")];
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: FORGETFUL });
+  await settle();
+  return host;
+};
+type Host = Awaited<ReturnType<typeof boot>>;
+const notes = (host: Host) =>
+  host.state.sent
+    .splice(0)
+    .map(({ text }) => text)
+    .join("\n");
+const QUESTION = "Tabs or one page?";
+const behind = (...more: ReturnType<typeof user>[]) => [checkpoint("msg_c", FORGETFUL), ...more];
+const countIn = async (host: Host, note: string, messages: ReturnType<typeof user>[]) => {
+  const request = await host.request(messages);
+  return [note, ...request.messages.map(textOf)].join("\n").split(QUESTION).length - 1;
+};
+
+test("Given a question asked right before a compaction, When the person writes, also after a restart, Then the recap alone tells it, and the note comes again with the next new question", async () => {
+  for (const restart of [false, true]) {
+    const { root } = standingRepo();
+    let host = await askedThenCompacted(root);
+    if (restart) {
+      const { stored } = host.state;
+      void host.stop();
+      host = await boot(root);
+      host.state.stored = stored;
+    }
+    await host.prompt("go on", "msg_2");
+    expect(await countIn(host, notes(host), behind(user("go on", "msg_2")))).toBe(1);
+    await host.question("Which name?");
+    await host.prompt("and now", "msg_3");
+    expect(notes(host)).toContain("Which name?");
+  }
+});
+
+test("Given a compaction that the person undoes, by an undo that is staged or committed, When they write, Then the note tells what is open", async () => {
+  for (const committed of [false, true]) {
+    const { root } = standingRepo();
+    const host = await askedThenCompacted(root);
+    host.state.revert = { messageID: "msg_c" };
+    await host.emit("session.revert.staged", { sessionID: LEAD, revert: host.state.revert });
+    // A staged one is committed by the message itself, which would delete the note: it comes with the next.
+    if (!committed) {
+      await host.prompt("something else", "msg_2");
+      expect(notes(host)).toBe("");
+    }
+    host.state.revert = undefined;
+    host.state.stored = [];
+    await host.emit("session.revert.committed", { sessionID: LEAD, to: "msg_c" });
+    await settle();
+    await host.prompt("and more", "msg_3");
+    expect(await countIn(host, notes(host), [user("and more", "msg_3")])).toBe(1);
+  }
+});
+
+test("Given an undo behind a compaction, When the person writes, Then its recap still tells what was open there, and the note only what was asked later", async () => {
+  const { root } = standingRepo();
+  const host = await askedThenCompacted(root);
+  await host.prompt("go on", "msg_2");
+  notes(host);
+  await host.request(behind(user("go on", "msg_2")));
+  await Bun.sleep(5);
+  await host.question("Which name?");
+  host.state.stored.push({ id: "msg_2", type: "user", time: { created: Date.now() } });
+  host.state.revert = { messageID: "msg_2" };
+  await host.emit("session.revert.staged", { sessionID: LEAD, revert: host.state.revert });
+  host.state.revert = undefined;
+  host.state.stored.pop();
+  await host.emit("session.revert.committed", { sessionID: LEAD, to: "msg_2" });
+  await settle();
+  await host.prompt("something else", "msg_3");
+  const note = notes(host);
+  expect(note).toContain("Which name?");
+  expect(note.split("\n").filter((line) => /^\[[0-9a-f]{6}\]/u.test(line))).toHaveLength(1);
+});
+
+test("Given a compaction by an older version, When the person writes after the upgrade, Then the recap alone tells what is open; the mark that it left silences nothing without a compaction", async () => {
+  for (const has of [true, false]) {
+    const { root } = standingRepo();
+    const host = await boot(root);
+    await host.question(QUESTION);
+    const hooks = path.join(root, ".git", "workit", "hooks");
+    const [asked] = [...new Bun.Glob("*.asks").scanSync(hooks)];
+    // It left an empty file: the recap has not come yet.
+    fs.writeFileSync(path.join(hooks, asked.replace(/asks$/u, "recap")), "");
+    if (has) host.state.stored = [compacted("msg_c")];
+    await host.prompt("go on", "msg_2");
+    const own = user("go on", "msg_2");
+    expect(await countIn(host, notes(host), has ? behind(own) : [own])).toBe(1);
+  }
+});
+
+test("Given a recap that the host's next request has no place for, When the person writes again, Then the note tells it", async () => {
+  const { root } = standingRepo();
+  const host = await askedThenCompacted(root);
+  await host.prompt("go on", "msg_2");
+  expect(notes(host)).toBe("");
+  await host.request([user("go on", "msg_2")]);
+  host.state.stored = [];
+  await host.prompt("and now", "msg_3");
+  expect(notes(host)).toContain(QUESTION);
+});
+
+test("Given a provider that keeps its own window, When it is compacted right after a question, Then one of the two tells it, also after a restart", async () => {
+  for (const restart of [false, true]) {
+    const { root } = standingRepo();
+    let host = await boot(root);
+    await host.question(QUESTION);
+    await host.emit("session.compaction.ended", { sessionID: LEAD, text: "", native: {} });
+    await settle();
+    if (restart) {
+      void host.stop();
+      host = await boot(root);
+    }
+    host.state.stored = [compacted("msg_c", { native: {} })];
+    await host.prompt("go on", "msg_2");
+    const window = [user("replayed"), user("go on", "msg_2")];
+    expect(await countIn(host, notes(host), window)).toBe(1);
+  }
+});
+
 test("Given a session without a compaction, one whose checkpoint was undone, or a helper's own, Then nothing is added", async () => {
   const { root } = standingRepo();
   const host = await boot(root);

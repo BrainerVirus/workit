@@ -25,6 +25,7 @@ export const MARKER_RETENTION_MS = {
   "stale-plugin": 7 * DAY_MS,
   "agent-stamps": 7 * DAY_MS,
   "drafts-shown": 30 * DAY_MS,
+  "said-once": 30 * DAY_MS,
 } as const;
 
 export const ISSUED_RETENTION_MS = 30 * DAY_MS;

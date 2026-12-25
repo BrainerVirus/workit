@@ -23,7 +23,7 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
-import { asksIn, byFact, type OpenAsk } from "./needs-you";
+import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
@@ -91,6 +91,8 @@ export type CatchUp = {
   needsYou: OpenAsk[];
   /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
   expired: OpenAsk[];
+  /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
+  settled: OpenAsk[];
   done: {
     /** Where the count starts. */
     since: string;
@@ -616,7 +618,7 @@ const build = (
             absence.to - work.last <= STEP_MS &&
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
-    ...waiting(read.asks, session),
+    ...waiting(read.asks, session, wanted),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -681,11 +683,15 @@ const build = (
 };
 
 /** What waits for the person, of `session` or of all. */
-const waiting = (rows: readonly StoredRow[], session: string | null) => {
-  const { open, expired } = asksIn(rows);
+const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
+  const { open, expired, settled } = asksIn(rows);
   const own = (asks: OpenAsk[]) =>
     session === null ? asks : asks.filter((ask) => ask.session === session);
-  return { needsYou: own(open), expired: own(expired) };
+  return {
+    needsYou: own(open),
+    expired: own(expired),
+    settled: own(settled).filter((ask) => worthALook(ask, since)),
+  };
 };
 
 export type CatchUpOptions = {
