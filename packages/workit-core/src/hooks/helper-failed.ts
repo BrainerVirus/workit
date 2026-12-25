@@ -36,7 +36,7 @@ const ERROR_WORDS: ReadonlySet<string> = new Set(
   broke broken by cannot capacity closed code completed connect connection content context could credentials credit
   denied did disconnected does due early empty ended error exceeded exceeds expired failed failure fetch filter
   forbidden found from gateway has hang host in insufficient internal invalid is it key large length limit limits
-  long lost low max maximum missing model network no not of on output over overloaded parameter payload permission
+  long lost low max maximum missing model network no not of on out output over overloaded parameter payload permission
   prompt protocol provider quota rate reached refused rejected request requests reset resource response returned
   schema server service socket status stopped stream supported temporarily terminated the timed timeout to token
   tokens too tool unable unauthorized unavailable unexpected unknown unprocessable unreachable unsupported up was
