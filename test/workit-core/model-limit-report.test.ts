@@ -51,3 +51,22 @@ test("G texts of a limit on how much at once, W parsed, T none is a usage limit;
   for (const kind of ["weekly", "5-hour", "usage", "weekly usage", "monthly spend"])
     expect(parseUsageLimit(`You've reached your ${kind} limit.`), kind).not.toBeNull();
 });
+
+test("G texts of a plan's window that also say token or request, W parsed, T each is a usage limit; without a window only a reset hours away makes it one", () => {
+  const now = new Date("2026-11-03T15:00:00.000Z");
+  const limits = [
+    "Weekly token limit · resets 7pm (UTC)",
+    "Error: 5-hour token limit ∙ resets 7pm (UTC)",
+    "Monthly request limit reached",
+    "You've hit your daily token limit",
+    "Token limit · resets 7pm (UTC)",
+    "You've reached your token limit. Try again in 3 hours.",
+  ];
+  for (const text of limits) expect(parseUsageLimit(text, now), text).not.toBeNull();
+  const none = [
+    "You've reached your token limit. Try again in 20 seconds.",
+    "Token limit · resets in 20 seconds",
+    "Done: the page shows the weekly token limit · resets 7pm (UTC) in its header.",
+  ];
+  for (const text of none) expect(parseUsageLimit(text, now), text).toBeNull();
+});

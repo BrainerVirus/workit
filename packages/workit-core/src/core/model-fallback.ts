@@ -212,7 +212,7 @@ const WINDOWS: Array<[RegExp, string]> = [
   [/\bdaily\b/iu, "day"],
   [/\bmonthly\b/iu, "month"],
 ];
-const WINDOW_WORD = String.raw`(?:(?:5-hour|five-hour|weekly|daily|monthly|session|usage|spend|subscription)\s+)`;
+const WINDOW_WORD = String.raw`(?:(?:5-hour|five-hour|weekly|daily|monthly|session|usage|spend|subscription|token|request)\s+)`;
 /** "Opus limit", "Opus weekly limit", "Opus 5 limit", "weekly limit for Opus". */
 const FAMILY_LIMIT = new RegExp(
   String.raw`\b(${FAMILIES.join("|")})(?:[ -]\d[\d.-]*)?\s+${WINDOW_WORD}*limit\b|\b(?:limit (?:for|on)|out of usage credits\b[^\n]*\bkeep using) (?:claude )?(${FAMILIES.join("|")})\b`,
