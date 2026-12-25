@@ -1,5 +1,8 @@
 // A limit lifted early on OpenCode (#655): the host's step events, as opencode
 // 2.6.x sends them, end the mark of the provider that answered.
+import { ALL_LIMITS, ERRORS } from "@/test/shared/host-limits";
+import { main } from "@/packages/workit-cli/src/main";
+import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -115,99 +118,6 @@ test("Given Anthropic marked 13 hours ago, When a lead whose steps run on anothe
     home.restore();
   }
 });
-
-const json = (value: unknown) => ({ body: JSON.stringify(value) });
-/** Errors as opencode 2.6.7 keeps them on a failed run; ids are changed. */
-const ERRORS = {
-  goActive: {
-    type: "provider.go-active",
-    message: "OpenCode Go is active. Switch to an OpenCode Go model to keep going.",
-    status: 429,
-    response: json({
-      type: "error",
-      error: {
-        type: "FreeLimitGoActiveError",
-        message:
-          "Free usage limit reached. This workspace has OpenCode Go: switch to an OpenCode Go model to keep going",
-      },
-      metadata: { workspace: "wrk_01TEST", reason: "go_active" },
-    }),
-    retryAfterMs: 4_314_000,
-  },
-  free: {
-    type: "provider.free-limit",
-    message:
-      "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
-    status: 429,
-    response: json({
-      type: "error",
-      error: { type: "FreeUsageLimitError", message: "Free usage limit reached." },
-    }),
-    retryAfterMs: 8_550_000,
-  },
-  oldFree: {
-    type: "provider.quota",
-    message: "Rate limit exceeded. Please try again later.",
-    status: 429,
-    response: json({
-      type: "error",
-      error: { type: "FreeUsageLimitError", message: "Rate limit exceeded." },
-    }),
-  },
-  go: {
-    type: "provider.go-limit",
-    message:
-      "OpenCode Go weekly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.",
-    status: 429,
-    response: json({
-      type: "error",
-      error: { type: "GoUsageLimitError" },
-      metadata: { workspace: "wrk_01TEST", limitName: "weekly" },
-    }),
-    retryAfterMs: 200_000_000,
-  },
-  chatgpt: {
-    type: "provider.chatgpt-limit",
-    message: "ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.",
-    status: 429,
-    response: json({ error: { code: "subscription_sharing_usage_limit_exceeded" } }),
-  },
-  codex: {
-    type: "provider.quota",
-    message: "The usage limit has been reached",
-    response: json({
-      type: "error",
-      error: {
-        type: "usage_limit_reached",
-        plan_type: "plus",
-        resets_at: 4_102_444_800,
-        limit_window_minutes: 300,
-      },
-      status_code: 429,
-      headers: { "X-Codex-Active-Limit": "premium" },
-    }),
-  },
-  budget: {
-    type: "provider.budget-limit",
-    message: "Workspace usage limit reached. Model use is paused until the limit resets.",
-    response: json({ error: { type: "BudgetLimitError" }, metadata: { coverage: "all" } }),
-  },
-  modelBudget: {
-    type: "provider.model-budget-limit",
-    message: "You've reached the spend limit for this model. Switch models to keep going.",
-    response: json({ error: { type: "BudgetLimitError" }, metadata: { coverage: "models" } }),
-  },
-  opusWeek: {
-    type: "provider.quota",
-    message: "Claude Code subscription limit reached (seven day opus).",
-    response: json({
-      status: "rejected",
-      resetsAt: 4_102_444_800,
-      rateLimitType: "seven_day_opus",
-    }),
-    retryAfterMs: 25_920_829,
-  },
-};
 
 /** The run of a session on `model` fails; what its lead is told. */
 const fails = async (error: object, model: string, parentID?: string, sessionID = "ses_x") => {
@@ -380,3 +290,65 @@ test("Given sessions on the default model, which the host's lookup does not name
     ["opencode-go", "opencode-go/kimi-k2"],
   ]);
 });
+
+/** The sentences of a host's message, each long enough to be told from ours. */
+const sentences = (message: string) =>
+  message
+    .split(/(?<=[.:,])\s+| [·∙] /u)
+    .map((one) => one.replace(/[.:,]$/u, ""))
+    .filter((one) => one.length > 11);
+
+test("Given `off`, When a worker dies of any limit that a host or a provider is known to report, Then the note, models show, the spawn and doctor say it in our words, without a sentence of the host", async () => {
+  const home = useConfigHome("wk-oc-model-limit-off-");
+  try {
+    for (const [error, model] of ALL_LIMITS) {
+      const set = (whenUsedUp: string) =>
+        writeFileSync(
+          path.join(home.configDir, "workspaces.json"),
+          JSON.stringify({ models: { whenUsedUp, roles: { verifier: model } } }),
+        );
+      const says = async (session: string) => {
+        const note = await fails(error, model, "ses_lead");
+        let shown = "";
+        const io = { cwd: dir, env: process.env, stdout: (text: string) => void (shown += text) };
+        await main(["models", "show", "--host", "opencode"], { ...io, stderr: () => {} });
+        const [mark] = exhaustedProviders();
+        expect(mark, error.message).toBeDefined();
+        const old = new Date(Date.now() - 30 * 60 * MINUTE);
+        const until = new Date(Date.now() + 9e8);
+        rmSync(path.join(dir, "state"), { recursive: true, force: true });
+        const { covers, window, lasting } = mark;
+        markExhausted(mark.provider, until, mark.reason, old, undefined, {
+          covers,
+          window,
+          lasting,
+        });
+        const spawned = choose(session).note ?? "";
+        const doctor = runDoctor({
+          cwd: dir,
+          home: dir,
+          configDir: home.configDir,
+          stateDir: path.join(dir, "state"),
+          env: { PATH: "", HOME: dir },
+        }).checks.find((one) => one.id === "model_limits");
+        rmSync(path.join(dir, "state"), { recursive: true, force: true });
+        expect([note, spawned, doctor?.detail ?? ""], error.message).not.toContain("");
+        return [note, shown, spawned, JSON.stringify(doctor)].join("\n");
+      };
+      set("ask");
+      expect(await says("ses_ask"), error.message).toContain(sentences(error.message)[0]);
+      set("off");
+      const off = await says("ses_off");
+      for (const sentence of sentences(error.message)) expect(off).not.toContain(sentence);
+      expect(off, error.message).not.toMatch(
+        /switch|subscribe|upgrade|another|use an|connect a|next model/iu,
+      );
+      expect(off).toMatch(
+        /usage limit of [^\n]+ is reached|cannot be used on this account for now/u,
+      );
+      expect(off).toContain("workit models clear");
+    }
+  } finally {
+    home.restore();
+  }
+}, 120_000);

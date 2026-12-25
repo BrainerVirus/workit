@@ -2,6 +2,7 @@
 // event stream. The payloads are the ones opencode 2.6.x recorded: a skill
 // call's input is `{ id }`, and a background subagent that runs out of quota
 // ends as `session.execution.failed` long after its launch completed.
+import { QUOTA } from "@/test/shared/host-limits";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -239,14 +240,6 @@ test("Given a background command of a session, When the turn is over, Then the s
   await until("it is over", () => !existsSync(file));
 });
 
-/** The error opencode recorded for a subagent that hit the weekly limit. */
-const QUOTA = {
-  type: "provider.quota",
-  message:
-    "You've hit your weekly limit · resets 7pm (America/Santiago) Resets at 12/22/2026, 7:00:00 PM GMT-3.",
-  response: { body: '{"status":"rejected","resetsAt":1797976800,"rateLimitType":"seven_day"}' },
-  retryAfterMs: 25920829,
-};
 const verifier = () => ({ agent: "workit-verifier", description: "verify", prompt: PROMPT });
 
 test("Given a background worker that dies of a usage limit, When its failure arrives, Then the limit is stored with its reset, the next launch of the role takes the next candidate, and the lead is told once", async () => {

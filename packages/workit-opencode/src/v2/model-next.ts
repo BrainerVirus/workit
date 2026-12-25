@@ -177,7 +177,7 @@ export const createNextModel = (
   ): void => {
     const told = { provider: ALL, reset: all.free ?? reset };
     const left = state.moved && { ...state.moved, on: null };
-    const lines = words().none(model, reset, all);
+    const lines = words().none(model, reset, all, modeOf(state) === "off");
     writeNext(
       inputOf(id),
       stillOpen(state.told, ALL, Date.now())

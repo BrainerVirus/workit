@@ -569,10 +569,22 @@ test("detects a workspace mismatch and clears once the glob matches", () => {
       workspaces: [{ name: "other", glob: `${fixture.root}/elsewhere/**` }],
     }),
   );
-  const report = run();
+  const cwd = path.join(fixture.root, "repo");
+  mkdirSync(cwd);
+  expect(
+    spawnSync("git", ["init", "-q", cwd], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 20_000,
+    }).status,
+  ).toBe(0);
+  const report = run({ cwd });
   expect(report.exitCode).not.toBe(0);
-  expect(check(report, "workspace_mismatch").status).toBe("fail");
-  expect(check(report, "workspace_mismatch").fix).toBeTruthy();
+  expect(check(report, "workspace_mismatch")).toEqual({
+    id: "workspace_mismatch",
+    status: "fail",
+    detail: `current directory ${cwd} does not match any configured workspace`,
+    fix: `Add a workspace glob matching this directory to ${workspacesFile}, or ask the user to run \`workit init\` in a terminal`,
+  });
 
   writeConfig(
     workspacesFile,
@@ -581,6 +593,39 @@ test("detects a workspace mismatch and clears once the glob matches", () => {
     }),
   );
   expect(check(run(), "workspace_mismatch").status).toBe("pass");
+});
+
+test("G the home folder, in no git repository and no workspace, W doctor runs, T it exits 0 with an info line and lists no overlap", () => {
+  writeConfig(
+    path.join(fixture.configDir, "workspaces.json"),
+    JSON.stringify({
+      workspaces: [
+        { name: "wide", glob: `${fixture.home}/code/**` },
+        { name: "narrow", glob: `${fixture.home}/code/app/**` },
+      ],
+    }),
+  );
+  const report = run({ cwd: fixture.home });
+  expect(report.checks.filter((one) => one.status === "fail")).toEqual([]);
+  expect(report.exitCode).toBe(0);
+  expect(check(report, "workspace_mismatch").status).toBe("info");
+  expect(JSON.stringify(report)).not.toContain("overlap");
+  // Two that tie are a fault of the file wherever it is read.
+  writeConfig(
+    path.join(fixture.configDir, "workspaces.json"),
+    JSON.stringify({
+      workspaces: [
+        { name: "wide", glob: `${fixture.home}/code/**` },
+        { name: "narrow", glob: `${fixture.home}/code/app/**` },
+        { name: "twin", glob: `${fixture.home}/code/*` },
+      ],
+    }),
+  );
+  const tied = run({ cwd: fixture.home });
+  expect(tied.exitCode).toBe(0);
+  expect(check(tied, "workspace_mismatch").status).toBe("info");
+  expect(check(tied, "workspace_mismatch").detail).toContain("(ambiguous)");
+  expect(check(tied, "workspace_mismatch").detail).not.toContain("wins at");
 });
 
 test("G a models.roles entry with an unknown role and host, W doctor runs, T workspace_mismatch warns naming both and the fix", () => {

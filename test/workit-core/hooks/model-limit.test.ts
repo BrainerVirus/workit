@@ -70,9 +70,15 @@ afterAll(() => {
 const LIMIT = "You've hit your weekly limit · resets 7pm (America/Santiago)";
 
 /** A subagent transcript as Claude Code writes it: spawn prompt first, the API error last. */
-const transcript = (prompt: string, last: Record<string, unknown>, agent = "a1"): void => {
+const transcript = (
+  prompt: string,
+  last: Record<string, unknown>,
+  agent = "a1",
+  agentType = "workit:verifier",
+): void => {
   const dir = path.join(claudeDir, "projects", claudeProjectSlug(cwd), "session-1", "subagents");
   mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, `agent-${agent}.meta.json`), JSON.stringify({ agentType }));
   writeFileSync(
     path.join(dir, `agent-${agent}.jsonl`),
     [
@@ -102,16 +108,55 @@ const spawn = (input: Record<string, unknown>): Out =>
     tool_input: { description: "d", prompt: "do it", ...input },
   }).json;
 
-test("G a Claude Code worker whose transcript ends on the weekly-limit API error, W the next Agent spawn runs, T Anthropic is exhausted and the lead is told to re-dispatch once", () => {
+test("G a Claude Code worker whose transcript ends on the weekly-limit API error, W the next Agent spawn runs, T Anthropic is exhausted and the lead is told once to send it again after the reset", () => {
   transcript("GOAL: x\nWORKTREE: /w", apiError(LIMIT));
   const out = spawn({ subagent_type: "workit:verifier" });
   expect(exhaustedProviders().map((one) => one.provider)).toEqual(["anthropic"]);
   const context = out.hookSpecificOutput?.additionalContext ?? "";
   expect(context).toContain("died on a usage limit");
-  expect(context).toContain("Re-dispatch it once with the same prompt");
+  expect(context).toContain("send it again after the reset, with the same prompt");
   expect(
     spawn({ subagent_type: "workit:verifier" }).hookSpecificOutput?.additionalContext ?? "",
   ).not.toContain("died on a usage limit");
+});
+
+test("G an Opus limit and a reviewer with Opus first, W its worker died of it, T it is sent again at once where Sonnet is named next, and after the reset where only a model of another host is", () => {
+  const told = (...reviewer: string[]) => {
+    reset();
+    writeFileSync(
+      path.join(configHome.configDir, "workspaces.json"),
+      JSON.stringify({ models: { roles: { reviewer } } }),
+    );
+    transcript(
+      "Review it",
+      apiError("Opus weekly limit reached · resets 7pm (UTC)"),
+      "a1",
+      "workit:reviewer",
+    );
+    return spawn({ subagent_type: "Explore" }).hookSpecificOutput?.additionalContext ?? "";
+  };
+  expect(told("opus", "sonnet")).toContain("its role now runs on the next model in its list");
+  expect(told("opus", "openai/gpt-5.5")).toContain("send it again after the reset");
+});
+
+test("G a Claude Code lead whose own session hit the limit, W it spawns, T it is told to go on elsewhere; with whenUsedUp off it hears nothing and the limit is marked all the same", () => {
+  const told = (whenUsedUp: string) => {
+    reset();
+    writeFileSync(
+      path.join(configHome.configDir, "workspaces.json"),
+      JSON.stringify({ models: { whenUsedUp } }),
+    );
+    const dir = path.join(claudeDir, "projects", claudeProjectSlug(cwd));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "lead-1.jsonl"), JSON.stringify(apiError(LIMIT)));
+    const out = spawn({ subagent_type: "workit:verifier" });
+    expect(exhaustedProviders().map((one) => one.provider)).toEqual(["anthropic"]);
+    return out.hookSpecificOutput?.additionalContext ?? "";
+  };
+  expect(told("ask")).toContain("continue on another host or after the reset");
+  const off = told("off");
+  expect(off).not.toContain("this session hit a usage limit");
+  expect(off).not.toMatch(/another (?:host|provider)|models\.lead/u);
 });
 
 test("G a worker whose own final report discusses a usage limit, W the next spawn runs, T nothing is marked exhausted", () => {
@@ -261,7 +306,7 @@ test("G four hook processes that see the same ten deaths, W each scans the trans
     writeFileSync(path.join(gate, "go"), "");
   })();
   const [notes] = await Promise.all([Promise.all(runs), ready]);
-  const again = notes.flat().filter((note) => note.includes("Re-dispatch it once"));
+  const again = notes.flat().filter((note) => note.includes("send it again after the reset"));
   expect(again.map((note) => /worker agent-(w\d)/u.exec(note)?.[1] ?? "").toSorted()).toEqual(
     agents,
   );

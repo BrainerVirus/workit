@@ -839,7 +839,12 @@ its limit:
   limit it goes on with the next model of `models.lead` that has room, without a
   failed run, and in a pause after the reset it comes back. One line tells you of
   each step. When you change the model yourself, it stays until the next limit.
-- `off`: nothing.
+- `off`: nothing. On every host, Workit's notes, `workit models show` and
+  `workit doctor` then advise no other model: they say in Workit's own words
+  which limit is reached, until when, and `workit models clear`, and leave out
+  the sentence of the host, which may advise one. A lead gets no notice to
+  switch. A second model that you named for a role is still used.
+  `/workit-next-model` still works when you type it.
 
 ```bash
 workit workspace set --global models.whenUsedUp=auto
@@ -856,7 +861,7 @@ itself ([smart-breaks.md](../specs/smart-breaks.md#before-a-usage-limit)).
 
 On the other hosts Workit cannot switch a running session's own model: a lead
 whose provider is exhausted gets a one-line notice naming the next `models.lead`
-model to switch to. On OpenCode with `ask` or `off`, a
+model to switch to, and none with `off`. On OpenCode with `ask`, a
 lead that hit the limit itself gets it only when the limit is hit again: its next
 turn may show that it was lifted. `workit models show`
 lists the exhausted providers and their resets. The note on a spawn names the
@@ -868,7 +873,8 @@ Per host:
   written in the last 30 minutes for a usage-limit error (5-hour and weekly
   limits, per Opus and Sonnet). Claude Code runs only Anthropic models, so a
   role falls back only to another Claude family on a per-family limit. The
-  note on that spawn tells the lead to re-dispatch the dead worker once. The
+  note on that spawn tells the lead to re-dispatch the dead worker once, or
+  after the reset when no other model of its role has room. The
   same look at the transcripts, and the end of each answer of the main session,
   show an answer that ends a mark.
 - OpenCode: when the run of a session or of its background subagent fails, or a
@@ -878,7 +884,8 @@ Per host:
   names. "OpenCode Go is active" is no limit that resets: the free models do not
   run on an account while it has Go, so they are left out without a daily try,
   for 30 days or until you clear the mark. For a subagent the plugin also
-  tells the lead to re-dispatch that worker; the next spawn of that role gets
+  tells the lead to re-dispatch that worker (after the reset when no other model
+  of its role has room); the next spawn of that role gets
   the next model in the list. This is where a list across providers pays off,
   e.g. Anthropic, then OpenAI, then OpenCode Go. An answered step of any
   session ends the marks that cover its model.

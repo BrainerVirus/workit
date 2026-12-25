@@ -102,8 +102,14 @@ import {
   workspaceTrailers,
   type WorkspaceConfig,
 } from "@workit-dev/core/src/core/workspaces";
-import { exhaustedProviders, shortTime, untilText } from "@workit-dev/core/src/core/model-fallback";
-import { roleModelIssues } from "@workit-dev/core/src/core/role-models";
+import {
+  exhaustedProviders,
+  shortTime,
+  untilText,
+  inOwnWords,
+} from "@workit-dev/core/src/core/model-fallback";
+import { gitDirs } from "@workit-dev/core/src/git/facts";
+import { roleModelIssues, whenUsedUp } from "@workit-dev/core/src/core/role-models";
 import {
   CLAUDE_MARKETPLACE_NAME,
   claudeConfigDir,
@@ -1774,7 +1780,8 @@ const branchPresetLine = (res: Resolved, workspace: WorkspaceConfig | null): str
 
 /**
  * Overlapping globs and which entry wins where both match (the most specific;
- * a tie is ambiguous and makes every command there fail), #444.
+ * a tie is ambiguous and makes every command there fail), #444. An entry that
+ * wins is by design: listed only inside a workspace, never in a failure.
  */
 const checkWorkspaceMismatch = (res: Resolved): DoctorCheck => {
   const check = checkWorkspaceMatch(res);
@@ -1782,12 +1789,13 @@ const checkWorkspaceMismatch = (res: Resolved): DoctorCheck => {
   if (result.status !== "valid") return check;
   const overlaps = workspaceOverlaps(result.entries);
   if (overlaps.length === 0) return check;
-  const lines = overlaps.map((overlap) =>
-    overlap.winner
-      ? `overlap: ${overlap.inner} inside ${overlap.outer}, ${overlap.winner} wins at ${overlap.at}`
-      : `overlap: ${overlap.inner} and ${overlap.outer} tie at ${overlap.at} (ambiguous)`,
-  );
   const ties = overlaps.filter((overlap) => !overlap.winner);
+  const lines = (check.status === "fail" || check.status === "info" ? ties : overlaps).map(
+    (overlap) =>
+      overlap.winner
+        ? `overlap: ${overlap.inner} inside ${overlap.outer}, ${overlap.winner} wins at ${overlap.at}`
+        : `overlap: ${overlap.inner} and ${overlap.outer} tie at ${overlap.at} (ambiguous)`,
+  );
   return {
     ...check,
     detail: [check.detail, ...lines].join("; "),
@@ -1862,6 +1870,12 @@ const checkWorkspaceMatch = (res: Resolved): DoctorCheck => {
       };
     return { id: "workspace_mismatch", status: "pass", detail };
   }
+  if (!gitDirs(res.cwd))
+    return {
+      id: "workspace_mismatch",
+      status: "info",
+      detail: `${res.cwd} is in no git repository and no configured workspace: nothing to match here`,
+    };
   return {
     id: "workspace_mismatch",
     status: "fail",
@@ -1896,7 +1910,8 @@ const checkModelLimits = (res: Resolved): DoctorCheck | null => {
     (mark) => Date.parse(mark.since) < dayAgo,
   );
   if (!long.length) return null;
-  const detail = long
+  const off = whenUsedUp(res.cwd, res.configDir) === "off";
+  const detail = (off ? long.map(inOwnWords) : long)
     .map((mark) => `${mark.provider} since ${shortTime(mark.since)}, ${untilText(mark)}`)
     .join("; ");
   return {
