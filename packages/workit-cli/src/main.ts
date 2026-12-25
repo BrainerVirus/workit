@@ -96,7 +96,7 @@ Global flags:
 
 Exit codes: 0 ok · 1 failed · 2 usage · 3 blocked · 4 busy/pending · 5 unavailable
 
-Run \`npx @workit-dev/cli init\` to install workit and set up your coding agents.
+Run \`npx @workit-dev/cli@latest init\` to install workit and set up your coding agents.
 `;
 }
 

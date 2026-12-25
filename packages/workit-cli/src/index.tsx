@@ -229,6 +229,8 @@ function UninstallWizard({ onExit }: { onExit: (outcome: UninstallOutcome) => vo
         <Text dimColor>Select the hosts to remove workit from (space to toggle):</Text>
         <MultiSelect
           options={UNINSTALL_HOST_OPTIONS}
+          // Ink shows five and gives no sign of the rest.
+          visibleOptionCount={UNINSTALL_HOST_OPTIONS.length}
           defaultValue={[]}
           onChange={(values) => setHosts(values as UninstallHost[])}
           onSubmit={(values) => {

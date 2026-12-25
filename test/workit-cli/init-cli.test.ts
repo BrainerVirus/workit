@@ -1,4 +1,4 @@
-// `npx @workit-dev/cli init` also installs the `workit` command. Every run has a
+// `npx @workit-dev/cli@latest init` also installs the `workit` command. Every run has a
 // temp HOME, a fake npm and a fake OpenCode; the launcher, the PATH probe and
 // the host step run for real with the Node that runs the suite.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
@@ -161,12 +161,30 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 );
 
 test("Given the launcher's folder is not on PATH, Then the command is installed, its PATH line is named and init passes", async () => {
-  const { init, env, linked } = world();
+  const { init, env, linked, npm } = world();
   env.PATH = env.PATH!.split(":").slice(1).join(":");
   const { code, out } = await init("--yes");
   expect(existsSync(linked)).toBe(true);
   expect(out).toContain(`run: export PATH=${path.dirname(linked)}:"$PATH"`);
   expect(code, out).toBe(0);
+  // The next run finds it installed, and still says why no shell does.
+  const again = await init("--yes");
+  expect(again.out).toContain(`workit ${RUNNING} is installed, but its folder is not on PATH`);
+  expect(again.out).toContain(`run: export PATH=${path.dirname(linked)}:"$PATH"`);
+  expect(again.out).not.toContain("Installed   ");
+  expect(npm).toHaveLength(1);
+  expect(again.code).toBe(0);
+});
+
+test("Given bunx, Then its own temporary copy is not taken for an installed command", () => {
+  const { home, env, deps } = world();
+  const copy = path.join(home, ".bun/install/cache/.bunx-1000/@workit-dev/cli@latest");
+  const cliEntry = stage(copy, RUNNING);
+  const bin = path.join(copy, "node_modules/.bin");
+  mkdirSync(bin);
+  symlinkSync(cliEntry, path.join(bin, "workit"));
+  const plan = planInitCli({ env: { ...env, PATH: `${bin}:${env.PATH}` }, ...deps, cliEntry });
+  expect(plan?.line).toStartWith(`+ install the workit command ${RUNNING}`);
 });
 
 test("Given an agent's session, Then --yes is refused with the command for the user, and nothing changes", async () => {

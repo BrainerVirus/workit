@@ -19,13 +19,16 @@ export const bundleHashOfFile = (file: string): string | null => {
 // `<npm cache>/_npx/<hash>/` (the cache is ~/.npm, %LocalAppData%\npm-cache or
 // $npm_config_cache), pnpm's `<pnpm cache>/dlx/<key>/` (~/.cache/pnpm,
 // ~/Library/Caches/pnpm, %LocalAppData%\pnpm-cache or $XDG_CACHE_HOME/pnpm)
-// and pacquet's ~/.pacquet. Installs resolving through these break when the
+// pacquet's ~/.pacquet, and bunx's `<bun cache>/.bunx-<uid>/<package>/` (older
+// ones: `<tmp>/bunx-<uid>-<package>/node_modules/`). Installs resolving through these break when the
 // cache is cleared; one table here replaces the per-callsite substring lists.
 const EPHEMERAL_CACHE_LAYOUTS = [
   /(?:^|\/)(?:\.npm|npm-cache)\/_npx\/[0-9a-f]+\//,
   /(?:^|\/)(?:\.cache|caches)\/pnpm\/dlx\/[^/]+\//,
   /(?:^|\/)pnpm-cache\/dlx\/[^/]+\//,
   /(?:^|\/)\.pacquet\//,
+  /(?:^|\/)\.bunx-\d+\/[^/]+/,
+  /(?:^|\/)bunx-\d+-[^/]+(?:\/[^/]+)?\/node_modules\//,
 ];
 
 const normalize = (entry: string): string => entry.replaceAll("\\", "/").toLowerCase();

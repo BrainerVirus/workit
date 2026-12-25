@@ -1,9 +1,9 @@
-// `npx @workit-dev/cli init` leaves a `workit` command behind: the version that
+// `npx @workit-dev/cli@latest init` leaves a `workit` command behind: the version that
 // runs now, installed the way `workit upgrade --cli` does it.
 import { accessSync, constants, existsSync } from "node:fs";
 import path from "node:path";
 import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
-import { ownedPaths } from "../install/paths";
+import { entryOf, ownedPaths, ownedVersion, versionDir } from "../install/paths";
 import { pathResolvedWorkit } from "../install/verify";
 import { type Style } from "../style";
 import { applyUpgrade } from "./apply";
@@ -50,8 +50,23 @@ export const planInitCli = (deps: UpgradeDeps = {}): InitCli | null => {
   };
   // The target is the version that runs, so no registry is asked for the newest one.
   planCli(plan, () => ({ status: 0, stdout: version }), deps);
+  const { linked, root } = ownedPaths(env);
+  const owned = ownedVersion(env);
+  if (!plan.cli && owned && !seen.path) {
+    // Installed before, and no shell finds it: only the line for PATH is left.
+    plan.skipped = [];
+    plan.cli = {
+      latest: owned,
+      root,
+      installed: owned,
+      entry: entryOf(versionDir(root, owned)),
+      install: false,
+      copies: [],
+    };
+    const line = `! workit ${owned} is installed, but its folder is not on PATH: ${linked}`;
+    return { line, linked, from: owned, plan };
+  }
   if (!plan.cli) return null;
-  const { linked } = ownedPaths(env);
   const what = seen.version
     ? `update the workit command ${seen.version} -> ${plan.cli.latest}`
     : `install the workit command ${plan.cli.latest}`;
@@ -100,6 +115,8 @@ export const applyInitCli = async (
     if (!row) return failed(result.error ?? "the workit command was not installed");
     if (row.status === "failed") return failed(row.reason, row.fix);
     const now = `workit ${plan.cli!.latest}`;
+    if (row.fix && !plan.cli!.install)
+      return { ...row, status: "skipped", reason: `${now} is installed, but not on PATH` };
     return row.fix ? row : { ...row, reason: from ? `${now}, was ${from}` : now };
   } catch (error) {
     return failed(errorText(error));
@@ -108,9 +125,14 @@ export const applyInitCli = async (
 
 /** The `workit` command's own rows, above those of the hosts. */
 export const cliRows = (outcome: HostOutcome, linked: string, style: Style): string[] => {
-  const failed = outcome.status === "failed";
+  const [label, paint] =
+    outcome.status === "failed"
+      ? ["Failed", style.fail]
+      : outcome.status === "skipped"
+        ? ["Skipped", style.warn]
+        : ["Installed", style.ok];
   return [
-    `${failed ? style.fail("Failed") : style.ok("Installed")}${" ".repeat(failed ? 6 : 3)}${style.path(linked)} — ${outcome.reason}`,
+    `${paint(label)}${" ".repeat(12 - label.length)}${style.path(linked)} — ${outcome.reason}`,
     ...(outcome.fix ? [`  run: ${style.command(outcome.fix)}`] : []),
   ];
 };

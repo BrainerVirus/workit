@@ -13,6 +13,8 @@ test("ephemeral cache paths are recognized by content, not by caller", () => {
     "file:///home/u/.cache/pnpm/dlx/abc/package.json",
     "file:///home/u/.npm/_npx/123/package.json",
     "file:///home/u/.pacquet/x/package.json",
+    "/home/u/.bun/install/cache/.bunx-1000/@workit-dev/cli@latest/node_modules/.bin/",
+    "/tmp/bunx-1000-@workit-dev/cli@latest/node_modules/@workit-dev/cli/dist/index.js",
     "file:///Users/u/Library/Caches/pnpm/dlx/abc/package.json",
     "file://C:\\Users\\u\\AppData\\Local\\npm-cache\\_npx\\abc\\package.json",
   ])
@@ -34,6 +36,7 @@ test("a _npx or dlx directory outside a package manager's cache layout is not a 
     "/tmp/_npx/123/package.json",
     "/home/u/projects/pnpm/dlx/tool/",
     "/home/u/.npm/_npx/",
+    "/home/u/projects/bunx-tools/node_modules/",
     "/home/u/.npm/_npx/not-a-hash/",
   ])
     expect(isEphemeralCachePath(p, {}), p).toBe(false);
