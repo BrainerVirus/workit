@@ -24,7 +24,7 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 9. **A filter for secrets, as a help.** A message that may hold one is neither read nor kept, only the fact that there was one (`talksOfSecret`): words for a password, a key or
    a pin in English, Spanish and Portuguese and near spellings of them, a number of 4 to 8 digits beside "code" or "pin", "user / value", twelve or more plain words in a
    row. So is a reply to an answer that asks for one (`asksForSecret`), and the message after one that was held back. The small model is told to answer nothing for
-   a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 10.
+   a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 11.
 10. **Undone is undone.** When the person takes a message back, what it asked goes, and what it changed or dropped is as it was. By the message's id, or on Claude Code, which tells none, by its words; never by its time.
 
 ## Not read
@@ -67,8 +67,9 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
   of it, at the next message or `workit requests`. Only a `config.json` that says `off` erases: with a damaged one nothing is read and nothing is erased.
 - **Without the key** nothing is read either, and what was kept stays until its end: messages and closed requests 14 days, open requests then too, 90 days after their last change. `workit requests`
   says so. Where `<state>/requests` is a link, all is erased at its target, and `--forget` says when it could not. A row whose words are gone reads "(erased)".
-- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds what looks like a secret and no more: the rule "in doubt hold back" is the filter's alone, since the mask is all of Workit's. On 40 neutral questions about keys, pins,
-  passwords and tokens the mask hides nothing (23 before) and on the 1,187 titles 6 (14 before); the filter holds back 32 and 10.
+- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds what looks like a secret and no more: the rule "in doubt hold back" is the filter's alone, since the mask is all of Workit's. The mask leaves an ordinary word only after "key", "token" or "pin", and after
+  a colon only in a question that begins so and offers a choice ("API key: per user or per team?"). On 40 neutral texts about keys, pins, passwords and tokens it hides
+  something in 9 (23 before), on the 1,187 titles in 7 (14 before); the filter holds back 32 and 11.
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.
 

@@ -328,13 +328,23 @@ test("Given a lead that hit a limit itself, When a worker dies of it too, Then t
   expect([told("ses_two"), told("ses_else")]).toEqual([false, false]);
 });
 
-test("Given an error whose type is another fault, When its text speaks of a limit, Then nothing is marked; a type that says nothing leaves it to the text", async () => {
-  const message = "You've reached your weekly usage limit for your plan.";
-  for (const type of ["provider.rate-limit", "provider.invalid-request", "provider.auth"])
-    await fails({ type, message }, "commandcode/kimi", "ses_lead");
-  expect(keys()).toEqual([]);
-  await fails({ type: "provider.error", message }, "commandcode/kimi", "ses_lead");
-  expect(keys()).toEqual(["commandcode"]);
+test("Given an error typed as another fault, When its text names a plan window, a reset hours away or extra usage, Then it is a limit all the same; a short rate limit is none", async () => {
+  const cases: Array<[string, string, boolean]> = [
+    ["provider.rate-limit", "You've hit your weekly limit · resets 7pm", true],
+    ["provider.invalid-request", "You're out of extra usage.", true],
+    ["provider.rate-limit", "Weekly token limit · resets 7pm", true],
+    ["provider.rate-limit", "You've hit your usage limit. Try again in 5 hours.", true],
+    ["provider.rate-limit", "You've hit your rate limit. Try again in 20s.", false],
+    ["provider.rate-limit", "You've hit your usage limit. Try again in 20s.", false],
+    ["provider.invalid-request", "You've reached your output token limit.", false],
+    ["provider.auth", "Your key is not valid.", false],
+    ["provider.error", "You've hit your usage limit.", true],
+  ];
+  for (const [type, message, counts] of cases) {
+    rmSync(path.join(dir, "state"), { recursive: true, force: true });
+    await fails({ type, message }, "claude-agent/opus", "ses_lead");
+    expect(keys(), `${type}: ${message}`).toEqual(counts ? ["claude-agent"] : []);
+  }
 });
 
 test("Given a lead whose limit was lifted, When a worker hits a new one later, Then the lead is told at once", async () => {

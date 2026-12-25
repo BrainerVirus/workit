@@ -627,6 +627,31 @@ const shortNote = (left: readonly OpenAsk[]): string => {
 };
 
 /**
+ * What a recap has of the open items. `all`: it is made for this very request.
+ * Else the short ids that it named, and when its compaction was (epoch ms): what
+ * was asked or opened again after that may be news.
+ */
+export type Recapped = "all" | { ids: ReadonlySet<string>; at: number };
+const inRecap = (ask: OpenAsk, recapped: Recapped | null): boolean =>
+  recapped !== null &&
+  recapped !== "all" &&
+  recapped.ids.has(shortId(ask)) &&
+  Date.parse(ask.saidAt ?? ask.at) < recapped.at;
+
+/** Whether the next message may need a note: only then is it worth to look what a recap has. */
+export function noteMayCome(input: HookInput): boolean {
+  try {
+    const at = personSession(input);
+    const last = at && readShown(shownFile(input, at));
+    return Boolean(
+      last && (last.due || last.left === undefined || (last.turns ?? 0) + 1 >= ONCE_TURNS),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * What the agent is told when the person writes: the open items with their ids,
  * in at most ten lines and 800 characters, and once those that it left out after
  * the person wrote. Only when the open set is another one than at the last note, a
@@ -634,14 +659,14 @@ const shortNote = (left: readonly OpenAsk[]): string => {
  * until the session's notes reach SESSION_CHARS; then a hidden item still gets
  * its one line.
  * `message` is the host's id of the message, so two plugin instances tell it once.
- * `recapped`: the recap of a compaction brings the open ones to the same request,
- * so they count as told and only those left out are named.
+ * `recapped`: what the recap of a compaction tells in the same request, so that
+ * the note does not tell it again.
  */
 export function openAsksNote(
   input: HookInput,
   prompt: string | null | undefined,
   message?: string,
-  recapped = false,
+  recapped: Recapped | null = null,
 ): string | null {
   try {
     const at = typedByPerson(input, prompt);
@@ -673,9 +698,12 @@ export function openAsksNote(
     const knows = new Set(
       once ? last.told?.split(" ") : last.told === told ? open.map(({ item }) => item) : [],
     );
-    const fresh = open.filter((ask) => !knows.has(ask.item));
-    const news = recapped ? [] : open.some((ask) => ask.expiring) ? open : fresh;
-    const also = once ? open.filter((ask) => !recapped && !news.includes(ask)) : null;
+    const fresh = open.filter(
+      (ask) => !knows.has(ask.item) && !(last.told === undefined && inRecap(ask, recapped)),
+    );
+    const all = recapped === "all";
+    const news = all ? [] : open.some((ask) => ask.expiring) ? open : fresh;
+    const also = once ? open.filter((ask) => !all && !news.includes(ask)) : null;
     const full = left.length || news.length ? noteOf(news, left, also) : null;
     const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {

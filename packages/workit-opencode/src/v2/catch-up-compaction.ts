@@ -10,12 +10,13 @@ import {
   RECAP_HEAD,
   keepRecap,
   keptRecap,
-  oldRecapWaits,
   recapAfterCompaction,
   recordCompaction,
   type HookInput,
   type HostWork,
   type KeptRecap,
+  noteMayCome,
+  type Recapped,
 } from "@workit-dev/core/hooks";
 import type { SystemPart } from "./injection";
 
@@ -59,6 +60,14 @@ export const roomIn = (
   return Math.min(limits.context - reserve, limits.input ?? limits.context) - used - after;
 };
 
+/** Of the session's stored messages, a compaction (2.6.7). */
+type Compacted = {
+  id?: string;
+  type?: string;
+  status?: string;
+  native?: unknown;
+  time?: { created?: number };
+};
 type Message = { id?: unknown; role?: unknown; content?: unknown };
 
 const textOf = ({ content }: Message): string =>
@@ -87,8 +96,8 @@ export const createCompactions = (root: string) => {
   const answers = new Map<string, string[]>();
   /** Sessions whose provider keeps its own window instead of a checkpoint; their next request has the recap at its end. */
   const native = new Set<string>();
-  /** Lead sessions with a compaction whose recap comes with their next request. */
-  const waits = new Set<string>();
+  /** Sessions whose person was not told of the open items in a note, since the next request has a recap of them. */
+  const promised = new Set<string>();
   const input = ({ id, parentID }: Session): HookInput => ({
     host: "opencode",
     cwd: root,
@@ -142,18 +151,56 @@ export const createCompactions = (root: string) => {
       recordCompaction(input(session), summary, answers.get(session.id));
       answers.delete(session.id);
       if (session.parentID !== undefined) return;
-      waits.add(session.id);
       if (own) native.add(session.id);
     },
-    /** The next request brings the recap, with all that is open: once per compaction. */
-    recapWaits: (sessionID: string): boolean =>
-      waits.delete(sessionID) || oldRecapWaits(input({ id: sessionID })),
+    /**
+     * What a recap tells in the request of the message that the person writes now,
+     * read from the session's own messages: so an undone compaction has none, and
+     * one from before a restart or of an older version has. `undoneFrom`: the first
+     * message that a staged undo takes back. Null in doubt: then the note tells it.
+     */
+    recapped: async (
+      session: Session,
+      messagesOf: () => Promise<readonly unknown[]>,
+      undoneFrom?: string,
+    ): Promise<Recapped | null> => {
+      const own = input(session);
+      if (session.parentID !== undefined || !noteMayCome(own)) return null;
+      const stored = (await messagesOf().catch(() => [])) as readonly Compacted[];
+      const undone = undoneFrom ? stored.findIndex(({ id }) => id === undoneFrom) : stored.length;
+      const left = stored.slice(0, Math.max(0, undone));
+      const last = left.findLast(
+        ({ type, status }) => type === "compaction" && status === "completed",
+      );
+      if (!last) {
+        native.delete(session.id);
+        return null;
+      }
+      const isOwn = last.native !== undefined;
+      const has = [recaps.get(session.id), keptRecap(own)].find(
+        (each) => each && (isOwn ? left.some(({ id }) => id === each.at) : each.at === last.id),
+      );
+      if (isOwn ? native.has(session.id) : !has) {
+        promised.add(session.id);
+        return "all";
+      }
+      const ids = [has?.text, has?.rest?.text].flatMap((text) =>
+        [
+          ...(text ?? "").matchAll(/^ {2}([0-9a-f]{6}) /gmu),
+          // Those that the summary calls settled stand in one line.
+          ...(/^the summary calls .*$/mu.exec(text ?? "")?.[0] ?? "").matchAll(
+            / ([0-9a-f]{6})\b/gu,
+          ),
+        ].map(([, id]) => id),
+      );
+      return { ids: new Set(ids), at: last.time?.created ?? 0 };
+    },
     /**
      * Puts the recap behind the checkpoint of `messages`, made once per
      * compaction with what `work` says then; without `work` (the request of the
      * next compaction) only what it had. While the ledger could not be read the
      * next requests try again, and what they find is added at the end of theirs.
-     * False when it was made now and the open questions are not in it.
+     * False when the open questions should be in it and are not.
      */
     recap: async (
       session: Session,
@@ -178,10 +225,11 @@ export const createCompactions = (root: string) => {
         .toSorted((a, b) => b.tries - a.tries)
         .at(0);
       const placeOf = (id: string): number => all.findLastIndex((message) => message.id === id);
+      // Promised, and no recap came: the next message tells them.
+      const none = !(work && promised.delete(session.id));
       let told = true;
       if (work && checkpoint && recap?.at !== checkpoint.id) {
         native.delete(session.id);
-        waits.delete(session.id);
         const summary = textOf(checkpoint);
         const made = recapAfterCompaction(own, { summary, host: await work() });
         recap = { at: String(checkpoint.id), ...made, tries: 1 };
@@ -198,10 +246,10 @@ export const createCompactions = (root: string) => {
         if (whole && text) recap.rest = { after: all.length - at - 1, text };
         keepRecap(own, recap);
       }
-      if (!recap) return told;
+      if (!recap) return none;
       keep(recaps, session.id, recap);
       const at = placeOf(recap.at);
-      if (at < 0) return told;
+      if (at < 0) return told && none;
       const put = (place: number, text: string): void => {
         all.splice(place, 0, { role: "user", content: [{ type: "text", text }] });
       };

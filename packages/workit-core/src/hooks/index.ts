@@ -34,7 +34,9 @@ export { recordPersonSeen } from "./person-seen";
 export { markSaidOnce, saidOnce } from "./said-once";
 export {
   forgetNote,
+  noteMayCome,
   openAsksNote,
+  type Recapped,
   recordAnswerAsks,
   recordRunAsks,
   type Answer,
@@ -64,7 +66,6 @@ export {
   compactionRequest,
   keepRecap,
   keptRecap,
-  oldRecapWaits,
   RECAP_HEAD,
   recapAfterCompaction,
   recordCompaction,
