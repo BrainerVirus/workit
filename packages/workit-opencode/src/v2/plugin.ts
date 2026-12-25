@@ -21,7 +21,13 @@ import { createV2Lifecycle } from "./lifecycle";
 import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
-import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
+import {
+  createPanelChanges,
+  createPanels,
+  PANEL_RPC,
+  panelData,
+  type PanelData,
+} from "./catch-up-panel";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
 import {
@@ -815,10 +821,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   } catch {
     // An older host lacks one of them: then a run ends at its limit, as before.
   }
+  let panelChanges: ReturnType<typeof createPanelChanges> | null = null;
   try {
-    await ctx.rpc.register(PANEL_RPC, {
+    const { events } = await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
     });
+    panelChanges = createPanelChanges(root, shownPanels.sessions, (change) =>
+      events.emit("changed", change),
+    );
   } catch {
     // An older host has no RPC: the panel cannot be asked for again there.
   }
@@ -847,6 +857,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         resume: true,
       }),
   });
+  /** The panel of its lead shows what a run left: told once what it wrote is recorded. */
+  const tellPanel = async (sessionID: string): Promise<void> => {
+    const session = await sessionFacts(ctx, sessionID);
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    const { id, found } = await rootOf(sessionID);
+    if (found) panelChanges?.runEnded(id, id === sessionID);
+  };
   const subscription = new AbortController();
   const { signal } = subscription;
   void (async () => {
@@ -871,7 +888,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           } catch {
             // One event that cannot be handled must not cost the later ones.
           }
-          void stopControl.onEvent(event);
+          const judged = stopControl.onEvent(event);
+          if (RUNS[event.type] === false && typeof data?.sessionID === "string") {
+            const { sessionID } = data;
+            void judged.then(() => tellPanel(sessionID)).catch(() => undefined);
+          }
           undo.onEvent(event);
           void agreed.onEvent(event);
           if (event.type === "session.created") endOldWords();
@@ -898,6 +919,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void nextModel.resume();
   return async () => {
     subscription.abort();
+    panelChanges?.close();
     breaks.stop();
     nextModel.stop();
     const kept = requests.stop();

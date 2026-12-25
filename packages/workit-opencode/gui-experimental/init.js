@@ -31,6 +31,12 @@ const OLD = 30;
 /** What came just now is not asked for again. */
 const FRESH = 2;
 
+/** The sign of what runs: its steps a second, each a redraw of the window, and in one round. */
+const STEPS = 3;
+const ROUND = 6;
+/** Pixels of its picture a side, for 16 points. */
+const PIXELS = 64;
+
 /** A server part that does not answer at the start is asked so many times, so far apart. */
 const TRIES = 4;
 const AGAIN = 5;
@@ -94,8 +100,10 @@ const WORDS = [
   "comment",
   "attach",
   "mine",
+  "yours",
+  "edit",
+  "quoted",
   "from",
-  "source",
 ];
 
 /** The catch-up in the data, or null: damaged or unknown data show nothing. */
@@ -135,6 +143,9 @@ const breakable = (text) =>
       : letters.map((letter, at) => (at > 0 && at % PIECE === 0 ? BREAK + letter : letter)).join("");
   });
 
+/** It waits for an answer of the person: with a button that gives one, or a quote for a reply alone. */
+const isAsk = ({ acts = [], quote }) =>
+  acts.some(({ main }) => main) || (acts.length === 0 && quote !== undefined);
 const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
 const rowsOf = ({ tabs }) =>
   tabs.flatMap(({ id, roll }) => roll.map(({ text }) => ({ tab: id, text })));
@@ -173,6 +184,8 @@ module.exports = plugin.defineWindow((ctx) => {
   // windows (`by`) whose box has its card, or may have it. Those that are open:
   const me = ctx.GetService("System").RandomId();
   const windows = Store.Memory("windows", []);
+  /** The newest change of a session that a window asked for: the others do not ask again. */
+  const told = Store.Memory("told", {});
   windows.Set([...windows.Get(), me]);
   const still = () => App.ReducedMotion();
   let windowHeight = 800;
@@ -180,34 +193,46 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const put = (sessionId, data) => open.Set({ ...open.Get(), [sessionId]: data });
 
-  Server.OnEvent("session.inbox.enqueued").Connect((event) => {
+  Server.OnEvent("session.inbox.").Connect((event) => {
     const { sessionID, inboxID: id, item } = event.data ?? {};
+    if (isText(sessionID) && isText(id)) follow(event.type, sessionID, id, item);
+    if (event.type !== "session.inbox.enqueued") return;
     // Not a prompt's: whoever writes one could make it look like Workit's.
     const data = item?.type === "synthetic" ? readPanel(item.payload?.metadata) : null;
     if (!data || !isText(sessionID) || !isText(id) || seen.Get().includes(id)) return;
     seen.Set([...seen.Get(), id]);
-    put(sessionID, { ...data, id, since: Date.now() });
+    put(sessionID, { ...data, id });
+    asked[sessionID] = Date.now();
   });
 
   // The server part says what is open now: all of it for the command, and the
-  // newest of the panel that is there when a turn ended or the person looks.
+  // newest of the panel that is there when the person looks, or when the server
+  // part tells that a turn ended or an open item changed. Not when the app says that a
+  // session is no longer at work (`busy`): one whose subagents run always is.
   const Sessions = ctx.GetService("Sessions");
+  /** When this window last had an answer for a session. */
+  const asked = {};
   const ask = async (sessionID, left) => {
     const directory = Sessions.Get(sessionID)?.directory;
     const answer = await Server.RpcAsync("workit", "catchUp", { sessionID, left }, { directory });
     return answer.ok ? readPanel(answer.json?.output ?? answer.json) : null;
   };
+  const isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
   const renew = async (sessionId) => {
-    const asked = open.Get()[sessionId]?.id;
-    if (!asked) return;
+    const before = open.Get()[sessionId]?.id;
+    if (!before) return;
     const next = await ask(sessionId, true);
     const last = open.Get()[sessionId];
     // Another panel came meanwhile.
-    if (next && last?.id === asked) put(sessionId, { ...last, ...next, since: Date.now() });
+    if (!next || last?.id !== before) return;
+    asked[sessionId] = Date.now();
+    const newer = { ...last, ...next };
+    // The same again draws nothing.
+    if (!isSame(newer, last)) put(sessionId, newer);
   };
   // After a start of the app nothing is in memory: a session gets what there is to
-  // show each time it is opened, and when a turn in it ends, as long as it has no
-  // bar. The server part may not be there yet.
+  // show each time it is opened, and when something changes in it, as long as it
+  // has no bar. The server part may not be there yet.
   let shownNow;
   let retry = null;
   const seek = async (sessionId, left = TRIES) => {
@@ -215,17 +240,27 @@ module.exports = plugin.defineWindow((ctx) => {
     if (open.Get()[sessionId]) return;
     if (data && !isEmpty(data)) {
       const now = Date.now();
-      put(sessionId, { ...data, id: `back-${now}`, since: now });
+      asked[sessionId] = now;
+      put(sessionId, { ...data, id: `back-${now}` });
     } else if (!data && left > 1 && sessionId === shownNow) retry = task.delay(AGAIN, () => void seek(sessionId, left - 1));
   };
-  const busy = {};
-  Sessions.Changed.Connect(async ({ id, busy: works }) => {
-    const ended = busy[id] && !works;
-    busy[id] = works;
-    if (!ended) return;
-    if (open.Get()[id]) await renew(id);
-    // Nothing was there until now; another session is asked for when it is opened.
-    else if (id === shownNow && Composer.Active()) await seek(id, 1);
+  const refresh = (sessionId) =>
+    (open.Get()[sessionId] ? renew(sessionId) : seek(sessionId, 1)).catch(() => undefined);
+  /** What changed while nobody could see it: asked for when the window is seen again. */
+  let missed = false;
+  Server.OnEvent("rpc.workit.changed").Connect(async ({ data }) => {
+    const { at, sessionIDs, ended } = data ?? {};
+    // Another session is asked for when it is opened.
+    if (Array.isArray(sessionIDs) && sessionIDs.includes(shownNow) && Composer.Active()) {
+      const sessionId = shownNow;
+      if (halts.hidden) missed = true;
+      else if (told.Get()[sessionId] !== at) {
+        told.Set({ ...told.Get(), [sessionId]: at });
+        await refresh(sessionId);
+      }
+    }
+    // After the newest came: what is still open stands there with its newest words.
+    if (Array.isArray(ended)) for (const each of ended) if (isText(each)) endReplies(each, true);
   });
   /** A session comes on the screen, also from another page: what is new there shows at once. */
   const visit = (sessionId) => {
@@ -235,14 +270,15 @@ module.exports = plugin.defineWindow((ctx) => {
     retry = null;
     for (const card of Object.values(cards)) card.sure = false;
     if (!sessionId) return;
-    const data = open.Get()[sessionId];
-    if (!data) void seek(sessionId);
-    else if (Date.now() - data.since > FRESH * 1000) void renew(sessionId);
+    if (!open.Get()[sessionId]) void seek(sessionId);
+    else if (Date.now() - (asked[sessionId] ?? 0) > FRESH * 1000) void renew(sessionId);
+    // A turn may have ended while no window was there.
+    if (Sessions.Get(sessionId)?.busy === false) endReplies(sessionId, false);
     if (Object.keys(cards).length > 0) task.delay(SETTLES, tidy);
   };
   App.RouteChanged.Connect((route) => visit(route?.kind === "session" ? route.sessionId : undefined));
   const look = (sessionId) => {
-    if (Date.now() - open.Get()[sessionId].since > OLD * 1000) void renew(sessionId);
+    if (Date.now() - (asked[sessionId] ?? 0) > OLD * 1000) void renew(sessionId);
   };
 
   // The app's own card of a mark, as long as the session stays on the screen: after
@@ -256,16 +292,53 @@ module.exports = plugin.defineWindow((ctx) => {
     setMarks(sessionId, Object.fromEntries(left));
     changed.Fire();
   };
+  // What a mark is of: `main`, the answer that a button gives; `kind: "reply"`, the
+  // person's own words, in `say`. A reply settles nothing, so its mark goes on after its
+  // message was sent (`sent`) until the turn that read it (`read`) is over.
+  const isReply = (mark) => mark?.kind === "reply";
+  /** The replies whose turn is over: the row is what the newest data say. `read`: only those the agent had. */
+  const endReplies = (sessionId, read) => {
+    const over = Object.entries(marksOf(sessionId)).flatMap(([item, mark]) =>
+      mark.sent && (mark.read || !read) ? [item] : []);
+    if (over.length > 0) unmark(sessionId, over);
+  };
+  /** The way of a sent message: into the queue, to the agent, or taken out again. */
+  const follow = (type, sessionId, message, item) => {
+    const own = marksOf(sessionId);
+    const change = (isIt, more) => {
+      const found = Object.entries(own).filter(([, mark]) => mark.sent && isIt(mark));
+      if (found.length === 0) return false;
+      setMarks(sessionId, { ...own, ...Object.fromEntries(found.map(([id, mark]) => [id, { ...mark, ...more }])) });
+      return true;
+    };
+    if (type === "session.inbox.enqueued") {
+      if (item?.type === "user") change((mark) => !mark.message, { message });
+    } else if (type === "session.inbox.delivered") change((mark) => mark.message === message, { read: true });
+    else if (type === "session.inbox.cancelled") {
+      const back = Object.entries(own).flatMap(([id, mark]) => (mark.message === message ? [id] : []));
+      if (back.length > 0) unmark(sessionId, back);
+      if (sessionId === shownNow && open.Get()[sessionId]) void renew(sessionId);
+    }
+  };
+  // What the person takes back was never answered.
+  Server.OnEvent("session.revert.staged").Connect(({ data }) => {
+    if (isText(data?.sessionID)) endReplies(data.sessionID, false);
+  });
   const isMine = ({ by }) => by.includes(me);
   const holders = ({ by }) => by.filter((each) => windows.Get().includes(each));
-  /** This window has the cards of `items` no more. A mark ends with the last window that may have its card. */
-  const release = (sessionId, items) => {
+  /** This window has the cards of `items` no more. A mark ends with the last window that may have its card; `sent`: a reply goes on. */
+  const release = (sessionId, items, sent = false) => {
     const own = { ...marksOf(sessionId) };
     const ended = items.filter((item) => own[item] && holders(own[item]).every((each) => each === me));
     const shared = items.filter((item) => own[item] && !ended.includes(item));
     for (const item of shared) own[item] = { ...own[item], by: own[item].by.filter((each) => each !== me) };
-    if (shared.length > 0) setMarks(sessionId, own);
-    if (ended.length > 0) unmark(sessionId, ended);
+    const goOn = sent ? ended.filter((item) => isReply(own[item])) : [];
+    for (const item of goOn) {
+      own[item] = { ...own[item], by: [], sent: true };
+      delete cards[keyOf(sessionId, item)];
+    }
+    if (shared.length + goOn.length > 0) setMarks(sessionId, own);
+    if (ended.length > goOn.length) unmark(sessionId, ended.filter((item) => !goOn.includes(item)));
     return ended;
   };
   const mineIn = (sessionId) =>
@@ -280,11 +353,16 @@ module.exports = plugin.defineWindow((ctx) => {
     windows.Set(others);
   });
   const isAgreed = (sessionId, item) => marksOf(sessionId)[item]?.main === true;
+  /** The person has done their part: nothing to do there, whatever becomes of it. */
+  const isAnswered = (sessionId, item) => {
+    const mark = marksOf(sessionId)[item.id];
+    return mark?.main === true || (isReply(mark) && isAsk(item));
+  };
   /** A count that is not a plain number ("1/3") is the data's alone. */
   const lessBy = (count, less) =>
     /^\d+$/u.test(count ?? "") ? String(Math.max(0, count - less) || "") : count;
   /**
-   * The tabs as they are drawn: a question that was agreed to stays, but no more
+   * The tabs as they are drawn: a question with an answer stays, but no more
    * in the count and the texts; one that is no longer in the data stays as long
    * as its card.
    */
@@ -292,15 +370,15 @@ module.exports = plugin.defineWindow((ctx) => {
     tabs.map((tab) => {
       const has = (id) => tab.items.some((item) => item.id === id);
       const settled = Object.values(marksOf(sessionId))
-        .filter(({ tab: of, item }) => of === tab.id && !has(item.id))
+        .filter(({ tab: of, item, sent }) => of === tab.id && !sent && !has(item.id))
         .map(({ item }) => ({ ...item, note: words.settled, meta: undefined, struck: true, settled: true }));
-      const agreed = tab.items.filter(({ id }) => isAgreed(sessionId, id)).length;
-      if (agreed + settled.length === 0) return tab;
+      const answered = tab.items.filter((item) => isAnswered(sessionId, item)).map(({ id }) => id);
+      if (answered.length + settled.length === 0) return tab;
       return {
         ...tab,
-        count: lessBy(tab.count, agreed),
+        count: lessBy(tab.count, answered.length),
         items: [...settled, ...tab.items],
-        roll: tab.roll.filter(({ item }) => !isAgreed(sessionId, item)),
+        roll: tab.roll.filter(({ item }) => !answered.includes(item)),
         ...(tab.first > 0 ? { first: tab.first + settled.length } : {}),
       };
     });
@@ -341,7 +419,7 @@ module.exports = plugin.defineWindow((ctx) => {
       // From before a start: no open window is known to have the card. The one that
       // comes back with something in its box may.
       const own = marksOf(sessionId);
-      const lost = Object.keys(own).filter((item) => holders(own[item]).length === 0);
+      const lost = Object.keys(own).filter((item) => !own[item].sent && holders(own[item]).length === 0);
       const over = lost.filter((item) =>
         (isEmptyNow && windows.Get().length === 1) || Date.now() - own[item].at > KEPT);
       const found = first && !isEmptyNow ? lost.filter((item) => !over.includes(item)) : [];
@@ -356,7 +434,7 @@ module.exports = plugin.defineWindow((ctx) => {
   Composer.Submitted.Connect(({ sessionId }) => {
     if (!sessionId) return;
     const main = new Set(mineIn(sessionId).filter((item) => isAgreed(sessionId, item)));
-    const sent = release(sessionId, mineIn(sessionId));
+    const sent = release(sessionId, mineIn(sessionId), true);
     const data = open.Get()[sessionId];
     if (!data || sent.length === 0) return;
     const tabs = data.tabs.map((tab) => {
@@ -387,7 +465,8 @@ module.exports = plugin.defineWindow((ctx) => {
       const data = await ask(id, false);
       if (!data) return ctx.GetService("Toast").Info(command.failed);
       const now = Date.now();
-      put(id, { ...data, id: `asked-${now}`, since: now, asked: true });
+      asked[id] = now;
+      put(id, { ...data, id: `asked-${now}`, asked: true });
       if (small.Get()) unfold(id);
     },
   });
@@ -490,6 +569,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const halt = (why, value) => {
     if (halts[why] === value) return;
     halts[why] = value;
+    twirl();
     // Big, nothing rolls.
     if (!small.Get()) return;
     const { over, gone, run } = line;
@@ -502,10 +582,16 @@ module.exports = plugin.defineWindow((ctx) => {
     plan();
     changed.Fire();
   };
-  App.VisibilityChanged.Connect((visible) => halt("hidden", !visible));
+  App.VisibilityChanged.Connect((visible) => {
+    halt("hidden", !visible);
+    if (!visible || !missed) return;
+    missed = false;
+    if (shownNow) void refresh(shownNow);
+  });
   ctx.FocusChanged.Connect((active) => halt("inactive", !active));
   App.ReducedMotionChanged.Connect(() => {
     line = { ...line, gone: 0, run: null };
+    twirl();
     if (small.Get()) plan();
     changed.Fire();
   });
@@ -531,6 +617,62 @@ module.exports = plugin.defineWindow((ctx) => {
     drawn = true;
     // Only when there is a step to come: a deferred call draws again.
     if (!timer && wait() !== null) task.defer(plan);
+  };
+
+  // The sign of what runs, as the app draws it beside its subagents: a grid of dots
+  // that light up one after the other. One picture for all rows, and one timer that
+  // changes only its pixels: nothing of the panel is built again. It goes on as long
+  // as somebody can see it.
+  const Images = ctx.GetService("Images");
+  const picture = Images?.CreateSurface?.(PIXELS, PIXELS) ?? null;
+  const pixels = new Uint8Array(PIXELS * PIXELS * 4);
+  /** When each dot has its turn, in sixteenths of a round, and how it lights up and goes. */
+  const TURNS = [0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9];
+  const glow = (part) => 0.25 + 0.75 * Math.max(0, part < 0.4 ? part / 0.4 : 1 - (part - 0.4) / 0.4);
+  let beat = 0;
+  let beats = null;
+  /** The sign was drawn since the last step: a page without it draws none. */
+  let seenRun = false;
+  const paint = () => {
+    let color;
+    try {
+      color = ctx.GetService("Theme").Resolve("icon-base");
+    } catch {
+      // No theme to ask: the picture stays as it is.
+      return;
+    }
+    const ink = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
+    const dot = PIXELS / 8;
+    TURNS.forEach((turn, nth) => {
+      const alpha = Math.round(255 * glow((turn / 16 + beat / ROUND) % 1));
+      const [left, top] = [nth % 4, Math.floor(nth / 4)].map((at) => dot / 2 + at * 2 * dot);
+      for (let y = top; y < top + dot; y += 1)
+        for (let x = left; x < left + dot; x += 1) pixels.set([...ink, alpha], (y * PIXELS + x) * 4);
+    });
+    Images.UpdateRgba(picture, pixels, PIXELS, PIXELS);
+  };
+  const canTwirl = () => seenRun && !small.Get() && !still() && !halts.hidden && !halts.inactive;
+  const twirl = () => {
+    if (!picture || beats || !canTwirl()) return;
+    beats = task.delay(1 / STEPS, () => {
+      beats = null;
+      if (!canTwirl()) return;
+      // Its frame asks this part what to draw, which says so again.
+      seenRun = false;
+      beat = (beat + 1) % ROUND;
+      paint();
+    });
+  };
+  let painted;
+  /** Each frame says whether a running row is in it, and in which theme. */
+  const showsRun = (isShown, theme) => {
+    seenRun = isShown;
+    if (!isShown || !picture) return;
+    if (painted !== theme) {
+      painted = theme;
+      paint();
+    }
+    if (!beats && canTwirl()) task.defer(twirl);
   };
 
   /** Own frames, for what the app does not move by itself: `draw` gets 0 to 1, soon near the end. */
@@ -598,6 +740,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const { tabs } = data;
     return (
       (own?.panel === data.id && tabs.find(({ id }) => id === own.tab)) ||
+      tabs.find(({ count, items }) => isText(count) && items.length > 0) ||
       tabs.find(({ items }) => items.length > 0) ||
       tabs[0]
     );
@@ -649,12 +792,14 @@ module.exports = plugin.defineWindow((ctx) => {
   // The signs of the app's own todo list: a ring, half full, full (16 points).
   const RING = { kind: "circle", center: [8, 8], radius: 6.5, strokeWidth: 1 };
   const HALF = "M8 4a4 4 0 0 0 0 8V4Z";
-  /** A disc of 4 points, so much of it, from the top on. */
-  const disc = (part) => {
+  /** A disc of 4 points, so much of it, from the top on; `from`: from another place of its round. */
+  const disc = (part, from = 0) => {
     if (part >= 1) return { kind: "circle", center: [8, 8], radius: 4 };
-    const angle = 2 * Math.PI * part - Math.PI / 2;
-    const [x, y] = [8 + 4 * Math.cos(angle), 8 + 4 * Math.sin(angle)];
-    return { kind: "path", d: `M8 8V4A4 4 0 ${part > 0.5 ? 1 : 0} 1 ${x} ${y}Z` };
+    const [first, last] = [from, from + part].map((at) => {
+      const angle = 2 * Math.PI * at - Math.PI / 2;
+      return `${8 + 4 * Math.cos(angle)} ${8 + 4 * Math.sin(angle)}`;
+    });
+    return { kind: "path", d: `M8 8L${first}A4 4 0 ${part > 0.5 ? 1 : 0} 1 ${last}Z` };
   };
   const drawnSign = (color, ...fills) =>
     ui.canvas({
@@ -664,10 +809,16 @@ module.exports = plugin.defineWindow((ctx) => {
       viewBox: [16, 16],
       shapes: [{ ...RING, stroke: color }, ...fills.map((shape) => ({ ...shape, fill: color }))],
     });
-  const signOf = ({ sign }, part) => {
-    if (part !== undefined) return drawnSign("icon-weak", ...(part > 0 ? [disc(part)] : []));
-    if (sign === "run") return ui.icon("run", { size: 16, color: "icon-base" });
-    if (sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
+  /** `answer`: what the person did with it, `full` for agreed and `half` for a reply, and how much of that sign is drawn. */
+  const signOf = ({ sign }, answer) => {
+    if (answer?.kind === "full") return drawnSign("icon-weak", ...(answer.part > 0 ? [disc(answer.part)] : []));
+    if (answer?.kind === "half" && answer.part < 1)
+      return drawnSign("status-warning", ...(answer.part > 0 ? [disc(answer.part / 2, 0.5)] : []));
+    if (answer?.kind === "half" || sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
+    if (sign === "run")
+      return picture
+        ? ui.image({ key: "run", image: picture, w: 16, h: 16, shrink: false })
+        : ui.icon("run", { size: 16, color: "icon-base" });
     if (sign === "done") return drawnSign("icon-weak", disc(1));
     if (sign === "bad")
       return drawnSign(
@@ -675,25 +826,92 @@ module.exports = plugin.defineWindow((ctx) => {
         { kind: "rect", rect: [7.4, 4.6, 1.2, 4.2] },
         { kind: "rect", rect: [7.4, 10, 1.2, 1.2] },
       );
-    if (sign === "none") return ui.box({ w: 16, h: 16, shrink: false });
     // Open, and one that this file does not know.
     return drawnSign("icon-weaker");
   };
+  /** The signs that change now, by item: a short way to the new one, or back. */
+  const fills = {};
+  const fill = (key, kind, from, to) => {
+    if (still()) return;
+    const own = { kind, part: from };
+    fills[key] = own;
+    frames(
+      FILL_UP,
+      (part) => {
+        if (fills[key] !== own) return false;
+        own.part = from + (to - from) * part;
+        return true;
+      },
+      () => {
+        if (fills[key] === own) delete fills[key];
+      },
+    );
+  };
 
-  // An item is quoted as a whole. The app's quote card takes no comment from a
-  // plugin; its note card does, so with a comment the quote stands under it.
+  // An item is quoted as a whole, on the app's note card: that takes a comment, and
+  // has an id, so the card can be taken out or replaced.
   const Popover = ctx.GetService("Popover");
   const comment = ctx.CreateEditor("");
   comment.KeyPressed.Connect(() => Popover.Close());
   const quoteText = ({ quote, text, note }) => quote ?? [text, note].filter(Boolean).join("\n");
   /** The app's card shows the start of the text, and the title under it. */
   const attach = (text, title) => Composer.AttachNote({ title, text });
-  const reply = ({ text, words }) => {
-    const own = comment.Text().trim();
+  /** A card is in the message: the item has its mark. */
+  const setMark = (sessionId, item, id, more) => {
+    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => items.some((each) => each.id === item.id));
+    cards[keyOf(sessionId, item.id)] = { id, sure: true };
+    setMarks(sessionId, { ...marksOf(sessionId), [item.id]: { ...more, item, tab, by: [me], at: Date.now() } });
+  };
+  /** Its card is out of the message, as far as this window can tell. */
+  const takeOut = (sessionId, item) => {
+    const card = cards[keyOf(sessionId, item.id)];
+    if (card && (Composer.DetachAttachment(card.id) || card.sure)) return true;
+    // Not taken out: the app gave it another id meanwhile.
+    tidy();
+    return false;
+  };
+  /** The item whose field is open; `seen`: the app shows it. */
+  let replying = null;
+  const isReplying = (sessionId, item) => replying?.sessionId === sessionId && replying.item === item;
+  // No event says that the app closed the field: each frame looks (`render`).
+  const stopReplying = (own) => {
+    if (replying !== own) return;
+    replying = null;
+    if (!isReply(marksOf(own.sessionId)[own.item])) fill(keyOf(own.sessionId, own.item), "half", 1, 0);
+    changed.Fire();
+  };
+  const startReply = (sessionId, item, words) => {
+    const before = marksOf(sessionId)[item.id];
+    comment.SetText(before?.say ?? "");
+    Popover.Open({
+      id: "quote",
+      anchorKey: `item-${item.id}`,
+      triggerKey: `reply-${item.id}`,
+      align: "end",
+      gap: 4,
+      data: { sessionId, item, text: quoteText(item), words },
+    });
+    const own = { sessionId, item: item.id, seen: false };
+    replying = own;
+    if (!before) fill(keyOf(sessionId, item.id), "half", 0, 1);
+    task.delay(1, () => {
+      if (!own.seen) stopReplying(own);
+    });
+    changed.Fire();
+  };
+  const reply = ({ sessionId, item, text, words }) => {
+    const say = comment.Text().trim();
+    const own = replying;
     Popover.Close();
-    if (own) attach(`${text}\n\n${words.mine}: ${own}`, words.source);
-    else Composer.AttachQuote({ text, label: words.from, source: words.source });
     comment.SetText("");
+    // One answer at a time: the card of the last one goes first.
+    const isFree = !marksOf(sessionId)[item.id] || takeOut(sessionId, item);
+    const id = isFree && attach(say ? `${text}\n\n${words.mine}: ${say}` : text, `${words.yours} · ${words.from}`);
+    if (id) {
+      setMark(sessionId, item, id, { kind: "reply", say });
+      replying = null;
+    } else if (own) stopReplying(own);
+    changed.Fire();
     task.defer(() => Composer.Focus());
   };
   /** Into the message, never sent: the item, and under it what the button says. */
@@ -702,28 +920,16 @@ module.exports = plugin.defineWindow((ctx) => {
     if (marksOf(sessionId)[item.id]) return changed.Fire();
     const id = attach(`${item.text}\n${say}`, `${name ?? label} · ${words.from}`);
     if (!id) return;
-    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => items.some((each) => each.id === item.id));
-    const card = { id, sure: true, part: still() ? 1 : 0 };
-    cards[keyOf(sessionId, item.id)] = card;
-    setMarks(sessionId, { ...marksOf(sessionId), [item.id]: { main: main === true, item, tab, by: [me], at: Date.now() } });
-    if (!still())
-      frames(
-        FILL_UP,
-        (part) => {
-          card.part = part;
-        },
-        () => {
-          card.part = 1;
-        },
-      );
+    setMark(sessionId, item, id, { main: main === true });
+    if (main) fill(keyOf(sessionId, item.id), "full", 0, 1);
     changed.Fire();
     Composer.Focus();
   };
   const takeBack = (sessionId, item) => {
-    const card = cards[keyOf(sessionId, item.id)];
-    // Not taken out: gone by hand, or the app gave it another id meanwhile.
-    if (!Composer.DetachAttachment(card.id) && !card.sure) return tidy();
+    const before = marksOf(sessionId)[item.id];
+    if (!takeOut(sessionId, item)) return;
     release(sessionId, [item.id]);
+    if (before?.main || isReply(before)) fill(keyOf(sessionId, item.id), before.main ? "full" : "half", 1, 0);
   };
   ctx.AddPopover({
     id: "quote",
@@ -818,14 +1024,27 @@ module.exports = plugin.defineWindow((ctx) => {
     nodes.some(Boolean)
       ? ui.row({ gap: 4, my: -4, shrink: false, align: "center", ...more }, nodes)
       : null;
+  /** The app's own small button does not show `pressed` on a lit row: its ground does. */
+  const held = (isHeld, button) => ui.box({ radius: 6, ...(isHeld ? { fill: "surface-press" } : {}) }, [button]);
   const actsOf = (view, item, data, sessionId, mark) => {
     const { words } = data;
     const copy = copyOf(view, item, words);
-    // Without its id only the person can take a card out.
+    // Without its id only the person can take a card out, and what was sent is sent.
     if (mark && !cards[keyOf(sessionId, item.id)]) return actRow([copy]);
+    const answer = view.Handler(() => startReply(sessionId, item, words));
     if (mark)
       return actRow([
         copy,
+        isReply(mark)
+          ? held(isReplying(sessionId, item.id), ui.button({
+              key: `reply-${item.id}`,
+              text: words.edit,
+              size: "small",
+              variant: "ghost",
+              pressed: isReplying(sessionId, item.id),
+              onPress: answer,
+            }))
+          : null,
         ui.button({
           key: "back",
           text: words.takeBack,
@@ -834,21 +1053,11 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => takeBack(sessionId, item)),
         }),
       ]);
-    if (!Composer.Quotable() || item.sign === "none") return actRow([copy]);
-    const answer = view.Handler(() => {
-      comment.SetText("");
-      Popover.Open({
-        id: "quote",
-        anchorKey: `item-${item.id}`,
-        triggerKey: `reply-${item.id}`,
-        align: "end",
-        gap: 4,
-        data: { text: quoteText(item), words },
-      });
-    });
+    if (!Composer.Quotable() || item.quiet) return actRow([copy]);
+    const isOpen = isReplying(sessionId, item.id);
     const acts = item.acts ?? [];
     // What waits for the person shows its buttons, the rest under the pointer.
-    const always = acts.some(({ main }) => main) || (acts.length === 0 && item.quote !== undefined);
+    const always = isAsk(item);
     const buttons = [
       copy,
       ...acts.map((act, nth) =>
@@ -860,12 +1069,13 @@ module.exports = plugin.defineWindow((ctx) => {
           onPress: view.Handler(() => give(sessionId, item, act, words)),
         }),
       ),
-      always
+      held(isOpen, always
         ? ui.button({
             key: `reply-${item.id}`,
             text: words.reply,
             size: "small",
             variant: "ghost",
+            pressed: isOpen,
             onPress: answer,
           })
         : ui.iconButton({
@@ -874,10 +1084,11 @@ module.exports = plugin.defineWindow((ctx) => {
             size: "small",
             label: words.reply,
             help: words.reply,
+            pressed: isOpen,
             onPress: answer,
-          }),
+          })),
     ];
-    return actRow(buttons, always ? {} : { revealOnHover: true });
+    return actRow(buttons, always || isOpen ? {} : { revealOnHover: true });
   };
 
   const WORDS_OF = { size: 13, lineHeight: 16, wrap: true, selectable: true };
@@ -898,14 +1109,25 @@ module.exports = plugin.defineWindow((ctx) => {
       : null;
   const itemRow = (view, item, data, sessionId) => {
     const mark = marksOf(sessionId)[item.id];
-    const card = cards[keyOf(sessionId, item.id)];
-    const place = mark && !card && (isMine(mark) || holders(mark).length === 0 ? data.words.held : data.words.elsewhere);
-    const note = place ? [item.settled && item.note, place].filter(Boolean).join(". ") : item.note;
+    const key = keyOf(sessionId, item.id);
+    const { words } = data;
+    const place =
+      mark && !mark.sent && !cards[key] && (isMine(mark) || holders(mark).length === 0 ? words.held : words.elsewhere);
+    const isOpen = isReplying(sessionId, item.id);
+    /** The person's own words, in place of the recommendation. */
+    const own = isReply(mark) && (mark.say ? `${words.yours}: ${mark.say.replace(/\s+/gu, " ")}` : mark.sent ? words.yours : words.quoted);
+    const note = place
+      ? [item.settled && item.note, place].filter(Boolean).join(". ")
+      : own && !item.settled
+        ? undefined
+        : item.note;
     const over = item.struck === true || mark?.main === true;
     const link = linkOf(item, data);
-    const plainInk = item.sign === "none" ? "text-muted" : "text-chrome";
-    const struck = (more) =>
-      ui.rich([{ text: breakable(item.text), strike: true }], { ...inks(item.text), color: "text-faint", ...more });
+    const answer =
+      fills[key] ?? (mark?.main ? { kind: "full", part: 1 } : isReply(mark) || isOpen ? { kind: "half", part: 1 } : undefined);
+    // Struck through or not again, the one goes while the other comes, in the same
+    // place; any other time the words are there at once.
+    const turns = { w: "full", enter: fills[key]?.kind === "full" ? "fade spring:0.28" : "none", exit: still() ? "none" : "fade spring:0.28" };
     return ui.row(
       {
         key: `item-${item.id}`,
@@ -915,15 +1137,29 @@ module.exports = plugin.defineWindow((ctx) => {
         px: 8,
         py: 7,
         radius: 6,
-        hover: "surface-hover",
+        // A press on the row does nothing, so it does not light up under the pointer.
+        ...(isOpen ? { fill: "surface-hover" } : {}),
         hoverGroup: true,
       },
       [
-        signOf(item, mark?.main ? (card?.part ?? 1) : undefined),
+        signOf(item, answer),
         ui.col({ grow: 1, shrink: true, minW: 0, gap: 3 }, [
-          over
-            ? struck({ key: "over", ...(mark && !still() ? { enter: "fade spring:0.28" } : {}) })
-            : ui.text(breakable(item.text), { ...inks(item.text), key: "text", color: plainInk }),
+          ui.box({ key: "words", w: "full" }, [
+            over
+              ? ui.rich([{ text: breakable(item.text), strike: true }], {
+                  ...inks(item.text),
+                  ...turns,
+                  key: "over",
+                  color: "text-faint",
+                })
+              : ui.text(breakable(item.text), {
+                  ...inks(item.text),
+                  ...turns,
+                  key: "text",
+                  color: item.quiet ? "text-muted" : "text-chrome",
+                }),
+          ]),
+          own ? ui.text(own, { key: "own", size: 13, lineHeight: 16, color: "text-muted", truncate: true, w: "full" }) : null,
           note
             ? ui.text(breakable(note), { ...inks(note), color: over ? "text-faint" : "text-muted" })
             : null,
@@ -971,8 +1207,9 @@ module.exports = plugin.defineWindow((ctx) => {
         ...(still()
           ? { enter: "none", exit: "none" }
           : {
-              enter: `fade ${way > 0 ? "slide-left" : "slide-right"} spring:0.14`,
-              exit: "fade spring:0.07",
+              // Readable from its first frame, and never through an empty one: no fade.
+              enter: `${way > 0 ? "slide-left" : "slide-right"} spring:0.14`,
+              exit: "none",
             }),
       },
       [
@@ -989,7 +1226,10 @@ module.exports = plugin.defineWindow((ctx) => {
           },
           [
             items.length === 0
-              ? ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted", px: 10, py: 8 })
+              ? ui.row({ w: "full", gap: 10, px: 8, py: 7 }, [
+                  signOf({ sign: "done" }),
+                  ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted" }),
+                ])
               : ui.frame(
                   // One stop of the Tab key; the arrows go from one button to the next.
                   { role: "list", label: tab.name, w: "full", focusGroup: true },
@@ -1019,19 +1259,34 @@ module.exports = plugin.defineWindow((ctx) => {
   /** No name of a tab, state or link takes more. */
   const LABEL = { size: 13, lineHeight: 16, truncate: true, maxW: WIDEST };
   // What is raised is drawn apart, and every frame of the window pays for it, also
-  // those of a caret that blinks: so only while the light moves.
-  let lastLit;
+  // those of a caret that blinks: so only while the light moves. The app draws
+  // what is `matched` over the words until its spring has settled, which on a slow machine
+  // is long after: so the light is `matched` only as long as the tabs are raised.
+  let lightAt;
   let lifted = false;
   let lower = null;
-  const lift = () => {
+  const goTo = (lit) => {
     if (lower) task.cancel(lower);
-    lifted = true;
+    lightAt = lit;
     changed.Fire();
     lower = task.delay(LIFT, () => {
       lower = null;
       lifted = false;
       changed.Fire();
     });
+  };
+  /** Where the light is drawn now: one frame at its last place, raised, from which the app moves it. */
+  const lightOf = (tabs, lit, glides) => {
+    if (lit === lightAt) return lit;
+    if (!glides || !tabs.some(({ id }) => id === lightAt)) lightAt = lit;
+    else if (!lifted) {
+      lifted = true;
+      task.spawn(async () => {
+        await task.wait();
+        goTo(lit);
+      });
+    } else if (lower) task.defer(() => goTo(lit));
+    return lightAt;
   };
   /**
    * The tabs, with a light that goes to the one that is shown. The app draws what
@@ -1040,10 +1295,7 @@ module.exports = plugin.defineWindow((ctx) => {
    */
   const tabBar = (view, data, sessionId, lit) => {
     const glides = !still() && !narrow() && !(small.Get() && calm());
-    if (lit !== lastLit) {
-      if (glides && lastLit !== undefined) task.defer(lift);
-      lastLit = lit;
-    }
+    const light = lightOf(data.tabs, lit, glides);
     const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, gap: 6, align: "center" };
     const name = (text, own) =>
       ui.text(text, {
@@ -1055,16 +1307,16 @@ module.exports = plugin.defineWindow((ctx) => {
     const COUNT = { ...LABEL, color: "text-muted", tabular: true };
     const under = data.tabs.map(({ id, name: text, count }) =>
       ui.row({ ...place, key: `under-${id}`, role: "none" }, [
-        id === lit
+        id === light
           ? ui.box({
-              key: "light",
+              key: lifted ? "moving" : "light",
               pin: { left: 0, right: 0, top: 0, bottom: 0 },
               radius: 6,
               fill: isDark() ? "surface-2" : "surface-1",
               ...(isDark() ? {} : { border: "border-weak" }),
-              ...(glides
-                ? { matched: "workit-light", enter: `spring:${LIGHT}`, exit: `spring:${LIGHT}` }
-                : {}),
+              ...(glides && lifted
+                ? { matched: "workit-light", enter: id === lit ? `spring:${LIGHT}` : "none", exit: "none" }
+                : { enter: "none", exit: "none" }),
             })
           : null,
         ui.row({ gap: 6, opacity: 0 }, [name(text, false), count ? ui.text(count, COUNT) : null]),
@@ -1088,7 +1340,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ? ui.text(count, {
                 ...COUNT,
                 key: `count-${count}`,
-                ...(still() ? {} : { enter: "fade slide-up spring:0.2" }),
+                ...(still() ? {} : { enter: "slide-up spring:0.2" }),
               })
             : null,
         ],
@@ -1308,6 +1560,11 @@ module.exports = plugin.defineWindow((ctx) => {
       const found = open.Get()[sessionId];
       const data = found && { ...found, tabs: openTabs(found, sessionId) };
       if (sessionId !== shownNow) task.defer(() => visit(sessionId));
+      if (replying) {
+        const now = replying;
+        if (Popover.IsOpen("quote")) now.seen = true;
+        else if (now.seen) task.defer(() => stopReplying(now));
+      }
       const own = marksOf(sessionId);
       if (Object.keys(own).length > 0 && !visited.has(sessionId)) task.defer(() => check(sessionId));
       else if (Object.values(own).some(isMine) && Composer.IsEmpty()) task.defer(() => check(sessionId));
@@ -1316,7 +1573,9 @@ module.exports = plugin.defineWindow((ctx) => {
       if (shows && small.Get()) roll(data, sessionId);
       // A panel that goes from under the pointer does not say that it left.
       else if (!shows) halts.pointer = false;
-      const version = [sessionId, themeKey(), open, small, marks, changed]
+      const theme = themeKey();
+      showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"), theme);
+      const version = [sessionId, theme, open, small, marks, changed]
         .map((each) => each?.Version?.() ?? each)
         .concat(Composer.Quotable())
         .join(":");

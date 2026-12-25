@@ -719,7 +719,12 @@ test("Given questions in other sessions, When one session's view is made, Then i
   const { last, needs } = viewOf([...base, ...other]);
   expect(last).toBe("2 more wait in another session: “Which color for the door?”");
   expect(needs.count).toBe("1");
-  expect(needs.items.at(-1)).toEqual({ id: "elsewhere", sign: "none", text: last! });
+  expect(needs.items.at(-1)).toEqual({
+    id: "elsewhere",
+    sign: "open",
+    text: last!,
+    quiet: true,
+  });
   expect(viewOf([...base, ...other], "es").last).toStartWith("Esperan 2 más en otra sesión: “");
   expect(viewOf([...base, ...other], "pt").last).toStartWith("Mais 2 esperam em outra sessão: “");
   // Nothing waits here.
@@ -1164,19 +1169,23 @@ test("Given an answered item that a list left out, When the state is shown, Then
   expect(needs.count).toBe("1");
   expect(needs.items.map(({ text }) => text)).toEqual([
     "Run git add . and approve git show abc1234",
-    unseen,
+    "1 earlier question, not asked again",
   ]);
   const text = person(state);
   expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
   expect(text).toContain(line);
   for (const use of ["full", "compacted", "brief"] as const)
     expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
-  for (const [locale, words] of [
-    ["es", "1 ya respondida, al parecer; 1 duda anterior"],
-    ["pt-BR", "1 já respondida, ao que parece; 1 dúvida anterior"],
+  for (const [locale, words, inPanel] of [
+    ["es", "1 ya respondida, al parecer; 1 duda anterior", "1 pregunta anterior que no se repitió"],
+    [
+      "pt-BR",
+      "1 já respondida, ao que parece; 1 dúvida anterior",
+      "1 pergunta anterior que não se repetiu",
+    ],
   ]) {
     const panel = personTabs(place.root, state, { locale })!.tabs[0].items.at(-1)!;
-    expect(panel.text).toBe(words);
+    expect(panel.text).toBe(inPanel);
     expect(personLines(state, wordsFor(locale)).map(({ text: each }) => each)).toContainEqual(
       expect.stringContaining(`${words}: workit catch-up --expired`),
     );
