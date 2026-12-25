@@ -544,12 +544,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       id = session.parentID;
     }
   };
-  /**
-   * Stamp what a session does, for the idle rule of its servers. A child's stamp
-   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
-   */
+  /** The lead of a session, and which of its subagents it is; the host is asked once for each. */
   const families = new Map<string, Promise<{ session: string; agent: string | null } | null>>();
-  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+  const familyOf = (sessionID: string) => {
     let family = families.get(sessionID);
     if (!family) {
       family = rootOf(sessionID).then(({ id, found }) => {
@@ -558,7 +555,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       });
       families.set(sessionID, family);
     }
-    const at = await family;
+    return family;
+  };
+  /**
+   * Stamp what a session does, for the idle rule of its servers. A child's stamp
+   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
+   */
+  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+    const at = await familyOf(sessionID);
     if (at) stampActivity(process.env, { ...at, agent: by ?? at.agent, busy, pid: process.pid });
   };
   const RUNS: Readonly<Record<string, boolean>> = {
@@ -859,10 +863,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   });
   /** The panel of its lead shows what a run left: told once what it wrote is recorded. */
   const tellPanel = async (sessionID: string): Promise<void> => {
-    const session = await sessionFacts(ctx, sessionID);
-    if (!session || !sameWorkspace(root, session.directory)) return;
-    const { id, found } = await rootOf(sessionID);
-    if (found) panelChanges?.runEnded(id, id === sessionID);
+    // Without a panel the host is asked nothing.
+    const lead = panelChanges && (await familyOf(sessionID));
+    const session = lead && (await sessionFacts(ctx, lead.session));
+    if (session && sameWorkspace(root, session.directory))
+      panelChanges?.runEnded(lead.session, lead.agent === null);
   };
   const subscription = new AbortController();
   const { signal } = subscription;
