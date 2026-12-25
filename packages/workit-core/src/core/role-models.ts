@@ -24,7 +24,8 @@
 //
 // The `default` role is a spawn no Workit role claims (Claude Code's
 // general-purpose, OpenCode's general). `models.lead` names the lead's own
-// model, advisory on every host (none lets Workit pick the session model).
+// model, advisory on every host; at a usage limit `models.whenUsedUp: "auto"`
+// lets an OpenCode session go on with the next one (docs/specs/smart-breaks.md).
 // A role's model lives in the host's own agent definition (Claude Code's
 // plugin agents, OpenCode's registered agents, Codex agent files),
 // and a model the lead names on a spawn always wins. Only `models.enforce:
@@ -289,8 +290,8 @@ const SWITCH_HOW: Record<string, string> = {
 };
 
 /**
- * One line telling the lead to switch its own model (no host lets Workit
- * switch a running session's model): when `current` (the session's model, or
+ * One line telling the lead to switch its own model, where Workit does not:
+ * when `current` (the session's model, or
  * else the primary `models.lead`) runs on an exhausted provider. Names the
  * first available `models.lead` fallback; null when nothing is exhausted.
  */
@@ -308,9 +309,13 @@ export const leadSwitchNotice = (
   if (!blocked) return null;
   const next = leads.find((one) => !exhaustionFor(one.model, host, now));
   const how = SWITCH_HOW[hostFamily(host) ?? ""] ?? "the host's model switch";
+  const opening =
+    hostFamily(host) === "opencode"
+      ? "This session's model is past its usage limit"
+      : "Workit cannot switch this session's model";
   return next
-    ? `Workit cannot switch this session's model: ${blocked.provider} is ${untilText(blocked)}. Switch the lead to ${next.model} with ${how}${hostFamily(host) === "claude_code" && providerOf(next.model, host) !== "anthropic" ? " (another host: Claude Code runs only Anthropic models)" : ""}.`
-    : `Workit cannot switch this session's model: ${blocked.provider} is ${untilText(blocked)}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`;
+    ? `${opening}: ${blocked.provider} is ${untilText(blocked)}. Switch the lead to ${next.model} with ${how}${hostFamily(host) === "claude_code" && providerOf(next.model, host) !== "anthropic" ? " (another host: Claude Code runs only Anthropic models)" : ""}.`
+    : `${opening}: ${blocked.provider} is ${untilText(blocked)}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`;
 };
 
 /** A `models.<key>` value from the nearest source that sets it. */
@@ -327,6 +332,12 @@ export const leadOverrideAllowed = (cwd: string, dir?: string): boolean =>
 /** `models.enforce`: `strict` holds a spawn to its configured role model; `advise` (the default) only says so. */
 export const enforceMode = (cwd: string, dir?: string): "advise" | "strict" =>
   modelsKey(cwd, "enforce", dir) === "strict" ? "strict" : "advise";
+
+export const WHEN_USED_UP = ["ask", "auto", "off"] as const;
+export type WhenUsedUp = (typeof WHEN_USED_UP)[number];
+/** `models.whenUsedUp`: what a session of OpenCode does at a usage limit; `ask` when it is missing or no such word. */
+export const whenUsedUp = (cwd: string, dir?: string): WhenUsedUp =>
+  WHEN_USED_UP.find((mode) => mode === modelsKey(cwd, "whenUsedUp", dir)) ?? "ask";
 
 /** The hosts `models show` reports enforcement for, in the order it prints them. */
 export const ENFORCEMENT_HOSTS = ["claude_code", "opencode", "codex"] as const;
@@ -678,6 +689,8 @@ export const roleModelIssues = (cwd: string, dir?: string): string[] => {
       issues.push(`${owner}.allowLeadOverride: not true or false; read as false`);
     if (![undefined, "advise", "strict"].includes(source.models.enforce as string))
       issues.push(`${owner}.enforce: not "advise" or "strict"; read as advise`);
+    if (![undefined, ...WHEN_USED_UP].includes(source.models.whenUsedUp as WhenUsedUp))
+      issues.push(`${owner}.whenUsedUp: not "ask", "auto" or "off"; read as ask`);
     for (const [role, value] of Object.entries(rolesOf(source.models) ?? {})) {
       const where = `${base}.${role}`;
       if (!(MODEL_ROLES as readonly string[]).includes(role))

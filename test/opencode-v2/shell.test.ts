@@ -332,13 +332,17 @@ test("Given a local source pin, When skills register, Then cross-skill reference
   }
 });
 
+/** The aliases and Workit's own command, without the one that a user has. */
+const commandNames = (taken?: string): string[] =>
+  [...Object.keys(WORKIT_SKILL_ALIASES), "workit-next-model"]
+    .filter((name) => name !== taken)
+    .toSorted();
+
 test("setup registers one collision-safe wk command per alias that forwards prompts", async () => {
   const root = repository();
   try {
     const { commands, prompts } = await harness(root);
-    expect(commands.map((command): string => command.name).toSorted()).toEqual(
-      Object.keys(WORKIT_SKILL_ALIASES).toSorted(),
-    );
+    expect(commands.map((command): string => command.name).toSorted()).toEqual(commandNames());
     const names = commands.map((command) => command.name);
     expect(names).toContain("wk-bdd");
     expect(names).toContain("wk-ship");
@@ -369,7 +373,9 @@ test("existing user skills and commands are never replaced", async () => {
     // Every packaged skill but the user's colliding one.
     expect(skills).toHaveLength(WORKIT_METHOD_SKILLS.length - 1);
     expect(skills.some((skill) => skill.id === "workit-debug")).toBe(false);
-    expect(commands).toHaveLength(WORKIT_METHOD_SKILLS.length - 1);
+    expect(commands.map((command): string => command.name).toSorted()).toEqual(
+      commandNames("wk-debug"),
+    );
     expect(commands.some((command) => command.name === "wk-debug")).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -384,7 +390,9 @@ test("a Workit alias is omitted when its skill id belongs to a user skill", asyn
     });
     expect(skills.some((skill) => skill.id === "workit-debug")).toBe(false);
     expect(commands.some((command) => command.name === "wk-debug")).toBe(false);
-    expect(commands).toHaveLength(WORKIT_METHOD_SKILLS.length - 1);
+    expect(commands.map((command): string => command.name).toSorted()).toEqual(
+      commandNames("wk-debug"),
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
