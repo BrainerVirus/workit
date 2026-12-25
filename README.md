@@ -9,63 +9,74 @@
   <img alt="Workit: workflow rails for coding agents, and a ledger of what really happened. A check that exited 0, a verdict by another session and a merge, stamped Verified." src="docs/assets/banner.svg" width="880">
 </picture>
 
-**Workflow rails for coding agents.** The agent decides *what* to do; the
-`workit` CLI does the *how* (branch, commit, push, PR, CI, stack, merge) and
-writes down what it saw, so a claim is never the proof. You stay in the loop
-for product calls, not for checking whether the tests really ran or the push
-really landed.
+**Let a coding agent work for hours, and know what it really did.**
 
-One shared core ships as native integrations for **Claude Code, OpenCode
-and Codex CLI/desktop**, plus a standalone CLI.
+- **You can leave.** What only you can decide waits, with the agent's
+  recommendation. When you are back, one look shows what needs you, what goes
+  on now and what is new.
+- **"Done" means done.** The `workit` CLI runs the checks, the push and the
+  merge, and writes down what it saw. A session that did not write the code
+  reviews it.
+- **You set the limit.** Push, open a PR, merge: each workspace says how far an
+  agent may go without asking.
+
+For **Claude Code, OpenCode and Codex** (terminal and desktop). You need
+Node.js 24 or newer:
+
+```bash
+npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes   # installs the CLI
+workit init   # finds your coding agents and installs Workit into the ones you pick
+```
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/catch-up-panel-dark.webp"><img alt="OpenCode Desktop after an absence of 1 h 40 min. A panel above the message box lists two questions, each with a recommendation and the buttons Agree and Reply. Its tabs: Needs you, Now, What's new." src="docs/assets/catch-up-panel.webp" width="760"></picture><br><em>Back from lunch, in OpenCode Desktop, with made-up work.</em></p>
 
 **See it first:** [how Workit works](https://brainervirus.github.io/workit/),
-an illustrated tour in seven stops ([source](docs/how-it-works.html)).
+an illustrated tour ([source](docs/how-it-works.html)).
+
+## Get started
+
+After the two commands above:
+
+```bash
+workit doctor   # one row per check, each naming its fix
+workit setup    # optional: let agents run the delivery verbs without a prompt
+```
+
+Run `workit setup` in your own terminal: it shows the change and asks once.
+
+| Host | What it gets | When you are back |
+| --- | --- | --- |
+| [Claude Code](docs/guides/claude-code.md) | a plugin: hooks, skills, and agents that build, verify and review | a band [above the prompt](docs/guides/claude-code.md#the-catch-up-above-the-prompt) (2.1.326+; older: text in the conversation) |
+| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | Desktop: [a panel](docs/guides/hosts.md#the-catch-up-panel-in-opencode-desktop), once you enable it; terminal: text in the conversation |
+| [Codex](docs/guides/hosts.md#codex-cli--desktop) CLI and desktop | a plugin: hooks, skills and agents, plus the CLI | text in the conversation |
+| [No host](docs/guides/install.md) | the `workit` CLI alone; every verb works without one | `workit catch-up` |
+
+Every host updates with `workit upgrade` and comes out with `workit uninstall`.
+More, also by hand: [quickstart in depth](docs/guides/quickstart.md).
 
 ## How it works
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg"><img alt="Your agent runs in Claude Code, OpenCode or Codex; every host feeds the same workit CLI and its ledger. A raw push to main is refused, a check is recorded with exit 0, a verdict from another session is stamped Verified, and the pull request merges on the forge, where main is protected and checks are required." src="docs/assets/how-it-works.svg" width="880"></picture></p>
 
-Your agent still decides what to do. Host hooks steer it toward Workit's verbs
-and deny a short list of real mistakes; the CLI refuses at the point of effect
-and writes down what it saw. The rules are the same on every host, so switching
-hosts mid-task does not change what counts as done.
-
-## Get started
-
-You need Node.js 24 or newer. The wizard finds your coding agents, installs
-Workit into the ones you pick and writes your config:
-
-```bash
-npx @workit-dev/cli init   # pick your hosts
-workit doctor              # one row per check, each naming its fix
-workit setup               # optional: let agents run the delivery verbs without a prompt
-```
-
-`workit setup` shows the exact change and asks once; run it in your own
-terminal, not from an agent.
-
-| Host | What it gets | Guide |
-| --- | --- | --- |
-| Claude Code | a plugin: hooks, skills, and verifier, reviewer and babysitter agents | [Claude Code](docs/guides/claude-code.md) |
-| OpenCode (2.0.18+) | a plugin: hooks, `workit_*` tools, skills and approvals in its own prompt | [Hosts](docs/guides/hosts.md) |
-| Codex CLI and desktop | a plugin with the skills, plus the CLI and `AGENTS.md` | [Hosts](docs/guides/hosts.md) |
-| No host | the `workit` CLI alone; every verb works without one | [Install](docs/guides/install.md) |
-
-Every host updates with `workit upgrade` and comes out with `workit uninstall`.
-Installing a single host by hand, upgrading and the breaking changes between
-majors are in the [quickstart in depth](docs/guides/quickstart.md).
+Host hooks steer the agent toward Workit's verbs and deny a short list of real
+mistakes; the CLI refuses at the point of effect. The rules are the same on
+every host, so switching mid-task does not change what counts as done.
 
 ## A day with Workit
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/daily-workflow-dark.svg"><img alt="A day with Workit: shape with you and the agent; implement by the agent in its own worktree, each workit check recorded; review by another session, which records a verdict; ship by workit as your grant allows." src="docs/assets/daily-workflow.svg" width="880"></picture></p>
+1. **Start.** Settle with your agent what to build, as usual.
+2. **Leave.** Say "I'm going to lunch, go on". The agent proves each step with
+   `workit check`, and another session reviews. A question for you waits while
+   other work goes on. [Away](docs/guides/concepts.md#i-am-away) allows nothing
+   that was not allowed before.
+3. **Come back.** At your first message the
+   [catch-up](docs/guides/concepts.md#catch-up) shows what needs you.
+4. **Ship.** `workit pr create`, `workit ci wait` and `workit pr merge`, as far
+   as your grant allows.
 
-You talk to your agent as usual; the [skills](#skills) load when the work
-fits, or by name. Shaping settles what to build. The agent implements in small steps and
-proves each one with `workit check`. A session that did not write the code
-reviews it and records the verdict. Then `workit pr create`, `workit ci wait`
-and `workit pr merge` take it the rest of the way, as far as your grant allows.
-Independent slices can run in parallel, one worktree each
-([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
+On OpenCode a line tells you when a long session is at a good moment to
+[tidy up](docs/guides/concepts.md#a-long-session). Independent slices can run in
+parallel, one worktree each ([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
 
 ## Core ideas
 
@@ -91,11 +102,11 @@ Skills load automatically when the task fits, or explicitly: `/wk-<name>`
 | `continue` | Checkpoint, hand off, and resume across sessions by re-verifying inherited claims |
 | `bdd` | Turn requirements into Given/When/Then and work test-first in RED/GREEN slices |
 | `test-audit` | Find tautological or low-value tests and replace them with ones that catch breaks |
-| `deslop` | Remove dead code, restating comments and filler before a PR, behavior unchanged; depth follows the review lane |
+| `deslop` | Remove dead code, restating comments and filler before a PR, behavior unchanged |
 | `fanout` | Run independent slices in parallel worktrees with per-slice verifiers |
 | `verify-app` | Generate the project's own `verify-<app>` skill that drives the real app |
-| `retro` | User-invoked: find repeated friction in recent sessions and propose cited fixes ranked by enforcer strength; never applies them |
-| `architecture` | User-invoked: rank cited deepening opportunities from churn and ledger friction, grill the chosen one into slices; also restructures AGENTS.md in reviewable passes and sweeps tests; never refactors without approval |
+| `retro` | When you ask: find repeated friction in recent sessions and propose fixes; never applies them |
+| `architecture` | When you ask: rank refactors that would pay off and cut the chosen one into slices; never refactors without approval |
 
 ## Read on
 

@@ -3,15 +3,22 @@
 Requires **Node.js 24+**. In a repo pinned to an older Node, the CLI and the
 hooks find a Node 24+ on their own
 ([which Node runs Workit](install.md#which-node-runs-workit));
-`workit doctor` (row `hook_node`) shows which one they use. The
-setup wizard detects your hosts, installs the ones you pick with their native
-commands, and writes your global config:
+`workit doctor` (row `hook_node`) shows which one they use. The first line
+installs the `workit` command; `workit init`, the setup wizard, detects your
+hosts, installs Workit into the ones you pick with their native commands, and
+writes your global config:
 
 ```bash
-npx @workit-dev/cli init
-workit doctor          # after the CLI install below
+npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes
+workit init
+workit doctor
 workit setup           # optional: let agents run Workit's delivery verbs without a prompt
 ```
+
+OpenCode Desktop then asks whether to enable the plugin "Workit": that is the
+[panel](hosts.md#the-catch-up-panel-in-opencode-desktop) that shows what needs
+you when you are back. Every host shows the [catch-up](concepts.md#catch-up) in
+its own way, with nothing to set.
 
 `workit setup` shows the exact diff, asks once (`--yes` for a script,
 `--dry-run` to only look) and writes a Workit-owned block into each host's own
@@ -117,12 +124,8 @@ Skills are invoked as `$workit-<name>` or from the `/skills` picker.
 <details>
 <summary><strong>CLI only</strong></summary>
 
-```bash
-npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes
-workit help
-```
-
-This installs the CLI into `~/.local/share/workit/versions/<v>` with a
+The first command [at the top](#quickstart) is all you need; `workit help` lists
+the verbs. It installs the CLI into `~/.local/share/workit/versions/<v>` with a
 `~/.local/bin/workit` launcher (Windows: `%LOCALAPPDATA%\workit\install`),
 independent of which Node version manager a shell uses. `workit upgrade`
 moves an older `npm i -g` copy over and `workit doctor` lists every copy on

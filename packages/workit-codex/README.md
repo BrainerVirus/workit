@@ -3,9 +3,11 @@
 [![CI](https://github.com/BrainerVirus/workit/actions/workflows/ci.yml/badge.svg)](https://github.com/BrainerVirus/workit/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/BrainerVirus/workit/blob/main/LICENSE)
 
-[Workit](https://github.com/BrainerVirus/workit) for Codex CLI and desktop: native plugin manifest,
-documented lifecycle hooks, the shared MCP server and the thirteen method skills.
-Requires Node.js 24+.
+[Workit](https://github.com/BrainerVirus/workit) for Codex CLI and desktop: let the agent work for hours, and
+know what it really did. Checks and reviews are on record, each workspace says
+how far an agent may go, and when you are back the conversation shows
+[what needs you and what is new](https://github.com/BrainerVirus/workit/blob/main/docs/guides/concepts.md#catch-up). The plugin
+brings hooks, skills, agents and the shared MCP server. Requires Node.js 24+.
 
 ```bash
 codex plugin marketplace add https://github.com/BrainerVirus/workit.git

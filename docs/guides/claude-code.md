@@ -1,7 +1,7 @@
 # Claude Code
 
-Workit ships as a native Claude Code plugin: hooks, the thirteen method skills
-(`/workit:<name>`), five agents, and `workit` on the Bash tool's `PATH`. No MCP
+Workit ships as a native Claude Code plugin: hooks, the skills
+(`/workit:<name>`), [agents](#agents), and `workit` on the Bash tool's `PATH`. No MCP
 server is registered: Claude has a shell, and tool schemas cost context. To
 opt in anyway, add `workit-mcp` to your own Claude settings.
 
@@ -61,11 +61,12 @@ forces one runtime; `WORKIT_SHIM_TRACE=1 workit …` prints which entry ran.
 | Event | Behavior |
 | --- | --- |
 | `SessionStart` (startup, resume, clear, compact, fork) | Injects the Workit contract and the branch's task context; exports `WORKIT_HOST` and `WORKIT_SESSION_ID` to the session shell |
-| `UserPromptSubmit` | Re-injects task context only when it changed |
+| `UserPromptSubmit` | Re-injects task context only when it changed; at your first message after an absence, shows the [catch-up](#the-catch-up-above-the-prompt) |
 | `PreToolUse` on `Bash`/`PowerShell` and `Edit`/`Write`/`MultiEdit`/`NotebookEdit` | Denies protected or non-compliant branch operations, and working-tree edits while the branch task has an open product choice or needs a plan (the before-write gate), and in a Workit workspace raw gate bypasses (`gh pr merge`, `glab mr merge`, a push onto a protected branch), with `permissionDecision: "deny"` and the unblock. Routine raw `git commit`/`git push`/`gh pr create` get an `additionalContext` nudge toward the workit verb ([hosts](hosts.md)). Notes which subagent made each `workit …` call, so the CLI records that subagent's id on its check runs and a verifier's verdict is held to its own runs, never the lead's (the command runs unchanged). Only a run the hook noted counts toward a verdict: a `workit check` inside `bash -c`, a script or a package script is bound to no agent, and the CLI says so and names the plain `workit check <name>` to rerun. Rewrites a raw heavy command (a test suite, a build) to `workit check --heavy -- <cmd>` and a raw dev server to `workit run --bg -- <cmd>` ([verification](verification.md#heavy-commands-and-the-lease)). Never answers `allow`, so your permission prompts stay in charge. Plain shell commands, and edits in a checkout without Workit tasks, are answered before the runtime loads; so is a PostToolUse whose command has no `commit` |
 | `PostToolUse` on `Bash`/`PowerShell` | Records a raw `git commit` that moved HEAD (noted by PreToolUse) as the session's `commit.recorded` ledger row, so its own verdict is not independent |
 | `PreToolUse` on `Agent`/`Task` | The spawn gate: a `workit:implementer` prompt must name a Workit-made worktree (its path, a `WORKTREE:` line, or a brief file holding one), else it is denied in two lines ending in `Retry as: workit fanout worktree create <slice>`. Strips `isolation` from every spawn (under auto mode, denies it with the same arguments minus `isolation`). Fills a role's configured model or effort on a spawn that names none |
 | `PreToolUse` on `Skill` | Records each loaded skill as a `skill.loaded` ledger row |
+| `PreToolUse`, `PostToolUse` on `AskUserQuestion` | Keeps what the agent asks you, so that the [catch-up](concepts.md#what-waits-for-you) has it until you answer; while you are [away](concepts.md#i-am-away) the question is parked instead of asked |
 | `PreCompact`, `PostCompact` | Asks the summary for the few lines worth keeping and saves the new ones ([concepts](concepts.md#what-a-compaction-keeps)); `SessionStart` with `source: "compact"` then restores the context and adds the recap |
 | `Stop` | Continues the main agent once when the ledger or git proves a delivery obligation unmet ([stop control](hosts.md)) |
 | `SessionEnd` | When the session really ends (not `clear` or `resume`), stops the processes and automation browsers it started, detached so Claude Code is not delayed; `SessionStart` also stops leftovers whose session is gone, at most once every 10 minutes ([processes](processes.md)) |
