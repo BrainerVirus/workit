@@ -414,7 +414,14 @@ test("Given Spanish or Portuguese, Then no word of the panel is English", () => 
   }
 });
 
-type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
+type Node = {
+  kind: string;
+  props: Record<string, any>;
+  children: Node[];
+  text?: string;
+  /** The pieces of a text that is only partly struck through. */
+  parts?: { text: string; strike?: boolean }[];
+};
 type Listener = (event: any) => void;
 
 let windowCount = 0;
@@ -466,6 +473,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     cards: [] as string[],
     filled: false,
     routed: "ses_a",
+    stepped: false,
   };
   /** What the server part answers; undefined: it is not there. */
   const server = { answer: undefined as unknown, asked: [] as unknown[] };
@@ -476,11 +484,13 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
   let drawn = 0;
   let time = 0;
   let timers: { at: number; fn: () => void }[] = [];
+  let frames: ((seconds: number) => void)[] = [];
   const task = {
     defer: (fn: () => void) => fn(),
     spawn: (fn: () => unknown) => void fn(),
-    /** The next frame comes after all that is animated. */
-    wait: async () => 1,
+    /** The next frame: at once and late, or when a test lets it come (`frame`). */
+    wait: () =>
+      is.stepped ? new Promise<number>((next) => frames.push(next)) : Promise.resolve(1),
     delay: (seconds: number, fn: () => void) => {
       const timer = { at: time + seconds, fn };
       timers.push(timer);
@@ -580,6 +590,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
       props: { ...props, strike: parts.every(({ strike }) => strike) },
       children: [],
       text: parts.map(({ text }) => text).join(""),
+      parts,
     }),
     hex: (color: string) => color,
     ...Object.fromEntries(
@@ -661,6 +672,15 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     drawn: () => drawn,
     /** How many timers wait. */
     waits: () => timers.length,
+    /** One frame of a sixtieth of a second, with `stepped`; false: the part waits for none. */
+    async frame(sessionId = "ses_a"): Promise<boolean> {
+      const waiting = frames;
+      frames = [];
+      for (const next of waiting) next(1 / 60);
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+      draw(sessionId);
+      return waiting.length > 0;
+    },
     /** The clock goes on, and the session on the screen is drawn after each step. */
     pass(seconds: number, sessionId = "ses_a") {
       const end = time + seconds;
@@ -686,9 +706,15 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
   };
 };
 const all = (node: Node | null): Node[] => (node ? [node, ...node.children.flatMap(all)] : []);
+/** What goes: the text that was there before, and a row that is over. */
+const goes = ({ props }: Node): boolean =>
+  ["was", "last", "name"].includes(props.key) ||
+  (props.key?.startsWith("item-") && props.role === "none");
+const readable = (node: Node | null): Node[] =>
+  node && !goes(node) ? [node, ...node.children.flatMap(readable)] : [];
 /** What the person can read: not the unseen words that make the light's row as wide as the tabs. */
 const texts = (node: Node | null): string[] =>
-  !node || node.props.opacity === 0
+  !node || (node.props.opacity === 0 && !node.props.offset) || goes(node)
     ? []
     : [node.text ?? node.props.text ?? [], ...node.children.map(texts)].flat();
 const press = (node: Node | null, label: string): void =>
@@ -719,8 +745,10 @@ const small = (data: unknown = dataOf()): Host => big(data, { small: true });
 const shown = (host: Host): string => texts(host.draw("ses_a")).join(" | ");
 const go = (host: Host, key: string): void => keyed(host.draw("ses_a"), key).props.onPress();
 /** The next frames: what the part animates itself is over then. */
-const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+const settle = async (host?: Host): Promise<void> => {
+  // What changed is seen once it is drawn, and moves from there.
+  host?.draw("ses_a");
+  for (let turn = 0; turn < 300; turn += 1) await Promise.resolve();
 };
 let changes = 0;
 /** What the server part tells: something changed in `ses_a`, or its turn is over. */
@@ -901,7 +929,8 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
   const code = readFileSync(path.join(PART, "init.js"), "utf8");
   expect(code.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/giu)).toBeNull();
   // The one color made here is the theme's own, cut to clear for a fade.
-  expect(code.match(/ui\.hex\([^)]*\)/gu)).toEqual(["ui.hex(color)", "ui.hex(`${color}00`)"]);
+  // Another is between two of the theme's, on the way from the one to the other.
+  expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual(["ui.hex(`#${mixed.ma", "ui.hex(color), ui.h"]);
   for (const icon of readdirSync(path.join(PART, "icons")))
     expect(readFileSync(path.join(PART, "icons", icon), "utf8")).not.toMatch(
       /(?:fill|stroke)="(?!currentColor|none)/u,
@@ -993,6 +1022,7 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   ]);
   const struck = () =>
     all(host.draw("ses_a")).flatMap((node) => (node.props.strike ? node.text : []));
+  await settle(host);
   expect(struck()).toEqual(["Release 2.4.0?"]);
   // It counts no more, and the small bar leaves it out.
   expect(shown(host)).toContain("Needs you | 1 |");
@@ -1005,10 +1035,13 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   // Taken back, its card leaves the message.
   press(host.draw("ses_a"), "Take back");
   expect(host.did.splice(0)).toEqual([["take out", "card-1"]]);
+  await settle(host);
   expect(struck()).toEqual([]);
   expect(shown(host)).toContain("Needs you | 2 |");
   press(host.draw("ses_a"), "Agree");
   void host.fire("submitted", { sessionId: "ses_b" });
+  host.draw("ses_a");
+  await settle();
   expect(struck()).toEqual(["Release 2.4.0?"]);
   void host.fire("submitted", { sessionId: "ses_a" });
   expect(shown(host)).toStartWith("Change the lab password");
@@ -1369,7 +1402,7 @@ const card = (text: string) => ["note", { title: "Your reply · Workit", text }]
 const FOCUS = ["focus the message box"];
 /** The sign of an item: which of the app's own it is, by its color and what fills its ring. */
 const signIn = (host: Host, item = ASK): string => {
-  const [{ stroke }, ...fills] = all(keyed(host.draw("ses_a"), `item-${item}`)).find(
+  const [{ stroke }, ...fills] = readable(keyed(host.draw("ses_a"), `item-${item}`)).find(
     ({ kind }) => kind === "canvas",
   )!.props.shapes as { stroke?: string }[];
   return `${stroke} ${fills.length}`;
@@ -1448,7 +1481,7 @@ test("Given a reply in the message, Then the row has the person's words and no A
   expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
   expect(signIn(host)).toBe(OPEN);
   press(host.draw("ses_a"), "Agree");
-  await settle();
+  await settle(host);
   expect([signIn(host), host.is.cards]).toEqual([FULL_SIGN, ["card-3"]]);
 });
 
@@ -1697,6 +1730,8 @@ const rest = async (host: Host): Promise<number[]> => {
   return [host.waits(), ...after.map((count, at) => count - before[at])];
 };
 
+const MORE = [{ item: "c9b2c3d4e5f6", text: "A third one?", via: "list" }, ...FULL.needsYou];
+
 test("Given any change, When it is over, Then no timer waits and nothing is drawn or asked", async () => {
   const quiet = dataOf({ running: [] });
   const ways: Record<string, (host: Host) => unknown> = {
@@ -1708,6 +1743,13 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
     "taken back": (host) => {
       press(host.draw("ses_a"), "Agree");
       press(host.draw("ses_a"), "Take back");
+    },
+    "a row that comes": (host) => turn(host, dataOf({ running: [], needsYou: MORE })),
+    "a row that goes": (host) => turn(host, dataOf({ running: [], needsYou: [] })),
+    folded: (host) => go(host, "size"),
+    "folded and opened": (host) => {
+      go(host, "size");
+      go(host, "size");
     },
     "a reply": (host) => reply(host, "no"),
     "a reply that was sent": (host) => {
@@ -1722,6 +1764,9 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
   };
   for (const [name, way] of Object.entries(ways)) {
     const host = big(quiet);
+    // One text alone stands when it is small: with more of them the next one is a change.
+    host.is.reduced = false;
+    if (name === "folded") void host.fire("window-active", false);
     host.server.answer = quiet;
     host.pass(1);
     await way(host);
@@ -1773,30 +1818,239 @@ test("Given something that runs, Then its sign moves with one timer and without 
   expect(await moves()).toBe(false);
 });
 
-test("Given another tab, Then its content is there from the first frame without a fade, and no transition holds the light any more when the tabs over it are lowered", async () => {
-  const host = big();
-  host.pass(1);
-  for (const tab of ["now", "news", "needs", "news"]) {
-    go(host, `tab-${tab}`);
-    /** How the light is drawn, step by step: raised or not, and which one it is. */
-    const seen: string[] = [];
-    for (let step = 0; step < 8; step += 1) {
-      const nodes = all(host.draw("ses_a"));
-      const view = keyed(host.draw("ses_a"), `view-${tab}`).props;
-      expect([view.enter, view.exit].join()).not.toContain("fade");
-      const light = nodes.find(({ props }) => props.key === "light" || props.key === "still")!;
-      const under = keyed(host.draw("ses_a"), `under-${tab}`);
-      expect(all(under)).toContain(light);
-      const now = `${nodes.some(({ props }) => props.raise) ? "raised" : "lowered"} ${light.props.matched ? "moves" : "still"}`;
-      if (seen.at(-1) !== now) seen.push(now);
-      host.pass(0.1);
-      // The frame after it.
-      const next = all(host.draw("ses_a"));
-      const free = next.find(({ props }) => props.key === "still");
-      if (free) seen.push(`${next.some(({ props }) => props.raise) ? "raised" : "lowered"} still`);
-      await settle();
+/** The app tells the size of what a ruler lies in; it does so once for each ruler. */
+const toldTo = new WeakMap<Host, Set<string>>();
+const tellSizes = (host: Host, high: (key: string) => number): void => {
+  const known = toldTo.get(host) ?? new Set<string>();
+  toldTo.set(host, known);
+  const visit = (node: Node, where: string): void => {
+    const trail = `${where}/${node.props.key ?? ""}`;
+    const isRuler = node.props.onScroll && node.props.opacity === 0 && node.props.pin;
+    if (isRuler && !known.has(trail)) {
+      known.add(trail);
+      const size = high(trail);
+      node.props.onScroll({ maxX: 4000 - size, maxY: 4000 - size });
     }
-    expect(seen).toEqual(["raised moves", "raised still", "lowered moves"]);
+    for (const child of node.children) visit(child, trail);
+  };
+  visit(host.draw("ses_a")!, "");
+};
+/** Tabs of 100, rows of 49, numbers of 14. */
+const sizeOf = (trail: string): number =>
+  /under-/u.test(trail) ? (/wide-\d/u.test(trail) ? 14 : 100) : /item-/u.test(trail) ? 49 : 200;
+/** A panel whose frames come one by one, with the sizes that the app would tell. */
+const stepped = async (data: unknown = dataOf(), saved: Saved = {}): Promise<Host> => {
+  const host = big(data, saved);
+  tellSizes(host, sizeOf);
+  await settle();
+  host.pass(1);
+  host.is.stepped = true;
+  return host;
+};
+/** Every frame until nothing moves any more: what `look` finds in each, the first one too. */
+const film = async <T>(host: Host, look: () => T): Promise<T[]> => {
+  const found: T[] = [];
+  for (let nth = 0; nth < 200; nth += 1) {
+    tellSizes(host, sizeOf);
+    found.push(look());
+    if (!(await host.frame()) && nth > 0) return found;
+  }
+  throw new Error("it never ends");
+};
+const isRising = (values: number[]): boolean =>
+  values.every((value, at) => at === 0 || value >= values[at - 1]);
+
+test("Given another tab, Then the light stretches on its way, its front edge ahead, and in every frame each tab's word is there with nothing over it", async () => {
+  const host = await stepped();
+  for (const [tab, from, to] of [
+    ["news", 0, 200],
+    ["needs", 200, 0],
+  ] as const) {
+    go(host, `tab-${tab}`);
+    const frames = await film(host, () => {
+      const tabs = keyed(host.draw("ses_a"), "tabs");
+      const light = all(tabs).find(({ props }) => props.key === "moving");
+      // The words come after the light, so they are drawn over it.
+      expect(tabs.children.at(-1)!.props.key).toBe("over");
+      expect(texts(tabs)).toEqual(["Needs you", "2", "Now", "4", "What’s new", "5"]);
+      for (const { props } of all(tabs))
+        expect([props.matched, props.raise]).toEqual([undefined, undefined]);
+      return light && ([light.props.pin.left, light.props.w] as [number, number]);
+    });
+    const moves = frames.filter(Boolean);
+    expect(moves.length).toBeGreaterThan(15);
+    expect(moves[0]).toEqual([from, 100]);
+    expect(Math.max(...moves.map(([, wide]) => wide))).toBeGreaterThan(150);
+    const front = moves.map(([left, wide]) => (to > from ? left + wide - 100 : left));
+    const back = moves.map(([left, wide]) => (to > from ? left : left + wide - 100));
+    const gone = (at: number) => Math.abs(at - from);
+    expect(front.slice(1, 12).every((edge, at) => gone(edge) > gone(back[at + 1]))).toBe(true);
+    // At rest it lies in the tab itself.
+    expect(
+      all(keyed(host.draw("ses_a"), `under-${tab}`)).some(({ props }) => props.key === "light"),
+    ).toBe(true);
+  }
+});
+
+test("Given another tab, Then the old content is gone at once and the new one can be read from its first frame, comes from the side of its tab, and the height glides", async () => {
+  const host = await stepped();
+  for (const [tab, first, side] of [
+    ["now", "installer: tests", 1],
+    ["needs", "Release 2.4.0?", -1],
+  ] as const) {
+    go(host, `tab-${tab}`);
+    const frames = await film(host, () => {
+      const row = all(host.draw("ses_a")).find(({ props }) => props.key?.startsWith("slot-"))!;
+      expect(shown(host)).toStartWith(first);
+      return { x: row.props.offset?.x ?? 0, seen: row.props.opacity ?? 1 };
+    });
+    expect(frames[0]).toEqual({ x: 18 * side, seen: 0.6 });
+    expect(isRising(frames.map(({ x }) => -x * side))).toBe(true);
+    expect(isRising(frames.map(({ seen }) => seen))).toBe(true);
+    expect(frames.at(-1)).toEqual({ x: 0, seen: 1 });
+  }
+});
+
+test("Given a refresh, When a question comes, Then its row makes its room little by little and is lit for a moment; when it goes, it fades where it was and the gap closes", async () => {
+  const host = await stepped();
+  const slot = () => keyed(host.draw("ses_a"), "slot-c9b2c3d4e5f6");
+  const lit = () => slot() && all(slot()).some(({ props }) => props.key === "new");
+  await turn(host, dataOf({ needsYou: MORE }));
+  const comes = await film(host, () => slot().props.h as number | undefined);
+  expect(comes[0]).toBe(0);
+  expect(isRising(comes.filter((high) => high !== undefined))).toBe(true);
+  expect(comes.length).toBeGreaterThan(20);
+  expect(comes.at(-1)).toBeUndefined();
+  expect(lit()).toBe(true);
+  host.pass(1);
+  expect(lit()).toBe(false);
+  // The others were there and are not lit.
+  await turn(host, dataOf());
+  const going = await film(host, () => {
+    const row = slot();
+    return row && [row.props.h, row.children[0].props.opacity, row.children[0].props.pin.bottom];
+  });
+  const there = going.filter(Boolean);
+  expect(there[0]).toEqual([49, 1, 0]);
+  expect(isRising(there.map(([high]) => -high))).toBe(true);
+  expect(there.at(-1)![1]).toBe(0);
+  expect(going.at(-1)).toBeUndefined();
+  expect(shown(host)).toStartWith("Release 2.4.0?");
+});
+
+test("Given a row whose field is open, When a refresh has it no more, Then it stays with its field until that is closed, and goes then", async () => {
+  const host = await stepped();
+  go(host, `reply-${ASK}`);
+  host.editor.text = "half a sentence";
+  await turn(host, dataOf({ needsYou: FULL.needsYou.slice(1) }));
+  await film(host, () => 0);
+  expect(shown(host)).toStartWith("Release 2.4.0?");
+  expect([host.field.open, host.editor.text]).toEqual([true, "half a sentence"]);
+  host.field.open = false;
+  host.draw("ses_a");
+  await film(host, () => 0);
+  expect(shown(host)).toStartWith("Change the lab password");
+});
+
+test("Given a number beside a tab, When it changes, Then the old one leaves upwards for more and downwards for less, and the new one is lit for a moment", async () => {
+  const host = await stepped();
+  const number = () =>
+    all(keyed(host.draw("ses_a"), "tab-needs")).find(({ props }) => props.key === "number")!;
+  for (const [more, count, way] of [
+    [{ needsYou: MORE }, "3", -1],
+    [{}, "2", 1],
+  ] as const) {
+    await turn(host, dataOf(more));
+    const frames = await film(host, () =>
+      number().children.map(({ props }) => props.offset?.y ?? 0),
+    );
+    const old = frames.filter((each) => each.length > 1).map(([y]) => y * way);
+    expect(old.length).toBeGreaterThan(10);
+    expect(Math.max(...old)).toBeGreaterThan(14);
+    expect(frames[0][1] * way).toBe(-16);
+    const [now] = number().children;
+    expect([now.children[0].text, now.children[0].props.color]).toEqual([count, "text-chrome"]);
+    host.pass(1);
+    expect(number().children[0].children[0].props.color).toBe("text-muted");
+  }
+});
+
+test("Given a question, When the person agrees and takes it back, Then the ring, the line through the words and the buttons go over into the new state in place", async () => {
+  const host = await stepped();
+  const row = () => keyed(host.draw("ses_a"), `item-${ASK}`);
+  const struck = (): number => {
+    const words = all(row()).find(({ props }) => props.key === "over");
+    return words
+      ? words.parts!.reduce((sum, { text, strike }) => sum + (strike ? text.length : 0), 0)
+      : 0;
+  };
+  const cell = () => all(row()).find(({ props }) => props.key === "cell-last")!.props;
+  press(host.draw("ses_a"), "Agree");
+  const agreed = await film(host, () => ({ line: struck(), button: cell().opacity ?? 1 }));
+  expect(isRising(agreed.map(({ line }) => line))).toBe(true);
+  expect(new Set(agreed.map(({ line }) => line)).size).toBeGreaterThan(8);
+  expect(agreed.at(-1)).toEqual({ line: "Release 2.4.0?".length, button: 1 });
+  expect(agreed[0].button).toBe(0);
+  press(host.draw("ses_a"), "Take back");
+  const back = await film(host, struck);
+  expect(isRising(back.map((line) => -line))).toBe(true);
+  expect([back[0], back.at(-1)]).toEqual(["Release 2.4.0?".length, 0]);
+});
+
+test("Given the small bar, Then the next text comes from below within a tab and from the side for another one, the light with it, after many rounds too, and news is told at once", async () => {
+  const host = await stepped(SHORT(), { small: true });
+  const ways: string[] = [];
+  let before = rolls(host)[0];
+  for (let nth = 0; nth < 15; nth += 1) {
+    host.pass(nth < 5 ? 4 : 8);
+    const text = keyed(host.draw("ses_a"), "roll").children.find(({ props }) =>
+      props.key?.startsWith("text"),
+    )!;
+    const { x, y } = text.props.offset;
+    const [tab] = rolls(host);
+    const isLit = all(host.draw("ses_a")).some(({ props }) => props.key === "moving");
+    expect(isLit).toBe(tab !== before);
+    ways.push(`${before} ${tab} ${x} ${y}`);
+    before = tab;
+    await film(host, () => 0);
+  }
+  const round = [
+    "needs now 30 0",
+    "now news 30 0",
+    "news news 0 14",
+    "news news 0 14",
+    "news needs -30 0",
+  ];
+  expect(ways).toEqual([...round, ...round, ...round]);
+  await turn(
+    host,
+    dataOf({ needsYou: FULL.needsYou.slice(1), trouble: [], decided: [], noted: [] }),
+  );
+  expect(rolls(host)).toEqual(["now", "installer: tests, 40 min"]);
+});
+
+test("Given reduced motion, Then no frame is asked for, whatever changes", async () => {
+  const host = await stepped();
+  host.is.reduced = true;
+  void host.fire("reduced", true);
+  await host.frame();
+  const ways = [
+    () => go(host, "tab-now"),
+    () => turn(host, dataOf({ needsYou: MORE })),
+    () => go(host, "tab-needs"),
+    () => press(host.draw("ses_a"), "Agree"),
+    () => press(host.draw("ses_a"), "Take back"),
+    () => turn(host, dataOf()),
+    () => go(host, "size"),
+    () => go(host, "size"),
+  ];
+  for (const way of ways) {
+    await way();
+    host.draw("ses_a");
+    expect(await host.frame()).toBe(false);
+    for (const { props } of all(host.draw("ses_a")).filter((node) => !goes(node)))
+      if (props.key !== "gone")
+        expect([props.offset, props.scale, props.loop]).toEqual([undefined, undefined, undefined]);
   }
 });
 
@@ -1821,7 +2075,9 @@ const rolls = (host: Host): [string, string] => {
 const measure = (host: Host, over: number, width = 200): void => {
   const drawn = host.draw("ses_a");
   keyed(drawn, "room").props.onScroll({ maxX: 4000 - width });
-  keyed(drawn, "roll").children[0].props.onScroll({ x: 0, maxX: over });
+  keyed(drawn, "roll")
+    .children.find(({ props }) => props.key?.startsWith("text"))!
+    .props.onScroll({ x: 0, maxX: over });
 };
 const moving = (host: Host): Node[] =>
   all(host.draw("ses_a")).filter(
@@ -1933,9 +2189,12 @@ test("Given one round, Then a long text goes by no more but stands, cut, also wh
     expect(cut(host).props.fadeOut).toBe(true);
     // Nothing of it moves any more.
     expect(moving(host)).toEqual([]);
-    host.pass(4);
+    // It stands there all day: each text twice as long.
+    host.pass(7.9);
+    expect(rolls(host)[1]).not.toBe("short");
+    host.pass(0.1);
     expect(rolls(host)[1]).toBe("short");
-    host.pass(4);
+    host.pass(8);
   }
   await turn(host, LONG_FIRST());
   expect(cut(host)).toBeDefined();
@@ -1967,26 +2226,14 @@ test("Given reduced motion, Then a long text goes on by what is in view, and not
   expect(keyed(host.draw("ses_a"), "frame").props.h).toBeUndefined();
 });
 
-test("Given the panel, big or small, Then nothing in it is turned or scaled: every frame of the window pays for it, also those of a blinking caret", () => {
+test("Given the panel at rest, big or small, also after a change, Then nothing in it is turned, scaled or raised: every frame of the window pays for it, also those of a blinking caret", async () => {
   for (const host of [big(), small()])
-    for (const { props } of all(host.draw("ses_a")))
-      expect([props.rotate, props.scale]).toEqual([undefined, undefined]);
-});
-
-test("Given the tabs, Then they are raised only while the light moves: every frame of the window pays for it", async () => {
-  for (const host of [big(), small()]) {
-    const raised = () => all(host.draw("ses_a")).filter(({ props }) => props.raise).length;
-    host.pass(0.1);
-    expect(raised()).toBe(0);
-    if (keyed(host.draw("ses_a"), "roll")) {
-      while (rolls(host)[0] === "needs") host.pass(1);
-    } else go(host, "tab-now");
-    expect(raised()).toBe(1);
-    host.pass(0.6);
-    // The frame in which the light is let go.
-    await settle();
-    expect(raised()).toBe(0);
-  }
+    for (const more of [{}, { needsYou: [] }]) {
+      await turn(host, dataOf(more));
+      await rest(host);
+      for (const { props } of all(host.draw("ses_a")))
+        expect([props.rotate, props.scale, props.raise]).toEqual([undefined, undefined, undefined]);
+    }
 });
 
 test("Given a request with a link to the issue tracker, Then it is there only when the configuration names that tracker", () => {
@@ -2102,6 +2349,7 @@ test("Given a turn that ends, Then what is new comes and what was answered goes,
   expect(rolls(host)[1]).toBe("Change the lab password");
   await turn(host, dataOf({ needsYou: FULL.needsYou.slice(1), trouble: [] }));
   expect(rolls(host)[1]).toBe("Change the lab password");
+  host.pass(1);
   expect(host.waits()).toBe(0);
   expect(shown(host)).toStartWith("Needs you | 1 | Now | 3");
   // The server part cannot tell: what is there stays.
@@ -2261,7 +2509,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "154fcfbd5af620ea8824756fbae0132dad2ebc7aa7655cb91b1851b882059be5";
+const HASH = "ca075d950558dc1b7821be84bd5d230f8352e35d49b59cdc1fc1609d5c4819ca";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
