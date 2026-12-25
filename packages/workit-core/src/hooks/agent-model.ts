@@ -90,6 +90,8 @@ export type SpawnOptions = {
   change?: SpawnChange;
   /** The session's permission mode (Claude Code `permission_mode`). */
   permissionMode?: string | null;
+  /** The lead's session, which hears of a limit once. */
+  session?: string | null;
 };
 
 /**
@@ -119,7 +121,9 @@ export const agentModelDecision = (
   if (env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE) return asWritten(null);
   const selector = roleForAgentType(tool.subagent_type, tool.prompt);
   if (!selector) return asWritten(null);
-  const choice = chooseSpawnModel(cwd, selector, "claude_code", tool, claudeAgentModel);
+  const choice = chooseSpawnModel(cwd, selector, "claude_code", tool, claudeAgentModel, {
+    session: options.session,
+  });
   if (choice.refusal)
     return {
       kind: "deny",

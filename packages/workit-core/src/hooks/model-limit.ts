@@ -3,24 +3,33 @@
 // resets 7pm (America/Santiago)`, its 5-hour and per-model limits, OpenAI's
 // usage limit, a 429 quota or a long retry-after) marks the provider
 // exhausted until the parsed reset, else until `models.limitWindow` (default
-// 5h) has passed. A short 429 rate limit is not a usage limit.
+// 5h) has passed. A short 429 rate limit is not a usage limit. What the text
+// says of its reach (one model, one Claude family, the account) goes with the
+// mark: a later answer of a model that it covers ends it (core/model-fallback.ts).
 //
 // Claude Code: the Agent hook (agent-model.ts) reads the tails of this
 // project's recent transcripts, where a dead worker's last assistant entry is
-// the limit text. OpenCode: the plugin hands a failed subagent
+// the limit text; it and the Stop hook also read which turns succeeded. OpenCode: the plugin hands a failed subagent
 // call's error here, and a background subagent's `session.execution.failed`.
 import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
   claimRedispatch,
+  exhaustedProviders,
   firstSighting,
+  liftExhausted,
+  limitScope,
   limitWindowMs,
   markExhausted,
   promptKey,
   providerOf,
-  shortTime,
+  tryRuns,
+  untilText,
+  type Scope,
 } from "../core/model-fallback";
+import { nextSpawnModel, roleForAgentType } from "../core/role-models";
+import { redactProse } from "../forge/redact";
 
 export type UsageLimit = {
   /** The provider the text names, else null (the caller knows the model). */
@@ -44,7 +53,12 @@ const LIMIT_END = String.raw`(?=\s*(?:\|\d{10}\b|(?:[∙·•|,:\-–—.]\s*)?(
 /** Provider error shapes, never a bare phrase: prose about limits is not one. */
 const LIMIT_PATTERNS = [
   // Claude Code and Codex: "You've hit your weekly limit · resets 7pm", "You've hit your usage limit."
-  /\byou(?:'|\u2019)?ve hit your\b[^.\n]{0,40}\blimit\b/iu,
+  // A limit of how much at once ("your rate limit", "your output token limit") is none.
+  /\byou(?:'|\u2019)?ve (?:hit|reached) your\b(?![^.\n]{0,40}\b(?:rate|requests?|concurren\w*|tokens?|output|context)\b[^.\n]{0,40}\blimit\b)[^.\n]{0,40}\blimit\b/iu,
+  // Claude Code past its plan: "You're out of extra usage · resets 7pm (UTC)", "You're out of usage credits."
+  /\b(?:you(?:'|\u2019)re|your org(?:anization)? is) out of (?:extra usage|usage credits|usage)(?=\s*(?:$|[·.]))/imu,
+  // ChatGPT's plan, the whole message.
+  /^\s*the usage limit has been reached\.?\s*$/iu,
   // "5-hour limit reached ∙ resets 3am", "Claude AI usage limit reached|<epoch>": the phrase ends
   // the message or runs into its reset, so a report quoting "the 5-hour limit reached message" is none.
   new RegExp(String.raw`\bclaude(?: ai)? usage limit reached${LIMIT_END}`, "imu"),
@@ -71,6 +85,12 @@ const IN_DURATION =
   /\b(?:try again|resets?|retry|available again)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/iu;
 const RETRY_AFTER = /\bretry[- ]after\b["':\s]+(\d+)/iu;
 const EPOCH = /\|(\d{10})\b/u;
+const ISO_TIME = /\bresets? (?:at|on) (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/iu;
+/** "resets Dec 29", with no time: that day's start. */
+const ON_DAY = new RegExp(
+  String.raw`\bresets?\s+(?:on\s+)?(${MONTHS.join("|")})[a-z]*\.?\s+(\d{1,2})\b(?:\s*\(([A-Za-z_/+-]+)\))?`,
+  "iu",
+);
 const UNIT_MS: Array<[RegExp, number]> = [
   [/^d/u, 86_400_000],
   [/^h/u, 3_600_000],
@@ -141,6 +161,8 @@ const nextWallTime = (
 const resetFrom = (text: string, now: Date): Date | null => {
   const epoch = EPOCH.exec(text);
   if (epoch) return new Date(Number(epoch[1]) * 1000);
+  const iso = ISO_TIME.exec(text);
+  if (iso) return new Date(iso[1]);
   const at = AT_TIME.exec(text);
   if (at && (at[5] || at[4] || at[6])) {
     const [, month, day, hourText, minuteText, meridiem, zone] = at;
@@ -155,6 +177,11 @@ const resetFrom = (text: string, now: Date): Date | null => {
         }
       : null;
     return nextWallTime(now, validZone(zone), hour, Number(minuteText ?? 0), date);
+  }
+  const onDay = ON_DAY.exec(text);
+  if (onDay) {
+    const date = { month: MONTHS.indexOf(onDay[1].toLowerCase()), day: Number(onDay[2]) };
+    return nextWallTime(now, validZone(onDay[3]), 0, 0, date);
   }
   const span = IN_DURATION.exec(text);
   if (span) {
@@ -183,14 +210,14 @@ export const parseUsageLimit = (text: string, now: Date = new Date()): UsageLimi
   const longRateLimit =
     RATE_LIMIT.test(text) && resetAt !== null && resetAt.getTime() - now.getTime() >= LONG_WAIT_MS;
   if (!limit && !longRateLimit) return null;
-  const family = /\b(opus|sonnet|fable|haiku) limit\b/iu.exec(text)?.[1]?.toLowerCase() ?? null;
-  return { provider: providerIn(text), family, resetAt };
+  const provider = providerIn(text);
+  return { provider, family: limitScope(text, provider ?? "").family, resetAt };
 };
 
 const QUOTE_MAX = 300;
 /** The error's first line as a note quotes it. */
 const quoted = (text: string): string => {
-  const line = text.trim().split("\n")[0] ?? "";
+  const line = redactProse(text.trim().split("\n")[0] ?? "");
   return line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line;
 };
 
@@ -199,13 +226,27 @@ export type LimitSeen = {
   key: string;
   until: string;
   reason: string;
+  lasting?: boolean;
+  /** Where it was hit, and whether by the one spawn that tried a marked model. */
+  cwd: string;
+  host: string;
+  tried: boolean;
+};
+
+/** What the host's own error fields say of a limit; it wins over the text. */
+export type HostLimit = Omit<Scope, "model" | "resetKnown"> & {
+  /** The Claude family, with `covers: "family"`. */
+  family?: string;
+  resetAt?: Date | null;
+  /** The words for a person, when the host's do not say what to do. */
+  reason?: string;
 };
 
 /**
  * Mark the provider of a usage limit in `text` exhausted. `model` is the model
  * that ran (its provider wins over one the text names); `host` resolves a bare
- * model name; `quota` says the host itself classified the error as a spent
- * quota, whatever its wording, and `retryAfterMs` is the wait it gave, used
+ * model name; `said` is what the host itself says of the limit, whatever the
+ * wording of the text (empty: only that it is one; false: that it is none), and `retryAfterMs` is the wait it gave, used
  * when the text names no reset. Null when this is no usage limit or names no
  * provider.
  */
@@ -215,34 +256,80 @@ export const recordUsageLimit = (
     cwd: string;
     host: string;
     model?: string | null;
-    quota?: boolean;
+    said?: HostLimit | null | false;
     retryAfterMs?: number;
     now?: Date;
   },
 ): LimitSeen | null => {
   const now = context.now ?? new Date();
+  if (context.said === false) return null;
   const limit =
     parseUsageLimit(text, now) ??
-    (context.quota ? { provider: providerIn(text), family: null, resetAt: null } : null);
+    (context.said ? { provider: providerIn(text), resetAt: null } : null);
   if (!limit) return null;
+  const { family: saidFamily, resetAt: saidReset, reason: words, ...said } = context.said ?? {};
   const resetAt =
-    limit.resetAt ?? (context.retryAfterMs ? new Date(now.getTime() + context.retryAfterMs) : null);
+    (saidReset && saidReset > now ? saidReset : null) ??
+    limit.resetAt ??
+    (context.retryAfterMs ? new Date(now.getTime() + context.retryAfterMs) : null);
   const provider =
     (context.model ? providerOf(context.model, context.host) : null) ??
     limit.provider ??
     providerOf("", context.host);
   if (!provider) return null;
-  const family = limit.family ?? null;
-  // OpenCode's claude-agent provider runs on the same subscription limits.
-  const perFamily = provider === "anthropic" || provider === "claude-agent";
-  const key = family && perFamily ? `${provider}/${family}` : provider;
-  const until =
-    resetAt && resetAt.getTime() > now.getTime()
-      ? resetAt
-      : new Date(now.getTime() + limitWindowMs(context.cwd));
-  const reason = quoted(text);
-  const entry = markExhausted(key, until, reason, now);
-  return { provider, key, until: entry.until, reason };
+  const { family, ...read } = limitScope(text, provider, context.model ?? null);
+  const scope = { ...read, ...said };
+  // The text may name the one family of a window that the host calls the account's.
+  if (family && scope.covers === "account") scope.covers = "family";
+  const { covers } = scope;
+  const own = context.model?.toLowerCase().replace(/^[^/]*\//u, "");
+  const alone = {
+    family: saidFamily ?? family,
+    model: own,
+    free: covers,
+    paid: covers,
+    account: null,
+    unknown: null,
+  }[covers];
+  const key = alone ? `${provider}/${alone}` : provider;
+  const resetKnown = !!resetAt && resetAt.getTime() > now.getTime();
+  const until = resetKnown ? resetAt : new Date(now.getTime() + limitWindowMs(context.cwd));
+  const tried = tryRuns(provider, now);
+  const reason = quoted(words ?? text);
+  const entry = markExhausted(key, until, reason, now, undefined, {
+    ...scope,
+    resetKnown,
+  });
+  const { cwd, host } = context;
+  const { until: end, lasting } = entry;
+  return { provider, key, until: end, reason, lasting, cwd, host, tried };
+};
+
+/** Whether the limit still stands: no later turn has ended its mark. */
+const stillHeld = (seen: LimitSeen, now: Date): boolean =>
+  exhaustedProviders(now).some((one) => one.provider === seen.key);
+
+type DeadWorker = {
+  label: string;
+  prompt: string | null;
+  /** What the host's spawn takes for a configured model, as the spawn hook reads it. */
+  accept?: (model: string) => string | null;
+};
+
+/**
+ * After a try that hit the limit again: the spawn to send now, on the next
+ * model of the role with room. Such a worker was sent only to look, so it is
+ * sent again even when its prompt was once before.
+ */
+const resendNote = (seen: LimitSeen, worker: DeadWorker, now: Date): string => {
+  const agent = /^subagent (\S+)$/u.exec(worker.label)?.[1] ?? "general";
+  const role = roleForAgentType(agent, worker.prompt);
+  const accept = worker.accept ?? ((model: string) => model);
+  const next = role && nextSpawnModel(seen.cwd, role, seen.host, accept, now);
+  const which = worker.prompt ? ` (it begins "${quoted(worker.prompt).slice(0, 120)}")` : "";
+  return next
+    ? `It was the one try whether that limit is over. Send it again now: subagent with agent: "${agent}", model: "${next}" and the same description and prompt${which}.`
+    : `It was the one try whether that limit is over, and no other model of its role has room. Send it again after the reset with the same prompt${which}, or name a model of another provider on the spawn.`;
 };
 
 /**
@@ -252,19 +339,24 @@ export const recordUsageLimit = (
  */
 export const redispatchNote = (
   seen: LimitSeen,
-  worker: { label: string; prompt: string | null },
+  worker: DeadWorker,
   now: Date = new Date(),
 ): string => {
-  const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${seen.key} is marked exhausted until ${shortTime(seen.until)}.`;
+  const held = stillHeld(seen, now);
+  const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${held ? `${seen.key} is ${seen.lasting ? "out for now" : `marked ${untilText(seen)}`}` : `the limit of ${seen.key} is over by now`}.`;
+  if (held && seen.tried) return `${opening} ${resendNote(seen, worker, now)}`;
   if (worker.prompt && !claimRedispatch(promptKey(worker.prompt), now))
     return `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; check \`workit models show\` and wait for the reset or add a model of another provider to its role.`;
+  if (!held) return `${opening} Re-dispatch it once with the same prompt.`;
   return `${opening} Re-dispatch it once with the same prompt: its role now runs on the next model in its list (\`workit models show\` names it).`;
 };
 
 const TAIL_BYTES = 16_384;
+/** Read only while a limit is marked: one tool result can take 50 KB. */
+const TURNS_BYTES = 512 * 1024;
 
-const tail = (file: string, size: number): string => {
-  const length = Math.min(size, TAIL_BYTES);
+const tail = (file: string, size: number, bytes = TAIL_BYTES): string => {
+  const length = Math.min(size, bytes);
   const buffer = Buffer.alloc(length);
   const fd = openSync(file, "r");
   try {
@@ -310,21 +402,82 @@ const textOf = (message: unknown): string => {
     .join("\n");
 };
 
+/** Claude Code writes an API error as a synthetic assistant message. */
+const isApiError = (entry: Entry): boolean =>
+  entry.isApiErrorMessage === true ||
+  !!entry.error ||
+  (entry.message as { model?: unknown } | undefined)?.model === "<synthetic>";
+
 /**
  * The last assistant entry of a transcript tail when it is an API error
- * (Claude Code writes one as a synthetic assistant message), else null: a
+ * (its text, when it came and the model that ran), else null: a
  * worker's own report that mentions a limit is not one.
  */
-const lastApiError = (text: string): string | null => {
-  const lines = text.split("\n").filter(Boolean).toReversed();
-  for (const line of lines) {
-    const entry = parse(line);
-    if (entry?.type !== "assistant") continue;
-    const model = (entry.message as { model?: unknown } | undefined)?.model;
-    const apiError = entry.isApiErrorMessage === true || !!entry.error || model === "<synthetic>";
-    return apiError ? textOf(entry.message) : null;
+const lastApiError = (text: string): { text: string; at: number; model: string | null } | null => {
+  const answers = text
+    .split("\n")
+    .map(parse)
+    .filter((entry): entry is Entry => entry?.type === "assistant");
+  const last = answers.at(-1);
+  if (!last || !isApiError(last)) return null;
+  const ran = answers.findLast((entry) => !isApiError(entry))?.message;
+  const model = (ran as { model?: unknown } | undefined)?.model;
+  return {
+    text: textOf(last.message),
+    at: Date.parse(String(last.timestamp)),
+    model: typeof model === "string" ? model : null,
+  };
+};
+
+/**
+ * When the request behind an answer was sent: the time of the prompt or tool
+ * result it replies to, up the chain of entries. Null when the tail does not
+ * reach it: such an answer proves nothing.
+ */
+const requestTime = (answer: Entry, byId: Map<unknown, Entry>): Date | null => {
+  const seen = new Set<Entry>();
+  let entry: Entry | undefined = answer;
+  while (entry && entry.type !== "user" && !seen.has(entry)) {
+    seen.add(entry);
+    entry = byId.get(entry.parentUuid);
   }
-  return null;
+  const at = entry?.type === "user" ? Date.parse(String(entry.timestamp)) : Number.NaN;
+  return at > 0 ? new Date(at) : null;
+};
+
+/**
+ * End the marks that a later answer in this Claude Code transcript disproves:
+ * the newest answer of each model, by the time its request was sent.
+ */
+const liftByTranscript = (file: string, size: number, now: Date): void => {
+  const entries = tail(file, size, TURNS_BYTES)
+    .split("\n")
+    .map(parse)
+    .filter((entry): entry is Entry => entry !== null);
+  const byId = new Map<unknown, Entry>(entries.map((entry) => [entry.uuid, entry]));
+  const done = new Set<string>();
+  for (const entry of entries.toReversed()) {
+    if (entry.type !== "assistant" || isApiError(entry)) continue;
+    const { model, usage } = (entry.message ?? {}) as {
+      model?: unknown;
+      usage?: { output_tokens?: unknown };
+    };
+    if (typeof model !== "string" || done.has(model) || usage?.output_tokens === 0) continue;
+    const began = requestTime(entry, byId);
+    if (!began) continue;
+    done.add(model);
+    liftExhausted(model, "claude_code", began, now);
+  }
+};
+
+/** Claude Code's Stop: the session that just answered shows that a limit is over. Never throws. */
+export const observeClaudeAnswer = (transcript: string | null, now: Date = new Date()): void => {
+  try {
+    if (transcript && exhaustedProviders(now).length)
+      liftByTranscript(transcript, statSync(transcript).size, now);
+  } catch {
+    // The next spawn reads the transcripts again.
+  }
 };
 
 /** The first user prompt of a subagent transcript (its spawn prompt), or null. */
@@ -352,7 +505,8 @@ const SCAN_MS = 30 * 60_000;
 /**
  * Claude Code (#655): read this project's transcripts written in the last 30
  * minutes; each whose last assistant entry is a usage limit marks Anthropic
- * (or the model family) exhausted, once per transcript state. Returns a note
+ * (or the model family) exhausted, once per transcript state, and each later
+ * answer ends such a mark. Returns a note
  * per worker that died on it and a switch notice when the lead itself did.
  */
 export const scanClaudeTranscripts = (
@@ -365,7 +519,8 @@ export const scanClaudeTranscripts = (
     "projects",
   );
   const project = path.join(projects, claudeProjectSlug(cwd));
-  const notes: string[] = [];
+  const deaths: Array<{ file: string; worker: boolean; seen: LimitSeen }> = [];
+  const recent: Array<{ file: string; size: number; mtimeMs: number }> = [];
   const files = listDir(project).flatMap((entry) =>
     entry.endsWith(".jsonl")
       ? [{ file: entry, worker: false }]
@@ -377,25 +532,39 @@ export const scanClaudeTranscripts = (
     try {
       const stat = statSync(file);
       if (now.getTime() - stat.mtimeMs > SCAN_MS) continue;
+      recent.push({ file, size: stat.size, mtimeMs: stat.mtimeMs });
       const last = lastApiError(tail(file, stat.size));
-      if (!last || !parseUsageLimit(last, now)) continue;
+      // The limit counts from when it was hit, not from this look at it.
+      const at = last && last.at > 0 && last.at < now.getTime() ? new Date(last.at) : now;
+      if (!last || !parseUsageLimit(last.text, at)) continue;
       if (!firstSighting(`${file}:${stat.size}`, now)) continue;
-      const seen = recordUsageLimit(last, { cwd, host: "claude_code", now });
-      if (!seen) continue;
-      notes.push(
-        worker
-          ? redispatchNote(
-              seen,
-              {
-                label: `worker ${path.basename(file, ".jsonl")}`,
-                prompt: firstPrompt(file),
-              },
-              now,
-            )
-          : `Workit: this session hit a usage limit (${seen.reason}); ${seen.key} is marked exhausted until ${shortTime(seen.until)}. Claude Code runs only Anthropic models: Workit cannot switch this session, so continue on another host or after the reset.`,
-      );
+      const seen = recordUsageLimit(last.text, {
+        cwd,
+        host: "claude_code",
+        model: last.model,
+        now: at,
+      });
+      if (seen) deaths.push({ file, worker, seen });
     } catch {
       // An unreadable transcript is skipped.
     }
-  return notes;
+  for (const { file, size, mtimeMs } of recent)
+    try {
+      // Nothing written since the first mark: no answer in it is later.
+      if (exhaustedProviders(now).some((one) => Date.parse(one.since) < mtimeMs))
+        liftByTranscript(file, size, now);
+    } catch {
+      // As above.
+    }
+  return deaths.flatMap(({ file, worker, seen }) => {
+    if (worker)
+      return redispatchNote(
+        seen,
+        { label: `worker ${path.basename(file, ".jsonl")}`, prompt: firstPrompt(file) },
+        now,
+      );
+    return stillHeld(seen, now)
+      ? `Workit: this session hit a usage limit (${seen.reason}); ${seen.key} is marked ${untilText(seen)}. Claude Code runs only Anthropic models: Workit cannot switch this session, so continue on another host or after the reset.`
+      : [];
+  });
 };

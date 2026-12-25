@@ -106,8 +106,13 @@ export const spawnDecision = (
   cwd: string,
   tool: Record<string, unknown>,
   permissionMode: string | null = null,
+  session: string | null = null,
 ): HookDecision => {
   const checked = gate(descriptor, tool);
   if (checked.kind === "deny") return checked.decision;
-  return agentModelDecision(cwd, checked.input, { change: checked.change, permissionMode });
+  return agentModelDecision(cwd, checked.input, {
+    change: checked.change,
+    permissionMode,
+    session,
+  });
 };

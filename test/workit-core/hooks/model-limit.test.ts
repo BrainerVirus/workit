@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { exhaustedProviders } from "@/packages/workit-core/src/core/model-fallback";
+import { exhaustedProviders, markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { claudeProjectSlug } from "@/packages/workit-core/src/hooks/model-limit";
 import {
@@ -266,3 +266,73 @@ test("G four hook processes that see the same ten deaths, W each scans the trans
     agents,
   );
 }, 60_000);
+
+const minutes = (count: number): string => new Date(Date.now() + count * 60_000).toISOString();
+
+/** A lead's transcript: a prompt sent at `asked`, answered by `model` in two entries. */
+const leadTranscript = (asked: string, model = "claude-opus-5", tokens = 40): string => {
+  const dir = path.join(claudeDir, "projects", claudeProjectSlug(cwd));
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "lead-1.jsonl");
+  const answer = (uuid: string, parentUuid: string) => ({
+    type: "assistant",
+    uuid,
+    parentUuid,
+    timestamp: minutes(0),
+    message: { model, usage: { output_tokens: tokens }, content: [{ type: "text", text: "ok" }] },
+  });
+  writeFileSync(
+    file,
+    [
+      { type: "user", uuid: "u1", parentUuid: null, timestamp: asked, message: { content: "go" } },
+      { type: "attachment", uuid: "x1", parentUuid: "u1", timestamp: minutes(0) },
+      answer("a1", "x1"),
+      answer("a2", "a1"),
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+  return file;
+};
+const leadStop = (transcript_path: string) =>
+  dispatchHook(claudeCodeAdapter, {
+    hook_event_name: "Stop",
+    session_id: "lead-1",
+    transcript_path,
+    cwd,
+    permission_mode: "default",
+    stop_hook_active: false,
+    last_assistant_message: "ok",
+  });
+const days = (count: number) => new Date(Date.now() + count * 86_400_000);
+const keys = () => exhaustedProviders().map((one) => one.provider);
+
+test("G Anthropic exhausted for 5 days, W a Claude Code session answers a prompt sent after the mark and stops, T the mark is gone; an answer to an earlier prompt, or one without a token, leaves it", () => {
+  markExhausted("anthropic", days(5), LIMIT, new Date(Date.now() - 10 * 60_000));
+  leadStop(leadTranscript(minutes(-20)));
+  leadStop(leadTranscript(minutes(-5), "claude-opus-5", 0));
+  leadStop(leadTranscript(minutes(-5), "<synthetic>"));
+  expect(keys()).toEqual(["anthropic"]);
+  leadStop(leadTranscript(minutes(-5)));
+  expect(keys()).toEqual([]);
+});
+
+test("G an Opus limit, W a Sonnet lead spawns the reviewer, T the mark stays; after an Opus answer the next spawn has no note", () => {
+  markExhausted("anthropic/opus", days(5), "limit", new Date(Date.now() - 10 * 60_000));
+  leadTranscript(minutes(-5), "claude-sonnet-5-5");
+  spawn({ subagent_type: "workit:reviewer" });
+  expect(keys()).toEqual(["anthropic/opus"]);
+  leadTranscript(minutes(-5));
+  expect(spawn({ subagent_type: "workit:reviewer" }).hookSpecificOutput).toBeUndefined();
+  expect(keys()).toEqual([]);
+});
+
+test("G a worker that died of a limit 10 minutes ago and a lead that has answered since, W the lead spawns, T nothing is marked and the lead is told to send the worker again", () => {
+  transcript("GOAL: x", { ...apiError("You've hit your weekly limit"), timestamp: minutes(-10) });
+  leadTranscript(minutes(-5));
+  const context =
+    spawn({ subagent_type: "workit:verifier" }).hookSpecificOutput?.additionalContext ?? "";
+  expect(keys()).toEqual([]);
+  expect(context).toContain("the limit of anthropic is over by now");
+  expect(context).toContain("Re-dispatch it once with the same prompt.");
+});

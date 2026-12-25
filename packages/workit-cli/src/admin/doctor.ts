@@ -100,6 +100,7 @@ import {
   workspaceTrailers,
   type WorkspaceConfig,
 } from "@workit-dev/core/src/core/workspaces";
+import { exhaustedProviders, shortTime, untilText } from "@workit-dev/core/src/core/model-fallback";
 import { roleModelIssues } from "@workit-dev/core/src/core/role-models";
 import {
   CLAUDE_MARKETPLACE_NAME,
@@ -234,6 +235,7 @@ type DoctorCheckId =
   | "config_schema"
   | "release_packages"
   | "changelog_released"
+  | "model_limits"
   | "updates"
   | "claude_permissions"
   | "codex_permissions"
@@ -1866,6 +1868,28 @@ const checkReleasePackages = (res: Resolved): DoctorCheck | null => {
 const checkChangelogReleased = (res: Resolved): DoctorCheck | null => {
   const found = shippedChangelogFinding(res.cwd);
   return found && { id: "changelog_released", ...found };
+};
+
+/**
+ * Usage limits that keep a model out for more than a day (#655): a long reset,
+ * or a limit that was lifted where nobody saw it. Silent without one.
+ */
+const checkModelLimits = (res: Resolved): DoctorCheck | null => {
+  const dayAgo = Date.now() - 86_400_000;
+  const long = exhaustedProviders(new Date(), res.hookStateDir).filter(
+    (mark) => Date.parse(mark.since) < dayAgo,
+  );
+  if (!long.length) return null;
+  const detail = long
+    .map((mark) => `${mark.provider} since ${shortTime(mark.since)}, ${untilText(mark)}`)
+    .join("; ");
+  return {
+    id: "model_limits",
+    // One that only the person can end is a fact of the account, not a fault.
+    status: long.every((mark) => mark.lasting) ? "pass" : "warn",
+    detail: `no work goes to: ${detail}`,
+    fix: `If a limit is over already: ${long.map((mark) => `workit models clear ${mark.provider}`).join(" ; ")}`,
+  };
 };
 
 /** The configured workspace this directory belongs to, or null (none, or unreadable config). */
@@ -3913,6 +3937,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkWorkspaceMismatch,
   checkReleasePackages,
   checkChangelogReleased,
+  checkModelLimits,
   checkWorkspaceLock,
   checkSessionHook,
   checkYouTrack,
