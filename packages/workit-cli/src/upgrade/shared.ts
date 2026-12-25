@@ -151,6 +151,8 @@ export type UpgradeDeps = {
   removeCopies?: (question: string) => Promise<boolean>;
   /** What the PATH-resolved `workit --version` prints (test seam; default runs it). */
   pathWorkit?: () => PathWorkit;
+  /** The directories on PATH in a new terminal, null when unknown (test seam; default asks the login shell). */
+  loginPath?: () => string[] | null;
   reexec?: (
     argv: string[],
     env: Record<string, string>,

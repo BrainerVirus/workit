@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
 - A new changelog entry no longer lands in a version that is already released when a forge merges it beside a changelog roll: `workit pr merge` brings the branch up to date first, and `workit git rebase`, `workit git merge` and `workit stack sync` keep it in place without the merge driver installed. The driver keeps every entry, also two with the same first line, and leaves a conflict where it is not sure (#1398)
 - `workit ci wait --head <sha>` ends at once when the PR is at another head, with exit code 3 and both heads named, and no longer holds back a wait for the PR's real head; `workit stack land` stops within about a minute in the same case (#1384)
+- `workit upgrade` removes an old npm copy only when `workit` in a new terminal is then the new command: a file of your own at `~/.local/bin/workit` stays and is named, and a folder that is on PATH in this terminal only counts as not on PATH, with the line that adds it for good (#1389)
 
 ## [4.2.0] - 2026-12-25
 
