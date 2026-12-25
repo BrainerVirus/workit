@@ -1,6 +1,6 @@
 // Taking down what the person asks for on OpenCode V2 (docs/specs/requests.md):
 // one request beside the session, to the session's own provider, and no wait.
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -940,4 +940,24 @@ test("Given a used-up limit, Then the message is read by itself once that has en
   setSystemTime(now + 2 * 3_600_000);
   await until(() => kept(root)[0][1] === "read");
   expect(calls).toHaveLength(1);
+});
+
+test("Given the setting off or nothing that waits, When the plugin starts, Then it sets no timer", async () => {
+  const root = repo();
+  const plugin = boot(root, async () => "NONE");
+  await plugin.stop();
+  const timers = () => {
+    const next = boot(root, async () => "NONE");
+    const spy = spyOn(globalThis, "setTimeout");
+    next.resume();
+    const count = spy.mock.calls.length;
+    spy.mockRestore();
+    return count;
+  };
+  expect(timers()).toBe(0);
+  await plugin.hook("ses_a", "add a menu", "msg_1");
+  await plugin.idle("ses_a");
+  expect(timers()).toBe(1);
+  configure({ requests: "off" });
+  expect(timers()).toBe(0);
 });

@@ -14,8 +14,11 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    The model corrects typing while it copies, so a quote may differ from the message by a slip in a word (`hooks/requests-proof.ts`): one letter from 4 letters on, two from 8 on, two swapped ones in a shorter word, a space lost or
    put in, an article more or less for every four words; the start of a word and the order stay. A word that turns the sense (not, never, no, only, nunca, sin, …) and everything with a digit must be there exactly, and one word alone is never matched
    loosely. Limit: two real words a letter apart with the same start ("form" and "from") pass for one, and what is kept is what the person typed.
-   **The title** (60 letters at most) says what the line is about, and what "it" is. It is the model's, is marked so in `workit requests`, stands in the same file as the person's words and goes with them. It is left out when it repeats the words, when nothing in it
-   stands in the message or the open requests, or when it has a number or a "not" that is not there.
+   A quote that lost the word that turns it would say the opposite. So where a negation or a limit (not, never, no, only, until, unless, if, "don't", nunca, solo, sin, …, also with a slip in it) stands before or behind the quote in the same part of the sentence,
+   it is kept with it; where one stands in an earlier part, the whole sentence is, since it may reach that far. A sentence of more than 300 letters is then no proof. Spanish "solo" for "alone" counts too, so a line can be longer than needed.
+   Looking for a quote with slips ends after 50 ms for a whole answer; words of more than 40 letters and quotes of more than 80 words count only as they stand.
+   **The title** (60 letters at most) names the thing that the line is about, also when the words only say "it", and never what to do with it. It is the model's, is marked so in `workit requests`, stands in the same file as the person's words and goes with them.
+   It is left out when it begins with an action ("remove …"), repeats the words, or has a word that stands neither in the message nor in the open requests, small ones like "of" aside. So a thing that only the agent's answer names gets no title.
 3. **Nothing from a paste.** Pasted blocks that the host marks, fenced code and lines that start with `>` are cut out before the call; `[pasted text]`
    stands in their place. So the model cannot take a request from them. A message that is only a paste is not read.
 4. **Each message once, in order.** It waits as a ledger row until it is read. One reader per session, over all processes and plugin instances.
@@ -142,10 +145,14 @@ Spanish: many typos, several wishes in one, replies to a quote, pictures, praise
 | --- | --- | --- |
 | Tuning half, first instruction with the new proof | 26 of 28 (93%) | 0 |
 | Tuning half, second instruction | 28 of 28 (100%) | 0 |
-| Unseen half, run once at the end | 27 of 28 (96%) | 1 of 28 lines (4%) |
+| Unseen half, run once | 27 of 28 (96%) | 1 of 28 lines (4%) |
+| Tuning half and 6 messages that only show somebody else's text, after the review | 29 of 29 (100%) | 0 |
 
 - Missed: a complaint about a password reset mail. The filter for secrets held it back, so the model never saw it. Too many: the yes itself, in "yes, turn it on, but only if ...".
-- Nothing was invented, no line lacked its proof, and 27 of the 28 lines had a title. With 28 wishes one miss is 3.6 points, and one run says little about the next.
+- Nothing was invented, no line lacked its proof, and 27 of the 28 lines had a title.
+- After that run a review changed the instruction (titles name a thing; text that the person only shows is not theirs) and the code (words that turn a quote). The unseen half was not run again, so its numbers are of the version before. The six
+  messages were written by the one who wrote the instruction. 20 of the 29 lines had a title: the stricter rule leaves out more.
+- With 28 wishes one miss is 3.6 points, and one run says little about the next.
 - The first instruction found more here than in real use, so this set is easier than the person's own messages. Expect less there.
 
 ## Limits

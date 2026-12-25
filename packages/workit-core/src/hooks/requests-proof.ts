@@ -40,17 +40,32 @@ const SHORT: Readonly<Record<string, string>> = {
 
 type Word = { word: string; from: number; to: number };
 
+const PLAIN = /[\p{L}\p{M}]+(?:'[\p{L}\p{M}]+)*/gu;
+
 /** The words of `text` without case, accents and marks; what holds a digit stays as it is. */
-export const wordsIn = (text: string): Word[] =>
-  [...straight(text).matchAll(/\S*\d\S*|[\p{L}\p{M}]+(?:'[\p{L}\p{M}]+)*/gu)].flatMap((match) => {
-    const isNumber = /\d/u.test(match[0]);
-    const lead = isNumber ? /^[("'[{¿¡]*/u.exec(match[0])![0].length : 0;
-    const raw = isNumber ? match[0].slice(lead).replace(/[)"'\]}.,;:!?]+$/u, "") : match[0];
-    const from = match.index + lead;
+export const wordsIn = (text: string): Word[] => {
+  const words: Word[] = [];
+  const add = (raw: string, from: number, isNumber: boolean): void => {
     const plain = raw.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
     const word = isNumber ? plain : plain.replaceAll("'", "");
-    return word ? [{ word, from, to: from + raw.length }] : [];
-  });
+    if (word) words.push({ word, from, to: from + raw.length });
+  };
+  for (const { 0: chunk, index } of straight(text).matchAll(/\S+/gu)) {
+    if (/\d/u.test(chunk)) {
+      const lead = /^[("'[{¿¡]*/u.exec(chunk)![0].length;
+      add(chunk.slice(lead).replace(/[)"'\]}.,;:!?]{1,9}$/u, ""), index + lead, true);
+    } else for (const part of chunk.matchAll(PLAIN)) add(part[0], index + part.index, false);
+  }
+  return words;
+};
+
+/** Longer words are compared letter for letter alone. */
+const LETTERS_MAX = 40;
+/** A longer quote is one only as it stands. */
+const WORDS_MAX = 80;
+/** All that is loose in one answer ends after so long; what is left then is no proof. */
+const LOOSE_MS = 50;
+export const looseUntil = (): number => performance.now() + LOOSE_MS;
 
 /** Letters added, lost, changed or swapped with their neighbour; `most` + 1 when there are more. */
 const lettersOff = (a: string, b: string, most: number): number => {
@@ -76,6 +91,7 @@ const off = (typed: string, copy: string): number | null => {
   if (/\d/u.test(typed + copy) || hasSense(typed) || hasSense(copy)) return null;
   if (Object.hasOwn(SHORT, typed) && SHORT[typed] === copy) return 1;
   const length = Math.min(typed.length, copy.length);
+  if (Math.max(typed.length, copy.length) > LETTERS_MAX) return null;
   // A short word is another one with each other letter; only two swapped ones are a slip.
   if (length < 4) return length > 1 && sorted(typed) === sorted(copy) ? 1 : null;
   // "Internal" and "external", "light" and "right": the start tells words apart.
@@ -92,20 +108,26 @@ const isJoined = (one: string, first: string, second: string): boolean =>
 
 type Match = { end: number; off: number };
 
-/** Where `copy` ends when it begins at the word `start` of `typed`, in order and in one piece, and how far off it is. */
-const follow = (typed: readonly Word[], copy: readonly Word[], start: number): Match | null => {
+/** Where `copy` stands in `typed`, in order and in one piece, with the fewest letters off. */
+const nearest = (
+  typed: readonly Word[],
+  copy: readonly Word[],
+  until: number,
+): (Match & { start: number }) | null => {
+  // What follows from a place is the same for each start, so it is worked out once.
   const known = new Map<number, Match | null>();
   // One small word more or less for each four.
-  const most = Math.floor(copy.length / 4);
+  const most = Math.min(3, Math.floor(copy.length / 4));
   const from = (at: number, nth: number, loose: number): Match | null => {
     if (nth === copy.length) return { end: at - 1, off: 0 };
-    if (at >= typed.length) return null;
+    if (at >= typed.length || performance.now() > until) return null;
     const key = (at * (copy.length + 1) + nth) * (most + 1) + loose;
     const seen = known.get(key);
     if (seen !== undefined) return seen;
-    const found: Match[] = [];
+    let best: Match | null = null;
     const add = (rest: Match | null, more: number): void => {
-      if (rest) found.push({ end: rest.end, off: rest.off + more });
+      if (rest && (!best || rest.off + more < best.off))
+        best = { end: rest.end, off: rest.off + more };
     };
     const [one, two] = [typed[at].word, copy[nth].word];
     const by = off(one, two);
@@ -119,23 +141,24 @@ const follow = (typed: readonly Word[], copy: readonly Word[], start: number): M
         if (QUIET.has(two)) add(from(at, nth + 1, loose + 1), 1);
       }
     }
-    const best = found.toSorted((a, b) => a.off - b.off)[0] ?? null;
     known.set(key, best);
     return best;
   };
-  return from(start, 0, 0);
+  let best: (Match & { start: number }) | null = null;
+  for (let start = 0; start < typed.length; start++) {
+    const found = from(start, 0, 0);
+    if (found && (!best || found.off < best.off)) best = { ...found, start };
+  }
+  return performance.now() > until ? null : best;
 };
 
 /** The place of `quote` in `text` when only its typing was corrected. */
-const nearly = (text: string, quote: string): [number, number] | null => {
-  const [typed, copy] = [wordsIn(text), wordsIn(quote)];
+const nearly = (text: string, quote: string, until: number): [number, number] | null => {
+  const copy = wordsIn(quote);
   // One word alone, a letter off, is no proof.
-  if (copy.length < 2) return null;
-  let best: (Match & { start: number }) | null = null;
-  for (let start = 0; start < typed.length; start++) {
-    const found = follow(typed, copy, start);
-    if (found && (!best || found.off < best.off)) best = { ...found, start };
-  }
+  if (copy.length < 2 || copy.length > WORDS_MAX || performance.now() > until) return null;
+  const typed = wordsIn(text);
+  const best = nearest(typed, copy, until);
   return best && [typed[best.start].from, typed[best.end].to];
 };
 
@@ -153,45 +176,157 @@ const exactly = (text: string, quote: string): [number, number] | null => {
 /** Somebody else's text stood there, or a part was left out. */
 const hasGap = (text: string): boolean => text.includes(PASTED) || text.includes("[...]");
 
-/** The piece of `text` that `quote` copies, whole words as the person typed them; null when it was not said. */
-export const standsIn = (text: string, quote: string): string | null => {
-  const copy = straight(quote.replaceAll('\\"', '"')).replace(/^[\s.…]+|[\s.,;…]+$/gu, "");
-  if (hasGap(copy)) return null;
-  const place = exactly(text, copy) ?? nearly(text, copy);
-  if (!place) return null;
-  const own = text.slice(...place);
-  // A quote over the place of a paste is not in one piece.
-  return hasGap(own) ? null : own.replace(/\s+/gu, " ");
+/** Such a word before or behind a quote turns or limits it; without it the quote may say the opposite. */
+const TURNS = setOf(
+  `no not never none nothing nobody nor neither without only except unless until if cannot nunca nada
+  nadie ningun ninguna ninguno ni sin solo solamente excepto salvo tampoco jamas hasta nao sem
+  nenhum nenhuma apenas dont doesnt didnt cant wont isnt arent wasnt werent shouldnt wouldnt
+  couldnt havent hasnt mustnt`,
+);
+const LONG_TURNS = [...TURNS].filter((word) => word.length > 4);
+const SWAPPED_TURNS = new Set([...TURNS].filter((word) => word.length > 2).map(sorted));
+/** Also with a slip in it: "nto", "onyl", "dosnt". */
+const turns = ({ word }: Word): boolean =>
+  TURNS.has(word) ||
+  (word.length > 2 && word.length < 12 && SWAPPED_TURNS.has(sorted(word))) ||
+  (word.length > 3 &&
+    word.length < 12 &&
+    LONG_TURNS.some((each) => each[0] === word[0] && lettersOff(word, each, 1) < 2));
+/** What a limit in the next part begins with: "add a menu, but not on phones". */
+const LIMITS = setOf(
+  "not without only except unless until if sin solo solamente excepto salvo hasta sem apenas",
+);
+const BUT = setOf("but pero mas");
+const JOINS = setOf("and but then also y e pero luego tambien");
+
+type Part = { from: number; to: number; words: Word[]; join?: string };
+
+/** The parts of the sentence of `text` that has the place `from` to `to`: they end at a comma or before an "and". */
+const partsAround = (text: string, from: number, to: number): Part[] => {
+  const end = /[!?;\n]|\.(?=\s|$)/gu;
+  let [first, last] = [0, text.length];
+  for (const { index } of text.matchAll(end)) {
+    if (index < from) first = index + 1;
+    else if (index >= to) {
+      last = index;
+      break;
+    }
+  }
+  const parts: Part[] = [];
+  for (const each of wordsIn(text.slice(first, last))) {
+    const word = { ...each, from: each.from + first, to: each.to + first };
+    const part = parts.at(-1);
+    const isInside = word.from > from && word.from < to;
+    const isNew = !part || /[,:]/u.test(text.slice(part.to, word.from)) || JOINS.has(word.word);
+    if (part && (!isNew || isInside)) {
+      part.words.push(word);
+      part.to = word.to;
+    } else if (JOINS.has(word.word))
+      parts.push({ from: word.to, to: word.to, words: [], join: word.word });
+    else parts.push({ from: word.from, to: word.to, words: [word] });
+  }
+  for (const part of parts) if (part.words.length) part.from = part.words[0].from;
+  return parts;
 };
+
+/** "No, blue": an answer, and no part of what follows. */
+const isAnswer = ({ words }: Part): boolean => words.every(({ word }) => word === "no");
+
+/**
+ * The place of a quote with what turns it: from the start of its part of the
+ * sentence, and to its end, where a "not" or "only" stands there; the whole
+ * sentence when one stands in an earlier part, since it may reach this one.
+ * Null when that is longer than what is kept.
+ */
+const withTurns = (
+  text: string,
+  from: number,
+  to: number,
+  most: number,
+): [number, number] | null => {
+  const parts = partsAround(text, from, to);
+  const at = parts.findIndex((part) => part.words.some((word) => word.to > from));
+  if (at < 0) return [from, to];
+  const own = parts[at];
+  let [start, end] = [from, to];
+  if (own.words.some((word) => word.to <= from && turns(word))) start = own.from;
+  if (own.words.some((word) => word.from >= to && turns(word))) end = own.to;
+  const next = parts[at + 1];
+  const [head] = next?.words ?? [];
+  if (head && turns(head) && (LIMITS.has(head.word) || BUT.has(next.join ?? ""))) end = next.to;
+  if (parts.slice(0, at).some((part) => !isAnswer(part) && part.words.some(turns))) {
+    start = parts[0].from;
+    end = Math.max(end, parts.at(-1)!.to);
+  }
+  return end - start > Math.max(most, to - from) ? null : [start, end];
+};
+
+const flat = (text: string): string => text.replace(/\s+/gu, " ");
+
+/** What `quote` copies of `text`, whole words as the person typed them, and the same with a "not" or "only" that turns it. */
+export const saidIn = (
+  text: string,
+  quote: string,
+  { until = looseUntil(), most = 300 }: { until?: number; most?: number } = {},
+): { quoted: string; words: string } | null => {
+  const copy = straight(quote.replaceAll('\\"', '"')).replace(/^[\s.…]+|[\s.,;…]+$/gu, "");
+  if (hasGap(copy) || copy.length > text.length * 2) return null;
+  const place = exactly(text, copy) ?? nearly(text, copy, until);
+  // A quote over the place of a paste is not in one piece.
+  if (!place || hasGap(text.slice(...place))) return null;
+  const whole = withTurns(text, ...place, most);
+  if (!whole || hasGap(text.slice(...whole))) return null;
+  return { quoted: flat(text.slice(...place)), words: flat(text.slice(...whole)) };
+};
+
+/** The words that are kept for `quote`; null when it was not said. */
+export const standsIn = (text: string, quote: string): string | null =>
+  saidIn(text, quote)?.words ?? null;
 
 /** More letters are no title. */
 export const TITLE_MAX = 60;
-const DENIES = /^(?:no|not|never|without|nunca|sin|nao|sem)$/u;
+/** They name nothing, and need not be the person's. */
+const SMALL = setOf(
+  "a an the of in on at to for with by from per and or el la los las un una de del en para por con al y o os as um uma do da",
+);
+/** A title that begins so says what to do, and may say the opposite: "remove" for "add". */
+const ACTS = setOf(
+  `add remove delete drop fix make change show hide move rename enable disable open close keep put
+  set use create update allow stop start let turn send save sort check test run build merge write
+  give get click support do dont never always no not replace reset restore return skip agrega anade
+  quita elimina borra arregla haz cambia muestra oculta mueve abre cierra pon usa crea actualiza
+  permite envia manda guarda ordena revisa corre deja nunca siempre agregar anadir quitar eliminar borrar arreglar hacer
+  cambiar mostrar ocultar mover abrir cerrar poner usar crear actualizar permitir enviar mandar
+  guardar ordenar revisar correr dejar`,
+);
 
 /**
  * The small model's title when it can stand beside the person's words, else
- * undefined: short, on one line, about something that `said` (the message and
- * the open requests) names, without a number or a "not" that is not there.
+ * undefined: short, on one line, the name of a thing and not an action, and each
+ * word of it in `said` (the message and the open requests), but for small ones.
  */
 export const titleFor = (
   title: string | undefined,
   words: string,
   said: string,
+  until = looseUntil(),
 ): string | undefined => {
-  const plain = title?.replace(/^["“'\s]+|["”'\s.]+$/gu, "").replace(/\s+/gu, " ") ?? "";
-  if (!/\p{L}{2}/u.test(plain) || plain.length > TITLE_MAX || /[\p{Cc}[\]<>"]/u.test(plain))
-    return undefined;
-  const [own, all] = [
-    wordsIn(plain).map(({ word }) => word),
-    wordsIn(said).map(({ word }) => word),
-  ];
+  if (!title || title.length > TITLE_MAX * 2 || performance.now() > until) return undefined;
+  const plain = flat(title).replace(/^["“'\s]+|["”'\s.]+$/gu, "");
+  if (plain.length > TITLE_MAX || /[\p{Cc}[\]<>"]/u.test(plain)) return undefined;
+  const own = wordsIn(plain).map(({ word }) => word);
+  const first = own.find((word) => !SMALL.has(word));
+  if (!first || ACTS.has(first)) return undefined;
   // It says nothing that the words do not.
-  if (standsIn(words, plain) === words) return undefined;
-  const denies = (word: string): boolean => DENIES.test(word) || NEGATED.test(word);
-  const isTrue = own.every((word) => !/\d/u.test(word) || all.includes(word));
-  if (!isTrue || (own.some(denies) && !all.some(denies))) return undefined;
-  const isNamed = own.some(
-    (word) => word.length > 2 && !QUIET.has(word) && all.some((each) => off(each, word) !== null),
-  );
-  return isNamed ? plain : undefined;
+  if (
+    own.join(" ") ===
+    wordsIn(words)
+      .map(({ word }) => word)
+      .join(" ")
+  )
+    return undefined;
+  const all = wordsIn(said);
+  const isSaid = (word: string): boolean =>
+    SMALL.has(word) || all.some((each) => off(each.word, word) !== null);
+  return own.every(isSaid) && performance.now() <= until ? plain : undefined;
 };

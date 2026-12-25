@@ -118,20 +118,21 @@ test("Given a line with a title, Then it stands beside the words only when it ca
   const text = "the list of invoices is nice. then i want to clik it";
   const title = (said: string) =>
     linesOf(`Asked: "then i want to click it" | ${said}`, text, new Set())?.lines[0];
-  expect(title("Click an invoice in the list")).toEqual({
+  expect(title("List of invoices")).toEqual({
     kind: "asked",
     id: undefined,
     words: "then i want to clik it",
-    title: "Click an invoice in the list",
+    title: "List of invoices",
   });
   for (const wrong of [
     "",
-    "Dark theme for the settings",
-    "Click 3 invoices in the list",
-    "Never click an invoice",
-    "Then I want to click it",
-    `Click an invoice in the list ${"of the client ".repeat(4)}`,
-    "Click the list ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2",
+    "Dark theme",
+    "List of 3 invoices",
+    "Never the list",
+    "Then I want to clik it",
+    "Click the list",
+    `List of invoices ${"the list ".repeat(6)}`,
+    "List ghp_a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2a1B2",
   ])
     expect(title(wrong), wrong).toEqual({
       kind: "asked",
@@ -139,8 +140,91 @@ test("Given a line with a title, Then it stands beside the words only when it ca
       words: "then i want to clik it",
     });
   // An open request may be what "it" is.
-  expect(titleFor("Colour of the banner", "make it red", "make it red")).toBeUndefined();
-  expect(titleFor("Colour of the banner", "make it red", "make it red\nadd a banner")).toBe(
-    "Colour of the banner",
-  );
+  expect(titleFor("Banner", "make it red", "make it red")).toBeUndefined();
+  expect(titleFor("Banner", "make it red", "make it red\nadd a banner")).toBe("Banner");
+});
+
+test("Given a title that says what to do, Then it never stands, so it cannot say the opposite", () => {
+  const words = "add the menu and remove the footer";
+  for (const wrong of ["Remove the menu", "Add the footer", "Menu removal", "Menu without footer"])
+    expect(titleFor(wrong, words, words), wrong).toBeUndefined();
+  expect(titleFor("Menu", words, words)).toBe("Menu");
+  expect(titleFor("Eliminar el menú", "agrega el menu", "agrega el menu")).toBeUndefined();
+});
+
+test("Given a quote that lost the word that turns it, Then that word is kept with it", () => {
+  const cases: [string, string, string][] = [
+    ["do not show the banner. thanks", "show the banner", "do not show the banner"],
+    ["ok. only show it to admins", "show it to admins", "only show it to admins"],
+    ["hey, never delete the old files", "delete the old files", "never delete the old files"],
+    ["please dont send the mail", "send the mail", "please dont send the mail"],
+    ["we don’t need the banner", "need the banner", "we don’t need the banner"],
+    ["pls dosnt send the mail", "send the mail", "pls dosnt send the mail"],
+    ["nto show the banner", "show the banner", "nto show the banner"],
+    [
+      "nunca subas los cambios sin probarlos",
+      "subas los cambios",
+      "nunca subas los cambios sin probarlos",
+    ],
+    ["ya no quiero el menu", "quiero el menu", "ya no quiero el menu"],
+    ["show the banner only on phones", "show the banner", "show the banner only on phones"],
+    ["show the banner until monday, thanks", "show the banner", "show the banner until monday"],
+    ["add a menu, but not on phones", "add a menu", "add a menu, but not on phones"],
+    [
+      "agrega un menu, pero solo para admins",
+      "agrega un menu",
+      "agrega un menu, pero solo para admins",
+    ],
+    // It may reach the later parts: the whole sentence.
+    [
+      "fine. don't rename, move or delete the files. bye",
+      "delete the files",
+      "don't rename, move or delete the files",
+    ],
+    [
+      "the page never loads and show the banner",
+      "show the banner",
+      "the page never loads and show the banner",
+    ],
+  ];
+  for (const [text, quote, own] of cases) expect(standsIn(text, quote), text).toBe(own);
+});
+
+test("Given a turning word that has no part in it, Then the quote stays as short as it is", () => {
+  const cases: [string, string][] = [
+    ["no, make the title bold", "make the title bold"],
+    ["it is not nice. add a menu", "add a menu"],
+    ["add a menu and don't touch the footer", "add a menu"],
+    ["add a menu, never on phones, i said", "add a menu"],
+  ];
+  for (const [text, quote] of cases) expect(standsIn(text, quote), text).toBe(quote);
+});
+
+test("Given a sentence too long to keep whole, Then a quote that may be turned is no proof", () => {
+  const text = `never do this ${"or that thing ".repeat(30)}, show the banner`;
+  expect(standsIn(text, "show the banner")).toBeNull();
+});
+
+test("Given two requests under one negation, Then both stay, each with it", () => {
+  const text = "never show the banner, hide the menu";
+  const read = linesOf('Asked: "show the banner"\nAsked: "hide the menu"', text, new Set())!;
+  expect(read.lines.map(({ words }) => words)).toEqual(["never show the banner", text]);
+});
+
+test("Given very long words or many small ones, Then an answer is looked through at once", () => {
+  const cases: [string, string][] = [
+    ["x".repeat(3000), "x".repeat(2990)],
+    [`a ${"x".repeat(2900)}`, `a ${"x".repeat(2899)}y`],
+    ["a the ".repeat(500), "the a a ".repeat(26)],
+    ["a the ".repeat(500), `${"a the ".repeat(400)}menu`],
+    ["a an the la el ".repeat(200), `${"a the an el ".repeat(19)}menu`],
+    ["-".repeat(3000), "- -"],
+  ];
+  for (const [text, quote] of cases) {
+    const line = `Asked: "${quote}" | ${"menu ".repeat(11)}`;
+    const began = performance.now();
+    linesOf(Array.from({ length: 12 }, () => line).join("\n"), text, new Set());
+    // The bound is 50 ms; the rest is for what is exact, and for a busy machine.
+    expect(performance.now() - began, text.slice(0, 20)).toBeLessThan(200);
+  }
 });

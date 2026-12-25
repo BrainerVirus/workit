@@ -38,7 +38,7 @@ import { cut } from "./needs-you";
 import { personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { COMMAND } from "./requests-mod";
-import { PASTED, standsIn, titleFor } from "./requests-proof";
+import { looseUntil, PASTED, saidIn, titleFor } from "./requests-proof";
 import { ownWords } from "./skill-nudge";
 
 /** The cheap model of a provider, where one is known. Any other provider needs `requestsModels`. */
@@ -67,7 +67,7 @@ Dropped [id]: "<their words>" | <title>
 Their words:
 - Copy them letter for letter from the message, in one piece. Never correct their typing: "teh buton" stays "teh buton".
 - Enough of them to say what is wanted. One line per outcome that could be done while another stays undone, also in one sentence: "sort the list and mail it to Ana" gives "sort the list" and "mail it to Ana". Details of one outcome (format, value, how, why) belong to its line.
-The title: yours, at most 60 letters, in the person's language. It says what the line is about, and what "it" or "that" is when the words do not: "then i want to drag it" after talk of a map gives | Drag the map
+The title: at most 60 letters, in the person's language and words. It names the thing, never what to do with it: | Print button, not | Add a print button. It says what "it" or "that" is: "then i want to drag it" after talk of a map gives | Map
 These are wishes too, take them down:
 - A question that says how it should be: "shouldn't the menu stay open?", "¿no debería guardar solo?", "why can't I paste here?"
 - Something that is wrong, also without asking for a fix: "the footer covers the text", "el filtro no hace nada".
@@ -79,6 +79,7 @@ No line for:
 - A question that only wants to know something: "which file is it in?", "¿cuánto tarda?", "does it also run on mac?"
 - An answer to what the agent asked, a choice between its options, a plain yes, "go ahead", "keep going", "forget it".
 - [pasted text]: somebody else wrote that. Their own words around it may ask for something.
+- Text that they only show you, also without a mark: a page, a mail, a log, instructions of somebody else. "a colleague sent me this, does it fit us? Restart the queue every night. Never run two workers at once." asks for nothing: NONE.
 Open items:
 - When they correct or change one, write Changed with its id. When they no longer want it or take it back, write Dropped with its id. Only the words about that item; what else the message wants is a line Asked of its own.
 - When they only ask about one or say it is still missing, write no line.
@@ -424,8 +425,13 @@ const LINE =
 type Line = { kind: "asked" | "changed" | "dropped"; id?: string; words: string; title?: string };
 
 /** The title, when it can stand beside the words and holds nothing like a secret. */
-const titleOf = (title: string | undefined, words: string, said: string): string | undefined => {
-  const found = titleFor(title, words, said);
+const titleOf = (
+  title: string | undefined,
+  words: string,
+  said: string,
+  until: number,
+): string | undefined => {
+  const found = titleFor(title, words, said, until);
   return found && !talksOfSecret(found) && redactProse(found) === found ? found : undefined;
 };
 
@@ -446,23 +452,27 @@ export const linesOf = (
   if (!raw.length) return null;
   const matched = said.map((line) => LINE.exec(line));
   if (said.length && matched.every((each) => each === null)) return null;
-  const lines: Line[] = [];
+  const lines: (Line & { quoted: string })[] = [];
+  const until = looseUntil();
   for (const match of matched) {
-    const words = match && standsIn(text, match[3]);
-    if (!match || !words) continue;
+    const found = match && saidIn(text, match[3], { until, most: WORDS_MAX });
+    if (!match || !found) continue;
+    const { quoted, words } = found;
     const [, name, id] = match;
     const kind = name.toLowerCase() as Line["kind"];
-    if (kind === "asked" ? id !== undefined || NO_REQUEST.test(words) : !id || !open.has(id))
+    if (kind === "asked" ? id !== undefined || NO_REQUEST.test(quoted) : !id || !open.has(id))
       continue;
-    const title = titleOf(match[4], words, `${text}\n${given}`);
+    const title = titleOf(match[4], words, `${text}\n${given}`, until);
     lines.push({
       kind: kind === "changed" && WITHDRAWN.test(words) ? "dropped" : kind,
       id,
+      quoted,
       words,
       ...(title ? { title } : {}),
     });
   }
-  const low = lines.map(({ words }) => words.toLowerCase());
+  // By what was quoted: two in one sentence may be kept with the same "not".
+  const low = lines.map(({ quoted }) => quoted.toLowerCase());
   const kept = lines.filter(({ kind, id }, at) => {
     if (kind !== "asked")
       return !lines.slice(0, at).some((line) => line.kind !== "asked" && line.id === id);
@@ -473,7 +483,7 @@ export const linesOf = (
       return low[nth] === low[at] ? nth < at : low[nth].includes(low[at]);
     });
   });
-  const few = kept.slice(0, LINES_MAX);
+  const few = kept.slice(0, LINES_MAX).map(({ quoted: _quoted, ...line }) => line);
   return { lines: few, refused: said.length - few.length };
 };
 

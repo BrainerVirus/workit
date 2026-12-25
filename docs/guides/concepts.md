@@ -297,7 +297,7 @@ usual; only a new session there hears that you are away.
 
 Off by default. With `"requests": "silent"` in [`config.json`](configuration.md#config-files) a small model reads each message you
 type to a main session in Claude Code or OpenCode and takes down what you ask for, in your own words: also a wish put as a question, something that does not work, and a rule for the work. Nothing shows in the chat, and your
-agent does not hear of it. `workit requests` lists it, each with a short title that the small model wrote, marked as such, above your own words; `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
+agent does not hear of it. `workit requests` lists it, most of it with a short title that the small model wrote, marked as such, above your own words; `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
 was taken down, so that you can count what is missing or too much. When nothing is read, `workit requests` and `workit doctor` say why. A message that could not be read is tried again by itself on OpenCode, and at your next message on Claude Code.
 Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back. It needs a Claude Code newer than 2.1.288. Codex has no way to do this yet.
 
