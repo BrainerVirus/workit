@@ -43,28 +43,20 @@ const ASIDE =
   /(?<![\p{L}\d'’-])(?:(?:only )?if|when(?:ever)?|once|until|unless|after(?! that)|before|while|because|since|as soon as|(?<=[\p{L}\d] )(?<!\b(?:and|but|so) )that(?= (?:still |really )?(?:needs?|waits?|is)\b)|(?<!\bafter )that(?![^,;:.?!]* (?:needs|waits|waiting|your)\b)|which|who|whose|what|how|why|si|cuando|hasta|porque|(?<!\b(?:necesito|preciso) )que|quando|até|se)(?![\p{L}\d'’-])(?:[^,;:.?!()—–]{4,}?(?= (?:i (?:still |also )?need your?\b|tell me (?:when|which|if|whether|what|to)\b|you(?:'ll| will) need to\b|necesito (?:que|tu)\b|preciso (?:que|d[ae] sua)\b))|[^,;:.?!()—–]*)/giu;
 /** What somebody else said, or a name. */
 const QUOTED = /"[^"]*"|“[^“”]*”|«[^«»]*»|`[^`]*`/g;
-/** "What I need from you: …", "the only thing that needs you is …", "how we ship is your call": the clause is the ask. */
-const CLEFT =
-  /^\W*(?:how|what|which|who|when|where|whether|why)\b[^,;:.?!]* is (?:still )?(?:your (?:call|decision)|up to you)\b|\bwhat you(?: still)? need to do\b|\b(?:(?:what|things?|one|step|part) (?:that )?(?:i )?(?:still )?needs? (?:from )?you(?: is\b| are\b|r?\s*:)|(?:one|two|three|only)\b[^,;:.?!]{0,40} that (?:still )?needs? you)/i;
-/** "Once you approve it, the upload starts": it waits for them. "Posts only after you approve" says how something works. */
-const WAITS =
-  /(?<!\bonly )\b(?:(?:when(?:ever)?|once|until|after|as soon as) you(?:'ve)? (?:approved?|confirm|answer|decide|give (?:the|your))|if you (?:approve|answer))\b/i;
 /** These words wait only with a step that is held beside them. */
 const HOLDS =
   /\b(?:when|once|until|after|if|as soon as) you(?:'ve)? (?:approved?|say|tell me|confirm|answer|decide|give)\b/i;
 const HELD =
   /\bi(?:'ll| will|'m (?:holding|not)| won't|(?: only)? \w+ (?:it|them|this|that))\b|\b(?:nothing|on hold|ready|stays?|waits?|won't)\b|^\W*no\b/i;
-/** "If it looks wrong, tell me": an offer. */
-const OFFER = /^\W*if\b[^.?!]*\btell me\b(?! (?:when|which|whether|what|if|to)\b)/i;
 const NOT_ASKED =
   /(?:\b(?:nothing|no one|none|not|never|without|no)|n't)\b[^.?!,;]{0,40}\b(?:need|needs|for you|from you|waiting on you)\b|\bonly need you\b|\bask (?:you )?for your\b|\byesterday\b|\b(?:as|by|keep|kept|matched|recorded|covers?) your (?:decision|approval|ok)\b|\byour (?:decision|approval|ok) (?:is recorded|was|covered)\b|\b(?:list|section|heading|panel)\b[^.?!]{0,40}\bneeds? you\b|^\W*needs you (?:is|now|only|shows?|has|lists?)\b/i;
 const ASKS =
-  /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|wait(?:s|ing)? (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|your (?:call|decision|ok|approval|go-ahead|confirmation)\b|you(?:'ll| still)? need to|up to you|you decide\b|your .{0,30} is still pending)|(?:^|[,;:.—–-]|\b(?:please|just|then|and|so|or|also|otherwise) )\W{0,4}(?:tell me|dime|me diga|diga-me)(?!\p{L})|(?<!\p{L})(?:(?:necesito|preciso d[ae]|esper(?:o|ando)|aguard(?:o|ando)|falta) (?:a )?(?:tu|sua|su)(?!\p{L})|(?<!\b(?:no|não) )(?:necesito|preciso) que )/iu;
+  /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|wait(?:s|ing)? (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|you(?:'ll| still)? need to|up to you|you decide\b|your .{0,30} is still pending)|(?<!\p{L})(?:(?:necesito|preciso d[ae]|esper(?:o|ando)|aguard(?:o|ando)|falta) (?:a )?(?:tu|sua|su)(?!\p{L})|(?<!\b(?:no|não) )(?:necesito|preciso) que )/iu;
 const QUESTION =
   /\b(?:should|shall|do|can|may|could) (?:i|we)\b|\b(?:do|would|did|are|can|could|will) you\b|want me|okay|\bok\b|which|agree|¿|\bor\b|is (?:this|that|it)|(?<!\p{L})(?:posso|podemos|devo|quer|você|qual|prefere)(?!\p{L})/iu;
 /** Said outright: it stays an ask also where the answer says that nothing waits. */
 const ORDER =
-  /\bi (?:still |also )?need your?\b|(?:^|[,;:.—–-] ?|\b(?:please|just|then|and|so|or|also) )tell me\b|(?<!\p{L})(?:dime|me diga|diga-me|necesito (?:que|tu)|preciso (?:que|d[ae] sua))(?!\p{L})/iu;
+  /\bi (?:still |also )?need your?\b|(?<!\p{L})(?:necesito (?:que|tu)|preciso (?:que|d[ae] sua))(?!\p{L})/iu;
 /** "I need your OK", "waiting for you": said outright, and no question that may be answered by the way. */
 const NEEDS =
   /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|(?:i|we)(?: still| also)? need your|wait(?:s|ing)? (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|your .{0,30} is still pending|you(?:'ll| still)? need to)/iu;
@@ -82,7 +74,6 @@ const STEPS: readonly RegExp[] = [
     "i",
   ),
   /\byour (?:(?:open|next|remaining|only|last|first|own) )?(?:task|step|part|to-?do|checkpoint|move)s?\b[^.?!:]{0,30}:\s*\S/i,
-  /\brun (?:it|this|that|them|these|both)\b[^.?!;]{0,40}(?:\byourself\b|\bin (?:a|your)(?: own)? terminal\b)|\bhas to come from you\b|\bonly you can (?:do|run|grant|change|approve|answer|merge|publish|confirm|give)\b/i,
   new RegExp(
     String.raw`^\W*please (?:just )?(?:${TASKS}|restart|delete|click|use|give|attach)\b`,
     "i",
@@ -301,11 +292,7 @@ const ends = (own: Level, next: Level): boolean => {
 
 /** Whether the sentence itself puts something to the person: not a clause beside it, not quoted words. */
 const states = (said: string, quiet: boolean): boolean => {
-  if (quiet) {
-    if (OFFER.test(said) || /\btell me if (?:you|any)/i.test(said)) return false;
-  } else if (CLEFT.test(said) || WAITS.test(said) || (HOLDS.test(said) && HELD.test(said)))
-    return true;
-  if (OFFER.test(said)) return false;
+  if (!quiet && HOLDS.test(said) && HELD.test(said)) return true;
   const main = said.replace(ASIDE, "");
   return (quiet ? ORDER : ASKS).test(main) && !NOT_ASKED.test(main);
 };
@@ -681,7 +668,7 @@ const isNow = (said: string, found: RegExpExecArray | null): boolean =>
 
 const isStep = (sentence: string): boolean => {
   const said = plain(sentence.replace(BULLET, "$2").replace(QUOTED, "…"));
-  if (said.length > SENTENCE_MAX || said.endsWith("?") || OFFER.test(said)) return false;
+  if (said.length > SENTENCE_MAX || said.endsWith("?")) return false;
   if (PENDING.test(said)) return !NOT_ASKED.test(said);
   const main = said.replace(ASIDE, "");
   return !NOT_ASKED.test(main) && STEPS.some((step) => isNow(said, step.exec(main)));
@@ -692,7 +679,7 @@ const isFirm = (sentence: string): boolean => {
   const main = said.replace(ASIDE, "");
   return (
     !said.endsWith("?") &&
-    ![OFFER, NO_STEP].some((each) => each.test(said)) &&
+    !NO_STEP.test(said) &&
     !NOT_ASKED.test(main) &&
     isNow(said, NEEDS.exec(main))
   );

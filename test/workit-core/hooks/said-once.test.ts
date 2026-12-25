@@ -173,7 +173,6 @@ test("Given an open item, When an answer says only that it waits for the answer,
     expect(asked(waits), waits).toEqual([]);
   for (const own of [
     "I need your decision on the database name before I can go on.",
-    "Tell me your choice for the font.",
     "The deploy waits for your answer about the server region.",
     "I need your approval to publish it.",
     // Words of the open items, for something else.
