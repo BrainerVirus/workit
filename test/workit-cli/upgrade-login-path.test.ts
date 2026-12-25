@@ -15,7 +15,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import type { FoundInstall } from "@/packages/workit-cli/src/install/discover";
-import { loginPath, profileLine } from "@/packages/workit-cli/src/install/login-path";
+import { lineCounts, loginPath, profileLine } from "@/packages/workit-cli/src/install/login-path";
 import { foundWithout } from "@/packages/workit-cli/src/install/verify";
 import { runUpgradeCommand } from "@/packages/workit-cli/src/upgrade";
 
@@ -128,7 +128,7 @@ describe.skipIf(process.platform === "win32")("the old copy", () => {
       expect(details).toContain(
         `the other installs stay: in a new terminal \`workit\` would start ${own}, not the new command`,
       );
-      expect(row.fix).toContain(`mv ${own} `);
+      expect(row.fix).toContain(`mv -n ${own} `);
       // The fix as printed; npm is the only program it does not have here.
       write(path.join(w.home, "fake/npm"), `#!/bin/sh\nrm -r ${w.pkg} ${w.npm}/workit\n`, 0o755);
       const env = { HOME: w.home, PATH: [path.join(w.home, "fake"), ...SYSTEM].join(":") };
@@ -194,6 +194,20 @@ describe.skipIf(process.platform === "win32")("the PATH of a new terminal", () =
     ]);
     expect(loginPath(env, "linux", run)).not.toContain("/home/a/.local/bin");
     expect(calls.every(([, PATH]) => !PATH?.includes("/only/here"))).toBe(true);
+  });
+
+  test("Given bash on a Linux desktop, whose terminals read ~/.bashrc alone, Then the line goes there and a new terminal has it", () => {
+    const HOME = tempHome();
+    const env = { HOME, SHELL: "/bin/bash", PATH: "/usr/bin:/bin", DISPLAY: ":0" };
+    write(path.join(HOME, ".bash_profile"), "export PATH=/login/only:$PATH\n");
+    expect(loginPath(env, "linux")).not.toContain("/login/only");
+    const line = profileLine(env, path.join(HOME, "bin"), "linux");
+    expect(line).toContain(`>> ${path.join(HOME, ".bashrc")} `);
+    shell(line);
+    expect(loginPath(env, "linux")?.[0]).toBe(path.join(HOME, "bin"));
+    expect(lineCounts(env, "linux")).toBe("open a new terminal");
+    // Any other shell there reads its ~/.profile at the login only: said so.
+    expect(lineCounts({ ...env, SHELL: "/bin/dash" }, "linux")).toBe("log out and in again");
   });
 
   test("Given a shell that fails, hangs or is not a known one, Then the PATH is unknown", () => {

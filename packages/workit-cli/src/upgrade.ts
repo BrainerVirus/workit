@@ -17,7 +17,7 @@ import { createProgress } from "./progress";
 import { createStyle } from "./style";
 import { agentHostMarker } from "./update-check";
 import { cliVersionOnDisk } from "./update-settings";
-import { applyUpgrade } from "./upgrade/apply";
+import { newTerminalPath, applyUpgrade } from "./upgrade/apply";
 import { runUpdateCheck, runSetUpdates } from "./upgrade/check";
 import { planCli, previewUpgrade, probedRunner } from "./upgrade/plan";
 import { runProbes } from "./upgrade/probes";
@@ -283,10 +283,27 @@ async function upgradeOnce(
   const report = progress.runSync("Checking the result with workit doctor", () =>
     (
       deps.doctor ??
-      ((version: string) => runDoctor({ home, env, cliVersion: version, only: "upgrade" }))
+      ((version: string) =>
+        runDoctor({
+          home,
+          env,
+          cliVersion: version,
+          only: "upgrade",
+          loginPath: newTerminalPath(deps, env),
+        }))
     )(cliVersion),
   );
-  const left = report.checks.filter((check) => check.status === "warn" || check.status === "fail");
+  // The CLI row above has the commands for the other installs, in the order that is safe.
+  const cliSpoke = result.hosts.some(
+    ({ host, status }) => host === "cli" && (status === "updated" || status === "failed"),
+  );
+  const left = report.checks
+    .filter((check) => check.status === "warn" || check.status === "fail")
+    .map((check) =>
+      cliSpoke && check.id === "cli_installs"
+        ? { ...check, fix: undefined, detail: `${check.detail}; see the cli row above` }
+        : check,
+    );
   if (json) {
     out.write(
       JSON.stringify(

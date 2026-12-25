@@ -365,24 +365,34 @@ export const isOwnedWrapper = (
 ): boolean =>
   wrapperTarget(file, env, realpathOr(ownedPaths(env, platform).launcher))?.owned === true;
 
-/** Every workit install, PATH order first, then the copies PATH does not reach. */
-export const listInstalls = (
+/** Every `workit` on PATH as an install, in PATH order, the same package reached twice included. */
+export const pathInstalls = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): FoundInstall[] => {
   const paths = ownedPaths(env, platform);
   const owned = { launcher: realpathOr(paths.launcher), version: ownedVersion(env, platform) };
+  return pathWorkits(env, platform).map((file, pathIndex) => ({
+    ...classify(file, env, platform, owned),
+    pathIndex,
+  }));
+};
+
+/** Every workit install, PATH order first, then the copies PATH does not reach. */
+export const listInstalls = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): FoundInstall[] => {
   const found: FoundInstall[] = [];
   const keys = new Set<string>();
   const keyOf = (install: Omit<FoundInstall, "pathIndex">) =>
     install.packageDir ?? install.realpath;
-  pathWorkits(env, platform).forEach((file, index) => {
-    const install = classify(file, env, platform, owned);
+  for (const install of pathInstalls(env, platform)) {
     // The same package reached twice on PATH (a link and its target) is one install.
-    if (keys.has(keyOf(install)) && install.kind !== "owned") return;
+    if (keys.has(keyOf(install)) && install.kind !== "owned") continue;
     keys.add(keyOf(install));
-    found.push({ ...install, pathIndex: index });
-  });
+    found.push(install);
+  }
   for (const copy of managerCopies(env, platform)) {
     if (keys.has(copy.packageDir)) continue;
     keys.add(copy.packageDir);

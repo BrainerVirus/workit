@@ -4,10 +4,11 @@
 // of this terminal's PATH. Windows: the machine and user Path a new process gets.
 import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { userHome } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawnSync, type SpawnSyncOptions } from "node:child_process";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { xdgBase } from "../completion/install";
 import { persistentPath } from "./discover";
 
 type ShellRun = (
@@ -19,17 +20,26 @@ type ShellRun = (
 const TIMEOUT_MS = 10_000;
 
 const spawnShell: ShellRun = (file, args, env) => {
-  const done = spawnSync(file, args, {
-    encoding: "utf8",
-    env,
-    // Its own session: an interactive shell would take the terminal from this process.
-    detached: process.platform !== "win32",
-    stdio: ["ignore", "pipe", "ignore"],
-    timeout: TIMEOUT_MS,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  } as Parameters<typeof spawnSync>[2] & { encoding: "utf8" });
-  return { status: done.status, stdout: done.stdout ?? "" };
+  // A file, not a pipe: a child the startup files leave running would hold a pipe open.
+  const dir = mkdtempSync(path.join(os.tmpdir(), "workit-login-"));
+  const out = path.join(dir, "path");
+  const fd = openSync(out, "w");
+  try {
+    const options: SpawnSyncOptions & { detached: boolean } = {
+      env,
+      // Its own session: an interactive shell would take the terminal from this process.
+      detached: process.platform !== "win32",
+      stdio: ["ignore", fd, "ignore"],
+      timeout: TIMEOUT_MS,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+    };
+    const { status } = spawnSync(file, args, options);
+    return { status, stdout: readFileSync(out, "utf8") };
+  } finally {
+    closeSync(fd);
+    rmSync(dir, { recursive: true, force: true });
+  }
 };
 
 /** The shells that take `-l -i -c` and print `"$PATH"` joined with `:`. */
@@ -63,6 +73,9 @@ const accountShell = (): string => {
 /** The person's login shell. */
 const loginShell = (env: NodeJS.ProcessEnv): string => env.SHELL || accountShell() || "/bin/sh";
 
+const onDesktop = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean =>
+  platform === "linux" && Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+
 /** The directories on PATH in a new terminal, or null when that could not be read. */
 export const loginPath = (
   env: NodeJS.ProcessEnv,
@@ -85,10 +98,12 @@ export const loginPath = (
     const found = run(file, [...flags, "-c", PRINT], clean);
     return marked(found.stdout) || null;
   };
-  // A Linux desktop reads ~/.profile once, at its login; its terminals inherit that PATH.
-  const desktop = platform === "linux" && Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+  // A Linux desktop reads ~/.profile once, at its login; its terminals inherit that PATH,
+  // and a bash one then reads ~/.bashrc alone.
+  const desktop = onDesktop(env, platform);
   const session = (desktop && read("/bin/sh", ["-l"], SYSTEM_PATH)) || SYSTEM_PATH;
-  const value = read(shell, ["-l", "-i"], session);
+  const plain = desktop && path.posix.basename(shell) === "bash";
+  const value = read(shell, plain ? ["-i"] : ["-l", "-i"], session);
   return value === null ? null : persistentPath({ ...env, Path: undefined, PATH: value }, platform);
 };
 
@@ -102,6 +117,16 @@ export const withPath = (
   return { ...Object.fromEntries(rest), PATH: dirs.join(platform === "win32" ? ";" : ":") };
 };
 
+/** When a new terminal has the line of `profileLine`: another shell of a Linux desktop reads its file at login only. */
+export const lineCounts = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string =>
+  onDesktop(env, platform) &&
+  !["bash", "fish", "zsh"].includes(path.posix.basename(loginShell(env)))
+    ? "log out and in again"
+    : "open a new terminal";
+
 /** The one command that puts `dir` first on PATH in every new terminal, and (POSIX) in this one. */
 export const profileLine = (
   env: NodeJS.ProcessEnv,
@@ -113,16 +138,23 @@ export const profileLine = (
     return `in PowerShell: [Environment]::SetEnvironmentVariable('Path', ${word} + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')`;
   }
   const shell = path.posix.basename(loginShell(env));
-  if (shell === "fish")
-    return posixLine(`fish -c ${shellQuote(`fish_add_path --move ${shellQuote(dir)}`)}`, platform);
+  if (shell === "fish") {
+    // config.fish is read last, so this holds where a file before it sets PATH outright.
+    const config = path.join(xdgBase("config", env, platform), "fish", "config.fish");
+    const add = `fish_add_path --global --move ${shellQuote(dir)}`;
+    return `mkdir -p ${shellQuote(path.dirname(config))} && printf '\\n%s\\n' ${shellQuote(add)} >> ${shellQuote(config)} && ${add}; command -v workit`;
+  }
   const home = userHome(env);
-  // bash reads only the first of these; a new .bash_profile would hide a ~/.profile.
+  const inHome = (name: string) => path.join(home, name);
+  // A login bash reads only the first of its files; a new .bash_profile would hide a ~/.profile.
   const file =
     shell === "zsh"
       ? path.join(env.ZDOTDIR ?? home, ".zshrc")
-      : ((shell === "bash" ? [".bash_profile", ".bash_login"] : [])
-          .map((name) => path.join(home, name))
-          .find((name) => existsSync(name)) ?? path.join(home, ".profile"));
+      : shell === "bash" && onDesktop(env, platform)
+        ? inHome(".bashrc")
+        : ((shell === "bash" ? [".bash_profile", ".bash_login"] : [])
+            .map(inHome)
+            .find((name) => existsSync(name)) ?? inHome(".profile"));
   const line = `export PATH=${shellQuote(dir)}:"$PATH"`;
   return posixLine(
     `printf '\\n%s\\n' ${shellQuote(line)} >> ${shellQuote(file)} && ${line} && command -v workit`,

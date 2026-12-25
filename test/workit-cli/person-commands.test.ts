@@ -12,7 +12,7 @@ import path from "node:path";
 import { removalCommand } from "@/packages/workit-cli/src/install/migrate";
 import { main, parseGlobals } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
-import { pathFix } from "@/packages/workit-cli/src/upgrade/apply";
+import { planPath } from "@/packages/workit-cli/src/install/path-plan";
 import { fixFor } from "@/packages/workit-cli/src/upgrade/shared";
 import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
 import { runRelease } from "@/packages/workit-cli/src/verbs/release";
@@ -394,11 +394,20 @@ test.skipIf(!posix)(
       mkdirSync(path.dirname(linked));
       const launcher = path.join(owned, "workit");
       writeFileSync(launcher, "#!/bin/sh\n", { mode: 0o755 });
-      const where = { launcher, linked, backup: path.join(dir, "backup"), left: [] };
+      const fixFrom = (seen: string) =>
+        planPath({
+          env: { HOME: dir, PATH: "/usr/bin:/bin" },
+          loginDirs: null,
+          launchers: { launcher, linked },
+          runs: true,
+          left: [],
+          backup: path.join(dir, "backup"),
+          seen,
+        }).fix!;
 
       // A foreign file where the launcher's link belongs: backed up, then linked.
       writeFileSync(linked, "foreign\n", { mode: 0o755 });
-      const replace = pathFix(linked, where);
+      const replace = fixFrom(linked);
       const replaced = board.paste(shell, replace);
       expect(replaced.code, `${shell}: ${replace}\n${replaced.out}`).toBe(0);
       expect(realpathSync(linked)).toBe(realpathSync(launcher));
@@ -408,7 +417,7 @@ test.skipIf(!posix)(
       expect(replaced.out).toContain(launcher);
 
       // Another workit earlier on PATH: the launcher's folder goes first.
-      const first = board.paste(shell, pathFix("/usr/local/bin/workit", where));
+      const first = board.paste(shell, fixFrom("/usr/local/bin/workit"));
       expect(first.code, first.out).toBe(0);
       expect(first.out).toContain(linked);
     }

@@ -53,10 +53,13 @@ export const foundWithout = (
   copies: readonly FoundInstall[],
   { launcher, linked }: { launcher: string; linked: string },
   platform: NodeJS.Platform = process.platform,
+  /** The launcher already has its place, whatever stands there now. */
+  placed = false,
 ): { path: string | null; launcher: boolean } => {
   const target = realpathOr(launcher);
   for (const install of installs) {
     if (install.pathIndex === null || install.kind === "host") continue;
+    if (placed && install.path === linked) return { path: linked, launcher: true };
     const copy = copies.find((one) =>
       one.packageDir && install.packageDir && one.kind !== "wrapper" && install.kind !== "wrapper"
         ? realpathOr(one.packageDir) === realpathOr(install.packageDir)

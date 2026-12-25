@@ -15,6 +15,7 @@ import {
 import { type DoctorCheck } from "../admin/doctor";
 import { type HostInstallDiff, type SetupPreview } from "../admin/setup";
 import { type InstallNode } from "../install/node";
+import { CLI_FIX } from "../install/path-plan";
 import { type PathWorkit } from "../install/verify";
 import { type Progress } from "../progress";
 import { workitConfigDir } from "../update-settings";
@@ -33,8 +34,7 @@ export const OPENCODE_PACKAGE = "@workit-dev/opencode";
 export const CLAUDE_CODE_PACKAGE = "@workit-dev/claude-code";
 export const OPENCODE_UPDATE = `opencode plugin update ${OPENCODE_PACKAGE}`;
 export { CODEX_MARKETPLACE };
-/** Installs the Workit-owned CLI from any shell, whatever Node or npm PATH holds. */
-export const CLI_FIX = "npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes";
+export { CLI_FIX };
 
 export type Command = {
   command: string;

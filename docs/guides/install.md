@@ -60,7 +60,9 @@ is all you asked for, so there the row fails and the upgrade exits 1.) That comm
 PATH's `workit` the launcher: the removal of the copy PATH runs, a move of
 a foreign file at `~/.local/bin/workit` into the backup with the launcher link in its place,
 or the launcher's directory first on PATH, in your shell profile when only this terminal has it.
-A file of your own is never taken for the new command, whatever version it prints. The row lists every `workit` install in `which -a`
+A file of your own is never taken for the new command, whatever version it prints. Run in their
+order, the printed commands never leave a new terminal without a working `workit`: a removal that
+could is not printed, and the row says what is wrong instead. The row lists every `workit` install in `which -a`
 order, then the ones PATH does not reach. The npx cache copy that runs the upgrade is never
 listed or removed.
 
