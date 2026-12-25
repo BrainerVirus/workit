@@ -6,6 +6,7 @@ import {
   installedHostApp,
   isCodexWorkitInstalled,
   planHostInstall,
+  findHostExecutable,
   resolveWindowsShimEntry,
   runHostCommand,
   runHostInstall,
@@ -155,6 +156,44 @@ test("Windows npm shims resolve a known JavaScript entrypoint without invoking c
   const entry = resolveWindowsShimEntry(source, shim, (candidate) => candidate === expected);
   expect(entry).toBe(expected);
 });
+
+// The shims as npm 11 writes them.
+const DIR = "C:\\Users\\example\\npm";
+test.each([
+  [
+    "claude",
+    `@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n`,
+    `${DIR}\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe`,
+  ],
+  [
+    "codex",
+    `IF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n)\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`,
+    `${DIR}\\node_modules\\@openai\\codex\\bin\\codex.js`,
+  ],
+  [
+    "npm",
+    `SET "NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js"\r\nSET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"\r\n"%NODE_EXE%" "%NPM_CLI_JS%" %*\r\n`,
+    `${DIR}\\node_modules\\npm\\bin\\npm-cli.js`,
+  ],
+])("Given npm's %s.cmd, Then what it starts is found", (name, shim, entry) => {
+  expect(resolveWindowsShimEntry(shim, `${DIR}\\${name}.cmd`, () => true)).toBe(entry);
+});
+
+test.skipIf(process.platform !== "win32")(
+  "Given npm's shell script beside a .cmd, When Windows looks the host up in `Path`, Then the .cmd wins",
+  () => {
+    const bin = temp("workit-windows-lookup-");
+    try {
+      executable(path.join(bin, "codex"));
+      executable(path.join(bin, "codex.cmd"));
+      expect(findHostExecutable("codex", { home: bin, env: { Path: bin } })).toBe(
+        path.join(bin, "codex.cmd"),
+      );
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  },
+);
 
 test("native registration verification follows Codex version caches", () => {
   const home = temp("workit-host-verify-home-");

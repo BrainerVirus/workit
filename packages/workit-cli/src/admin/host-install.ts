@@ -50,26 +50,32 @@ export function hostCommand(
   const executable = findHostExecutable(name, options);
   if (!executable) throw new Error(missingExecutable(name));
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)) {
+    const script = resolveWindowsShimScript(executable);
+    if (!script) throw new Error(`could not resolve the ${name} Windows shim to what it starts`);
+    if (/\.exe$/i.test(script))
+      return { command: script, args, cwd: options.cwd, purpose: `${name} CLI` };
     const node = findHostExecutable("node", options);
     if (!node) throw new Error(`Node.js is required to run the ${name} Windows shim`);
-    const script = resolveWindowsShimScript(executable);
-    if (!script)
-      throw new Error(`could not resolve the ${name} Windows shim to a JavaScript entrypoint`);
     return { command: node, args: [script, ...args], cwd: options.cwd, purpose: `${name} CLI` };
   }
   return { command: executable, args, cwd: options.cwd, purpose: `${name} CLI` };
 }
 
+/** What an npm `.cmd` shim starts: a script for Node, or the package's own program. */
 export function resolveWindowsShimEntry(
   contents: string,
   shim: string,
   exists: (candidate: string) => boolean = existsSync,
 ): string | null {
   const root = path.win32.dirname(shim);
-  const matches = contents.matchAll(/(["']?)([^\r\n"']*node_modules[\\/][^\r\n"']+?\.js)\1/gi);
+  const matches = contents.matchAll(
+    /(["']?)([^\r\n"'=]*node_modules[\\/][^\r\n"']+?\.(?:[cm]?js|exe))\1/gi,
+  );
   for (const match of matches) {
     const raw = match[2].replace(/%~?dp0%?/gi, root);
     const candidate = path.win32.isAbsolute(raw) ? raw : path.win32.resolve(root, raw);
+    // npm.cmd first asks this script for a prefix, then starts npm-cli.js.
+    if (path.win32.basename(candidate) === "npm-prefix.js") continue;
     if (exists(candidate)) return candidate;
   }
   return null;
@@ -137,8 +143,11 @@ export function findHostExecutable(
   }
   const env = options.env ?? process.env;
   const home = options.home ?? env.HOME ?? os.homedir();
-  const suffixes = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
-  const dirs = (env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  // npm puts a shell script without a suffix beside each .cmd: Windows cannot start it.
+  const suffixes = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  // A copy of Windows' environment keeps its spelling, `Path`.
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  const dirs = (env[pathKey] ?? "").split(path.delimiter).filter(Boolean);
   dirs.push(path.join(home, ".local", "bin"), path.join(home, ".asdf", "shims"));
   for (const [base, tail] of [
     [path.join(home, ".local", "share", "fnm", "node-versions"), path.join("installation", "bin")],
