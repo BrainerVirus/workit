@@ -185,8 +185,10 @@ export const fakeHost = async (
       error: Record<string, unknown>,
       attempt = 2,
       sessionID = lead,
+      /** What the host would do by itself. */
+      decision: object = { retry: false },
     ) => {
-      const event = { sessionID, model: ran, error, attempt, decision: { retry: false } };
+      const event = { sessionID, model: ran, error, attempt, decision };
       await hooks.get("session.retry")!(event);
       return event.decision;
     },

@@ -767,3 +767,26 @@ test.each([["ended"], ["failed"]])(
     expect(lines(host)[1]).toContain("when claude-agent is used up, this session goes on with");
   },
 );
+
+test("Given a plan's limit that the host takes for a short rate limit, Then `auto` goes on and `ask` says its line; a real short one is left to the host", async () => {
+  set("auto");
+  const later = { retry: true, delay: 9_000 };
+  const plan = { type: "provider.rate-limit", message: "Weekly token limit · resets in 3h" };
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  const short = { type: "provider.rate-limit", message: "Too many requests", status: 429 };
+  expect(await host.refuse(OPUS, short, 2, LEAD, later)).toEqual(later as never);
+  expect([host.state.switched, exhaustedProviders()]).toEqual([[], []]);
+  expect(await host.refuse(OPUS, plan, 3, LEAD, later)).toMatchObject({ retry: true, delay: 0 });
+  expect(host.state.switched).toEqual([GPT]);
+
+  clearExhausted("claude-agent");
+  set("ask");
+  const { root: second } = standingRepo();
+  const asks = await boot(second, OPUS);
+  await begin(asks);
+  await end(asks, "failed", { error: plan });
+  expect(lines(asks)).toHaveLength(1);
+  expect(lines(asks)[0]).toContain("/workit-next-model");
+});

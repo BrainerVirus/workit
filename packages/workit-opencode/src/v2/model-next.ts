@@ -32,7 +32,7 @@ import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { exhaustionFor } from "@workit-dev/core/src/core/model-fallback";
 import { whenUsedUp, type WhenUsedUp } from "@workit-dev/core/src/core/role-models";
 import type { HookInput } from "@workit-dev/core/hooks";
-import { recordUsageLimit } from "@workit-dev/core/src/hooks/model-limit";
+import { parseUsageLimit, recordUsageLimit } from "@workit-dev/core/src/hooks/model-limit";
 import { hostLimit } from "./model-limit";
 import { claudeReadings } from "./model-usage";
 
@@ -190,7 +190,7 @@ export const createNextModel = (
     const model = plainRef(event.model);
     // A session on the default model names none.
     models.set(id, model);
-    if (event.decision.retry || event.error.type === "aborted") return;
+    if (event.error.type === "aborted") return;
     if (modeOf(readNext(inputOf(id))) !== "auto") return;
     const [session, has] = await Promise.all([sessionOf(id), known()]);
     if (!session || session.parentID !== undefined) return;
@@ -202,6 +202,8 @@ export const createNextModel = (
       said: hostLimit(event.error),
       retryAfterMs,
     });
+    // The host tries a short fault again by itself; a plan's limit it may take for one.
+    if (event.decision.retry && !limit) return;
     const at = modelOf(session);
     let state = readNext(inputOf(id));
     const ours = !!state.on && !!at && sameChoice(state.on, at);
@@ -313,7 +315,9 @@ export const createNextModel = (
       const { sessionID, error } = (data ?? {}) as EventData;
       const id = String(sessionID);
       if (typeof error?.message !== "string") return;
-      if (hostLimit({ ...error, message: error.message }) === false) return;
+      const { message } = error;
+      // The host may call a plan's limit another fault: its words count too.
+      if (hostLimit({ ...error, message }) === false && !parseUsageLimit(message)) return;
       const [session, has] = await Promise.all([sessionOf(id), known()]);
       const model = session?.model ?? models.get(id);
       const mark = model && markOf(model);
