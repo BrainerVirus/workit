@@ -7,7 +7,7 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
 ## What it does
 
 - **Tabs at the foot**, right above the message box: Needs you, Your requests, Now, What's new, each with its count. The content stands
-  above them and grows upwards, at most 264 points and 40% of the window with the bar; more scrolls. It opens on the first tab that has something.
+  above them and grows upwards, at most 264 points and 40% of the window with the bar; more scrolls. It opens on the first tab with a count, else on the first that has something.
 - **Your requests** shows only when the server part sends that tab. Its list comes with #1367; the part draws any tab from the data alone, so
   that change needs none of the part's files. `PersonRequest` in `catch-up-tabs.ts` is its shape: id, words, state (asked, planned, work, review,
   main, released), link.
@@ -19,12 +19,17 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
 - **No close.** Escape in the big panel makes it small and does nothing in the small one. `/workit-catch-up`, or the command palette, opens it big with
   what is open now, without a message and without a turn. Small or big stays as the person left it, also after a restart; news never opens it.
   With no item in any tab there is no bar, except when the person asked.
-- **Back after a start.** Each time a session without a bar is opened, and when a turn in the one on the screen ends, the part asks the server part, without a turn and without a message. The bar comes
+- **Back after a start.** Each time a session without a bar is opened, and when something changes in the one on the screen, the part asks the server part, without a turn and without a message. The bar comes
   small or big as it was left, of the same absence while the server part still runs, else of now. No answer yet: four tries, 5 s apart. There is no bar only as long as there is nothing to show.
-- **Always the newest.** When a turn in its session ends, and when the person opens it or a tab 30 s or more after the last answer, the part asks the server part:
-  what was answered goes, what is new comes, counted since the same absence.
+- **Always the newest.** The server part tells, with the event `changed` of its RPC, that a run in the session or of one of its subagents ended, or that any process recorded, closed or opened an open
+  item in this repository (`watchNeeds` watches the ledger's file and reads only what was added). What comes within a second is one event, and one window asks for all of them, so the panel has it about 1.2 s later. Then
+  what was answered goes, what is new comes, counted since the same absence. The part also asks when the person opens the panel or a tab 30 s or more after the last answer. The same data again draws nothing. A hidden window asks when it is seen again.
+  **Not by the app's `busy`:** a session whose subagents run stays busy after its own turn ended (seen 2026-12-25 in 2.6.7: `session.execution.succeeded` came, `Sessions.Changed` said `busy: true` for as long as they ran), so 4.2.0 stood still for that time.
+- **Every row has a sign**, never a gap. One that only says something (`quiet`: "Nothing needs you", "6 earlier questions, not asked again", what waits in another session, how many more) has muted words, no Agree or Reply, is not counted and does not roll.
+  The earlier questions have the open ring: Workit only knows that the agent did not ask again, not that they are answered. A row lights up under the pointer only when a press on it does something.
+- **Nothing new.** What's new then says so, above the newest four things done today; the others are behind "Show N more", also when there is something new. They are not counted.
 - **Agree** puts the question into the message, and under it "Agreed with the recommendation: …", on a card named "Agreed · Workit". The app makes the card's first line from the start of the
-  text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
+  text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", on a card named "Your reply · Workit"; Escape does not.
   A row of several questions ([one answer for all](say-once.md)) has the newest words and recommendation, the others under it in words; Agree names each with its id, and Reply those of a row of several.
 - **Agreed is settled.** When a message with a card of Agree reaches the agent (`session.inbox.delivered`), Workit closes its questions itself (`needs.settled`, `how: "done"`, with the message's id), whatever the agent answers. One that waits in the queue, was taken out of it, or whose sending failed closes nothing.
   The catch-up and the agent's note of that message leave these questions out already. The app hands over the cards apart from the text (`metadata.comments`: `type: "note"`, `origin: "workit"`, the title of Agree), so a typed or pasted text that looks like one closes nothing.
@@ -35,6 +40,10 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   The mark is kept with the session, over other pages and restarts, until the message is sent, so an answer is never in it twice. A card taken out by hand is noticed when the pointer comes to the
   panel, or when the message box is empty. After another page or a restart the app gives its cards new ids and tells nobody: then only the person can take that card out, and the row says so instead of "Take back".
   If they do, while other words are in the box, the row stays agreed until the message is sent or the box is empty: the app has no way to list the cards or to learn their new ids.
+- **A reply is seen.** While its field is open the row stays lit, the button is held and the ring is half full. With the card in the message it stays half full, readable and not struck through, with "Your reply: …" in place of the recommendation, **Edit** (the
+  field again, with the words; the new card replaces the old one) and **Take back**; Agree is not beside it, so a question has one answer in the message at a time. Sent, it has no buttons and waits until the turn that read it is over: then it is gone if it was settled,
+  else open again with its newest words. A reply settles nothing by itself. Taken out of the queue, or undone, it is open at once. A question with an answer, agreed or replied, is not counted and does not roll.
+  It is the mark of Agree with a kind (`kind: "reply"`, `say`, and once sent `sent`, `message`, `read`), so another page, a restart, a second window and an empty box do the same to it. The person's words are only in that mark, in the app's store, and go with it. With no words the row says "In your message".
 - **Several windows.** Each has a message box of its own for a session, so a mark names the windows that may have its card, and only those end it: by the message, an empty box, the card taken out, or by closing, since a
   closed window's box is gone. The others show "In your message in another window". An app that quits brings its windows and boxes back: then the mark goes to the first window whose box has something in it when the session
   comes on its screen. A mark without any window ends when the only one has an empty box, or after 24 h. A window in the background may show the change only when it is drawn next; a press there adds nothing.
@@ -64,7 +73,7 @@ part's files.
 | `words` | the labels that `WORDS` in `init.js` names, all needed |
 | `hosts[]` | what a link must start with, each `https://<host>/`: the forge of the origin, and the issue tracker that Workit's configuration names, when there are requests; empty: no links |
 | `tabs[]` | `id`, `name`, `none` (what stands there without items), `items`, `roll`; if wanted `count` (any text), and `first` with `more`: so many items at first, the others behind a button that says `more` |
-| `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`, `none` for a gap; any other has the ring of `open`), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `quote` |
+| `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`; none or any other has the ring of `open`), `quiet` (it only says something), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `quote` |
 | `acts[]` | `label`, `say` (goes under the item's text into the message); if wanted `card` (the name on its card) and `main`: it answers the item, which is then struck through and gone once it is sent, and its buttons show without the pointer |
 | `tabs[].roll[]` | `text`; if wanted `item`, the id of the item it is about |
 
@@ -77,13 +86,37 @@ The server part makes the tab of the requests from `PersonRequest[]` (`catch-up-
 | An agreed question folds away after 0.6 s | it stays, struck through, until the message is sent | it is open until then, and "Take back" needs a place |
 | The strike runs through the words | it fades in | the app moves no width by itself; own frames for it would cost more than they show |
 | The ring's disc sweeps, the height glides | the same, in own frames of the part (0.24 s) | tried: `layout: true` and `matchedCrop` jump. Only while something changes |
-| The sign of what runs moves all the time | it moves for 5 s when its tab opens, then it rests | any endless motion, also the app's own loader, kept a core at 140% on the test display; at rest 0% |
+| The sign of what runs moves smoothly, all the time | in 3 steps a second, as long as it can be seen | each step is a redraw of the window, whatever draws it ([cost](#what-it-costs)) |
+| The strike and the ring stay when an answer is taken back | they go back the way they came | the person sees that it was taken back |
+| The old content fades while the new one comes | the new one is there from its first frame, with a short slide | with both fades there were frames with almost no text |
+| An agreed row folds away, and the rows below move up | rows come and go at once | the next change ([#1392](https://github.com/BrainerVirus/workit/issues/1392)) |
 | The texts roll for ever | one round with motion, then each comes at once | the same reason: the small bar stands there all day |
 | Reply and the small buttons in weak ink | strong ink | the app's own ghost button; it takes no color |
 | "In work" is half full at the right | at the left | so it is in the app's own todo list |
 | Only questions can be answered | every point has a sign for a reply, on hover | the panel before had it, and it was asked for on the same day |
 | "Noted from what you wrote" | "Noted from the conversation: rule" | a summary may also hold what a page said |
 | `ui.tabs` was to be preferred | own rows with the role `tab` | `ui.tabs` always draws a framed track and boxed counts |
+
+## What moves, and what stands
+
+Each line was seen in an isolated OpenCode Desktop 2.6.7 on 2026-12-25, in single frames, light and dark, also after a refresh, after another session and after the window was not active.
+
+| Sign or movement | When it is seen | Moves | For how long |
+| --- | --- | --- | --- |
+| Open ring, half-full ring, done, trouble | in every list | no, as in the app's own list | |
+| Running: a grid of dots | Now, big, something runs | yes, 3 steps a second, one round in 2 s | as long as it can be seen; it rests small, on another tab or page, in a hidden window or one that is not active, and with reduced motion |
+| The ring fills, the words are struck through | Agree | yes | 0.24 s and 0.28 s |
+| The ring empties, the strike goes | Take back | yes | the same |
+| The ring gets half full, or empties | Reply opens; Escape, or Take back of a reply | yes | 0.24 s |
+| The light goes to the tab | a tab is pressed; small, the first round | yes | about 0.3 s |
+| The content slides in | another tab | yes, a few points | about 0.3 s |
+| A count changes | an answer, a refresh | yes, it slides up | about 0.4 s |
+| Fold and unfold: the height, the arrow | the arrow, Escape, a tab of the small bar | yes | 0.24 s |
+| The next text comes, a long one goes by | small, the first round | yes | by its length |
+| The same | small, later rounds | no, each comes at once | |
+
+**No word is ever covered.** The app draws what is `matched` over all that came before it until its spring has settled, not only as long as it is seen to move. 4.2.0 lowered the tabs again after 0.5 s, and on a slow machine the light then lay over the word of its tab for a third of a second. Now, before the tabs are
+lowered, the light is drawn for one frame as another box that no transition holds. In no frame of a tab change, in both directions, is a tab's word or the content empty; in 4.2.0 a word was covered in 14 of 18 cases (six changes, three words).
 
 ## What the app's window API has
 
@@ -122,17 +155,25 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 CPU of the whole app on one core, 12 s each, drawn by software in a virtual display: nothing moves 0.5 to 1.5%; `slide` 8%
 (52 frames a second); own frames 29% at 57, 19% at 28, 11% at 19. So the app moves the text, and the part only starts and ends it.
 
-In percent of one core of the app, 60 s each, the caret blinking in the message box, one run after the other on a quiet machine (2026-12-24, OpenCode Desktop 2.6.7, drawn by software):
+### What it costs
 
-| | This panel | The panel of 4.2.0 |
+The budget: at rest (nothing changes, nothing runs, or the window is hidden or not active) no timer, no drawing and no question to the server part, and nothing goes on after the last frame of a movement; a test counts all of them over 10 s after each kind of change. Only the sign of
+what runs may go on, for at most 5% of a core. It is one picture for all rows, and one timer that changes only its pixels.
+
+In percent of one core, the caret blinking in the message box, 25 to 60 s each (2026-12-25, OpenCode Desktop 2.6.7, 900 × 700, a virtual display without a graphics card). "Drawing" is what the software renderer takes there, which on a computer with one is the card's work.
+
+| | 4.2.0: app + drawing | Now: app + drawing |
 | --- | --- | --- |
-| No bar | 0.8 | 0.8 |
-| Big | 0.7 | 0.8 |
-| Big, a card waits in the message | 0.7 | |
-| Small, the first minute, with motion | 3.5 | 11.3 |
-| Small, later on | 0.7 | 3.3 |
+| At rest, big, no matter which tab | 0.3 + 0.2 | 0.4 + 0.3 |
+| Small, after the first round | 0.3 + 0.1 | 0.4 + 0.1 |
+| Something runs, one row or six | 0.3 + 2.2, but it stood after 5 s | 3.6 to 4.4 + 0.1 to 1.6 |
+| The same with 6 steps a second, with 8 | | 8.5 + 0.2, 8.6 + 0.2 |
+| One tab change, ms of a core in all | 167 + 480 | 87 + 559 |
 
-On a busy machine all of them are higher. Now with something that runs costs more for the 5 s in which its sign moves.
+- **3 steps a second** and not the 5 to 8 of the app's look: more goes over the budget. A step costs a redraw whatever draws it (own shapes, boxes, an icon, a picture: the same), so six rows cost what one does.
+- For a time after a session is opened, until its next message, the app draws the whole window anew in each frame: there "drawing" is 20 to 45 with a running sign, and 0 at rest.
+- The app's own sign of its subagents asks for no frames on this display, so what both cost together on a graphics card was not measured. Where it does, the window draws anyway and a step comes with one of its frames.
+- **A refresh** takes the server part 70 to 170 ms with a ledger of 40 MB, on a busy machine. Open items changed at a median of 3 and at most 19 times an hour in 35 hours of real work, and each end of a run adds one. One whose data is the same draws nothing.
 
 Tried live with a scripted provider, from an isolated profile, with the packed plugin: a real absence, `/workit-catch-up` (no request to the model), a merged pull request
 with and one without a release, a link (the system got its address), Agree up to the message that the model got, Take back, a question that was closed and left at the end of the turn, two subagents that run above the bar,

@@ -750,7 +750,7 @@ test("Given a tab, When it is pressed, Then its content comes; one with nothing 
   go(host, "tab-news");
   expect(shown(host)).toStartWith("2.3.0 is released | 2.3.0 | A table");
   go(host, "tab-needs");
-  expect(shown(host)).toStartWith("Nothing needs you. | Needs you | Now");
+  expect(shown(host)).toStartWith("Nothing needs you | Needs you | Now");
 });
 
 test("Given a tab of a kind that comes later, Then this part draws it from the data alone, with so many at first as they say", () => {
@@ -808,7 +808,7 @@ test("Given no items at all, Then there is no bar, unless the person asks for it
   host.server.answer = dataOf(NONE);
   await host.commands[0].run();
   await settle();
-  expect(shown(host)).toStartWith("Nothing needs you. | Needs you | Now | What’s new");
+  expect(shown(host)).toStartWith("Nothing needs you | Needs you | Now | What’s new");
   // What was left of an open one is over: the bar goes.
   const other = big();
   await turn(other, dataOf(NONE));
@@ -1290,7 +1290,7 @@ test("Given a list of requests with buttons, a line under the words, no link or 
   const none = big(dataOf({}, []));
   go(none, "tab-requests");
   expect(shown(none)).toStartWith(
-    "Nothing you asked for is open. | Needs you | 2 | Your requests | Now",
+    "Nothing you asked for is open | Needs you | 2 | Your requests | Now",
   );
 });
 
@@ -2223,7 +2223,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "95fdffb4e36e3760e878715fe8ac73b0e527abb5cd5e7e53ca2b6e41796e823d";
+const HASH = "cc4f55b8f10e7656bc629a8d96ff2ff5b049d88d3ac8e8d91987f3c78ffb2425";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

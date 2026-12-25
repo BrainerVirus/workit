@@ -83,10 +83,10 @@ const EN = {
   away: (time: string) => `${time} away`,
   asOf: (time: string) => `As of ${time}`,
   none: {
-    needs: "Nothing needs you.",
-    requests: "Nothing you asked for is open.",
-    now: "Nothing is running.",
-    news: "Nothing new.",
+    needs: "Nothing needs you",
+    requests: "Nothing you asked for is open",
+    now: "Nothing is running",
+    news: "Nothing new",
   },
   earlier: (count: number) =>
     `${count} earlier ${count === 1 ? "question" : "questions"}, not asked again`,
@@ -135,10 +135,10 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     away: (time) => `${time} fuera`,
     asOf: (time) => `A las ${time}`,
     none: {
-      needs: "Nada te espera.",
-      requests: "No queda nada abierto de lo que pediste.",
-      now: "No hay nada en curso.",
-      news: "Nada nuevo.",
+      needs: "Nada te espera",
+      requests: "No queda nada abierto de lo que pediste",
+      now: "No hay nada en curso",
+      news: "Nada nuevo",
     },
     earlier: (count) =>
       count === 1
@@ -187,10 +187,10 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     away: (time) => `${time} fora`,
     asOf: (time) => `Às ${time}`,
     none: {
-      needs: "Nada espera por você.",
-      requests: "Nada do que você pediu está em aberto.",
-      now: "Não há nada em curso.",
-      news: "Nada novo.",
+      needs: "Nada espera por você",
+      requests: "Nada do que você pediu está em aberto",
+      now: "Não há nada em curso",
+      news: "Nada novo",
     },
     earlier: (count) =>
       count === 1
@@ -653,7 +653,7 @@ export const personTabs = (
       hosts,
       tabs: [
         tab("needs", words.labels.needs, needs, [
-          ...orNothing(needs, beside, own.none.needs.replace(/\.$/u, "")),
+          ...orNothing(needs, beside, own.none.needs),
           ...upTo(needs, max, words),
           ...beside,
         ]),

@@ -657,10 +657,12 @@ module.exports = plugin.defineWindow((ctx) => {
     beats = task.delay(1 / STEPS, () => {
       beats = null;
       if (!canTwirl()) return;
-      // Its frame asks this part what to draw, which says so again.
-      seenRun = false;
       beat = (beat + 1) % ROUND;
       paint();
+      // It sets the next one itself: asked for in the frame, each step would cost more of them.
+      twirl();
+      // That frame asks this part what to draw, which says so again.
+      seenRun = false;
     });
   };
   let painted;

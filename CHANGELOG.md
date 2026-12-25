@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
 - What you said you will do yourself is not asked again: it leaves **Needs you**, and the agent is told once not to list it. The agent says so with a line in its answer, or you run `workit catch-up --user-does <id>`; `--due 2027-01-31` (or `3d`, `friday`) brings it back once, shortly before. When a list names the same command or path as something you answered or do yourself, or brings it again in the same words, the agent hears it with your next message and can close the repeat; until then you see it (#1396)
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
+- The panel in OpenCode Desktop shows a new question a second or two after the agent's turn ends, also while subagents still work, and in every window; before, it stood still until the last of them was done. The same holds when an open item is closed or opened again from anywhere. The app asks once more to enable the panel, since its files changed (#1392)
+- In the panel a **Reply** is seen: the row shows your words with a half-full sign, **Edit** and **Take back**, is no longer counted, and after sending waits until the agent's turn ends. There is one answer to a question in your message at a time (#1392)
+- The words of a tab and its list no longer blink when you change the tab, the sign of what runs moves as long as you can see it, and no row has a gap in place of a sign. With nothing open the panel says so. What it called "probably answered" is now "earlier questions, not asked again", since some may still be open, and with nothing new What's new shows the last things done today (#1392)
 
 ## [4.2.0] - 2026-12-25
 
