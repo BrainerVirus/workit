@@ -524,7 +524,7 @@ test("Given a message whose quote has a hyphen, Then it is read at once", async 
   const { calls, typed } = boot(root, async () => 'Asked: "re-sort the to-do list"');
   await typed("ses_a", "please re-sort the to-do list", "msg_1");
   expect(calls).toHaveLength(1);
-  expect(words(root)).toEqual(["re-sort the to-do list"]);
+  expect(words(root)).toEqual(["please re-sort the to-do list"]);
 });
 
 test("Given a call that never answers, throws at once or gives no text, Then the reason is said and nothing is lost", async () => {

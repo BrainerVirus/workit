@@ -14,8 +14,10 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    The model corrects typing while it copies, so a quote may differ from the message by a slip in a word (`hooks/requests-proof.ts`): one letter from 4 letters on, two from 8 on, two swapped ones in a shorter word, a space lost or
    put in, an article more or less for every four words; the start of a word and the order stay. A word that turns the sense (not, never, no, only, nunca, sin, …) and everything with a digit must be there exactly, and one word alone is never matched
    loosely. Limit: two real words a letter apart with the same start ("form" and "from") pass for one, and what is kept is what the person typed.
-   A quote that lost the word that turns it would say the opposite. So where a negation or a limit (not, never, no, only, until, unless, if, "don't", nunca, solo, sin, …, also with a slip in it) stands before or behind the quote in the same part of the sentence,
-   it is kept with it; where one stands in an earlier part, the whole sentence is, since it may reach that far. A sentence of more than 300 letters is then no proof. Spanish "solo" for "alone" counts too, so a line can be longer than needed.
+   **What is kept is the whole sentence**, with the quote as its marked part (bold on a terminal, else between »«), so that no word that turns or limits it is lost, however it is written ("avoid", "instead of", "dnt", "…, never for guests"). No list of words
+   decides that. A sentence ends at `!`, `?`, `;`, `…`, a full stop before a space, or a line break; never at a comma, a colon or an "and". A quote over two sentences keeps both. The nearest line above that ends with a colon, with no blank line between, is put
+   before it (80 letters at most): "never do these:" over a list. Of a sentence over 300 letters a window of 300 is kept, on whole words, two thirds of the room before the quote, with `…` where it is cut. A request joins an open one only when the sentence and the part are both alike.
+   Limits: a "not" or a condition in another sentence, or in a run without punctuation outside the window, and a heading without a colon or behind a blank line, are not kept with it; `--review` shows the whole message. Lines are longer than the request alone.
    Looking for a quote with slips ends after 50 ms for a whole answer; words of more than 40 letters and quotes of more than 80 words count only as they stand.
    **The title** (60 letters at most) names the thing that the line is about, also when the words only say "it", and never what to do with it. It is the model's, is marked so in `workit requests`, stands in the same file as the person's words and goes with them.
    It is left out when it begins with an action ("remove …"), repeats the words, or has a word that stands neither in the message nor in the open requests, small ones like "of" aside. So a thing that only the agent's answer names gets no title.
@@ -74,7 +76,7 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
 ## What is sent and what is kept
 
 - **Sent**, to the session's own provider with the session's own login: the person's own words (3,000 characters at most, the start and the end of a longer
-  one), the open requests (20 at most, 120 characters each, also those of other sessions in the repository) and the last 600 characters of the agent's last answer.
+  one), the open requests (20 at most, 120 characters each and as many of the sentence around it, also those of other sessions in the repository) and the last 600 characters of the agent's last answer.
 - **It is no new exposure**: the session sends the same message to the same provider. What is new is what Workit keeps.
 - **Kept in the ledger**, for good: that there was a message or a request, its id, state, time and session. No word, and no id made from the words.
 - **Kept in files**, `<state>/requests/<repository>/`, on this machine, readable by the user alone (0700, 0600): a message for 14 days; the words of a request for as long as it is
@@ -150,8 +152,9 @@ Spanish: many typos, several wishes in one, replies to a quote, pictures, praise
 
 - Missed: a complaint about a password reset mail. The filter for secrets held it back, so the model never saw it. Too many: the yes itself, in "yes, turn it on, but only if ...".
 - Nothing was invented, no line lacked its proof, and 27 of the 28 lines had a title.
-- After that run a review changed the instruction (titles name a thing; text that the person only shows is not theirs) and the code (words that turn a quote). The unseen half was not run again, so its numbers are of the version before. The six
+- After that run a review changed the instruction (titles name a thing; text that the person only shows is not theirs) and the code (the whole sentence is kept). The unseen half was not run again, so its numbers are of the version before. The six
   messages were written by the one who wrote the instruction. 20 of the 29 lines had a title: the stricter rule leaves out more.
+- Known fault: a colleague's chat pasted without a mark ("Carla wrote in the chat: ...", in Spanish) still gave three requests that are not the person's: with it and one more such message the tuning half stands at 29 of 29 found and 3 of 32 lines too many (9%). One more example in the instruction did not change it and was left out again.
 - With 28 wishes one miss is 3.6 points, and one run says little about the next.
 - The first instruction found more here than in real use, so this set is easier than the person's own messages. Expect less there.
 

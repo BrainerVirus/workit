@@ -26,8 +26,10 @@ export type PersonRequest = {
   /** What shows it and what `--drop` takes: the start of its item. */
   id: string;
   item: string;
-  /** The person's own words, the newest ones; "(erased)" once those are gone. */
+  /** The person's own words, the newest ones, a whole sentence; "(erased)" once those are gone. */
   words: string;
+  /** What of `words` the request is; none where it was kept before that was. */
+  part?: string;
   /** What it is about, in the small model's words, never the person's; none when it could not stand beside theirs. */
   title?: string;
   erased?: true;
@@ -59,7 +61,7 @@ export type ReadMessage = {
   how: "read" | "waiting" | "failed" | "expired" | "withheld";
   /** Lines of the small model that broke a rule and were left out. */
   refused: number;
-  taken: { what: Said["kind"]; id: string; words: string }[];
+  taken: { what: Said["kind"]; id: string; words: string; part?: string }[];
 };
 
 /** So often a message is given to the small model before it is left alone. */
@@ -86,15 +88,20 @@ const standing = (rows: readonly StoredRow[]): readonly StoredRow[] => {
 /** The words of a request: the newest that asked or changed it, and those before. */
 const wordsNow = (
   said: readonly Said[],
-): Pick<PersonRequest, "words" | "title" | "before" | "erased"> => {
+): Pick<PersonRequest, "words" | "part" | "title" | "before" | "erased"> => {
   const asked = said.filter(({ kind }) => kind === "asked" || kind === "changed");
   // Those that joined it say the same.
   const own = asked.length ? asked : said.filter(({ kind }) => kind === "again");
   // An older title may say what was changed since.
-  const { words, title } = own.at(-1) ?? {};
+  const { words, part, title } = own.at(-1) ?? {};
   if (words === undefined) return { words: ERASED, erased: true };
   const before = own.slice(0, -1).map((each) => each.words);
-  return { words, ...(title ? { title } : {}), ...(before.length ? { before } : {}) };
+  return {
+    words,
+    ...(part ? { part } : {}),
+    ...(title ? { title } : {}),
+    ...(before.length ? { before } : {}),
+  };
 };
 
 /** Every request that `rows` (oldest first) hold, in the order they were first asked; their words are in `dir`. */
@@ -173,11 +180,12 @@ export const messagesIn = (rows: readonly StoredRow[], dir: string | null): Read
     const item = str(row.item);
     if (!item) continue;
     const kind = row.type === "request.asked" && row.again === true ? "again" : row.type.slice(8);
-    const words = requestWords(dir, item).find((said) => said.message === message)?.words ?? ERASED;
+    const said = requestWords(dir, item).find((each) => each.message === message);
     known.taken.push({
       what: kind as Said["kind"],
       id: item.slice(0, ID_LETTERS),
-      words,
+      words: said?.words ?? ERASED,
+      ...(said?.part ? { part: said.part } : {}),
     });
   }
   return [...messages.values()].map(({ tries: _tries, ...message }) => {

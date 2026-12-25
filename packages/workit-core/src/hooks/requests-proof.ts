@@ -176,94 +176,64 @@ const exactly = (text: string, quote: string): [number, number] | null => {
 /** Somebody else's text stood there, or a part was left out. */
 const hasGap = (text: string): boolean => text.includes(PASTED) || text.includes("[...]");
 
-/** Such a word before or behind a quote turns or limits it; without it the quote may say the opposite. */
-const TURNS = setOf(
-  `no not never none nothing nobody nor neither without only except unless until if cannot nunca nada
-  nadie ningun ninguna ninguno ni sin solo solamente excepto salvo tampoco jamas hasta nao sem
-  nenhum nenhuma apenas dont doesnt didnt cant wont isnt arent wasnt werent shouldnt wouldnt
-  couldnt havent hasnt mustnt`,
-);
-const LONG_TURNS = [...TURNS].filter((word) => word.length > 4);
-const SWAPPED_TURNS = new Set([...TURNS].filter((word) => word.length > 2).map(sorted));
-/** Also with a slip in it: "nto", "onyl", "dosnt". */
-const turns = ({ word }: Word): boolean =>
-  TURNS.has(word) ||
-  (word.length > 2 && word.length < 12 && SWAPPED_TURNS.has(sorted(word))) ||
-  (word.length > 3 &&
-    word.length < 12 &&
-    LONG_TURNS.some((each) => each[0] === word[0] && lettersOff(word, each, 1) < 2));
-/** What a limit in the next part begins with: "add a menu, but not on phones". */
-const LIMITS = setOf(
-  "not without only except unless until if sin solo solamente excepto salvo hasta sem apenas",
-);
-const BUT = setOf("but pero mas");
-const JOINS = setOf("and but then also y e pero luego tambien");
+const flat = (text: string): string => text.replace(/\s+/gu, " ");
 
-type Part = { from: number; to: number; words: Word[]; join?: string };
+/** What ends a sentence. A comma, a colon and an "and" do not: what stands behind them may still be turned by a "not" before. */
+const END = /[!?;…\n]|\.(?=\s|$)/gu;
+const HEADING_MAX = 80;
 
-/** The parts of the sentence of `text` that has the place `from` to `to`: they end at a comma or before an "and". */
-const partsAround = (text: string, from: number, to: number): Part[] => {
-  const end = /[!?;\n]|\.(?=\s|$)/gu;
+/** The sentence with the place `from` to `to`; both where the quote goes over two. */
+const sentenceAt = (text: string, from: number, to: number): [number, number] => {
   let [first, last] = [0, text.length];
-  for (const { index } of text.matchAll(end)) {
+  for (const { index } of text.matchAll(END)) {
     if (index < from) first = index + 1;
-    else if (index >= to) {
+    // The quote may end with the mark itself.
+    else if (index >= to - 1) {
       last = index;
       break;
     }
   }
-  const parts: Part[] = [];
-  for (const each of wordsIn(text.slice(first, last))) {
-    const word = { ...each, from: each.from + first, to: each.to + first };
-    const part = parts.at(-1);
-    const isInside = word.from > from && word.from < to;
-    const isNew = !part || /[,:]/u.test(text.slice(part.to, word.from)) || JOINS.has(word.word);
-    if (part && (!isNew || isInside)) {
-      part.words.push(word);
-      part.to = word.to;
-    } else if (JOINS.has(word.word))
-      parts.push({ from: word.to, to: word.to, words: [], join: word.word });
-    else parts.push({ from: word.from, to: word.to, words: [word] });
-  }
-  for (const part of parts) if (part.words.length) part.from = part.words[0].from;
-  return parts;
+  // The marks that say how it is meant belong to it.
+  while (/[!?]/u.test(text[last] ?? "")) last += 1;
+  while (/\s/u.test(text[first] ?? "")) first += 1;
+  return [Math.min(first, from), Math.max(last, to)];
 };
 
-/** "No, blue": an answer, and no part of what follows. */
-const isAnswer = ({ words }: Part): boolean => words.every(({ word }) => word === "no");
+/** The nearest line above that ends with ":", with no blank line between: "never do these:" over a list. */
+const headingOf = (text: string, first: number): string => {
+  const above = text.slice(0, first).split("\n").slice(0, -1);
+  for (const line of above.toReversed()) {
+    const plain = line.trim();
+    if (!plain) return "";
+    if (!plain.endsWith(":")) continue;
+    const [start] = sentenceAt(plain, plain.length, plain.length);
+    const heading = flat(plain.slice(start));
+    return `${heading.length > HEADING_MAX ? `${heading.slice(0, HEADING_MAX - 1)}…` : heading} `;
+  }
+  return "";
+};
 
 /**
- * The place of a quote with what turns it: from the start of its part of the
- * sentence, and to its end, where a "not" or "only" stands there; the whole
- * sentence when one stands in an earlier part, since it may reach this one.
- * Null when that is longer than what is kept.
+ * What is kept for the place `from` to `to`: the whole sentence, so that nothing
+ * that turns or limits the quote is lost, however it is written. Of a longer one
+ * `most` letters, more of them before the quote, where a "not" mostly stands.
  */
-const withTurns = (
-  text: string,
-  from: number,
-  to: number,
-  most: number,
-): [number, number] | null => {
-  const parts = partsAround(text, from, to);
-  const at = parts.findIndex((part) => part.words.some((word) => word.to > from));
-  if (at < 0) return [from, to];
-  const own = parts[at];
-  let [start, end] = [from, to];
-  if (own.words.some((word) => word.to <= from && turns(word))) start = own.from;
-  if (own.words.some((word) => word.from >= to && turns(word))) end = own.to;
-  const next = parts[at + 1];
-  const [head] = next?.words ?? [];
-  if (head && turns(head) && (LIMITS.has(head.word) || BUT.has(next.join ?? ""))) end = next.to;
-  if (parts.slice(0, at).some((part) => !isAnswer(part) && part.words.some(turns))) {
-    start = parts[0].from;
-    end = Math.max(end, parts.at(-1)!.to);
-  }
-  return end - start > Math.max(most, to - from) ? null : [start, end];
+const around = (text: string, from: number, to: number, most: number): string => {
+  const [first, last] = sentenceAt(text, from, to);
+  const heading = headingOf(text, first);
+  if (last - first <= most) return heading + flat(text.slice(first, last)).trim();
+  const spare = Math.max(0, most - (to - from));
+  const [before, after] = [from - first, last - to];
+  const ahead = Math.min(before, Math.max(Math.floor((spare * 2) / 3), spare - after));
+  let [start, end] = [from - ahead, to + Math.min(after, spare - ahead)];
+  // On the bounds of words.
+  if (start > first) while (start < from && !/\s/u.test(text[start - 1])) start += 1;
+  if (end < last) while (end > to && !/\s/u.test(text[end])) end -= 1;
+  const cut = flat(text.slice(start, end)).trim();
+  return `${heading}${start > first ? "…" : ""}${cut}${end < last ? "…" : ""}`;
 };
 
-const flat = (text: string): string => text.replace(/\s+/gu, " ");
-
-/** What `quote` copies of `text`, whole words as the person typed them, and the same with a "not" or "only" that turns it. */
+/** What `quote` copies of `text`, whole words as the person typed them, and the sentence that it stands in. */
 export const saidIn = (
   text: string,
   quote: string,
@@ -274,14 +244,8 @@ export const saidIn = (
   const place = exactly(text, copy) ?? nearly(text, copy, until);
   // A quote over the place of a paste is not in one piece.
   if (!place || hasGap(text.slice(...place))) return null;
-  const whole = withTurns(text, ...place, most);
-  if (!whole || hasGap(text.slice(...whole))) return null;
-  return { quoted: flat(text.slice(...place)), words: flat(text.slice(...whole)) };
+  return { quoted: flat(text.slice(...place)), words: around(text, ...place, most) };
 };
-
-/** The words that are kept for `quote`; null when it was not said. */
-export const standsIn = (text: string, quote: string): string | null =>
-  saidIn(text, quote)?.words ?? null;
 
 /** More letters are no title. */
 export const TITLE_MAX = 60;

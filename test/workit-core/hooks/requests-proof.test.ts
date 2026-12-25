@@ -2,7 +2,11 @@
 // is the person's own typing (docs/specs/requests.md, rule 2). All messages are made up.
 import { expect, spyOn, test } from "bun:test";
 import { linesOf } from "@/packages/workit-core/src/hooks/requests";
-import { standsIn, titleFor } from "@/packages/workit-core/src/hooks/requests-proof";
+import { saidIn, titleFor } from "@/packages/workit-core/src/hooks/requests-proof";
+
+/** What of the message a quote is, and the sentence that is kept with it. */
+const standsIn = (text: string, quote: string) => saidIn(text, quote)?.quoted ?? null;
+const kept = (text: string, quote: string) => saidIn(text, quote)?.words ?? null;
 
 test("Given a quote whose typing was corrected, Then the person's own words come back", () => {
   const cases: [string, string, string][] = [
@@ -122,6 +126,7 @@ test("Given a line with a title, Then it stands beside the words only when it ca
     kind: "asked",
     id: undefined,
     words: "then i want to clik it",
+    part: "then i want to clik it",
     title: "List of invoices",
   });
   for (const wrong of [
@@ -138,6 +143,7 @@ test("Given a line with a title, Then it stands beside the words only when it ca
       kind: "asked",
       id: undefined,
       words: "then i want to clik it",
+      part: "then i want to clik it",
     });
   // An open request may be what "it" is.
   expect(titleFor("Banner", "make it red", "make it red")).toBeUndefined();
@@ -152,63 +158,122 @@ test("Given a title that says what to do, Then it never stands, so it cannot say
   expect(titleFor("Eliminar el menú", "agrega el menu", "agrega el menu")).toBeUndefined();
 });
 
-test("Given a quote that lost the word that turns it, Then that word is kept with it", () => {
+test("Given a sentence that turns or limits a part of it in any way, Then the whole sentence is kept with the part", () => {
+  const old = "delete the old table";
+  const turned = [
+    "do not %",
+    "don't %",
+    "don’t %",
+    "don´t %",
+    "don t %",
+    "dont %",
+    "dnt %",
+    "donot %",
+    "dotn %",
+    "nto %",
+    "never %",
+    "nevr ever %",
+    "no need to %",
+    "stop, we do not %",
+    "avoid having to %",
+    "instead of using it %",
+    "rather than %, rename it",
+    "refuse to %",
+    "nobody should %",
+    "under no circumstances %",
+    "it would be wrong to %",
+    "only admins can %",
+    "% unless it is in use",
+    "%, but not today",
+    "%, never for guests",
+    "% if it is empty",
+    "% except on mondays",
+    "% once the copy is there",
+    "hold off, do not touch or %",
+    "nunca hagas %",
+    "no quiero que %",
+    "evita %",
+    "deja de %",
+    "en vez de %",
+    "sin %",
+    "si puedes %",
+    "% menos los lunes",
+    "% solo de noche",
+    "ni se te ocurra %",
+    "tampoco %",
+  ].map((form) => form.replace("%", old));
+  expect(turned.length).toBeGreaterThanOrEqual(33);
+  for (const whole of turned)
+    expect(saidIn(`all good. ${whole}. thanks`, old), whole).toEqual({
+      quoted: old,
+      words: whole,
+    });
+});
+
+test("Given a quote, Then what is kept ends with its sentence and begins with it", () => {
   const cases: [string, string, string][] = [
-    ["do not show the banner. thanks", "show the banner", "do not show the banner"],
-    ["ok. only show it to admins", "show it to admins", "only show it to admins"],
-    ["hey, never delete the old files", "delete the old files", "never delete the old files"],
-    ["please dont send the mail", "send the mail", "please dont send the mail"],
-    ["we don’t need the banner", "need the banner", "we don’t need the banner"],
-    ["pls dosnt send the mail", "send the mail", "pls dosnt send the mail"],
-    ["nto show the banner", "show the banner", "nto show the banner"],
+    ["it is not nice. add a menu; thanks", "add a menu", "add a menu"],
+    ["never mind\nadd a menu\nbye", "add a menu", "add a menu"],
+    ["hm… why can't it stay open?? ok", "why can't it stay open?", "why can't it stay open??"],
+    ["fine! rename a.b.c, please", "rename a.b.c", "rename a.b.c, please"],
+    // Over two sentences: both.
     [
-      "nunca subas los cambios sin probarlos",
-      "subas los cambios",
-      "nunca subas los cambios sin probarlos",
-    ],
-    ["ya no quiero el menu", "quiero el menu", "ya no quiero el menu"],
-    ["show the banner only on phones", "show the banner", "show the banner only on phones"],
-    ["show the banner until monday, thanks", "show the banner", "show the banner until monday"],
-    ["add a menu, but not on phones", "add a menu", "add a menu, but not on phones"],
-    [
-      "agrega un menu, pero solo para admins",
-      "agrega un menu",
-      "agrega un menu, pero solo para admins",
-    ],
-    // It may reach the later parts: the whole sentence.
-    [
-      "fine. don't rename, move or delete the files. bye",
-      "delete the files",
-      "don't rename, move or delete the files",
-    ],
-    [
-      "the page never loads and show the banner",
-      "show the banner",
-      "the page never loads and show the banner",
+      "so, add a menu. and a footer too. bye",
+      "add a menu. and a footer",
+      "so, add a menu. and a footer too",
     ],
   ];
-  for (const [text, quote, own] of cases) expect(standsIn(text, quote), text).toBe(own);
+  for (const [text, quote, own] of cases) expect(kept(text, quote), text).toBe(own);
 });
 
-test("Given a turning word that has no part in it, Then the quote stays as short as it is", () => {
-  const cases: [string, string][] = [
-    ["no, make the title bold", "make the title bold"],
-    ["it is not nice. add a menu", "add a menu"],
-    ["add a menu and don't touch the footer", "add a menu"],
-    ["add a menu, never on phones, i said", "add a menu"],
-  ];
-  for (const [text, quote] of cases) expect(standsIn(text, quote), text).toBe(quote);
+test("Given a list under a line that ends with a colon, Then that line is kept before each point", () => {
+  const text = "hi. never do these:\n- push to main\n- delete the logs\n\nadd a menu";
+  expect(kept(text, "delete the logs")).toBe("never do these: - delete the logs");
+  expect(kept(text, "push to main")).toBe("never do these: - push to main");
+  // Behind a blank line it says nothing of this one.
+  expect(kept(text, "add a menu")).toBe("add a menu");
+  const long = kept(`${"never ever ".repeat(20)}do these:\npush to main`, "push to main")!;
+  expect(long).toMatch(/^never ever .*… push to main$/u);
+  expect(long.length).toBeLessThanOrEqual(80 + 1 + 12);
 });
 
-test("Given a sentence too long to keep whole, Then a quote that may be turned is no proof", () => {
-  const text = `never do this ${"or that thing ".repeat(30)}, show the banner`;
-  expect(standsIn(text, "show the banner")).toBeNull();
+test("Given a run without an end, Then a window of it is kept, on whole words, more of it before the part", () => {
+  const long = (words: number) => Array.from({ length: words }, () => "thing").join(" ");
+  const text = `${long(40)} never show the banner to ${long(40)}`;
+  const own = kept(text, "show the banner")!;
+  expect(own).toMatch(/^…(?:thing )+never show the banner to (?:thing ?)+…$/u);
+  expect(own.length).toBeLessThanOrEqual(302);
+  expect(own.indexOf("show")).toBeGreaterThan(own.length / 2);
+  // What one side does not need, the other gets.
+  expect(kept(`show the banner ${long(80)}`, "show the banner")!.length).toBeGreaterThan(280);
+  // A longer quote stays as it is.
+  const quote = `show ${long(70)} now`;
+  expect(kept(`please ${quote} and ${long(20)}`, quote)).toBe(`…${quote}…`);
 });
 
-test("Given two requests under one negation, Then both stay, each with it", () => {
+test("Given twelve lines over 3,000 letters without an end, Then each is kept with its own window", () => {
+  const points = Array.from(
+    { length: 12 },
+    (_, nth) => `wish${"abcdefghijkl"[nth]} ${"some words ".repeat(21)}`,
+  );
+  const text = points.join("");
+  expect(text.length).toBeGreaterThan(2800);
+  const answer = points.map((point) => `Asked: "${point.slice(0, 16)}"`).join("\n");
+  const { lines } = linesOf(answer, text, new Set())!;
+  expect(lines).toHaveLength(12);
+  for (const { words, part } of lines) {
+    expect(words).toContain(part);
+    expect(words.length).toBeLessThanOrEqual(302);
+  }
+});
+
+test("Given two requests in one sentence, Then both stay, each with its own part of it", () => {
   const text = "never show the banner, hide the menu";
   const read = linesOf('Asked: "show the banner"\nAsked: "hide the menu"', text, new Set())!;
-  expect(read.lines.map(({ words }) => words)).toEqual(["never show the banner", text]);
+  expect(read.lines.map(({ words, part }) => [words, part])).toEqual([
+    [text, "show the banner"],
+    [text, "hide the menu"],
+  ]);
 });
 
 test("Given a word too long to compare, Then only the same one counts", () => {

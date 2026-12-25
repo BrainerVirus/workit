@@ -328,7 +328,11 @@ const answerEnd = (answer: string | null | undefined): string => {
 const promptFor = (text: string, open: readonly PersonRequest[], answer: string): string =>
   [
     open.length ? "Open items:" : "Open items: none",
-    ...open.map(({ id, words }) => `[${id}] ${cut(words.replace(/\s+/gu, " "), 120)}`),
+    ...open.map(({ id, words, part }) => {
+      const line = (said: string) => cut(said.replace(/\s+/gu, " "), 120);
+      // Two may stand in the same sentence.
+      return `[${id}] ${part && part !== words ? `${line(part)} (in: ${line(words)})` : line(words)}`;
+    }),
     `End of the agent's last answer: ${answer || "(none)"}`,
     "The person's new message:",
     "<<<",
@@ -422,7 +426,14 @@ const NO_REQUEST =
 const LINE =
   /^(?:[-*]\s+)?(Asked|Changed|Dropped)\s*(?:\[([0-9a-f]{6})\])?\s*:\s*["“](.+)["”]\s*(?:\|\s*(.*))?$/u;
 
-type Line = { kind: "asked" | "changed" | "dropped"; id?: string; words: string; title?: string };
+type Line = {
+  kind: "asked" | "changed" | "dropped";
+  id?: string;
+  /** The sentence, and the part of it that the small model quoted. */
+  words: string;
+  part: string;
+  title?: string;
+};
 
 /** The title, when it can stand beside the words and holds nothing like a secret. */
 const titleOf = (
@@ -452,7 +463,7 @@ export const linesOf = (
   if (!raw.length) return null;
   const matched = said.map((line) => LINE.exec(line));
   if (said.length && matched.every((each) => each === null)) return null;
-  const lines: (Line & { quoted: string })[] = [];
+  const lines: Line[] = [];
   const until = looseUntil();
   for (const match of matched) {
     const found = match && saidIn(text, match[3], { until, most: WORDS_MAX });
@@ -462,17 +473,17 @@ export const linesOf = (
     const kind = name.toLowerCase() as Line["kind"];
     if (kind === "asked" ? id !== undefined || NO_REQUEST.test(quoted) : !id || !open.has(id))
       continue;
-    const title = titleOf(match[4], words, `${text}\n${given}`, until);
+    const title = titleOf(match[4], quoted, `${text}\n${given}`, until);
     lines.push({
-      kind: kind === "changed" && WITHDRAWN.test(words) ? "dropped" : kind,
+      kind: kind === "changed" && WITHDRAWN.test(quoted) ? "dropped" : kind,
       id,
-      quoted,
       words,
+      part: quoted,
       ...(title ? { title } : {}),
     });
   }
-  // By what was quoted: two in one sentence may be kept with the same "not".
-  const low = lines.map(({ quoted }) => quoted.toLowerCase());
+  // By what was quoted: two may stand in the same sentence.
+  const low = lines.map(({ part }) => part.toLowerCase());
   const kept = lines.filter(({ kind, id }, at) => {
     if (kind !== "asked")
       return !lines.slice(0, at).some((line) => line.kind !== "asked" && line.id === id);
@@ -483,7 +494,7 @@ export const linesOf = (
       return low[nth] === low[at] ? nth < at : low[nth].includes(low[at]);
     });
   });
-  const few = kept.slice(0, LINES_MAX).map(({ quoted: _quoted, ...line }) => line);
+  const few = kept.slice(0, LINES_MAX);
   return { lines: few, refused: said.length - few.length };
 };
 
@@ -514,14 +525,17 @@ const takenFrom = (
     open.map(({ words }) => words).join("\n"),
   );
   if (!read) return null;
-  const taken = read.lines.map(({ kind, id, words: whole, title }, nth) => {
-    const words = cut(whole, WORDS_MAX);
+  const taken = read.lines.map(({ kind, id, words, part, title }, nth) => {
     // Words that say nothing alone ("fix it") are about another thing each time.
     const same =
       kind === "asked"
-        ? isVague(words)
+        ? isVague(part)
           ? undefined
-          : open.find((each) => sameQuestion(each.words, words))
+          : open.find(
+              // The same part of another sentence may say the opposite.
+              (each) =>
+                sameQuestion(each.words, words) && sameQuestion(each.part ?? each.words, part),
+            )
         : open.find((each) => each.id === id);
     // By its place, never by its words: a short one could be found from its hash.
     const item = same?.item ?? digest(message, String(nth));
@@ -533,6 +547,7 @@ const takenFrom = (
         message,
         kind: again ? ("again" as const) : kind,
         words,
+        part,
         ...(title ? { title } : {}),
       },
     };
