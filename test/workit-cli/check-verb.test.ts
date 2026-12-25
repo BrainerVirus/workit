@@ -625,7 +625,10 @@ test("G workspaces.json resources mark lint heavy, T `workit check lint` takes t
 });
 
 /** Does a scope actually start here? (The skip guard for the real systemd path.) */
-const probe = scopePrefix(`workit-probe-${process.pid}`, { memoryMax: "1G", cpuQuota: "50%" });
+const probe = scopePrefix(`workit-probe-check-${process.pid}`, {
+  memoryMax: "1G",
+  cpuQuota: "50%",
+});
 const userSystemd =
   process.platform === "linux" &&
   scopeSupport(process.env).ok &&
@@ -651,7 +654,7 @@ test.skipIf(!userSystemd)(
     expect(result.code, result.stderr).toBe(0);
     const data = result.json().data;
     expect(data.scope).toMatchObject({ memoryMax: "2147483648", cpuQuota: "100%" });
-    expect(data.scope.unit).toMatch(/^workit-check-[0-9a-f]{8}-\d+\.scope$/u);
+    expect(data.scope.unit).toMatch(/^workit-check-[0-9a-f]{8}-\d+(?:-\d)?\.scope$/u);
     expect(data.logTail).toHaveLength(2);
     expect(data.logTail[0]).toEndWith(`/${data.scope.unit}`);
     expect(data.logTail[1]).toBe("2147483648");

@@ -69,7 +69,7 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
   says so. Where `<state>/requests` is a link, all is erased at its target, and `--forget` says when it could not. A row whose words are gone reads "(erased)".
 - Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds what looks like a secret and no more: the rule "in doubt hold back" is the filter's alone, since the mask is all of Workit's. The mask goes by what speaks for a value: an assignment, a quote
   or a word that looks like a secret is masked anywhere; a plain word behind "password" or "pin" only where the sentence hands it over ("the password is hunter"); behind "token" or "key" a plain word stays,
-  since a machine makes those. So "the password hunter works" shows its word, to the person and their agent only: text for a forge goes through the stricter `redactText`. Of 112 neutral sentences written after
+  since a machine makes those. The password beside a login ("user ana, password hunter") is handed over too. So "the password hunter works" shows its word. Of 112 neutral sentences written after
   the rule it changes none (39 before), of 1,203 commit titles 2 (7 before).
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.

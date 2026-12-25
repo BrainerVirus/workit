@@ -28,6 +28,11 @@ const TOKEN_PATTERNS: readonly RegExp[] = [
   /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/gu,
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/gu,
   /\bAIza[0-9A-Za-z_-]{35}/gu,
+  // Google OAuth: access tokens and client secrets.
+  /\bya29\.[A-Za-z0-9_-]{20,}/gu,
+  /\bGOCSPX-[A-Za-z0-9_-]{20,}/gu,
+  // Shopify: admin, custom app and private app tokens, shared secrets.
+  /\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}/gu,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu,
 ];
 
@@ -131,7 +136,7 @@ const decodesToSecret = (blob: string): boolean => {
 /** Mask secrets and strip terminal escapes. Works on whole (multi-line) text. */
 export function redactText(
   value: string,
-  /** Leaves an assignment, a `bearer` or a netrc match as it is: only sentences for the person pass it, never text for a forge. */
+  /** Leaves an assignment, a `bearer` or a netrc match as it is: only `redactProse` passes it. */
   keeps: (lead: string, given: string, at: number, whole: string) => boolean = () => false,
 ): string {
   let out = stripAnsi(value).replace(PRIVATE_KEY, "[REDACTED PRIVATE KEY]");
@@ -286,7 +291,7 @@ const maskLink = (link: string): string => {
 };
 
 const SECRET_WORD =
-  "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
+  "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin|pass)";
 /** Words that follow "password" in a sentence about one. */
 const ABOUT =
   "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
@@ -334,9 +339,9 @@ export const redactDeep = <Value>(value: Value): Value => {
 // 3. Any other plain word stays: "Which password rule?", "the token to use". A
 //    machine makes tokens and keys, and none of those is a plain word.
 //
-// So "the password hunter works" and "the token is zebra" show their word. Only
-// the person and their agent read this text: what goes to a forge is masked by
-// `redactText` alone, without `keeps`.
+// 4. A login hands its password over: "user ana, password hunter" (`besideLogin`).
+//
+// So "the password hunter works" and "the token is zebra" show their word.
 
 /** What a machine makes. */
 const MACHINE_MADE = /^(?:tokens?|(?:(?:api|access|private|licen[cs]e)[ _-]?)?keys?)$/iu;
@@ -367,7 +372,7 @@ const STATE = wordSet(
   live active inactive optional mandatory available unavailable obsolete visible hidden broken intact plain read written
   sent kept held seen shown given taken used due late wide big small large huge tiny full high low hard easy cheap
   expensive simple complex common random fixed static dynamic real fake true false current previous default temporary
-  permanent numeric composite single multiple identical equal similar free open clear redundant present absent expire use
+  permanent numeric composite single multiple identical equal similar free open clear redundant present absent expire reset zero cero use
   enter rotate sensitive specific important pending expiring failing working changing primary main stolen forgotten bound
   chosen made built split cut put stuck left frozen overwritten rewritten copied lower upper confusing numerica numerico
   insegura inseguro confusa confuso minusculas mayusculas maiusculas primaria primario principal mala malo mal buena
@@ -467,8 +472,11 @@ const CHOICE = /\s(?:or|o|u|ou)\s+(?!(?:not|no|n[aã]o)(?!\p{L}))[^?]*\?$/iu;
 /** "API key: per user or per team?", where the sentence begins with it. */
 const offersChoice = (lead: string, given: string, at: number, whole: string): boolean => {
   if (!ORDINARY_COLON.test(lead) || looksSecret(given) || SCHEME.test(given)) return false;
-  const rest = /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(at + lead.length))?.[0] ?? "";
-  return /(?:^|[.?!\n]\s*)[¿]?$/u.test(whole.slice(0, at)) && CHOICE.test(rest);
+  const from = at + lead.length;
+  // Only what is near: the whole text for each match made a long one quadratic.
+  const rest = /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(from, from + 200))?.[0] ?? "";
+  const before = `${at > 20 ? "" : "\n"}${whole.slice(Math.max(0, at - 20), at)}`;
+  return /[.?!\n]\s*¿?$/u.test(before) && CHOICE.test(rest);
 };
 
 /** What `redactText` may leave in a sentence: see the rule above. */
@@ -479,6 +487,28 @@ const keepsWord = (lead: string, given: string, at: number, whole: string): bool
   if (between) return GLUE.has(folded(between));
   return offersChoice(lead, given, at, whole);
 };
+
+const LOGIN = String.raw`(?:user(?:[ _-]?name)?|login|account|usu[aá]rio|cuenta|conta|correo|e-?mail)`;
+const AND = String.raw`(?:[^\S\n]*[,;/|&(][^\S\n]*|[^\S\n]+)(?:(?:and|with|y|con|e|com)[^\S\n]+)?(?:(?:the|its|la|su|a|sua)[^\S\n]+)?`;
+/** "user ana, ", "login ana with ", "[e-mail] / ", "10.0.0.5, ", "admin, ". */
+const LOGIN_BEFORE = new RegExp(
+  String.raw`(?:(?<!\p{L})${LOGIN}(?:[^\S\n]+(?:is|es|é)[^\S\n]+|[^\S\n]*[:=][^\S\n]*|[^\S\n]+)(?<who>[^\s,;/|&()]+)${AND}|(?:\[e-mail\]|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?|[a-z]+:\/\/[^\s,;]+)${AND}|(?<!\p{L})(?:admin|administrator|root)(?:[^\S\n]*[,;/|&(][^\S\n]*|[^\S\n]+(?:and|with|y|con|e|com)[^\S\n]+))$`,
+  "iu",
+);
+/** ", user ana", " for user ana", " (login ana)". */
+const LOGIN_AFTER = new RegExp(
+  String.raw`^[^\S\n]*(?:[,;/|&(][^\S\n]*)?(?:(?:and|for|y|para|e|of|de|with|con|com)[^\S\n]+)?(?:(?:the|el|la|o|a)[^\S\n]+)?${LOGIN}(?:[^\S\n]+(?:is|es|é)[^\S\n]+|[^\S\n]*[:=][^\S\n]*|[^\S\n]+)(?<who>[^\s,;/|&()]+)`,
+  "iu",
+);
+/** Whether a login stands right before the secret's name or right after its value: "the user and password form" names none. */
+const besideLogin = (before: string, given: string, after: string): boolean =>
+  !describes(given, after, true) &&
+  [LOGIN_BEFORE.exec(before), LOGIN_AFTER.exec(after)].some(
+    (found) => found && !(found.groups?.who && describes(found.groups.who, " x", true)),
+  );
+
+/** One of the words of ABOUT alone. */
+const ABOUT_ONE = new RegExp(String.raw`^${ABOUT}(?![\p{L}\w!@$%^&*])`, "iu");
 
 type Said = {
   name: string;
@@ -491,7 +521,11 @@ type Said = {
 };
 
 const isValue = ({ name, before, link, sep, quote, given, after }: Said): boolean => {
-  if (/[:=]/u.test(sep)) return true;
+  // "the tests pass", "user ana pass hunter".
+  if (/^pass$/iu.test(name))
+    return !link && !given.startsWith("=") && besideLogin(before, given, after);
+  // "key: value pairs".
+  if (/[:=]/u.test(sep)) return !ABOUT_ONE.test(given);
   // "pin GitHub Actions", "pin react@19.1.0": the verb, and no pin looks so.
   if (looksSecret(given)) return !(/^pin$/iu.test(name) && !link && !quote && PRODUCT.test(given));
   if (quote) return Boolean(link) || !GLUE.has(folded(given));
@@ -506,7 +540,9 @@ const isValue = ({ name, before, link, sep, quote, given, after }: Said): boolea
   if (link) return !anyOne && !GOES_ON.test(after) && !describes(given, after, false);
   // "set the pin colour to red" sets the colour.
   if (/(?<!\p{L})set\s/iu.test(before) && /^[^\S\n]+to(?!\p{L})/iu.test(after)) return false;
-  return HANDS_OVER.test(before) && !describes(given, after, true);
+  return (
+    (HANDS_OVER.test(before) || besideLogin(before, given, after)) && !describes(given, after, true)
+  );
 };
 
 /**

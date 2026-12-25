@@ -727,6 +727,19 @@ test.skipIf(process.platform === "win32")(
     const ran = await runScoped(runWith(["sh", "-c", "echo ran"]), [failing, "--"], sinks);
     expect(ran.fallback).toBe("Failed to connect to bus: No such file or directory");
     expect([ran.result.exitCode, ran.result.log.trim(), seen.trim()]).toEqual([0, "ran", "ran"]);
+    // A unit name that is taken: once more under another name, still in a scope.
+    const taken = path.join(bin, "systemd-run-taken");
+    writeFileSync(
+      taken,
+      "#!/bin/sh\necho 'Failed to start transient scope unit: Unit a.scope was already loaded or has a fragment file.' >&2\nexit 1\n",
+    );
+    chmodSync(taken, 0o755);
+    seen = "";
+    const again = await runScoped(runWith(["sh", "-c", "echo ran"]), [taken, "--"], sinks, () => [
+      passing,
+      "--",
+    ]);
+    expect([again.fallback, again.result.exitCode, seen]).toEqual([null, 0, "ran\n"]);
     seen = "";
     const own = await runScoped(
       runWith(["sh", "-c", "echo 'Failed to parse X=1' >&2; echo second >&2; exit 2"]),

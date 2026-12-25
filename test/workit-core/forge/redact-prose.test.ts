@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { redactProse, redactText } from "@/packages/workit-core/src/forge/redact";
 
 const lines = (text: string): string[] => text.trim().split("\n");
@@ -628,7 +628,7 @@ mysql password is morning => morning
 ssh ana@10.0.0.12 first => ana@
 `).map((line) => line.split(" => ") as [string, string]);
 
-/** Masked until now. Only the person and their agent read them, and no form tells them from "the password rule applies". */
+/** Masked until now. No form tells them from "the password rule applies". */
 const SHOWN = lines(`
 cambia la contraseña zebra ya
 el token es cebra
@@ -665,26 +665,101 @@ describe("redactProse on whole sentences", () => {
     expect(SHOWN.map(redactProse)).toEqual(SHOWN);
   });
 
-  test("Given a sentence's leave for a plain word, Then text for a forge has none", () => {
-    for (const [text, masked] of [
-      ["Token: per user or per team?", "Token: [REDACTED] user or per team?"],
-      ["use bearer authentication", "use bearer [REDACTED]"],
-      ["the login and password fields", "the login and password [REDACTED]"],
-    ]) {
-      expect(redactText(text)).toBe(masked);
-      expect(redactProse(text)).toBe(text);
-    }
+  test("Given a password beside a login, in either order, Then it does not show", () => {
+    for (const [text, secret] of [
+      ["user postgres, password postgres", "password postgres"],
+      ["user admin and password banana", "banana"],
+      ["usuario ana, contraseña platano", "platano"],
+      ["usuário ana e senha banana", "banana"],
+      ["username: ana, password banana", "banana"],
+      ["login ana / password banana", "banana"],
+      ["the user is ana and the password banana", "banana"],
+      ["admin, password banana", "banana"],
+      ["ana@mail.example.com, password banana", "banana"],
+      ["10.0.0.5, password banana", "banana"],
+      ["https://x.test, password banana", "banana"],
+      ["account ana, pin gatito", "gatito"],
+      ["user ana pass banana", "banana"],
+      ["password banana, user admin", "banana"],
+      ["password banana for user ana", "banana"],
+      ["contraseña platano, usuario ana", "platano"],
+      ["senha banana (usuário ana)", "banana"],
+    ])
+      expect(redactProse(text), text).not.toContain(secret);
   });
 
-  test("Given 200 KB of one kind of word, Then the mask ends in linear time", () => {
-    for (const word of [
+  test("Given a login and a password that are only spoken of, Then the sentence stays", () => {
+    for (const text of [
+      "The user and password fields overlap",
+      "The login and the password screen look alike",
+      "When the user forgets the password, show the link",
+      "Ask the user for the password again",
+      "The user entered the password twice",
+      "Move the user name and password label to the left",
+      "The account and password pages are slow",
+      "The user tests pass on Linux",
+      "The pin is reset to zero",
+      "key: value pairs",
+      "Usuario y contraseña incorrectos",
+    ])
+      expect(redactProse(text)).toBe(text);
+  });
+
+  test("Given the token forms of Shopify and Google OAuth, Then both masks hide them", () => {
+    for (const token of [
+      ...["at", "ca", "pa", "ss"].map((kind) => `shp${kind}_${"0a".repeat(16)}`),
+      `ya29.${"aB3_".repeat(8)}`,
+      `GOCSPX-${"aB3_".repeat(7)}`,
+    ])
+      expect([redactText(`got ${token} back`), redactProse(`got ${token} back`)]).toEqual([
+        "got [REDACTED] back",
+        "got [REDACTED] back",
+      ]);
+  });
+
+  // No clock: how many characters the mask's own searches and cuts look at.
+  test("Given hostile text of twice the length, Then the work is twice as much", () => {
+    const work = (text: string): number => {
+      let steps = 0;
+      const { exec, test: matches } = RegExp.prototype;
+      const cut = String.prototype.slice;
+      const spies = [
+        spyOn(RegExp.prototype, "exec").mockImplementation(function (this: RegExp, on: string) {
+          // `replace` asks a spied exec with the whole text for each match: that is the spy's own work.
+          if (!this.global) steps += on.length;
+          return exec.call(this, on);
+        }),
+        spyOn(RegExp.prototype, "test").mockImplementation(function (this: RegExp, on: string) {
+          steps += on.length;
+          return matches.call(this, on);
+        }),
+        spyOn(String.prototype, "slice").mockImplementation(function (this: string, from, to) {
+          const out = cut.call(this, from, to);
+          steps += out.length;
+          return out;
+        }),
+      ];
+      try {
+        redactProse(text);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      return steps;
+    };
+    for (const unit of [
+      "API key: a or b ",
+      "token: ",
+      "Token: a. ",
       "password ",
       "the password is ",
+      "user ana password ",
       "set ",
       "token-",
       "a/",
       "login and password ",
-    ])
-      redactProse(word.repeat(200_000 / word.length));
-  }, 5_000);
+    ]) {
+      const [one, two] = [10_000, 20_000].map((size) => work(unit.repeat(size / unit.length)));
+      expect(two, unit).toBeLessThan(2.2 * one + 1_000);
+    }
+  });
 });
