@@ -42,7 +42,8 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 9. **A filter for secrets, as a help.** A message that may hold one is neither read nor kept, only the fact that there was one (`talksOfSecret`): words for a password, a key or
    a pin in English, Spanish and Portuguese and near spellings of them, a number of 4 to 8 digits beside "code" or "pin", "user / value", twelve or more plain words in a
    row. So is the whole reply to an answer that asks for one or for a recovery phrase (`asksForSecret`), also a bare number, and the message after one that was held back; `workit requests --review` names each.
-   "Paste the code here" asks for program code and holds nothing back, unless something of a login, a mail, a message, a phone, an app or digits stands beside it: in doubt it is a login code. The small model is told to answer nothing for
+   "The code" is one to log in with, also in a bare "paste the code here", unless the question names a part of a program ("the code of the function", "code snippet", "the code that fails")
+   and nothing in the last 1,500 letters of the answer has to do with a login, an account, a key, a link, a device, a mail, a message or a phone. In doubt the reply is held back. The small model is told to answer nothing for
    a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 11.
 10. **Undone is undone.** When the person takes a message back, what it asked goes, and what it changed or dropped is as it was. By the message's id, or on Claude Code, which tells none, by its words; never by its time.
 

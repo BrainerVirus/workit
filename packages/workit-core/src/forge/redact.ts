@@ -704,41 +704,60 @@ const LOGIN_CODE =
 const ASKS =
   /\?|(?<!\p{L})(?:send|enter|type|paste|give|tell|share|provide|need|reply with|set|put|env[ií]a|escribe|ingresa|p[aá]same|dime|dame|necesito|manda|informe|digite|me diga|preciso|pega|pegue|p[eé]game|copy|cole)(?!\p{L})/iu;
 
-/** Who types or tells a code has a login code, unless a program's part stands beside it. */
-const TYPED_CODE =
-  /(?<!\p{L})(?:(?:enter|type) the code(?!\p{L})|(?:tell me|what(?:'s| is)) the code(?!\p{L})(?! (?:of|for|in|from) (?:(?:the|your|that|this) )?(?:\p{L}+ )?(?:function|component|class|file|module|method|script|test|query|snippet)s?(?!\p{L})))/iu;
-const HANDED =
-  /(?<!\p{L})(?:enter|type|send|give|tell|paste|copy|share|reply|provide|pega|pegue|p[eé]game|env[ií]a(?:me)?|escribe|ingresa|p[aá]same|dime|dame|manda|cole|envie|informe|digite|me passe|what(?:'s| is) the code)(?!\p{L})/iu;
-const ANY_CODE = /(?<!\p{L})(?:codes?|c[oó]digos?)(?!\p{L})/iu;
+const ANY_CODE = /(?<!\p{L})(?:codes?|c[oó]digos?|digits|d[ií]gitos)(?!\p{L})/iu;
+/** A program is not typed in, a login code is. */
+const TYPES =
+  /(?<!\p{L})(?:enter|type|key in|read (?:me|out)|escrib[ae]|ingres[ae]|introdu(?:ce|zca)|digit[ea]|insira)(?!\p{L})/iu;
+const PASTES =
+  /(?<!\p{L})(?:paste|copy|insert|put|drop|peg(?:a|ue|ar)|p[eé]g(?:alo|ame|amelo|uelo)|copi[ae]|pon|ponlo|col(?:e|a|ar)|cole-o|insert[ea])(?!\p{L})/iu;
+/** "send me the code", never "tell me if the code should go in". */
+const HANDS_CODE =
+  /(?<!\p{L})(?:send|give|tell|share|show|provide|reply|respond|confirm|need|want|get|got|receive|see|what(?:'s)?|which|have|env[ií][ae](?:me)?|p[aá]sa(?:me)?|comparte|dime|dame|diga(?:me)?|necesito|manda|m[aá]nda(?:me)?|mande|cu[aá]l|qu[eé]|recibiste|lleg[oó]|envie|informe|passe|compartilhe|preciso|qual|recebeu|chegou|me d[eê]|confirm[ae])(?:[^\S\n]+(?!(?:if|whether|when|how|why|si|cu[aá]ndo|c[oó]mo|se|quando)(?!\p{L}))[^\s.?!]+){0,4}?[^\S\n]+(?:codes?|c[oó]digos?|digits|d[ií]gitos)(?!\p{L})/iu;
+/** "The code, please." */
+const CODE_PLEASE = /^\W*(?:\p{L}+\W+){0,3}(?:code|c[oó]digo)\W*(?:\?|(?:please|por favor)\W*)$/iu;
 /** "Paste it here", after a sentence with the code. */
 const POINTS =
-  /(?<!\p{L})(?:it|them|that|this|here|p[eé]ga(?:lo|me)|env[ií]amelo|d[ií]melo|aqu[ií])(?!\p{L})/iu;
-/** Beside "the code" it may be one to log in with. */
-const LOGIN_NEAR =
-  /(?<!\p{L})(?:log(?:ged|ging)?[ -]?(?:in|on)|sign(?:ed|ing)?[ -]?(?:in|up)|accounts?|e?-?mail(?:s|ed)?|inbox|messages?|texted|text|sms|whatsapp|(?:tele)?phones?|mobile|apps?|devices?|browser|verif\p{L}*|authenti\p{L}*|confirm\p{L}*|security|2fa|mfa|two-factor|one[- ]time|digits?|in(?:to)? the (?:form|field|box|prompt|window|dialog)|sent|arrived?|received?|expires?|cuentas?|contas?|correos?|mensajes?|mensage(?:m|ns)|tel[eé]fono|telefone|celular|m[oó]vil|dispositivos?|navegador|d[ií]gitos?|autentic\p{L}*|sesi[oó]n|sess[aã]o|envi(?:[éó]|ou|ei|amos)|mand(?:[éó]|ou|ei|amos)|lleg[oó]|chegou|recib\p{L}*|receb\p{L}*)(?!\p{L})/iu;
-/** Anywhere in the end of the answer: a code is on its way. */
-const CODE_SENT =
-  /(?<!\p{L})(?:sms|2fa|mfa|two-factor|one[- ]time|authenticator|verification|verificaci[oó]n|verifica[cç][aã]o|text message|sent (?:you|a|the)|texted|(?:\d|six|four|seis|cuatro|quatro)[- ](?:digits?|d[ií]gitos))(?!\p{L})/iu;
+  /(?<!\p{L})(?:it|them|that|this|here|aqu[ií]|lo|p[eé]g(?:alo|amelo|uelo)|ponlo|cole-o|env[ií]amelo|m[aá]ndamelo|d[ií]melo)(?!\p{L})/iu;
+/** What says that the code is a program's: a part of one, or what a program does. */
+const OF_PROGRAM =
+  /(?<!\p{L})(?:functions?|class(?:es)?|components?|snippets?|scripts?|modules?|methods?|files?|lines?|errors?|tests?|blocks?|source|quer(?:y|ies)|hooks?|handlers?|code (?:that|which) (?:fails|breaks|throws|crashes|renders|calls|handles|parses|loads|builds|runs|uses)|funci[oó]n(?:es)?|clases?|componentes?|fragmentos?|m[oó]dulos?|m[eé]todos?|archivos?|l[ií]neas?|errore?s?|pruebas?|bloques?|fuente|consultas?|c[oó]digo que (?:falla|rompe|llama|usa|carga|quebra|falha|chama|carrega)|fun[cç](?:[aã]o|[oõ]es)|trechos?|arquivos?|linhas?|erros?|testes?|blocos?|fonte)(?!\p{L})/iu;
+/** Anywhere in the end of the answer: then the code may be one to log in with. */
+const OF_LOGIN =
+  /(?<!\p{L})(?:log(?:ged|ging)?[ -]?(?:in|on)|sign(?:ed|ing)?[ -]?(?:in|up|on)|accounts?|keys?|tokens?|otp|links?|approv\p{L}*|authori[sz]\p{L}*|authenti\p{L}*|oauth|verif\p{L}*|confirmation|security|2fa|mfa|two-factor|one[- ]time|pairing|devices?|e?-?mail(?:s|ed)?|inbox|messages?|texted|text message|sms|whatsapp|telegram|(?:tele)?phones?|mobile|digits?|sent|arrived?|received?|expires?|cuentas?|contas?|llaves?|claves?|chaves?|enlaces?|aprob\p{L}*|aprov\p{L}*|autori[sz]\p{L}*|autentic\p{L}*|confirma[cç]\p{L}*|seguridad|seguran[cç]a|dispositivos?|correos?|mensajes?|mensage(?:m|ns)|tel[eé]fonos?|telefones?|celular(?:es)?|m[oó]vil|d[ií]gitos?|sesi[oó]n|sess[aã]o|envi(?:[éó]|ou|ei|amos)|mand(?:[éó]|ou|ei|amos)|lleg[oó]|chegou|recib\p{L}*|receb\p{L}*)(?!\p{L})/iu;
+/** The same, only where it stands beside the question: an answer about an app names it often. */
+const LOGIN_BESIDE =
+  /(?<!\p{L})(?:apps?(?!\.\p{L})|browser|navegador|screen|pantalla|tela|page|p[aá]gina|(?:form|field|box|prompt|window|dialog))(?!\p{L})/iu;
 const RECOVERY =
   /(?<!\p{L})(?:(?:recovery|seed|backup|secret|mnemonic) (?:phrase|words?|seed)|mnemonic|(?:frase|palabras|palavras) (?:de |secreta|semilla|semente)(?:recupera\p{L}*|respaldo|semilla|seguridad|seguran[cç]a|backup)?)(?!\p{L})/iu;
 
 /**
  * Whether the end of an agent's answer asks for a password, a code to log in
- * with, a key, a pin or a recovery phrase: then the reply may be one. Program
- * code ("paste the code here") is none; in doubt it is a login code.
+ * with, a key, a pin or a recovery phrase: then the reply may be one. "The
+ * code" is one to log in with, unless the question names a part of a program
+ * and nothing in the end of the answer has to do with a login.
  */
 export const asksForSecret = (answer: string): boolean => {
   const end = answer.slice(-1500);
   const sentences = end.split(/(?<=[.?!])\s+|\n+/u);
   return sentences.some((sentence, at) => {
-    if (!ASKS.test(sentence) && !HANDED.test(sentence)) return false;
-    if ([RECOVERY, LOGIN_CODE, TYPED_CODE].some((form) => form.test(sentence))) return true;
-    if (talksOfSecret(sentence)) return true;
+    const [types, pastes] = [TYPES.test(sentence), PASTES.test(sentence)];
+    const isAsked = types || pastes || ASKS.test(sentence);
+    if (isAsked && [RECOVERY, LOGIN_CODE].some((form) => form.test(sentence))) return true;
+    if (isAsked && talksOfSecret(sentence)) return true;
     const before = sentences[at - 1] ?? "";
-    const isCode = ANY_CODE.test(sentence) || (ANY_CODE.test(before) && POINTS.test(sentence));
-    if (!isCode || !HANDED.test(sentence)) return false;
-    // "Paste the code. It was sent to your phone."
-    const near = [before, sentence, sentences[at + 1] ?? ""].join("\n");
-    return LOGIN_NEAR.test(near) || CODE_SENT.test(end);
+    if (!ANY_CODE.test(sentence))
+      return (
+        ANY_CODE.test(before) &&
+        POINTS.test(sentence) &&
+        (types || pastes || (isAsked && OF_LOGIN.test(before)))
+      );
+    if (types) return true;
+    if (!pastes && !HANDS_CODE.test(sentence) && !CODE_PLEASE.test(sentence)) return false;
+    return (
+      !OF_PROGRAM.test(sentence) ||
+      OF_LOGIN.test(end) ||
+      LOGIN_BESIDE.test(`${before}\n${sentence}`) ||
+      talksOfSecret(end)
+    );
   });
 };

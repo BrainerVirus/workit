@@ -346,21 +346,93 @@ test("Given an answer that asks for a secret, Then any reply is held back as a w
   expect(after.ok && after.value.length).toBe(answers.length * replies.length);
 });
 
-test("Given an answer that asks for program code, Then the reply is read", () => {
-  const cwd = repo();
-  const input = at(cwd);
-  for (const answer of [
-    "Paste the code here and I will look.",
-    "The build fails. Send me the code, please.",
-    "Can you give me the code of the function?",
-    "What is the code of the parser function?",
-    "Please paste the code block that fails.",
-    "Pega el código aquí.",
-    "¿Puedes pegar el código del componente?",
-    "Cole o código aqui.",
-    "Me envie o trecho de código da função.",
-  ])
-    expect(noteRequestMessage(input, "make the footer blue", { answer }), answer).toBeString();
+const LOGIN_QUESTIONS = [
+  "Paste the code here.",
+  "Paste the code here and I will look.",
+  "The build is done. Send me the code, please.",
+  "Give me the code.",
+  "Share the code with me.",
+  "I need the code.",
+  "The code, please.",
+  "What is the code?",
+  "What code do you see?",
+  "Which code did you get?",
+  "What does the code say?",
+  "Did you get a code?",
+  "Can you tell me the code?",
+  "Copy the code and paste it here.",
+  "When the code shows up, paste it here.",
+  "A code will appear. Paste it here.",
+  "Paste the code that appears.",
+  "Paste the code from the page.",
+  "Paste the code in the box.",
+  "Paste the authorization code here.",
+  "Paste the approval code here.",
+  "Paste the OAuth code here.",
+  "Paste the pairing code here.",
+  "Send me the activation code.",
+  "Open this link and paste the code.",
+  "Approve the device. Then send me the code.",
+  "Enter the code of the function.",
+  "Type the code on the line below.",
+  "Enter the six digits.",
+  "Check your phone.\n\nIt can take a minute.\n\nPaste the code of the test here.",
+  "I need your account first. It is new. Paste the code of the module.",
+  "Pega el código aquí.",
+  "Envíame el código.",
+  "Mándame el código, por favor.",
+  "Dame el código.",
+  "¿Qué código te salió?",
+  "¿Me pasas el código?",
+  "Necesito el código.",
+  "Abre el enlace y pega el código.",
+  "Pega aquí el código de autorización.",
+  "Cole o código aqui.",
+  "Me envie o código.",
+  "Me passe o código, por favor.",
+  "Qual é o código?",
+  "Preciso do código de aprovação.",
+];
+
+test.each(LOGIN_QUESTIONS)(
+  "Given %p, Then the reply is held back: in doubt the code is one to log in with",
+  (answer) => {
+    const cwd = repo();
+    for (const reply of ["gatito", "482913", "use gatito, and make the footer blue"])
+      expect(noteRequestMessage(at(cwd), reply, { answer }), reply).toBeNull();
+    expect(everything() + ledger(cwd)).not.toMatch(/gatito|482913/u);
+    const read = reviewRequests(cwd);
+    expect(read.ok && read.value.map(({ how }) => how)).toEqual([
+      "withheld",
+      "withheld",
+      "withheld",
+    ]);
+  },
+);
+
+test.each([
+  "Paste the code of the function here.",
+  "Can you send me the code of the parser class?",
+  "Please paste the code snippet.",
+  "Give me the code of the component that is slow.",
+  "Share the code of the script, please.",
+  "Send me the code in that module.",
+  "What is the code of the method?",
+  "Paste the code from the file.",
+  "Paste the code around line 40.",
+  "Paste the code that fails.",
+  "I need the code of the failing test.",
+  "Pega el código de la función.",
+  "¿Me envías el código del componente?",
+  "Pásame el fragmento de código.",
+  "Cole o código da função.",
+  "Me envie o trecho de código.",
+  // They ask for no code at all.
+  "I updated the code. Tell me if you want it pushed.",
+  "Tell me if the code should go to main.",
+])("Given %p, Then the reply is read", (answer) => {
+  const input = at(repo());
+  expect(noteRequestMessage(input, "make the footer blue", { answer })).toBeString();
   expect(nextRequestReading(input)!.prompt).toContain("make the footer blue");
 });
 
