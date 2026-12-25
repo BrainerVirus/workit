@@ -530,9 +530,8 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
   const session = conversationOf(saved);
   const editor = { text: "" };
   const hooks = { onFocus: undefined as (() => void) | undefined };
-  /** The popover that is open, as the app knows it, and how often a drawing had the sign of what runs. */
+  /** The popover that is open, as the app knows it. */
   const field = { open: false };
-  let painted = 0;
   let drawn = 0;
   let time = 0;
   let timers: { at: number; fn: () => void }[] = [];
@@ -718,7 +717,6 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
       if (memo.get(key)?.version !== version) {
         drawn += 1;
         memo.set(key, { version, node: build() });
-        if (all(memo.get(key)!.node).some(({ props }) => props.key === "run")) painted += 1;
       }
       return memo.get(key)!.node;
     },
@@ -740,8 +738,7 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     set onFocus(fn: () => void) {
       hooks.onFocus = fn;
     },
-    /** How often a drawing had the sign of what runs, and how often the panel was built. */
-    painted: () => painted,
+    /** How often the panel was built. */
     drawn: () => drawn,
     /** How many timers wait. */
     waits: () => timers.length,
@@ -779,9 +776,9 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
   };
 };
 const all = (node: Node | null): Node[] => (node ? [node, ...node.children.flatMap(all)] : []);
-/** What goes: the text that was there before, and a row that is over. */
+/** What goes: the text that was there before, a row that is over, and the quiet name under a button of the same name. */
 const goes = ({ props }: Node): boolean =>
-  ["was", "last", "name"].includes(props.key) ||
+  ["was", "last", "name", "rests"].includes(props.key) ||
   (props.key?.startsWith("item-") && props.role === "none");
 const readable = (node: Node | null): Node[] =>
   node && !goes(node) ? [node, ...node.children.flatMap(readable)] : [];
@@ -1003,12 +1000,7 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
   expect(code.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/giu)).toBeNull();
   // The one color made here is the theme's own, cut to clear for a fade.
   // Another is between two of the theme's, on the way from the one to the other.
-  // And the dots of what runs are its icon color, more or less clear.
-  expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual([
-    "ui.hex(`${color}${a",
-    "ui.hex(`#${mixed.ma",
-    "ui.hex(color), ui.h",
-  ]);
+  expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual(["ui.hex(`#${mixed.ma", "ui.hex(color), ui.h"]);
   for (const icon of readdirSync(path.join(PART, "icons")))
     expect(readFileSync(path.join(PART, "icons", icon), "utf8")).not.toMatch(
       /(?:fill|stroke)="(?!currentColor|none)/u,
@@ -1021,7 +1013,6 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
     for (const { kind, props } of all(host.draw("ses_a"))) {
       const shapes = (props.shapes ?? []) as { fill?: string; stroke?: string }[];
       const { fill, border, hover, press: down, color, hoverGroupColor } = props;
-      if (props.key === "run") continue;
       const used = [fill, border, hover, down, color, hoverGroupColor].concat(
         shapes.flatMap((shape) => [shape.fill, shape.stroke]),
       );
@@ -1387,7 +1378,7 @@ test("Given a list of requests with buttons, a line under the words, no link or 
   const host = big(dataOf({}, requests));
   go(host, "tab-requests");
   expect(shown(host)).toStartWith(
-    "A table | waits for your word | Agree | Reply | In review | A list | Drop it | Planned | One | Merged | Two | Merged | Show 2 more",
+    "A table | waits for your word | In review | Agree | Reply | A list | Planned | Drop it | One | Merged | Two | Merged | Show 2 more",
   );
   // What waits for the person is there without the pointer.
   const hidden = (label: string): boolean =>
@@ -1425,10 +1416,8 @@ test("Given a word longer than the row, an address say, Then it has places to br
   // Marked with the pointer it would be copied with those places: a button copies it without.
   for (const { text: drawn, props } of all(host.draw("ses_a")))
     if (drawn?.includes("\u200B")) expect(props.selectable).toBe(false);
-  const copy = all(host.draw("ses_a")).find(({ props }) => props.label === "Copy")!;
-  // On one line with the other buttons.
-  const line = all(host.draw("ses_a")).find(({ children }) => children.includes(copy))!;
-  const buttons = all(line).filter(({ props }) => props.onPress);
+  // On the first line, before the other buttons.
+  const buttons = all(keyed(host.draw("ses_a"), "item-a")).filter(({ props }) => props.onPress);
   expect(buttons.map(({ props }) => props.text ?? props.label)).toEqual(["Copy", "Agree", "Reply"]);
   press(host.draw("ses_a"), "Copy");
   expect(host.did).toEqual([["copy", `${address}\n${address}`]]);
@@ -1520,7 +1509,7 @@ test("Given a question, When the person opens its field, Then its row stays lit,
   host.draw("ses_a");
   await settle();
   expect([row().props.fill, signIn(host)]).toEqual(["surface-hover", HALF]);
-  expect(keyed(row(), `reply-${ASK}`).props.pressed).toBe(true);
+  expect(keyed(row(), "cell-last").props.fill).toBe("surface-press");
   expect(shown(host)).toContain("Needs you | 2 |");
   // Escape or a press beside it: the app tells nothing, it is only closed.
   host.field.open = false;
@@ -2709,11 +2698,21 @@ test("Given a server that comes back, Then what was closed meanwhile goes withou
   expect(shown(host)).toStartWith("Change the lab password");
 });
 
-/** The buttons of a row: raised or plain, and the names that its place keeps free. */
+/**
+ * The buttons of a row: the main one is raised (`quiet`: only while the pointer or the keyboard
+ * is in the row), the second plain; and the names that its place keeps free.
+ */
 const buttonsIn = (host: Host, item: string): string[] =>
-  all(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ kind, props }) =>
-    kind === "button" ? [`${props.variant === "ghost" ? "plain" : "raised"} ${props.text}`] : [],
-  );
+  ["main", "last"].flatMap((place) => {
+    const cells = all(keyed(host.draw("ses_a"), `item-${item}`));
+    const inside = all(cells.find(({ props }) => props.key === `cell-${place}`) ?? null);
+    const button = inside.find(({ props }) => props.onPress);
+    if (!button) return [];
+    const isHidden = inside.some(({ props }) => props.revealOnHover === true);
+    const isRaised = button.kind === "button" && button.props.variant !== "ghost";
+    const look = isHidden ? "quiet" : isRaised ? "raised" : "plain";
+    return [`${look} ${button.props.text ?? button.props.label}`];
+  });
 const placesIn = (host: Host, item: string): string[] =>
   all(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ props, children }) =>
     props.key?.startsWith("cell-") ? [children[0].children.map(({ text }) => text).join("/")] : [],
@@ -2725,8 +2724,12 @@ test("Given the buttons of any row, Then the main one is raised, the next one an
   // Without a recommendation the reply is the main one.
   expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
   const places = placesIn(host, ASK);
-  expect(places).toEqual(["Edit/Agree", "Take back/Reply"]);
-  expect(placesIn(host, "b1b2c3d4e5f6")).toEqual(places.slice(1));
+  // Each has room for every name that can come, in any tab.
+  expect(places).toEqual([
+    "Edit/Reply/Agree/Still open/Done/Keep as rule",
+    "Take back/Reply/Done/Later/Undo/Drop",
+  ]);
+  expect(placesIn(host, "b1b2c3d4e5f6")).toEqual(places);
   reply(host, "no");
   await settle();
   expect(buttonsIn(host, ASK)).toEqual(["raised Edit", "plain Take back"]);
@@ -2799,17 +2802,17 @@ test("Given a hidden window, When something changes, Then nothing is asked until
   expect(shown(host)).toStartWith("installer: tests");
 });
 
-/** What the panel does in 10 s in which nothing changes: timers that wait, drawings, questions to the server part, painted signs. */
+/** What the panel does in 10 s in which nothing changes: timers that wait, drawings, questions to the server part. */
 const rest = async (host: Host): Promise<number[]> => {
   // What moves is over by then.
   for (let round = 0; round < 3; round += 1) {
     host.pass(1);
     await settle();
   }
-  const before = [host.drawn(), host.server.asked.length, host.painted()];
+  const before = [host.drawn(), host.server.asked.length];
   host.pass(10);
   await settle();
-  const after = [host.drawn(), host.server.asked.length, host.painted()];
+  const after = [host.drawn(), host.server.asked.length];
   return [host.waits(), ...after.map((count, at) => count - before[at])];
 };
 
@@ -2854,51 +2857,37 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
     host.pass(1);
     await way(host);
     await settle();
-    expect(await rest(host), name).toEqual([0, 0, 0, 0]);
+    expect(await rest(host), name).toEqual([0, 0, 0]);
   }
 });
 
-test("Given something that runs, Then its sign moves with one timer and a few drawings a second as long as it can be seen, and rests small, hidden, inactive, on another tab or page and with reduced motion", async () => {
-  const host = big(dataOf({ needsYou: [] }));
-  const moves = async (): Promise<boolean> => (await rest(host))[3] > 0;
-  host.server.answer = dataOf({ needsYou: [] });
-  host.pass(3);
-  const [waits, drawn, asked, painted] = await rest(host);
-  expect([waits, drawn, asked]).toEqual([1, painted, 0]);
-  // Two rows run; few steps a second for both.
-  expect(painted).toBeGreaterThan(20);
-  expect(painted).toBeLessThan(60);
-  for (const [way, stop, start] of [
-    ["hidden", () => host.fire("visible", false), () => host.fire("visible", true)],
-    ["inactive", () => host.fire("window-active", false), () => host.fire("window-active", true)],
-    [
-      "small",
-      () => go(host, "size"),
-      () => {
-        go(host, "size");
-        go(host, "tab-now");
-      },
-    ],
-    ["another tab", () => go(host, "tab-news"), () => go(host, "tab-now")],
-  ] as const) {
-    await stop();
-    if (way !== "small") expect((await rest(host))[0], way).toBe(0);
-    expect(await moves(), way).toBe(false);
-    await start();
+test("Given one or six things that run, Then their sign stands: no timer waits and nothing is drawn or asked for a minute, and the minutes come with the next refresh", async () => {
+  const [one] = FULL.running as unknown as Record<string, unknown>[];
+  for (const count of [1, 6]) {
+    const running = Array.from({ length: count }, (_, at) => ({ ...one, ref: `r${at}` }));
+    const host = big(dataOf({ needsYou: [], running }));
+    host.server.answer = dataOf({ needsYou: [], running });
+    host.pass(3);
     await settle();
-    expect(await moves(), `after ${way}`).toBe(true);
+    // The ring of the other signs, with three dots in it, in the ink of the words.
+    const sign = all(keyed(host.draw("ses_a"), "item-r0")).find(({ kind }) => kind === "canvas");
+    expect(sign!.props.shapes).toEqual([
+      { kind: "circle", center: [8, 8], radius: 6.5, strokeWidth: 1, stroke: "text-chrome" },
+      ...[5, 8, 11].map((x) => ({
+        kind: "circle",
+        center: [x, 8],
+        radius: 0.95,
+        fill: "text-chrome",
+      })),
+    ]);
+    const before = [host.drawn(), host.server.asked.length];
+    host.pass(60);
+    await settle();
+    expect([host.waits(), host.drawn(), host.server.asked.length]).toEqual([0, ...before]);
+    expect(shown(host)).toContain("40 min");
+    await turn(host, dataOf({ needsYou: [], running: [{ ...running[0], since: ago(41) }] }));
+    expect(shown(host)).toContain("41 min");
   }
-  // After a refresh and another session it goes on too.
-  await turn(host, dataOf({ needsYou: [], next: null }));
-  expect(await moves()).toBe(true);
-  host.pass(3, "ses_b");
-  const before = host.painted();
-  host.pass(10, "ses_b");
-  expect(host.painted()).toBe(before);
-  expect(await moves()).toBe(true);
-  host.is.reduced = true;
-  void host.fire("reduced", true);
-  expect(await moves()).toBe(false);
 });
 
 /** The app tells the size of what a ruler lies in; it does so once for each ruler. */
@@ -3201,32 +3190,40 @@ test("Given texts longer than their line, in any tab, Then each is one line with
   expect(linesIn(other, "r1")).toEqual(["whole"]);
 });
 
-test("Given a row that gets longer, Then its head and its buttons stay where they are, and the new lines come out behind a clean edge", async () => {
+test("Given a row that gets longer, Then nothing at its right moves, and its new lines come out behind a clean edge, with the button under it", async () => {
   const host = await stepped();
-  const slot = () => keyed(host.draw("ses_a"), `slot-${ASK}`);
-  const buttons = () => keyed(slot(), "does").props;
-  const before = buttons();
+  const row = () => keyed(host.draw("ses_a"), `item-${ASK}`);
+  const fold = () => keyed(row(), "fold").props;
+  const right = () => ["clear", "time", "does"].map((key) => keyed(row(), key).props);
+  const before = right();
+  // All of it is on the first line, whatever is under that.
+  expect(before[2]).toMatchObject({ h: 24, my: -4 });
   cutIn(host, ASK, 300);
   go(host, `more-${ASK}`);
   const frames: (number | undefined)[] = [];
   host.draw("ses_a");
-  frames.push(slot().props.h);
+  frames.push(fold().h);
   tellSizes(host, () => 97);
-  for (let nth = 0; nth < 60 && slot().props.h !== undefined; nth += 1) {
-    expect(slot().props.clip).toBe(true);
-    expect(slot().children[0].props.pin.top).toBe(0);
+  for (let nth = 0; nth < 60 && fold().h !== undefined; nth += 1) {
+    expect(fold().clip).toBe(true);
+    expect(keyed(row(), "all").props.pin.top).toBe(0);
+    // Not under the edge: it goes down with it.
+    expect(all(keyed(row(), "fold")).some(({ props }) => props.key === `more-${ASK}`)).toBe(false);
     await host.frame();
-    frames.push(slot().props.h);
+    frames.push(fold().h);
   }
   expect(frames[0]).toBe(49);
   expect(isRising(frames.filter((high) => high !== undefined))).toBe(true);
   expect(frames.at(-1)).toBeUndefined();
-  expect(buttons()).toEqual(before);
+  // About a third of a second.
+  expect(frames.length / 60).toBeGreaterThan(0.2);
+  expect(frames.length / 60).toBeLessThan(0.45);
+  expect(right()).toEqual(before);
   // Closed again, the long text stays until the edge is over it.
   go(host, `more-${ASK}`);
   const back: [number | undefined, string[]][] = [];
-  for (let nth = 0; nth < 60 && (nth === 0 || slot().props.h !== undefined); nth += 1) {
-    back.push([slot().props.h, linesIn(host, ASK)]);
+  for (let nth = 0; nth < 60 && (nth === 0 || fold().h !== undefined); nth += 1) {
+    back.push([fold().h, linesIn(host, ASK)]);
     tellSizes(host, () => 49);
     await host.frame();
   }
@@ -3234,6 +3231,91 @@ test("Given a row that gets longer, Then its head and its buttons stay where the
   expect(isRising(back.map(([high]) => -(high ?? 49)))).toBe(true);
   expect(back.filter(([high]) => high! > 50).every(([, lines]) => lines[0] === "whole")).toBe(true);
   expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
+});
+
+test("Given rows of any tab in any state, Then what stands at the right has the same columns in each, and the text ends well before it", async () => {
+  const own = { ...FULL.needsYou[1], item: "e9b2c3d4e5f6", session: "ses_a", due: ago(-60) };
+  const host = big(panelOf({ needsYou: [...FULL.needsYou, own], expired: EARLIER }));
+  /** By row: the names and the least widths of its columns, and how far the text is from them. */
+  const columns = (): string[] =>
+    all(host.draw("ses_a")).flatMap((row) => {
+      if (row.props.role !== "listitem") return [];
+      const cells = all(row).filter(({ props }) => props.key?.startsWith("cell-"));
+      if (cells.length === 0) return [];
+      const place = ({ props, children }: Node) =>
+        [props.minW, props.ml, props.mr, ...children[0].children.map(({ text }) => text)].join(" ");
+      const time = keyed(row, "time").props;
+      expect(keyed(row, "clear").props.w).toBeGreaterThanOrEqual(28);
+      return [[time.minW, time.pr, ...cells.map(place)].join(" | ")];
+    });
+  go(host, "item-hidden");
+  await settle(host);
+  const [first, ...others] = columns();
+  expect(first).toStartWith("56 | 16 | 84 ");
+  expect(others).toHaveLength(4);
+  press(host.draw("ses_a"), "Agree");
+  await settle(host);
+  others.push(...columns());
+  go(host, "tab-news");
+  others.push(...columns());
+  expect(others).toHaveLength(11);
+  expect(new Set(others)).toEqual(new Set([first]));
+  // Narrow, the text has the room of the time, and only the names of its own tab keep theirs free.
+  host.size({ width: 420 });
+  go(host, "tab-needs");
+  expect(keyed(host.draw("ses_a"), "time")).toBeUndefined();
+  expect(placesIn(host, ASK)[0]).toBe("Edit/Reply/Agree/Done/Still open");
+});
+
+test("Given a question that was asked before, Then it is quiet until the pointer or the keyboard is in its row, and nothing in it moves then", async () => {
+  const host = big(panelOf({ needsYou: FULL.needsYou, expired: EARLIER }));
+  go(host, "item-hidden");
+  await settle(host);
+  const row = keyed(host.draw("ses_a"), "item-earlier-e1b2c3d4e5f6");
+  const lit = all(row).filter(({ props }) => props.revealOnHover === true);
+  // Only what lies in the place of something else shows then.
+  expect(lit).toHaveLength(2);
+  for (const { props } of lit) expect(props.pin).toEqual({ left: 0, right: 0, top: 0, bottom: 0 });
+  expect(keyed(row, "text").props.hoverGroupColor).toBe("text-chrome");
+  const open = keyed(host.draw("ses_a"), `item-${ASK}`);
+  expect(all(open).some(({ props }) => props.revealOnHover === true)).toBe(false);
+  expect(keyed(open, "text").props).toMatchObject({ color: "text-chrome" });
+});
+
+test("Given a theme whose quiet text is too faint, Then small text is made as strong as it takes to be read, in light and dark", async () => {
+  const light = {
+    "text-chrome": "#111111ff",
+    "text-muted": "#8c8fa1ff",
+    "text-faint": "#bcc0ccff",
+  };
+  const dark = { "text-chrome": "#ffffffff", "text-muted": "#6c7086ff", "text-faint": "#45475aff" };
+  const lightOf = (color: string): number => {
+    const parts = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16) / 255);
+    const [red, green, blue] = parts.map((part) =>
+      part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  for (const [colors, ground, isDark] of [
+    [light, "#eff1f5ff", false],
+    [dark, "#1e1e2eff", true],
+  ] as const) {
+    const host = app();
+    host.services.Theme = {
+      Current: () => ({ id: "faint" }),
+      IsDark: () => isDark,
+      Resolve: (name: string) => (colors as Record<string, string>)[name] ?? ground,
+    };
+    host.message("ses_a", panelOf({ needsYou: FULL.needsYou, expired: EARLIER }));
+    go(host, "item-hidden");
+    await settle(host);
+    const row = keyed(host.draw("ses_a"), "item-earlier-e1b2c3d4e5f6");
+    const inks = [keyed(row, "text"), keyed(row, "meta"), keyed(row, "rests").children[0]];
+    for (const { props } of inks) {
+      const [one, other] = [lightOf(props.color), lightOf(ground)].toSorted((a, b) => b - a);
+      expect((one + 0.05) / (other + 0.05)).toBeGreaterThanOrEqual(4.5);
+    }
+  }
 });
 
 test("Given a helper at work, When its row is pressed, Then its chat opens; a row without a chat does nothing and does not light up", () => {
@@ -3289,6 +3371,32 @@ const EARLIER = [
 const panelOf = (more: State) =>
   panelData(root, { state: { ...FULL, ...more } as CatchUp, locale: "en", here: "ses_a" })!;
 
+test("Given any language, Then the data name every button that a row can get, and a time of another day is a short date", () => {
+  const due = { ...FULL.needsYou[1], session: "ses_a", due: ago(-60) };
+  const old = { ...EARLIER[0], at: ago(3 * 24 * 60) };
+  for (const [locale, day] of [
+    ["en", "Mar 1"],
+    ["es", "1 mar"],
+    ["pt", "1 mar"],
+  ]) {
+    const { workitCatchUp: data } = panelData(root, {
+      state: { ...FULL, needsYou: [FULL.needsYou[0], due], expired: [old] } as unknown as CatchUp,
+      locale,
+      here: "ses_a",
+    })!;
+    const rows = data.tabs.flatMap(({ items }) =>
+      items.flatMap((item) => [item, ...(item.inside ?? [])]),
+    );
+    const buttons = rows.flatMap(({ acts = [], does = [] }) =>
+      [...acts, ...does].map(({ label }) => label),
+    );
+    expect(new Set(buttons).size).toBeGreaterThan(6);
+    const named = new Set([...data.names.main, ...data.names.last]);
+    expect(buttons.filter((label) => !named.has(label))).toEqual([]);
+    expect(rows.find(({ id }) => id === `earlier-${old.item}`)!.meta).toBe(day);
+  }
+});
+
 test("Given questions that the agent did not ask again, Then a press unfolds only those it had listed, the newest first, with a button that opens one again and one that ends it", async () => {
   const host = big(panelOf({ needsYou: [], expired: EARLIER }));
   go(host, "tab-needs");
@@ -3300,9 +3408,9 @@ test("Given questions that the agent did not ask again, Then a press unfolds onl
   hidden().onPress();
   await settle(host);
   expect(shown(host)).toMatch(
-    /^Nothing needs you \| 2 earlier questions, not asked again \| Which port\? \| Still open \| Done \| [\d: -]+ \| Which font\? \| Inter \| Still open \| Done \| [\d: -]+ \| Needs you \| Now/u,
+    /^Nothing needs you \| 2 earlier questions, not asked again \| Which port\? \| [\w: ]+ \| Still open \| Done \| Which font\? \| Inter \| [\w: ]+ \| Still open \| Done \| Needs you \| Now/u,
   );
-  expect(buttonsIn(host, "earlier-e3b2c3d4e5f6")).toEqual(["raised Still open", "plain Done"]);
+  expect(buttonsIn(host, "earlier-e3b2c3d4e5f6")).toEqual(["quiet Still open", "plain Done"]);
   // It stays unfolded over a refresh, and is not lit.
   await turn(host, panelOf({ needsYou: [], expired: EARLIER, running: [] }));
   expect(shown(host)).toContain("Which font?");
@@ -4121,11 +4229,11 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "a828bee10301ee7963a6b2d333f29031807f49df0edc199608340ef859d945dc";
+const HASH = "c9a8c63f06005cb810a56adedb440bbd892324ab00e606d9048e53d6a89537c5";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
-  expect(files).toEqual(["icons", "icons/go.svg", "icons/run.svg", "init.js", "plugin.toml"]);
+  expect(files).toEqual(["icons", "icons/go.svg", "init.js", "plugin.toml"]);
   const hash = createHash("sha256");
   for (const file of files.slice(1)) hash.update(readFileSync(path.join(PART, file), "utf8"));
   expect(hash.digest("hex")).toBe(HASH);

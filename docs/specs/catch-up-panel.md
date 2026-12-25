@@ -27,8 +27,11 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   what was answered goes, what is new comes, counted since the same absence. The part also asks when the person opens the panel or a tab 30 s or more after the last answer. The same data again draws nothing. A hidden window asks when it is seen again, and each window when its server comes back (`Server.Connected`; no answer yet: four tries, 5 s apart).
   **Not by the app's `busy`:** a session whose subagents run stays busy after its own turn ended (seen 2026-12-25 in 2.6.7: `session.execution.succeeded` came, `Sessions.Changed` said `busy: true` for as long as they ran), so 4.2.0 stood still for that time.
 - **Every row has a sign**, never a gap. One that only says something (`quiet`: "Nothing needs you", "6 earlier questions, not asked again", what waits in another session, how many more) has muted words, no Agree or Reply, is not counted and does not roll.
-  A row lights up under the pointer only when a press on it does something. For the keyboard its stop is the arrow at its right: a row that takes the keyboard itself keeps it from the buttons inside.
-- **One line each.** Every text, a recommendation too, is one line at first. Where something is cut, "Show more" stands at the end of the first line; the text opens downwards from under a clean edge, "Show less" is in the same place, and sign and buttons stay where they are. The data has the text as
+  A row lights up under the pointer only when a press on it does something, or when it is quiet without the pointer (below). For the keyboard its stop is the arrow at its right: a row that takes the keyboard itself keeps it from the buttons inside.
+- **One grid for all rows of all tabs** (`COLUMNS` in `init.js`). Sign 16, 10 free, the text; it ends 28 points before what stands at the right, open or closed. There, all on the first line: the time (56, 16 of them free before the button), the main button (84) and the second one, whose words end at the right edge. A column is as wide as the widest name that can stand in it in this language, in any tab (`names` in the data), and stays free where a row has nothing for it, so nothing moves when one state follows another.
+  A row without buttons has its time, link and arrow there, 8 apart, up to the same edge. A row inside another starts where the text of that one starts. A time of another day is its date ("Dec 24").
+- **What waits is strong, what was asked before is quiet**: muted words, its recommendation and time fainter, both buttons plain. While the pointer or the keyboard is in the row, its words and "Still open" look as in an open row and the row is lit; nothing in it moves. Quiet text is made stronger in a theme where it has less than 4.8:1 (`ink`), so that it keeps 4.5:1 on the lit row.
+- **One line each.** Every text, a recommendation too, is one line at first. Where something is cut, "Show more" stands under the texts, small and faint; the texts open downwards from under a clean edge in about 0.3 s, "Show less" goes down with it, and sign, time and buttons stay where they are. The data has the text as
   Workit keeps it (questions 300 letters, recommendations 160). What is open stays open over a refresh, and is closed after a restart. An unseen copy of the text on one line tells whether it is cut.
 - **A helper's chat.** A press on a row of Now, or Enter on its arrow, opens the chat of the helper at work on it (`Tabs.Open`); Escape or "Main session" leads back. Which one that is, says the newest step on the piece's branch: a helper writes as `<lead>:<its session>`. Before its first step,
   for a background command and for a check that the agent runs itself there is no chat, so no arrow, and nothing lights up.
@@ -67,8 +70,7 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
 - **No typed word is lost.** The row of an open field stays, as it was, whatever a refresh brings, and also when its question was closed elsewhere; the reply still goes with it. The field asks for the keyboard until it has it (the first time the app gave it late, and the words went into the message box, and takes it back when the message box gets it without a press, or when it is lost within a second after new data). It is emptied only when its card is in the
   message: refused, since another window has an answer there or the box takes no card, the words stay and a line says why. If it closes in another way (a press beside it, fold, another tab, session or page, a closed window) the words are kept with the question, over a restart too, and are there at the next Reply; the row stays as long as they do. Escape drops them.
   They go to the app's store after half a second without a key, and the app writes that to the disk later: of an app that was killed, words typed 3 s before were there and those of the last second were not. Two windows with words for one question keep both. A test runs random orders of all this and looks for each word and for a second answer.
-- **One look for the buttons of all rows and tabs.** The main one is raised as Agree is (Edit, Keep as rule, and Reply where nothing is recommended), the next one plain as Reply is. What takes something back (Take back, Undo, Drop: `undo` in the data) is always plain, also alone.
-  Each stands in a column as wide as its widest name, so nothing jumps when Agree and Reply become Edit and Take back.
+- **One look for the buttons of all rows and tabs.** The main one is raised as Agree is (Edit, Keep as rule, and Reply where nothing is recommended) and stands in the first column, the next one is plain as Reply is and stands in the second. What takes something back (Take back, Undo, Drop: `undo` in the data) is always plain and in the second, also alone.
 - **What the app keeps is read with care.** Its stores outlive the part's files, and those in memory outlive an update in a window that stays open. Each value has the number of its form (`FORM` in `init.js`; small or not is a yes or no without one) and is looked at when it is read, the panel's data by `readPanel` like those of the server part. What is broken or has a newer form counts
   as empty and is asked for anew; 4.2.0 wrote no number, and what it left is read. The person's words are kept from any form as long as they can be read. A part that throws while it is drawn shows a plain bar, "Restart the app to see the panel". Seen 2026-12-25: without this the panel was gone after an update until the app was restarted, since the words of 4.2.0's data lacked new ones.
 - **Several windows.** Each has a message box of its own for a session, so a mark names the windows that may have its card, and only those end it: by the message, an empty box, the card taken out, or by closing, since a
@@ -85,7 +87,7 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
 - **Links.** A point shows its pull request (`#214`) or, once a release has its merge commit, the version (`2.3.0`); its state is in the tooltip, a press opens the browser.
   Only from the ledger: the address as the forge gave it when the PR was opened, or that of another PR of the same repository with the recorded number.
   Never from an agent's words. An origin by a name of `~/.ssh/config` counts as the host it stands for. The server part drops an address on another host than the origin's; the window part opens only `http(s)` that starts with that host.
-- **Narrow windows** (under 560 points): the tabs are closer, their row scrolls, the time away is left out and nothing rolls.
+- **Narrow windows** (under 560 points): the tabs are closer, their row scrolls, the time away is left out and nothing rolls. The text gets the room first: a row with buttons has no time, the text ends 8 points before them, and the columns are as wide as the names of this tab ask for. At 420 points that leaves about 20 letters or more in Needs you, also in Spanish; a noted rule, whose buttons have the longest names, has fewer.
 - **Colors** are names of the app's theme, all of them; a test reads the files. Times and counts have `text-muted`: 6.1:1 or more in OpenCode's own theme (`text-faint` had 2.7 to 3.9), 4.2:1 or more in Catppuccin. **Reduced motion**: nothing glides, rolls or fades, and no frame is asked for; a long text goes on in steps.
 
 ## The data it accepts
@@ -99,6 +101,7 @@ part's files.
 | `title`, `away` | the sentence on the absence, and what stands at the end of the bar; `away` may be empty |
 | `words` | the labels that `WORDS` in `init.js` names, all needed |
 | `hosts[]` | what a link must start with, each `https://<host>/`: the forge of the origin, and the issue tracker that Workit's configuration names, when there are requests; empty: no links |
+| `names` | if wanted: every name that can stand on the main button (`main`) and on the second one (`last`) |
 | `tabs[]` | `id`, `name`, `none` (what stands there without items), `items`, `roll`; if wanted `count` (any text), and `first` with `more`: so many items at first, the others behind a button that says `more` |
 | `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`; none or any other has the ring of `open`), `quiet` (it only says something), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `does`, `chat` (the session that a press opens), `inside` (items that a press shows under it), `quote` |
 | `does[]` | `label`, `how` (`open`, `done`, `later`), `item` (the whole id): a button that writes at once; the first one is raised |
@@ -117,9 +120,8 @@ The server part makes the tab of the requests from `PersonRequest[]` (`catch-up-
 | Rows that unfold | not in the prototype: one edge goes over all of them | each for itself, they lay over each other for some frames |
 | The arrow of a row that opens a chat moves 2 points under the pointer | it only gets darker | the app gives no event for one row that costs nothing at rest |
 | Springs, two edges of the light, rows that come and go | the same, with the same springs, in own frames of the part | tried: `layout: true` and `matchedCrop` jump, `matched` has one edge and is drawn over the words, `enter` moves 8 points. Only while something changes |
-| The sign of what runs moves smoothly, all the time | in 3 steps a second, as long as it can be seen | each step is a redraw of the window, whatever draws it ([cost](#what-it-costs)) |
+| The sign of what runs moves smoothly, all the time | it stands: the ring with three dots in it | each step is a redraw of the window, whatever draws it ([cost](#what-it-costs)) |
 | The texts roll for ever, each 3.8 s | one round so, then the bar rests until something new comes | it stands there all day ([cost](#what-it-costs)) |
-| Reply and the small buttons in weak ink | strong ink | the app's own ghost button; it takes no color |
 | "In work" is half full at the right | at the left | so it is in the app's own todo list |
 | Only questions can be answered | every point has a sign for a reply, on hover | the panel before had it, and it was asked for on the same day |
 | "Noted from what you wrote" | "Noted from the conversation: rule" | a summary may also hold what a page said |
@@ -132,7 +134,7 @@ Each line was seen in an isolated OpenCode Desktop 2.6.7 on 2026-12-25, frame by
 | Sign or movement | When it is seen | Moves | For how long |
 | --- | --- | --- | --- |
 | Open ring, half-full ring, done, trouble | in every list | no, as in the app's own list | |
-| Running: a grid of dots | Now, big, something runs | yes, 3 steps a second, one round in 2 s | as long as it can be seen; it rests small, on another tab or page, in a hidden window or one that is not active, and with reduced motion |
+| Running: the ring with three dots in it | Now, big, something runs | no: it would draw the window as long as something runs, up to 9% of a core | |
 | The light: its front edge runs ahead, the other one follows | another tab | yes | 0.5 s |
 | The content slides in from the side of its tab, 18 points; it can be read from its first frame | another tab | yes | 0.6 s |
 | A row makes its room and slides in, lit | something new, also at a refresh | yes | 0.6 s, lit for 1.5 s |
@@ -140,7 +142,8 @@ Each line was seen in an isolated OpenCode Desktop 2.6.7 on 2026-12-25, frame by
 | A number leaves upwards for more, downwards for less; the new one is lit | an answer, a refresh | yes | 0.9 s, lit for 1.3 s |
 | The ring fills, the line runs through the words, the buttons come | Agree | yes | 0.3 to 0.6 s |
 | Sign, line and buttons go over | Reply, Edit, Take back | yes | the same |
-| The edge goes over a text, or over the rows that unfold | Show more, Show less, a row with others inside | yes | 0.6 s |
+| The edge goes over a text | Show more, Show less | yes | 0.3 s |
+| The edge goes over the rows that unfold | a row with others inside | yes | 0.6 s |
 | Fold and unfold: the height, the arrow, the rows from below | the arrow, Escape, a tab of the small bar | yes | 0.6 s |
 | The next text comes | small, one round, and what is new | yes | 0.4 s |
 | A long text goes by | the same | yes | by its length |
@@ -164,6 +167,7 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | Reduced motion | yes | `App.ReducedMotion()` (the system's or the app's setting) and `ReducedMotionChanged`; the app stops `loop` itself |
 | The window is hidden | yes | `App.VisibilityChanged` |
 | The pointer is on it | yes | `onHover` |
+| Another look of a row while the pointer or the keyboard is in it | yes | without an event: `hoverGroupColor` for a text, `revealOnHover` for a box laid over another one. Found: both also react to the keyboard's focus, and a hidden button still takes it |
 | The keyboard is on it | **no** | no event. The app sometimes scrolls a scroll box to what gets the keyboard, which is no sign to build on: on a fresh start it did not. Keys that are pressed there arrive (`keys`, `onKey`) |
 | A value over restarts | yes | `Store.Value`, named under `[[stores]]`; asks for no capability |
 | Tabs | in part | `ui.tabs` has a framed track and boxed counts, takes no other look, and tells no press on the tab that is chosen (a box around it gets that). No role `tablist` for own rows |
@@ -192,8 +196,8 @@ CPU of the whole app on one core, 12 s each, drawn by software in a virtual disp
 
 ### What it costs
 
-The budget: at rest (nothing changes, nothing runs, or the window is hidden or not active) no timer, no drawing and no question to the server part, and nothing goes on after the last frame of a movement; a test counts all of them over 10 s after each kind of change. Only the sign of
-what runs may go on, for at most 5% of a core. It is drawn dots, with one timer for all rows.
+The budget: at rest (nothing changes, or the window is hidden or not active) no timer, no drawing and no question to the server part, and nothing goes on after the last frame of a movement; a test counts all of them over 10 s after each kind of change. That holds
+with running rows too: their sign stands, and their minutes come with the next refresh.
 
 Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual display without a graphics card, on a busy machine. "Drawing" is what the software renderer takes there, which on a computer with one is the card's work. "Before" is the panel of #1402, with own signs and the renewal but without these movements; both ran one after the other on the same rows.
 
@@ -201,7 +205,7 @@ Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual di
 | --- | --- | --- |
 | At rest, big | 0.5 + 0.0 | 0.7 + 0.0, no frame but the caret's |
 | Small, after the first round | 0.4 to 0.6 + 1.2 to 2.5 | nothing above the app without the panel: three times 60 s with 0 + 0, 0 + 0 and 0.03 + 0.23, without 0 + 0, 0 + 0 and 0.07 + 0.37 |
-| Something runs | 3.8 + 21.6 | 2.9 to 3.3 + 0.8 to 1.1, with messages in the session or without |
+| Now, with 1 and with 6 running rows (still sign) | 3.8 + 21.6 | as the app without the panel, 60 s each: 0 + 0 at rest; in the minute after the app starts, whose caret blinks, 0.3 + 4.9 and 0.4 + 5.7, without the panel 0.3 + 4.3 |
 
 | One movement, ms of a core in all, and frames | Before: app + drawing | Now: app + drawing |
 | --- | --- | --- |
@@ -213,10 +217,7 @@ Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual di
 
 - **A movement costs 5 to 8 times as much of the app's own time as the jump it replaces**, except to fold: a third of a second of one core for each, and nothing after it. It is the frames that cost, about 16 ms of the app's own time each here. A computer with time to spare draws more of them, up to 60 a second, and then a movement costs more.
 - **The small bar** rests after one round. While it went on all day it took 1.5 + 7.5, with texts of 8 s.
-- **3 steps a second** and not the 5 to 8 of the app's look: more goes over the budget.
-- **Dots, and no picture.** The sign was a picture that got new pixels (`Images.UpdateRgba`): then the app draws its whole window in each step, 44 to 72 ms for a frame, as long as something runs, whether the session has messages or not. Drawn as shapes, in the same steps, a frame takes 0 to 3 ms. In the first minute after
-  the app starts, and while the caret blinks, every frame is dearer, whatever is drawn.
-- The app's own sign of its subagents asks for no frames on this display, so what both cost together on a graphics card was not measured. Where it does, the window draws anyway and a step comes with one of its frames.
+- **The sign of what runs stands.** Until 2026-12-25 it was a grid of dots that lit up in 3 steps a second: 2.9 to 3.3% of a core for the app and 0.8 to 1.1 for the drawing in the measurement here, up to 9% in the release test, all the time that something ran.
 - **A refresh** takes the server part 70 to 170 ms with a ledger of 40 MB, on a busy machine. Open items changed at a median of 3 and at most 19 times an hour in 35 hours of real work, and each end of a run adds one. One whose data is the same draws nothing.
 
 Tried live with a scripted provider, from an isolated profile, with the packed plugin: a real absence, `/workit-catch-up` (no request to the model), a merged pull request
