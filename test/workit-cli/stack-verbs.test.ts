@@ -2806,7 +2806,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 // #1398: git merges these two without a conflict, the new entry under the release.
-test("stack sync: a changelog its merge is not sure of stops with the rebase in progress and the file unmerged, naming the line, the entry and the fix", async () => {
+const unsureStack = async () => {
   const forge = setup("github");
   await plan(forge);
   const log = (release: string, ...entries: string[]) =>
@@ -2817,25 +2817,57 @@ test("stack sync: a changelog its merge is not sure of stops with the rebase in 
       forge.git("add", "CHANGELOG.md");
       forge.git("commit", "-qm", "docs: changelog");
     });
-  const sync = () => run(["stack", "sync", "--local", "--json"], forge.cwd);
+  const sync = (...more: string[]) =>
+    run(["stack", "sync", "--local", "--json", ...more], forge.cwd);
   commitLog("feature/a", log("", "alpha", "beta", "gamma", "delta"));
   expect((await sync()).code).toBe(0);
   commitLog("feature/b", log("", "alpha", "beta, better", "gamma", "delta", "brand new"));
   expect((await sync()).code).toBe(0);
   commitLog("feature/a", log("## [1.0.0] - 2026-01-01\n\n", "alpha", "beta", "gamma", "delta"));
+  const stopped = await sync();
+  expect(stopped.code, stopped.stdout).toBe(3);
+  return { forge, sync, stopped: stopped.json() };
+};
+const STACK_RIGHT =
+  "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- beta, better\n- brand new\n\n## [1.0.0] - 2026-01-01\n\n### Fixed\n\n- alpha\n- beta\n- gamma\n- delta\n";
 
-  const result = await sync();
-  expect(result.code, result.stdout).toBe(3);
-  const json = result.json();
-  expect(json.data.conflict).toBe("feature/b");
-  expect(json.error).toContain("Workit's merge would lose or repeat the line");
-  expect(json.error).toContain('"brand new"');
-  expect(json.error).toContain("workit changelog check --fix");
-  const unmerged = spawnSync("git", ["diff", "--name-only", "--diff-filter=U"], {
-    cwd: json.data.worktree,
-    encoding: "utf8",
-    timeout: 30_000,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  expect(unmerged.stdout).toBe("CHANGELOG.md\n");
+test("stack sync: a changelog its merge is not sure of stops naming the line and the entry, sync refuses while it is wrong, and what is printed ends with a right changelog", async () => {
+  const { forge, sync, stopped } = await unsureStack();
+  const { worktree } = stopped.data;
+  expect(stopped.data.conflict).toBe("feature/b");
+  expect(stopped.error).toContain("Workit's merge would lose or repeat the line");
+  expect(stopped.error).toContain('"brand new"');
+  const mend = `workit changelog check --fix --cwd ${worktree}`;
+  expect(stopped.unblock).toStartWith(`${mend}  # then: workit stack sync --local; or `);
+
+  // Added without a look: sync does not go on.
+  spawnSync("git", ["add", "CHANGELOG.md"], { cwd: worktree, timeout: 30_000 });
+  const refused = await sync();
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain('"brand new" is under [1.0.0], Fixed');
+  expect(refused.json().unblock).toStartWith(mend);
+
+  const mended = await run(mend.split(" ").slice(1), forge.cwd);
+  expect(mended.stdout, mended.stderr).toContain("next: workit stack sync");
+  // The rebase goes on without an editor; the change is another one, as after any resolved stop.
+  const changed = await sync();
+  expect(changed.json().data, changed.stdout).toMatchObject({ reason: "content_changed" });
+  const forced = await sync("--force", "feature/b");
+  expect(forced.code, forced.stdout).toBe(0);
+  expect(forge.git("show", "feature/b:CHANGELOG.md")).toBe(STACK_RIGHT.trim());
+});
+
+test("stack sync: given a restack finished by plain git with the entry still in the release, Then sync refuses also with --force and its undo leads back to the stop", async () => {
+  const { forge, sync, stopped } = await unsureStack();
+  const old = forge.git("rev-parse", "feature/b");
+  const inside = (...args: string[]) =>
+    spawnSync("git", args, { cwd: stopped.data.worktree, encoding: "utf8", timeout: 30_000 });
+  inside("add", "CHANGELOG.md");
+  inside("-c", "core.editor=true", "rebase", "--continue");
+  expect(forge.git("rev-parse", "feature/b")).not.toBe(old);
+  const refused = await sync("--force", "feature/b");
+  expect(refused.code).toBe(3);
+  expect(refused.json().data.reason).toBe("changelog_misplaced");
+  expect(refused.json().error).toContain('"brand new" is under [1.0.0], Fixed');
+  expect(refused.json().unblock).toContain(old);
 });

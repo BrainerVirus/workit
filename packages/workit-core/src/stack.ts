@@ -44,6 +44,13 @@ import { requireGrant, type GrantDecision } from "./autonomy";
 import { pushTarget } from "./core/remotes";
 import { isProtectedTarget } from "./core/branch";
 import { gitKeepingChangelog } from "./core/changelog-merge";
+import {
+  changelogsAtStop,
+  mendCommand,
+  sideFindingLine,
+  stoppedChangelogs,
+  wrongBetween,
+} from "./core/changelog-sides";
 import { dropRef, pruneStale } from "./core/cleanup";
 import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
 import {
@@ -369,7 +376,7 @@ function gitRestack(
         ok: false,
         conflict: true,
         worktree: dir,
-        error: [firstLine(run), ...unsure].join("\n"),
+        error: [firstLine(run), ...unsure.map(({ why }) => why)].join("\n"),
       };
     if (!owner) gitRun(cwd, ["worktree", "remove", "--force", dir]);
     return { ok: false, conflict: false, worktree: dir, error: firstLine(run) };
@@ -384,6 +391,61 @@ function gitRestack(
         worktree: dir,
         error: `${input.branch} vanished`,
       };
+}
+
+/** Whether the rebase stopped in `dir` is one that `stack sync` began. */
+export function restackStopped(dir: string): boolean {
+  const branch = rebasingBranch(dir);
+  const stacks = branch ? listStacks(dir) : null;
+  return Boolean(
+    stacks?.ok &&
+    stacks.data.some((stack) =>
+      stack.branches.some((one) => one.pendingRestack && `refs/heads/${one.branch}` === branch),
+    ),
+  );
+}
+
+type StoppedRestack = { files: string[]; error: string; unblock: string };
+
+/**
+ * What a restack stopped in `dir` still needs, when a changelog is part of the
+ * stop: the command that mends it, or the files a person resolves. `files` is
+ * empty when nothing is left and sync can go on. Null without a changelog.
+ */
+function stoppedRestack(dir: string, sync: string): StoppedRestack | null {
+  const changelogs = changelogsAtStop(dir);
+  if (!changelogs.length) return null;
+  const wrong = stoppedChangelogs(dir);
+  const others = gitRun(dir, ["diff", "--name-only", "-z", "--diff-filter=U"])
+    .stdout.split("\0")
+    .filter((file) => file && !changelogs.includes(file));
+  const byHand = [...wrong.filter((one) => !one.mendable).map(({ file }) => file), ...others];
+  const steps = [
+    ...wrong.filter((one) => one.mendable).map(({ file }) => mendCommand(dir, file, true)),
+    ...(byHand.length
+      ? [`resolve ${byHand.join(", ")} in ${dir}, git -C ${dir} add ${byHand.join(" ")}`]
+      : []),
+    sync,
+  ];
+  return {
+    files: [...wrong.map(({ file }) => file), ...others],
+    error: wrong
+      .flatMap(({ file, findings }) => findings.map((one) => sideFindingLine(file, one)))
+      .join("\n"),
+    unblock: `${steps[0]}  # ${steps.length > 1 ? `then: ${steps.slice(1).join(", then ")}; ` : ""}or git -C ${dir} rebase --abort`,
+  };
+}
+
+/** Goes on with a restack whose changelogs are right, by the driver's rules for the later commits too. */
+function resumeRestack(dir: string): { ok: true } | { ok: false; error: string } {
+  const added = gitRun(dir, ["add", "--", ...changelogsAtStop(dir).map((file) => `:/${file}`)]);
+  if (!added.ok) return { ok: false, error: firstLine(added) };
+  const go = (config: string[]) =>
+    gitRun(dir, [...config, "rebase", "--continue"], stackDeps.rebaseTimeoutMs);
+  const { run, unsure } = gitKeepingChangelog(dir, go, go);
+  return run.ok
+    ? { ok: true }
+    : { ok: false, error: [firstLine(run), ...unsure.map(({ why }) => why)].join("\n") };
 }
 
 /** Remove temporary sync worktrees that are clean and not mid-rebase. */
@@ -2296,11 +2358,37 @@ export function syncStack(
 
   let parent = { name: stack.trunk, tip: trunkSha as string | null };
   let processed = 0;
+  const syncAgain = `workit stack sync${options.publish ? "" : " --local"}`;
   for (const entry of stack.branches) {
     if (entry.merged) continue;
     if (options.limit !== undefined && processed >= options.limit) break;
     processed += 1;
     touchStackLock();
+    // A restack that a changelog stopped goes on here, once that is right (#1404).
+    const wasStopped = Boolean(entry.pendingRestack);
+    const at = wasStopped && !options.dryRun ? worktreeOf(cwd, entry.branch) : null;
+    const left = at && rebaseInProgress(at) ? stoppedRestack(at, syncAgain) : null;
+    if (at && left) {
+      const failed = (error: string, way: StoppedRestack | null) =>
+        stackFail(
+          "blocked",
+          `conflict restacking ${entry.branch} onto ${parent.name}: ${error}`,
+          way?.unblock ??
+            `resolve the conflicts in ${at}, git rebase --continue, then workit stack sync  # or git rebase --abort`,
+          { conflict: entry.branch, worktree: at, progress: outcome },
+        );
+      if (left.files.length)
+        return failed(
+          [`${left.files.join(", ")} is not resolved in ${at}`, left.error]
+            .filter(Boolean)
+            .join("\n"),
+          left,
+        );
+      const resumed = resumeRestack(at);
+      touchStackLock();
+      if (!resumed.ok) return failed(resumed.error, stoppedRestack(at, syncAgain));
+      pruneScratch(cwd);
+    }
     const tip = branchTip(cwd, entry.branch);
     if (!tip)
       return stackFail(
@@ -2400,7 +2488,8 @@ export function syncStack(
             ? stackFail(
                 "blocked",
                 `conflict restacking ${entry.branch} onto ${parent.name}: ${rebased.error}`,
-                `resolve the conflicts in ${rebased.worktree}, git rebase --continue, then workit stack sync  # or git rebase --abort`,
+                stoppedRestack(rebased.worktree, syncAgain)?.unblock ??
+                  `resolve the conflicts in ${rebased.worktree}, git rebase --continue, then workit stack sync  # or git rebase --abort`,
                 {
                   conflict: entry.branch,
                   worktree: rebased.worktree,
@@ -2433,6 +2522,23 @@ export function syncStack(
           : null;
       let forced = false;
       if (check && parentTip) {
+        // Finished by hand after a stop: nothing else has looked at the changelog.
+        const wrong = wasStopped
+          ? wrongBetween(cwd, { base: check.from, ours: parentTip, theirs: check.tip, rev: newTip })
+          : [];
+        if (wrong.length) {
+          outcome.steps.push(step);
+          const written = writeStack(cwd, stack);
+          if (!written.ok) return written;
+          return stackFail(
+            "blocked",
+            `changelog_misplaced: the changelog of ${entry.branch} on ${parent.name} is not right; nothing was pushed\n${wrong
+              .flatMap(({ file, findings }) => findings.map((one) => sideFindingLine(file, one)))
+              .join("\n")}`,
+            `${undoRestack(cwd, entry.branch, newTip, check.tip)}  # then: ${syncAgain}, which stops there again and names what mends it`,
+            { reason: "changelog_misplaced", branch: entry.branch, progress: outcome },
+          );
+        }
         const before = {
           d: diffHash(cwd, check.from, check.tip),
           commits: commitCount(cwd, check.from, check.tip),

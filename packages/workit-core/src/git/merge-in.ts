@@ -9,7 +9,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isProtectedTarget } from "../core/branch";
-import { gitKeepingChangelog } from "../core/changelog-merge";
+import { CONFLICT_MARKERS, gitKeepingChangelog } from "../core/changelog-merge";
+import { mendCommand, sideFindingLine, stoppedChangelogs } from "../core/changelog-sides";
 import type { LedgerActor } from "../ledger";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { defaultBase } from "./default-base";
@@ -107,6 +108,26 @@ const conflictedPaths = (cwd: string): string[] =>
     .stdout.split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
+
+/**
+ * What to do at a stop, the command first: Workit mends a changelog it can
+ * mend, a person resolves the rest, and `--continue` checks both.
+ */
+function wayOn(
+  cwd: string,
+  conflicts: readonly string[],
+  unsure: readonly string[],
+  undo: string,
+): string {
+  const stopped = stoppedChangelogs(cwd);
+  const mends = new Set(stopped.filter(({ mendable }) => mendable).map(({ file }) => file));
+  const right = new Set(unsure.filter((file) => !stopped.some((one) => one.file === file)));
+  const byHand = conflicts.filter((file) => !mends.has(file) && !right.has(file));
+  const [first, ...then] = [...[...mends].map((file) => mendCommand(cwd, file)), CONTINUE];
+  return byHand.length
+    ? `resolve ${byHand.join(", ")} (no conflict markers left), then ${[first, ...then].join(", then ")}  # or ${undo}`
+    : `${first}  # ${then.length ? `then: ${then.join(", then ")}; ` : ""}or ${undo}`;
+}
 
 /** The next push: plain once the branch is on its push remote, else with an upstream. */
 const nextPush = (cwd: string, branch: string): string => {
@@ -243,8 +264,13 @@ export function mergeIn(
       return {
         ok: false,
         code: "failed",
-        error: `merge_conflict: merging ${base} (${short(baseSha)}) into ${branch} conflicts in ${conflicts.join(", ")}; the merge is in progress${unsure.map((why) => `\n${why}`).join("")}`,
-        unblock: `resolve ${conflicts.join(", ")} (no conflict markers left), then ${CONTINUE}  # or ${ABORT} to return ${branch} to ${short(previous)}`,
+        error: `merge_conflict: merging ${base} (${short(baseSha)}) into ${branch} conflicts in ${conflicts.join(", ")}; the merge is in progress${unsure.map(({ why }) => `\n${why}`).join("")}`,
+        unblock: wayOn(
+          cwd,
+          conflicts,
+          unsure.map(({ file }) => file),
+          `${ABORT} to return ${branch} to ${short(previous)}`,
+        ),
         conflicts,
       };
     if (inProgress) git(cwd, ["merge", "--abort"]);
@@ -275,9 +301,6 @@ function mergeMessage(cwd: string): string | null {
   }
 }
 
-/** Conflict markers git writes, at the start of a line. */
-const MARKERS = /^(?:<{7}|>{7})(?: |$)|^={7}$/mu;
-
 /** `workit git merge --continue`: stage the resolved paths and commit the merge. */
 export function continueMerge(
   cwd: string,
@@ -299,7 +322,7 @@ export function continueMerge(
   const unmerged = conflictedPaths(cwd);
   const marked = unmerged.filter((file) => {
     try {
-      return MARKERS.test(readFileSync(path.join(top, file), "utf8"));
+      return CONFLICT_MARKERS.test(readFileSync(path.join(top, file), "utf8"));
     } catch {
       return false;
     }
@@ -312,6 +335,29 @@ export function continueMerge(
       unblock: `resolve ${marked.join(", ")}, then ${CONTINUE}  # or ${ABORT}`,
       conflicts: marked,
     };
+  const wrong = stoppedChangelogs(cwd);
+  if (wrong.length) {
+    const files = wrong.map(({ file }) => file).join(", ");
+    const [first, ...more] = wrong
+      .filter(({ mendable }) => mendable)
+      .map(({ file }) => mendCommand(cwd, file));
+    return {
+      ok: false,
+      code: "failed",
+      error: `merge_conflict: ${files} would not be right, so nothing was committed; the merge is in progress\n${wrong
+        .flatMap(({ file, findings, marked: open }) =>
+          open
+            ? [`${file} still holds conflict markers`]
+            : findings.map((one) => sideFindingLine(file, one)),
+        )
+        .join("\n")}`,
+      unblock:
+        more.length || !first || wrong.some(({ mendable }) => !mendable)
+          ? `${[...(first ? [first, ...more] : []), ...wrong.filter(({ mendable }) => !mendable).map(({ file }) => `mend what is named in ${file}`)].join(", then ")}, then ${CONTINUE}  # or ${ABORT}`
+          : `${first}  # then: ${CONTINUE}; or ${ABORT}`,
+      conflicts: wrong.map(({ file }) => file),
+    };
+  }
   if (unmerged.length) {
     const added = git(top, ["add", "-A", "--", ...unmerged]);
     if (!added.ok) return failure("failed", `git add failed: ${gitError(added)}`);
