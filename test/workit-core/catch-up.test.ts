@@ -1024,10 +1024,16 @@ test("Given an answered item that a list left out, When the state is shown, Then
   expect(text).toContain(line);
   for (const use of ["full", "compacted", "brief"] as const)
     expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
-  for (const locale of ["es", "pt-BR"])
-    expect(JSON.stringify(personTabs(place.root, state, { locale })), locale).toContain(
-      "--expired",
+  for (const [locale, words] of [
+    ["es", "1 ya respondida, al parecer; 1 duda anterior"],
+    ["pt-BR", "1 já respondida, ao que parece; 1 dúvida anterior"],
+  ]) {
+    const panel = personTabs(place.root, state, { locale })!.tabs[0].items.at(-1)!;
+    expect(panel.text).toBe(words);
+    expect(personLines(state, wordsFor(locale)).map(({ text: each }) => each)).toContainEqual(
+      expect.stringContaining(`${words}: workit catch-up --expired`),
     );
+  }
 });
 
 test("Given a token in each kind of row, also an old one, When the catch-up is made, Then no text of it has the token: not the state, the terminal, the panel or the recap", () => {
