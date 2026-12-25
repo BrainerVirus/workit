@@ -158,6 +158,7 @@ test("Given the shipped hooks.json, When Claude reads it, Then prompt, tool and 
     Stop: [20],
     SubagentStart: [15],
     SubagentStop: [15],
+    StopFailure: [15],
   });
 });
 

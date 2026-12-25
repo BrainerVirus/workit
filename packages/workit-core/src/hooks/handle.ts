@@ -69,6 +69,7 @@ import {
   recordQuestions,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
+import { agentFailed, agentGoesOn, agentSpawned } from "./helper-agents";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, reapAtStart } from "./teardown";
@@ -660,6 +661,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "subagent.start": {
       if (workitRole(descriptor, event.agentType) === "judge")
         trackJudge(input, event.agentId, true);
+      agentGoesOn(input, event.agentId);
       seedStanding({
         ...input,
         session: {
@@ -688,14 +690,17 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         if (parked) return { kind: "deny", reason: parked, unblock: null };
         recordQuestions(input, event.questions);
       }
-      if (event.agentInput && input.host === "claude_code")
-        return spawnDecision(
+      if (event.agentInput && input.host === "claude_code") {
+        const decision = spawnDecision(
           descriptor,
           input.cwd,
           event.agentInput,
           input.permissionMode,
           input.session.id,
         );
+        if (decision.kind !== "deny") agentSpawned(input, event.agentInput);
+        return decision;
+      }
       return NONE;
     case "question.post":
       recordAnswers(input, event.questions, event.answers);
@@ -711,6 +716,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "subagent.stop":
       trackJudge(input, event.agentId, false);
       if (event.lastMessage) usageLimitOnStop(input, event.agentId, event.lastMessage);
+      if (event.isFailure && event.agentId)
+        agentFailed(input, event.agentId, event.lastMessage ?? "");
       return NONE;
     case "prompt.submit":
       return NONE;

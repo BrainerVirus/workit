@@ -6,9 +6,20 @@
 // with a lease on the PR head, then `pr merge` stops: the new head needs its
 // CI, which this call never waits for. Anything else refuses with the exact
 // commands, and nothing is pushed.
+//
+// The same way is taken when the forge would merge the changelog without a
+// conflict but put an entry under another version than the driver does (#1398).
 import { requireGrant } from "../autonomy";
 import { isChangelogPath } from "../core/changelog-gate";
-import { mergeChangelogText } from "../core/changelog-merge";
+import {
+  CHANGELOG_DRIVER,
+  forgeMisplaced,
+  headChangesChangelog,
+  holdsChangelog,
+  mergeChangelogText,
+  type ForgeChangelog,
+} from "../core/changelog-merge";
+import { enteredReleases } from "../core/changelog-roll";
 import { pushTarget } from "../core/remotes";
 import { workspaceChangelog } from "../core/workspaces";
 import { executePush, git, gitError, pushPreflight, operationInProgress } from "../git/ops";
@@ -73,7 +84,18 @@ function conflictedPaths(
 ): { ok: true; paths: string[] } | { ok: false; error: string } {
   const run = git(
     cwd,
-    ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, head],
+    [
+      // An installed driver would hide the conflict the forge sees.
+      "-c",
+      `merge.${CHANGELOG_DRIVER}.driver=git merge-file %A %O %B`,
+      "merge-tree",
+      "--write-tree",
+      "--name-only",
+      "--no-messages",
+      "-z",
+      base,
+      head,
+    ],
     { timeoutMs: GIT_TIMEOUTS.worktree },
   );
   if (run.status !== 0 && run.status !== 1) return { ok: false, error: gitError(run) };
@@ -90,7 +112,7 @@ function driverMerges(cwd: string, base: string, head: string, file: string): bo
   const [ancestor, ours, theirs] = [show(fork.stdout.trim()), show(base), show(head)];
   if (!ancestor.ok || !ours.ok || !theirs.ok) return false;
   const merged = mergeChangelogText(ancestor.stdout, ours.stdout, theirs.stdout);
-  return !("error" in merged) && merged.clean;
+  return !("error" in merged) && merged.clean && merged.lost === undefined;
 }
 
 /** The other worktree of this repository that has `branch` checked out, or null. */
@@ -105,8 +127,52 @@ function worktreeOf(cwd: string, branch: string): string | null {
   return null;
 }
 
+/**
+ * The changelogs of `head` the forge's merge would get wrong. The base is the
+ * tip the forge named, fetched only when it is not here and the PR changes a
+ * changelog, so a PR without one costs a few local reads. `ok: false` when
+ * the PR changes a changelog and the base cannot be had to compare with.
+ */
+export function misplacedByForge(
+  cwd: string,
+  resolved: ResolvedForge,
+  pr: { base: string; baseSha: string | null; head: string },
+): { ok: true; files: ForgeChangelog[] } | { ok: false; why: string; unblock: string } {
+  const { base, baseSha, head } = pr;
+  const ref = `refs/remotes/${resolved.baseRemote}/${base}`;
+  const older = resolveRef(cwd, ref);
+  if (!hasCommit(cwd, head)) fetchRefs(cwd, resolved.remote, [head]);
+  if (!hasCommit(cwd, head))
+    return older && !holdsChangelog(cwd, older)
+      ? { ok: true, files: [] }
+      : {
+          ok: false,
+          why: `the PR head ${short(head)} could not be fetched from ${resolved.remote} to see where the forge would put its changelog entries`,
+          unblock: `git fetch ${resolved.remote} ${head}`,
+        };
+  if (baseSha && hasCommit(cwd, baseSha))
+    return { ok: true, files: forgeMisplaced(cwd, baseSha, head) };
+  if (older && !headChangesChangelog(cwd, older, head)) return { ok: true, files: [] };
+  const fetched = fetchRefs(cwd, resolved.baseRemote, [`+refs/heads/${base}:${ref}`]);
+  const tip = fetched.ok ? resolveRef(cwd, ref) : null;
+  if (tip) return { ok: true, files: forgeMisplaced(cwd, tip, head) };
+  return {
+    ok: false,
+    why: `the PR changes the changelog, and ${resolved.baseRemote}/${base} could not be fetched to see where the forge would put its entries (${fetched.ok ? "no such branch" : fetched.error})`,
+    unblock: `git fetch ${resolved.baseRemote} ${base}`,
+  };
+}
+
 const isAncestor = (cwd: string, older: string, newer: string): boolean =>
   git(cwd, ["merge-base", "--is-ancestor", older, newer]).ok;
+
+/** What the forge's merge would do, in one line. */
+export const misplacedLine = (files: readonly ForgeChangelog[], base: string): string => {
+  const names = files.map(({ file }) => file).join(", ");
+  const stray = files.flatMap((one) => one.stray);
+  const more = stray.length > 1 ? ` and ${stray.length - 1} more` : "";
+  return `the forge's merge into ${base} has no conflict, but would put an entry of ${names} under the wrong heading ("${stray[0]}"${more})`;
+};
 
 export type ChangelogRebaseInput = {
   doc: PrStatusDoc;
@@ -116,6 +182,8 @@ export type ChangelogRebaseInput = {
   /** The `workit ci wait` that watches this PR. */
   ciWait: string;
   actor: LedgerActor;
+  /** The changelogs the forge would merge wrong, without a conflict; unset for a conflict. */
+  misplaced?: readonly ForgeChangelog[];
   /** Why the PR is not shown to be the caller's own (another author, an unread identity); null when it is. */
   notYours: string | null;
 };
@@ -163,7 +231,10 @@ export function rebaseChangelogConflict(
       null,
     );
 
-  const read = conflictedPaths(cwd, baseSha, head);
+  const { misplaced } = input;
+  const read = misplaced
+    ? { ok: true as const, paths: misplaced.map(({ file }) => file) }
+    : conflictedPaths(cwd, baseSha, head);
   if (!read.ok)
     return refuse(
       `the conflicting paths could not be read (git merge-tree, git 2.38+: ${read.error})`,
@@ -188,7 +259,9 @@ export function rebaseChangelogConflict(
     return refuse(
       outside.length
         ? `it conflicts with ${onto} in ${conflicts.join(", ")}; ${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the changelog, so Workit does not resolve the conflict`
-        : `${unmerged.join(", ")} conflicts with ${onto} outside its Unreleased entries, which the changelog merge driver does not resolve`,
+        : misplaced
+          ? `Workit's changelog merge driver is not sure of ${unmerged.join(", ")} either, so a person resolves it`
+          : `${unmerged.join(", ")} conflicts with ${onto} outside its Unreleased entries, which the changelog merge driver does not resolve`,
       `workit git rebase --onto ${onto}  # it stops on ${stuck.join(", ")}: then merge ${onto} into ${branch}, resolve and commit, workit git push, ${ciWait}, and ${again}`,
       conflicts,
     );
@@ -197,7 +270,9 @@ export function rebaseChangelogConflict(
   const files = conflicts.join(", ");
   const notAuto = (why: string, unblock: string) =>
     refuse(
-      `only ${files} conflicts, which Workit's changelog merge driver resolves, but ${branch} was not rebased automatically: ${why}`,
+      misplaced
+        ? `${branch} was not rebased automatically: ${why}`
+        : `only ${files} conflicts, which Workit's changelog merge driver resolves, but ${branch} was not rebased automatically: ${why}`,
       unblock,
       conflicts,
     );
@@ -291,6 +366,19 @@ export function rebaseChangelogConflict(
       `workit pr status  # the PR may have landed; if it is still open: ${again}`,
     );
   }
+  // An attribute of the repository's own (`merge=union`) can keep the driver out.
+  const show = (rev: string, file: string) => git(cwd, ["show", `${rev}:${file}`]).stdout;
+  const wrong = conflicts.flatMap((file) =>
+    enteredReleases(show(after.head, file), [show(after.baseSha, file), show(head, file)]),
+  );
+  if (wrong.length) {
+    const restored = mergeRebaseDeps.restore(cwd, head);
+    return refuse(
+      `the rebase put a new entry of ${files} under a release ("${wrong[0]}"), so nothing was pushed${restored.ok ? ` and ${branch} is back at ${short(head)}` : ""}`,
+      `${restored.ok ? "" : `git reset --keep ${head}, then `}remove the changelog's merge attribute from .gitattributes, commit, and ${again}`,
+      conflicts,
+    );
+  }
   const pushPlan = mergeRebaseDeps.pushPlan(cwd, branch);
   const pushed = pushPlan.ok
     ? executePush(cwd, pushPlan.data, { forceWithLease: true, expect: head, actor: input.actor })
@@ -317,7 +405,7 @@ export function rebaseChangelogConflict(
       pushRecorded: pushed.data.recorded,
       next,
     },
-    message: `rebased_pushed: ${label} conflicted with ${doc.base} only in ${files}; rebased ${branch} onto ${onto} (${short(head)} -> ${short(after.head)}) keeping both sides' Unreleased entries and pushed it with --force-with-lease; not merged: the new head needs its CI first`,
+    message: `rebased_pushed: ${misplaced ? misplacedLine(misplaced, doc.base) : `${label} conflicted with ${doc.base} only in ${files}`}; rebased ${branch} onto ${onto} (${short(head)} -> ${short(after.head)}) keeping both sides' Unreleased entries and pushed it with --force-with-lease; not merged: the new head needs its CI first`,
     unblock: `${ciWait}  # then: ${again}`,
   };
 }

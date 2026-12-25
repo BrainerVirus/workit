@@ -213,7 +213,7 @@ const readBinding = (file: string): Binding | null => {
 };
 
 /** The worktree `input`'s agent is bound to, while that worktree is still a Workit one. */
-const boundWorktree = (input: HookInput): string | null => {
+export const boundWorktree = (input: HookInput): string | null => {
   const agentId = input.session.agentId;
   if (!agentId) return null;
   const binding = readBinding(bindingFile(input.session.id, agentId));

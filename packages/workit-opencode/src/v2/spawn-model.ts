@@ -211,7 +211,10 @@ type ChildPort = {
 const HOST_LINE = /^You are a subagent spawned by another session\.\n/u;
 
 /** The prompt a child was launched with: its first user message, or null. */
-const launchPrompt = async (port: ChildPort, sessionID: string): Promise<string | null> => {
+export const launchPrompt = async (
+  port: Pick<ChildPort, "messages">,
+  sessionID: string,
+): Promise<string | null> => {
   try {
     const first = (await port.messages(sessionID)).map(recordOf).find((one) => one.type === "user");
     return typeof first?.text === "string" ? first.text.replace(HOST_LINE, "") : null;
@@ -235,21 +238,23 @@ const lastModel = async (port: ChildPort, sessionID: string): Promise<string | n
  * its own `session.execution.failed` event: when that error is a usage limit,
  * mark the child's provider exhausted and queue the re-dispatch note for its
  * lead. The lead's own run ends the same way: its limit is marked too, and its
- * next turns hear of it once it is hit again (injectLeadSwitch). Never throws.
+ * next turns hear of it once it is hit again (injectLeadSwitch). True when it was
+ * a usage limit. Never throws.
  */
 export const observeChildLimit = async (
   root: string,
   event: { type: string; id?: unknown; created?: unknown; data?: unknown },
   port: ChildPort,
   notes: SpawnNotes,
-): Promise<void> => {
-  if (event.type !== "session.execution.failed") return;
+): Promise<boolean> => {
+  if (event.type !== "session.execution.failed") return false;
+  let isLimit = false;
   try {
     const { sessionID, error } = recordOf(event.data);
     const { type, message, response, retryAfterMs } = recordOf(error);
-    if (typeof sessionID !== "string" || typeof message !== "string") return;
+    if (typeof sessionID !== "string" || typeof message !== "string") return false;
     const child = await port.getSession(sessionID);
-    if (!child || !sameWorkspace(root, child.directory)) return;
+    if (!child || !sameWorkspace(root, child.directory)) return false;
     // A session on the default model names none: the failed request does, or the last answer.
     const model =
       modelKey(child.model) ?? sessionModel(sessionID) ?? (await lastModel(port, sessionID));
@@ -261,16 +266,17 @@ export const observeChildLimit = async (
       said: hostLimit({ type, message, response }),
       retryAfterMs: typeof retryAfterMs === "number" ? retryAfterMs : undefined,
     });
-    if (!seen) return;
+    if (!seen) return false;
+    isLimit = true;
     // Another plugin instance may have recorded this very failure already.
     const failed = typeof event.created === "number" ? event.created : Date.now();
     const again = held !== null && Date.parse(held.since) < failed;
     for (const [lead, key] of unproven)
       if (key === seen.key || key === held?.provider) unproven.delete(lead);
     if (!again && !child.parentID) unproven.set(sessionID, seen.key);
-    if (!child.parentID) return;
+    if (!child.parentID) return true;
     // Another plugin instance on this checkout may have told the lead already.
-    if (typeof event.id === "string" && !firstSighting(`opencode:${event.id}`)) return;
+    if (typeof event.id === "string" && !firstSighting(`opencode:${event.id}`)) return true;
     const prompt = await launchPrompt(port, sessionID);
     noteDeath(notes, child.parentID, "event", seen, {
       label: `subagent ${child.agent ?? "general"}`,
@@ -279,6 +285,7 @@ export const observeChildLimit = async (
   } catch {
     // Fail open: the limit is noticed again at the next death.
   }
+  return isLimit;
 };
 
 /** Sessions already told to switch, keyed by session and reset time. */

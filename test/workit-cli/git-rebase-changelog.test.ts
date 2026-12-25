@@ -127,7 +127,7 @@ test("Given both sides change the same released line in CHANGELOG.md, When worki
   expect(repo.git("status", "--porcelain")).toBe("");
 });
 
-test("Given an append-only changelog conflict alongside a conflict in another file, When workit git rebase, Then it aborts naming both and the branch is unchanged", async () => {
+test("Given an append-only changelog conflict alongside a conflict in another file, When workit git rebase, Then it aborts naming the one that needs a person and the branch is unchanged", async () => {
   const repo = setup();
   slice(repo, "feature/one", { "base-0.txt": "theirs\n", "CHANGELOG.md": doc(["one"]) });
   slice(repo, "feature/two", { "base-0.txt": "mine\n", "CHANGELOG.md": doc(["two"]) });
@@ -137,7 +137,97 @@ test("Given an append-only changelog conflict alongside a conflict in another fi
 
   const result = await run(["git", "rebase", "--json"], repo.cwd);
   expect(result.code).not.toBe(0);
-  expect(result.json().data.conflicts.toSorted()).toEqual(["CHANGELOG.md", "base-0.txt"]);
+  expect(result.json().data.conflicts).toEqual(["base-0.txt"]);
   expect(repo.git("rev-parse", "HEAD")).toBe(before);
   expect(repo.git("status", "--porcelain")).toBe("");
 });
+
+// #1398: git merges these two without a conflict, and wrong.
+const race = (name: string) =>
+  readFileSync(path.join(import.meta.dir, `../fixtures/changelog-roll-race/${name}.md`), "utf8");
+const unreleased = (text: string) => text.split(/^(?=## \[)/mu)[1];
+
+/** main holds a new entry, feature/roll the roll of 4.2.0 beside it. */
+const rollRace = () => {
+  const repo = setup();
+  repo.write("CHANGELOG.md", race("base"));
+  repo.git("commit", "-q", "-am", "docs: before the roll");
+  repo.git("push", "-q", "origin", "main");
+  slice(repo, "feature/entry", { "CHANGELOG.md": race("main") });
+  slice(repo, "feature/roll", { "CHANGELOG.md": race("pr"), "roll.txt": "roll\n" });
+  land(repo, "feature/entry");
+  repo.git("switch", "-q", "feature/roll");
+  return repo;
+};
+
+test.each([["rebase"], ["merge"]])(
+  "Given a roll and a new entry on main that git merges without a conflict, When workit git %s runs with no driver installed, Then the new entry stays under Unreleased",
+  async (verb) => {
+    const repo = rollRace();
+    const result = await run(["git", verb, "--json"], repo.cwd);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(unreleased(changelog(repo))).toBe(
+      "## [Unreleased]\n\n### Fixed\n\n- `workit requests` reads a message also when the words it takes down ha\n\n",
+    );
+    expect(repo.git("status", "--porcelain")).toBe("");
+  },
+);
+
+test("Given a merge where the changelog's released text and another file conflict, When workit git merge stops, Then both are named and the changelog holds markers", async () => {
+  const repo = setup();
+  slice(repo, "feature/one", { "x.txt": "1\n", "CHANGELOG.md": doc(["one"], "- first, theirs\n") });
+  slice(repo, "feature/two", { "x.txt": "2\n", "CHANGELOG.md": doc(["two"], "- first, mine\n") });
+  land(repo, "feature/one");
+  repo.git("switch", "-q", "feature/two");
+  const result = await run(["git", "merge", "--json"], repo.cwd);
+  expect(result.json().data.conflicts.toSorted()).toEqual(["CHANGELOG.md", "x.txt"]);
+  expect(changelog(repo)).toContain("<<<<<<< ours\n- first, mine\n=======\n- first, theirs\n");
+  expect(changelog(repo)).toContain("- two\n- one\n");
+});
+
+// The base rolled; the branch reworded an entry of that roll and added one. Git
+// merges that without a conflict, the new entry under the release.
+const open = (...entries: string[]) =>
+  doc([]).replace(
+    "## [1.0.0]",
+    `### Fixed\n\n${entries.map((one) => `- ${one}\n`).join("")}\n## [1.0.0]`,
+  );
+const SHIPPED = ["alpha", "beta", "gamma", "delta"];
+const unsureRace = () => {
+  const repo = setup();
+  repo.write("CHANGELOG.md", open(...SHIPPED));
+  repo.git("commit", "-q", "-am", "docs: before the roll");
+  repo.git("push", "-q", "origin", "main");
+  slice(repo, "feature/roll", {
+    "CHANGELOG.md": open(...SHIPPED).replace(
+      "## [Unreleased]\n",
+      "## [Unreleased]\n\n## [1.1.0] - 2026-02-01\n",
+    ),
+  });
+  slice(repo, "feature/entry", {
+    "CHANGELOG.md": open("alpha", "beta, better", "gamma", "delta", "brand new"),
+  });
+  land(repo, "feature/roll");
+  repo.git("switch", "-q", "feature/entry");
+  return repo;
+};
+
+test.each([
+  ["rebase", "rebase-merge"],
+  ["merge", "MERGE_HEAD"],
+])(
+  "Given a base that rolled and a branch that reworded an open entry and added one, When workit git %s runs, Then it stops in progress with the file unmerged, naming the line, the entry and the fix",
+  async (verb, state) => {
+    const repo = unsureRace();
+    const result = await run(["git", verb], repo.cwd);
+    const said = result.stdout + result.stderr;
+    expect(result.code, said).not.toBe(0);
+    expect(existsSync(path.join(repo.cwd, ".git", state))).toBe(true);
+    expect(repo.git("diff", "--name-only", "--diff-filter=U")).toBe("CHANGELOG.md");
+    expect(said).toContain(
+      "CHANGELOG.md: changelog conflict: Workit's merge would lose or repeat the line \"- ",
+    );
+    expect(said).toContain('"brand new"');
+    expect(said).toContain("workit changelog check --fix");
+  },
+);

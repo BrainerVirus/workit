@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
+import { failedHelpers, HELPER_FAILED, HELPER_TAKEN_UP } from "./catch-up-helpers";
 import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
@@ -61,14 +62,18 @@ type Away = {
 };
 
 export type Trouble = {
-  kind: "check" | "review" | "ci";
+  kind: "check" | "review" | "ci" | "helper";
   /** What it is about, in words. */
   title: string;
-  /** The check's or the review's name. */
+  /** The check's or the review's name; the host's id of a helper. */
   name: string;
-  branch: string;
+  /** Null for a helper without a worktree of its own. */
+  branch: string | null;
   pr: number | null;
-  head: string;
+  /** Null for a helper. */
+  head: string | null;
+  /** Why a helper's run failed, as its host says it: short, secrets masked. */
+  reason?: string;
   at: string;
   /** Its first failure since it last passed. */
   since: string;
@@ -302,7 +307,7 @@ const endings = (rows: readonly StoredRow[]): Map<string, string> => {
   return ended;
 };
 
-type Failure = Omit<Trouble, "inHand" | "title">;
+type Failure = Omit<Trouble, "inHand" | "title"> & { branch: string; head: string };
 
 /**
  * The newest result of each check, review and PR, where it is a failure that
@@ -441,7 +446,9 @@ const piecesIn = (
   const pieces = new Map<string, StoredRow>();
   for (const row of rows) {
     if (!row.branch) continue;
-    lastStep.set(row.branch, ms(row.at));
+    // Its helper is gone: only what comes after says that somebody is at work.
+    if (row.type === HELPER_FAILED) lastStep.delete(row.branch);
+    else lastStep.set(row.branch, ms(row.at));
     if (row.type === "fanout.worktree.created") pieces.set(row.branch, row);
   }
   return [...pieces].flatMap(([branch, row]): RunningItem[] => {
@@ -630,10 +637,10 @@ const build = (
   }
   let tips: Map<string, string> | null = null;
   /** Whether `branch` still ends at `head`; one that git does not have is gone. */
-  const atTip = (branch: string, head: string | null): boolean => {
-    tips ??= branchTips(cwd, until);
-    return head !== null && tips.get(branch) === head;
-  };
+  const tipOf = (branch: string): string | undefined =>
+    (tips ??= branchTips(cwd, until)).get(branch);
+  const atTip = (branch: string, head: string | null): boolean =>
+    head !== null && tipOf(branch) === head;
   /** A piece in words; the branch's name is the last way. */
   const nameOf = (branch: string): string => {
     const of = byBranch.get(branch) ?? [];
@@ -650,6 +657,29 @@ const build = (
       title: item.branch && !TRUNK.test(item.branch) ? nameOf(item.branch) : null,
     }));
   const inHand = (branch: string): boolean => running.some((item) => item.branch === branch);
+  /** Newest first; over with its branch, also when that is gone. */
+  const helpers = failedHelpers(read.rows, now)
+    .filter(({ actor }) => own(actor.session))
+    .toReversed()
+    .flatMap(({ id, at, branch, helper, title, reason }): Trouble[] =>
+      branch !== null && (over(branch, at) || tipOf(branch) === undefined)
+        ? []
+        : [
+            {
+              kind: "helper",
+              title: str(title) ?? (branch ? nameOf(branch) : "helper"),
+              name: String(helper),
+              branch,
+              pr: null,
+              head: null,
+              reason: str(reason) ?? "",
+              at,
+              since: at,
+              id,
+              inHand: branch !== null && inHand(branch),
+            },
+          ],
+    );
   const step = rows.findLast(
     (row) =>
       row.type === "handoff" &&
@@ -695,7 +725,9 @@ const build = (
   );
   const ends = [
     ...rows.flatMap((row) =>
-      row.type === "person.seen" || row.type === "check" ? [] : [ms(row.at)],
+      row.type === "person.seen" || row.type === "check" || row.type === HELPER_TAKEN_UP
+        ? []
+        : [ms(row.at)],
     ),
     ...checks.map(({ to }) => to),
   ];
@@ -745,20 +777,23 @@ const build = (
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
     },
     running,
-    trouble: failuresIn(read.rows, voided, own, atTip)
-      .filter(
-        (each) =>
-          !over(each.branch, each.at) &&
-          !(TRUNK.test(each.branch) && trunkMovedOn(read.rows, each)) &&
-          // A check that fails inside a piece at work is the work.
-          !(each.kind === "check" && inHand(each.branch) && now - ms(each.since) <= HOUR_MS) &&
-          atTip(each.branch, each.head),
-      )
-      .map((each) => ({
-        ...each,
-        title: TRUNK.test(each.branch) ? each.branch : nameOf(each.branch),
-        inHand: inHand(each.branch),
-      })),
+    trouble: [
+      ...helpers,
+      ...failuresIn(read.rows, voided, own, atTip)
+        .filter(
+          (each) =>
+            !over(each.branch, each.at) &&
+            !(TRUNK.test(each.branch) && trunkMovedOn(read.rows, each)) &&
+            // A check that fails inside a piece at work is the work.
+            !(each.kind === "check" && inHand(each.branch) && now - ms(each.since) <= HOUR_MS) &&
+            atTip(each.branch, each.head),
+        )
+        .map((each) => ({
+          ...each,
+          title: TRUNK.test(each.branch) ? each.branch : nameOf(each.branch),
+          inHand: inHand(each.branch),
+        })),
+    ].toSorted((a, b) => ms(b.at) - ms(a.at)),
     next: step ? noteOf(step, step.next, step.note)[0] : null,
     movedOn,
     worked: workedOn(newest),

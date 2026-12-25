@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The panel in OpenCode Desktop shows a new question a second or two after the agent's turn ends, also while subagents still work, and in every window; before, it stood still until the last of them was done. The same holds when an open item is closed or opened again from anywhere. The app asks once more to enable the panel, since its files changed (#1392)
 - In the panel a **Reply** is seen: the row shows your words with a half-full sign, **Edit** and **Take back**, is no longer counted, and after sending waits until the agent's turn ends. There is one answer to a question in your message at a time, also after an undo, and words you typed are kept until they are in the message, whatever closes the field; only Escape drops them (#1392)
 - The words of a tab and its list no longer blink when you change the tab, the sign of what runs moves as long as you can see it, and no row has a gap in place of a sign. With nothing open the panel says so. What it called "probably answered" is now "earlier questions, not asked again", since some may still be open, and with nothing new What's new shows the last things done today (#1392)
+- A new changelog entry no longer lands in a version that is already released when a forge merges it beside a changelog roll: `workit pr merge` brings the branch up to date first, and `workit git rebase`, `workit git merge` and `workit stack sync` keep it in place without the merge driver installed. The driver keeps every entry, also two with the same first line, and leaves a conflict where it is not sure (#1398)
+
+### Added
+
+- A helper that died no longer goes unnoticed: the catch-up and the panel's **Now** show its title and why it stopped, until it is started again, a new helper takes over its branch (or, without a branch, its title), or the branch has landed. Of the reason only the error's code and first words are kept, never what you asked for. One that you or the agent stopped does not show, nor one that a usage limit ended, which is told already. On OpenCode and Claude Code; Codex does not say how a helper ended (#1387)
+- `workit changelog check` finds an entry under a release that did not ship it, and one that a release shipped and the file lost, in CI too. `--fix` moves what is surely misplaced, and names the rest (#1398)
 
 ## [4.2.0] - 2026-12-25
 

@@ -12,7 +12,7 @@ import path from "node:path";
 import { RULES } from "./plugin.mts";
 import { RULE as DRAFT_IN_FULL, scanDraftSteps } from "./draft-steps.mts";
 import { RULE as PRIVATE_NAMES, scanPrivateNames } from "./private-names.mts";
-import { scanReleasedChangelog } from "./released-changelog.mts";
+import { scanChangelogPlaces, scanReleasedChangelog } from "./released-changelog.mts";
 
 /** The oxlint rules plus the text scans oxlint cannot run on Markdown or JSON. */
 const known = (rule: string): boolean =>
@@ -203,6 +203,8 @@ export function main(args: readonly string[], io: Io): number {
   // Warnings only: they print the fix but never change the exit code or the baseline.
   for (const hit of scanReleasedChangelog(root))
     io.out(`warning: ${where(hit)} workit/${hit.rule}: ${hit.message}`);
+  const misplaced = scanChangelogPlaces(root);
+  for (const line of misplaced) io.err(line);
   const { over, stale } = compare(hits, baseline);
   for (const entry of over) {
     for (const hit of entry.hits) io.err(`${where(hit)} workit/${hit.rule}: ${hit.message}`);
@@ -224,7 +226,7 @@ export function main(args: readonly string[], io: Io): number {
     );
     return 1;
   }
-  return 0;
+  return misplaced.length > 0 ? 1 : 0;
 }
 
 if (import.meta.main)

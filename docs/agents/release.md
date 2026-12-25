@@ -49,16 +49,31 @@ whitespace collapsed. The release's `generateNotesCmd` prints that block (`--no-
 --notes-format github`), and
 its `prepareCmd` moves the entries from `[Unreleased]` into
 `## [<version>] - <date>` in the release checkout. A release never writes back
-to `main`, so `main` gets the same split from a PR that runs
-`workit changelog roll`, the same way `sync-release-manifests.ts`
-brings the manifests up to date. Because entries are matched against the
+to `main`, so `main` gets the same split, and the manifests their version, from
+one PR ([after a release](#after-a-release)). Because entries are matched against the
 tags, an unrolled `main` never repeats an entry a release already shipped.
 `bun run lint` warns (repo rule `released-changelog`) at each such entry still
 under `[Unreleased]` and names the roll command. It
 is a warning, never a failure: release notes do not need a rolled `main`, and
 a failure would make every open branch carry a conflicting roll after each
 release. The rule reads the local `workit-dev-v*` tags and reports nothing in
-a checkout without them, such as CI's `fast checks` job (depth 1, no tags).
+a checkout without them.
+
+An entry in the wrong place is an error, not a warning (#1398): a forge merges
+the changelog without the merge driver, and after a roll it puts a new entry
+under the new version with no conflict. Three things stand against it:
+
+- `workit pr merge` compares the forge's merge with the driver's and brings the
+  branch up to date first ([guide](../guides/changelog.md#without-the-driver)).
+- The `changelog` gate of `fast checks` runs `workit changelog check` on the
+  merged result and on each push to `main`. The job fetches one commit per
+  release tag for it and fails when it cannot. `bun run lint` runs the same
+  check with the tags a laptop has.
+- `main` accepts only a PR that is up to date, so GitHub's merge button cannot
+  merge a stale one. Its **Update branch** button merges without the driver: the
+  wrong entry is then on the branch, and that branch's CI is red. If one still
+  reached `main`, the push run there is red, and so is the release train until
+  `workit changelog check --fix` is merged.
 
 The roll writes nothing and exits 1 when `[Unreleased]` holds an entry that
 its release's section already has (a merge put back what a roll moved), or
@@ -137,6 +152,29 @@ Adapter bundles inline workit-core (and the CLI/MCP sources) at build time.
 bundle inlined a registry copy from `packages/*/node_modules/@workit-dev`
 instead of the tagged source; the release job sets
 `NPM_CONFIG_WORKSPACES_UPDATE=false` so `npm version` never installs one.
+
+## After a release
+
+```bash
+bun run after-release            # --dry-run shows what it would change
+```
+
+This one command makes a worktree on the fetched `main`, rolls the changelog,
+syncs the manifests, the lockfile and the context budget, runs `workit changelog
+check`, commits, pushes `chore/after-<version>` and opens the PR. Run it again
+when `main` moved on: it makes the branch again from the new `main`. It stops
+when that branch has a commit it did not make.
+
+Nobody has to remember it. The release's job summary names it, and until it is
+merged each CI run carries a warning with the command. If it is forgotten all
+the same, the next `pr create --changelog` or `workit changelog apply` rolls the
+changelog, and nothing depends on the manifests.
+
+No workflow opens this PR (`test/artifacts/release-orchestration.test.ts` pins
+that a release writes nothing back). A PR made with a workflow's own token gets
+its CI only after a person selects **Approve workflows to run**, again after
+each update. CI without that needs a GitHub App or a personal token as a
+secret, which is the owner's choice.
 
 ## Tag rulesets
 
@@ -273,9 +311,8 @@ commit it:
 
 The committed manifests on `main` keep the version of the last sync. Nothing
 compares them to a tag. They only have to agree with each other
-(`test/artifacts/manifests.test.ts`). To bring them up to date, run
-`bun packages/workit-core/scripts/sync-release-manifests.ts` in any PR. Nothing
-requires it.
+(`test/artifacts/manifests.test.ts`). `bun run after-release` brings them up to
+date with the roll. Nothing requires it.
 
 ## Qualification
 

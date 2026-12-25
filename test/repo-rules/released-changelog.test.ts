@@ -1,6 +1,7 @@
 // The released-changelog repo rule, a warning: an [Unreleased] entry a
 // workit-dev-v* tag already shipped is printed with the roll command, the run
-// still passes, and a checkout without tags skips it.
+// still passes, and a checkout without tags skips it. An entry under a release
+// that did not ship it is an error (#1398).
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -82,4 +83,19 @@ test("Given only entries no tag holds, When the repo rules run, Then they pass",
 test("Given a checkout with no workit-dev-v tags (CI's shallow clone), When the repo rules run, Then the rule reports nothing", () => {
   const root = checkout(changelog([SHIPPED]));
   expect(run(root)).toEqual({ code: 0, out: "", err: "" });
+});
+
+test("Given a new entry under a release whose tag does not have it, When the repo rules run, Then they fail naming the entry and the command", () => {
+  const released = (entries: string[]) =>
+    `# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n### Added\n\n${entries.join("\n")}\n`;
+  const { code, err } = run(checkout(released([SHIPPED, FRESH]), changelog([SHIPPED])));
+  expect(code).toBe(1);
+  expect(err).toContain(
+    'CHANGELOG.md:10 "Fresh: not released yet." is under [1.0.0], but release 1.0.0 does not have it.',
+  );
+  expect(run(checkout(released([SHIPPED]), changelog([SHIPPED])))).toEqual({
+    code: 0,
+    out: "",
+    err: "",
+  });
 });
