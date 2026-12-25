@@ -290,27 +290,78 @@ test("Given a secret in two parts, or as the reply to the agent's question, Then
   expect(everything() + ledger(cwd)).not.toContain("gatito");
 });
 
-test("Given the agent asked for a code, Then the wish beside it is read, the code is nowhere, and it can be taken back", () => {
+test("Given an answer that asks for a secret, Then any reply is held back as a whole and named", () => {
   const cwd = repo();
   const input = at(cwd);
-  const [answer, prompt] = ["Enter the 6-digit code.", "482913, and make the footer blue"];
-  const noted = noteRequestMessage(input, prompt, { answer });
-  expect(noted).toBeString();
-  const reading = nextRequestReading(input, new Map([[noted!, answer]]))!;
-  expect(reading.prompt).toContain("[...], and make the footer blue");
-  takeRequests(input, reading.message, { text: 'Asked: "make the footer blue" | Footer' });
-  expect(requests(cwd).map(({ part }) => part)).toEqual(["make the footer blue"]);
-  expect(reading.prompt + everything() + ledger(cwd)).not.toContain("482913");
-  undoRequests(input, { prompts: [prompt] });
-  expect(requests(cwd)).toEqual([]);
+  const answers = [
+    "What is the password?",
+    "Which password do you want?",
+    "Enter the 6-digit code.",
+    "Enter the code.",
+    "What is the code?",
+    "What is the code of the login function?",
+    "Paste the code in the form.",
+    "Paste the code to open your account.",
+    "I sent you an SMS. Paste the code here.",
+    "I sent you an SMS. It can take a minute.\nPaste the code here.",
+    "I sent a code to your phone. Paste it here.",
+    "Paste the code here. It was sent to your phone.",
+    "Open the app and send me the code.",
+    "Paste your recovery phrase.",
+    "I need the API key.",
+    "What is your PIN?",
+    "¿Cuál es la contraseña?",
+    "Pega aquí el código que te llegó.",
+    "Te envié un mensaje. Pega el código aquí.",
+    "Escribe tu frase de recuperación.",
+    "Qual é a senha?",
+    "Digite o código de verificação.",
+    "Enviei um SMS. Cole o código aqui.",
+  ];
+  const replies = [
+    "gatito",
+    "482913",
+    "482913, and make the footer blue",
+    "four eight two nine one three",
+    "nine nine gatito, then fix the header",
+    "add gatito to the page",
+    "use the gatito",
+    "open the gatito door please",
+    "correct horse battery staple",
+    "es el gatito azul",
+    "coloque o gatito",
+  ];
+  for (const answer of answers)
+    for (const reply of replies)
+      expect(noteRequestMessage(input, reply, { answer }), `${answer} ${reply}`).toBeNull();
+  expect(nextRequestReading(input)).toBeNull();
+  expect(everything() + ledger(cwd)).not.toMatch(/gatito|482913|horse/u);
+  const read = reviewRequests(cwd);
+  expect(read.ok && read.value.map(({ how }) => how)).toEqual(
+    Array.from({ length: answers.length * replies.length }, () => "withheld"),
+  );
+  // A number that nobody asked for has no words to read, and nothing to hold back.
+  expect(noteRequestMessage(input, "482913", { answer: "Done." })).toBeNull();
+  const after = reviewRequests(cwd);
+  expect(after.ok && after.value.length).toBe(answers.length * replies.length);
 });
 
-test("Given the agent asked for program code, Then the next message is read", () => {
+test("Given an answer that asks for program code, Then the reply is read", () => {
   const cwd = repo();
   const input = at(cwd);
-  const answer = "Paste the code here and I will look.";
-  noteRequestMessage(input, "the export button does nothing", { answer });
-  expect(nextRequestReading(input)!.prompt).toContain("the export button does nothing");
+  for (const answer of [
+    "Paste the code here and I will look.",
+    "The build fails. Send me the code, please.",
+    "Can you give me the code of the function?",
+    "What is the code of the parser function?",
+    "Please paste the code block that fails.",
+    "Pega el código aquí.",
+    "¿Puedes pegar el código del componente?",
+    "Cole o código aqui.",
+    "Me envie o trecho de código da função.",
+  ])
+    expect(noteRequestMessage(input, "make the footer blue", { answer }), answer).toBeString();
+  expect(nextRequestReading(input)!.prompt).toContain("make the footer blue");
 });
 
 test("Given a request, Then no word of the person is in the ledger, and the files are the user's alone", () => {

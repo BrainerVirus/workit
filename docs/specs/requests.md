@@ -41,10 +41,8 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 8. **No word in the ledger.** It has no erase, so its rows hold ids, state, time and links. The person's words are files that can be erased ([below](#what-is-sent-and-what-is-kept)).
 9. **A filter for secrets, as a help.** A message that may hold one is neither read nor kept, only the fact that there was one (`talksOfSecret`): words for a password, a key or
    a pin in English, Spanish and Portuguese and near spellings of them, a number of 4 to 8 digits beside "code" or "pin", "user / value", twelve or more plain words in a
-   row. So is the message after one that was held back. A reply to an answer that asks for a secret (`askedFor`) is read without what may be the value, which becomes `[...]`
-   (`hooks/requests-asked.ts`): digits, mixed words, what stands behind "is", "es" or ":". A reply of one or two words, and one where nobody can tell the value from the rest, is held back as a whole;
-   `workit requests --review` names it. With a password, which can be any words, that is often so ("it should be blue"). "The code" alone, or beside words of programming, is a program's: such a reply is read, and only what looks like a login code is cut out.
-   A code is one to log in with by its own words (verification, SMS, 6-digit, by mail) or when the answer asks to type it. The small model is told to answer nothing for
+   row. So is the whole reply to an answer that asks for one or for a recovery phrase (`asksForSecret`), also a bare number, and the message after one that was held back; `workit requests --review` names each.
+   "Paste the code here" asks for program code and holds nothing back, unless something of a login, a mail, a message, a phone, an app or digits stands beside it: in doubt it is a login code. The small model is told to answer nothing for
    a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 11.
 10. **Undone is undone.** When the person takes a message back, what it asked goes, and what it changed or dropped is as it was. By the message's id, or on Claude Code, which tells none, by its words; never by its time.
 
