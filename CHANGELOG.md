@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quote an item of the panel with a comment, as in the conversation
 - `workit catch-up --expired` also lists what an agent's answer closed, with its words, and `--reopen <id>` opens it again; on OpenCode, undoing your message does too
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
+- After a compaction the agent gets back what runs, what is open and what comes next, with ids, whatever the summary left out
+- A compaction also keeps approaches that were given up, with the reason
+- A long OpenCode session can tidy up at a good moment: when a piece of work is finished and you are not typing. `workit breaks --set ask|auto|off`: `ask`, the default, shows one line, `auto` does it by itself (#1365)
 
 ### Fixed
 
@@ -28,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Catch-up: on OpenCode a list cut by the token limit is one with its rest, paths keep their underscores, and the list's heading is also read as `__Needs you__`, `Te necesita:` and `Precisa de você:`
 - A question you answered in the chat no longer stays under **Needs you**: once the agent's next list leaves it out it counts as probably answered, `workit catch-up` counts those and `--expired` lists them. Older questions from 4.0 and 4.1 are sorted the same way
 - Items in the catch-up show no Markdown marks and no space before the closing mark
+- After a compaction the agent is told each open question once, not a second time at your next message (OpenCode, Claude Code, Codex)
 
 ### Changed
 

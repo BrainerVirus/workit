@@ -34,7 +34,9 @@ export { recordPersonSeen } from "./person-seen";
 export { markSaidOnce, saidOnce } from "./said-once";
 export {
   forgetNote,
+  noteMayCome,
   openAsksNote,
+  type Recapped,
   recordAnswerAsks,
   recordRunAsks,
   type Answer,
@@ -62,11 +64,14 @@ export {
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
 export {
   compactionRequest,
+  keepRecap,
+  keptRecap,
+  RECAP_HEAD,
   recapAfterCompaction,
-  recapDue,
   recordCompaction,
-  setRecapDue,
+  type KeptRecap,
 } from "./compaction";
+export type { HostWork } from "../catch-up-agent";
 export { overviewOnReturn, type Overview } from "./catch-up-show";
 export {
   awayNote,

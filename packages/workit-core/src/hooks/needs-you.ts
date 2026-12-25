@@ -599,6 +599,31 @@ const shortNote = (left: readonly OpenAsk[]): string => {
 };
 
 /**
+ * What a recap has of the open items. `all`: it is made for this very request.
+ * Else the short ids that it named, and when its compaction was (epoch ms): what
+ * was asked or opened again after that may be news.
+ */
+export type Recapped = "all" | { ids: ReadonlySet<string>; at: number };
+const inRecap = (ask: OpenAsk, recapped: Recapped | null): boolean =>
+  recapped !== null &&
+  recapped !== "all" &&
+  recapped.ids.has(shortId(ask)) &&
+  Date.parse(ask.saidAt ?? ask.at) < recapped.at;
+
+/** Whether the next message may need a note: only then is it worth to look what a recap has. */
+export function noteMayCome(input: HookInput): boolean {
+  try {
+    const at = personSession(input);
+    const last = at && readShown(shownFile(input, at));
+    return Boolean(
+      last && (last.due || last.left === undefined || (last.turns ?? 0) + 1 >= ONCE_TURNS),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * What the agent is told when the person writes: the open items with their ids,
  * in at most ten lines and 800 characters, and once those that it left out after
  * the person wrote. Only when the open set is another one than at the last note, a
@@ -606,11 +631,14 @@ const shortNote = (left: readonly OpenAsk[]): string => {
  * until the session's notes reach SESSION_CHARS; then a hidden item still gets
  * its one line.
  * `message` is the host's id of the message, so two plugin instances tell it once.
+ * `recapped`: what the recap of a compaction tells in the same request, so that
+ * the note does not tell it again.
  */
 export function openAsksNote(
   input: HookInput,
   prompt: string | null | undefined,
   message?: string,
+  recapped: Recapped | null = null,
 ): string | null {
   try {
     const at = typedByPerson(input, prompt);
@@ -640,9 +668,12 @@ export function openAsksNote(
     const knows = new Set(
       once ? last.told?.split(" ") : last.told === told ? open.map(({ item }) => item) : [],
     );
-    const fresh = open.filter((ask) => !knows.has(ask.item));
-    const news = open.some((ask) => ask.expiring) ? open : fresh;
-    const also = once ? open.filter((ask) => !news.includes(ask)) : null;
+    const fresh = open.filter(
+      (ask) => !knows.has(ask.item) && !(last.told === undefined && inRecap(ask, recapped)),
+    );
+    const all = recapped === "all";
+    const news = all ? [] : open.some((ask) => ask.expiring) ? open : fresh;
+    const also = once ? open.filter((ask) => !all && !news.includes(ask)) : null;
     const full = left.length || news.length ? noteOf(news, left, also) : null;
     const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {
@@ -700,6 +731,24 @@ export function forgetNote(input: HookInput): void {
     if (file && last) writeShown(file, { ...last, due: true, told: undefined });
   } catch {
     // Fail open.
+  }
+}
+
+/**
+ * The recap at the start after a compaction told all that is open: no note says
+ * it again. What the agent has not heard of being hidden still comes.
+ */
+export function toldByRecap(input: HookInput): void {
+  try {
+    const at = personSession(input);
+    const file = at && shownFile(input, at);
+    const last = file ? readShown(file) : null;
+    if (!at || !file || !last) return;
+    const read = asksInSession(input.cwd, at.session);
+    if (!read.ok) return;
+    writeShown(file, { ...last, told: read.value.open.map(({ item }) => item).join(" ") });
+  } catch {
+    // Fail open: the note tells it too.
   }
 }
 

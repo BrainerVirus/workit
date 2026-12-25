@@ -10,6 +10,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { runDeps } from "@/packages/workit-cli/src/verbs/run";
 import { procsDeps, readExtra } from "@/packages/workit-core/src/core/procs";
+import { browserDeps } from "@/packages/workit-core/src/core/browsers";
 import { procTree } from "@/packages/workit-core/src/core/proc-tree";
 import { openThreadsStore } from "@/packages/workit-core/src/store/threads/store";
 import { readLedger } from "@/packages/workit-core/src/ledger";
@@ -20,16 +21,20 @@ const dirs: string[] = [];
 const groups = new Set<number>();
 const saved = { ...runDeps };
 const savedGrace = procsDeps.graceMs;
+const savedProcesses = browserDeps.processes;
 
 beforeAll(() => {
   runDeps.supervisor = () => [BUN, MAIN, "run"];
   runDeps.startBoundMs = 8_000;
   runDeps.hostPid = () => null;
   procsDeps.graceMs = 1_000;
+  // `ps` also lists the browsers of every session on this machine: none here.
+  browserDeps.processes = () => [];
 });
 afterAll(() => {
   Object.assign(runDeps, saved);
   procsDeps.graceMs = savedGrace;
+  browserDeps.processes = savedProcesses;
 });
 
 const killGroup = (pgid: number) => {

@@ -566,15 +566,16 @@ test("Given an open question, When the person writes, Then every provider's mode
     expect(told()[0].text).toMatch(/\[[0-9a-f]{6}\] "Tabs or one long page\?"/u);
     await host.prompt(LEAD, "and now?", "steer", "msg_3");
     expect(told()).toHaveLength(1);
+    // The recap behind the checkpoint has it: no second note.
     await host.compaction(LEAD);
     await host.prompt(LEAD, "go on", "steer", "msg_4");
-    expect(told()).toHaveLength(2);
+    expect(told()).toHaveLength(1);
     await host.question("before", LEAD, {
       input: { questions: [{ question: "Which color for the button?", options: [] }] },
     });
     host.current.time = RUNNING;
     await host.prompt(LEAD, "and this?", "steer", "msg_5");
-    expect(told()).toHaveLength(2);
+    expect(told()).toHaveLength(1);
   }
 });
 
@@ -916,29 +917,10 @@ test("Given a person whose first act is a `!` line, Then the overview comes with
   expect(overviews(host.sent)).toHaveLength(1);
 });
 
-const LINES = `## Objective
-- Probe
-
-## For the record MARK
-- decision: keep the old store (why: the new one is slower).
-- rule: never work on a Friday.
-`;
-/** The summary that answers the request in a compaction's last message. */
-const answer = ({ messages }: { messages: Message[] }): string =>
-  LINES.replace(
-    "MARK",
-    /`## For the record (\w+)`/u.exec(messages.at(-1)?.content[0].text ?? "")?.[1] ?? "?",
-  );
 const ended = (text: string) => ({
   type: "session.compaction.ended",
   data: { sessionID: LEAD, reason: "manual", text },
 });
-const savedLines = (root: string): string[] => {
-  const rows = readLedger(root);
-  if (!rows.ok) throw new Error(rows.error);
-  return rows.value.rows.flatMap((row) => (row.type === "record.kept" ? [String(row.what)] : []));
-};
-
 test.each([
   ["another provider", OTHER],
   ["claude-agent", CLAUDE],
@@ -960,37 +942,6 @@ test.each([
     expect((await plugin.compaction(CHILD, structuredClone(history))).messages).toEqual(history);
   },
 );
-
-test("Given a summary with lines, When its event comes, and comes again, Then they are saved once, and the next prompt brings what the summary does not say, once", async () => {
-  const { root } = standingRepo();
-  const plugin = await boot(root, OTHER);
-  const summary = answer(await plugin.compaction(LEAD));
-  await plugin.emit(ended(summary));
-  await plugin.emit(ended(summary));
-  expect(savedLines(root)).toEqual(["keep the old store", "never work on a Friday."]);
-  // The next summary no longer says the rule.
-  await plugin.compaction(LEAD);
-  await plugin.emit(ended("## Objective\n- Probe\n"));
-  plugin.current.time = IDLE;
-  await plugin.prompt(LEAD);
-  await plugin.prompt(LEAD, "again");
-  expect(plugin.sent).toHaveLength(1);
-  expect(plugin.sent[0]).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-  expect(plugin.sent[0].text).toContain('"never work on a Friday."');
-  expect(plugin.sent[0].text).toContain("not a new message of the user");
-  expect(plugin.sent[0].text).toContain("not confirmed by the user");
-});
-
-test("Given a compaction in the middle of a run, Then the recap comes after the next tool", async () => {
-  const { root } = standingRepo();
-  const plugin = await boot(root, OTHER);
-  await plugin.emit(ended(answer(await plugin.compaction(LEAD))));
-  await plugin.emit(ended("## Objective\n- Probe\n"));
-  plugin.current.time = RUNNING;
-  await plugin.tool(LEAD);
-  await plugin.tool(LEAD);
-  expect(plugin.sent.map(({ text }) => text.includes("never work"))).toEqual([true]);
-});
 
 test("Given the last answer's tokens and what came after it, Then the room left is known; without them it is not", () => {
   const answered = {
@@ -1096,23 +1047,6 @@ test.each([
     expect(back.map(({ sessionID }) => sessionID)).toEqual([LEAD]);
   },
 );
-
-test("Given a compaction and a restart of OpenCode right after it, Then the next prompt brings the recap, once", async () => {
-  const { root } = standingRepo();
-  const first = await boot(root, OTHER);
-  await first.emit(ended(answer(await first.compaction(LEAD))));
-  for (const stop of teardowns.splice(0)) stop();
-  const next = await boot(root, OTHER);
-  next.current.time = IDLE;
-  await next.prompt(LEAD);
-  await next.prompt(LEAD, "again");
-  expect(next.sent.map(({ text }) => text.includes('"never work on a Friday."'))).toEqual([true]);
-  // Nor does another restart bring it again.
-  const last = await boot(root, OTHER);
-  last.current.time = IDLE;
-  await last.prompt(LEAD);
-  expect(last.sent).toEqual([]);
-});
 
 test("Given a message of somebody who leaves in the middle of a run, Then the hint how to set it comes after the next tool, once", async () => {
   const { root } = standingRepo();

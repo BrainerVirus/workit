@@ -61,6 +61,7 @@ import { markSaidOnce, ruleHere, saidOnce } from "./said-once";
 import {
   forgetNote,
   openAsksNote,
+  toldByRecap,
   recordAnswerAsks,
   recordAnswers,
   recordQuestions,
@@ -368,7 +369,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         ? null
         : `Workit cannot gate file writes on ${descriptor.label} (no pre-write hook): before-write requirements (an open product choice, a missing plan) are advisory here, so settle them before editing.`;
       const addendum = [deps.addendum, advisory].filter(Boolean).join("\n") || null;
-      const recap = event.source === "compact" ? recapAfterCompaction(input) : null;
+      const { text: recap, whole } =
+        event.source === "compact" ? recapAfterCompaction(input) : { text: "", whole: false };
+      if (recap && whole) toldByRecap(input);
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),

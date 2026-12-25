@@ -13,6 +13,7 @@ import {
   recordSkillLoad,
   reopenSince,
   type HookInput,
+  type Recapped,
   type Overview,
 } from "@workit-dev/core/hooks";
 
@@ -60,16 +61,18 @@ export const observePerson = (
   });
 };
 
-/** What is open for the person, for the agent that gets their message; null when nothing is. Never throws. */
+/** What is open for the person, for the agent that gets their message, but for what a recap tells (`recapped`); null when nothing is. Never throws. */
 export const openForPerson = (
   root: string,
   session: { id: string; parentID?: string },
   prompt: { text: string; messageID?: string },
+  recapped: Recapped | null = null,
 ): string | null =>
   openAsksNote(
     hookInput(root, session.id, session.parentID !== undefined),
     prompt.text,
     prompt.messageID,
+    recapped,
   );
 
 /** The person took back their message of `since` and what followed: it closed nothing, and the agent lost what it was told. Never throws. */
