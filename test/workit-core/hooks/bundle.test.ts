@@ -295,7 +295,7 @@ const HOOK_ENTRIES = [
 // After a compaction (#1365, 2026-12-24, Bun 1.4.5): what is open whatever its age, what the host has at
 // work, and a count of what does not fit (catch-up-agent.ts), and the free slices in a module of their
 // own take core run from 764,444 B to 767,687 B (+3,243 B). The ceiling is that plus 2 KiB.
-// #1369 and #1371 (2026-12-24, Bun 1.4.5) together take core run to 780,130 B. The ceiling is
+// #1369 and #1371 (2026-12-24, Bun 1.4.5) together take core run to 780,887 B. The ceiling is
 // core run plus 2 KiB.
 // A usage limit ends when it is over (2026-12-24, Bun 1.4.5): what a limit covers, read from its text,
 // the answers that end a mark, read from the transcripts, and the spawn that tries a marked model take
@@ -303,14 +303,14 @@ const HOOK_ENTRIES = [
 // More plans' limits are read (2026-12-24, Bun 1.4.5): Claude Code past its plan, ChatGPT's plan, resets
 // by day and by ISO time, the free or paid models of a provider and the next model of a failed try take
 // core run to 770,687 B (+2,583 B). The ceiling is that plus 2 KiB.
-// #1369, #1371 and #1373 (2026-12-24, Bun 1.4.5) together take core run to 787,113 B. The ceiling is
+// #1369, #1371 and #1373 (2026-12-24, Bun 1.4.5) together take core run to 787,874 B. The ceiling is
 // core run plus 2 KiB.
-// #1369, #1371, #1373 and #1372 (2026-12-24, Bun 1.4.5) together take core run to 788,389 B. The ceiling is
+// #1369, #1371, #1373 and #1372 (2026-12-24, Bun 1.4.5) together take core run to 789,232 B. The ceiling is
 // core run plus 2 KiB.
 // What the person asks for is taken down (2026-12-24, Bun 1.4.5): only Claude Code's bundle has it
 // (hooks/requests.ts, for its mod), which takes that from 760,162 B to 781,504 B (+21,342 B). The ceiling is that
 // plus 2 KiB.
-// All five of 2026-12-24 (#1369, #1371, #1373, #1372, #1375; Bun 1.4.5) together take Claude Code's bundle,
+// All five (#1369, #1371, #1373, #1372 and #1375, 2026-12-24, Bun 1.4.5) together take Claude Code's bundle,
 // now the largest, to 806,906 B and core run to 793,332 B. The ceiling is the largest plus 2 KiB.
 const BUDGET = 808_954;
 const PINNED_BUN = (
