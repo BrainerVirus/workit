@@ -122,8 +122,9 @@ export async function checkOutgoing(
   const texts = textsOf(verb, rest, io);
   // A picture is attached as it is, and said so; a text that nobody can read is not sent.
   const unread = texts.filter((each) => each.unread);
-  const attached = unread.filter(({ from }) => from.startsWith("--attach"));
-  const blind = unread.find((each) => !attached.includes(each));
+  const isAttached = ({ from }: Text): boolean => from.startsWith("--attach");
+  const attached = unread.filter(isAttached);
+  const blind = unread.find((each) => !isAttached(each));
   if (blind && why === null)
     return emit(
       io,
