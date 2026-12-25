@@ -14,8 +14,10 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 3. **Nothing from a paste.** Pasted blocks that the host marks, fenced code and lines that start with `>` are cut out before the call; `[pasted text]`
    stands in their place. So the model cannot take a request from them. A message that is only a paste is not read.
 4. **Each message once, in order.** It waits as a ledger row until it is read. One reader per session, over all processes and plugin instances.
-5. **A failure is silent.** No answer in 30 s, an error or an answer in no known form stores nothing. The message is tried again at the next one, three
-   times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is tried for 15 minutes, and that try does not count.
+5. **A failure is silent in the session, never in `workit requests`.** No answer in 30 s, an error, an answer in no known form or one that Workit cannot take stores no request, and
+   leaves a row that says why. The message is tried again at the next one, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
+   tried for 15 minutes, and that try does not count. Where a reading ends without a row (the host does not answer, a reader died with its claim), OpenCode begins it again by itself after 15 and
+   after 65 seconds, then at the next message. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
    `--review` shows the whole message beside them.
 7. **Never another provider, never paid for free.** The model is one of the session's provider; after [the session went on with another model](smart-breaks.md#before-a-usage-limit), of that one's, which has the conversation by then. Where the session's model is free, one that costs is not used,
@@ -37,7 +39,7 @@ agent had said before it, until a screen has shown the session (`time.viewed`, s
 that writes twice into one session is read.
 
 `workit requests` and `workit doctor` (row `requests`) say why nothing is read: off, no small model for the last session's provider and what to set, a limit and until
-when, a bound, or that the last three readings failed.
+when, a bound, why the last reading or the last three failed, that the host or the ledger did not answer, or that a message waits for more than a minute and its reading never ended.
 
 ## Model
 
@@ -81,7 +83,7 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
 | `request.message` | `message` (its id, and the name of its file); `withheld` when it may hold a secret (`talk`), or is beside one (`near`) |
 | `request.asked` | `item` (its id, and the name of its file), `message`; `again` when it joined an open one |
 | `request.changed`, `request.dropped` | `item`, `message`; `how: "cli"` for `--drop` |
-| `request.read` | `message`, `how` (`read` or `failed`), `why` (`limit`, `slow`, `error`, `nonsense`), `refused` |
+| `request.read` | `message`, `how` (`read` or `failed`), `why` (`limit`, `slow`, `error`, `nonsense`, `broken`: Workit could not take the answer), `refused` |
 | `request.undone` | `message`: every row of that message no longer counts |
 
 They are no steps of the work: `ledger list`, the handoff and the catch-up leave them out. `readRequests` in `requests.ts` gives each request as id, words, state

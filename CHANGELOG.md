@@ -41,6 +41,7 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 
 ### Fixed
 
+- `workit requests` reads a message also when the words it takes down have a hyphen ("re-sort the to-do list"): until now such a reading ended without a trace, and the message waited. Whatever stops a reading now leaves its reason in `workit requests` and `workit doctor` within a minute, and on OpenCode one that ended without a result is tried again by itself (#1393)
 - **Windows:** `init`, `install`, `upgrade`, `doctor` and `uninstall` work with Claude Code, Codex and OpenCode from npm. The `workit upgrade` of 4.1.0 and older cannot start npm there: run `npx -y @workit-dev/cli@latest upgrade --yes` once, then see [the old npm copy](docs/guides/install.md#on-windows-from-410-or-older)
 - `init` and `workit install` set up a Codex that was never started, on every system
 - `workit upgrade` removes an older npm copy of the command, after your yes, only when the new one runs and its folder is on PATH

@@ -17,6 +17,7 @@ import {
   requestsIn,
   settleRequests,
   type PersonRequest,
+  type ReadingFailure,
 } from "../requests";
 import {
   addWords,
@@ -131,6 +132,9 @@ export function markUnread(input: HookInput, why: string | null): void {
   }
 }
 
+const NOT_WRITTEN = "the ledger takes no row";
+const NOT_READABLE = "the ledger cannot be read";
+
 /** Whether the message may hold a secret: by its words, by what the agent asked for, or by the message before. */
 const mayHoldSecret = (
   prompt: string,
@@ -160,6 +164,7 @@ export function noteRequestMessage(
     if (!at || !text) return null;
     const message = digest(at.session, id ?? randomUUID());
     const rows = requestRows(input.cwd);
+    if (!rows.ok) markUnread(input, NOT_READABLE);
     if (!rows.ok || rows.value.some((row) => row.message === message)) return null;
     const before = rows.value.findLast(
       (row) => row.type === "request.message" && row.actor.session === at.session,
@@ -167,8 +172,11 @@ export function noteRequestMessage(
     const withheld = mayHoldSecret(prompt, answer, before);
     if (!withheld) keepMessage(at.store, message, text);
     const row = { type: "request.message", message, ...(withheld ? { withheld } : {}) };
-    return write(input, at, row) && !withheld ? message : null;
+    const isKept = write(input, at, row);
+    if (!isKept) markUnread(input, NOT_WRITTEN);
+    return isKept && !withheld ? message : null;
   } catch {
+    markUnread(input, "a message could not be kept");
     return null;
   }
 }
@@ -227,6 +235,17 @@ export type RequestReading = { message: string; system: string; prompt: string }
 const claimFile = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.requests`;
 
+/** The reading of `message` gave nothing: its row says why, or where the ledger takes none, the file beside the words. */
+const failed = (input: HookInput, message: string, why: ReadingFailure): void => {
+  try {
+    const at = personSession(input);
+    if (at && write(input, at, { type: "request.read", message, how: "failed", why })) return;
+  } catch {
+    // Said below.
+  }
+  markUnread(input, NOT_WRITTEN);
+};
+
 /** One reader per session, over all processes: so each message is read once, in order. */
 const claim = (file: string): boolean => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -280,13 +299,14 @@ const promptFor = (text: string, open: readonly PersonRequest[], answer: string)
 /**
  * The oldest message of the session that waits, and the claim on it; null when
  * none does, another reader is at work or a bound is reached. Every reading
- * ends with `takeRequests`. `answers`: what the agent had said before a message, by its id.
+ * ends with `takeRequests`; one that cannot begin leaves its reason. `answers`: what the agent had said before a message, by its id.
  */
 export function nextRequestReading(
   input: HookInput,
   answers: ReadonlyMap<string, string | null> = new Map(),
 ): RequestReading | null {
   let claimed: string | null = null;
+  let begun: string | null = null;
   try {
     const at = requestsSetting().mode === "off" ? null : personSession(input);
     if (!at) return null;
@@ -300,17 +320,39 @@ export function nextRequestReading(
             ({ session, how }) => session === at.session && how === "waiting",
           )
         : [];
+    if (!rows.ok) markUnread(input, NOT_READABLE);
     if (!rows.ok || !next?.text) {
       fs.rmSync(file, { force: true });
       return null;
     }
     const { message, text } = next;
+    begun = message;
     const open = openFor(rows.value, at, message);
     const prompt = promptFor(text, open, answerEnd(answers.get(message)));
     return { message, system: REQUESTS_SYSTEM, prompt };
   } catch {
+    if (begun) failed(input, begun, "broken");
+    else markUnread(input, "a reading could not begin");
     if (claimed) fs.rmSync(claimed, { force: true });
     return null;
+  }
+}
+
+/** Whether a message of the session waits that no reading has ended for, and one may begin. Never throws. */
+export function waitsUnread(input: HookInput): boolean {
+  try {
+    const at = requestsSetting().mode === "off" ? null : personSession(input);
+    const rows = at && requestRows(input.cwd);
+    if (!at || !rows?.ok || readingBound(rows.value, at.session)) return false;
+    const tried = new Set(
+      rows.value.flatMap((row) => (row.type === "request.read" ? [row.message] : [])),
+    );
+    return messagesIn(rows.value, wordsAt(at.store)).some(
+      ({ session, how, message }) =>
+        session === at.session && how === "waiting" && !tried.has(message),
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -335,7 +377,8 @@ export const standsIn = (text: string, quote: string): string | null => {
     .split(/\s+/u)
     .filter(Boolean);
   if (!/\p{L}{2}/u.test(words.join(" "))) return null;
-  const source = words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/-]/gu, "\\$&")).join("\\s+");
+  // No "-" here: with the `u` flag an escaped one outside a class is a syntax error.
+  const source = words.map((word) => word.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&")).join("\\s+");
   const found = new RegExp(`(?<![\\p{L}\\p{N}])${source}(?![\\p{L}\\p{N}])`, "iu").exec(
     straight(text),
   );
@@ -389,7 +432,7 @@ export const linesOf = (
 };
 
 /** Why there is no answer. */
-export type RequestFailure = "limit" | "slow" | "error";
+export type RequestFailure = Exclude<ReadingFailure, "nonsense" | "broken">;
 
 /** What an error of a provider says about the next try. */
 export const requestFailure = (error: unknown): RequestFailure =>
@@ -433,8 +476,8 @@ const takenFrom = (
 
 /**
  * Ends the reading of `message` with what the small model said, or why it said
- * nothing: then the message waits for a later one. True when it was read, so the
- * next one may follow.
+ * nothing: then the message waits for a later one. However it ends, a row or
+ * `markUnread` says so. True when it was read, so the next one may follow.
  */
 export function takeRequests(
   input: HookInput,
@@ -447,7 +490,7 @@ export function takeRequests(
     if (!at) return false;
     file = claimFile(input, at);
     if ("failed" in result) {
-      write(input, at, { type: "request.read", message, how: "failed", why: result.failed });
+      failed(input, message, result.failed);
       return false;
     }
     const rows = requestRows(input.cwd);
@@ -456,27 +499,27 @@ export function takeRequests(
           (each) => each.message === message && each.how === "waiting",
         )
       : undefined;
+    if (!rows.ok) failed(input, message, "broken");
+    // Read or taken back meanwhile.
     if (!rows.ok || !own?.text) return false;
     const read = takenFrom(message, result.text, own.text, rows.value, at);
     if (!read) {
-      write(input, at, { type: "request.read", message, how: "failed", why: "nonsense" });
+      failed(input, message, "nonsense");
       return false;
     }
     const dir = wordsAt(at.store);
     // The words first: a file without its row has an end, a row without its words says so.
     for (const { row, item, said } of read.taken) {
       addWords(dir, item, said);
-      if (!write(input, at, row)) return false;
+      if (!write(input, at, row)) throw new Error(NOT_WRITTEN);
     }
     settle(input, dir);
     const { refused } = read;
-    return write(input, at, {
-      type: "request.read",
-      message,
-      how: "read",
-      ...(refused ? { refused } : {}),
-    });
+    const row = { type: "request.read", message, how: "read", ...(refused ? { refused } : {}) };
+    if (!write(input, at, row)) throw new Error(NOT_WRITTEN);
+    return true;
   } catch {
+    failed(input, message, "broken");
     return false;
   } finally {
     if (file) fs.rmSync(file, { force: true });
