@@ -468,9 +468,6 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     typed: "",
     /** The text of each card by its id. */
     notes: {} as Record<string, string>,
-    /** What the part writes into the message box. */
-    next: undefined as string | undefined,
-    wiped: false,
     /** The field takes the keyboard. */
     focus: true,
     routed: "ses_a",
@@ -485,19 +482,11 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
   let drawn = 0;
   let time = 0;
   let timers: { at: number; fn: () => void }[] = [];
-  /** The frame in which the message box gets what the part wrote. */
-  const write = (): void => {
-    if (is.next === undefined) return;
-    Object.assign(is, { typed: is.next, wiped: is.next === "", next: undefined });
-  };
   const task = {
     defer: (fn: () => void) => fn(),
     spawn: (fn: () => unknown) => void fn(),
     /** The next frame comes after all that is animated. */
-    wait: async () => {
-      write();
-      return 1;
-    },
+    wait: async () => 1,
     delay: (seconds: number, fn: () => void) => {
       const timer = { at: time + seconds, fn };
       timers.push(timer);
@@ -537,11 +526,10 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
         is.cards = is.cards.filter((each) => each !== id);
         return known;
       },
-      IsEmpty: () => (is.typed === "" && is.wiped ? is.cards.length === 0 : !is.filled),
+      IsEmpty: () => !is.filled,
       Text: () => is.typed,
-      Composing: () => false,
-      /** It holds from the next frame on. */
-      SetText: (text: string) => void (is.next = text),
+      SetText: note("write the message box"),
+      InsertText: note("write the message box"),
       /** It changes nothing on a card that it does not know. */
       UpdateAttachment: (id: string) => is.cards.includes(id),
     },
@@ -694,7 +682,6 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     waits: () => timers.length,
     /** The clock goes on, and the session on the screen is drawn after each step. */
     pass(seconds: number, sessionId = "ses_a") {
-      write();
       const end = time + seconds;
       for (;;) {
         draw(sessionId);
@@ -1717,58 +1704,65 @@ test("Given an answer that waits in the queue, When a refresh comes or the perso
   expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
 });
 
-test("Given a reply in the queue, When it is taken out there, Then no row says that a card is in the message, and Reply has its words, also after a restart; an agreed one is open", async () => {
-  const other = FULL.needsYou[1].item;
-  for (const restarts of [false, true]) {
-    const saved = {};
-    const before = big(dataOf(), saved);
-    reply(before, "not yet");
-    sendIn(before);
-    void enqueue(before);
-    const host = restarts ? big(dataOf(), saved) : before;
-    // The app brings back the text alone.
-    Object.assign(host.is, { filled: true, typed: "t", cards: [] });
-    host.server.answer = dataOf();
-    void inbox(host, "cancelled");
-    host.pass(2);
-    await settle();
-    expect(shown(host)).not.toContain("in your message");
-    expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
-    go(host, `reply-${ASK}`);
-    expect(host.editor.text).toBe("not yet");
-    void host.fire("comment-key", "Escape");
-    expect(JSON.stringify(saved)).not.toContain("not yet");
-    expect(buttonsIn(host, other)).toEqual(["raised Reply"]);
-  }
-});
-
-test("Given a message in the queue, When /undo takes it out with its cards, Then the questions have their answers in the message, and the box has its text again", async () => {
-  const host = big();
-  reply(host, "not yet");
-  sendIn(host);
-  void enqueue(host);
-  Object.assign(host.is, { filled: true, typed: "t", cards: ["new-1"] });
+/** A reply waits in the queue, and is taken out there; `box`: what is in the message box then. */
+const takenOut = async (box: object, saved: Saved = {}): Promise<Host> => {
+  const before = big(dataOf(), saved);
+  reply(before, "not yet");
+  sendIn(before);
+  void enqueue(before);
+  const host = big(dataOf(), saved);
+  Object.assign(host.is, box);
   host.server.answer = dataOf();
   void inbox(host, "cancelled");
-  for (let round = 0; round < 3; round += 1) await settle();
-  expect(shown(host)).toStartWith(`Release 2.4.0? | Your reply: not yet | ${HELD} | Change`);
-  expect(buttonsIn(host, ASK)).toEqual([]);
-  expect([host.is.next, host.is.typed]).toContain("t");
-  expect(host.is.next ?? host.is.typed).toBe("t");
-  // The person went to another session in that frame: the text is back with them.
-  const gone = big();
-  reply(gone, "not yet");
-  sendIn(gone);
-  void enqueue(gone);
-  Object.assign(gone.is, { filled: true, typed: "t", cards: [] });
-  void inbox(gone, "cancelled");
-  gone.is.routed = "ses_b";
-  await gone.fire("route", { kind: "home" });
+  host.pass(2);
   await settle();
-  Object.assign(gone.is, { next: undefined, typed: "" });
-  gone.is.routed = "ses_a";
-  await gone.fire("route", { kind: "session", sessionId: "ses_a" });
-  expect(gone.is).toMatchObject({ next: "t" });
+  return host;
+};
+const hasWords = (host: Host): void => {
+  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+  go(host, `reply-${ASK}`);
+  expect(host.editor.text).toBe("not yet");
+  void host.fire("comment-key", "Escape");
+};
+
+test("Given a reply in the queue, When it is taken out and the box shows that no card came, Then the question is open and Reply has the words", async () => {
+  // Removed; the button added the text to other text, or to nothing but there was none.
+  for (const box of [
+    { filled: false, typed: "" },
+    { filled: true, typed: "own words\n\nt" },
+  ])
+    hasWords(await takenOut(box));
+});
+
+test("Given a message out of the queue whose cards nobody can see, Then the message box is never written, and the question is closed with the person's words until the box is empty or a message tells", async () => {
+  const doubt = { filled: true, typed: "t" };
+  const closed = (host: Host): void => {
+    expect(shown(host)).toStartWith(`Release 2.4.0? | Your reply: not yet | ${HELD} | Change`);
+    expect(buttonsIn(host, ASK)).toEqual([]);
+    expect(host.did.some(([name]) => name === "write the message box")).toBe(false);
+    expect(host.is.typed).toBe("t");
+  };
+  // Emptied by hand.
+  const emptied = await takenOut(doubt);
+  closed(emptied);
+  Object.assign(emptied.is, { filled: false, typed: "" });
+  emptied.pass(2);
+  hasWords(emptied);
+  // Sent without the card: it was not there.
+  const without = await takenOut(doubt);
+  sendIn(without);
+  void enqueue(without, [], "m2");
+  await settle();
+  hasWords(without);
+  // Sent with it: the reply goes its way.
+  const withIt = await takenOut(doubt);
+  closed(withIt);
+  sendIn(withIt);
+  void enqueue(withIt, undefined, "m2");
+  expect(shown(withIt)).toStartWith("Release 2.4.0? | Your reply: not yet | Change");
+  void inbox(withIt, "delivered", "m2");
+  await turn(withIt, dataOf());
+  expect(buttonsIn(withIt, ASK)).toEqual(["raised Agree", "plain Reply"]);
 });
 
 test("Given a sent answer that is undone while another waits in the queue, Then its row says so in each language, and the question has the other one when the box is emptied", async () => {
@@ -2085,6 +2079,8 @@ const world = async (seed: number) => {
       cards.filter((each) => each.startsWith(text)).length > 1 ? [text] : [],
     );
   };
+  /** The questions whose card may be in a box or not. */
+  const doubted = new Set<string>();
   /** What the person let go themselves. */
   const dropped = new Set<string>();
   const start = (): Host[] => {
@@ -2220,6 +2216,8 @@ const world = async (seed: number) => {
       const how = roll(3);
       if (how === 0) back(host, taken);
       if (how === 1) {
+        // With nothing before it nobody can tell this from `/undo`.
+        if (host.is.typed === "") for (const each of taken.cards) doubted.add(each.split("\n")[0]);
         host.is.typed = [host.is.typed, taken.typed].filter(Boolean).join("\n\n");
         host.is.filled = host.is.cards.length > 0 || host.is.typed !== "";
       }
@@ -2313,15 +2311,18 @@ const world = async (seed: number) => {
           const row = keyed(host.draw("ses_a"), `item-${item}`);
           return row &&
             texts(row).join().includes("Should be in your message") &&
+            !doubted.has(text) &&
             !hosts.flatMap(cardsOf).some((each) => each.startsWith(text))
             ? [`no card, but the row says so: ${text}`]
             : [];
         }),
       );
-      const wiped = hosts
-        .filter(({ is }) => is.next === "" || is.wiped)
-        .map(() => "the box lost its text");
-      return [...lost, ...twice, ...unseen, ...wiped];
+      const written = hosts.flatMap(({ did }) =>
+        did.some(([name]) => name === "write the message box")
+          ? ["the message box was written"]
+          : [],
+      );
+      return [...lost, ...twice, ...unseen, ...written];
     },
   };
 };
@@ -3055,7 +3056,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "1cf40b60f9ec2d0312391e9dd2ec31655a5f90f2f0ddbcf55ed0e788c49561dd";
+const HASH = "f6f267313a3f309a5cff0df3c80d5dc8142e7e3819c87e2fea963c80ab48248d";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

@@ -366,7 +366,6 @@ module.exports = plugin.defineWindow((ctx) => {
     retry = null;
     for (const card of Object.values(cards)) card.sure = false;
     if (!sessionId) return;
-    giveBack(sessionId);
     if (!open.Get()[sessionId]) void seek(sessionId);
     else if (Date.now() - (asked[sessionId] ?? 0) > FRESH * 1000) void renew(sessionId);
     // A turn may have ended while no window was there.
@@ -388,7 +387,17 @@ module.exports = plugin.defineWindow((ctx) => {
   const cards = {};
   const keyOf = (sessionId, item) => `${sessionId}\n${item}`;
   const marksOf = (sessionId) => (sessionId ? (marks.Get(sessionId) ?? {}) : {});
+  /** Words of a reply that did not reach the agent wait in its field, after those that are there. */
+  const keepSaid = (sessionId, id, { item, tab, say }) => {
+    const text = draftsOf(sessionId)[id]?.text;
+    if (text !== say) setDraft(sessionId, id, { item, tab, text: text ? `${text}\n${say}` : say });
+  };
   const unmark = (sessionId, items) => {
+    // Of a card that nobody saw the words are kept: it may never have been there.
+    for (const id of items) {
+      const mark = marksOf(sessionId)[id];
+      if (mark?.back && mark.say && !mark.read && !mark.message) keepSaid(sessionId, id, mark);
+    }
     const left = Object.entries(marksOf(sessionId)).filter(([item]) => !items.includes(item));
     for (const item of items) delete cards[keyOf(sessionId, item)];
     // Another answer to it still waits in the queue: then the question has that one.
@@ -460,6 +469,10 @@ module.exports = plugin.defineWindow((ctx) => {
         setMarks(sessionId, { ...marksOf(sessionId), ...Object.fromEntries(said) });
         if (unsaid.length > 0 && open.Get()[sessionId]) void renew(sessionId);
       }
+      // Sent without any of the cards that were only supposed: they were not there.
+      const now = marksOf(sessionId);
+      const supposed = Object.keys(now).filter((id) => now[id].back && now[id].sent && !now[id].message);
+      if (at < 0 && supposed.length > 0) unmark(sessionId, supposed);
     } else if (type === "session.inbox.delivered") {
       // The agent has them: the words are in the message, and kept here no more.
       const known = batches.Get(sessionId) ?? [];
@@ -479,8 +492,7 @@ module.exports = plugin.defineWindow((ctx) => {
       for (const [id, { item: of, tab, say }] of Object.entries(batch?.marks ?? {})) {
         // One that was changed there goes on in the new message.
         const goesOn = others.some((each) => each.message && !each.read && hasSameCard(each, batch) && each.marks[id]?.say === say);
-        const text = draftsOf(sessionId)[id]?.text;
-        if (say && !goesOn && text !== say) setDraft(sessionId, id, { item: of, tab, text: text ? `${text}\n${say}` : say });
+        if (say && !goesOn) keepSaid(sessionId, id, { item: of, tab, say });
       }
       const back = Object.keys(own).filter((id) => own[id].message === message);
       if (back.length > 0) unmark(sessionId, back);
@@ -511,7 +523,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (batch && !claim()) task.delay(SETTLES, claim);
   };
   /** This window's message box has the cards of that message. */
-  const claimBox = (sessionId, batch) => {
+  const claimBox = (sessionId, batch, isReplaced = true) => {
     const own = { ...marksOf(sessionId) };
     for (const [item, { sent: _sent, message: _message, read: _read, ...mark }] of Object.entries(batch.marks)) {
       own[item] = { ...mark, by: [me], at: Date.now(), back: true };
@@ -521,47 +533,32 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
     // What else was in the box gave way to that message.
     tidy();
-    release(sessionId, mineIn(sessionId).filter((item) => !batch.marks[item] && !cards[keyOf(sessionId, item)]));
+    if (isReplaced) release(sessionId, mineIn(sessionId).filter((item) => !batch.marks[item] && !cards[keyOf(sessionId, item)]));
     return true;
   };
   /**
-   * `/undo` takes a message out of the queue with its cards, the button in the queue only
-   * its text, and the event is the same. The app tells only whether the box is empty: so
-   * its text is taken away for a frame. The button adds to what is there and
-   * `/undo` replaces it, so with a card that was there before none came.
+   * `/undo` takes a message out of the queue with its cards and replaces what is in the
+   * box; the button in the queue adds only its text to that, and the event is the same.
+   * The box is only read, never written: with more text before it, or a card that is
+   * still there, it was the button. Else nobody can tell: the question stays closed,
+   * with the person's words, until the box is empty or its message says what it has.
    */
   const lookFor = async (sessionId, batch) => {
-    if (!isBackIn(sessionId, batch)) await task.wait(SETTLES);
-    if (!isBackIn(sessionId, batch) || Composer.Composing()) return;
+    const isWhole = () => isBackIn(sessionId, batch);
+    if (!isWhole()) await task.wait(SETTLES);
+    if (!isWhole()) return;
     tidy();
-    if (mineIn(sessionId).length > 0) return;
-    const text = Composer.Text();
-    if (text !== "") {
-      lent[sessionId] = text;
-      Composer.SetText("");
-      for (let nth = 0; nth < 5 && Sessions.Routed()?.id === sessionId && Composer.Text() !== ""; nth += 1) await task.wait();
-    }
-    const hasCards = Sessions.Routed()?.id === sessionId && Composer.Text() === "" && !Composer.IsEmpty();
-    giveBack(sessionId);
-    if (!hasCards) return;
-    // The words are in the message again, and beside the question.
+    if (Composer.Text() !== "" && mineIn(sessionId).some((item) => cards[keyOf(sessionId, item)])) return;
     const words = Object.entries(batch.marks).map(([id, { said, say }]) => {
       const draft = draftsOf(sessionId)[id]?.text;
-      const isIt = draft !== undefined && printOf(draft) === (said ?? (say && printOf(say)));
-      if (isIt) setDraft(sessionId, id);
-      return [id, { ...batch.marks[id], say: isIt ? draft : undefined }];
+      return [id, draft !== undefined && printOf(draft) === (said ?? (say && printOf(say))) ? draft : undefined];
     });
-    claimBox(sessionId, { marks: Object.fromEntries(words) });
-  };
-  /** The text that `lookFor` took from a session's box, until it is back there. */
-  const lent = {};
-  const giveBack = (sessionId) => {
-    const text = lent[sessionId];
-    if (text === undefined || Sessions.Routed()?.id !== sessionId || !Composer.Active()) return;
-    delete lent[sessionId];
-    const now = Composer.Text();
-    // What was typed in that frame goes after it.
-    if (now !== text) Composer.SetText(text + now);
+    const own = marksOf(sessionId);
+    // One that has another answer in the message keeps that.
+    const free = words.filter(([id]) => !own[id] || own[id].sent);
+    claimBox(sessionId, { marks: Object.fromEntries(free.map(([id, say]) => [id, { ...batch.marks[id], say }])) }, false);
+    // Only now: the words are never nowhere.
+    for (const [id, say] of free) if (say) setDraft(sessionId, id);
   };
   Server.OnEvent("session.revert.staged").Connect(({ data }) => {
     const [sessionId, message] = [data?.sessionID, data?.revert?.messageID];
