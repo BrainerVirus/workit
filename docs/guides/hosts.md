@@ -433,7 +433,7 @@ line in the conversation and the app asks again at its next start; to switch the
 
 - **Tabs.** Needs you, Now and What's new, right above the message box. The panel opens on the first one that has something.
 - **Make it small.** The arrow at the right, or Escape inside the panel, folds the content away; the bar with the tabs stays, and
-  one text after the other shows beside them. A click on a tab or on the text opens it. It stands still under the pointer and after its pause button.
+  one text after the other shows beside them. A click on a tab or on the text opens it. It stands still under the pointer and after its pause button. After one round it rests on what waits for you, until something new comes; the same button shows all of it once more.
   The app remembers your choice, also when it starts again, and news never opens the panel. It cannot be closed; without anything to show there is no bar.
 - **Agree, Reply.** Agree puts the question and that you agree with the recommendation into your next message; Reply opens a box for your own
   words, and the row then shows them, with Edit. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),

@@ -53,11 +53,9 @@ const OLD = 30;
 /** What came just now is not asked for again. */
 const FRESH = 2;
 
-/** The sign of what runs: its steps a second, each a redraw of the window, and in one round. */
+/** The sign of what runs: its steps a second, each a drawing of the panel, and in one round. */
 const STEPS = 3;
 const ROUND = 6;
-/** Pixels of its picture a side, for 16 points. */
-const PIXELS = 64;
 
 /** A server part that does not answer at the start is asked so many times, so far apart. */
 const TRIES = 4;
@@ -75,15 +73,12 @@ const LOOK = 0.05;
 const SENT = 20;
 /** How long a text stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
+/** No text in the small bar needs more letters. */
+const LONG_ENOUGH = 200;
 const LETTERS = 15;
 /** A text longer than its room: how fast it goes by, and how long its start and its end stand. */
 const SPEED = 80;
 const REST = 1.3;
-/** Later the bar stands there all day: each text so much longer, and what moves in so many frames a second. */
-const LATER = 2;
-const FEW = 1 / 30;
-/** So many rounds with motion, which costs the battery: later a long text stands, cut, and each comes at once. */
-const ROUNDS = 1;
 /** The app's `slide` starts again when it is over; it is taken off at this part of it, 0.4% before the end. */
 const CUT = 0.96;
 /** `slide` counts in widths of what it moves. */
@@ -226,8 +221,6 @@ const printOf = (text) => {
 const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
 const rowsOf = ({ tabs }) =>
   tabs.flatMap(({ id, roll }) => roll.map(({ text, item }) => ({ tab: id, text, item })));
-/** The same texts but for their numbers: a time that went on is nothing new. */
-const gist = (rows) => rows.map(({ text }) => text.replace(/\d+/gu, "")).join("\n");
 
 // The only words here: the app lists the command before any data came.
 const COMMAND = {
@@ -684,13 +677,26 @@ module.exports = plugin.defineWindow((ctx) => {
   // Small, the bar shows one text after the other. `over`: how much of it does
   // not fit; `gone`: how much of that went by. One timer at most, and none while
   // it stands still.
-  const begin = (id, rows, panel) => ({
+  const rowKey = ({ tab, item }) => item ?? tab;
+  /** What stands there at rest: a question that waits, else what runs, else nothing. Without its minutes, which would go on. */
+  const restOf = ({ tabs }) => {
+    const [needs, now] = ["needs", "now"].map((id) => tabs.find((tab) => tab.id === id));
+    const question = needs?.roll.find(({ item }) => item !== undefined);
+    const found =
+      question ? needs.items.find(({ id }) => id === question.item) : now?.items.find(({ sign }) => sign === "run");
+    return found ? { tab: question ? needs.id : now.id, item: found.id, text: found.text.slice(0, LONG_ENOUGH) } : null;
+  };
+  /** `text`: the row that is told now, or null; `left`: what is to be told yet, by key. */
+  const begin = (id, rows, panel, rest = null) => ({
     id,
     rows,
     panel,
-    at: 0,
+    rest,
+    text: rows[0] ?? null,
     turn: 0,
-    rounds: 0,
+    left: rows.slice(1).map((row) => ({ key: rowKey(row) })),
+    // All was told once: no timer waits and nothing is drawn until something new comes.
+    rests: false,
     over: 0,
     gone: 0,
     run: null,
@@ -709,32 +715,48 @@ module.exports = plugin.defineWindow((ctx) => {
     if (timer) task.cancel(timer);
     timer = null;
   };
-  /** `from`: the text that was there, when the list is another one meanwhile. */
-  const go = (at, from = line.rows[line.at]) => {
-    const { rows, turn, gone } = line;
-    // None is left when the last question got its answer.
-    const to = rows[rows.length > 0 ? at % rows.length : 0];
+  const go = (to) => {
+    const { turn, gone, text: from } = line;
     const isWithin = !from || !to || from.tab === to.tab;
     lastText = { text: from?.text, gone, x: isWithin ? 0 : ASIDE * (tabOrder.indexOf(to.tab) < tabOrder.indexOf(from.tab) ? -1 : 1), y: isWithin ? UP : 0 };
     start("text", SNAPPY, { wait: from ? 0.05 : 0 });
     start("last", even(0.08));
-    line = { ...line, at: rows.length > 0 ? at % rows.length : 0, turn: turn + 1, over: 0, gone: 0, run: null };
+    line = { ...line, text: to, turn: turn + 1, over: 0, gone: 0, run: null };
   };
   const narrow = () => windowWidth < NARROW;
   const tight = () => room > 0 && room < LEGIBLE;
   /** A narrow window has no room for the texts: nothing rolls, and the light stays. */
   const rolls = () => small.Get() && line.rows.length > 0 && !narrow();
-  const calm = () => line.rounds >= ROUNDS && !still();
+  const isHalted = () => Object.values(halts).some(Boolean);
+  /** The next one that is to be told. */
+  const tell = () => {
+    const [next, ...left] = line.left;
+    go(line.rows.find((row) => rowKey(row) === next.key));
+    line = { ...line, left, rests: false };
+    if (next.isNew) start(`nudge:${line.text.tab}`, even(SMOOTH.seconds));
+  };
+  const settle = () => {
+    const { text, rest, gone } = line;
+    const isThere = text && rest && rowKey(text) === rowKey(rest) && gone === 0;
+    if (isThere) line = { ...line, text: rest };
+    else if (text || rest) go(rest);
+    line = { ...line, rests: true };
+  };
+  /** All of them once more. */
+  const again = () => {
+    line = { ...line, left: line.rows.map((row) => ({ key: rowKey(row) })) };
+    tell();
+  };
   /** Seconds until the next step; null when there is none. */
   const wait = () => {
-    const { rows, at, rounds, over, run } = line;
-    if (!rolls() || Object.values(halts).some(Boolean)) return null;
+    const { text, over, run, left, rests } = line;
+    if (!rolls() || isHalted()) return null;
     if (run) return run.seconds;
-    if (tight() || calm()) return rows.length < 2 ? null : LEAST * (calm() ? LATER : 1);
-    // One text alone goes by once if it is long, and then stands.
-    if (rows.length < 2 && (over === 0 || rounds > 0)) return null;
+    // What came while the text was held.
+    if (rests) return left.length > 0 ? 0 : null;
+    if (tight()) return LEAST;
     if (over > 0 && !still()) return REST;
-    const letters = rows[at].text.length;
+    const letters = text?.text.length ?? 0;
     const shown = over > 0 && room > 0 ? room / (room + over) : 1;
     return Math.max(LEAST, (letters * shown) / LETTERS);
   };
@@ -748,12 +770,11 @@ module.exports = plugin.defineWindow((ctx) => {
     // Nobody sees the bar now: another page or session. Drawing it goes on from here.
     if (!drawn) return;
     drawn = false;
-    const { at, over, gone, run } = line;
+    const { over, gone, run, left, rests } = line;
     if (run) line = { ...line, gone: over, run: null };
-    else if (gone >= over || tight() || calm()) {
-      const rounds = line.rounds + (at + 1 === line.rows.length ? 1 : 0);
-      go(at + 1);
-      line = { ...line, rounds };
+    else if (rests || gone >= over || tight()) {
+      if (left.length > 0) tell();
+      else settle();
     }
     else if (still())
       line = { ...line, gone: Math.min(over, gone + Math.max(OVERLAP, room - OVERLAP)) };
@@ -807,27 +828,31 @@ module.exports = plugin.defineWindow((ctx) => {
   const roll = (data, sessionId) => {
     const rows = rowsOf(data);
     tabOrder = data.tabs.map(({ id }) => id);
-    const id = `${data.id}:${JSON.stringify(rows)}`;
+    const rest = restOf(data);
+    const id = `${data.id}:${JSON.stringify([rows, rest])}`;
     if (line.id !== id) {
       cancel();
       if (line.panel === data.id) {
         // The same panel, newer: the person reads on where they are.
-        const { rows: before, at, rounds } = line;
-        const same = rows.findIndex(({ text }) => text === before[at]?.text);
-        line = { ...line, id, rows, rounds: gist(rows) === gist(before) ? rounds : 0 };
-        // What is new is told at once, unless the person holds the text.
-        const isNew = ({ item }) => item !== undefined && !before.some((each) => each.item === item);
-        const fresh = before.length > 0 && !Object.values(halts).some(Boolean) ? rows.findIndex(isNew) : -1;
-        if (fresh >= 0) {
-          go(fresh, before[at]);
-          start(`nudge:${rows[fresh].tab}`, even(SMOOTH.seconds));
-        } else if (same < 0) go(0, before[at]);
-        else line = { ...line, at: same };
+        const old = new Set(line.rows.map(rowKey));
+        const news = rows.map(rowKey).filter((key) => !old.has(key)).map((key) => ({ key, isNew: true }));
+        const has = (key) => rows.find((row) => rowKey(row) === key);
+        const left = [...news, ...line.left.filter(({ key }) => has(key))];
+        const { rests, text } = line;
+        const now = rests ? rest : text && has(rowKey(text));
+        const isGone = text !== null && (!now || rowKey(now) !== rowKey(text));
+        line = { ...line, id, rows, rest, left };
+        // What is new is told at once, unless the person holds the text: then afterwards.
+        if (news.length > 0 && !isHalted()) tell();
+        else if (rests ? isGone || !text : isGone && left.length === 0) settle();
+        else if (isGone) tell();
+        // A time in it that went on is nothing new.
+        else line = { ...line, text: now ?? null };
       } else {
         // Nor does the last one's pause hold this one, or a pointer on another session's.
         halts.person = false;
         if (line.sessionId !== undefined && line.sessionId !== sessionId) halts.pointer = false;
-        line = { ...begin(id, rows, data.id), sessionId };
+        line = { ...begin(id, rows, data.id, rest), sessionId };
         lastText = { x: 0, y: UP, gone: 0 };
       }
     }
@@ -837,12 +862,8 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   // The sign of what runs, as the app draws it beside its subagents: a grid of dots
-  // that light up one after the other. One picture for all rows, and one timer that
-  // changes only its pixels: nothing of the panel is built again. It goes on as long
-  // as somebody can see it.
-  const Images = ctx.GetService("Images");
-  const picture = Images?.CreateSurface?.(PIXELS, PIXELS) ?? null;
-  const pixels = new Uint8Array(PIXELS * PIXELS * 4);
+  // that light up one after the other, with one timer for all rows, as long as somebody can
+  // see it. Drawn dots and no picture: each new picture makes the app draw its whole window.
   /** When each dot has its turn, in sixteenths of a round, and how it lights up and goes. */
   const TURNS = [0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9];
   const glow = (part) => 0.25 + 0.75 * Math.max(0, part < 0.4 ? part / 0.4 : 1 - (part - 0.4) / 0.4);
@@ -850,48 +871,37 @@ module.exports = plugin.defineWindow((ctx) => {
   let beats = null;
   /** The sign was drawn since the last step: a page without it draws none. */
   let seenRun = false;
-  const paint = () => {
-    let color;
+  const runSign = () => {
     try {
-      color = ctx.GetService("Theme").Resolve("icon-base");
+      const color = ctx.GetService("Theme").Resolve("icon-base").slice(0, 7);
+      const shapes = TURNS.map((turn, nth) => {
+        const alpha = Math.round(255 * glow((turn / 16 + beat / ROUND) % 1)).toString(16).padStart(2, "0");
+        return { kind: "rect", rect: [1 + (nth % 4) * 4, 1 + Math.floor(nth / 4) * 4, 2, 2], fill: ui.hex(`${color}${alpha}`) };
+      });
+      return ui.canvas({ key: "run", w: 16, h: 16, shrink: false, viewBox: [16, 16], shapes });
     } catch {
-      // No theme to ask: the picture stays as it is.
-      return;
+      // No theme to ask: it stands.
+      return ui.icon("run", { size: 16, color: "icon-base" });
     }
-    const ink = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
-    const dot = PIXELS / 8;
-    TURNS.forEach((turn, nth) => {
-      const alpha = Math.round(255 * glow((turn / 16 + beat / ROUND) % 1));
-      const [left, top] = [nth % 4, Math.floor(nth / 4)].map((at) => dot / 2 + at * 2 * dot);
-      for (let y = top; y < top + dot; y += 1)
-        for (let x = left; x < left + dot; x += 1) pixels.set([...ink, alpha], (y * PIXELS + x) * 4);
-    });
-    Images.UpdateRgba(picture, pixels, PIXELS, PIXELS);
   };
   const canTwirl = () => seenRun && !small.Get() && !still() && !halts.hidden && !halts.inactive;
   const twirl = () => {
-    if (!picture || beats || !canTwirl()) return;
+    if (beats || !canTwirl()) return;
     beats = task.delay(1 / STEPS, () => {
       beats = null;
       if (!canTwirl()) return;
       beat = (beat + 1) % ROUND;
-      paint();
       // It sets the next one itself: asked for in the frame, each step would cost more of them.
       twirl();
       // That frame asks this part what to draw, which says so again.
       seenRun = false;
+      changed.Fire();
     });
   };
-  let painted;
-  /** Each frame says whether a running row is in it, and in which theme. */
-  const showsRun = (isShown, theme) => {
+  /** Each frame says whether a running row is in it. */
+  const showsRun = (isShown) => {
     seenRun = isShown;
-    if (!isShown || !picture) return;
-    if (painted !== theme) {
-      painted = theme;
-      paint();
-    }
-    if (!beats && canTwirl()) task.defer(twirl);
+    if (isShown && !beats && canTwirl()) task.defer(twirl);
   };
 
   // What the app does not move by itself goes on in frames of this part: one loop for
@@ -901,7 +911,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const loop = async () => {
     while (motions.size > 0) {
       changed.Fire();
-      const seconds = Math.min(LONGEST_STEP, await (rolls() && calm() ? task.wait(FEW) : task.wait())) / SLOWER;
+      const seconds = Math.min(LONGEST_STEP, await task.wait()) / SLOWER;
       for (const [name, motion] of motions) {
         motion.time += seconds;
         if (motion.time >= motion.how.seconds && motions.get(name) === motion) motions.delete(name);
@@ -1187,10 +1197,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const signOf = ({ sign }, answer, share = 1) => {
     if (answer === "full") return drawnSign("icon-weak", ...(share > 0 ? [disc(share)] : []));
     if (answer === "half" || sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
-    if (sign === "run")
-      return picture
-        ? ui.image({ key: "run", image: picture, w: 16, h: 16, shrink: false })
-        : ui.icon("run", { size: 16, color: "icon-base" });
+    if (sign === "run") return runSign();
     if (sign === "done") return drawnSign("icon-weak", disc(1));
     if (sign === "bad")
       return drawnSign(
@@ -2079,10 +2086,11 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   };
   /** The text in the small bar: it stands, goes by, or stands where it was stopped. */
-  const rollingText = ({ rows, at, over, gone, run, turn }) => {
+  const rollingText = ({ text: row, over, gone, run, turn }) => {
     const STYLE = { size: 13, lineHeight: 16, color: "text-muted", noWrap: true };
-    if (calm()) return ui.text(rows[at].text, { ...STYLE, key: "cut", w: "full", fadeOut: true });
-    const text = ui.text(rows[at].text, { ...STYLE, key: "text" });
+    if (!row) return null;
+    if (line.rests) return ui.text(row.text, { ...STYLE, key: "cut", w: "full", fadeOut: true });
+    const text = ui.text(row.text, { ...STYLE, key: "text" });
     if (gone === 0 && !run) return text;
     const slide = run && { loop: `slide:${run.seconds / CUT}:${(gone - over) / MOVER}:0` };
     return ui.row({ key: "gone", w: MOVER, shrink: false, offset: { x: -gone, y: 0 } }, [
@@ -2090,17 +2098,17 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   };
   const rolling = (view, data, sessionId) => {
-    const { rows, at, turn, over, gone, run } = line;
-    const glides = !tight() && !calm();
+    const { text: row, turn, over, gone, run } = line;
+    const glides = !tight() && !line.rests;
     const there = reached("text");
     const out = reached("last");
     const leaves = motions.has("last") && lastText.text !== undefined;
     return ui.row(
       {
         key: "roll",
-        role: "button",
-        label: rows[at].text,
-        help: data.words.open,
+        ...(row
+          ? { role: "button", label: row.text, help: data.words.open, onPress: view.Handler(() => pick(sessionId, row.tab)) }
+          : { role: "none" }),
         grow: 1,
         shrink: true,
         w: 0,
@@ -2109,7 +2117,6 @@ module.exports = plugin.defineWindow((ctx) => {
         ml: 10,
         clip: true,
         exit: "none",
-        onPress: view.Handler(() => pick(sessionId, rows[at].tab)),
       },
       [
         leaves ? ui.row({ key: "last", pin: { left: 0, top: 0 }, h: TAB, align: "center", enter: "none", exit: "none", offset: { x: -lastText.gone - lastText.x * out, y: -lastText.y * out }, opacity: 1 - out }, [
@@ -2122,7 +2129,7 @@ module.exports = plugin.defineWindow((ctx) => {
             h: TAB,
             align: "center",
             ...(there === 1 ? {} : { offset: { x: lastText.x * (1 - there), y: lastText.y * (1 - there) }, opacity: Math.min(1, Math.max(0, there)) }),
-            ...(calm()
+            ...(line.rests
               ? {}
               : { scrollX: true, onScroll: view.Handler(({ maxX }) => measured(turn, maxX)) }),
           },
@@ -2177,16 +2184,20 @@ module.exports = plugin.defineWindow((ctx) => {
       },
       [ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes })],
     );
-  const pauseButton = (view, words) =>
-    drawnButton(
+  /** At rest it is the one that starts: all of them once more. */
+  const pauseButton = (view, words) => {
+    const stands = halts.person || line.rests;
+    return drawnButton(
       "pause",
-      halts.person ? words.resume : words.pause,
-      (halts.person ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
+      stands ? words.resume : words.pause,
+      (stands ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
       view.Handler(() => {
-        line = { ...line, rounds: 0 };
-        halt("person", !halts.person);
+        if (line.rests) again();
+        halts.person = stands;
+        halt("person", !stands);
       }),
     );
+  };
 
   const bar = (view, data, sessionId, lit) => {
     const isSmall = small.Get();
@@ -2215,7 +2226,7 @@ module.exports = plugin.defineWindow((ctx) => {
         arrow(isSmall ? turned : 1 - turned),
         view.Handler(() => {
           if (!small.Get()) return fold();
-          unfold(sessionId, rolls() ? line.rows[line.at].tab : undefined);
+          unfold(sessionId, rolls() ? line.text?.tab : undefined);
           look(sessionId);
         }),
       ),
@@ -2225,7 +2236,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const panel = (view, data, sessionId) => {
     const isSmall = small.Get();
     const tab = tabOf(data, sessionId);
-    const lit = rolls() ? line.rows[line.at].tab : tab.id;
+    const lit = (rolls() && line.text?.tab) || tab.id;
     const high = sizeNow("panel");
     const cuts = isSmall && high === undefined ? {} : { clip: RADIUS };
     return ui.frame(
@@ -2286,7 +2297,7 @@ module.exports = plugin.defineWindow((ctx) => {
       // A panel that goes from under the pointer does not say that it left.
       else if (!shows) halts.pointer = false;
       const theme = themeKey();
-      showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"), theme);
+      showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"));
       const version = [sessionId, theme, open, small, marks, drafts, changed]
         .map((each) => each?.Version?.() ?? each)
         .concat(Composer.Quotable())

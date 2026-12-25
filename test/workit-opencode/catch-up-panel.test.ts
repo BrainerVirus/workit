@@ -489,7 +489,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
   };
   const editor = { text: "" };
   const hooks = { onFocus: undefined as (() => void) | undefined };
-  /** The popover that is open, as the app knows it, and how often the sign of what runs was painted. */
+  /** The popover that is open, as the app knows it, and how often a drawing had the sign of what runs. */
   const field = { open: false };
   let painted = 0;
   let drawn = 0;
@@ -573,13 +573,6 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
       IsOpen: () => field.open,
     },
     Theme: { Current: () => ({ id: "oc-2" }), IsDark: () => false, Resolve: () => "#5c5c5cff" },
-    Images: {
-      CreateSurface: () => "picture",
-      UpdateRgba: () => {
-        painted += 1;
-        return true;
-      },
-    },
     Tabs: { Open: note("tab") },
     Toast: { Info: note("toast") },
     System: {
@@ -669,6 +662,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
       if (memo.get(key)?.version !== version) {
         drawn += 1;
         memo.set(key, { version, node: build() });
+        if (all(memo.get(key)!.node).some(({ props }) => props.key === "run")) painted += 1;
       }
       return memo.get(key)!.node;
     },
@@ -690,7 +684,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     set onFocus(fn: () => void) {
       hooks.onFocus = fn;
     },
-    /** How often the sign of what runs was painted, and how often the panel was built. */
+    /** How often a drawing had the sign of what runs, and how often the panel was built. */
     painted: () => painted,
     drawn: () => drawn,
     /** How many timers wait. */
@@ -953,7 +947,12 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
   expect(code.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/giu)).toBeNull();
   // The one color made here is the theme's own, cut to clear for a fade.
   // Another is between two of the theme's, on the way from the one to the other.
-  expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual(["ui.hex(`#${mixed.ma", "ui.hex(color), ui.h"]);
+  // And the dots of what runs are its icon color, more or less clear.
+  expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual([
+    "ui.hex(`${color}${a",
+    "ui.hex(`#${mixed.ma",
+    "ui.hex(color), ui.h",
+  ]);
   for (const icon of readdirSync(path.join(PART, "icons")))
     expect(readFileSync(path.join(PART, "icons", icon), "utf8")).not.toMatch(
       /(?:fill|stroke)="(?!currentColor|none)/u,
@@ -966,6 +965,7 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
     for (const { kind, props } of all(host.draw("ses_a"))) {
       const shapes = (props.shapes ?? []) as { fill?: string; stroke?: string }[];
       const { fill, border, hover, press: down, color, hoverGroupColor } = props;
+      if (props.key === "run") continue;
       const used = [fill, border, hover, down, color, hoverGroupColor].concat(
         shapes.flatMap((shape) => [shape.fill, shape.stroke]),
       );
@@ -2335,13 +2335,13 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
   }
 });
 
-test("Given something that runs, Then its sign moves with one timer and without a new drawing as long as it can be seen, and rests small, hidden, inactive, on another tab or page and with reduced motion", async () => {
+test("Given something that runs, Then its sign moves with one timer and a few drawings a second as long as it can be seen, and rests small, hidden, inactive, on another tab or page and with reduced motion", async () => {
   const host = big(dataOf({ needsYou: [] }));
   const moves = async (): Promise<boolean> => (await rest(host))[3] > 0;
   host.server.answer = dataOf({ needsYou: [] });
   host.pass(3);
   const [waits, drawn, asked, painted] = await rest(host);
-  expect([waits, drawn, asked]).toEqual([1, 0, 0]);
+  expect([waits, drawn, asked]).toEqual([1, painted, 0]);
   // Two rows run; few steps a second for both.
   expect(painted).toBeGreaterThan(20);
   expect(painted).toBeLessThan(60);
@@ -2575,12 +2575,12 @@ test("Given a question, When the person agrees and takes it back, Then the ring,
   expect([back[0], back.at(-1)]).toEqual(["Release 2.4.0?".length, 0]);
 });
 
-test("Given the small bar, Then the next text comes from below within a tab and from the side for another one, the light with it, after many rounds too, and news is told at once", async () => {
+test("Given the small bar, Then the next text comes from below within a tab and from the side for another one, the light with it, and at the end it goes to what it rests on", async () => {
   const host = await stepped(SHORT(), { small: true });
   const ways: string[] = [];
   let before = rolls(host)[0];
-  for (let nth = 0; nth < 15; nth += 1) {
-    host.pass(nth < 5 ? 4 : 8);
+  for (let nth = 0; nth < 5; nth += 1) {
+    host.pass(4);
     const text = keyed(host.draw("ses_a"), "roll").children.find(({ props }) =>
       props.key?.startsWith("text"),
     )!;
@@ -2599,12 +2599,7 @@ test("Given the small bar, Then the next text comes from below within a tab and 
     "news news 0 14",
     "news needs -30 0",
   ];
-  expect(ways).toEqual([...round, ...round, ...round]);
-  await turn(
-    host,
-    dataOf({ needsYou: FULL.needsYou.slice(1), trouble: [], decided: [], noted: [] }),
-  );
-  expect(rolls(host)).toEqual(["now", "installer: tests, 40 min"]);
+  expect(ways).toEqual(round);
 });
 
 test("Given reduced motion, Then no frame is asked for, whatever changes", async () => {
@@ -2950,7 +2945,7 @@ const moving = (host: Host): Node[] =>
 const looped = (host: Host): string | undefined =>
   all(host.draw("ses_a")).find(({ props }) => props.loop)?.props.loop;
 
-test("Given the small bar, Then the texts come one after the other for four seconds or more, the light at the tab of each, and then from the start", () => {
+test("Given the small bar, Then the texts come one after the other for four seconds or more, the light at the tab of each, and then the bar rests on the question that waits", () => {
   const host = small(SHORT());
   const seen = [
     ["needs", "Change the lab password"],
@@ -2959,12 +2954,13 @@ test("Given the small bar, Then the texts come one after the other for four seco
     ["news", "A table"],
     ["news", "A chart"],
   ] as [string, string][];
-  for (const each of [...seen, seen[0]]) {
+  for (const each of seen) {
     expect(rolls(host)).toEqual(each);
     host.pass(3.5);
     expect(rolls(host)).toEqual(each);
     host.pass(0.5);
   }
+  expect(rolls(host)).toEqual(seen[0]);
   expect(host.did).toEqual([]);
 });
 
@@ -3034,38 +3030,103 @@ test("Given the pointer, a pause, a hidden window or one that is not the active 
   }
 });
 
-test("Given one round, Then a long text goes by no more but stands, cut, also when only a time went on; new words and a pause that ends start anew", async () => {
-  const later = () => {
-    const host = small(LONG_FIRST());
-    measure(host, 40);
-    host.pass(1.3);
-    expect(looped(host)).toBeDefined();
-    host.pass(1 + 1.3 + 4.01);
-    return host;
-  };
-  const cut = (host: Host) => keyed(host.draw("ses_a"), "cut");
-  const host = later();
-  for (let round = 2; round < 5; round += 1) {
-    expect(cut(host).props.fadeOut).toBe(true);
-    // Nothing of it moves any more.
-    expect(moving(host)).toEqual([]);
-    // It stands there all day: each text twice as long.
-    host.pass(7.9);
-    expect(rolls(host)[1]).not.toBe("short");
-    host.pass(0.1);
-    expect(rolls(host)[1]).toBe("short");
-    host.pass(8);
+/** Two questions and something that runs, small; its first round is over. */
+const rested = async (more: State = {}): Promise<Host> => {
+  const host = small(dataOf({ ...NONE, ...more }));
+  for (let nth = 0; nth < 12; nth += 1) host.pass(4);
+  await settle(host);
+  return host;
+};
+/** Nothing waits, and in a minute nothing is drawn or asked. */
+const rests = async (host: Host): Promise<void> => {
+  await settle(host);
+  // What was new is lit for a moment.
+  host.pass(1);
+  await settle(host);
+  const before = [host.drawn(), host.server.asked.length];
+  expect(host.waits()).toBe(0);
+  host.pass(60);
+  await settle(host);
+  expect([host.waits(), host.drawn(), host.server.asked.length]).toEqual([0, ...before]);
+};
+const [CHECK] = FULL.running;
+const restText = (host: Host) => keyed(host.draw("ses_a"), "roll").props.label;
+
+test("Given the small bar after its first round, Then it rests on a question that waits, else on what runs without its minutes, else on nothing, and for a minute no timer waits and nothing is drawn", async () => {
+  for (const [more, text] of [
+    [{ needsYou: FULL.needsYou, running: [CHECK] }, "Release 2.4.0?"],
+    [{ running: [CHECK], decided: FULL.decided }, "installer: tests"],
+    [{ decided: FULL.decided, trouble: FULL.trouble }, undefined],
+    [{ needsYou: FULL.needsYou.slice(0, 1) }, "Release 2.4.0?"],
+  ] as const) {
+    const host = await rested(more);
+    expect(restText(host)).toBe(text);
+    await rests(host);
   }
-  await turn(host, LONG_FIRST());
-  expect(cut(host)).toBeDefined();
-  await turn(host, dataOf());
-  expect(cut(host)).toBeUndefined();
-  const paused = later();
-  press(paused.draw("ses_a"), "Stop here");
-  press(paused.draw("ses_a"), "Go on");
-  measure(paused, 40);
-  paused.pass(1.3);
-  expect(looped(paused)).toBeDefined();
+  // A long one went by once and stands cut.
+  const host = small(LONG_FIRST());
+  measure(host, 40);
+  host.pass(1.3);
+  expect(looped(host)).toBeDefined();
+  host.pass(1 + 1.3 + 4.1);
+  expect(keyed(host.draw("ses_a"), "cut").props.fadeOut).toBe(true);
+  await rests(host);
+});
+
+test("Given a small bar that rests, When something new comes, Then it is told at once and once, and the bar rests again; a time that went on or an answer tells nothing", async () => {
+  const state = { needsYou: FULL.needsYou, running: [CHECK] };
+  const host = await rested(state);
+  await turn(host, dataOf({ ...NONE, ...state, decided: FULL.decided }));
+  expect(rolls(host)).toEqual(["news", "Kept the old name"]);
+  host.pass(4.1);
+  expect(rolls(host)).toEqual(["needs", "Release 2.4.0?"]);
+  await rests(host);
+  const later = { ...CHECK, since: ago(55) };
+  await turn(host, dataOf({ ...NONE, ...state, decided: FULL.decided, running: [later] }));
+  expect(restText(host)).toBe("Release 2.4.0?");
+  await rests(host);
+  await turn(host, dataOf({ ...NONE, needsYou: FULL.needsYou.slice(1), running: [later] }));
+  expect(restText(host)).toBe("Change the lab password");
+  await rests(host);
+});
+
+test("Given a small bar that rests, When something comes while nobody looks or the pointer is on it, Then it stands, and tells it afterwards", async () => {
+  for (const [stop, start] of [
+    ["window-active", "window-active"],
+    ["visible", "visible"],
+  ]) {
+    const host = await rested({ needsYou: FULL.needsYou });
+    const next = dataOf({ ...NONE, needsYou: FULL.needsYou, decided: FULL.decided });
+    await host.fire(stop, false);
+    host.server.answer = next;
+    if (stop === "visible") await change(host);
+    else await turn(host, next);
+    host.pass(30);
+    expect(restText(host)).toBe("Release 2.4.0?");
+    await host.fire(start, true);
+    await settle(host);
+    host.pass(0.1);
+    expect(rolls(host)).toEqual(["news", "Kept the old name"]);
+    host.pass(4.1);
+    await rests(host);
+  }
+});
+
+test("Given a small bar that rests, When its button is pressed, Then all of them come once more, and it rests again", async () => {
+  const host = await rested({ needsYou: FULL.needsYou, decided: FULL.decided });
+  press(host.draw("ses_a"), "Go on");
+  const seen: string[] = [];
+  for (let nth = 0; nth < 3; nth += 1) {
+    seen.push(rolls(host)[1]);
+    host.pass(4.1);
+  }
+  expect(seen).toEqual(["Release 2.4.0?", "Change the lab password", "Kept the old name"]);
+  await rests(host);
+  // While they come it holds the text, as before.
+  press(host.draw("ses_a"), "Go on");
+  press(host.draw("ses_a"), "Stop here");
+  host.pass(30);
+  expect([host.waits(), rolls(host)[1]]).toEqual([0, "Release 2.4.0?"]);
 });
 
 test("Given reduced motion, Then a long text goes on by what is in view, and nothing moves, big or small", async () => {
@@ -3077,7 +3138,7 @@ test("Given reduced motion, Then a long text goes on by what is in view, and not
   while (rolls(host)[1] !== "short") {
     expect(moving(host)).toEqual([]);
     at.push(-(keyed(host.draw("ses_a"), "gone")?.props.offset.x ?? 0));
-    host.pass(5);
+    host.pass(1);
   }
   // Each step leaves something of the last one in view.
   expect([...new Set(at)]).toEqual([0, 160, 300]);
@@ -3173,7 +3234,9 @@ test("Given the pointer on the panel, When it is made small under it, Then the t
 test("Given one text alone, Then no timer waits; a long one goes by once", () => {
   const alone = (text: string) =>
     small(dataOf({ ...NONE, needsYou: [{ item: "a", text, via: "list" }] }));
-  expect(alone("x").waits()).toBe(0);
+  const short = alone("x");
+  short.pass(4.1);
+  expect([short.waits(), rolls(short)[1]]).toEqual([0, "x"]);
   const host = alone(LONG);
   measure(host, 80);
   host.pass(1.4);
@@ -3402,7 +3465,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "b60a5eded1577cef03942f4aafca5149faf948f5829aaf646eea11a8e1108fd6";
+const HASH = "08f546301e643c9df93cd09ff432b5c55ba9493c87e440015ca45003394933c4";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

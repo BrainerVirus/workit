@@ -12,8 +12,9 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   that change needs none of the part's files. `PersonRequest` in `catch-up-tabs.ts` is its shape: id, words, state (asked, planned, work, review,
   main, released), link.
 - **Small** is the same bar in the same place with the content folded away. The texts roll in the room beside the tabs, 4 s or more each by
-  length, five of Needs you and three of Now and What's new at most, and the light goes to the tab of the text. The next one comes from below within a tab, and from the side for another tab. One that is too long glides to its end in the first round; from the second on
-  it stands, cut, each text stands 8 s, and what moves is drawn 30 times a second, since what moves costs the battery. New words or the end of a pause start anew, a time that went on does not. Something new is told at once, and its tab nudges, unless the person holds the text.
+  length, five of Needs you and three of Now and What's new at most, and the light goes to the tab of the text. The next one comes from below within a tab, and from the side for another tab. One that is too long glides to its end.
+  After one round it rests: no timer, no drawing, all day if need be. It stands on the first question that waits, else on what runs (without its minutes, which would go on), else on nothing. Something new is told at once, and once, its tab nudges, and the bar rests again; held by the person or not looked at, it tells
+  it afterwards. A time that went on tells nothing. Its button starts one more round at rest ("Go on") and holds the text while they come. The pointer starts none: it crosses the bar on each way to the message box. The app tells nothing of the keyboard's focus.
   A press on a tab opens it, on the text or the arrow the tab of the text.
 - **It stands** under the pointer, after its pause button, in a hidden window and in one that is not the active one; then no timer waits. One text alone stands.
 - **No close.** Escape in the big panel makes it small and does nothing in the small one. `/workit-catch-up`, or the command palette, opens it big with
@@ -109,7 +110,7 @@ The server part makes the tab of the requests from `PersonRequest[]` (`catch-up-
 | The arrow of a row that opens a chat moves 2 points under the pointer | it only gets darker | the app gives no event for one row that costs nothing at rest |
 | Springs, two edges of the light, rows that come and go | the same, with the same springs, in own frames of the part | tried: `layout: true` and `matchedCrop` jump, `matched` has one edge and is drawn over the words, `enter` moves 8 points. Only while something changes |
 | The sign of what runs moves smoothly, all the time | in 3 steps a second, as long as it can be seen | each step is a redraw of the window, whatever draws it ([cost](#what-it-costs)) |
-| The texts roll for ever, each 3.8 s | the first round so; then each stands 8 s, long ones are cut, 30 frames a second | the small bar stands there all day ([cost](#what-it-costs)) |
+| The texts roll for ever, each 3.8 s | one round so, then the bar rests until something new comes | it stands there all day ([cost](#what-it-costs)) |
 | Reply and the small buttons in weak ink | strong ink | the app's own ghost button; it takes no color |
 | "In work" is half full at the right | at the left | so it is in the app's own todo list |
 | Only questions can be answered | every point has a sign for a reply, on hover | the panel before had it, and it was asked for on the same day |
@@ -133,8 +134,8 @@ Each line was seen in an isolated OpenCode Desktop 2.6.7 on 2026-12-25, frame by
 | Sign, line and buttons go over | Reply, Edit, Take back | yes | the same |
 | The edge goes over a text, or over the rows that unfold | Show more, Show less, a row with others inside | yes | 0.6 s |
 | Fold and unfold: the height, the arrow, the rows from below | the arrow, Escape, a tab of the small bar | yes | 0.6 s |
-| The next text comes | small, always | yes | 0.4 s |
-| A long text goes by | small, the first round | yes | by its length |
+| The next text comes | small, one round, and what is new | yes | 0.4 s |
+| A long text goes by | the same | yes | by its length |
 
 **No word is ever covered.** The light lies under the words in the tree and is moved by the part, so the app never draws it over them. 4.2.0 used `matched`, which the app draws over all that came before it until its spring has settled: a word was covered in 14 of 18 cases (six changes, three words).
 
@@ -184,15 +185,15 @@ CPU of the whole app on one core, 12 s each, drawn by software in a virtual disp
 ### What it costs
 
 The budget: at rest (nothing changes, nothing runs, or the window is hidden or not active) no timer, no drawing and no question to the server part, and nothing goes on after the last frame of a movement; a test counts all of them over 10 s after each kind of change. Only the sign of
-what runs may go on, for at most 5% of a core. It is one picture for all rows, and one timer that changes only its pixels.
+what runs may go on, for at most 5% of a core. It is drawn dots, with one timer for all rows.
 
 Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual display without a graphics card, on a busy machine. "Drawing" is what the software renderer takes there, which on a computer with one is the card's work. "Before" is the panel of #1402, with own signs and the renewal but without these movements; both ran one after the other on the same rows.
 
 | Percent of one core | Before: app + drawing | Now: app + drawing |
 | --- | --- | --- |
 | At rest, big | 0.5 + 0.0 | 0.7 + 0.0, no frame but the caret's |
-| Small, after the first round | 0.4 to 0.6 + 1.2 to 2.5 | 1.2 to 1.8 + 5.6 to 8.8 |
-| Something runs, one row or six | 5.6 and 4.9 + 43 and 49 | 4.3 and 4.6 + 37 and 34 |
+| Small, after the first round | 0.4 to 0.6 + 1.2 to 2.5 | nothing: three times 60 s with 0.15 + 0.02, 0 and 0, without the panel 0.20 + 0, 0 and 0 |
+| Something runs | 3.8 + 21.6 | 3.1 + 1.0, in a session without a message; 2.5 + 0.0 with one |
 
 | One movement, ms of a core in all, and frames | Before: app + drawing | Now: app + drawing |
 | --- | --- | --- |
@@ -203,10 +204,10 @@ Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual di
 | Show more, or less | | 166 + 668, 5 frames |
 
 - **A movement costs 5 to 8 times as much of the app's own time as the jump it replaces**, except to fold: a third of a second of one core for each, and nothing after it. It is the frames that cost, about 16 ms of the app's own time each here. A computer with time to spare draws more of them, up to 60 a second, and then a movement costs more.
-- **The small bar** costs about 1 point more all day. At first it was 2.9 + 17.6: each text then stood 4 s and moved in all the frames there are.
-- That session had no message yet, so the app drew the whole window in each frame (see below): with one, "something runs" was 3.6 to 4.4 + 0.1 to 1.6 the same morning.
-- **3 steps a second** and not the 5 to 8 of the app's look: more goes over the budget. A step costs a redraw whatever draws it (own shapes, boxes, an icon, a picture: the same), so six rows cost what one does.
-- For a time after a session is opened, until its next message, the app draws the whole window anew in each frame: there "drawing" is 20 to 45 with a running sign, and 0 at rest.
+- **The small bar** rests after one round. While it went on all day it took 1.5 + 7.5, with texts of 8 s.
+- **3 steps a second** and not the 5 to 8 of the app's look: more goes over the budget.
+- **Dots, and no picture.** The sign was a picture that got new pixels (`Images.UpdateRgba`): then the app draws its whole window in each step, 44 to 72 ms for a frame, as long as something runs, whether the session has messages or not. Drawn as shapes, in the same steps, a frame takes 0 to 3 ms. In the first minute after
+  the app starts, and while the caret blinks, every frame is dearer, whatever is drawn.
 - The app's own sign of its subagents asks for no frames on this display, so what both cost together on a graphics card was not measured. Where it does, the window draws anyway and a step comes with one of its frames.
 - **A refresh** takes the server part 70 to 170 ms with a ledger of 40 MB, on a busy machine. Open items changed at a median of 3 and at most 19 times an hour in 35 hours of real work, and each end of a run adds one. One whose data is the same draws nothing.
 
