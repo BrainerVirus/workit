@@ -3267,6 +3267,31 @@ test("Given rows of any tab in any state, Then what stands at the right has the 
   expect(placesIn(host, ASK)[0]).toBe("Edit/Reply/Agree/Done/Still open");
 });
 
+test("Given rows without buttons, Then times, numbers and arrows have a column each, free where a row has none, and a column that no row of the tab needs is not there", () => {
+  const [one, two] = FULL.running as unknown as Record<string, unknown>[];
+  const endsIn = (host: Host, id: string) =>
+    all(keyed(host.draw("ses_a"), `item-${id}`)).flatMap(({ props, children }) => {
+      if (!props.key?.startsWith("end-")) return [];
+      if (props.key === "end-arrow") return [`arrow ${children.length}`];
+      const [names, own] = children;
+      const said = own ? texts(own).join("") : "-";
+      return [`${props.key} ${names.children.map(({ text }) => text).join("/")}: ${said}`];
+    });
+  const host = big(
+    dataOf({ needsYou: [], running: [{ ...one, helper: "ses_child" }, two] }, REQUESTS),
+  );
+  go(host, "tab-now");
+  const [time, link] = ["end-time 40 min/4 min", "end-link #12/#11"];
+  expect(endsIn(host, "r1")).toEqual([`${time}: 40 min`, `${link}: -`, "arrow 1"]);
+  expect(endsIn(host, "r2")).toEqual([`${time}: 4 min`, `${link}: #12`, "arrow 0"]);
+  expect(endsIn(host, "t")).toEqual([`${time}: -`, `${link}: #11`, "arrow 0"]);
+  // No row of these has a link or an arrow.
+  go(host, "tab-requests");
+  expect(endsIn(host, "w2")).toEqual(["end-time In review/Not started/Released/Merged: In review"]);
+  go(host, "tab-news");
+  expect(endsIn(host, "pr-5")).toEqual(["end-link 2.3.0/#5: #5"]);
+});
+
 test("Given a question that was asked before, Then it is quiet until the pointer or the keyboard is in its row, and nothing in it moves then", async () => {
   const host = big(panelOf({ needsYou: FULL.needsYou, expired: EARLIER }));
   go(host, "item-hidden");
@@ -4229,7 +4254,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "c9a8c63f06005cb810a56adedb440bbd892324ab00e606d9048e53d6a89537c5";
+const HASH = "937534e4b71a9ea6b351079b3c52baca5689e88f119d294bcdf089c3a55b7a92";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

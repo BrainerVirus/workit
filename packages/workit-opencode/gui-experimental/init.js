@@ -1746,7 +1746,9 @@ module.exports = plugin.defineWindow((ctx) => {
    * of the time: each is as wide as its widest, in all tabs, so nothing moves when one takes the place of another.
    * In a narrow window the text needs the room more: only the names of this tab.
    */
-  const columnsOf = ({ tabs, words, names }, tab) => {
+  const columnsOf = (data, tab) => {
+    const { tabs, words, names } = data;
+    const ends = tab.items.filter((item) => !hasColumns(item));
     const of = { main: [words.edit, words.reply], last: [words.takeBack, words.reply] };
     if (!narrow()) for (const each of ["main", "last"]) if (Array.isArray(names?.[each])) of[each].push(...names[each].filter(isText));
     for (const { acts, does } of (narrow() ? [tab] : tabs).flatMap(allOf))
@@ -1755,6 +1757,12 @@ module.exports = plugin.defineWindow((ctx) => {
       main: [...new Set(of.main)],
       last: [...new Set(of.last)],
       time: [...new Set(allOf(tab).flatMap((item) => (hasColumns(item) && item.meta) || []))],
+      // Of the rows without buttons: a column that no row of the tab needs is not there.
+      ends: {
+        time: [...new Set(ends.flatMap(({ meta }) => meta || []))],
+        link: [...new Set(allOf(tab).flatMap((item) => linkOf(item, data)?.label ?? []))],
+        arrow: tab.items.some(({ chat, inside }) => chat || inside),
+      },
     };
   };
   const NAME = { size: 13, weight: "medium", noWrap: true, px: 9, color: "text-chrome" };
@@ -2147,7 +2155,7 @@ module.exports = plugin.defineWindow((ctx) => {
   /**
    * What stands at the right of a row, all of it on the first line, so that nothing there moves when
    * the text gets longer: the time and the buttons in their columns; without buttons the time, the
-   * link and the arrow. The last of them ends at the same edge in each row.
+   * link and the arrow, in columns of their own that are the same in each row of the tab.
    */
   const rightOf = (view, item, data, sessionId, { mark, columns, wayIn, isQuiet, opens, link, fadesOut }) => {
     const { words } = data;
@@ -2179,7 +2187,22 @@ module.exports = plugin.defineWindow((ctx) => {
           ],
         )
       : null;
-    const inLine = [inColumns ? null : time, link ? linkNode(view, link) : null, arrowNode].filter(Boolean);
+    /** A column whose words end at one edge, as wide as the longest in the tab. */
+    const column = (key, texts, node) =>
+      ui.box({ key: `end-${key}`, h: 16, shrink: false }, [
+        ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, texts.map((each) => ui.text(each, { ...TIME, truncate: true, maxW: WIDEST }))),
+        node ? ui.row({ key: "is", justify: "end", align: "center", pin: FILLS }, [node]) : null,
+      ].filter(Boolean));
+    const { ends } = columns;
+    const isFull = !item.quiet && (!inColumns || link);
+    const inLine = [
+      isFull && !inColumns && ends.time.length > 0 ? column("time", ends.time, time) : null,
+      isFull && ends.link.length > 0 ? column("link", ends.link, link ? linkNode(view, link) : null) : null,
+      // As wide as its line, which ends at the edge.
+      (isFull && ends.arrow) || arrowNode
+        ? ui.row({ key: "end-arrow", w: 16 - 2 * INSET, h: 16, shrink: false, justify: "end" }, [arrowNode].filter(Boolean))
+        : null,
+    ].filter(Boolean);
     const signs = [fadesOut ? null : copyOf(view, item, words), sign].filter(Boolean);
     if (!inColumns && inLine.length + signs.length === 0) return [];
     const clear = narrow() ? CLOSE : CLEAR;
@@ -2188,12 +2211,12 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.row({ key: "clear", w: Math.max(clear, 24 * signs.length + (signs.length > 0 ? INSET : 0)), h: 24, my: -4, shrink: false, justify: "end", pr: signs.length > 0 ? INSET : 0 }, signs),
       inColumns && !narrow()
         ? ui.box({ key: "time", h: 16, minW: COLUMNS.time, pr: APART, shrink: false }, [
-            ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, columns.time.map((each) => ui.text(each, { ...TIME, noWrap: true }))),
+            ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [...columns.time, ...(meta ? [meta] : [])].map((each) => ui.text(each, { ...TIME, noWrap: true }))),
             time && ui.row({ key: "is", justify: "end", pin: { left: 0, right: APART, top: 0 } }, [time]),
           ].filter(Boolean))
         : null,
       cells.length > 0 ? ui.row({ key: "does", h: 24, my: -4, shrink: false, align: "center", ...(shows ? {} : { revealOnHover: true }) }, cells) : null,
-      inLine.length > 0 ? ui.row({ key: "ends", h: 16, gap: NEAR, shrink: true, align: "center", ...(cells.length > 0 ? { ml: NEAR } : {}) }, inLine) : null,
+      inLine.length > 0 ? ui.row({ key: "ends", h: 16, gap: NEAR, shrink: false, align: "center", ...(cells.length > 0 ? { ml: NEAR } : {}) }, inLine) : null,
     ].filter(Boolean);
   };
 
