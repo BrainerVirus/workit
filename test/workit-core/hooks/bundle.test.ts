@@ -323,7 +323,9 @@ const HOOK_ENTRIES = [
 // words of three languages (forge/redact.ts) take core run to 806,849 B (+8,879 B). The ceiling is that plus 2 KiB.
 // What Workit sends out is read for secrets (2026-12-25, Bun 1.4.5): the forge and YouTrack writes
 // (forge/outgoing.ts) take core run from 806,849 B to 809,775 B (+2,926 B). The ceiling is that plus 2 KiB.
-const BUDGET = 811_823;
+// The facts of the recap (2026-12-25, Bun 1.4.5): what was worked on last, here and in other repositories
+// (catch-up-elsewhere.ts), take core run from 809,775 B to 813,407 B (+3,632 B). The ceiling is that plus 2 KiB.
+const BUDGET = 815_455;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

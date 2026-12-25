@@ -37,6 +37,7 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 
 - What waits for you is listed once, when it is new or changes, and Workit keeps it. An answer that settles it closes only that item. If that was wrong, `workit catch-up --expired` lists it with the agent's words and `--reopen <id>` opens it again, also what `--done` closed; on OpenCode, undoing your message does too
 - Questions that may be about one thing stand in one row of the catch-up, each with its words, also when one is asked again in nearly the same words. `--done <id>` in your own terminal closes the row and lists what it closed
+- After a compaction the agent gets facts: what was worked on last, the newest open questions first, its pull requests in other repositories, and, also outside git, which helpers and commands still run. An older next step is marked as old, and a row of the catch-up has at most six questions
 
 ### Fixed
 

@@ -154,9 +154,9 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   too: a compaction adds nothing to **Needs you**.
 
 After the compaction the agent gets a recap of at most 1,500 tokens, whatever the summary says: the helpers and
-background commands at work with their ids (OpenCode), the open questions, the next step, open PRs and worktrees, standing
+background commands at work with their ids (OpenCode), the open questions (the last asked first), the next step, what was worked on last, open PRs (also of the session in other repositories) and worktrees, standing
 orders, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
-summary was asked for.
+summary was asked for. A recorded step from before the last work is told as an older note with its age, not as the next step. In a folder without git the recap has only the helpers and commands.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
 there the agent only gets the recap. A subagent's session and a headless one keep nothing.

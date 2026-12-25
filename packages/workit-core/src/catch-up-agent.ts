@@ -1,8 +1,8 @@
 // The catch-up as an agent reads it, the recap (docs/specs/catch-up.md): the
 // person's facts with their ids, paths and commands, most useful first.
-import type { CatchUp } from "./catch-up";
+import type { CatchUp, Worked } from "./catch-up";
 import type { Checkout } from "./catch-up-checkout";
-import { quoted, shortId } from "./needs-you";
+import { quoted, shortId, lastAskedFirst } from "./needs-you";
 
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
 export type RecapFor = "full" | "compacted" | "brief";
@@ -18,12 +18,13 @@ export type HostWork = {
   shells: { id: string; command: string; what: string }[];
 };
 
-/** After a compaction. `since`: when the summary was asked for; `summary`: its text; `host`: what the host says; `slices`: of the plan, free to begin. */
+/** After a compaction. `since`: when the summary was asked for; `summary`: its text; `host`: what the host says; `slices`: of the plan, free to begin; `elsewhere`: PRs of the session in other repositories, the last touched first. */
 export type Compacted = {
   since?: string;
   summary?: string;
   host?: HostWork;
   slices?: readonly string[];
+  elsewhere?: readonly Worked[];
 };
 /** Entries of a section, and characters of an entry; each step gives up more. */
 const ROOMS = [
@@ -46,16 +47,40 @@ const age = (from: string, to: string): string => {
   return minutes < 120 ? `${minutes}m` : `${Math.round(minutes / 60)}h`;
 };
 
+const CHECKS: Readonly<Record<string, string>> = {
+  passing: "checks passed",
+  failing: "checks failed",
+  pending: "checks running",
+};
+/** What was worked on last and how it stands. Facts alone: what follows from them only the agent knows. */
+const lastWorked = (
+  worked: Worked | null,
+  now: string,
+  { elsewhere: [other] = [] }: Compacted,
+): string[] => {
+  const last = other && other.at > (worked?.at ?? "") ? other : worked;
+  // A PR that was given up says nothing of the work.
+  if (!last || last.state === "closed") return [];
+  const { at, branch, pr, state, checks, repo } = last;
+  const name = `${pr === null ? "" : `#${pr} `}[${oneLine(branch, 80)}]${repo ? ` in the repository ${oneLine(repo, 60)}` : ""}`;
+  const stands = [
+    pr === null ? "no PR" : (state ?? "open"),
+    ...(state === "open" ? [CHECKS[checks ?? ""] ?? "checks not seen"] : []),
+  ];
+  return [[name, ...stands, `${age(at, now)} ago`].join(", ")];
+};
+
 const sha = (head: string | null): string => (head ? ` @ ${head.slice(0, 12)}` : "");
 const on = (branch: string | null): string => (branch ? ` [${branch}]` : "");
 
-/** `least`: so many entries stay, however little room there is. */
+/** `least`: so many entries stay, however little room there is. `inline`: its one entry stands on the title's line. */
 type Section = {
   title: string;
   lines: string[];
   count: number;
   in: readonly RecapFor[];
   least?: number;
+  inline?: true;
 };
 /** Running helpers and open questions that are always named after a compaction. */
 const MOST_RUNNING = 20;
@@ -74,7 +99,6 @@ const afterSummary = (state: CatchUp, { since, summary }: Compacted): CatchUp =>
   const { done, trouble } = state;
   return {
     ...state,
-    needsYou: state.needsYou.toReversed(),
     rules: unsaid(state.rules),
     decisions: unsaid(state.decisions),
     noted: unsaid(state.noted),
@@ -142,6 +166,7 @@ const AFTER = [
   ["commands in", "background commands"],
   ["open questions", "questions"],
   ["next", "next steps"],
+  ["last worked", "last work"],
   ["not landed", "not landed"],
   ["rules", "rules"],
   ["decisions", "decisions"],
@@ -150,10 +175,15 @@ const AFTER = [
   ["running", "running checks"],
   ["failed", "failures"],
   ["done", "done"],
+  ["an older", "older next steps"],
 ] as const;
 const rank = ({ title }: Section): number => AFTER.findIndex(([each]) => title.startsWith(each));
 /** What only the host lists. */
-const OF_HOST: ReadonlySet<string> = new Set([AFTER[0][1], AFTER[1][1], AFTER[8][1]]);
+const OF_HOST: ReadonlySet<string> = new Set([
+  "helpers at work",
+  "background commands",
+  "helpers that are done",
+]);
 /** Lists all the rest, whatever its age. */
 const ALL_OPEN = "workit catch-up --json --since 2020-01-01";
 
@@ -180,8 +210,12 @@ const notShown = (all: readonly Shown[], cut: boolean): string[] => {
 /** `all` within the size: shorter entries first, then the last ones go, and are counted. */
 const fitted = (at: (letters: number) => Section[], tail: readonly string[], cut: boolean) => {
   const render = (all: readonly Shown[]): string[] => [
-    ...all.flatMap(({ title, lines, shown }) =>
-      shown ? [`${title}:`, ...lines.slice(0, shown).map((line) => `  ${line}`)] : [],
+    ...all.flatMap(({ title, lines, shown, inline }) =>
+      !shown
+        ? []
+        : inline
+          ? [`${title}: ${lines[0]}`]
+          : [`${title}:`, ...lines.slice(0, shown).map((line) => `  ${line}`)],
     ),
     ...notShown(all, cut),
     ...tail,
@@ -215,9 +249,10 @@ const sections = (
   max: number,
   checkout: Checkout | null,
   use: RecapFor,
-  slices: readonly string[] = [],
+  compacted: Compacted = {},
 ): Section[] => {
-  const { now, done, next } = state;
+  const { now, done, worked } = state;
+  const next = state.movedOn ? null : state.next;
   const cut = (text: string): string => oneLine(text, max);
   const all: readonly RecapFor[] = ["full", "compacted", "brief"];
   const full: readonly RecapFor[] = ["full"];
@@ -249,13 +284,26 @@ const sections = (
         ...(next
           ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
           : []),
-        ...slices,
+        ...(compacted.slices ?? []),
       ],
       ["compacted"],
     ),
+    {
+      ...section("last worked", lastWorked(worked, now, compacted), ["full", "compacted"]),
+      inline: true as const,
+    },
+    section(
+      "an older note on the next step, from before the last work",
+      state.movedOn && state.next
+        ? [
+            `"${cut(state.next.text)}"${on(state.next.branch)} (recorded ${age(state.next.at, now)} ago)`,
+          ]
+        : [],
+      ["full", "compacted"],
+    ),
     section(
       "open questions to the person",
-      state.needsYou.map(
+      lastAskedFirst(state.needsYou).map(
         (ask) =>
           `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
       ),
@@ -264,10 +312,19 @@ const sections = (
     ),
     section(
       "not landed yet, as far as Workit saw",
-      state.open.map(
-        ({ branch, title, pr, checks, worktree }) =>
-          `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
-      ),
+      [
+        ...state.open.map(
+          ({ branch, title, pr, checks, worktree }) =>
+            `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
+        ),
+        ...(compacted.elsewhere ?? []).flatMap(({ repo, branch, title, pr, checks, state: at }) =>
+          at === "open"
+            ? [
+                `in the repository ${oneLine(repo ?? "", 60)}: ${branch}${title === branch ? "" : ` "${cut(title)}"`} #${pr}${checks ? ` checks ${checks}` : ""}`,
+              ]
+            : [],
+        ),
+      ],
       ["compacted"],
     ),
     section(
@@ -355,7 +412,7 @@ export const recapLines = (
   if (use === "compacted")
     return fitted(
       (letters) => [
-        ...sections(shown, letters, checkout, use, compacted.slices),
+        ...sections(shown, letters, checkout, use, compacted),
         ...(compacted.host ? hostSections(compacted.host, letters, state.now) : []),
       ],
       shown.needsYou.length || (state.session && shown.noted.length) ? [done] : [],
@@ -365,11 +422,15 @@ export const recapLines = (
   for (const [entries, letters] of ROOMS) {
     const body = sections(shown, letters, checkout, use)
       .filter((each) => each.count > 0 && each.in.includes(use))
-      .flatMap(({ title, lines: own, count }) => [
-        `${title}:`,
-        ...own.slice(0, entries).map((line) => `  ${line}`),
-        ...(count > entries ? [`  … ${count - entries} more`] : []),
-      ]);
+      .flatMap(({ title, lines: own, count, inline }) =>
+        inline
+          ? [`${title}: ${own[0]}`]
+          : [
+              `${title}:`,
+              ...own.slice(0, entries).map((line) => `  ${line}`),
+              ...(count > entries ? [`  … ${count - entries} more`] : []),
+            ],
+      );
     const tail = [
       ...(shown.needsYou.length || (use !== "brief" && state.session && shown.noted.length)
         ? [done]
