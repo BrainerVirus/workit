@@ -74,6 +74,7 @@ import {
   type SwitchNotices,
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
+import { NEXT_COMMAND } from "@workit-dev/core/src/breaks-limit";
 import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
@@ -237,6 +238,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // A helper that a crash of the server ended still looks like one at work.
     (sessionID) => childRuns(ctx, sessionID, loaded),
     breaks,
+    loaded,
   );
   const away = createAway(root);
   const contextTool = createContextTool();
@@ -787,7 +789,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // An older host has no RPC: the panel cannot be asked for again there.
   }
   const registeredSkills = await registerSkills(ctx as never);
-  await registerCommands(ctx as never, registeredSkills);
+  await registerCommands(ctx as never, registeredSkills, [
+    {
+      name: NEXT_COMMAND,
+      description:
+        "At a usage limit: tidy up and go on with the next model of models.lead, whose provider then gets the whole conversation",
+      execute: ({ sessionID, prompt, delivery }) =>
+        nextModel.command(String(sessionID), prompt, delivery),
+    },
+  ]);
   const sessionPort = {
     getSession: (sessionID: string) => sessionFacts(ctx, sessionID),
     messages: async (sessionID: string) => await ctx.session.context({ sessionID }),

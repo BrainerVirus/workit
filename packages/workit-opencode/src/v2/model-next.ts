@@ -3,10 +3,15 @@
 // "Before a usage limit"). The host's retry hook is where it happens: a request
 // that a limit refused is sent again on the new model, so the run never fails
 // and nothing is said twice. Every failure here means that nothing changes.
+//
+// Who set the model is in the session's file, written before each change: a
+// session on any other model than that file says was put there by the person,
+// and theirs always stays.
 import type { Context } from "@opencode/plugin/promise/plugin";
 import { breakPossible, WARM_MS } from "@workit-dev/core/src/breaks";
 import {
   ALL,
+  movedTo,
   nameOf,
   nearing,
   nextLead,
@@ -15,6 +20,7 @@ import {
   readNext,
   sameChoice,
   sameModel,
+  settled,
   stillOpen,
   writeNext,
   type ModelRef,
@@ -24,7 +30,7 @@ import {
 } from "@workit-dev/core/src/breaks-limit";
 import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { exhaustionFor } from "@workit-dev/core/src/core/model-fallback";
-import { whenUsedUp } from "@workit-dev/core/src/core/role-models";
+import { whenUsedUp, type WhenUsedUp } from "@workit-dev/core/src/core/role-models";
 import type { HookInput } from "@workit-dev/core/hooks";
 import { recordUsageLimit } from "@workit-dev/core/src/hooks/model-limit";
 import { hostLimit } from "./model-limit";
@@ -32,9 +38,13 @@ import { claudeReadings } from "./model-usage";
 
 type Session = {
   parentID?: string;
+  /** Absent while it runs on the host's default. */
   model?: ModelRef;
+  outcome?: string;
   running?: boolean;
+  busy?: number;
   idle?: number;
+  updated?: number;
   undoStaged?: string;
 };
 type Refused = {
@@ -48,10 +58,13 @@ type Tokens = { input: number; output: number; cache: { read: number; write: num
 type EventData = {
   sessionID?: unknown;
   model?: ModelRef;
+  previous?: ModelRef;
   native?: unknown;
   tokens?: Tokens;
   error?: { type?: unknown; message?: unknown; response?: unknown };
 };
+type Answer = { type?: string; model?: ModelRef; tokens?: Tokens; native?: unknown };
+type Prompt = { text: string; files?: unknown; agents?: unknown; skills?: unknown };
 
 /** A laptop that slept, or a mark that ended early: looked at again no later than this. */
 const LOOK_MAX_MS = 5 * 60_000;
@@ -59,6 +72,16 @@ const LOOK_MIN_MS = 1_000;
 /** Sessions looked at after a restart; an older one is found when it runs again. */
 const RECENT = 50;
 const AGAIN = { retry: true, delay: 0 } as const;
+/** For the model, when the command goes on with a run that the limit ended. */
+const GO_ON =
+  "Workit: the last message of the user got no full answer, because the usage limit of the model was reached. Go on with it now.";
+
+const sizeOf = ({ input, output, cache }: Tokens): number =>
+  input + output + cache.read + cache.write;
+/** Null for a session on the host's default. */
+const modelOf = ({ model }: Session): ModelRef | null => (model ? plainRef(model) : null);
+const samePlace = (one: ModelRef | null, other: ModelRef | null): boolean =>
+  one && other ? sameChoice(one, other) : one === other;
 
 export const createNextModel = (
   ctx: Context,
@@ -70,6 +93,8 @@ export const createNextModel = (
     show: (sessionID: string, line: string) => Promise<unknown>;
     early: (sessionID: string, tokens: number) => boolean;
   },
+  /** When this plugin started: a run without a sign of life since then died with the server. */
+  loaded: number,
 ) => {
   /** Per provider, from any session: the windows are the account's. */
   const readings = new Map<string, Reading[]>();
@@ -77,16 +102,14 @@ export const createNextModel = (
   const models = new Map<string, ModelRef>();
   /** Sessions that are not on their own model. */
   const away = new Set<string>();
-  /** Changes of the model that Workit asked for, until the host tells of them. */
-  const asked = new Map<string, ModelRef[]>();
   /** Changes since the session's last answer: never more than there are models. */
   const moves = new Map<string, number>();
+  /** Models a refused request may be sent again for, once each until something answers. */
+  const again = new Map<string, Set<string>>();
   /** Sessions whose request now is a compaction: the host asks that one again on the old model. */
   const compacting = new Set<string>();
   /** The line of a compaction that Workit began, for when it is done. */
   const tidying = new Map<string, string>();
-  /** Lines that wait until the run ends: in it they could cost a turn. */
-  const lines = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Counts what makes a look at a session old. */
   const turns = new Map<string, number>();
@@ -101,42 +124,74 @@ export const createNextModel = (
   });
   const words = () => nextLines(configuredLocale());
   const markOf = (model: ModelRef) => exhaustionFor(nameOf(model), "opencode");
+  /** The setting, or `auto` where the person asked for it in this session (`command`). */
+  const modeOf = ({ auto, home }: NextState): WhenUsedUp =>
+    auto && (auto > Date.now() || home) ? "auto" : whenUsedUp(root);
   const known = async (): Promise<(model: ModelRef) => boolean> => {
     const { data } = await ctx.model.list();
     const names = new Set(data.map(({ id, providerID }) => `${providerID}/${id}`));
     return (model) => names.has(nameOf(model));
   };
-  const switchTo = async (sessionID: string, model: ModelRef): Promise<void> => {
-    asked.set(sessionID, [...(asked.get(sessionID) ?? []), model]);
-    await ctx.session.switchModel({ sessionID, model });
+  /** Changes the model unless the person did meanwhile; asked right before it, since both take time. */
+  const put = async (id: string, from: ModelRef | null, model: ModelRef): Promise<boolean> => {
+    const now = await sessionOf(id);
+    if (!now || !samePlace(modelOf(now), from)) return false;
+    await ctx.session.switchModel({ sessionID: id, model });
+    return true;
   };
-  /** Keeps `state`, and says that no model is left: once until the first of them is free, and never when that cannot be kept. */
+  /** The session stays where it is, for good. */
+  const stay = (id: string): void => {
+    away.delete(id);
+    writeNext(inputOf(id), settled(readNext(inputOf(id))));
+  };
+  /** The same request once more, on the model that the session is on by then. */
+  const askAgain = (id: string, event: Refused): void => {
+    const asked = again.get(id) ?? new Set();
+    const name = nameOf(event.model);
+    if (compacting.has(id) || asked.has(name)) return;
+    again.set(id, asked.add(name));
+    event.decision = AGAIN;
+  };
+  const say = (state: NextState, line: string): NextState => ({
+    ...state,
+    unsaid: [...(state.unsaid ?? []), line],
+  });
+  /** Keeps `state`, and says that no model is left: once until the first of them is free. */
   const tellNone = (id: string, state: NextState, who: string, reset: number, all: Next): void => {
-    const input = inputOf(id);
-    if (stillOpen(state.told, ALL, Date.now())) return void writeNext(input, state);
-    if (writeNext(input, { ...state, told: { provider: ALL, reset: all.free ?? reset } }))
-      lines.set(id, words().none(who, reset, all));
+    const told = { provider: ALL, reset: all.free ?? reset };
+    const left = state.moved && { ...state.moved, on: null };
+    const line = words().none(who, reset, all);
+    writeNext(
+      inputOf(id),
+      stillOpen(state.told, ALL, Date.now())
+        ? { ...state, moved: left }
+        : say({ ...state, moved: left, told }, line),
+    );
   };
+  /** `state` with the session on `next`, written before the change: a crash from here on still finds the way back. */
+  const leave = (
+    id: string,
+    state: NextState,
+    { from, model, next }: { from: ModelRef | null; model: ModelRef; next: ModelRef },
+    reset: number,
+  ): boolean =>
+    writeNext(inputOf(id), {
+      ...state,
+      home: state.home ?? model,
+      on: next,
+      from: from ?? undefined,
+      moved: movedTo(state, nameOf(state.home ?? model), reset, next),
+    });
 
   const onRetry = async (event: Refused): Promise<void> => {
     const id = String(event.sessionID);
     const model = plainRef(event.model);
     // A session on the default model names none.
     models.set(id, model);
-    if (event.decision.retry || event.error.type === "aborted" || whenUsedUp(root) !== "auto")
-      return;
+    if (event.decision.retry || event.error.type === "aborted") return;
+    if (modeOf(readNext(inputOf(id))) !== "auto") return;
     const [session, has] = await Promise.all([sessionOf(id), known()]);
     if (!session || session.parentID !== undefined) return;
-    const input = inputOf(id);
-    let state = readNext(input);
-    // The person chose another model while nobody listened.
-    if (state.on && session.model && !sameChoice(state.on, session.model))
-      state = { told: state.told, tidied: state.tidied };
-    if (state.on && !sameModel(state.on, model)) {
-      // Two requests of one moment: the other one has moved the session already.
-      if (event.attempt <= 2 && !compacting.has(id)) event.decision = AGAIN;
-      return;
-    }
     const { message, retryAfterMs } = event.error;
     const limit = recordUsageLimit(message, {
       cwd: root,
@@ -145,6 +200,19 @@ export const createNextModel = (
       said: hostLimit(event.error),
       retryAfterMs,
     });
+    const at = modelOf(session);
+    let state = readNext(inputOf(id));
+    const ours = !!state.on && !!at && sameChoice(state.on, at);
+    if (state.on && !ours) {
+      // The person chose another model since.
+      stay(id);
+      state = settled(state);
+    }
+    if (at && !sameModel(at, model)) {
+      // The session is elsewhere by now: by the person's pick, or by another request of the same moment.
+      if (limit || ours) askAgain(id, event);
+      return;
+    }
     const moved = moves.get(id) ?? 0;
     // Another fault is the person's to see, unless Workit brought the session here and nothing answered yet.
     if (!limit && !(state.on && moved > 0)) return;
@@ -156,62 +224,79 @@ export const createNextModel = (
       tellNone(id, { ...state, refused }, nameOf(model), reset, found);
       return;
     }
-    // Written first: a crash from here on still finds the way back.
-    if (!writeNext(input, { ...state, home: state.home ?? model, on: next, refused })) return;
+    // Its own variant, which the request may not name.
+    if (!leave(id, { ...state, refused }, { from: at, model: at ?? model, next }, reset)) return;
     moves.set(id, moved + 1);
     try {
-      await switchTo(id, next);
+      if (await put(id, at, next)) away.add(id);
+      else {
+        writeNext(inputOf(id), settled(state));
+        away.delete(id);
+        if (limit) askAgain(id, event);
+        return;
+      }
     } catch {
-      writeNext(input, state);
+      writeNext(inputOf(id), state);
       return;
     }
-    away.add(id);
-    lines.set(id, words().wentOn(nameOf(state.home ?? model), reset, next));
-    if (!compacting.has(id)) event.decision = AGAIN;
+    askAgain(id, event);
+  };
+
+  /** Compacts before the next request, once per limit and only when there is much to carry over. */
+  const tidy = (
+    id: string,
+    state: NextState,
+    tokens: number,
+    limit: { provider: string; reset: number },
+    line?: string,
+  ): void => {
+    if (!breakPossible(tokens) || stillOpen(state.tidied, limit.provider, Date.now())) return;
+    if (!writeNext(inputOf(id), { ...state, tidied: limit }) || !breaks.early(id, tokens)) return;
+    if (line) tidying.set(id, line);
   };
 
   /** After an answer: is its window nearly used up, or is the session on another model with all it had? */
   const consider = async (id: string, model: ModelRef, tokens: number): Promise<void> => {
     const { providerID } = model;
     const near = nearing(readings.get(providerID) ?? [], Date.now());
-    if (!near && !away.has(id)) return;
-    const mode = whenUsedUp(root);
-    if (mode === "off") return;
+    if ((!near && !away.has(id)) || modeOf(readNext(inputOf(id))) === "off") return;
     const [session, has] = await Promise.all([sessionOf(id), known()]);
     if (!session || session.parentID !== undefined) return;
     // From here to the write nothing waits: another instance of this plugin looks at the same moment.
     const input = inputOf(id);
     const state = readNext(input);
-    const tidy = (limit: { provider: string; reset: number }, line?: string): void => {
-      if (!breakPossible(tokens) || stillOpen(state.tidied, limit.provider, Date.now())) return;
-      if (!writeNext(input, { ...state, tidied: limit }) || !breaks.early(id, tokens)) return;
-      if (line) tidying.set(id, line);
-    };
+    const mode = modeOf(state);
     if (!near) {
       const over = state.home && markOf(state.home);
       if (mode === "auto" && state.home && over)
-        tidy({ provider: state.home.providerID, reset: Date.parse(over.until) });
+        tidy(id, state, tokens, {
+          provider: state.home.providerID,
+          reset: Date.parse(over.until),
+        });
       return;
     }
     const limit = { provider: providerID, reset: near.resetsAt };
     const found = nextLead(root, model, has, { refused: state.refused, spent: providerID });
     if (!found.next) {
-      tellNone(id, state, providerID, near.resetsAt, found);
+      // This one still answers: that the others are out counts at its limit.
+      if (!found.others) tellNone(id, state, providerID, near.resetsAt, found);
     } else if (mode === "auto") {
-      tidy(limit, words().tidied(providerID, near, found.next));
+      tidy(id, state, tokens, limit, words().tidied(providerID, near, found.next));
     } else if (
       // With little to carry over, the line at the limit is enough.
       breakPossible(tokens) &&
-      !stillOpen(state.told, providerID, Date.now()) &&
-      writeNext(input, { ...state, told: limit })
+      !stillOpen(state.told, providerID, Date.now())
     ) {
-      lines.set(id, words().askNear(providerID, near, found.next));
+      writeNext(
+        input,
+        say({ ...state, told: limit }, words().askNear(providerID, near, found.next)),
+      );
     }
   };
 
   /** `ask`: the run failed at the limit; the line, unless it came before the limit already. */
   const onFailed = async ({ type, data }: { type: string; data?: unknown }): Promise<void> => {
-    if (type !== "session.execution.failed" || whenUsedUp(root) !== "ask") return;
+    if (type !== "session.execution.failed") return;
     try {
       const { sessionID, error } = (data ?? {}) as EventData;
       const id = String(sessionID);
@@ -221,28 +306,35 @@ export const createNextModel = (
       const model = session?.model ?? models.get(id);
       const mark = model && markOf(model);
       if (!session || session.parentID !== undefined || !model || !mark) return;
-      const input = inputOf(id);
-      const state = readNext(input);
+      const state = readNext(inputOf(id));
+      if (modeOf(state) !== "ask") return;
       const reset = Date.parse(mark.until);
       const found = nextLead(root, model, has);
-      if (!found.next) {
-        tellNone(id, state, nameOf(model), reset, found);
-      } else if (
-        !stillOpen(state.told, model.providerID, Date.now()) &&
-        writeNext(input, { ...state, told: { provider: model.providerID, reset } })
-      ) {
-        lines.set(id, words().askHit(nameOf(model), reset, found.next));
-      }
+      if (!found.next) tellNone(id, state, nameOf(model), reset, found);
+      else if (!stillOpen(state.told, model.providerID, Date.now()))
+        writeNext(
+          inputOf(id),
+          say(
+            { ...state, told: { provider: model.providerID, reset } },
+            words().askHit(nameOf(model), reset, found.next),
+          ),
+        );
       flush(id);
     } catch {
       // The host shows its own error.
     }
   };
 
+  /** Says what was not said yet. Taken out of the file first: two instances of this plugin see the same moment. */
   const flush = (id: string): void => {
-    const line = lines.get(id);
-    lines.delete(id);
-    if (line) breaks.show(id, line).catch(() => {});
+    const state = readNext(inputOf(id));
+    const lines = words().unsaid(state);
+    if (!lines.length) return;
+    if (!writeNext(inputOf(id), { ...state, moved: undefined, unsaid: undefined })) return;
+    breaks.show(id, lines.join("\n")).catch(() => {
+      const now = readNext(inputOf(id));
+      writeNext(inputOf(id), { ...now, unsaid: [...lines, ...(now.unsaid ?? [])] });
+    });
   };
   const drop = (id: string): void => {
     turns.set(id, (turns.get(id) ?? 0) + 1);
@@ -261,52 +353,140 @@ export const createNextModel = (
     timer.unref();
     timers.set(id, timer);
   };
+  const atWork = ({ running, busy = 0, updated = 0 }: Session): boolean =>
+    running === true && Math.max(busy, updated) >= loaded;
   /** In a pause so long that the other model's cache is cold too: then the way back costs nothing. */
   const comeBack = async (id: string): Promise<void> => {
     const turn = turns.get(id);
     const [session, helper] = await Promise.all([sessionOf(id), helperRuns(id)]);
-    if (!session || session.running !== false || session.idle === undefined) return;
-    if (turns.get(id) !== turn) return;
-    const input = inputOf(id);
-    const state = readNext(input);
-    if (!state.home) return void away.delete(id);
-    const over = markOf(state.home);
-    const pause = session.idle + WARM_MS - Date.now();
-    if (over || helper || session.undoStaged || pause > 0 || whenUsedUp(root) !== "auto")
-      return arm(id, Math.max(pause, over ? Date.parse(over.until) - Date.now() : LOOK_MAX_MS));
-    if (session.model && state.on && !sameChoice(session.model, state.on)) {
-      // The person changed it while nobody listened: that stays.
-      away.delete(id);
-      writeNext(input, { told: state.told, tidied: state.tidied });
-      return;
+    if (!session || atWork(session) || turns.get(id) !== turn) return;
+    const at = modelOf(session);
+    let state = readNext(inputOf(id));
+    // A way back that a crash cut off: the change was written, and not made.
+    const begun = !!state.home && !!state.on && sameChoice(state.home, state.on);
+    if (!begun) {
+      flush(id);
+      state = readNext(inputOf(id));
     }
-    if (!writeNext(input, { told: state.told, tidied: state.tidied })) return;
-    away.delete(id);
+    const { home, on } = state;
+    if (!home) return void away.delete(id);
+    if (at && sameChoice(at, home)) {
+      stay(id);
+      return flush(id);
+    }
+    // The person changed it while nobody listened: that stays.
+    const theirs = at && !samePlace(at, (begun ? state.from : on) ?? null);
+    if (theirs) return stay(id);
+    const over = markOf(home);
+    const pause = Math.max(session.idle ?? 0, session.busy ?? 0) + WARM_MS - Date.now();
+    if (over || helper || session.undoStaged || pause > 0 || modeOf(state) !== "auto")
+      return arm(id, Math.max(pause, over ? Date.parse(over.until) - Date.now() : LOOK_MAX_MS));
+    const back = begun
+      ? state
+      : say({ ...state, on: home, from: at ?? undefined }, words().back(home));
+    if (!writeNext(inputOf(id), back)) return;
     try {
-      await switchTo(id, state.home);
+      if (!(await put(id, at, home))) {
+        writeNext(inputOf(id), settled(state));
+        away.delete(id);
+        return;
+      }
     } catch {
-      away.add(id);
-      writeNext(input, state);
+      writeNext(inputOf(id), state);
       return arm(id, LOOK_MAX_MS);
     }
-    await breaks.show(id, words().back(state.home));
+    away.delete(id);
+    flush(id);
   };
 
   /** The person's own change ends it: the session stays where they put it, until its next limit. */
-  const onSelected = (id: string, model: ModelRef): void => {
-    const own = asked.get(id) ?? [];
-    const at = own.findIndex((one) => sameChoice(one, model));
-    if (at >= 0) return void asked.set(id, own.toSpliced(at, 1));
-    if (!away.has(id)) return;
-    const input = inputOf(id);
-    const state = readNext(input);
-    if (state.on && sameChoice(state.on, model)) return;
-    away.delete(id);
-    drop(id);
-    writeNext(input, { told: state.told, tidied: state.tidied });
+  const onSelected = async (id: string, model: ModelRef, previous?: ModelRef): Promise<void> => {
+    const { home, on, from } = readNext(inputOf(id));
+    if (!home || !on) return;
+    if (!sameChoice(on, model)) {
+      // Told late: by now the session may be where Workit put it.
+      const session = await sessionOf(id);
+      const now = readNext(inputOf(id)).on;
+      if (session?.model && now && sameChoice(session.model, now)) return;
+      drop(id);
+      return stay(id);
+    }
+    if (previous && !(from && sameChoice(previous, from))) {
+      // Their pick came in the same moment, and Workit's change went over it.
+      drop(id);
+      stay(id);
+      await ctx.session.switchModel({ sessionID: id, model: plainRef(previous) });
+    } else if (sameChoice(home, on)) stay(id);
+  };
+
+  /** The model, the size and the window of a session, also after a restart: its messages say them. */
+  const lastOf = async (id: string, session: Session) => {
+    const messages = (await ctx.session.context({ sessionID: id })) as readonly Answer[];
+    const answers = messages.filter(({ type, tokens }) => type === "assistant" && tokens);
+    const last = answers.at(-1);
+    const model = modelOf(session) ?? models.get(id) ?? (last?.model && plainRef(last.model));
+    const said = answers.findLast(
+      (one) => one.model?.providerID === model?.providerID && claudeReadings(one.native).length,
+    );
+    if (model && said && !readings.has(model.providerID))
+      readings.set(model.providerID, claudeReadings(said.native));
+    return { model, tokens: last?.tokens ? sizeOf(last.tokens) : 0 };
+  };
+  /**
+   * `/workit-next-model`: what `auto` would do now, for this session and until
+   * this limit is over. With words behind it they are the next message.
+   */
+  const command = async (id: string, prompt: Prompt, delivery: unknown): Promise<void> => {
+    const [session, has] = await Promise.all([sessionOf(id), known()]);
+    if (!session || session.parentID !== undefined) return;
+    const { model, tokens } = await lastOf(id, session);
+    const state = readNext(inputOf(id));
+    const next = async (): Promise<void> => {
+      if (prompt.text.trim())
+        await ctx.session.prompt({ ...prompt, sessionID: id, delivery } as Parameters<
+          Context["session"]["prompt"]
+        >[0]);
+      else if (session.running !== true) flush(id);
+    };
+    if (!model) return next();
+    const { providerID } = model;
+    const now = Date.now();
+    const mark = markOf(model);
+    const near = nearing(readings.get(providerID) ?? [], now)?.resetsAt;
+    const told = [state.told, state.tidied].find((one) => stillOpen(one, providerID, now))?.reset;
+    const reset = mark ? Date.parse(mark.until) : (near ?? told);
+    if (!reset) {
+      writeNext(inputOf(id), say(state, words().noNeed(model)));
+      return next();
+    }
+    const found = nextLead(root, model, has, { spent: providerID });
+    if (!found.next) {
+      tellNone(id, { ...state, told: undefined }, nameOf(model), reset, found);
+      return next();
+    }
+    const auto = { ...state, auto: reset, refused: undefined };
+    if (!mark) {
+      const ready = say(auto, words().ready(providerID, found.next));
+      if (!writeNext(inputOf(id), ready)) return;
+      tidy(id, ready, tokens, { provider: providerID, reset });
+      return next();
+    }
+    const at = modelOf(session);
+    if (!leave(id, auto, { from: at, model, next: found.next }, reset)) return;
+    if (!(await put(id, at, found.next))) return void writeNext(inputOf(id), settled(state));
+    away.add(id);
+    if (prompt.text.trim() || session.outcome !== "failed") return next();
+    await ctx.session.synthetic({
+      sessionID: id,
+      text: GO_ON,
+      description: `Workit: ${nameOf(model)} → ${nameOf(found.next)}`,
+      delivery: "steer",
+      resume: true,
+    });
   };
 
   return {
+    command,
     onRetry: async (event: Refused): Promise<void> => {
       try {
         await onRetry(event);
@@ -324,18 +504,21 @@ export const createNextModel = (
     },
     onFailed,
     onEvent: ({ type, data }: { type: string; data?: unknown }): void => {
-      const { sessionID, model, native, tokens } = (data ?? {}) as EventData;
+      const { sessionID, model, previous, native, tokens } = (data ?? {}) as EventData;
       if (typeof sessionID !== "string") return;
       if (type === "session.step.started" && model) models.set(sessionID, plainRef(model));
       else if (type === "session.step.ended") {
         const ran = models.get(sessionID);
         if (!ran || !tokens) return;
-        if (tokens.output > 0) moves.delete(sessionID);
+        if (tokens.output > 0) {
+          moves.delete(sessionID);
+          again.delete(sessionID);
+        }
         const found = claudeReadings(native);
         if (found.length) readings.set(ran.providerID, found);
-        const { input, output, cache } = tokens;
-        consider(sessionID, ran, input + output + cache.read + cache.write).catch(() => {});
-      } else if (type === "session.model.selected" && model) onSelected(sessionID, model);
+        consider(sessionID, ran, sizeOf(tokens)).catch(() => {});
+      } else if (type === "session.model.selected" && model)
+        onSelected(sessionID, model, previous).catch(() => {});
       else if (type === "session.compaction.failed") {
         compacting.delete(sessionID);
         tidying.delete(sessionID);
@@ -343,7 +526,7 @@ export const createNextModel = (
         compacting.delete(sessionID);
         const line = tidying.get(sessionID);
         tidying.delete(sessionID);
-        if (line) lines.set(sessionID, line);
+        if (line) writeNext(inputOf(sessionID), say(readNext(inputOf(sessionID)), line));
       } else if (type === "session.execution.started") {
         drop(sessionID);
         // It may have left before this server started.
@@ -351,20 +534,21 @@ export const createNextModel = (
       }
       if (/^session\.execution\.(?:succeeded|failed|interrupted)$/u.test(type)) {
         flush(sessionID);
-        asked.delete(sessionID);
+        again.delete(sessionID);
         if (away.has(sessionID)) arm(sessionID, WARM_MS);
       } else if (type === "session.deleted")
-        for (const each of [models, away, asked, moves, compacting, tidying, lines, timers])
+        for (const each of [models, away, moves, again, compacting, tidying, timers])
           each.delete(sessionID);
     },
-    /** After a restart: the sessions that are still on another model. */
+    /** After a restart: the sessions that are still on another model, or have a line to say. */
     resume: async (): Promise<void> => {
       try {
         const { data } = await ctx.session.list({ directory: root, limit: RECENT });
         for (const { id, parentID } of data) {
-          if (parentID !== undefined || !readNext(inputOf(String(id))).home) continue;
-          away.add(String(id));
-          arm(String(id), 0);
+          if (parentID !== undefined) continue;
+          const { home, moved, unsaid } = readNext(inputOf(String(id)));
+          if (home) away.add(String(id));
+          if (home || moved || unsaid) arm(String(id), 0);
         }
       } catch {
         // Its next run finds it.

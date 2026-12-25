@@ -91,15 +91,42 @@ type Limit = { provider: string; reset: number };
 export type NextState = {
   /** The model it left, to come back to. */
   home?: ModelRef;
-  /** The model Workit put it on. */
+  /** The model Workit put it on; the same as `home` while it goes back. */
   on?: ModelRef;
+  /** What the session was on right before that; nothing on the host's default. */
+  from?: ModelRef;
   /** Models that gave no answer since it left. */
   refused?: string[];
   /** The person was told. */
   told?: Limit;
   /** It was tidied up. */
   tidied?: Limit;
+  /** The person asked for `auto` in this session, until this limit is over (epoch ms). */
+  auto?: number;
+  /** Not said yet: who was sent the conversation since the session left `who`; `on` is the one that goes on. */
+  moved?: { who: string; reset: number; sent: string[]; on: string | null; after: number };
+  /** Lines not said yet. */
+  unsaid?: string[];
 };
+/** It is where it belongs, or where the person put it. */
+export const settled = ({ told, tidied, auto, moved, unsaid }: NextState): NextState => ({
+  told,
+  tidied,
+  auto,
+  moved,
+  unsaid,
+});
+/** `next` is sent the conversation from now on. */
+export const movedTo = (
+  { moved, unsaid = [] }: NextState,
+  who: string,
+  reset: number,
+  next: ModelRef,
+): NextState["moved"] => ({
+  ...(moved ?? { who, reset, after: unsaid.length }),
+  sent: [...new Set([...(moved?.sent ?? []), nameOf(next)])],
+  on: nameOf(next),
+});
 /** All named models together, as the `provider` of a limit. */
 export const ALL = "*";
 
@@ -132,23 +159,29 @@ export const writeNext = (input: HookInput, state: NextState): boolean => {
 };
 
 const SET = "workit workspace set --global models.whenUsedUp=auto";
+export const NEXT_COMMAND = "workit-next-model";
 type Window = Reading["window"];
 
 const EN = {
   windows: { "5h": "5-hour window", day: "day", week: "week", month: "month" },
   limit: "limit",
-  askNear: (who: string, used: string, until: string, next: string) =>
-    `Workit: ${who} has used ${used} (until ${until}). Type /compact while it still answers, then go on with ${next} (/models). Workit does both from now on after: ${SET}`,
-  askHit: (who: string, until: string, next: string) =>
-    `Workit: ${who} is used up until ${until}. Go on with ${next} (/models). Workit does that by itself from now on after: ${SET}`,
+  askNear: (who: string, used: string, until: string, next: string, provider: string) =>
+    `Workit: ${who} has used ${used} (until ${until}). /${NEXT_COMMAND} tidies up now and goes on with ${next} at the limit. The whole conversation goes to ${provider} then, and costs money if that model is paid per use. Always by itself: ${SET}`,
+  askHit: (who: string, until: string, next: string, provider: string) =>
+    `Workit: ${who} is used up until ${until}. /${NEXT_COMMAND} goes on with ${next}. The whole conversation goes to ${provider} then, and costs money if that model is paid per use. Always by itself: ${SET}`,
   single: (who: string, until: string) =>
-    `Workit: ${who} is used up, or nearly, until ${until}, and models.lead names no other model to go on with. Name a second one there, in workspaces.json.`,
+    `Workit: ${who} is used up, or nearly, until ${until}, and models.lead names no other model to go on with. Name a second one there, in workspaces.json, if its provider may get the conversation.`,
   all: (until: string | null) =>
     `Workit: no model of models.lead can go on now: each is used up or gives no answer.${until ? ` The first is free again at ${until}.` : ""}`,
   tidied: (who: string, used: string, next: string) =>
     `Workit: ${who} has used ${used}, so this session was tidied up while it still could. When it is used up, the session goes on with ${next}.`,
+  ready: (who: string, next: string) =>
+    `Workit: when ${who} is used up, this session goes on with ${next}, and comes back after the reset.`,
+  noNeed: (who: string) =>
+    `Workit: ${who} is not near its limit as far as Workit can see, so nothing was changed. /models changes the model.`,
   wentOn: (who: string, until: string, next: string) =>
-    `Workit: ${who} is used up until ${until}. This session went on with ${next}, and comes back after that in a pause.`,
+    `Workit: ${who} is used up until ${until}. The whole conversation went to ${next}, which goes on; the session comes back after that in a pause.`,
+  silent: (models: string) => `The whole conversation was also sent to ${models}, with no answer.`,
   back: (home: string) => `Workit: ${home} has room again. This session is back on it.`,
 };
 type Words = typeof EN;
@@ -157,18 +190,23 @@ const WORDS: Readonly<Record<string, Words>> = {
   es: {
     windows: { "5h": "su ventana de 5 horas", day: "su día", week: "su semana", month: "su mes" },
     limit: "su límite",
-    askNear: (who, used, until, next) =>
-      `Workit: ${who} ya usó ${used} (hasta ${until}). Escribe /compact mientras todavía responde y sigue con ${next} (/models). Para que Workit haga las dos cosas desde ahora: ${SET}`,
-    askHit: (who, until, next) =>
-      `Workit: ${who} se agotó hasta ${until}. Sigue con ${next} (/models). Para que Workit lo haga por su cuenta desde ahora: ${SET}`,
+    askNear: (who, used, until, next, provider) =>
+      `Workit: ${who} ya usó ${used} (hasta ${until}). /${NEXT_COMMAND} ordena la sesión ahora y sigue con ${next} al llegar al límite. Entonces toda la conversación va a ${provider}, y cuesta dinero si ese modelo se paga por uso. Siempre por su cuenta: ${SET}`,
+    askHit: (who, until, next, provider) =>
+      `Workit: ${who} se agotó hasta ${until}. /${NEXT_COMMAND} sigue con ${next}. Entonces toda la conversación va a ${provider}, y cuesta dinero si ese modelo se paga por uso. Siempre por su cuenta: ${SET}`,
     single: (who, until) =>
-      `Workit: ${who} se agotó, o casi, hasta ${until}, y models.lead no nombra otro modelo con el que seguir. Agrega un segundo ahí, en workspaces.json.`,
+      `Workit: ${who} se agotó, o casi, hasta ${until}, y models.lead no nombra otro modelo con el que seguir. Agrega un segundo ahí, en workspaces.json, si su proveedor puede recibir la conversación.`,
     all: (until) =>
       `Workit: ningún modelo de models.lead puede seguir ahora: todos están agotados o no responden.${until ? ` El primero vuelve a estar libre a las ${until}.` : ""}`,
     tidied: (who, used, next) =>
       `Workit: ${who} ya usó ${used}, así que ordenó esta sesión mientras todavía se podía. Cuando se agote, la sesión sigue con ${next}.`,
+    ready: (who, next) =>
+      `Workit: cuando ${who} se agote, esta sesión sigue con ${next}, y vuelve cuando se renueve.`,
+    noNeed: (who) =>
+      `Workit: ${who} no está cerca de su límite, hasta donde Workit puede ver, así que no cambió nada. Con /models cambias el modelo.`,
     wentOn: (who, until, next) =>
-      `Workit: ${who} se agotó hasta ${until}. Esta sesión siguió con ${next} y vuelve después, en una pausa.`,
+      `Workit: ${who} se agotó hasta ${until}. Toda la conversación pasó a ${next}, que sigue; la sesión vuelve después, en una pausa.`,
+    silent: (models) => `Toda la conversación se envió también a ${models}, sin obtener respuesta.`,
     back: (home) => `Workit: ${home} vuelve a tener espacio. Esta sesión volvió a ese modelo.`,
   },
   pt: {
@@ -179,18 +217,23 @@ const WORDS: Readonly<Record<string, Words>> = {
       month: "seu mês",
     },
     limit: "seu limite",
-    askNear: (who, used, until, next) =>
-      `Workit: ${who} já usou ${used} (até ${until}). Digite /compact enquanto ele ainda responde e continue com ${next} (/models). Para o Workit fazer as duas coisas a partir de agora: ${SET}`,
-    askHit: (who, until, next) =>
-      `Workit: ${who} se esgotou até ${until}. Continue com ${next} (/models). Para o Workit fazer isso sozinho a partir de agora: ${SET}`,
+    askNear: (who, used, until, next, provider) =>
+      `Workit: ${who} já usou ${used} (até ${until}). /${NEXT_COMMAND} organiza a sessão agora e continua com ${next} ao chegar ao limite. Então a conversa inteira vai para ${provider}, e custa dinheiro se esse modelo é pago por uso. Sempre sozinho: ${SET}`,
+    askHit: (who, until, next, provider) =>
+      `Workit: ${who} se esgotou até ${until}. /${NEXT_COMMAND} continua com ${next}. Então a conversa inteira vai para ${provider}, e custa dinheiro se esse modelo é pago por uso. Sempre sozinho: ${SET}`,
     single: (who, until) =>
-      `Workit: ${who} se esgotou, ou quase, até ${until}, e models.lead não indica outro modelo para continuar. Adicione um segundo ali, em workspaces.json.`,
+      `Workit: ${who} se esgotou, ou quase, até ${until}, e models.lead não indica outro modelo para continuar. Adicione um segundo ali, em workspaces.json, se o provedor dele pode receber a conversa.`,
     all: (until) =>
       `Workit: nenhum modelo de models.lead pode continuar agora: todos se esgotaram ou não respondem.${until ? ` O primeiro fica livre de novo às ${until}.` : ""}`,
     tidied: (who, used, next) =>
       `Workit: ${who} já usou ${used}, então organizou esta sessão enquanto ainda dava. Quando se esgotar, a sessão continua com ${next}.`,
+    ready: (who, next) =>
+      `Workit: quando ${who} se esgotar, esta sessão continua com ${next}, e volta quando ele se renovar.`,
+    noNeed: (who) =>
+      `Workit: ${who} não está perto do limite, até onde o Workit consegue ver, então nada mudou. Com /models você troca o modelo.`,
     wentOn: (who, until, next) =>
-      `Workit: ${who} se esgotou até ${until}. Esta sessão continuou com ${next} e volta depois, em uma pausa.`,
+      `Workit: ${who} se esgotou até ${until}. A conversa inteira foi para ${next}, que continua; a sessão volta depois, em uma pausa.`,
+    silent: (models) => `A conversa inteira também foi enviada a ${models}, sem resposta.`,
     back: (home) => `Workit: ${home} tem espaço de novo. Esta sessão voltou para ele.`,
   },
 };
@@ -213,15 +256,32 @@ export const nextLines = (locale: string) => {
   const words = wordsIn(locale);
   return {
     askNear: (who: string, reading: Reading, next: ModelRef) =>
-      words.askNear(who, usedText(reading, locale), until(reading.resetsAt), nameOf(next)),
+      words.askNear(
+        who,
+        usedText(reading, locale),
+        until(reading.resetsAt),
+        nameOf(next),
+        next.providerID,
+      ),
     askHit: (who: string, reset: number, next: ModelRef) =>
-      words.askHit(who, until(reset), nameOf(next)),
+      words.askHit(who, until(reset), nameOf(next), next.providerID),
     none: (who: string, reset: number, { others, free }: Next) =>
       others ? words.all(free === null ? null : until(free)) : words.single(who, until(reset)),
     tidied: (who: string, reading: Reading, next: ModelRef) =>
       words.tidied(who, usedText(reading, locale), nameOf(next)),
-    wentOn: (who: string, reset: number, next: ModelRef) =>
-      words.wentOn(who, until(reset), nameOf(next)),
+    ready: (who: string, next: ModelRef) => words.ready(who, nameOf(next)),
+    noNeed: (model: ModelRef) => words.noNeed(nameOf(model)),
+    /** All that was not said yet, in its order: every model that was sent the conversation by name. */
+    unsaid: ({ moved, unsaid = [] }: NextState): string[] => {
+      if (!moved) return unsaid;
+      const { who, reset, sent, on, after } = moved;
+      const silent = sent.filter((one) => one !== on);
+      const line = [
+        on ? words.wentOn(who, until(reset), on) : "",
+        silent.length ? `${on ? "" : "Workit: "}${words.silent(silent.join(", "))}` : "",
+      ];
+      return unsaid.toSpliced(after, 0, line.filter(Boolean).join(" "));
+    },
     back: (home: ModelRef) => words.back(nameOf(home)),
   };
 };

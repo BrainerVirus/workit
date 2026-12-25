@@ -50,7 +50,15 @@ export const fakeHost = async (
     hooks.set(`${domain}.${name}`, fn);
     return { dispose: async () => {} };
   };
-  const registry = { list: () => [], get: () => undefined, add() {}, update() {}, remove() {} };
+  type Command = { name: string; execute?: (call: object) => Promise<void> };
+  const commands = new Map<string, Command>();
+  const registry = {
+    list: () => [],
+    get: () => undefined,
+    add: (one: Command) => void commands.set(one.name, one),
+    update() {},
+    remove() {},
+  };
   const state = {
     model,
     window: 1_000_000,
@@ -66,6 +74,11 @@ export const fakeHost = async (
     /** Models the server has besides its default. */
     others: [] as { providerID: string; id: string }[],
     switched: [] as Record<string, unknown>[],
+    /** What the session was on before the last change. */
+    previous: undefined as Record<string, unknown> | undefined,
+    prompts: [] as { text: string }[],
+    /** Runs while the host changes the model: something else happens at the same moment. */
+    meanwhile: undefined as (() => void) | undefined,
     ...known,
   };
   let deliver: (event: unknown) => void = () => {};
@@ -96,8 +109,13 @@ export const fakeHost = async (
         return { id: `msg_break_${state.compacted.length}` };
       },
       switchModel: async ({ model: next }: { model: Record<string, unknown> }) => {
+        state.meanwhile?.();
         state.switched.push(next);
+        state.previous = state.chosen;
         state.chosen = next;
+      },
+      prompt: async (message: { text: string }) => {
+        state.prompts.push(message);
       },
     },
     model: {
@@ -169,6 +187,9 @@ export const fakeHost = async (
       await hooks.get("session.retry")!(event);
       return event.decision;
     },
+    /** The person types a command of the plugin. */
+    command: (name: string, text = "") =>
+      commands.get(name)!.execute!({ sessionID: lead, prompt: { text }, delivery: "steer" }),
     /** A frame that the provider's websocket sent. */
     frame: async (frame: object) =>
       hooks.get("session.experimental.ws.receive")!({ frame: JSON.stringify(frame) }),

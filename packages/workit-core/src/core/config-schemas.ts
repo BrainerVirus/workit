@@ -167,7 +167,7 @@ const MODELS_EDITOR = closed({
   whenUsedUp: {
     enum: [...WHEN_USED_UP],
     description:
-      "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset; off does nothing.",
+      "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset. The whole conversation then goes to that model's provider, and a model that is paid per use costs money: name only those you want for both. off does nothing.",
   },
   enforce: {
     enum: ["advise", "strict"],

@@ -2,10 +2,21 @@
 // `models.lead` (docs/specs/smart-breaks.md, "Before a usage limit"). The
 // events, frames and errors are the ones opencode 2.6.7 gave an isolated server.
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { clearExhausted, exhaustedProviders } from "@/packages/workit-core/src/core/model-fallback";
+import {
+  clearExhausted,
+  exhaustedProviders,
+  markExhausted,
+} from "@/packages/workit-core/src/core/model-fallback";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { fakeHost } from "./fake-host";
 
@@ -137,7 +148,17 @@ const codexLimit = (hours: number) => ({
 });
 /** The host tells of the change that was just asked for. */
 const heard = (host: Host) =>
-  host.emit("session.model.selected", { sessionID: LEAD, model: host.state.switched.at(-1) });
+  host.emit("session.model.selected", {
+    sessionID: LEAD,
+    model: host.state.switched.at(-1),
+    previous: host.state.previous,
+  });
+/** The person picks a model in the app. */
+const pick = async (host: Host, model: Record<string, unknown>, told = true) => {
+  const previous = host.state.chosen;
+  host.state.chosen = model;
+  if (told) await host.emit("session.model.selected", { sessionID: LEAD, model, previous });
+};
 const lines = (host: Host) => host.state.sent.map(({ description }) => description);
 
 test("Given `auto` and a large session near its limit, Then one compaction before it, the refused request goes on with the next named model, and after the reset, in a pause, the session is back", async () => {
@@ -235,7 +256,9 @@ test("Given `ask`, which is the default, Then one line with the choice, before t
   expect(await early.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
   await end(early, "failed", { error: claudeLimit() });
   expect(lines(early)).toHaveLength(1);
-  expect(lines(early)[0]).toMatch(/\/compact.*openai\/gpt-6.*models\.whenUsedUp=auto/u);
+  expect(lines(early)[0]).toMatch(
+    /\/workit-next-model.*openai\/gpt-6.*whole conversation goes to openai.*costs money.*whenUsedUp=auto/u,
+  );
   expect([early.state.switched, early.state.compacted]).toEqual([[], []]);
 
   const { root: second } = standingRepo();
@@ -246,7 +269,9 @@ test("Given `ask`, which is the default, Then one line with the choice, before t
     await end(late, "failed", { error: claudeLimit() });
   }
   expect(lines(late)).toHaveLength(1);
-  expect(lines(late)[0]).toMatch(/used up until 14:00.*openai\/gpt-6/u);
+  expect(lines(late)[0]).toMatch(
+    /used up until 14:00\. \/workit-next-model.*openai\/gpt-6.*whole conversation goes to openai.*costs money/u,
+  );
 
   set("off");
   const { root: third } = standingRepo();
@@ -266,8 +291,7 @@ test("Given the person changes the model by hand, Then it stays, also after the 
   await host.refuse(OPUS, claudeLimit());
   await heard(host);
   await end(host);
-  host.state.chosen = GLM;
-  await host.emit("session.model.selected", { sessionID: LEAD, model: GLM });
+  await pick(host, GLM);
   await pass(3 * HOUR);
   await begin(host);
   await step(host, GLM, 90_000);
@@ -463,17 +487,247 @@ test.each([["auto"], ["ask"]])(
   },
 );
 
-test("Given two models refuse one after the other, Then the one line names the first with its own reset, and the model that goes on", async () => {
+const FAULT = { type: "provider.invalid-request", message: "Bad request", status: 400 };
+const QWEN = { providerID: "mine", id: "qwen" };
+
+test("Given two models refuse one after the other, Then the one line names the first with its own reset, the one that goes on and the one that got the conversation for nothing", async () => {
   set("auto");
   const { root } = standingRepo();
   const host = await boot(root);
   await begin(host);
   await host.refuse(OPUS, claudeLimit(2));
   await heard(host);
-  await host.refuse(GPT, codexLimit(4), 3);
+  await host.refuse(GPT, FAULT, 3);
   await heard(host);
   await step(host, GLM, 90_000);
   await end(host);
   expect(lines(host)).toHaveLength(1);
-  expect(lines(host)[0]).toMatch(/claude-agent\/opus is used up until 14:00.*other\/glm-5/u);
+  expect(lines(host)[0]).toMatch(
+    /claude-agent\/opus is used up until 14:00.*went to other\/glm-5.*also sent to openai\/gpt-6, with no answer/u,
+  );
+});
+
+test.each([["the host told of it"], ["nobody told of it yet"]])(
+  "Given the person picks a model while the old one still answers (%s), When the old one hits its limit, Then the request goes to their pick and Workit moves nothing",
+  async (how) => {
+    set("auto");
+    const { root } = standingRepo();
+    const host = await boot(root, OPUS);
+    await begin(host);
+    await pick(host, QWEN, how === "the host told of it");
+    expect(await host.refuse(OPUS, claudeLimit())).toMatchObject({ retry: true, delay: 0 });
+    expect(host.state.switched).toEqual([]);
+    expect(exhaustedProviders().map(({ provider }) => provider)).toEqual(["claude-agent"]);
+    // A request that the host keeps on the old model is not sent for ever.
+    expect(await host.refuse(OPUS, claudeLimit(), 3)).toEqual({ retry: false });
+    await step(host, QWEN, 90_000);
+    await end(host);
+    await pass(3 * HOUR);
+    expect([host.state.switched, lines(host)]).toEqual([[], []]);
+  },
+);
+
+test("Given the person picks a model in the very moment of the change, Then theirs is put back, and the session stays there", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  host.state.meanwhile = () => {
+    host.state.meanwhile = undefined;
+    host.state.chosen = QWEN;
+  };
+  await host.refuse(OPUS, claudeLimit());
+  expect(host.state.previous).toEqual(QWEN);
+  await host.emit("session.model.selected", { sessionID: LEAD, model: QWEN, previous: OPUS });
+  await host.emit("session.model.selected", { sessionID: LEAD, model: GPT, previous: QWEN });
+  await settle();
+  expect(host.state.switched).toEqual([GPT, QWEN]);
+  await heard(host);
+  await end(host);
+  await pass(3 * HOUR);
+  expect(host.state.switched).toEqual([GPT, QWEN]);
+});
+
+test.each([["before the next request"], ["before the way back"]])(
+  "Given the person picks a model after the change, %s, and a restart so that nobody told of it, Then it stays",
+  async (when) => {
+    set("auto");
+    const { root } = standingRepo();
+    const first = await boot(root, OPUS);
+    await begin(first);
+    await first.refuse(OPUS, claudeLimit());
+    await heard(first);
+    await end(first);
+    void first.stop();
+    held = [];
+    const host = await boot(root, QWEN);
+    const long = Date.now() - HOUR;
+    host.state.time = { created: 1, updated: long, busy: long, idle: long };
+    if (when === "before the next request") {
+      await begin(host);
+      expect(await host.refuse(QWEN, FAULT)).toEqual({ retry: false });
+      await end(host, "failed", { error: FAULT });
+    }
+    await pass(3 * HOUR);
+    expect(host.state.switched).toEqual([]);
+  },
+);
+
+test("Given a crash between the note of the way back and the change itself, Then the next start makes the change", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const first = await boot(root, OPUS);
+  await begin(first);
+  await first.refuse(OPUS, claudeLimit(1));
+  await heard(first);
+  await end(first);
+  void first.stop();
+  held = [];
+  const hooks = path.join(root, ".git", "workit", "hooks");
+  const file = path.join(
+    hooks,
+    readdirSync(hooks).find((name) => name.endsWith(".next"))!,
+  );
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...state, on: state.home, from: state.on }));
+  await pass(2 * HOUR);
+  const host = await boot(root, GPT);
+  const long = Date.now() - HOUR;
+  host.state.time = { created: 1, updated: long, busy: long, idle: long };
+  await pass(10 * MINUTE);
+  expect(host.state.switched).toEqual([OPUS]);
+});
+
+test("Given a crash in the run that went on, Then the next start says who got the conversation, once, and the session still comes back", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const first = await boot(root, OPUS);
+  await begin(first);
+  await first.refuse(OPUS, claudeLimit());
+  await heard(first);
+  expect(lines(first)).toEqual([]);
+  void first.stop();
+  held = [];
+  await pass(5 * MINUTE);
+  const restart = async () => {
+    const host = await boot(root, GPT);
+    // The run that the crash ended still looks like one at work.
+    host.state.time = first.state.time;
+    await pass(5 * MINUTE);
+    return host;
+  };
+  const second = await restart();
+  expect(lines(second)).toHaveLength(1);
+  expect(lines(second)[0]).toContain("The whole conversation went to openai/gpt-6");
+  void second.stop();
+  held = [];
+  const third = await restart();
+  expect(lines(third)).toEqual([]);
+  await pass(2 * HOUR + 10 * MINUTE);
+  expect(third.state.switched).toEqual([OPUS]);
+});
+
+test("Given a compaction or the end of all models in the same run, Then who got the conversation is still said", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.95));
+  await host.refuse(OPUS, claudeLimit());
+  await heard(host);
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: "" });
+  await end(host);
+  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)[0]).toMatch(/went to openai\/gpt-6[^]*tidied up/u);
+
+  clearExhausted("claude-agent");
+  const { root: other } = standingRepo();
+  const none = await boot(other);
+  await begin(none);
+  await none.refuse(OPUS, claudeLimit());
+  await heard(none);
+  await none.refuse(GPT, codexLimit(4), 3);
+  await heard(none);
+  await none.refuse(GLM, FAULT, 4);
+  await end(none, "failed", { error: FAULT });
+  expect(lines(none)).toHaveLength(1);
+  expect(lines(none)[0]).toMatch(
+    /was also sent to openai\/gpt-6, other\/glm-5, with no answer\.\nWorkit: no model of/u,
+  );
+});
+
+test.each([["auto"], ["ask"]])(
+  "Given `%s` and 91% while the others are used up, Then nothing is said until this one is, too: it still answers",
+  async (mode) => {
+    set(mode, ["claude-agent/opus", "openai/gpt-6"]);
+    markExhausted("openai", new Date(Date.now() + 9 * HOUR), "limit", new Date(Date.now() - 1));
+    const { root } = standingRepo();
+    const host = await boot(root);
+    await begin(host);
+    await step(host, OPUS, 400_000, claude(0.91));
+    await end(host);
+    expect(lines(host)).toEqual([]);
+    await begin(host);
+    await host.refuse(OPUS, claudeLimit());
+    await end(host, "failed", { error: claudeLimit() });
+    expect(lines(host)).toHaveLength(1);
+    expect(lines(host)[0]).toContain("no model of models.lead can go on now");
+  },
+);
+
+test("Given `ask` and a run that failed at the limit, When the person types /workit-next-model, Then the session goes on with the next model at once, and comes back after the reset", async () => {
+  set("ask");
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit());
+  await end(host, "failed", { error: claudeLimit() });
+  expect(lines(host)).toHaveLength(1);
+  await host.command("workit-next-model");
+  expect(host.state.switched).toEqual([GPT]);
+  // For the model: it starts the run that the limit ended.
+  expect(host.state.sent.at(-1)).toMatchObject({ resume: true });
+  await heard(host);
+  await begin(host);
+  await step(host, GPT, 90_000);
+  await end(host);
+  expect(lines(host).at(-1)).toContain("The whole conversation went to openai/gpt-6");
+  await pass(2 * HOUR + 10 * MINUTE);
+  expect(host.state.switched).toEqual([GPT, OPUS]);
+  await heard(host);
+  // It was for that limit alone.
+  await begin(host);
+  expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
+  expect(host.state.switched).toHaveLength(2);
+});
+
+test("Given `ask` near the limit, When the person types the command, Then it is tidied up now and goes on at the limit; words behind it are the next message", async () => {
+  set("ask");
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.93));
+  await end(host);
+  const tokens = { input: 10, output: 90, reasoning: 0, cache: { read: 399_900, write: 0 } };
+  host.state.stored.push({ type: "assistant", model: OPUS, tokens });
+  await host.command("workit-next-model", "and now the tests");
+  expect([host.state.switched, host.state.compacted.length]).toEqual([[], 1]);
+  expect(host.state.prompts).toMatchObject([{ text: "and now the tests" }]);
+  await begin(host);
+  expect(await host.refuse(OPUS, claudeLimit())).toMatchObject({ retry: true });
+  expect(host.state.switched).toEqual([GPT]);
+});
+
+test("Given no limit is near, When the person types the command, Then nothing changes and one line says so", async () => {
+  set("ask");
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.3));
+  await end(host);
+  await host.command("workit-next-model");
+  await settle();
+  expect([host.state.switched, host.state.compacted, host.state.prompts]).toEqual([[], [], []]);
+  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)[0]).toContain("not near its limit");
 });
