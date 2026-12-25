@@ -1591,3 +1591,29 @@ test("Given `opencode plugin update` fails with an Error line followed by stack 
     w.cleanup();
   }
 });
+
+// The real runner, with a Codex that does what the real one does before its first start.
+test.skipIf(process.platform === "win32").each(["--check", "--preview"])(
+  "Given a Codex that was never started, When upgrade %s runs, Then nothing is made in the home and Codex is no failure",
+  async (flag) => {
+    const home = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-look-"));
+    const bin = mkdtempSync(path.join(os.tmpdir(), "wk-upgrade-look-bin-"));
+    const command = (name: string, body: string) =>
+      writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    command("codex", '[ -d "$CODEX_HOME" ] || { echo "CODEX_HOME does not exist" >&2; exit 1; }');
+    command("npm", "echo 2.0.0");
+    const out: string[] = [];
+    try {
+      const code = await runUpgradeCommand([flag], {
+        home,
+        env: { PATH: `${bin}:/usr/bin:/bin` },
+        out: { write: (text) => void out.push(text) },
+      });
+      expect(code, out.join("")).toBe(0);
+      expect(out.join("")).not.toContain("Codex plugin inventory failed");
+      expect(existsSync(path.join(home, ".codex"))).toBe(false);
+    } finally {
+      for (const dir of [home, bin]) rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

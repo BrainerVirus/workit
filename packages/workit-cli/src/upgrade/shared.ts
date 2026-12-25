@@ -351,7 +351,7 @@ export const asyncRunner = (
       try {
         child = spawn(step.command, step.args, {
           cwd: step.cwd,
-          env: hostEnv(step, home, env),
+          env: hostEnv(home, env),
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
           shell: false,

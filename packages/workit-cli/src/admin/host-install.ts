@@ -51,6 +51,9 @@ export function hostCommand(
   const executable = findHostExecutable(name, options);
   if (!executable) throw new Error(missingExecutable(name));
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)) {
+    // Volta's .cmd hands the command's own name to volta.exe.
+    if (/^volta run %~n0 /m.test(readTextOr(executable)) && name !== "volta")
+      return { ...hostCommand("volta", ["run", name, ...args], options), purpose: `${name} CLI` };
     const script = resolveWindowsShimScript(executable);
     if (!script) throw new Error(`could not resolve the ${name} Windows shim to what it starts`);
     if (/\.exe$/i.test(script))
@@ -62,7 +65,7 @@ export function hostCommand(
   return { command: executable, args, cwd: options.cwd, purpose: `${name} CLI` };
 }
 
-/** What an npm `.cmd` shim starts: a script for Node, or the package's own program. */
+/** What a `.cmd` shim starts: a script for Node, a program, or (classic Yarn) another shim. */
 export function resolveWindowsShimEntry(
   contents: string,
   shim: string,
@@ -70,25 +73,30 @@ export function resolveWindowsShimEntry(
 ): string | null {
   const root = path.win32.dirname(shim);
   const matches = contents.matchAll(
-    /(["']?)([^\r\n"'=]*node_modules[\\/][^\r\n"']+?\.(?:[cm]?js|exe))\1/gi,
+    /(?:%~?dp0%?[\\/]|[a-z]:[^"'\r\n]*node_modules[\\/])[^"'\r\n]+?\.(?:[cm]?js|exe|cmd)(?=["'\s]|$)/gi,
   );
   for (const match of matches) {
-    const raw = match[2].replace(/%~?dp0%?/gi, root);
-    const candidate = path.win32.isAbsolute(raw) ? raw : path.win32.resolve(root, raw);
+    const raw = match[0].replace(/%~?dp0%?/gi, root);
+    const candidate = path.win32.resolve(root, raw);
     // npm.cmd first asks this script for a prefix, then starts npm-cli.js.
-    if (path.win32.basename(candidate) === "npm-prefix.js") continue;
+    if (/^(?:npm-prefix\.js|node\.exe)$/i.test(path.win32.basename(candidate))) continue;
     if (exists(candidate)) return candidate;
   }
   return null;
 }
 
-const resolveWindowsShimScript = (shim: string): string | null => {
+const readTextOr = (file: string): string => {
   try {
-    const contents = readFileSync(shim, "utf8");
-    return resolveWindowsShimEntry(contents, shim);
+    return readFileSync(file, "utf8");
   } catch {
-    return null;
+    return "";
   }
+};
+
+const resolveWindowsShimScript = (shim: string, depth = 0): string | null => {
+  const entry = resolveWindowsShimEntry(readTextOr(shim), shim);
+  if (!entry || !/\.cmd$/i.test(entry)) return entry;
+  return depth < 3 ? resolveWindowsShimScript(entry, depth + 1) : null;
 };
 
 export type HostInstallOptions = {
@@ -645,32 +653,28 @@ export function runHostInstall(
   return { ok: true, results };
 }
 
-/**
- * The environment a host command runs in: `home` and each host's folder below
- * it. Codex refuses a CODEX_HOME that is not there, so before its first start
- * its folder is made, as Codex makes it itself.
- */
-export const hostEnv = (
-  step: HostInstallCommand,
-  home: string,
-  own: NodeJS.ProcessEnv = {},
-): NodeJS.ProcessEnv => {
-  const codexHome = path.join(home, ".codex");
+/** The environment a host command runs in: `home` and each host's folder below it. */
+export const hostEnv = (home: string, own: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env, ...own, HOME: home };
-  env.CODEX_HOME = own.CODEX_HOME ?? codexHome;
+  env.CODEX_HOME = own.CODEX_HOME ?? path.join(home, ".codex");
   env.CLAUDE_CONFIG_DIR = own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
   env.XDG_CONFIG_HOME = own.XDG_CONFIG_HOME ?? path.join(home, ".config");
-  // Windows runs it as `node …\\codex.js`.
-  const codex = [step.command, step.args[0] ?? ""].some((file) =>
-    /^codex(?:\.(?:js|exe))?$/i.test(path.basename(file)),
-  );
-  if (codex && env.CODEX_HOME === codexHome)
-    try {
-      mkdirSync(codexHome, { recursive: true });
-    } catch {
-      // Codex says why it cannot start; the other hosts go on.
-    }
   return env;
+};
+
+/**
+ * Codex refuses a CODEX_HOME that is not there: before an install into a Codex
+ * that was never started its own folder is made, as Codex makes it itself.
+ * Only an install calls this; a check or a preview creates nothing.
+ */
+export const makeCodexHome = (home: string, env: NodeJS.ProcessEnv = {}): void => {
+  const codexHome = path.join(home, ".codex");
+  if ((env.CODEX_HOME ?? codexHome) !== codexHome) return;
+  try {
+    mkdirSync(codexHome, { recursive: true });
+  } catch {
+    // Codex says why it cannot start; the other hosts go on.
+  }
 };
 
 /** Synchronous, bounded command runner for the synchronous setup Apply API. */
@@ -688,7 +692,7 @@ export function runHostCommand(
   const timeout = context.timeoutMs ?? 60_000;
   const result = spawnSync(step.command, step.args, {
     cwd: step.cwd,
-    env: hostEnv(step, context.home ?? context.env?.HOME ?? os.homedir(), context.env),
+    env: hostEnv(context.home ?? context.env?.HOME ?? os.homedir(), context.env),
     encoding: "utf8",
     timeout,
     windowsHide: true,

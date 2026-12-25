@@ -75,6 +75,8 @@ export const sources = (
     const listing = run("codex", CODEX_INVENTORY_ARGS);
     if (listing.timedOut) throw new Error(`could not check: ${listing.stderr}`);
     if (listing.status !== 0) {
+      // A Codex that was never started: nothing of Workit's to upgrade.
+      if (!existsSync(paths.codexHome)) return;
       let available = false;
       try {
         hostCommand("codex", [], { home, env: paths.env });

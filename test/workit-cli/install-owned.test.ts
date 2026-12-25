@@ -291,6 +291,21 @@ test("Given the answer N, Then every copy stays, the CLI row prints the commands
   expect(w.calls.some((call) => call.includes("uninstall"))).toBe(false);
 });
 
+test("Given the answer y while PATH lacks the launcher's folder, Then the copy that still runs stays, and the line for PATH comes first", async () => {
+  const w = migrationWorld();
+  rmSync(w.wrapper);
+  const code = await runUpgradeCommand(["--hosts=none", "--cli", "--yes", "--json"], {
+    ...w.deps,
+    env: { ...w.deps.env, PATH: `${w.first.bin}:/usr/bin:/bin` },
+    removeCopies: async () => true,
+  });
+  expect(code).toBe(1);
+  expect(existsSync(w.first.pkg) && existsSync(w.second.pkg)).toBe(true);
+  expect(w.calls.some((call) => call.includes("uninstall"))).toBe(false);
+  const cli = JSON.parse(w.out.join("")).hosts.find((row: { host: string }) => row.host === "cli");
+  expect(cli.fix).toContain(`export PATH=${w.bin}`);
+});
+
 test("Given a non-TTY shell (no removeCopies seam), Then nothing is removed and the exact removal commands are printed", async () => {
   const w = migrationWorld();
   rmSync(w.wrapper);
