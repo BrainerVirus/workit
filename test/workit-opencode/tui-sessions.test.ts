@@ -63,7 +63,25 @@ test("loading the plugin registers /workit-sessions in the palette and spawns no
   const commands = layers.flatMap((layer) => layer.commands);
   expect(commands.map((command) => [command.id, command.slash?.name, command.palette])).toEqual([
     ["workit.sessions", "workit-sessions", true],
+    ["workit.next-model", undefined, true],
   ]);
+});
+
+test("the palette's next model runs the server's command in the open session, and nothing without one", async () => {
+  const { context, layers, slots } = fakeContext();
+  const calls: unknown[] = [];
+  let route: object = { type: "home" };
+  Object.assign(context, {
+    client: { session: { command: async (call: unknown) => void calls.push(call) } },
+  });
+  Object.assign(context.ui, { router: { current: () => route } });
+  await plugin.setup(context as never);
+  slots[0].render();
+  const { run } = layers[0].commands.find(({ id }) => id === "workit.next-model")!;
+  await run();
+  route = { type: "session", sessionID: "ses_a" };
+  await run();
+  expect(calls).toEqual([{ sessionID: "ses_a", name: "workit-next-model", text: "" }]);
 });
 
 test("/workit-sessions lists the CLI's sessions, newest first, grouped by host", async () => {

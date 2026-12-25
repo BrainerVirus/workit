@@ -26,9 +26,11 @@ import {
   roleEnforcement,
   roleForAgentType,
   roleModelIssues,
+  whenUsedUp,
   type Enforcement,
   type ModelRole,
   type ModelTier,
+  type WhenUsedUp,
 } from "@workit-dev/core/src/core/role-models";
 import {
   clearExhausted,
@@ -171,6 +173,12 @@ const usageReport = (cwd: string, env: NodeJS.ProcessEnv, days: number) => {
   return { days, agents, types };
 };
 
+const AT_LIMIT: Readonly<Record<WhenUsedUp, string>> = {
+  ask: "one line names the next model and /workit-next-model",
+  auto: "the session goes on with the next model, whose provider gets the whole conversation, and comes back after the reset",
+  off: "nothing",
+};
+
 type Marks = ReturnType<typeof exhaustedProviders>;
 const markLines = (marks: Marks): string[] =>
   marks.map(
@@ -276,7 +284,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const data = {
     host,
     enforce,
-    ...(lead ? { lead } : {}),
+    ...(lead ? { lead, whenUsedUp: whenUsedUp(io.cwd) } : {}),
     roles,
     enforcement,
     exhausted,
@@ -286,6 +294,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   return emit(io, ok(data), (shown) => [
     `models for ${shown.host} (models.enforce ${shown.enforce}: ${shown.enforce === "strict" ? "a configured role model beats one the spawn names" : "a model the spawn names wins"})`,
     ...(shown.lead ? [line("lead", shown.lead, shown.enforcement.lead)] : []),
+    ...(shown.whenUsedUp && shown.host === "opencode"
+      ? [`    at a usage limit: ${AT_LIMIT[shown.whenUsedUp]} (models.whenUsedUp)`]
+      : []),
     ...Object.entries(shown.roles).flatMap(([name, entry]) =>
       "source" in entry
         ? [line(name, entry as Row, shown.enforcement[name])]

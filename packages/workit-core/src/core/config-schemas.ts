@@ -19,7 +19,7 @@ import {
   UPDATES_MODES,
 } from "./config";
 import { IDLE_MODES } from "./procs-idle";
-import { MODEL_ROLES, MODEL_TIERS } from "./role-models";
+import { MODEL_ROLES, MODEL_TIERS, WHEN_USED_UP } from "./role-models";
 import {
   CHANGELOG_MODES,
   CLEANUP_MODES,
@@ -162,7 +162,12 @@ const MODELS_EDITOR = closed({
   lead: {
     ...ref("roleModel"),
     description:
-      "The lead's own model per host, or a list in fallback order; advisory (Workit cannot set a session's model, it prints a switch notice when the lead's provider hits its usage limit).",
+      "The lead's own model per host, or a list in fallback order; advisory: Workit starts no session on it. At a usage limit it names the next one, and on OpenCode `whenUsedUp` lets the session go on with it.",
+  },
+  whenUsedUp: {
+    enum: [...WHEN_USED_UP],
+    description:
+      "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset. The whole conversation then goes to that model's provider, and a model that is paid per use costs money: name only those you want for both. off does nothing.",
   },
   enforce: {
     enum: ["advise", "strict"],
