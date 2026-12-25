@@ -2827,7 +2827,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "b91eaa2241916430679a9155e3e2a05cf8cb87659efdbe13f440e240170f91c1";
+const HASH = "6b48f27f7de56e3125b044e47155b3aeec425fce78cca6eddf26ef647b4b0e7f";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

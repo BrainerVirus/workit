@@ -1476,13 +1476,11 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const signs = [
       turns && (was.kind !== kind || was.sign !== item.sign) && time < 0.18
-        ? ui.box({ key: "was", pin: { left: 0, top: 0 }, opacity: 1 - time / 0.18, enter: "none", exit: "none" }, [signOf(was.item, was.kind)])
+        ? ui.box({ key: "was", pin: { left: 0, top: 0 }, opacity: 1 - time / 0.18 }, [signOf(was.item, was.kind)])
         : null,
       ui.box(
         {
           key: "is",
-          enter: "none",
-          exit: "none",
           ...(turns && was.kind !== kind && time < 0.6
             ? kind === "full"
               ? { scale: 1 + 0.16 * Math.sin(Math.PI * portion(time - 0.24, 0.3)) }
@@ -1513,24 +1511,24 @@ module.exports = plugin.defineWindow((ctx) => {
           )
         : ui.text(text, style);
 
-    const lineOf = (said, isOwn, more) =>
+    const lineOf = (said, isOwn) =>
       isOwn
-        ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", wrap: isWide, truncate: !isWide, w: "full", ...more })
-        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : "text-muted", w: "full", ...more });
+        ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", wrap: isWide, truncate: !isWide, w: "full" })
+        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : "text-muted", w: "full" });
     const changes = turns && was.line !== sub;
     const lineIn = changes ? sprung(SNAPPY, time - 0.05) : 1;
     const lines =
       sub || (changes && was.line && time < 0.08)
         ? ui.box({ key: "line", w: "full" }, [
             changes && was.line && time < 0.08
-              ? ui.box({ key: "was", pin: { left: 0, right: 0, top: 0 }, offset: { x: 0, y: -8 * (time / 0.08) }, opacity: 1 - time / 0.08, enter: "none", exit: "none" }, [
-                  lineOf(was.line, was.isOwn, {}),
+              ? ui.box({ key: "was", pin: { left: 0, right: 0, top: 0 }, offset: { x: 0, y: -8 * (time / 0.08) }, opacity: 1 - time / 0.08 }, [
+                  lineOf(was.line, was.isOwn),
                 ])
               : null,
             sub
               ? ui.box(
-                  { key: "is", w: "full", enter: "none", exit: "none", ...(changes && lineIn !== 1 ? { offset: { x: 0, y: 8 * (1 - lineIn) }, opacity: Math.min(1, lineIn) } : {}) },
-                  [lineOf(sub, Boolean(own), {})],
+                  { key: "is", w: "full", ...(changes && lineIn !== 1 ? { offset: { x: 0, y: 8 * (1 - lineIn) }, opacity: Math.min(1, lineIn) } : {}) },
+                  [lineOf(sub, Boolean(own))],
                 )
               : null,
           ])
@@ -1655,9 +1653,6 @@ module.exports = plugin.defineWindow((ctx) => {
       {
         key: `view-${tab.id}`,
         w: "full",
-        // Left out, the app takes a fade of its own, with reduced motion too.
-        enter: "none",
-        exit: "none",
       },
       [
         ui.col(
@@ -1764,7 +1759,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const moves = motions.has("light:left") || motions.has("light:right");
     const [left, right] = (moves && lightNow(data, lit)) || [];
     const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, align: "center" };
-    const lightLook = { radius: 6, fill: isDark() ? "surface-2" : "surface-1", ...(isDark() ? {} : { border: "border-weak" }), enter: "none", exit: "none" };
+    const lightLook = { radius: 6, fill: isDark() ? "surface-2" : "surface-1", ...(isDark() ? {} : { border: "border-weak" }) };
     const name = (text, own) =>
       ui.text(text, {
         ...LABEL,
@@ -1778,7 +1773,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const numberBox = (id, count, draws) => {
       const wide = sizeNow(`wide:${id}`);
       if (!count && wide === undefined) return null;
-      return ui.box({ key: "number", h: 16, shrink: false, enter: "none", exit: "none", ...(wide === undefined ? {} : { w: wide }), ...(draws && motions.has(`number:${id}`) ? { clip: true } : {}) }, draws ? numbersIn(id) : [
+      return ui.box({ key: "number", h: 16, shrink: false, ...(wide === undefined ? {} : { w: wide }), ...(draws && motions.has(`number:${id}`) ? { clip: true } : {}) }, draws ? numbersIn(id) : [
         count ? ui.row({ key: `n-${count}`, pl: 6, ...(wide === undefined ? {} : { pin: { left: 0, top: 0 } }) }, [
           ui.text(count, quiet),
           ruler(view, `wide-${rulers.get(`wide:${id}`) ?? 0}`, "x", (size) => sized(`wide:${id}`, size)),
@@ -1893,8 +1888,6 @@ module.exports = plugin.defineWindow((ctx) => {
             w: "full",
             h: TAB,
             align: "center",
-            enter: "none",
-            exit: "none",
             ...(there === 1 ? {} : { offset: { x: lastText.x * (1 - there), y: lastText.y * (1 - there) }, opacity: Math.min(1, Math.max(0, there)) }),
             ...(calm()
               ? {}

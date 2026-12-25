@@ -212,7 +212,7 @@ What the band can do. Tried in a real terminal with a scripted provider (2.1.358
 All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin that the app asks the person to enable, and again after each change of its files.
 How it looks, its tabs, its small bar, its quotes and links, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
 
-- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 16 KB, the rest counted.
+- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 48 KB, the rest counted.
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
 - **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone.
 - **The line in the conversation stays** beside the panel: a part cannot hide a notice, and the server cannot know whether the part is on.

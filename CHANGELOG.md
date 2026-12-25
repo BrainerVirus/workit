@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The panel in OpenCode Desktop moves like the app: the light runs ahead to the tab you press and the content follows from its side, a new row slides in with a soft glow while the others make room, one that is over fades and the gap closes, numbers roll, and Agree, Reply and Take back go over in place. The small bar rolls its texts all day, for less than 2% of a core. With reduced motion nothing moves. The app asks once more to enable the panel, since its files changed (#1392)
+- Every text in the panel is one line, with "Show more" where something is cut. A click on a helper in Now opens its chat. "Earlier questions, not asked again" unfold, each with "Still open" and "Done", which are saved at once; what you do yourself by a day comes back with "Done" and "Later" (#1392)
+
+### Changed
+
+- The panel's bar says "Back after 1 h 7 min" until you type again, "Away since 14:10" while `workit away` is on, and nothing else. The notes of a compaction are one closed row at the end of What's new and are not counted, neither there nor in the line in the conversation; a rule that waits for your word is (#1392)
+
 ### Fixed
 
 - `workit requests` and `workit doctor` name only a reason that still holds: a message that expired, was read or was taken back is no longer said to be tried again, one that a slow small model is reading is "being read", and a used-up limit is named only until it ends. With a ledger that can be read but not written (a full disk) the small model is asked no more often than the bounds allow, and the reason says so; once OpenCode unloads the plugin nothing more is read, what you typed until then is kept, and where that is not possible the reason says so (#1397)

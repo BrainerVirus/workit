@@ -439,7 +439,12 @@ line in the conversation and the app asks again at its next start; to switch the
   words, and the row then shows them, with Edit. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),
   and open again when you undo the message. A question with your reply waits, half full, until the agent's turn ends: then it is gone when the agent settled it, else open again.
 - **Always the newest.** A new question shows a second or two after the agent's turn ends, also while its subagents still work, and in each window. In Now the sign of what runs moves as long as you can see it.
-- **Not asked again.** "6 earlier questions, not asked again" counts what the agent listed before and nobody settled or repeated; `workit catch-up --expired` lists them.
+- **Long texts** are one line; Show more at the end of it opens the whole text in place, Show less closes it.
+- **A helper's chat.** In Now a click on a row with an arrow opens the chat of the helper at work on it; Escape leads back. A helper has an arrow from its first recorded step on, a commit or a check.
+- **Not asked again.** "6 earlier questions, not asked again" counts what the agent listed before and nobody settled or repeated. A click shows them: "Still open" brings one back to Needs you, "Done" ends it. Both are saved at once, without a message; `workit catch-up --reopen <id>` undoes a Done.
+- **Yours.** Something you said you do by a day (`--user-does <id> --due <day>`) comes back for it with Done and Later. Later leaves it with you, without another reminder.
+- **Notes.** What a compaction noted is one closed row at the end of What's new; only a rule that waits for your word stands by itself.
+- **The end of the bar** says "Back after 1 h 7 min" until you type again, and "Away since 14:10" while `workit away` is on.
 - **Links.** A point shows its pull request, or the version that brought it, when Workit recorded one. A click opens it in the browser.
 - **Again.** `/workit-catch-up`, or "Workit: show the catch-up" in the command palette, opens it big at any time as of now,
   without a message to the model.

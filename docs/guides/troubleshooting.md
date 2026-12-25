@@ -146,7 +146,7 @@ runs such a part only when you allow it, so it asks at its start. "Enable" shows
 
 It asks once more after an update that changed the panel's files. The one capability in the
 question, "Call server plugin RPC methods", lets the panel ask Workit's own part in OpenCode's
-server what is open now. To say no for good, switch it off in **Settings > Extensions >
+server what is open now, and save your click on "Still open", "Done" or "Later". To say no for good, switch it off in **Settings > Extensions >
 Plugins**; the rest of Workit stays on.
 
 ## The panel or the band is not there
@@ -161,6 +161,8 @@ Ask for it first: `/workit-catch-up` in OpenCode Desktop and in Claude Code 2.1.
   Look in **Settings > Extensions > Plugins**. After an update of Workit, start the app again.
   Without anything to show there is no bar, also no small one. In 4.2.0 the panel stood still
   while subagents ran: update Workit.
+- **"Workit could not save that"** in OpenCode Desktop: the item changed since the panel was drawn, so nothing
+  was written. The panel shows the newest by then; press again if the button is still there.
 - **OpenCode in a terminal, and Codex** have no panel: the text is in the conversation.
 - **Claude Code** needs 2.1.326 or newer, and a restart after an update of Workit. `[-]` or
   Ctrl+X Ctrl+A is Claude Code's own switch, which hides what every plugin shows there.
