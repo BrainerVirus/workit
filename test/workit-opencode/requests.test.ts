@@ -3,7 +3,16 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -280,6 +289,12 @@ const host = async (root: string, generate: Generate) => {
     standard: null as typeof OPUS | null,
   };
   let deliver: (event: unknown) => void = () => {};
+  let looks = 0;
+  let before = async () => {};
+  const look = async () => {
+    looks += 1;
+    await before();
+  };
   const on = (domain: string) => async (name: string, fn: (event: unknown) => void) => {
     hooks.set(`${domain}.${name}`, fn);
     return { dispose: async () => {} };
@@ -292,20 +307,32 @@ const host = async (root: string, generate: Generate) => {
   const stop = await definition.setup({
     location: { directory: root },
     session: {
-      get: async ({ sessionID }: { sessionID: string }) => ({
-        id: sessionID,
-        model: session.model,
-        time: session.time,
-        revert: session.revert,
-        location: { directory: root },
-      }),
+      get: async ({ sessionID }: { sessionID: string }) => {
+        await look();
+        return {
+          id: sessionID,
+          model: session.model,
+          time: session.time,
+          revert: session.revert,
+          location: { directory: root },
+        };
+      },
       hook: on("session"),
-      context: async () => session.messages,
+      context: async () => {
+        await look();
+        return session.messages;
+      },
       synthetic: async (message: unknown) => void sent.push(message),
     },
     model: {
-      list: async () => ({ data: MODELS }),
-      default: async () => ({ data: session.standard }),
+      list: async () => {
+        await look();
+        return { data: MODELS };
+      },
+      default: async () => {
+        await look();
+        return { data: session.standard };
+      },
     },
     experimental: {
       generate: {
@@ -334,6 +361,10 @@ const host = async (root: string, generate: Generate) => {
   } as never);
   if (typeof stop === "function") stops.push(stop);
   return {
+    stop: stop as () => void,
+    /** How often the host was asked for a session, its messages or its models. */
+    looks: () => looks,
+    slowly: (wait: () => Promise<void>) => void (before = wait),
     sent,
     asked,
     session,
@@ -575,3 +606,138 @@ test("Given a host that never tells the last answer, Then the prompt goes on bef
   expect(calls).toHaveLength(1);
   expect(words(root)).toEqual(["add a menu"]);
 });
+
+test("Given a reading under way, When the plugin goes, Then no timer, no host call and no model call follows", async () => {
+  const root = repo();
+  let fail: () => void = () => {};
+  const {
+    calls,
+    hook,
+    idle,
+    stop,
+    viewed,
+    host: box,
+  } = boot(
+    root,
+    () => new Promise((_resolve, reject) => (fail = () => reject(new Error("gone")))),
+    {},
+    5_000,
+    [10, 10],
+  );
+  let looks = 0;
+  const look = async () => void (looks += 1);
+  box.before = { session: look, models: look, answerBefore: look };
+  await hook("ses_a", "add a menu", "msg_1");
+  await hook("ses_a", "add a footer", "msg_2");
+  await until(() => calls.length === 1);
+  const before = looks;
+  stop();
+  fail();
+  await idle("ses_a");
+  await hook("ses_a", "add a header", "msg_3");
+  await viewed("ses_a");
+  await Bun.sleep(60);
+  expect(calls).toHaveLength(1);
+  expect(looks).toBe(before);
+  // What was typed before is kept for the next one that reads.
+  const read = reviewRequests(root);
+  expect(read.ok && read.value.map(({ text, how }) => [text, how])).toEqual([
+    ["add a menu", "waiting"],
+    ["add a footer", "waiting"],
+  ]);
+});
+
+test("Given the host still tells of the session, When the plugin goes, Then nothing more is asked", async () => {
+  for (const call of ["session", "models"] as const) {
+    const root = repo();
+    let go: () => void = () => {};
+    const { calls, hook, idle, stop, host: box } = boot(root, async () => "NONE", {}, 5_000, [10]);
+    const asked: string[] = [];
+    for (const each of ["session", "models"] as const)
+      box.before[each] = async () => {
+        asked.push(each);
+        if (each === call) await new Promise<void>((resolve) => (go = resolve));
+      };
+    await hook("ses_a", "add a menu", "msg_1");
+    await until(() => asked.includes(call));
+    const before = asked.length;
+    stop();
+    go();
+    await idle("ses_a");
+    await Bun.sleep(30);
+    expect(calls).toEqual([]);
+    expect(asked).toHaveLength(before);
+    expect(whyNotRead(root)).toEqual([]);
+  }
+});
+
+test("Given a message that waits to be tried again, When the plugin goes, Then it is not", async () => {
+  const root = repo();
+  let asked = 0;
+  const { typed, stop, host: box } = boot(root, async () => "NONE", {}, 5_000, [20, 20]);
+  box.before.session = async () => {
+    asked += 1;
+    throw new Error("gone");
+  };
+  await typed("ses_a", "add a menu", "msg_1");
+  stop();
+  await Bun.sleep(80);
+  expect(asked).toBe(1);
+});
+
+test("Given the plugin in a host, When it is unloaded while it looks at a session, Then the host is asked nothing more", async () => {
+  const root = repo();
+  const { asked, session, prompt, stop, looks, slowly } = await host(root, async () => "NONE");
+  session.time = { viewed: 1 };
+  session.model = undefined;
+  session.standard = OPUS;
+  await prompt("thanks", "msg_1");
+  await until(() => asked.length === 1);
+  const waiting: Array<() => void> = [];
+  slowly(() => new Promise<void>((go) => waiting.push(go)));
+  const typed = prompt("add a menu", "msg_2");
+  // Each answer lets the next question come, until the reading looks at its session.
+  for (let nth = 0; nth < 3; nth++) {
+    await Bun.sleep(20);
+    if (nth < 2) waiting.splice(0).forEach((go) => go());
+  }
+  const before = looks();
+  stop();
+  slowly(async () => {});
+  waiting.splice(0).forEach((go) => go());
+  await typed;
+  await Bun.sleep(60);
+  expect(looks()).toBe(before);
+  expect(asked).toHaveLength(1);
+});
+
+test.if(process.platform !== "win32" && process.getuid?.() !== 0)(
+  "Given a ledger that takes no row, When 20 messages come, Then the small model is asked 3 times at most",
+  async () => {
+    const root = repo();
+    let isDown = true;
+    const { calls, typed } = boot(
+      root,
+      async () => {
+        if (isDown) throw new Error("gone");
+        return "NONE";
+      },
+      {},
+      5_000,
+      [],
+    );
+    await typed("ses_a", "add a menu", "msg_0");
+    const dir = path.join(root, ".git", "workit", "ledger");
+    const files = readdirSync(dir).map((name) => path.join(dir, name));
+    const mode = (file: number, folder: number) => {
+      for (const each of files) chmodSync(each, file);
+      chmodSync(dir, folder);
+    };
+    mode(0o444, 0o555);
+    isDown = false;
+    for (let nth = 1; nth <= 20; nth++) await typed("ses_a", `add item ${nth}`, `msg_${nth}`);
+    mode(0o644, 0o755);
+    expect(calls.length).toBeLessThanOrEqual(3);
+    expect(whyNotRead(root).join()).toContain("the ledger cannot be written");
+  },
+);

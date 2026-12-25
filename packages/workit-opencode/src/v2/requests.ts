@@ -33,8 +33,8 @@ type Session = {
 type Message = { text: string; id: string; answer: Promise<string | null> };
 
 export type RequestsPort = {
-  /** Null for one that is not this plugin's. Throws when the host does not say. */
-  session(sessionID: string): Promise<Session | null>;
+  /** Null for one that is not this plugin's. Throws when the host does not say, or once `gone` says that the plugin went. */
+  session(sessionID: string, gone: AbortSignal): Promise<Session | null>;
   models(): Promise<readonly ModelInfo[]>;
   /** The agent's last words before the message `messageID`. */
   answerBefore(sessionID: string, messageID: string): Promise<string | null>;
@@ -138,6 +138,11 @@ export const createRequests = (
   }: Limits = {},
 ) => {
   const chains = new Map<string, Promise<void>>();
+  /** The plugin has gone: no timer, no call to the host and none to the model begins any more. */
+  const gone = new AbortController();
+  const isGone = (): boolean => gone.signal.aborted;
+  /** The sessions with a small model, for as long as something of them is read: what is typed there is kept without a look at the host. */
+  const readable = new Set<string>();
 
   const ask = async (prompt: string, model: ModelRef) => {
     const stop = new AbortController();
@@ -161,6 +166,18 @@ export const createRequests = (
     }
   };
 
+  const keep = async (
+    input: HookInput,
+    messages: readonly Message[],
+    answers: Left["answers"],
+  ): Promise<void> => {
+    for (const { text, id, answer: said } of messages) {
+      const answer = await said;
+      const noted = noteRequestMessage(input, text, { id, answer });
+      if (noted) answers.set(noted, answer);
+    }
+  };
+
   /** False when something may still wait that no row and no reason tells of. */
   const take = async (
     session: Session,
@@ -171,13 +188,11 @@ export const createRequests = (
     const small = await modelFor(session);
     markUnread(input, "why" in small ? small.why : null);
     if ("why" in small && !small.isForNow) return true;
-    for (const { text, id, answer: said } of messages) {
-      const answer = await said;
-      const noted = noteRequestMessage(input, text, { id, answer });
-      if (noted) answers.set(noted, answer);
-    }
+    await keep(input, messages, answers);
     if ("why" in small) return false;
+    readable.add(session.id);
     for (let nth = 0; answers.size && nth < MAX_READINGS; nth++) {
+      if (isGone()) return true;
       const { providerID, id } = small.model;
       const out = mayNotAsk(`${providerID}/${id}`, "opencode");
       if (out) {
@@ -206,10 +221,17 @@ export const createRequests = (
 
   /** False when something is left to read. */
   const hear = async (sessionID: string, now: Left): Promise<boolean> => {
-    let session: Session | null;
-    try {
-      session = await within(hostMs, () => port.session(sessionID));
-    } catch {
+    let session: Session | null | undefined;
+    if (!isGone())
+      session = await within(hostMs, () => port.session(sessionID, gone.signal)).catch(
+        () => undefined,
+      );
+    if (isGone()) {
+      // Left for the next one that reads.
+      if (readable.has(sessionID)) await keep(inputOf(root, sessionID), now.messages, now.answers);
+      return true;
+    }
+    if (session === undefined) {
       markUnread(inputOf(root, sessionID), "OpenCode did not tell about the session");
       return false;
     }
@@ -234,7 +256,7 @@ export const createRequests = (
       answers: before?.answers ?? new Map(),
       again: message ? 0 : (before?.again ?? 0),
     };
-    if (await hear(sessionID, now)) return;
+    if ((await hear(sessionID, now)) || isGone()) return;
     if (!now.messages.length && !waitsUnread(inputOf(root, sessionID))) return;
     bounded(left, sessionID, now);
     const wait = againMs[now.again];
@@ -262,7 +284,9 @@ export const createRequests = (
       .then(work)
       .catch(() => {})
       .finally(() => {
-        if (chains.get(sessionID) === done) chains.delete(sessionID);
+        if (chains.get(sessionID) !== done) return;
+        chains.delete(sessionID);
+        readable.delete(sessionID);
       });
     chains.set(sessionID, done);
     return done;
@@ -274,6 +298,7 @@ export const createRequests = (
      * ends once the answer before it is looked up, or after a second; `idle` with the reading. Never throws.
      */
     typed: async (sessionID: string, text: string, id: string): Promise<void> => {
+      if (isGone()) return;
       if (requestsSetting().mode === "off") {
         void chain(sessionID, async () => endRequests());
         return;
@@ -288,16 +313,19 @@ export const createRequests = (
       await chains.get(sessionID);
     },
     /** The person took back the messages `ids` (undo.ts), before the next one is typed. Never throws. */
-    undone: (sessionID: string, ids: readonly string[]): Promise<void> =>
-      chain(sessionID, async () => takeBack(sessionID, ids)),
+    undone: async (sessionID: string, ids: readonly string[]): Promise<void> => {
+      if (!isGone()) await chain(sessionID, async () => takeBack(sessionID, ids));
+    },
     /** Somebody looks at the session. Never throws. */
     viewed: async (sessionID: string): Promise<void> => {
       if (held.has(sessionID)) await chain(sessionID, () => read(sessionID));
     },
-    /** The plugin goes: nothing begins again. */
+    /** The plugin goes: nothing begins any more. An answer under way is still taken down. */
     stop: (): void => {
+      gone.abort();
       for (const { timer } of left.values()) clearTimeout(timer);
       left.clear();
+      held.clear();
     },
   };
 };

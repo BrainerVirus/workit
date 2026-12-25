@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -49,6 +50,7 @@ import { mayNotAsk } from "@/packages/workit-core/src/hooks/requests-ask";
 import { expectMod } from "@/packages/workit-core/src/hooks/requests-mod";
 
 const dirs: string[] = [];
+const heals: Array<() => void> = [];
 const saved = {
   config: process.env.WORKIT_CONFIG,
   state: process.env.WORKIT_STATE_DIR,
@@ -73,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   setSystemTime();
+  for (const heal of heals.splice(0)) heal();
   restore("WORKIT_CONFIG", saved.config);
   restore("WORKIT_STATE_DIR", saved.state);
   restore("CLAUDE_CODE_ENTRYPOINT", saved.entry);
@@ -790,7 +793,7 @@ test("Given a ledger that takes no row or cannot be read, Then the reason stands
   rmSync(file);
   mkdirSync(file);
   expect(takeRequests(input, message, { failed: "slow" })).toBe(false);
-  expect(whyNotRead(cwd).join()).toContain("the ledger takes no row");
+  expect(whyNotRead(cwd).join()).toContain("the ledger cannot be written");
   expect(nextRequestReading(input)).toBeNull();
   expect(whyNotRead(cwd).join()).toContain("the ledger cannot be read");
   rmSync(file, { recursive: true });
@@ -811,4 +814,162 @@ test("Given a reading that never ended, Then after a minute the reason is said, 
   takeRequests(input, message, { text: "NONE" });
   expect(whyNotRead(cwd)).toEqual([]);
   expect(waitsUnread(input)).toBe(false);
+});
+
+/** The ledger as on a full disk: it can be read, and takes no row until the function that comes back runs. */
+const fullDisk = (cwd: string) => {
+  const dir = path.join(cwd, ".git", "workit", "ledger");
+  const files = readdirSync(dir).map((name) => path.join(dir, name));
+  for (const file of files) chmodSync(file, 0o444);
+  chmodSync(dir, 0o555);
+  const heal = () => {
+    chmodSync(dir, 0o755);
+    for (const file of files) chmodSync(file, 0o644);
+  };
+  heals.push(heal);
+  return heal;
+};
+// Neither root nor Windows is held back by the mode of a file.
+const canLock = process.platform !== "win32" && process.getuid?.() !== 0;
+
+test.if(canLock)(
+  "Given a ledger that can be read but not written, Then a message is still given out 3 times at most, and read once it can",
+  () => {
+    const cwd = repo();
+    const input = at(cwd);
+    noteRequestMessage(input, "add a menu");
+    const heal = fullDisk(cwd);
+    let calls = 0;
+    for (let nth = 0; nth < 20; nth++) {
+      markUnread(input, null);
+      const next = nextRequestReading(input);
+      if (!next) continue;
+      calls += 1;
+      takeRequests(input, next.message, { text: 'Asked: "add a menu"' });
+    }
+    expect(calls).toBe(3);
+    expect(waitsUnread(input)).toBe(false);
+    expect(whyNotRead(cwd).join()).toContain("the ledger cannot be written");
+    // The whole store, so that no reader can take its turn either.
+    const hooks = path.join(cwd, ".git", "workit", "hooks");
+    chmodSync(hooks, 0o555);
+    heals.push(() => chmodSync(hooks, 0o755));
+    markUnread(input, null);
+    expect(nextRequestReading(input)).toBeNull();
+    expect(whyNotRead(cwd).join()).toContain("the ledger cannot be written");
+    chmodSync(hooks, 0o755);
+    heal();
+    expect(says(cwd, "add a footer", 'Asked: "add a footer"')).toBe(true);
+    const { message, prompt } = nextRequestReading(input)!;
+    expect(prompt).toContain("<<<\nadd a menu");
+    expect(takeRequests(input, message, { text: 'Asked: "add a menu"' })).toBe(true);
+    expect(nextRequestReading(input)).toBeNull();
+    expect(
+      requests(cwd)
+        .map(({ words }) => words)
+        .toSorted(),
+    ).toEqual(["add a footer", "add a menu"]);
+  },
+);
+
+test.if(canLock)(
+  "Given readings that the ledger has and some that it could not take, Then both count for the 40 in an hour",
+  () => {
+    const cwd = repo();
+    const input = at(cwd);
+    for (let nth = 0; nth < 38; nth++) says(cwd, `question number ${nth}`, "NONE");
+    noteRequestMessage(input, "add a menu");
+    const heal = fullDisk(cwd);
+    for (let nth = 0; nth < 2; nth++)
+      takeRequests(input, nextRequestReading(input)!.message, { failed: "error" });
+    expect(nextRequestReading(input)).toBeNull();
+    heal();
+    expect(nextRequestReading(input)).toBeNull();
+    setSystemTime(Date.now() + 61 * 60_000);
+    expect(nextRequestReading(input)?.prompt).toContain("add a menu");
+  },
+);
+
+test("Given a failed reading, Then it is said to be tried again only while that holds", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  const start = Date.now();
+  noteRequestMessage(input, "add a menu", { id: "msg_1" });
+  takeRequests(input, nextRequestReading(input)!.message, { failed: "slow" });
+  expect(whyNotRead(cwd).join()).toContain("tried again");
+  setSystemTime(start + DAY + 1000);
+  expect(whyNotRead(cwd)).toEqual([]);
+  setSystemTime(start);
+  undoRequests(input, { ids: ["msg_1"] });
+  expect(whyNotRead(cwd)).toEqual([]);
+  // Read by another one before the failure was written.
+  const message = noteRequestMessage(input, "add a footer")!;
+  const actor = { host: "opencode", session: "ses_a", agentId: null };
+  appendHookObserved(cwd, { type: "request.read", message, how: "read", actor });
+  appendHookObserved(cwd, { type: "request.read", message, how: "failed", why: "slow", actor });
+  expect(whyNotRead(cwd)).toEqual([]);
+});
+
+test("Given a message that failed 3 times, Then it is said to be left, for a day", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  noteRequestMessage(input, "add a menu");
+  for (let nth = 0; nth < 3; nth++)
+    takeRequests(input, nextRequestReading(input)!.message, { failed: "slow" });
+  expect(whyNotRead(cwd)).toEqual([
+    "the last 3 readings failed (slow): the small model did not answer in time; the message was tried 3 times and is not tried again",
+  ]);
+  setSystemTime(Date.now() + DAY + 1000);
+  expect(whyNotRead(cwd)).toEqual([]);
+});
+
+test("Given a small model whose limit is over, Then it is no longer a reason", () => {
+  const cwd = repo();
+  const now = Date.now();
+  markExhausted("anthropic", new Date(now + 3_600_000), "5-hour limit");
+  markUnread(at(cwd), mayNotAsk("anthropic/claude-haiku-5-5", "opencode"));
+  expect(whyNotRead(cwd).join()).toContain("usage limit until");
+  setSystemTime(now + 2 * 3_600_000);
+  expect(whyNotRead(cwd)).toEqual([]);
+});
+
+test("Given a slow small model, Then a message is being read or waits, and its reading is not said to have ended", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  // The file that says who reads has the real time, so they are typed before now.
+  const now = Date.now();
+  setSystemTime(now - 61_000);
+  noteRequestMessage(input, "add a menu");
+  noteRequestMessage(input, "add a footer");
+  setSystemTime();
+  expect(whyNotRead(cwd).join()).toMatch(
+    /a message waits since \d\d:\d\d; it is read at the next/u,
+  );
+  const first = nextRequestReading(input)!;
+  expect(whyNotRead(cwd).join()).toMatch(/the message of \d\d:\d\d is being read now/u);
+  takeRequests(input, first.message, { failed: "error" });
+  nextRequestReading(input);
+  takeRequests(input, first.message, { text: "NONE" });
+  expect(whyNotRead(cwd).join()).toContain("a message waits since");
+  nextRequestReading(input);
+  expect(whyNotRead(cwd).join()).toContain("is being read now");
+  setSystemTime(now + 100_000);
+  expect(whyNotRead(cwd).join()).toContain("its reading never ended");
+});
+
+test("Given a message behind one that is tried again, Then it waits for that one", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  // The file that says who reads has the real time, so they are typed before now.
+  setSystemTime(Date.now() - 61_000);
+  noteRequestMessage(input, "add a menu");
+  noteRequestMessage(input, "add a footer");
+  takeRequests(input, nextRequestReading(input)!.message, { failed: "error" });
+  // Another session's reading is the last one that ended.
+  says(cwd, "thanks", "NONE", "ses_b");
+  setSystemTime();
+  nextRequestReading(input);
+  expect(whyNotRead(cwd).join()).toMatch(
+    /a message waits since \d\d:\d\d behind one that is being read now/u,
+  );
 });

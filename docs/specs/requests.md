@@ -18,6 +18,7 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    leaves a row that says why. The message is tried again at the next one, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
    tried for 15 minutes, and that try does not count. Where a reading ends without a row (the host does not answer, a reader died with its claim), OpenCode begins it again by itself after 15 and
    after 65 seconds, then at the next message. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
+   When the plugin is unloaded, no timer, no call to the host and no call to the model begins any more; an answer under way is still taken down, and what was typed behind it waits in the ledger.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
    `--review` shows the whole message beside them.
 7. **Never another provider, never paid for free.** The model is one of the session's provider; after [the session went on with another model](smart-breaks.md#before-a-usage-limit), of that one's, which has the conversation by then. Where the session's model is free, one that costs is not used,
@@ -39,7 +40,8 @@ agent had said before it, until a screen has shown the session (`time.viewed`, s
 that writes twice into one session is read.
 
 `workit requests` and `workit doctor` (row `requests`) say why nothing is read: off, no small model for the last session's provider and what to set, a limit and until
-when, a bound, why the last reading or the last three failed, that the host or the ledger did not answer, or that a message waits for more than a minute and its reading never ended.
+when, a bound, why the last reading or the last three failed, that the host did not answer, that the ledger cannot be read or written, or that a message waits for more than a minute: whether it is being read, waits behind one that is, or its reading never ended
+(its reader left its claim for more than a minute). Only a reason that still holds is named: a failed reading only while its message waits, or for a day once it was tried three times; a used-up limit only until it ends.
 
 ## Model
 
@@ -74,7 +76,8 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
   since a machine makes those. The password beside a login ("user ana, password hunter") is handed over too. So "the password hunter works" shows its word. Of 112 neutral sentences written after
   the rule it changes none (39 before), of 1,203 commit titles 2 (7 before).
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
-- Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.
+- Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits. A reading that the ledger takes no row for (a full disk) counts for these and for the three tries too, in the
+  memory of the process that made it; once the ledger takes rows again the message may be tried anew, and the calls still count.
 
 ## Rows
 
@@ -122,6 +125,7 @@ turn was answered by a script. Two requests in one line count as one found and o
 
 ## Limits
 
+- On OpenCode a message that is not in the ledger yet when the plugin is unloaded is lost: the first one of a session that no screen has shown, or one whose session the host has not told about.
 - On Claude Code an undo counts at the person's next message, is not seen across a restart, and finds a message by its words, so not one whose words were erased; there `--drop` is the way.
 - OpenCode does not mark pasted text. There only code fences and `>` lines are cut out; for other pastes the instructions to the model are the only guard.
 - The small model does not know the work: it can take a follow-up as something new.
