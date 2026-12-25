@@ -290,6 +290,29 @@ test("Given a secret in two parts, or as the reply to the agent's question, Then
   expect(everything() + ledger(cwd)).not.toContain("gatito");
 });
 
+test("Given the agent asked for a code, Then the wish beside it is read, the code is nowhere, and it can be taken back", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  const [answer, prompt] = ["Enter the 6-digit code.", "482913, and make the footer blue"];
+  const noted = noteRequestMessage(input, prompt, { answer });
+  expect(noted).toBeString();
+  const reading = nextRequestReading(input, new Map([[noted!, answer]]))!;
+  expect(reading.prompt).toContain("[...], and make the footer blue");
+  takeRequests(input, reading.message, { text: 'Asked: "make the footer blue" | Footer' });
+  expect(requests(cwd).map(({ part }) => part)).toEqual(["make the footer blue"]);
+  expect(reading.prompt + everything() + ledger(cwd)).not.toContain("482913");
+  undoRequests(input, { prompts: [prompt] });
+  expect(requests(cwd)).toEqual([]);
+});
+
+test("Given the agent asked for program code, Then the next message is read", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  const answer = "Paste the code here and I will look.";
+  noteRequestMessage(input, "the export button does nothing", { answer });
+  expect(nextRequestReading(input)!.prompt).toContain("the export button does nothing");
+});
+
 test("Given a request, Then no word of the person is in the ledger, and the files are the user's alone", () => {
   const cwd = repo();
   says(cwd, "add a zebra menu", 'Asked: "add a zebra menu"');

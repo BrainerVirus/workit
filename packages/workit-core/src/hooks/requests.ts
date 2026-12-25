@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { requestsSaid, requestsSetting } from "../core/config";
-import { asksForSecret, redactProse, talksOfSecret } from "../forge/redact";
+import { askedFor, redactProse, talksOfSecret } from "../forge/redact";
 import { appendHookObserved, type StoredRow } from "../ledger";
 import { requestRows } from "../ledger-queries";
 import {
@@ -37,6 +37,7 @@ import { isVague } from "./needs-reader";
 import { cut } from "./needs-you";
 import { personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
+import { isLeftOf, replyLeft } from "./requests-asked";
 import { COMMAND } from "./requests-mod";
 import { looseUntil, PASTED, saidIn, titleFor } from "./requests-proof";
 import { ownWords } from "./skill-nudge";
@@ -146,14 +147,21 @@ export function markUnread(input: HookInput, why: string | null): void {
 const NOT_WRITTEN = "the ledger cannot be written";
 const NOT_READABLE = "the ledger cannot be read";
 
-/** Whether the message may hold a secret: by its words, by what the agent asked for, or by the message before. */
-const mayHoldSecret = (
-  prompt: string,
+/**
+ * What may be read of the message `text`, or why nothing may: it may hold a
+ * secret by its words (`talk`), or by the message before or what the agent
+ * asked for (`near`).
+ */
+const readable = (
+  { prompt, text }: { prompt: string; text: string },
   answer: string | null | undefined,
   before: StoredRow | undefined,
-): "talk" | "near" | null => {
-  if (talksOfSecret(ownWords(prompt))) return "talk";
-  return asksForSecret(answer ?? "") || before?.withheld === "talk" ? "near" : null;
+): { text: string } | { withheld: "talk" | "near" } => {
+  if (talksOfSecret(ownWords(prompt))) return { withheld: "talk" };
+  if (before?.withheld === "talk") return { withheld: "near" };
+  const kind = askedFor(answer ?? "");
+  const left = kind ? replyLeft(text, kind) : text;
+  return left === null ? { withheld: "near" } : { text: left };
 };
 
 /**
@@ -180,12 +188,13 @@ export function noteRequestMessage(
     const before = rows.value.findLast(
       (row) => row.type === "request.message" && row.actor.session === at.session,
     );
-    const withheld = mayHoldSecret(prompt, answer, before);
-    if (!withheld) keepMessage(at.store, message, text);
-    const row = { type: "request.message", message, ...(withheld ? { withheld } : {}) };
+    const read = readable({ prompt, text }, answer, before);
+    const isWithheld = "withheld" in read;
+    if (!isWithheld) keepMessage(at.store, message, read.text);
+    const row = { type: "request.message", message, ...(isWithheld ? read : {}) };
     const isKept = write(input, at, row);
     if (!isKept) markUnread(input, NOT_WRITTEN);
-    return isKept && !withheld ? message : null;
+    return isKept && !isWithheld ? message : null;
   } catch {
     markUnread(input, "a message could not be kept");
     return null;
@@ -222,9 +231,10 @@ export function undoRequests(
       for (const prompt of taken.prompts.toReversed()) {
         const text = ownText(prompt);
         const found = own.findLast(
-          (message) => !undone.has(message) && messageWords(dir, message) === text,
+          (message) =>
+            text && !undone.has(message) && isLeftOf(messageWords(dir, message) ?? "", text),
         );
-        if (text && found) undone.add(found);
+        if (found) undone.add(found);
       }
     for (const message of undone)
       if (write(input, at, { type: "request.undone", message })) eraseMessage(dir, message);

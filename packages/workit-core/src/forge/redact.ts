@@ -426,6 +426,9 @@ const describes = (given: string, after: string, things: boolean): boolean => {
   return word.split("/").every((part) => known(part) || known(part.split("-").at(-1) ?? part));
 };
 
+/** Whether `word` holds a sentence together or tells how something is: small and without accents. */
+export const isListedWord = (word: string): boolean => GLUE.has(word) || STATE.has(word);
+
 /** The word without the marks of a sentence or of Markdown around it. */
 const bare = (given: string): string =>
   given.replace(/^[*_~]{1,3}(?=\p{L})/u, "").replace(/[*_~?.!:…\])}>»”’]+$/u, "");
@@ -448,7 +451,7 @@ const SMALL_TALK =
 const PRODUCT = /^(?:\p{Lu}\p{Ll}{1,9}\p{Lu}\p{Ll}{1,9}|[a-z][a-z-]*@v?\d+(?:\.\d+){1,2})[.?]?$/u;
 
 /** A digit, a sign, a capital inside, a great length or letters nobody can say: no word of a sentence. */
-const looksSecret = (given: string): boolean => {
+export const looksSecret = (given: string): boolean => {
   const word = bare(given);
   if (!/[\p{L}\p{N}]/u.test(word)) return word.length > 3;
   if (SMALL_TALK.test(word)) return false;
@@ -698,17 +701,82 @@ export const talksOfSecret = (text: string): boolean =>
   misspelled(text) ||
   recoveryPhrase(text);
 
-/** A code that somebody gets or types, not the code of a program. */
-const LOGIN_CODE =
-  /(?<!\p{L})(?:(?:verification|security|confirmation|login|sign-in|one[- ]time|2fa|mfa|two-factor|sms|e?-?mail(?:ed)?|access|pairing|device|reset|backup|digit) codes?|codes? (?:you (?:got|get|received|see)|(?:that )?(?:was|is|were) sent|from (?:your|the) (?:app|phone|e?-?mail|sms|message))|(?:enter|type|send me|tell me|give me|paste|what(?:'s| is)) the code|c[oó]digo (?:de (?:verifica|segur|acces|acess|confirma)|que (?:te|le|lleg|receb|recib)))/iu;
-const ASKS =
-  /\?|(?<!\p{L})(?:send|enter|type|paste|give|tell|share|provide|need|reply with|set|put|env[ií]a|escribe|ingresa|p[aá]same|dime|dame|necesito|manda|informe|digite|me diga|preciso)(?!\p{L})/iu;
+// ---------------------------------------------------------------------------
+// what the end of an agent's answer asks for: only the person's requests use it
+
+/** One of the forms in `list`, which has spaces between them. */
+export const anyOf = (list: string): string => `(?:${list.trim().split(/\s+/u).join("|")})`;
+/** `source` where no letter, digit or "_" is beside it. */
+export const asWord = (source: string, flags = "iu"): RegExp =>
+  new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:${source})(?![\p{L}\p{N}_])`, flags);
+
+const CODE_WORD = "(?:codes?|c[oó]digos?)";
+
+/** What a program is made of. */
+const PROGRAM_PART =
+  anyOf(`function functions component components class file files module method methods snippet
+  test tests script scripts hook query button page route handler loop service controller reducer helper style styles css
+  html sql typescript javascript python program repo repository source funci[oó]n funciones componente componentes
+  clase archivo archivos m[oó]dulo m[eé]todo bot[oó]n p[aá]gina consulta programa fuente repositorio fun[cç][aã]o
+  fun[cç][oõ]es classe arquivo arquivos bot[aã]o fonte`);
+/** A code that somebody gets or types, by its own words. */
+const LOGIN_CODE = asWord(
+  String.raw`(?:verification|security|confirmation|authentication|auth|login|log-in|sign-in|one[- ]time|2fa|mfa|two-factor|sms|e?-?mail(?:ed)?|access|pairing|device|reset|recovery|backup|activation|invite|digits?) codes?|codes? (?:(?:that |which )?(?:you|we|i|they)(?:'ve| have| just)* (?:got|get|receive|received|see|sent|send|texted|e?-?mailed)|(?:that |which )?(?:was|is|were|just|has)(?: been| just)* (?:sent|arrived|came)|(?:from|on|in|by|via) (?:your |the |an? )?(?:app|phone|e?-?mail|sms|text|message|authenticator|browser|screen)(?! ${PROGRAM_PART})|(?:that |which )?(?:it |is |was )?(?:shown|shows|displayed|appears)|(?:did|do) you (?:get|see|receive|have))|c[oó]digos? (?:de (?:un |uso |\d+ |seis |quatro |cuatro )?(?:verifica\p{L}*|segur\p{L}*|acces\p{L}*|acess\p{L}*|confirma\p{L}*|autentica\p{L}*|login|sms|d[ií]gitos|[uú]nico|recupera\p{L}*|ativa\p{L}*|activa\p{L}*|inicio)|(?:que )?(?:(?:te|le|lhe|voc[eê]|me|se) )*(?:lleg|receb|recib|chegou|envia|enviou|envi[oóeé]|mand)\p{L}*|(?:do|da|del|por|no|en el|en tu|pelo) (?:tu |seu )?(?:sms|e-?mail|correo|celular|tel[eé]fono|telefone|app|mensaje|mensagem))`,
+);
+/** What a person types is a value, never a program. */
+const TYPED_CODE = asWord(
+  String.raw`(?:enter|type|key in|tell me|read me|what(?:'s| is| was)(?! the code (?:supposed|meant|doing))|escribe|escriba|ingresa|ingrese|introduce|introduzca|dime|digite|digita|informe|insira|me diga|cu[aá]l es|qual [eé])(?: (?:in|me|aqu[ií]))? (?:the |your |that |el |tu |o |seu )?${CODE_WORD}`,
+);
+/** The code of a program: what stands beside it says of what. */
+const PROGRAM = asWord(
+  String.raw`(?:source|program|example|sample|current|existing|failing|relevant|whole|full|${PROGRAM_PART}(?:'s)?) code|code (?:snippets?|blocks?|samples?|examples?|sections?|lines?)|(?:trecho|trozo|fragmento|bloque|bloco|parte|pedazo|peda[cç]o) (?:de|del|do) c[oó]digo|${CODE_WORD} (?:of|for|from|in|inside|behind|de|del|do|da|dos|das|en|em|no|na)(?: (?:the|your|that|this|el|la|tu|su|ese|esa|o|a|seu|sua|esse|essa))?(?: \p{L}+)? ${PROGRAM_PART}|c[oó]digo (?:fuente|fonte|completo|actual|atual)`,
+);
+const ANY_CODE = asWord(CODE_WORD);
+const HANDS = asWord(
+  anyOf(`paste send share give show put post copy drop provide pega pegue pegas pegar p[eé]game copia copie env[ií]a
+  env[ií]e env[ií]ame manda mande m[aá]ndame comparte pasa p[aá]same dame pon cola cole colar envie compartilhe passe need
+  necesito preciso`),
+);
+const ASKS = new RegExp(
+  String.raw`\?|(?<!\p{L})(?:send|enter|type|key in|paste|copy|copi[ae]|give|tell|share|provide|need|reply with|set|put|read me|env[ií][ae]|env[ií]ame|escrib[ae]|ingres[ae]|introdu(?:ce|zca)|p[aá]same|pega|pegue|p[eé]game|dime|dame|necesito|manda|mande|m[aá]ndame|comparte|informe|insira|digit[ea]|me diga|me passe|envie|cole|preciso)(?!\p{L})`,
+  "iu",
+);
+/** Somewhere in the answer: then "the code" alone is one that arrived. */
+const ARRIVES = asWord(
+  String.raw`(?:sms|text message|texted|inbox|e-?mails?|correo|phone|tel[eé]fono|telefone|celular|2fa|mfa|two-factor|authenticator|autenticador|verif\p{L}*|log(?:ged)? ?in|login|sign(?:ed)? ?in|device|browser|navegador|sesi[oó]n|sess[aã]o|one-time|oauth|\d-digit|d[ií]gitos)(?! (?:${PROGRAM_PART}|form|flow))`,
+);
+/** A machine made it, so no plain sentence is one. */
+const MADE_NAME = asWord(
+  String.raw`(?:(?:api|access|private|secret|ssh|gpg|licen[cs]e|encryption|signing|auth|login|bearer|refresh)[ _-]?)?(?:keys?|tokens?)|otp|(?:access|auth|login|recovery)[ _-]codes?`,
+  "giu",
+);
+
+/**
+ * What the end of an agent's answer asks for: a secret that a person `chosen`
+ * (any words may be one), one that a machine `made`, or some `code`, which is a
+ * program's as far as anyone can tell. Null when it asks for none of them.
+ */
+export const askedFor = (answer: string): "chosen" | "made" | "code" | null => {
+  const end = answer.slice(-1500);
+  const asked = new Set(
+    end
+      .split(/(?<=[.?!])\s+|\n+/u)
+      .filter((sentence) => ASKS.test(sentence))
+      .map((sentence) => {
+        if (talksOfSecret(sentence))
+          return talksOfSecret(sentence.replace(MADE_NAME, " ")) ? "chosen" : "made";
+        if (LOGIN_CODE.test(sentence)) return "made";
+        if (PROGRAM.test(sentence) || !ANY_CODE.test(sentence)) return null;
+        if (TYPED_CODE.test(sentence)) return "made";
+        if (!HANDS.test(sentence)) return null;
+        return ARRIVES.test(end) ? "made" : "code";
+      }),
+  );
+  return (["chosen", "made", "code"] as const).find((each) => asked.has(each)) ?? null;
+};
 
 /** Whether the end of an agent's answer asks for a password, a code, a key or a pin: then the reply may be one. */
-export const asksForSecret = (answer: string): boolean =>
-  answer
-    .slice(-1500)
-    .split(/(?<=[.?!])\s+|\n+/u)
-    .some(
-      (sentence) => (talksOfSecret(sentence) || LOGIN_CODE.test(sentence)) && ASKS.test(sentence),
-    );
+export const asksForSecret = (answer: string): boolean => {
+  const asked = askedFor(answer);
+  return asked === "chosen" || asked === "made";
+};
