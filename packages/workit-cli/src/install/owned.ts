@@ -217,7 +217,7 @@ const activate = (
   const dir = versionDir(paths.root, name);
   rmSync(dir, { recursive: true, force: true });
   retryTransient(() => renameSync(staging, dir));
-  swapCurrent(env, dir, platform);
+  swapCurrent(env, paths.versions, platform);
   pruneVersions(paths.versions, [name, live].slice(0, 1 + KEEP_PREVIOUS));
   return dir;
 };
