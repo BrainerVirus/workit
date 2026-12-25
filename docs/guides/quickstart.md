@@ -48,6 +48,10 @@ Other hosts, your own rules and `~/.config/workit` stay as they are.
 your own terminal: the CLI refuses `--yes` from an agent session and hands you
 the command, and the host asks about or denies an agent's call.
 
+On Windows with 4.1.0 or older, run `npx -y @workit-dev/cli@latest upgrade --yes`
+once: the old `workit upgrade` cannot start npm there
+([more](install.md#on-windows-from-410-or-older)).
+
 Coming from `@brainervirus/workit-*` (14.x)? The packages moved to
 `@workit-dev/*` and restarted at 1.0.0: run
 `npx -y @brainervirus/workit-cli@latest upgrade` once, and see

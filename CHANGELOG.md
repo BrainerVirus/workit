@@ -41,6 +41,9 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 
 ### Fixed
 
+- **Windows:** `init`, `install`, `upgrade`, `doctor` and `uninstall` work with Claude Code, Codex and OpenCode from npm. The `workit upgrade` of 4.1.0 and older cannot start npm there: run `npx -y @workit-dev/cli@latest upgrade --yes` once, then see [the old npm copy](docs/guides/install.md#on-windows-from-410-or-older)
+- `init` and `workit install` set up a Codex that was never started, on every system
+- `workit upgrade` removes an older npm copy of the command, after your yes, only when the new one runs and its folder is on PATH
 - A question you agreed to with **Agree** in the panel is settled when the agent gets your message, also when the agent does not say so; undoing the message opens it again. A line of the agent that settles something shows as a list, and a wrong one no longer voids the others
 - The catch-up counts what is new the same way in the conversation, the panel, the band and the terminal, names a question that two sessions ask once, and shows no absence in a session that you began after it
 - At a usage limit, and when a session is tidied up, OpenCode shows short lines with the names of the models as you know them, which fit the window. Claude Code (with the plugin's mod) no longer prints Workit's request at `/compact`
