@@ -445,6 +445,8 @@ export const nextSpawnModel = (
   return next && !next.allExhausted ? accept(next.model) : null;
 };
 
+export const sessionModel = (session: string): string | null => sessionModels.get(session) ?? null;
+
 export type SpawnContext = {
   dir?: string;
   /** The lead's session: each hears once why a role is past its models. */

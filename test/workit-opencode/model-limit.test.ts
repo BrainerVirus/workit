@@ -57,9 +57,9 @@ test("Given claude-agent exhausted for 5 days, When a step sent after the mark i
     "claude-agent",
     new Date(now + 5 * 24 * 60 * MINUTE),
     "You've hit your weekly limit",
-    new Date(now),
+    new Date(now - MINUTE),
   );
-  await hearing()(now + 1);
+  await hearing()(now);
   expect(keys()).toEqual([]);
 });
 
@@ -69,24 +69,29 @@ test("Given that mark, When a step began before it, fails, writes no token, belo
     "claude-agent",
     new Date(now + 5 * 24 * 60 * MINUTE),
     "You've hit your weekly limit",
-    new Date(now),
+    new Date(now - MINUTE),
   );
   const step = hearing();
-  await step(now - MINUTE);
-  await step(now + 1, { finish: "error" });
-  await step(now + 1, { tokens: { input: 0, output: 0, reasoning: 0 } });
-  await step(now + 1, { assistantMessageID: "msg_other" });
-  await step(now + 1, {}, { ...OPUS, providerID: "anthropic" });
+  await step(now - 2 * MINUTE);
+  await step(now, { finish: "error" });
+  await step(now, { tokens: { input: 0, output: 0, reasoning: 0 } });
+  await step(now, { assistantMessageID: "msg_other" });
+  await step(now, {}, { ...OPUS, providerID: "anthropic" });
   expect(keys()).toEqual(["claude-agent"]);
 });
 
 test("Given a Sonnet limit on claude-agent, When Opus answers, Then it stays until Sonnet does", async () => {
   const now = Date.now();
-  markExhausted("claude-agent/sonnet", new Date(now + 60 * MINUTE), "limit", new Date(now));
+  markExhausted(
+    "claude-agent/sonnet",
+    new Date(now + 60 * MINUTE),
+    "limit",
+    new Date(now - MINUTE),
+  );
   const step = hearing();
-  await step(now + 1);
+  await step(now);
   expect(keys()).toEqual(["claude-agent/sonnet"]);
-  await step(now + 1, {}, { ...OPUS, id: "sonnet" });
+  await step(now, {}, { ...OPUS, id: "sonnet" });
   expect(keys()).toEqual([]);
 });
 
@@ -338,4 +343,27 @@ test("Given a lead whose limit was lifted, When a worker hits a new one later, T
   await hearing()(Date.now(), {}, { ...OPUS, id: "kimi-k2", providerID: "opencode-go" });
   await fails(ERRORS.go, "opencode-go/glm-5", "ses_later");
   expect(told("ses_later")).toBe(true);
+});
+
+test("Given sessions on the default model, which the host's lookup does not name, When their runs die of a limit, Then the mark is of the model of the failed request, or of the last answer after a restart", async () => {
+  const dies = (sessionID: string, messages: unknown[]) =>
+    observeChildLimit(
+      dir,
+      { type: "session.execution.failed", data: { sessionID, error: ERRORS.go } },
+      { getSession: async () => ({ directory: dir }), messages: async () => messages },
+      new Map(),
+    );
+  const kimi = { id: "kimi-k2", providerID: "opencode-go" };
+  const failed = { ...OPUS, providerID: "zen-go", id: "glm-5" };
+  await hearing()(Date.now(), { finish: "error" }, failed);
+  await dies("ses_a", []);
+  await dies("ses_restarted", [
+    { type: "assistant", model: OPUS },
+    { type: "assistant", model: kimi },
+    { type: "user", text: "go on" },
+  ]);
+  expect(exhaustedProviders().map(({ provider, model }) => [provider, model])).toEqual([
+    ["zen-go", "zen-go/glm-5"],
+    ["opencode-go", "opencode-go/kimi-k2"],
+  ]);
 });
