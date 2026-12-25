@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -213,7 +213,6 @@ test("native registration verification follows Codex version caches", () => {
 
 test("native command context routes HOME and host data directories into the injected home", () => {
   const home = temp("workit-host-run-home-");
-  mkdirSync(path.join(home, ".codex"));
   try {
     const result = runHostCommand(
       {
@@ -237,21 +236,20 @@ test("native command context routes HOME and host data directories into the inje
   }
 });
 
-test("Given Codex was never started, When a host command runs, Then it names no CODEX_HOME that is not there", () => {
+test("Given Codex was never started, When Workit runs it, Then its folder is there; another command makes none", () => {
   const home = temp("workit-codex-first-start-");
-  const named = (env?: NodeJS.ProcessEnv) =>
-    runHostCommand(
-      {
-        command: process.execPath,
-        args: ["-e", "process.stdout.write(String(process.env.CODEX_HOME))"],
-        purpose: "read CODEX_HOME",
-      },
-      { home, env },
-    ).stdout;
+  const codex = path.join(home, "codex.js");
+  // Codex exits 1 on a CODEX_HOME that does not exist.
+  writeFileSync(
+    codex,
+    'process.exit(require("node:fs").existsSync(process.env.CODEX_HOME) ? 0 : 1);\n',
+  );
+  const run = (...args: string[]) =>
+    runHostCommand({ command: process.execPath, args, purpose: "first start" }, { home }).exitCode;
   try {
-    // Codex exits 1 on a CODEX_HOME that does not exist, and makes ~/.codex without one.
-    expect(named()).toBe("undefined");
-    expect(named({ CODEX_HOME: "/made/up" })).toBe("/made/up");
+    expect(run("-e", "0")).toBe(0);
+    expect(existsSync(path.join(home, ".codex"))).toBe(false);
+    expect(run(codex)).toBe(0);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

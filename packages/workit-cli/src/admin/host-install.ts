@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mkdirSync } from "./guarded-fs";
 import {
   CODEX_MARKETPLACE,
   CODEX_MARKETPLACE_URL,
@@ -646,10 +647,14 @@ export function runHostInstall(
 
 /**
  * The environment a host command runs in: `home` and each host's folder below
- * it. Codex refuses a CODEX_HOME that is not there and makes its own ~/.codex
- * without one, so before its first start it gets the home alone.
+ * it. Codex refuses a CODEX_HOME that is not there, so before its first start
+ * its folder is made, as Codex makes it itself.
  */
-export const hostEnv = (home: string, own: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+export const hostEnv = (
+  step: HostInstallCommand,
+  home: string,
+  own: NodeJS.ProcessEnv = {},
+): NodeJS.ProcessEnv => {
   const codexHome = path.join(home, ".codex");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -659,11 +664,16 @@ export const hostEnv = (home: string, own: NodeJS.ProcessEnv = {}): NodeJS.Proce
     CLAUDE_CONFIG_DIR: own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude"),
     XDG_CONFIG_HOME: own.XDG_CONFIG_HOME ?? path.join(home, ".config"),
   };
-  if (env.CODEX_HOME === codexHome && !existsSync(codexHome)) {
-    delete env.CODEX_HOME;
-    // Windows programs read the home from here.
-    if (process.platform === "win32") env.USERPROFILE = home;
-  }
+  // Windows runs it as `node …\\codex.js`.
+  const codex = [step.command, step.args[0] ?? ""].some((file) =>
+    /^codex(?:\.(?:js|exe))?$/i.test(path.basename(file)),
+  );
+  if (codex && env.CODEX_HOME === codexHome)
+    try {
+      mkdirSync(codexHome, { recursive: true });
+    } catch {
+      // Codex says why it cannot start; the other hosts go on.
+    }
   return env;
 };
 
@@ -682,7 +692,7 @@ export function runHostCommand(
   const timeout = context.timeoutMs ?? 60_000;
   const result = spawnSync(step.command, step.args, {
     cwd: step.cwd,
-    env: hostEnv(context.home ?? context.env?.HOME ?? os.homedir(), context.env),
+    env: hostEnv(step, context.home ?? context.env?.HOME ?? os.homedir(), context.env),
     encoding: "utf8",
     timeout,
     windowsHide: true,
