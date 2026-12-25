@@ -46,9 +46,20 @@ again changes nothing.
   nothing is lost silently.
 
 Before a result is used, its lines are counted against the three versions, without looking at
-entries or groups. If a line would be lost or repeated, the driver's result is thrown away: the file
+entries or groups, and every released section has to be as the side that changed it has it, to the
+byte. If a line would be lost or repeated, the driver's result is thrown away: the file
 gets git's own merge, and the driver exits 1 and names the line and each entry that git would put
 under a release. That is a [stop](#when-a-changelog-stops-a-merge).
+
+Workit merges a changelog only when it reads all three versions for certain. Otherwise the result is
+git's own, as without Workit, and nothing stops for it or is named as misplaced:
+
+- It needs one `## [Unreleased]` or `## Unreleased`, above every release.
+- It reads `## [1.0.0]`, `## 1.0.0`, `## v1.0.0`, `## Version 1.0.0` and `## Release 1.0.0`, with
+  anything after them (a date, a link), and headings without a number such as `## Older releases`.
+- It leaves the file to git with any other release heading (`## 2026-01-01`, `## pkg@1.0.0`,
+  `# 1.0.0`, `### 1.0.1`, underlined headings), a heading inside a code block or a comment, or one
+  heading twice. There a new entry can land in a release that a roll made, as with git alone.
 
 `workit` must be on the `PATH` of the process that runs git.
 
@@ -175,7 +186,7 @@ where it belongs and what mends it:
   say it in other words: a roll would refuse it too.
 - A version newer than the oldest release tag that has no tag, or whose tag has no changelog. It
   never passes unchecked: without tags, or with a release heading it cannot read (`## [1.0.0]` and
-  `## 1.0.0` are read, `## Version 1.0.0` is not), it fails and says so.
+  `## 1.0.0` are read here; `## Version 1.0.0` only by the merge), it fails and says so.
 
 A corrected entry passes: in one group, as many unknown entries as shipped ones that are gone. What
 follows an entry's first 100 characters is not compared, and an entry may move to another group or

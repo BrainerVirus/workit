@@ -18,6 +18,7 @@ import {
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
+import { changelogForms } from "@/test/shared/helpers/changelog-forms";
 import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
 // #923: `pr merge` on a PR GitHub reports conflicting, where git shows the
@@ -899,3 +900,35 @@ test("Given a changelog whose merge by the driver fails its own test, When pr me
   made.repo.git("reset", "-q", "--hard", made.head);
   unchanged(made);
 });
+
+test.each(changelogForms)(
+  "Given a changelog headed as $name, When pr merge runs beside another entry and beside a roll, Then released history keeps its bytes, and a form Workit does not read is left to the forge",
+  async ({ read, history, base, apart, together, rolled, entry }) => {
+    const changelog = (trunk: string, pr: string) => ({ base, main: trunk, pr });
+    const merge = async (made: Setup) =>
+      (await run(["pr", "merge", "--method", "squash", "--json"], made.repo.cwd)).json().data
+        .reason as string;
+
+    // The forge merges these two as Workit would: nothing to say.
+    const beside = setup({ changelog: changelog(apart[0], apart[1]), pr: "passing" });
+    expect(await merge(beside)).toBe("needs_verdict");
+    unchanged(beside);
+
+    const conflict = setup({ changelog: changelog(together[0], together[1]), pr: "conflicts" });
+    expect(await merge(conflict)).toBe(read ? "rebased_pushed" : "not_ready");
+    if (read) {
+      const text = changelogAt(conflict.bare, conflict.remoteTip() ?? "") ?? "";
+      expect(text).toEndWith(history);
+      expect(text).toContain("- new one\n- new two\n");
+    } else unchanged(conflict);
+
+    const roll = setup({ changelog: changelog(rolled, entry), pr: "passing" });
+    const reason = await merge(roll);
+    expect(reason).toBe(read ? "rebased_pushed" : "needs_verdict");
+    if (read) {
+      const text = changelogAt(roll.bare, roll.remoteTip() ?? "") ?? "";
+      expect(text).toEndWith(rolled.slice(rolled.indexOf("- open c")));
+      expect(text.indexOf("- new two\n")).toBeLessThan(text.indexOf("- open a\n"));
+    } else unchanged(roll);
+  },
+);

@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { changelogForms } from "@/test/shared/helpers/changelog-forms";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
 
 // `workit git rebase` over CHANGELOG.md (#791): fanout slices that each add an
@@ -367,5 +368,60 @@ test.each([
     repo.write("CHANGELOG.md", changelog(repo).replace(/<{7}[\s\S]*>{7} theirs\n/u, choice));
     const result = await run(["git", "merge", "--continue"], repo.cwd);
     expect(result.code, result.stdout + result.stderr).toBe(code);
+  },
+);
+
+/** One verb on a branch beside main; and what git alone, without Workit, makes of the same two. */
+const beside = async (verb: "rebase" | "merge", base: string, trunk: string, branch: string) => {
+  const repo = setup();
+  repo.write("CHANGELOG.md", base);
+  repo.git("commit", "-q", "-am", "docs: base");
+  repo.git("push", "-q", "origin", "main");
+  slice(repo, "feature/one", { "CHANGELOG.md": trunk });
+  slice(repo, "feature/two", { "CHANGELOG.md": branch });
+  land(repo, "feature/one");
+  repo.git("switch", "-q", "feature/two");
+  repo.git("fetch", "-q", "origin");
+  const twin = path.join(repo.root, "twin");
+  cpSync(repo.cwd, twin, { recursive: true });
+  const alone = spawnSync("git", ["-c", "core.editor=true", verb, "origin/main"], {
+    cwd: twin,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  const plain = alone.status === 0 ? readFileSync(path.join(twin, "CHANGELOG.md"), "utf8") : null;
+  const result = await run(["git", verb], repo.cwd);
+  return { code: result.code, said: result.stdout + result.stderr, text: changelog(repo), plain };
+};
+
+const VERBS = ["rebase", "merge"] as const;
+test.each(changelogForms)(
+  "Given a changelog headed as $name, When workit git rebase and merge run beside another entry and beside a roll, Then released history keeps its bytes, and a form Workit does not read is as git alone leaves it",
+  async ({ read, history, base, apart, together, rolled, entry }) => {
+    for (const verb of VERBS) {
+      const easy = await beside(verb, base, apart[0], apart[1]);
+      expect(easy.code, easy.said).toBe(0);
+      expect(easy.text).toBe(easy.plain ?? "git alone stopped");
+      expect(easy.text).toEndWith(history);
+
+      const same = await beside(verb, base, together[0], together[1]);
+      expect(same.plain).toBeNull();
+      expect(same.code === 0, same.said).toBe(read);
+      expect(same.said).not.toContain("changelog check --fix");
+      if (read) {
+        expect(same.text).toEndWith(history);
+        expect(same.text).toMatch(/- new (?:one|two)\n- new (?:one|two)\n/u);
+      }
+
+      const roll = await beside(verb, base, rolled, entry);
+      expect(roll.code, roll.said).toBe(0);
+      if (read) {
+        // Unreleased has the new entry alone; the release is as it was rolled.
+        expect(roll.text).toEndWith(rolled.slice(rolled.indexOf("- open c")));
+        expect(roll.text.indexOf("- new two\n")).toBeGreaterThan(0);
+        expect(roll.text.indexOf("- new two\n")).toBeLessThan(roll.text.indexOf("- open a\n"));
+      } else expect(roll.text).toBe(roll.plain ?? "git alone stopped");
+      expect(roll.text).toEndWith(history);
+    }
   },
 );

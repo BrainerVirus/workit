@@ -11,6 +11,7 @@ import {
   CONFLICT_MARKERS,
   countedLines,
   driverMerge,
+  isReadable,
   isDriverPath,
   mergedCount,
   plainMerge,
@@ -21,8 +22,9 @@ import {
   groupName,
   isUnreleased,
   parseAnyChangelog,
-  renderChangelog,
+  renderSection,
   sectionGroups,
+  trimBlank,
   type Entry,
 } from "./changelog-roll";
 import { shellLine } from "./person-command";
@@ -96,6 +98,8 @@ const choicesIn = (text: string): Array<{ ours: string[]; theirs: string[] }> =>
 };
 
 const judge = (sides: Sides, merged: string): SideFinding[] => {
+  // Not ours to judge, as it was not ours to merge.
+  if (!isReadable(sides.base, sides.ours, sides.theirs)) return [];
   const driver = driverMerge(sides.base, sides.ours, sides.theirs);
   if ("error" in driver) return [];
   // The driver's own result was counted before it was used.
@@ -228,7 +232,17 @@ const mendOnce = (sides: Sides, text: string, findings: SideFinding[]): string |
     if (!section) return null;
     putEntry(section, heading, entry);
   }
-  return renderChangelog(doc);
+  // Only the sections it touched are written anew; released history keeps its bytes.
+  const lines = text.split("\n");
+  for (const section of doc.sections.toReversed()) {
+    if (!section.groups) continue;
+    const { raw } = section;
+    const blank = raw.length - trimBlank(raw).length;
+    const next = lines[section.start + raw.length];
+    const end = Array.from({ length: Math.max(blank, next?.trim() ? 1 : 0) }, () => "");
+    lines.splice(section.start, raw.length, ...renderSection(section), ...end);
+  }
+  return lines.join("\n");
 };
 
 /**
@@ -239,6 +253,8 @@ const mendOnce = (sides: Sides, text: string, findings: SideFinding[]): string |
  */
 export function mendBySides(sides: Sides, current: string): string | null {
   const [base, ours, theirs] = [sides.base, sides.ours, sides.theirs].map(lf);
+  if (!isReadable(base, ours, theirs) || /(?<!\r)\n/u.test(current) === current.includes("\r\n"))
+    return null;
   const own = plainMerge(base, ours, theirs);
   const driver = driverMerge(base, ours, theirs);
   if ("error" in own || "error" in driver) return null;
@@ -260,7 +276,7 @@ export function sideFindingLine(file: string, finding: SideFinding): string {
   const place = section ? ` under [${section}]${group ? `, ${group}` : ""}` : "";
   switch (kind) {
     case "entered":
-      return `${file}:${line} "${title}" is${place}, but neither side of the merge has it in that release`;
+      return `${file}:${line} "${title}" is${place}, but neither side of the merge has it in that release. To correct a released entry, make the correction in a commit after the merge`;
     case "missing":
       return `${file} lost "${title}", which a side of the merge has${place}`;
     case "repeated":
@@ -298,7 +314,8 @@ const sidesAt = (root: string, file: string, bases: string[], ours: string, thei
   if (mine === null || other === null) return [];
   return bases
     .map((base) => ({ base: show(root, `${base}:${file}`) ?? "", ours: mine, theirs: other }))
-    .filter((one) => one.base !== mine && one.base !== other);
+    .filter((one) => one.base !== mine && one.base !== other)
+    .filter((one) => isReadable(one.base, one.ours, one.theirs));
 };
 
 /** With several bases, the one that explains the text best. */
@@ -403,11 +420,14 @@ export function stoppedChangelogs(cwd: string): StoppedChangelog[] {
   });
 }
 
-/** The changelogs that both sides of the operation in progress changed, right or not. */
+/** The changelogs Workit merges that both sides of the operation in progress changed, right or not. */
 export function changelogsAtStop(cwd: string): string[] {
   const root = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
   const tips = tipsInProgress(root);
-  return tips ? changedByBoth(root, tips.bases, "HEAD", tips.theirs) : [];
+  if (!tips) return [];
+  return changedByBoth(root, tips.bases, "HEAD", tips.theirs).filter(
+    (file) => sidesAt(root, file, tips.bases, "HEAD", tips.theirs).length > 0,
+  );
 }
 
 export type SideCheck = {

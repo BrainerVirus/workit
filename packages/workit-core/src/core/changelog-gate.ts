@@ -57,7 +57,7 @@ export type ChangelogGate =
 
 const TITLE_RE = /^(\w+)(?:\([^)]*\))?(!)?:/u;
 const UNRELEASED_RE =
-  /^##\s+(?:\[Unreleased\][^\n]*|Unreleased[ \t]*)\n([\s\S]*?)(?=^##\s+(?:\[|\d+\.\d+\.\d+)|(?![\s\S]))/imu;
+  /^##\s+(?:\[Unreleased\][^\n]*|Unreleased[ \t]*)\n([\s\S]*?)(?=^##\s|(?![\s\S]))/imu;
 const BULLET_RE = /^[-*]\s+(.+?)\s*$/u;
 
 /**

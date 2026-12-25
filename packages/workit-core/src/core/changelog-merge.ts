@@ -11,7 +11,8 @@ import { GIT_TIMEOUTS } from "../git/rev";
 import { DEFAULT_CHANGELOG_PATH, workspaceChangelog } from "./workspaces";
 import { isChangelogGlob, isChangelogPath } from "./changelog-gate";
 import { enteredReleases, movedEntries } from "./changelog-roll";
-import { hasUnreleasedHeading, splitSections, splitUnreleased } from "./changelog";
+import { splitSections } from "./changelog";
+import { changelogLayout, type ChangelogLayout } from "./changelog-layout";
 
 /** A `###` group, or one labelled part of it (`#### core`, or `**core**` alone on a line). */
 type Section = {
@@ -213,7 +214,7 @@ const settleEntries = (base: string[], ours: string[], theirs: string[]) => {
   return { text: out.join("\n"), conflict: shown.size > 0 };
 };
 
-const VERSION_HEADING = /^##\s+(?:\[([^\]]+)\]|(\d+\.\d+\.\d+))/u;
+const VERSION_HEADING = /^##\s+(?:\[([^\]]+)\]|(?:(?:version|release)\s+)?v?(\d+\.\d+\.\d+))/iu;
 
 /** The version each entry in `after` (the file below Unreleased) stands under, by its whole text. */
 const releasedEntries = (after: string): Map<string, string> => {
@@ -347,18 +348,16 @@ export const lineAstray = (
 
 /**
  * Replace each file's Unreleased body with the merged body, so only text
- * outside Unreleased can still differ. null when a file has no Unreleased
- * heading (the caller falls back to a plain three-way merge).
+ * outside Unreleased can still differ.
  */
 const withMergedUnreleased = (
-  base: string,
-  ours: string,
-  theirs: string,
-): { base: string; ours: string; theirs: string; dropped: string[]; conflict: boolean } | null => {
-  if (![base, ours, theirs].every(hasUnreleasedHeading)) return null;
-  const [bBefore, bBody, bAfter] = splitUnreleased(base);
-  const [oBefore, oBody, oAfter] = splitUnreleased(ours);
-  const [tBefore, tBody, tAfter] = splitUnreleased(theirs);
+  base: ChangelogLayout,
+  ours: ChangelogLayout,
+  theirs: ChangelogLayout,
+): { base: string; ours: string; theirs: string; dropped: string[]; conflict: boolean } => {
+  const { before: bBefore, body: bBody, after: bAfter } = base;
+  const { before: oBefore, body: oBody, after: oAfter } = ours;
+  const { before: tBefore, body: tBody, after: tAfter } = theirs;
   // Only entries released since the merge base: an old release can have the
   // same words ("Dependencies bumped.") as a genuinely new entry.
   const old = releasedEntries(bAfter);
@@ -403,22 +402,22 @@ export const plainMerge = (
       return file;
     };
     const o = one("ours", ours);
-    const run = git(
-      dir,
-      [
-        "merge-file",
-        "-L",
-        "ours",
-        "-L",
-        "base",
-        "-L",
-        "theirs",
-        o,
-        one("base", base),
-        one("theirs", theirs),
-      ],
-      { timeoutMs: 30_000 },
-    );
+    const args = (...algorithm: string[]) => [
+      "merge-file",
+      ...algorithm,
+      "-L",
+      "ours",
+      "-L",
+      "base",
+      "-L",
+      "theirs",
+      o,
+      one("base", base),
+      one("theirs", theirs),
+    ];
+    // The algorithm of `git merge`; git before 2.44 does not know the option.
+    let run = git(dir, args("--diff-algorithm=histogram"), { timeoutMs: 30_000 });
+    if (run.status === 129) run = git(dir, args(), { timeoutMs: 30_000 });
     if (run.status === null || run.status > 127) return { error: gitError(run) };
     return { clean: run.status === 0, text: fs.readFileSync(o, "utf8") };
   } finally {
@@ -447,6 +446,41 @@ export const unsureLine = (lost: string, entered: readonly string[]): string =>
   }`;
 
 /**
+ * The heading of the first released section whose bytes are not those that git
+ * makes of that section, or null: the driver writes under [Unreleased] only. A
+ * section that one side made or changed is as that side has it.
+ */
+const historyAstray = (
+  base: ChangelogLayout,
+  ours: ChangelogLayout,
+  theirs: ChangelogLayout,
+  merged: string,
+): string | null => {
+  const now = changelogLayout(merged);
+  if (!now) return firstHeading(merged);
+  const whole = (text: string | undefined) => text?.trimEnd() ?? "";
+  const names = [base, ours, theirs, now].flatMap(({ releases }) => [...releases.keys()]);
+  for (const name of new Set(names)) {
+    const [b, o, t, n] = [base, ours, theirs, now].map(({ releases }) => releases.get(name));
+    // Where nobody changed it, to the last byte; else a blank line at its end is the neighbour's.
+    if (o === t ? n === o : o === b ? whole(n) === whole(t) : t === b && whole(n) === whole(o))
+      continue;
+    if (o !== t && o !== b && t !== b) {
+      const run = plainMerge(b ?? "", o ?? "", t ?? "");
+      if (!("error" in run) && (!run.clean || whole(run.text) === whole(n))) continue;
+    }
+    return name;
+  }
+  return null;
+};
+
+const firstHeading = (text: string): string => /^##.*$/mu.exec(text)?.[0].trimEnd() ?? "";
+
+/** Whether Workit reads all three versions for certain; else git merges the file, as without Workit. */
+export const isReadable = (...texts: string[]): boolean =>
+  texts.every((text) => changelogLayout(text) !== null);
+
+/**
  * The driver's own result, also when it is not used: `lost` is then the line
  * that failed the count.
  */
@@ -455,16 +489,20 @@ export const driverMerge = (
   ours: string,
   theirs: string,
 ): { clean: boolean; text: string; dropped: string[]; lost: string | null } | { error: string } => {
-  const merged = withMergedUnreleased(base, ours, theirs);
-  if (!merged) {
+  const [b, o, t] = [base, ours, theirs].map(changelogLayout);
+  if (!b || !o || !t) {
     const run = plainMerge(base, ours, theirs);
     return "error" in run ? run : { ...run, dropped: [], lost: null };
   }
+  const merged = withMergedUnreleased(b, o, t);
   const { dropped, conflict } = merged;
   const run = plainMerge(merged.base, merged.ours, merged.theirs);
   if ("error" in run) return run;
   const clean = run.clean && !conflict;
-  return { clean, text: run.text, dropped, lost: lineAstray(base, ours, theirs, run.text, clean) };
+  const lost =
+    lineAstray(base, ours, theirs, run.text, clean) ??
+    (clean ? historyAstray(b, o, t, run.text) : null);
+  return { clean, text: run.text, dropped, lost };
 };
 
 /**
