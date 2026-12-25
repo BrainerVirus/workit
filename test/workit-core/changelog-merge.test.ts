@@ -342,6 +342,31 @@ test.each([
   },
 );
 
+test("Given one side rolled the introduction and the other wrote the next one beside it, When they are merged in either direction, Then only the next one is in Unreleased", () => {
+  const groups = "### Added\n\n- alpha\n\n";
+  const base = doc(`Read this.\n\n![A picture](a.webp)\n\n${groups}`);
+  for (const intro of [
+    "Next, read that.\n\nRead this.\n\n![A picture](a.webp)\n\n",
+    "Read this.\n\n![A picture](a.webp)\n\nNext, read that.\n\n",
+  ])
+    for (const [ours, theirs] of [
+      [roll(base), doc(intro + groups)],
+      [doc(intro + groups), roll(base)],
+    ]) {
+      const { code, text } = merge(base, ours, theirs);
+      expect(code).toBe(0);
+      expect(text).toBe(
+        roll(base).replace("## [Unreleased]\n", "## [Unreleased]\n\nNext, read that.\n"),
+      );
+    }
+});
+
+test("Given both sides wrote an introduction, When they are merged, Then it is a conflict", () => {
+  const { code, text } = merge(doc(""), doc("One.\n\n"), doc("Two.\n\n"));
+  expect(code).toBe(1);
+  expect(text).toContain("<<<<<<< ours\nOne.\n=======\nTwo.\n>>>>>>> theirs");
+});
+
 test("Given entries without a group, When both sides add one, Then both are kept", () => {
   const { code, text } = merge(doc("- a\n\n"), doc("- a\n- b\n\n"), doc("- c\n- a\n\n"));
   expect(code).toBe(0);

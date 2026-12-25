@@ -19,7 +19,11 @@ import { hostAwareLockTimeout } from "./store-lock";
 /** Runs a command and returns its stdout; throws on a non-zero exit. */
 export type Exec = (cmd: string, args: string[], input?: string) => string;
 
-/** One bullet with its continuation lines (no trailing newline). */
+/**
+ * One bullet with its continuation lines (no trailing newline), or one
+ * paragraph of the text above a group's first bullet: a release's introduction
+ * and the next one's stand one after the other, and only the first has shipped.
+ */
 export interface Entry {
   lines: string[];
   /** 1-based line of the bullet in the file it was parsed from (0 when built). */
@@ -118,7 +122,11 @@ export function parseGroups(body: string[], firstLine = 1): Group[] {
       group = { heading: line, entries: [] };
       groups.push(group);
       entry = null;
-    } else if (BULLET.test(line) || entry === null) {
+    } else if (
+      BULLET.test(line) ||
+      entry === null ||
+      (blanks.length > 0 && !BULLET.test(entry.lines[0]))
+    ) {
       if (!group) {
         group = { heading: null, entries: [] };
         groups.push(group);
@@ -214,6 +222,8 @@ export function enteredReleases(text: string, sides: string[]): string[] {
     .map(({ title }) => title);
 }
 
+const isBullet = (entry: Entry): boolean => BULLET.test(entry.lines[0] ?? "");
+
 /** The Markdown lines of `groups`: each `###` heading once, then its bullets. */
 export const renderGroups = (groups: Group[]): string[] => {
   const out: string[] = [];
@@ -221,7 +231,11 @@ export const renderGroups = (groups: Group[]): string[] => {
     if (group.entries.length === 0 && !(group.keep && group.heading !== null)) continue;
     if (out.length > 0) out.push("");
     if (group.heading !== null) out.push(group.heading, ...(group.entries.length ? [""] : []));
-    for (const entry of group.entries) out.push(...trimBlank(entry.lines));
+    for (const [index, entry] of group.entries.entries()) {
+      const before = group.entries[index - 1];
+      if (before && !(isBullet(before) && isBullet(entry))) out.push("");
+      out.push(...trimBlank(entry.lines));
+    }
   }
   return out;
 };
@@ -516,7 +530,10 @@ export function releaseBlock(
     const fit: Entry[] = [];
     const cost = (group.heading?.length ?? 0) + 3;
     for (const entry of group.entries) {
-      const size = trimBlank(entry.lines).join("\n").length + 1 + (fit.length === 0 ? cost : 0);
+      const size =
+        trimBlank(entry.lines).join("\n").length +
+        (isBullet(entry) ? 1 : 3) +
+        (fit.length === 0 ? cost : 0);
       if (size > budget) {
         budget = -1;
         break;

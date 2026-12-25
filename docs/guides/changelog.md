@@ -35,8 +35,9 @@ again changes nothing.
   `workit: changelog merge left 2 Unreleased entries out, already in [1.2.0]`.
 - Other text under `## [Unreleased]` (above the first group, in a group, link definitions, the
   later lines of an entry) follows the same rule: what one side changed or moved into a release,
-  and the other left alone, is changed or moved. When both sides changed it, the driver leaves
-  conflict markers around both texts and exits 1.
+  and the other left alone, is changed or moved. The text above the entries goes by paragraph, so
+  a release's introduction can move while the next one is written beside it. When both sides
+  changed the same text, the driver leaves conflict markers around both and exits 1.
 - Anything outside `## [Unreleased]` merges with git's normal three-way rules. When both sides
   edit the same released text, the driver exits 1 and leaves git's conflict markers, so
   nothing is lost silently.
@@ -98,7 +99,7 @@ workit changelog release 1.4.0 [--date 2026-11-25] [--notes-out notes.md] [--not
 
 - `roll` moves each `[Unreleased]` entry into the section of the first release tag whose
   changelog already holds it, dated by that tag (`## [1.3.0] - <tag date>`), and leaves the
-  entries no tag holds. The result depends only on the tags, so it can run on any branch at any
+  entries no tag holds. Text above the entries counts by paragraph. The result depends only on the tags, so it can run on any branch at any
   time, and a second run changes nothing. A clone without release tags has nothing to roll.
   `--preview` writes nothing (`--json` adds the would-be file as `data.after`).
 - `release <x.y.z>` rolls, then moves the rest into `## [x.y.z] - <date>` (`--date`, default

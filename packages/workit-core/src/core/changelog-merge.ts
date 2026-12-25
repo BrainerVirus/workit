@@ -77,6 +77,27 @@ const settle = (base = "", ours = "", theirs = ""): { text: string; conflict: bo
   return { text: text.filter(Boolean).join("\n"), conflict: true };
 };
 
+/**
+ * `settle` for the text above the entries, by paragraph: a roll takes a
+ * release's introduction away while the other side writes the next one beside
+ * it. Both sides writing, or one rewriting what the other took away, is a
+ * conflict.
+ */
+const settleProse = (base = "", ours = "", theirs = ""): ReturnType<typeof settle> => {
+  const [b, o, t] = [base, ours, theirs].map((text) => text.split(/\n\s*\n/u).filter(Boolean));
+  const side = (paragraphs: string[]) => ({
+    added: paragraphs.filter((one) => !b.includes(one)),
+    gone: b.filter((one) => !paragraphs.includes(one)),
+  });
+  const [mine, other] = [side(o), side(t)];
+  const both = mine.added.length > 0 && other.added.length > 0;
+  const rewritten =
+    mine.added.length + other.added.length > 0 && mine.gone.some((one) => other.gone.includes(one));
+  if (ours !== theirs && (both || rewritten)) return settle(base, ours, theirs);
+  const [kept, gone] = mine.added.length ? [o, other.gone] : [t, mine.gone];
+  return { text: kept.filter((one) => !gone.includes(one)).join("\n\n"), conflict: false };
+};
+
 const VERSION_HEADING = /^##\s+\[([^\]]+)\]/u;
 
 /** Each bullet key in `text` mapped to the `## [X.Y.Z]` heading it sits under. */
@@ -110,8 +131,7 @@ const mergeUnreleasedBody = (
   const [b, o, t] = [base, ours, theirs].map(parseBody);
   const dropped: string[] = [];
   let conflict = false;
-  const settled = (...versions: Parameters<typeof settle>): string => {
-    const one = settle(...versions);
+  const settled = (one: ReturnType<typeof settle>): string => {
     conflict ||= one.conflict;
     return one.text;
   };
@@ -119,7 +139,7 @@ const mergeUnreleasedBody = (
   const parts: string[] = [];
   for (const id of [...ids, LINKS]) {
     const [was, mine, other] = [b, o, t].map((side) => side.find((s) => s.id === id));
-    const prose = settled(was?.prose, mine?.prose, other?.prose);
+    const prose = settled(settleProse(was?.prose, mine?.prose, other?.prose));
     const blocks: string[] = [];
     // Ours, then theirs.
     for (const key of new Set([...(mine?.blocks.keys() ?? []), ...(other?.blocks.keys() ?? [])])) {
@@ -127,7 +147,9 @@ const mergeUnreleasedBody = (
       const version = was?.blocks.has(key) && !inBoth ? undefined : released.get(key);
       if (version !== undefined) dropped.push(version);
       else
-        blocks.push(settled(was?.blocks.get(key), mine?.blocks.get(key), other?.blocks.get(key)));
+        blocks.push(
+          settled(settle(was?.blocks.get(key), mine?.blocks.get(key), other?.blocks.get(key))),
+        );
     }
     const entries = blocks.filter(Boolean).join("\n");
     const heading = (mine ?? other)?.heading ?? "";

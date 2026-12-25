@@ -55,12 +55,14 @@ function unrolled(): string {
   const kept = doc.sections.filter((s) => !released.has(s.name));
   // A release's introduction stands first under [Unreleased], before any group,
   // also when the next release has entries already; then the groups, 0.x and the links.
-  const open = sectionText("Unreleased").split("\n").slice(1).join("\n").trim();
-  const bodies = RELEASES.toReversed().map((v) => {
-    const body = sectionText(v).split("\n").slice(1).join("\n").trim();
-    const at = body.startsWith("### ") ? 0 : body.indexOf("\n### ") + 1;
+  const split = (name: string) => {
+    const body = sectionText(name).split("\n").slice(1).join("\n").trim();
+    const at = /^### /mu.exec(body)?.index ?? body.length;
     return { intro: body.slice(0, at).trim(), groups: body.slice(at) };
-  });
+  };
+  // [Unreleased]'s own introduction was not there yet: it is left out.
+  const open = split("Unreleased").groups;
+  const bodies = RELEASES.toReversed().map(split);
   const head = lines.slice(0, (doc.sections[0]?.start ?? 0) + 1).join("\n");
   const moved = [...bodies.map(({ intro }) => intro), open, ...bodies.map(({ groups }) => groups)]
     .filter(Boolean)
@@ -117,6 +119,16 @@ test("Given the real entries back under [Unreleased], When rolled, Then every re
     expect(entryTexts(text, version)).toEqual(entryTexts(REAL, version));
   // Rolling the result again is a no-op.
   expect(run(dir).text).toBe(text);
+});
+
+test("Given the real changelog with the next release's introduction already written, When it is rolled, Then that introduction stays", () => {
+  const next = "## [Unreleased]\n\nWhat comes next, in two lines.\n\nWith a second paragraph.\n";
+  const dir = checkoutWith(unrolled().replace("## [Unreleased]\n", next));
+  const { code, text } = run(dir);
+  expect(code).toBe(0);
+  expect(text).toContain(next);
+  for (const version of RELEASES)
+    expect(entryTexts(text, version)).toEqual(entryTexts(REAL, version));
 });
 
 test("Given a merge that put released entries back under [Unreleased] (the rebase shape), When rolled, Then it refuses with exit 1 and writes nothing", () => {
