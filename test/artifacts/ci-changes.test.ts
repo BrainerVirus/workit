@@ -47,8 +47,8 @@ const write = (root: string, rel: string, text: string) => {
   writeFileSync(path.join(root, rel), text);
 };
 
-/** Commit a base, apply `change` as one commit on top, return docs_only. */
-function docsOnly(change: (root: string) => void): string {
+/** Commit a base, apply `change` as one commit on top, return one output of the job. */
+function classify(output: "docs_only" | "install", change: (root: string) => void): string {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-ci-changes-"));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
@@ -62,18 +62,19 @@ function docsOnly(change: (root: string) => void): string {
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "change");
   const script = path.join(root, "..", `${path.basename(root)}-classify.sh`);
-  const output = path.join(root, "..", `${path.basename(root)}-output`);
-  roots.push(script, output);
+  const written = path.join(root, "..", `${path.basename(root)}-output`);
+  roots.push(script, written);
   writeFileSync(script, classifyScript());
-  writeFileSync(output, "");
+  writeFileSync(written, "");
   const res = spawnSync("bash", [script], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, EVENT: "pull_request", GITHUB_OUTPUT: output },
+    env: { ...process.env, EVENT: "pull_request", GITHUB_OUTPUT: written },
   });
   expect(res.status, res.stderr).toBe(0);
-  return /docs_only=(\w+)/.exec(readFileSync(output, "utf8"))?.[1] ?? "missing";
+  return new RegExp(`${output}=(\\w+)`).exec(readFileSync(written, "utf8"))?.[1] ?? "missing";
 }
+const docsOnly = (change: (root: string) => void) => classify("docs_only", change);
 
 test("ci changes: a docs/** or root Markdown edit is docs-only", () => {
   expect(docsOnly((root) => write(root, "docs/guide.md", "# Guide v2\n"))).toBe("true");
@@ -87,4 +88,13 @@ test("ci changes: code, docs/qualification and code moved into docs/ all run the
   expect(docsOnly((root) => write(root, "docs/qualification/q.md", "# Q v2\n"))).toBe("false");
   // A rename would list only the new docs/ path without --no-renames.
   expect(docsOnly((root) => git(root, "mv", "scripts/tool.ts", "docs/tool.ts"))).toBe("false");
+});
+
+test("ci changes: the CLI, a plugin's packaging and the marketplaces run the install proof, a plugin's code does not", () => {
+  const installs = (file: string) => classify("install", (root) => write(root, file, "changed\n"));
+  expect(installs("packages/workit-cli/src/upgrade/plan.ts")).toBe("true");
+  expect(installs("packages/workit-codex/.codex-plugin/plugin.json")).toBe("true");
+  expect(installs(".claude-plugin/marketplace.json")).toBe("true");
+  expect(installs("packages/workit-opencode/src/index.ts")).toBe("false");
+  expect(installs("docs/guide.md")).toBe("false");
 });

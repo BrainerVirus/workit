@@ -60,6 +60,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
       models: ${{ steps.diff.outputs.models }}
+      install: ${{ steps.diff.outputs.install }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -79,6 +80,8 @@ jobs:
             # The release train checks the models; a push to main was checked in its PR.
             if [[ "$EVENT" == push ]]; then models=false; else models=true; fi
             echo "models=$models" >> "$GITHUB_OUTPUT"
+            # The same for the install proof: before a release, and in its PR.
+            echo "install=$models" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # --no-renames lists both sides of a move, so moving code into
@@ -102,6 +105,14 @@ jobs:
             echo "models=true" >> "$GITHUB_OUTPUT"
           else
             echo "models=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The CLI, what a plugin package holds besides its code, the marketplaces,
+          # where the install lives, and the proof itself.
+          install=$(printf '%s\n' "$files" | grep -E '^(packages/workit-cli/|packages/workit-(claude-code|codex|opencode|mcp|core)/(package\.json|scripts/|bin/|hooks/|\.)|packages/workit-core/src/core/(cli-locate|node-resolve|support-matrix|workit-paths)\.|\.claude-plugin/|\.agents/|scripts/prove-install\.ts$|test/shared/helpers/(candidate-registry|packages)\.ts$|\.github/workflows/ci\.yml$)' || true)
+          if [[ -n "$install" ]]; then
+            echo "install=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "install=false" >> "$GITHUB_OUTPUT"
           fi
 
   # Static gates that need no build: one install, all checks in parallel.
@@ -541,11 +552,62 @@ jobs:
           if [[ "$SHARDS" == skipped && "$DOCS_ONLY" == true ]]; then exit 0; fi
           exit 1
 
+  # Install, upgrade, doctor, hooks and uninstall as a person does them, with the
+  # real hosts from npm (docs/agents/testing.md#install-on-every-system).
+  install:
+    name: install (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.install != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_CURRENT }}
+
+      - name: Restore bun cache
+        if: runner.os != 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      # The Windows shards' cache, for the reason given there.
+      - name: Restore node_modules
+        if: runner.os == 'Windows'
+        uses: actions/cache@v6
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: node-modules-${{ runner.os }}-bun${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Install, upgrade, run and uninstall Workit
+        run: bun scripts/prove-install.ts
+
   # Release only after every gate passed for this exact commit on main, and
   # only on the train (schedule) or an urgent dispatch: a push to main runs CI
   # only, and the next train releases everything merged since the last tag.
   release:
-    needs: [fast, test, portability, windows]
+    needs: [fast, test, portability, windows, install]
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     permissions:
       contents: write # GitHub Release

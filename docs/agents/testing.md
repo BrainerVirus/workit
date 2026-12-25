@@ -91,6 +91,27 @@ commands stay serial; the CI shards choose their own mode ([below](#ci-shards)).
   because `bin/` is how Claude Code puts `workit` on the agent's PATH, and
   fails on any other (#1060).
 
+## Install on every system
+
+`bun scripts/prove-install.ts` does what a person does, on the system it runs on, in temporary
+homes. CI's `install` job runs it on Ubuntu, macOS and Windows for a PR that touches the CLI, a
+plugin's packaging or a marketplace, and before a release. It installs Claude Code, Codex and
+OpenCode from npm at the support matrix's versions, with no login and no model turn, then:
+
+- Upgrade: installs 4.1.0 on all three, adds one rule and one setting of the person's own to each,
+  upgrades to the packed candidate, and expects one version everywhere, the person's own kept, a
+  second run that changes nothing, and a doctor without a row it cannot explain.
+- Fresh: `npx <tarball> init --yes`, doctor, one hook of Claude Code and one of Codex started by the
+  command their plugin registers, and the plugin `active` in OpenCode.
+- Both end with the picker of `workit uninstall` in a real terminal. What may stay is `KEPT` in the
+  script, each with its reason.
+
+`test/shared/helpers/candidate-registry.ts` serves the packages: 4.1.0 from npm, then the candidate.
+Other packages pass through it with retries, so a step that npm failed says `npm did not answer`
+instead of blaming Workit. The marketplaces are this checkout's files in a local git repository. A
+failed step does not stop the others, so one run shows every fault. Locally run it only in a
+container.
+
 ## Model checks
 
 `bun run models` checks Workit's own concurrent protocols with
