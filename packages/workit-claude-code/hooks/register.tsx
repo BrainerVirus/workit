@@ -2,7 +2,8 @@
 // `workit sessions list --json` run through this plugin's own bin/workit, and
 // the small model that takes down what the person asks for
 // (docs/specs/requests.md): only a mod can call one beside the session; and the
-// catch-up above the prompt when the person is back (docs/specs/catch-up.md).
+// catch-up above the prompt when the person is back (docs/specs/catch-up.md); and
+// what a compaction has to keep, without a word on the screen.
 import { atom, read, update } from "claude-code";
 import type { EngineInterface, Register } from "claude-code";
 
@@ -106,6 +107,19 @@ export const register: Register = (on) => {
   on("turn.complete", async ($, e, next) => {
     if (e.agentId === undefined) void catchUp.turnEnded(bandPort($));
     return next(e);
+  });
+
+  // What the summary has to keep goes in here without a word on the screen. The hook of
+  // the settings, which the host prints, sees it there and is silent; without it, it asks.
+  on("session.compact", async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e);
+    const asked = await askHook($, "WorkitCompact", {}).catch(() => null);
+    const text = (asked as { text?: unknown } | null)?.text;
+    return next(
+      typeof text === "string"
+        ? { ...e, instructions: [e.instructions, text].filter(Boolean).join("\n\n") }
+        : e,
+    );
   });
 
   on("session.start", async ($, e, next) => {

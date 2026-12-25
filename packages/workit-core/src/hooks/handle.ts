@@ -671,7 +671,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return { kind: "context", text: away ? `${text}\n${away}` : text };
     }
     case "compact.pre": {
-      const text = compactionRequest(input);
+      const text = event.isAsked ? null : compactionRequest(input);
       return text ? { kind: "instructions", text } : NONE;
     }
     case "compact.post":

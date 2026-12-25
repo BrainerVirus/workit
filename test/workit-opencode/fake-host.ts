@@ -74,7 +74,9 @@ export const fakeHost = async (
     /** The model the session was put on, by anybody; without one it runs on the default. */
     chosen: undefined as Record<string, unknown> | undefined,
     /** Models the server has besides its default. */
-    others: [] as { providerID: string; id: string }[],
+    others: [] as { providerID: string; id: string; name?: string }[],
+    /** What the server calls its models, by id. */
+    names: {} as Record<string, string>,
     switched: [] as Record<string, unknown>[],
     /** What the session was on before the last change. */
     previous: undefined as Record<string, unknown> | undefined,
@@ -124,6 +126,7 @@ export const fakeHost = async (
     model: {
       list: async () => ({
         data: [state.model, ...state.others].map((one) => ({
+          name: state.names[String(one.id)],
           ...one,
           limit: { context: state.window, output: 8_000 },
         })),

@@ -17,6 +17,7 @@ import {
   exhaustedProviders,
   markExhausted,
 } from "@/packages/workit-core/src/core/model-fallback";
+import { nextLines } from "@/packages/workit-core/src/breaks-limit";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { fakeHost } from "./fake-host";
 
@@ -89,7 +90,15 @@ const set = (whenUsedUp: string | undefined, lead: string[] = LEADS) =>
   );
 const boot = async (root: string, chosen?: Record<string, unknown>): Promise<Host> => {
   const host = await fakeHost(root, LEAD, OPUS);
-  Object.assign(host.state, { others: [GPT, GLM], chosen });
+  Object.assign(host.state, {
+    others: [
+      { ...GPT, name: "GPT-6" },
+      { ...GLM, name: "GLM 5" },
+    ],
+    chosen,
+    // What the host shows; `model` is also what an answer names.
+    names: { opus: "Claude Opus" },
+  });
   stops.push(host.stop);
   return host;
 };
@@ -175,8 +184,9 @@ test("Given `auto` and a large session near its limit, Then one compaction befor
   await host.emit("session.compaction.ended", { sessionID: LEAD, text: "## Objective" });
   await end(host);
   expect(lines(host)).toHaveLength(1);
-  expect(lines(host)[0]).toContain("claude-agent has used 91% of its 5-hour window");
-  expect(lines(host)[0]).toContain("openai/gpt-6");
+  expect(lines(host)[0]).toBe(
+    "Claude Opus is at 91%: this session was tidied up. At the limit GPT-6 goes on.",
+  );
 
   await begin(host);
   expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: true, delay: 0 } as never);
@@ -184,8 +194,9 @@ test("Given `auto` and a large session near its limit, Then one compaction befor
   await heard(host);
   await step(host, GPT, 90_000);
   await end(host);
-  expect(lines(host)).toHaveLength(2);
-  expect(lines(host)[1]).toMatch(/claude-agent\/opus is used up until 14:00.*openai\/gpt-6/u);
+  expect(lines(host).slice(1)).toEqual([
+    "Claude Opus is used up until 14:00: now on GPT-6 until then, with the whole conversation.",
+  ]);
 
   await pass(HOUR);
   expect(host.state.switched).toEqual([GPT]);
@@ -193,7 +204,7 @@ test("Given `auto` and a large session near its limit, Then one compaction befor
   expect(host.state.switched).toEqual([GPT, OPUS]);
   await heard(host);
   expect(lines(host)).toHaveLength(3);
-  expect(lines(host)[2]).toContain("back on it");
+  expect(lines(host)[2]).toBe("Claude Opus has room again: this session is back on it.");
   await pass(5 * HOUR);
   expect(host.state.switched).toHaveLength(2);
   expect(host.state.sent.every(({ resume }) => resume === false)).toBe(true);
@@ -226,7 +237,7 @@ test("Given the reset came while the person works, Then the session comes back o
 });
 
 test.each([["auto"], ["ask"]])(
-  "Given `%s` and no second model in `models.lead`, Then one plain line names the setting and nothing else changes",
+  "Given `%s` and no second model in `models.lead`, Then one plain notice names the setting and nothing else changes",
   async (mode) => {
     set(mode, ["claude-agent/opus"]);
     const { root } = standingRepo();
@@ -239,13 +250,13 @@ test.each([["auto"], ["ask"]])(
     await begin(host);
     expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
     await end(host, "failed", { error: claudeLimit() });
-    expect(lines(host)).toHaveLength(1);
-    expect(lines(host)[0]).toContain("models.lead");
+    expect(lines(host)).toHaveLength(2);
+    expect(lines(host)[1]).toContain("models.lead");
     expect([host.state.switched, host.state.compacted]).toEqual([[], []]);
   },
 );
 
-test("Given `ask`, which is the default, Then one line with the choice, before the limit or at it, and never two; given `off`, Then none", async () => {
+test("Given `ask`, which is the default, Then one notice with the choice, before the limit or at it, and never two; given `off`, Then none", async () => {
   set(undefined);
   const { root } = standingRepo();
   const early = await boot(root);
@@ -255,10 +266,14 @@ test("Given `ask`, which is the default, Then one line with the choice, before t
   await begin(early);
   expect(await early.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
   await end(early, "failed", { error: claudeLimit() });
-  expect(lines(early)).toHaveLength(1);
-  expect(lines(early)[0]).toMatch(
-    /\/workit-next-model.*openai\/gpt-6.*whole conversation goes to openai.*costs money.*whenUsedUp=auto/u,
-  );
+  const given = [
+    "Its provider then gets the whole conversation; paid per use, that costs money.",
+    "Workit does it by itself with: workit workspace set --global models.whenUsedUp=auto",
+  ];
+  expect(lines(early)).toEqual([
+    "Claude Opus is at 93% until 14:00. Go on with GPT-6 then: /workit-next-model",
+    ...given,
+  ]);
   expect([early.state.switched, early.state.compacted]).toEqual([[], []]);
 
   const { root: second } = standingRepo();
@@ -268,10 +283,10 @@ test("Given `ask`, which is the default, Then one line with the choice, before t
     await late.refuse(OPUS, claudeLimit());
     await end(late, "failed", { error: claudeLimit() });
   }
-  expect(lines(late)).toHaveLength(1);
-  expect(lines(late)[0]).toMatch(
-    /used up until 14:00\. \/workit-next-model.*openai\/gpt-6.*whole conversation goes to openai.*costs money/u,
-  );
+  expect(lines(late)).toEqual([
+    "Claude Opus is used up until 14:00. To go on with GPT-6: /workit-next-model",
+    ...given,
+  ]);
 
   set("off");
   const { root: third } = standingRepo();
@@ -323,8 +338,8 @@ test("Given every named model is used up, Then each is tried once, the person is
     await end(host, "failed", { error: other });
   }
   expect(host.state.switched).toEqual([GPT, GLM]);
-  expect(lines(host)).toHaveLength(1);
-  expect(lines(host)[0]).toMatch(/no model of models\.lead.*14:00/u);
+  expect(lines(host)).toHaveLength(2);
+  expect(lines(host)[1]).toMatch(/No model of models\.lead.*14:00/u);
   await pass(2 * HOUR + 6 * MINUTE);
   expect(host.state.switched).toEqual([GPT, GLM, OPUS]);
 });
@@ -455,7 +470,7 @@ test("Given ChatGPT's own frame, Then it is read like Claude's numbers", async (
   await host.emit("session.compaction.ended", { sessionID: LEAD, text: "" });
   await end(host);
   expect(host.state.compacted).toHaveLength(1);
-  expect(lines(host)[0]).toContain("openai has used 92% of its 5-hour window");
+  expect(lines(host)[0]).toStartWith("GPT-6 is at 92%");
 });
 
 test("Given a mark that the person ends early, Then the session comes back in the next pause", async () => {
@@ -501,10 +516,10 @@ test("Given two models refuse one after the other, Then the one line names the f
   await heard(host);
   await step(host, GLM, 90_000);
   await end(host);
-  expect(lines(host)).toHaveLength(1);
-  expect(lines(host)[0]).toMatch(
-    /claude-agent\/opus is used up until 14:00.*went to other\/glm-5.*also sent to openai\/gpt-6, with no answer/u,
-  );
+  expect(lines(host)).toEqual([
+    "Claude Opus is used up until 14:00: now on GLM 5 until then, with the whole conversation.",
+    "The whole conversation also went to GPT-6, with no answer.",
+  ]);
 });
 
 test.each([["the host told of it"], ["nobody told of it yet"]])(
@@ -617,8 +632,9 @@ test("Given a crash in the run that went on, Then the next start says who got th
     return host;
   };
   const second = await restart();
-  expect(lines(second)).toHaveLength(1);
-  expect(lines(second)[0]).toContain("The whole conversation went to openai/gpt-6");
+  expect(lines(second)).toEqual([
+    "Claude Opus is used up until 14:00: now on GPT-6 until then, with the whole conversation.",
+  ]);
   void second.stop();
   held = [];
   const third = await restart();
@@ -637,8 +653,7 @@ test("Given a compaction or the end of all models in the same run, Then who got 
   await heard(host);
   await host.emit("session.compaction.ended", { sessionID: LEAD, text: "" });
   await end(host);
-  expect(lines(host)).toHaveLength(1);
-  expect(lines(host)[0]).toMatch(/went to openai\/gpt-6[^]*tidied up/u);
+  expect(lines(host).join("\n")).toMatch(/now on GPT-6[^]*tidied up/u);
 
   clearExhausted("claude-agent");
   const { root: other } = standingRepo();
@@ -650,10 +665,10 @@ test("Given a compaction or the end of all models in the same run, Then who got 
   await heard(none);
   await none.refuse(GLM, FAULT, 4);
   await end(none, "failed", { error: FAULT });
-  expect(lines(none)).toHaveLength(1);
-  expect(lines(none)[0]).toMatch(
-    /was also sent to openai\/gpt-6, other\/glm-5, with no answer\.\nWorkit: no model of/u,
-  );
+  expect(lines(none)).toEqual([
+    "The whole conversation also went to GPT-6, GLM 5, with no answer.",
+    "No model of models.lead is left: used up, or no answer. The first is back at 14:00.",
+  ]);
 });
 
 test.each([["auto"], ["ask"]])(
@@ -671,7 +686,7 @@ test.each([["auto"], ["ask"]])(
     await host.refuse(OPUS, claudeLimit());
     await end(host, "failed", { error: claudeLimit() });
     expect(lines(host)).toHaveLength(1);
-    expect(lines(host)[0]).toContain("no model of models.lead can go on now");
+    expect(lines(host)[0]).toContain("No model of models.lead is left");
   },
 );
 
@@ -682,7 +697,7 @@ test("Given `ask` and a run that failed at the limit, When the person types /wor
   await begin(host);
   await host.refuse(OPUS, claudeLimit());
   await end(host, "failed", { error: claudeLimit() });
-  expect(lines(host)).toHaveLength(1);
+  expect(lines(host)).toHaveLength(3);
   await host.command("workit-next-model");
   expect(host.state.switched).toEqual([GPT]);
   // For the model: it starts the run that the limit ended.
@@ -691,7 +706,7 @@ test("Given `ask` and a run that failed at the limit, When the person types /wor
   await begin(host);
   await step(host, GPT, 90_000);
   await end(host);
-  expect(lines(host).at(-1)).toContain("The whole conversation went to openai/gpt-6");
+  expect(lines(host).at(-1)).toContain("now on GPT-6 until then, with the whole conversation");
   await pass(2 * HOUR + 10 * MINUTE);
   expect(host.state.switched).toEqual([GPT, OPUS]);
   await heard(host);
@@ -742,8 +757,9 @@ test("Given the person picks a model while the next one works, Then the line say
   await pick(host, QWEN);
   await end(host);
   expect(lines(host)).toHaveLength(1);
-  expect(lines(host)[0]).toMatch(/went to openai\/gpt-6; you chose another model since/u);
-  expect(lines(host)[0]).not.toMatch(/comes back|goes on/u);
+  expect(lines(host)[0]).toBe(
+    "Claude Opus was used up, so GPT-6 got the whole conversation. Your model stays.",
+  );
 });
 
 test.each([["ended"], ["failed"]])(
@@ -759,12 +775,14 @@ test.each([["ended"], ["failed"]])(
     host.state.stored.push({ type: "assistant", model: OPUS, tokens });
     await host.command("workit-next-model");
     await settle();
-    expect([host.state.compacted.length, lines(host).length]).toEqual([1, 1]);
+    expect([host.state.compacted.length, lines(host).length]).toEqual([1, 3]);
     await begin(host);
     await host.emit(`session.compaction.${how}`, { sessionID: LEAD, text: "" });
     await end(host);
-    expect(lines(host)).toHaveLength(2);
-    expect(lines(host)[1]).toContain("when claude-agent is used up, this session goes on with");
+    expect(lines(host)).toHaveLength(4);
+    expect(lines(host)[3]).toBe(
+      "At the limit of Claude Opus this session goes on with GPT-6 until the reset.",
+    );
   },
 );
 
@@ -787,6 +805,50 @@ test("Given a plan's limit that the host takes for a short rate limit, Then `aut
   const asks = await boot(second, OPUS);
   await begin(asks);
   await end(asks, "failed", { error: plan });
-  expect(lines(asks)).toHaveLength(1);
+  expect(lines(asks)).toHaveLength(3);
   expect(lines(asks)[0]).toContain("/workit-next-model");
+});
+
+test("Given every line about a limit, in each language and with the long names of models, Then each fits one row of a window of 700 points (105 letters, measured)", () => {
+  const names = new Map([
+    ["claude-agent/opus", "Claude Opus 5.6"],
+    ["openai/gpt-6", "GPT-6 Codex"],
+  ]);
+  const at = Date.now() + HOUR;
+  const near = { window: "5h", used: 0.92, resetsAt: at } as const;
+  const moved = {
+    who: "claude-agent/opus",
+    reset: at,
+    sent: ["openai/gpt-6"],
+    on: "openai/gpt-6",
+    after: 0,
+  };
+  for (const locale of ["en", "es-CL", "pt"]) {
+    const words = nextLines(locale, names);
+    const all = [
+      ...words.askNear(OPUS, near, GPT),
+      ...words.askHit(OPUS, at, GPT),
+      ...words.none(OPUS, at, { next: null, others: 0, free: null }),
+      ...words.none(OPUS, at, { next: null, others: 1, free: at }),
+      words.tidied(OPUS, near, GPT),
+      words.ready(OPUS, GPT),
+      words.noNeed(OPUS),
+      words.back(OPUS),
+      ...words.unsaid({ moved }),
+      ...words.unsaid({ moved: { ...moved, theirs: true } }),
+      ...words.unsaid({ moved: { ...moved, on: null } }),
+    ];
+    for (const line of all) {
+      expect(line.length, line).toBeLessThanOrEqual(100);
+      expect(line, line).not.toMatch(/openai|claude-agent|\n/u);
+    }
+  }
+  // Two providers call their model the same: then the line says whose it is.
+  const same = new Map([
+    ["claude-agent/opus", "Opus"],
+    ["anthropic/opus", "Opus"],
+  ]);
+  expect(nextLines("en", same).ready(OPUS, { providerID: "anthropic", id: "opus" })).toContain(
+    "Opus (claude-agent) this session goes on with Opus (anthropic)",
+  );
 });

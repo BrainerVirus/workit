@@ -75,7 +75,8 @@ export type HookEvent =
       stopHookActive: boolean;
     }
   | { kind: "prompt.submit"; prompt: string; source: string | null }
-  | { kind: "compact.pre"; trigger: "manual" | "auto" }
+  /** `isAsked`: the request has our lines already. */
+  | { kind: "compact.pre"; trigger: "manual" | "auto"; isAsked?: boolean }
   /** The compaction is done; `summary` is what the model wrote. */
   | { kind: "compact.post"; summary: string }
   | {

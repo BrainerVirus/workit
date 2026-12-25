@@ -142,6 +142,21 @@ test("Given a compaction on Claude Code, Then its request asks for the lines in 
     expect(second).toMatch(line);
 });
 
+test("Given a request that has the lines from the plugin's mod, Then PreCompact prints nothing for the person to read, and the summary's lines are saved all the same", async () => {
+  const cwd = repo();
+  const request = compactionRequest(input(cwd)) ?? "";
+  for (const custom_instructions of [request, `keep the plan\n\n${request}`])
+    expect(await claude(cwd, "pre-compact", { custom_instructions })).toBe("");
+  expect(
+    await claude(cwd, "post-compact", { compact_summary: marked(markIn(request), RULE) }),
+  ).toBe("");
+  expect(kept(cwd)).toEqual([["rule", "never work on a Friday."]]);
+  // Without the mod, or with words of the person alone, the hook asks as before.
+  expect(await claude(cwd, "pre-compact", { custom_instructions: "keep the plan" })).toStartWith(
+    "For Workit",
+  );
+});
+
 test("Given a hook with nothing to ask, Then PreCompact prints nothing: Claude Code would take a JSON object as an instruction", async () => {
   const cwd = repo();
   expect(await claude(cwd, "pre-compact", { agent_id: "a1" })).toBe("");
