@@ -146,13 +146,17 @@ export function markUnread(input: HookInput, why: string | null): void {
 const NOT_WRITTEN = "the ledger cannot be written";
 const NOT_READABLE = "the ledger cannot be read";
 
-/** Whether the message may hold a secret: by its words, by what the agent asked for, or by the message before. */
+/**
+ * Whether the message may hold a secret: by its words, by what the agent asked
+ * for, or by the message before. Without words of its own (`text`), as a bare
+ * "482913" is, only the last two tell.
+ */
 const mayHoldSecret = (
-  prompt: string,
+  { prompt, text }: { prompt: string; text: string | null },
   answer: string | null | undefined,
   before: StoredRow | undefined,
 ): "talk" | "near" | null => {
-  if (talksOfSecret(ownWords(prompt))) return "talk";
+  if (text && talksOfSecret(ownWords(prompt))) return "talk";
   return asksForSecret(answer ?? "") || before?.withheld === "talk" ? "near" : null;
 };
 
@@ -172,7 +176,7 @@ export function noteRequestMessage(
     if (requestsSetting().mode === "off" || COMMAND.test(prompt)) return null;
     const at = typedByPerson(input, prompt);
     const text = at && ownText(prompt);
-    if (!at || !text) return null;
+    if (!at) return null;
     const message = digest(at.session, id ?? randomUUID());
     const rows = requestRows(input.cwd);
     if (!rows.ok) markUnread(input, NOT_READABLE);
@@ -180,8 +184,9 @@ export function noteRequestMessage(
     const before = rows.value.findLast(
       (row) => row.type === "request.message" && row.actor.session === at.session,
     );
-    const withheld = mayHoldSecret(prompt, answer, before);
-    if (!withheld) keepMessage(at.store, message, text);
+    const withheld = mayHoldSecret({ prompt, text }, answer, before);
+    if (!withheld && !text) return null;
+    if (!withheld && text) keepMessage(at.store, message, text);
     const row = { type: "request.message", message, ...(withheld ? { withheld } : {}) };
     const isKept = write(input, at, row);
     if (!isKept) markUnread(input, NOT_WRITTEN);

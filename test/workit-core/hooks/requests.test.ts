@@ -290,6 +290,152 @@ test("Given a secret in two parts, or as the reply to the agent's question, Then
   expect(everything() + ledger(cwd)).not.toContain("gatito");
 });
 
+test("Given an answer that asks for a secret, Then any reply is held back as a whole and named", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  const answers = [
+    "What is the password?",
+    "Which password do you want?",
+    "Enter the 6-digit code.",
+    "Enter the code.",
+    "What is the code?",
+    "What is the code of the login function?",
+    "Paste the code in the form.",
+    "Paste the code to open your account.",
+    "I sent you an SMS. Paste the code here.",
+    "I sent you an SMS. It can take a minute.\nPaste the code here.",
+    "I sent a code to your phone. Paste it here.",
+    "Paste the code here. It was sent to your phone.",
+    "Open the app and send me the code.",
+    "Paste your recovery phrase.",
+    "I need the API key.",
+    "What is your PIN?",
+    "¿Cuál es la contraseña?",
+    "Pega aquí el código que te llegó.",
+    "Te envié un mensaje. Pega el código aquí.",
+    "Escribe tu frase de recuperación.",
+    "Qual é a senha?",
+    "Digite o código de verificação.",
+    "Enviei um SMS. Cole o código aqui.",
+  ];
+  const replies = [
+    "gatito",
+    "482913",
+    "482913, and make the footer blue",
+    "four eight two nine one three",
+    "nine nine gatito, then fix the header",
+    "add gatito to the page",
+    "use the gatito",
+    "open the gatito door please",
+    "correct horse battery staple",
+    "es el gatito azul",
+    "coloque o gatito",
+  ];
+  for (const answer of answers)
+    for (const reply of replies)
+      expect(noteRequestMessage(input, reply, { answer }), `${answer} ${reply}`).toBeNull();
+  expect(nextRequestReading(input)).toBeNull();
+  expect(everything() + ledger(cwd)).not.toMatch(/gatito|482913|horse/u);
+  const read = reviewRequests(cwd);
+  expect(read.ok && read.value.map(({ how }) => how)).toEqual(
+    Array.from({ length: answers.length * replies.length }, () => "withheld"),
+  );
+  // A number that nobody asked for has no words to read, and nothing to hold back.
+  expect(noteRequestMessage(input, "482913", { answer: "Done." })).toBeNull();
+  const after = reviewRequests(cwd);
+  expect(after.ok && after.value.length).toBe(answers.length * replies.length);
+});
+
+const LOGIN_QUESTIONS = [
+  "Paste the code here.",
+  "Paste the code here and I will look.",
+  "The build is done. Send me the code, please.",
+  "Give me the code.",
+  "Share the code with me.",
+  "I need the code.",
+  "The code, please.",
+  "What is the code?",
+  "What code do you see?",
+  "Which code did you get?",
+  "What does the code say?",
+  "Did you get a code?",
+  "Can you tell me the code?",
+  "Copy the code and paste it here.",
+  "When the code shows up, paste it here.",
+  "A code will appear. Paste it here.",
+  "Paste the code that appears.",
+  "Paste the code from the page.",
+  "Paste the code in the box.",
+  "Paste the authorization code here.",
+  "Paste the approval code here.",
+  "Paste the OAuth code here.",
+  "Paste the pairing code here.",
+  "Send me the activation code.",
+  "Open this link and paste the code.",
+  "Approve the device. Then send me the code.",
+  "Enter the code of the function.",
+  "Type the code on the line below.",
+  "Enter the six digits.",
+  "Check your phone.\n\nIt can take a minute.\n\nPaste the code of the test here.",
+  "I need your account first. It is new. Paste the code of the module.",
+  "Pega el código aquí.",
+  "Envíame el código.",
+  "Mándame el código, por favor.",
+  "Dame el código.",
+  "¿Qué código te salió?",
+  "¿Me pasas el código?",
+  "Necesito el código.",
+  "Abre el enlace y pega el código.",
+  "Pega aquí el código de autorización.",
+  "Cole o código aqui.",
+  "Me envie o código.",
+  "Me passe o código, por favor.",
+  "Qual é o código?",
+  "Preciso do código de aprovação.",
+];
+
+test.each(LOGIN_QUESTIONS)(
+  "Given %p, Then the reply is held back: in doubt the code is one to log in with",
+  (answer) => {
+    const cwd = repo();
+    for (const reply of ["gatito", "482913", "use gatito, and make the footer blue"])
+      expect(noteRequestMessage(at(cwd), reply, { answer }), reply).toBeNull();
+    expect(everything() + ledger(cwd)).not.toMatch(/gatito|482913/u);
+    const read = reviewRequests(cwd);
+    expect(read.ok && read.value.map(({ how }) => how)).toEqual([
+      "withheld",
+      "withheld",
+      "withheld",
+    ]);
+  },
+);
+
+test.each([
+  "Paste the code of the function here.",
+  "Can you send me the code of the parser class?",
+  "Please paste the code snippet.",
+  "Give me the code of the component that is slow.",
+  "Share the code of the script, please.",
+  "Send me the code in that module.",
+  "What is the code of the method?",
+  "Paste the code from the file.",
+  "Paste the code around line 40.",
+  "Paste the code that fails.",
+  "I need the code of the failing test.",
+  "Pega el código de la función.",
+  "¿Me envías el código del componente?",
+  "Pásame el fragmento de código.",
+  "Cole o código da função.",
+  "Me envie o trecho de código.",
+  // They ask for no code at all.
+  "I updated the code. Tell me if you want it pushed.",
+  "Tell me if the code should go to main.",
+])("Given %p, Then the reply is read", (answer) => {
+  const input = at(repo());
+  expect(noteRequestMessage(input, "make the footer blue", { answer })).toBeString();
+  expect(nextRequestReading(input)!.prompt).toContain("make the footer blue");
+});
+
 test("Given a request, Then no word of the person is in the ledger, and the files are the user's alone", () => {
   const cwd = repo();
   says(cwd, "add a zebra menu", 'Asked: "add a zebra menu"');

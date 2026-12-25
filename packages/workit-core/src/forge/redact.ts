@@ -698,17 +698,66 @@ export const talksOfSecret = (text: string): boolean =>
   misspelled(text) ||
   recoveryPhrase(text);
 
-/** A code that somebody gets or types, not the code of a program. */
+/** A code that somebody gets or types, by its own words. */
 const LOGIN_CODE =
-  /(?<!\p{L})(?:(?:verification|security|confirmation|login|sign-in|one[- ]time|2fa|mfa|two-factor|sms|e?-?mail(?:ed)?|access|pairing|device|reset|backup|digit) codes?|codes? (?:you (?:got|get|received|see)|(?:that )?(?:was|is|were) sent|from (?:your|the) (?:app|phone|e?-?mail|sms|message))|(?:enter|type|send me|tell me|give me|paste|what(?:'s| is)) the code|c[oó]digo (?:de (?:verifica|segur|acces|acess|confirma)|que (?:te|le|lleg|receb|recib)))/iu;
+  /(?<!\p{L})(?:(?:verification|security|confirmation|login|sign-in|one[- ]time|2fa|mfa|two-factor|sms|e?-?mail(?:ed)?|access|pairing|device|reset|backup|digit) codes?|codes? (?:you (?:got|get|received|see)|(?:that )?(?:was|is|were) sent|from (?:your|the) (?:app|phone|e?-?mail|sms|message))|c[oó]digo (?:de (?:verifica|segur|acces|acess|confirma)|que (?:te|le|lleg|receb|recib)))/iu;
 const ASKS =
-  /\?|(?<!\p{L})(?:send|enter|type|paste|give|tell|share|provide|need|reply with|set|put|env[ií]a|escribe|ingresa|p[aá]same|dime|dame|necesito|manda|informe|digite|me diga|preciso)(?!\p{L})/iu;
+  /\?|(?<!\p{L})(?:send|enter|type|paste|give|tell|share|provide|need|reply with|set|put|env[ií]a|escribe|ingresa|p[aá]same|dime|dame|necesito|manda|informe|digite|me diga|preciso|pega|pegue|p[eé]game|copy|cole)(?!\p{L})/iu;
 
-/** Whether the end of an agent's answer asks for a password, a code, a key or a pin: then the reply may be one. */
-export const asksForSecret = (answer: string): boolean =>
-  answer
-    .slice(-1500)
-    .split(/(?<=[.?!])\s+|\n+/u)
-    .some(
-      (sentence) => (talksOfSecret(sentence) || LOGIN_CODE.test(sentence)) && ASKS.test(sentence),
+const ANY_CODE = /(?<!\p{L})(?:codes?|c[oó]digos?|digits|d[ií]gitos)(?!\p{L})/iu;
+/** A program is not typed in, a login code is. */
+const TYPES =
+  /(?<!\p{L})(?:enter|type|key in|read (?:me|out)|escrib[ae]|ingres[ae]|introdu(?:ce|zca)|digit[ea]|insira)(?!\p{L})/iu;
+const PASTES =
+  /(?<!\p{L})(?:paste|copy|insert|put|drop|peg(?:a|ue|ar)|p[eé]g(?:alo|ame|amelo|uelo)|copi[ae]|pon|ponlo|col(?:e|a|ar)|cole-o|insert[ea])(?!\p{L})/iu;
+/** "send me the code", never "tell me if the code should go in". */
+const HANDS_CODE =
+  /(?<!\p{L})(?:send|give|tell|share|show|provide|reply|respond|confirm|need|want|get|got|receive|see|what(?:'s)?|which|have|env[ií][ae](?:me)?|p[aá]sa(?:me)?|comparte|dime|dame|diga(?:me)?|necesito|manda|m[aá]nda(?:me)?|mande|cu[aá]l|qu[eé]|recibiste|lleg[oó]|envie|informe|passe|compartilhe|preciso|qual|recebeu|chegou|me d[eê]|confirm[ae])(?:[^\S\n]+(?!(?:if|whether|when|how|why|si|cu[aá]ndo|c[oó]mo|se|quando)(?!\p{L}))[^\s.?!]+){0,4}?[^\S\n]+(?:codes?|c[oó]digos?|digits|d[ií]gitos)(?!\p{L})/iu;
+/** "The code, please." */
+const CODE_PLEASE = /^\W*(?:\p{L}+\W+){0,3}(?:code|c[oó]digo)\W*(?:\?|(?:please|por favor)\W*)$/iu;
+/** "Paste it here", after a sentence with the code. */
+const POINTS =
+  /(?<!\p{L})(?:it|them|that|this|here|aqu[ií]|lo|p[eé]g(?:alo|amelo|uelo)|ponlo|cole-o|env[ií]amelo|m[aá]ndamelo|d[ií]melo)(?!\p{L})/iu;
+/** What says that the code is a program's: a part of one, or what a program does. */
+const OF_PROGRAM =
+  /(?<!\p{L})(?:functions?|class(?:es)?|components?|snippets?|scripts?|modules?|methods?|files?|lines?|errors?|tests?|blocks?|source|quer(?:y|ies)|hooks?|handlers?|code (?:that|which) (?:fails|breaks|throws|crashes|renders|calls|handles|parses|loads|builds|runs|uses)|funci[oó]n(?:es)?|clases?|componentes?|fragmentos?|m[oó]dulos?|m[eé]todos?|archivos?|l[ií]neas?|errore?s?|pruebas?|bloques?|fuente|consultas?|c[oó]digo que (?:falla|rompe|llama|usa|carga|quebra|falha|chama|carrega)|fun[cç](?:[aã]o|[oõ]es)|trechos?|arquivos?|linhas?|erros?|testes?|blocos?|fonte)(?!\p{L})/iu;
+/** Anywhere in the end of the answer: then the code may be one to log in with. */
+const OF_LOGIN =
+  /(?<!\p{L})(?:log(?:ged|ging)?[ -]?(?:in|on)|sign(?:ed|ing)?[ -]?(?:in|up|on)|accounts?|keys?|tokens?|otp|links?|approv\p{L}*|authori[sz]\p{L}*|authenti\p{L}*|oauth|verif\p{L}*|confirmation|security|2fa|mfa|two-factor|one[- ]time|pairing|devices?|e?-?mail(?:s|ed)?|inbox|messages?|texted|text message|sms|whatsapp|telegram|(?:tele)?phones?|mobile|digits?|sent|arrived?|received?|expires?|cuentas?|contas?|llaves?|claves?|chaves?|enlaces?|aprob\p{L}*|aprov\p{L}*|autori[sz]\p{L}*|autentic\p{L}*|confirma[cç]\p{L}*|seguridad|seguran[cç]a|dispositivos?|correos?|mensajes?|mensage(?:m|ns)|tel[eé]fonos?|telefones?|celular(?:es)?|m[oó]vil|d[ií]gitos?|sesi[oó]n|sess[aã]o|envi(?:[éó]|ou|ei|amos)|mand(?:[éó]|ou|ei|amos)|lleg[oó]|chegou|recib\p{L}*|receb\p{L}*)(?!\p{L})/iu;
+/** The same, only where it stands beside the question: an answer about an app names it often. */
+const LOGIN_BESIDE =
+  /(?<!\p{L})(?:apps?(?!\.\p{L})|browser|navegador|screen|pantalla|tela|page|p[aá]gina|(?:form|field|box|prompt|window|dialog))(?!\p{L})/iu;
+const RECOVERY =
+  /(?<!\p{L})(?:(?:recovery|seed|backup|secret|mnemonic) (?:phrase|words?|seed)|mnemonic|(?:frase|palabras|palavras) (?:de |secreta|semilla|semente)(?:recupera\p{L}*|respaldo|semilla|seguridad|seguran[cç]a|backup)?)(?!\p{L})/iu;
+
+/**
+ * Whether the end of an agent's answer asks for a password, a code to log in
+ * with, a key, a pin or a recovery phrase: then the reply may be one. "The
+ * code" is one to log in with, unless the question names a part of a program
+ * and nothing in the end of the answer has to do with a login.
+ */
+export const asksForSecret = (answer: string): boolean => {
+  const end = answer.slice(-1500);
+  const sentences = end.split(/(?<=[.?!])\s+|\n+/u);
+  return sentences.some((sentence, at) => {
+    const [types, pastes] = [TYPES.test(sentence), PASTES.test(sentence)];
+    const isAsked = types || pastes || ASKS.test(sentence);
+    if (isAsked && [RECOVERY, LOGIN_CODE].some((form) => form.test(sentence))) return true;
+    if (isAsked && talksOfSecret(sentence)) return true;
+    const before = sentences[at - 1] ?? "";
+    if (!ANY_CODE.test(sentence))
+      return (
+        ANY_CODE.test(before) &&
+        POINTS.test(sentence) &&
+        (types || pastes || (isAsked && OF_LOGIN.test(before)))
+      );
+    if (types) return true;
+    if (!pastes && !HANDS_CODE.test(sentence) && !CODE_PLEASE.test(sentence)) return false;
+    return (
+      !OF_PROGRAM.test(sentence) ||
+      OF_LOGIN.test(end) ||
+      LOGIN_BESIDE.test(`${before}\n${sentence}`) ||
+      talksOfSecret(end)
     );
+  });
+};
