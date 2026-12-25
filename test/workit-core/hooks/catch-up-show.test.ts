@@ -342,7 +342,7 @@ test("Given the band asks again, Then it has the tabs of the same absence, also 
   setSystemTime(new Date(Date.now() + 10 * MINUTE));
   writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ locale: "es" }));
   const data = bandData(cwd, "s-a", absence)!;
-  expect(data).toMatchObject({ away: "1 h 40 min fuera", words: { open: "Abrir" } });
+  expect(data).toMatchObject({ away: "De vuelta tras 1 h 40 min", words: { open: "Abrir" } });
   expect(data.absence.away).toEqual(absence.away);
   expect(data.tabs[0].items.map(({ text }) => text)).toContain("Pick a color");
   expect(JSON.stringify(data)).not.toContain(secret);
