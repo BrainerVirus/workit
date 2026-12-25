@@ -700,7 +700,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const requests = createRequests(root, {
     session: async (sessionID) => {
       const session = await sessionFacts(ctx, sessionID);
-      if (!session || !sameWorkspace(root, session.directory)) return null;
+      if (!session) throw new Error("the host does not tell about the session");
+      if (!sameWorkspace(root, session.directory)) return null;
       return { ...session, model: session.model ?? (await modelInUse(sessionID)) };
     },
     models: async () => (await ctx.model.list()).data,
@@ -897,6 +898,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     subscription.abort();
     breaks.stop();
     nextModel.stop();
+    requests.stop();
     stopRoleAgents();
   };
 };

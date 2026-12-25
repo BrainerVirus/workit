@@ -255,6 +255,40 @@ const HOST_NAMES: Readonly<Record<string, string>> = {
   opencode: "OpenCode",
 };
 
+/** Why a reading gave nothing. */
+export type ReadingFailure = "limit" | "slow" | "error" | "nonsense" | "broken";
+const FAILURES: Readonly<Record<ReadingFailure, string>> = {
+  limit: "the small model's provider was at its limit",
+  slow: "the small model did not answer in time",
+  error: "the call to the small model failed",
+  nonsense: "the small model gave no usable answer",
+  broken: "Workit could not take the small model's answer",
+};
+/** Longer than a reading may take, the host's own answers before it included. */
+const READING_MS = 60_000;
+
+/** What the last readings say when they gave nothing; null when the last one was read. */
+const failing = (rows: readonly StoredRow[]): string | null => {
+  const last = rows.filter((row) => row.type === "request.read").slice(-3);
+  const why = last.at(-1)?.how === "failed" ? String(last.at(-1)?.why) : null;
+  if (why === null) return null;
+  const said = Object.hasOwn(FAILURES, why) ? `: ${FAILURES[why as ReadingFailure]}` : "";
+  const all = last.length === 3 && last.every((row) => row.how === "failed");
+  return `the last ${all ? "3 readings" : "reading"} failed (${why})${said}; a message is tried again at the next one, 3 times at most`;
+};
+
+/** A reading that ended without a word, or never: a message waits for longer than one takes. */
+const stuck = (rows: readonly StoredRow[], dir: string): string | null => {
+  const tried = new Set(rows.flatMap((row) => (row.type === "request.read" ? [row.message] : [])));
+  const waits = messagesIn(rows, dir).find(
+    ({ message, how, at }) =>
+      how === "waiting" && !tried.has(message) && Date.now() - Date.parse(at) > READING_MS,
+  );
+  return waits
+    ? `a message waits since ${new Date(waits.at).toTimeString().slice(0, 5)} and its reading never ended; it is tried again at the next message`
+    : null;
+};
+
 /** Each reason why nothing, or not everything, is read now; empty when all is well. */
 export const whyNotRead = (
   cwd: string,
@@ -276,15 +310,15 @@ export const whyNotRead = (
   const rows = requestRows(cwd);
   const all = rows.ok ? rows.value : [];
   const bound = readingBound(all);
-  const last = all.filter((row) => row.type === "request.read").slice(-3);
-  const failing = last.length === 3 && last.every((row) => row.how === "failed");
+  const hosts = unreadHosts(dir);
+  // One reason is enough: what waits behind it needs none of its own.
+  const last = bound ? null : (failing(all) ?? (hosts.length ? null : stuck(all, dir)));
   return [
-    ...unreadHosts(dir).map(
+    ...(rows.ok ? [] : [`nothing is read: ${rows.error}`]),
+    ...hosts.map(
       ({ host, why }) => `the last session on ${HOST_NAMES[host] ?? host} is not read: ${why}`,
     ),
     ...(bound ? [`nothing is read now: ${bound}`] : []),
-    ...(failing && !bound
-      ? [`the last 3 readings failed (${String(last[2].why)}); the messages are tried again`]
-      : []),
+    ...(last ? [last] : []),
   ];
 };

@@ -2,7 +2,8 @@
 // one request beside the session, to the session's own provider, and no wait.
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -63,28 +64,47 @@ const boot = (
   generate: Generate,
   session: Record<string, unknown> = {},
   timeoutMs = 5_000,
+  againMs?: readonly number[],
 ) => {
   const calls: { prompt: string; model: { id: string; providerID: string } }[] = [];
   const facts = { id: "ses_a", model: OPUS, viewed: 1 as number | undefined, ...session };
-  const host = { answer: "The menu is done.", undone: [] as string[] };
+  const host = {
+    answer: "The menu is done.",
+    undone: [] as string[],
+    /** Runs before each answer of the host, by the name of the call. */
+    before: {} as Partial<Record<"session" | "models" | "answerBefore", () => Promise<void>>>,
+  };
   const requests = createRequests(
     root,
     {
-      session: async () => facts,
-      models: async () => MODELS,
-      answerBefore: async () => host.answer,
+      session: async () => {
+        await host.before.session?.();
+        return facts;
+      },
+      models: async () => {
+        await host.before.models?.();
+        return MODELS;
+      },
+      answerBefore: async () => {
+        const { answer } = host;
+        await host.before.answerBefore?.();
+        return answer;
+      },
       generate: (prompt, model) => {
         calls.push({ prompt, model });
         return generate(prompt);
       },
     },
-    { timeoutMs },
+    { timeoutMs, hostMs: 50, promptMs: 5, ...(againMs ? { againMs } : {}) },
   );
+  stops.push(requests.stop);
   return {
     calls,
     facts,
     host,
     ...requests,
+    /** What the prompt hook waits for. */
+    hook: requests.typed,
     typed: async (sessionID: string, text: string, id: string) => {
       // As the plugin does with what undo.ts tells it.
       if (host.undone.length) void requests.undone(sessionID, host.undone);
@@ -458,4 +478,100 @@ test("Given a small model out of its limit, Then it is not asked, the reason is 
     "add a footer",
   ]);
   expect(whyNotRead(root)).toEqual([]);
+});
+
+const never = () => new Promise<void>(() => {});
+
+test("Given a message whose quote has a hyphen, Then it is read at once", async () => {
+  const root = repo();
+  const { calls, typed } = boot(root, async () => 'Asked: "re-sort the to-do list"');
+  await typed("ses_a", "please re-sort the to-do list", "msg_1");
+  expect(calls).toHaveLength(1);
+  expect(words(root)).toEqual(["re-sort the to-do list"]);
+});
+
+test("Given a call that never answers, throws at once or gives no text, Then the reason is said and nothing is lost", async () => {
+  const failures: [Generate, string][] = [
+    [() => new Promise(() => {}), "(slow)"],
+    [
+      () => {
+        throw new Error("no such call");
+      },
+      "(error)",
+    ],
+    [async () => undefined as never, "(broken)"],
+  ];
+  for (const [fails, why] of failures) {
+    const root = repo();
+    const answers = [fails, async () => 'Asked: "add a menu"', async () => "NONE"];
+    const { typed } = boot(root, (prompt) => answers.shift()!(prompt), {}, 30);
+    await typed("ses_a", "add a menu", "msg_1");
+    expect(whyNotRead(root).join()).toContain(why);
+    await typed("ses_a", "thanks", "msg_2");
+    expect(words(root)).toEqual(["add a menu"]);
+    expect(whyNotRead(root)).toEqual([]);
+  }
+});
+
+test("Given a host that does not answer, Then the reason is said and the message is read by itself once it does", async () => {
+  const reasons = {
+    session: "OpenCode did not tell about the session",
+    models: "OpenCode did not list its models",
+  };
+  for (const call of ["session", "models"] as const) {
+    const root = repo();
+    const {
+      calls,
+      typed,
+      host: box,
+    } = boot(root, async () => 'Asked: "add a menu"', {}, 5_000, [100]);
+    box.before[call] = never;
+    await typed("ses_a", "add a menu", "msg_1");
+    expect(calls).toEqual([]);
+    expect(whyNotRead(root).join()).toContain(reasons[call]);
+    delete box.before[call];
+    await until(() => words(root).length > 0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].prompt).toContain("The menu is done.");
+    expect(whyNotRead(root)).toEqual([]);
+  }
+});
+
+test("Given a host that never answers, Then it is asked again only as often as the bound says", async () => {
+  const root = repo();
+  let asked = 0;
+  const { typed, host: box } = boot(root, async () => "NONE", {}, 5_000, [10, 10]);
+  box.before.session = async () => {
+    asked += 1;
+    throw new Error("gone");
+  };
+  await typed("ses_a", "add a menu", "msg_1");
+  await Bun.sleep(200);
+  expect(asked).toBe(3);
+});
+
+test("Given a reader that died with its claim, Then the message is read by itself once the claim has ended", async () => {
+  const root = repo();
+  const { calls, typed } = boot(root, async () => 'Asked: "add a menu"', {}, 5_000, [100]);
+  const claim = createHash("sha256").update("opencode\0ses_a").digest("hex").slice(0, 32);
+  const file = path.join(root, ".git", "workit", "hooks", `skills-${claim}.json.requests`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, "");
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(calls).toEqual([]);
+  const old = new Date(Date.now() - 61_000);
+  utimesSync(file, old, old);
+  await until(() => words(root).length > 0);
+  expect(calls).toHaveLength(1);
+});
+
+test("Given a host that never tells the last answer, Then the prompt goes on before that and the message is read", async () => {
+  const root = repo();
+  const { calls, host: box, hook, idle } = boot(root, async () => 'Asked: "add a menu"');
+  box.before.answerBefore = never;
+  await hook("ses_a", "add a menu", "msg_1");
+  expect(calls).toEqual([]);
+  await idle("ses_a");
+  expect(calls).toHaveLength(1);
+  expect(words(root)).toEqual(["add a menu"]);
 });

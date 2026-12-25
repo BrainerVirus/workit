@@ -32,6 +32,7 @@ import {
   standsIn,
   takeRequests,
   undoRequests,
+  waitsUnread,
 } from "@/packages/workit-core/src/hooks/requests";
 import { listedRows } from "@/packages/workit-core/src/ledger-queries";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
@@ -750,4 +751,64 @@ test("Given a model that Workit has marked as out of its limit, Then it may not 
   expect(mayNotAsk("openai/small", "opencode")).toBeNull();
   setSystemTime(Date.now() + 2 * 3_600_000);
   expect(mayNotAsk("claude-haiku-5-5", "claude_code")).toBeNull();
+});
+
+test("Given words with a hyphen or any other sign, Then their quote is found and the message is read", () => {
+  const cwd = repo();
+  const text =
+    "re-read docs/a-b.md (the [old] one), it costs $5 + 1*2 {or} a|b? c:\\dir ^top #12 & 50% ~x";
+  expect(standsIn(text, "re-read docs/a-b.md")).toBe("re-read docs/a-b.md");
+  expect(standsIn(text, text)).toBe(text);
+  expect(says(cwd, "please re-sort the to-do list", 'Asked: "re-sort the to-do list"')).toBe(true);
+  expect(requests(cwd).map(({ words }) => words)).toEqual(["re-sort the to-do list"]);
+});
+
+test("Given an answer that Workit cannot take, Then the reading ends with a row that says so", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  noteRequestMessage(input, "add a menu");
+  const { message } = nextRequestReading(input)!;
+  // A host that breaks its own contract.
+  expect(takeRequests(input, message, { text: undefined as never })).toBe(false);
+  expect(whyNotRead(cwd)).toEqual([
+    "the last reading failed (broken): Workit could not take the small model's answer; a message is tried again at the next one, 3 times at most",
+  ]);
+  expect(ledger(cwd)).not.toContain("menu");
+  const again = nextRequestReading(input)!;
+  expect(again.message).toBe(message);
+  expect(takeRequests(input, message, { text: 'Asked: "add a menu"' })).toBe(true);
+  expect(whyNotRead(cwd)).toEqual([]);
+});
+
+test("Given a ledger that takes no row or cannot be read, Then the reason stands beside the words", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  noteRequestMessage(input, "add a menu");
+  const { message } = nextRequestReading(input)!;
+  const file = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+  const rows = readFileSync(file, "utf8");
+  rmSync(file);
+  mkdirSync(file);
+  expect(takeRequests(input, message, { failed: "slow" })).toBe(false);
+  expect(whyNotRead(cwd).join()).toContain("the ledger takes no row");
+  expect(nextRequestReading(input)).toBeNull();
+  expect(whyNotRead(cwd).join()).toContain("the ledger cannot be read");
+  rmSync(file, { recursive: true });
+  writeFileSync(file, rows);
+  expect(waitsUnread(input)).toBe(true);
+  expect(nextRequestReading(input)?.message).toBe(message);
+});
+
+test("Given a reading that never ended, Then after a minute the reason is said, until the message is read", () => {
+  const cwd = repo();
+  const input = at(cwd);
+  noteRequestMessage(input, "add a menu");
+  expect(nextRequestReading(input)).not.toBeNull();
+  expect(whyNotRead(cwd)).toEqual([]);
+  setSystemTime(Date.now() + 61_000);
+  expect(whyNotRead(cwd).join()).toContain("its reading never ended");
+  const { message } = nextRequestReading(input)!;
+  takeRequests(input, message, { text: "NONE" });
+  expect(whyNotRead(cwd)).toEqual([]);
+  expect(waitsUnread(input)).toBe(false);
 });
