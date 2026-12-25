@@ -75,7 +75,9 @@ import {
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
 import { registerCommands, registerSkills } from "./registry";
+import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
+import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
@@ -101,6 +103,8 @@ type V2Session = {
   busy?: number;
   idle?: number;
   updated?: number;
+  /** When somebody last looked at it on a screen. */
+  viewed?: number;
   /** The first message that an undo takes back, which the next prompt will commit; it also deletes messages sent before that. */
   undoStaged?: string;
 };
@@ -129,6 +133,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       busy: session.time?.busy,
       idle: session.time?.idle,
       updated: session.time?.updated,
+      viewed: session.time?.viewed,
       undoStaged: session.revert?.messageID,
     };
   } catch {
@@ -389,12 +394,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
-  /** What the person takes back closed nothing, and the agent lost what it was told there. */
+  /** What the person takes back closed nothing and asked for nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
     async (sessionID) => await ctx.session.context({ sessionID }),
-    async (sessionID, { since }) => {
+    async (sessionID, { ids, since }) => {
       const session = await sessionFacts(ctx, sessionID);
-      if (session && sameWorkspace(root, session.directory)) observeUndo(root, session, since);
+      if (!session || !sameWorkspace(root, session.directory)) return;
+      observeUndo(root, session, since);
+      void requests.undone(sessionID, ids);
     },
   );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
@@ -639,13 +646,44 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
-  await ctx.session.hook("prompt", (event) => {
-    breaks.typed(String(event.sessionID));
-    return updateClaude(String(event.sessionID), {
+  const generate = generateIn(ctx);
+  /** A session on the default model names none: that of its last answer, before one the host's default. */
+  const modelInUse = async (sessionID: string) => {
+    const messages = await ctx.session.context({ sessionID });
+    const answer = messages.findLast((message) => message.type === "assistant");
+    const model = answer?.model ?? (await ctx.model.default()).data;
+    return model ? { id: model.id, providerID: model.providerID } : undefined;
+  };
+  const requests = createRequests(root, {
+    session: async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      if (!session || !sameWorkspace(root, session.directory)) return null;
+      return { ...session, model: session.model ?? (await modelInUse(sessionID)) };
+    },
+    models: async () => (await ctx.model.list()).data,
+    answerBefore: async (sessionID, messageID) => {
+      const [{ revert }, messages] = await Promise.all([
+        ctx.session.get({ sessionID }),
+        ctx.session.context({ sessionID }),
+      ]);
+      // A staged undo takes back what came from its message on; the next prompt commits it.
+      const end = messages.findIndex(({ id }) => id === messageID || id === revert?.messageID);
+      return lastAssistantText(end < 0 ? messages : messages.slice(0, end));
+    },
+    generate:
+      generate &&
+      (async (prompt, model, signal) => (await generate.text({ prompt, model }, { signal })).text),
+  });
+  await ctx.session.hook("prompt", async (event) => {
+    const sessionID = String(event.sessionID);
+    breaks.typed(sessionID);
+    await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
     });
+    // After what an undo took back, which the look above tells.
+    await requests.typed(sessionID, event.prompt.text, String(event.messageID));
   });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
@@ -758,6 +796,8 @@ const setup = async (ctx: Context): Promise<() => void> => {
           }
           void stopControl.onEvent(event);
           undo.onEvent(event);
+          if (event.type === "session.created") endOldWords();
+          if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(
               event.data.sessionID,

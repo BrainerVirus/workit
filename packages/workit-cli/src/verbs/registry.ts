@@ -1411,6 +1411,15 @@ export const VERBS: readonly VerbEntry[] = [
     load: () => import("./breaks"),
   },
   {
+    name: "requests",
+    group: "delivery",
+    usage: "workit requests [--all] | --review | --drop <id> | --forget [<id>]",
+    summary:
+      "What the user asked for in their own words, taken down by a small model beside the session (off by default: `requests` in config.json); --all adds what was dropped, --review lists the last 7 days' messages beside what was taken down, to count by hand, --forget erases the words, of one request or all on this machine",
+    examples: ["workit requests", "workit requests --review", "workit requests --drop a1b2c3"],
+    load: () => import("./requests"),
+  },
+  {
     name: "away",
     group: "delivery",
     usage:

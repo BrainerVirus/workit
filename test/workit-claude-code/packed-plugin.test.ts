@@ -55,6 +55,7 @@ test(
       ".claude-plugin/plugin.json",
       "hooks/hooks.json",
       "hooks/register.tsx",
+      "hooks/requests-flow.ts",
       "hooks/sessions-view.ts",
       "types/index.d.ts",
       "bin/workit-hook.mjs",

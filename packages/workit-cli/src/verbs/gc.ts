@@ -71,6 +71,7 @@ import {
 import { announceResolution, forgeDeps } from "./forge-common";
 import { KEEP_DAYS, KEEP_NEWEST, sweepConfigBackups, type BackupSweep } from "../upgrade/backups";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
+import { endOld } from "@workit-dev/core/src/requests-texts";
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
@@ -490,6 +491,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }),
     );
   const markers = pruneMarkers(stateDir(io.env), { dryRun });
+  const requestWords = endOld(io.env, { dryRun });
   const store = new TaskStore(workspaceRootFor({ cwd: io.cwd }));
   const location = store.location();
   const logs = location.ok ? pruneCheckLogs(location.data.dir, { dryRun }) : null;
@@ -508,33 +510,42 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }),
     );
   const configBackups = sweepConfigBackups(stateDir(io.env), { dryRun });
-  return emit(io, ok({ ...result.data, logs, captures, markers, configBackups }), (data) => {
-    const verb = data.dryRun ? "would" : "did";
-    const { compacted, blobs, legacyRecovery } = data;
-    return [
-      `workit gc${data.dryRun ? " (dry run)" : ""}`,
-      `task logs: ${verb} compact ${compacted.tasks.length} (${compacted.eventsFolded} events folded${data.dryRun ? "" : `, ${megabytes(compacted.bytesBefore)} → ${megabytes(compacted.bytesAfter)} MB`})${data.retried.length ? `; changed meanwhile, next run: ${data.retried.join(", ")}` : ""}${data.failed.length ? `; failed ${data.failed.join(", ")}` : ""}`,
-      `candidate blobs: ${verb} remove ${blobs.removed} (${megabytes(blobs.removedBytes)} MB), kept ${blobs.kept}`,
-      `temporary files: ${verb} remove ${data.temporary.removed}`,
-      markerLine(data.markers),
-      ...backupLines(data.configBackups),
-      ...(legacyRecovery
-        ? [
-            legacyRecovery.removed
-              ? `2.x recovery copies: removed ${legacyRecovery.path} (${legacyRecovery.files} files, ${megabytes(legacyRecovery.bytes)} MB)`
-              : `2.x recovery copies: ${legacyRecovery.path} holds ${legacyRecovery.files} files (${megabytes(legacyRecovery.bytes)} MB) no longer used; delete with \`workit gc --prune-recovery --yes\``,
-          ]
-        : []),
-      ...(data.logs
-        ? [
-            `check logs: ${verb} remove ${data.logs.removed} (${megabytes(data.logs.removedBytes)} MB), kept ${data.logs.kept} (newest ${LOG_RETENTION.maxCount}, ≤${LOG_RETENTION.maxAgeMs / 86_400_000} days)`,
-          ]
-        : []),
-      ...(data.captures
-        ? [
-            `verdict captures: ${verb} remove ${data.captures.removed} (${megabytes(data.captures.removedBytes)} MB), kept ${data.captures.kept} (newest ${LOG_RETENTION.maxCount}, ≤${LOG_RETENTION.maxAgeMs / 86_400_000} days)`,
-          ]
-        : []),
-    ];
-  });
+  return emit(
+    io,
+    ok({ ...result.data, logs, captures, markers, requestWords, configBackups }),
+    (data) => {
+      const verb = data.dryRun ? "would" : "did";
+      const { compacted, blobs, legacyRecovery } = data;
+      return [
+        `workit gc${data.dryRun ? " (dry run)" : ""}`,
+        `task logs: ${verb} compact ${compacted.tasks.length} (${compacted.eventsFolded} events folded${data.dryRun ? "" : `, ${megabytes(compacted.bytesBefore)} → ${megabytes(compacted.bytesAfter)} MB`})${data.retried.length ? `; changed meanwhile, next run: ${data.retried.join(", ")}` : ""}${data.failed.length ? `; failed ${data.failed.join(", ")}` : ""}`,
+        `candidate blobs: ${verb} remove ${blobs.removed} (${megabytes(blobs.removedBytes)} MB), kept ${blobs.kept}`,
+        `temporary files: ${verb} remove ${data.temporary.removed}`,
+        markerLine(data.markers),
+        ...(data.requestWords
+          ? [
+              `words of requests: ${dryRun ? "would" : "did"} remove ${data.requestWords} past their end`,
+            ]
+          : []),
+        ...backupLines(data.configBackups),
+        ...(legacyRecovery
+          ? [
+              legacyRecovery.removed
+                ? `2.x recovery copies: removed ${legacyRecovery.path} (${legacyRecovery.files} files, ${megabytes(legacyRecovery.bytes)} MB)`
+                : `2.x recovery copies: ${legacyRecovery.path} holds ${legacyRecovery.files} files (${megabytes(legacyRecovery.bytes)} MB) no longer used; delete with \`workit gc --prune-recovery --yes\``,
+            ]
+          : []),
+        ...(data.logs
+          ? [
+              `check logs: ${verb} remove ${data.logs.removed} (${megabytes(data.logs.removedBytes)} MB), kept ${data.logs.kept} (newest ${LOG_RETENTION.maxCount}, ≤${LOG_RETENTION.maxAgeMs / 86_400_000} days)`,
+            ]
+          : []),
+        ...(data.captures
+          ? [
+              `verdict captures: ${verb} remove ${data.captures.removed} (${megabytes(data.captures.removedBytes)} MB), kept ${data.captures.kept} (newest ${LOG_RETENTION.maxCount}, ≤${LOG_RETENTION.maxAgeMs / 86_400_000} days)`,
+            ]
+          : []),
+      ];
+    },
+  );
 }

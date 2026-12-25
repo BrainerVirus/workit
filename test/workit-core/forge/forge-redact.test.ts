@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   logTail,
+  asksForSecret,
   redactProse,
   redactText,
   shortBody,
+  talksOfSecret,
 } from "@/packages/workit-core/src/forge/redact";
 import {
   babysitAction,
@@ -508,7 +510,206 @@ describe("S10 redaction and verdicts", () => {
   });
 });
 
+describe("talksOfSecret", () => {
+  test("Given talk of a password, a key or a pin in three languages, Then it says so", () => {
+    for (const text of [
+      "the password is: gatito",
+      "la contraseña es: gatito",
+      "pass gatito",
+      "senha: gatito",
+      "clave gatito",
+      "my pin is gatito",
+      "the PIN of the door",
+      "my token abcd",
+      "a chave é abc",
+      "my pasword is gatito",
+      "contrasenia nueva",
+      "p4ssword gatito",
+      "pass word gatito",
+      "the code is 482913",
+      "482 913 is the otp",
+      "mi código es 4829",
+      "admin / hunter2x",
+      "legal winner thank year wave sausage worth useful legal winner thank yellow",
+      "1. legal 2. winner 3. thank 4. year 5. wave 6. sausage 7. worth 8. useful 9. legal 10. winner 11. thank 12. yellow",
+    ])
+      expect(talksOfSecret(text), text).toBe(true);
+  });
+
+  test("Given ordinary work, Then it does not", () => {
+    for (const text of [
+      "make the tests pass now",
+      "pass it on to the next step",
+      "the retry that passes",
+      "pin the version of react",
+      "add a shortcut key for save",
+      "count the tokens",
+      "follow $PWD after a cd",
+      "the passport form is broken",
+      "the code of the exporter is slow, clean it up",
+      "error code 404 on the login page",
+      "open admin/settings and move the save button to the right side",
+      "clean up the dashboard and move the filters above the table, then run the linter and push",
+    ])
+      expect(talksOfSecret(text), text).toBe(false);
+  });
+});
+
+describe("asksForSecret", () => {
+  test("Given an answer that asks for one, Then the reply may be it; other questions are none", () => {
+    for (const text of [
+      "Done.\n\nWhat is the password?",
+      "Please enter the verification code we sent.",
+      "¿Cuál es la contraseña?",
+      "Which API key should I use?",
+    ])
+      expect(asksForSecret(text), text).toBe(true);
+    for (const text of [
+      "Should I commit the code?",
+      "The tests pass. Anything else?",
+      "I rotated the password.",
+    ])
+      expect(asksForSecret(text), text).toBe(false);
+  });
+});
+
+/** What `redactProse` made of these before "API key: per user or per team?" went free (c2080910a). */
+const MASKED_BEFORE: readonly (readonly [string, string])[] = [
+  ["Should I set DB_PASSWORD=sunshine in prod?", "Should I set DB_PASSWORD=[REDACTED] in prod?"],
+  ["client_secret=qwertyuiop?", "client_secret=[REDACTED]"],
+  [":_authToken=abcdefghijklmnop ok?", ":_authToken=[REDACTED] ok?"],
+  ["token=word", "token=[REDACTED]"],
+  ["secret: word", "secret: [REDACTED]"],
+  ["Authorization: word", "Authorization: [REDACTED]"],
+  ["cookie: word", "cookie: [REDACTED]"],
+  ["Cookie: session or basic?", "Cookie: [REDACTED] or basic?"],
+  ["Set-Cookie: word", "Set-Cookie: [REDACTED]"],
+  ["X-Api-Key: word", "X-Api-Key: [REDACTED]"],
+  ["PRIVATE-TOKEN: word", "PRIVATE-TOKEN: [REDACTED]"],
+  ["AccountKey=word", "AccountKey=[REDACTED]"],
+  ["access_token: word", "access_token: [REDACTED]"],
+  ["access_token=word or none?", "access_token=[REDACTED] or none?"],
+  ["api_key: per user or per team?", "api_key: [REDACTED] user or per team?"],
+  ["api_key=word", "api_key=[REDACTED]"],
+  ["apikey: word", "apikey: [REDACTED]"],
+  ["api-key: word", "api-key: [REDACTED]"],
+  ["private_key: word", "private_key: [REDACTED]"],
+  ["signature=word", "signature=[REDACTED]"],
+  ["credentials: word", "credentials: [REDACTED]"],
+  ["credential=word", "credential=[REDACTED]"],
+  ["aws.secret: word", "aws.secret: [REDACTED]"],
+  ["my-token: word", "my-token: [REDACTED]"],
+  ["token: word", "token: [REDACTED]"],
+  ["Token: word", "Token: [REDACTED]"],
+  ["token:word", "token:[REDACTED]"],
+  ["token = word", "token [REDACTED] [REDACTED]"],
+  ["token: sunshine in prod?", "token: [REDACTED] in prod?"],
+  ["Should I set token: sunshine in prod?", "Should I set token: [REDACTED] in prod?"],
+  ["Is token: sunshine, or not?", "Is token: [REDACTED], or not?"],
+  ["Token: sunshine, or not?", "Token: [REDACTED], or not?"],
+  ["secret=word", "secret=[REDACTED]"],
+  ["secret: per user or per team?", "secret: [REDACTED] user or per team?"],
+  ["Secret: one or two?", "Secret: [REDACTED] or two?"],
+  ["password=word", "password=[REDACTED]"],
+  ["password: word", "password: [REDACTED]"],
+  ["password: per user or per team?", "password: [REDACTED]"],
+  ["Password = zebra lamp river", "Password [REDACTED] [REDACTED]"],
+  ["passwd: word", "passwd: [REDACTED]"],
+  ["passwd=word?", "passwd=[REDACTED]"],
+  ["pwd=word", "pwd=[REDACTED]"],
+  ["pwd: word in prod?", "pwd: [REDACTED] in prod?"],
+  ["passphrase: zebra lamp", "passphrase: [REDACTED]"],
+  ["contraseña: zebra", "contraseña: [REDACTED]"],
+  ["contraseña = zebra?", "contraseña [REDACTED] [REDACTED]"],
+  ["¿contraseña: zebra o lince?", "¿contraseña: [REDACTED]"],
+  ["clave: zebra", "clave: [REDACTED]"],
+  ["clave: una o dos?", "clave: [REDACTED]"],
+  ["senha: gatinho", "senha: [REDACTED]"],
+  ["senha = gatinho ou nada?", "senha [REDACTED] [REDACTED]"],
+  ["the password is hunter", "the password is [REDACTED]"],
+  ["is the password hunter?", "is the password [REDACTED]"],
+  ["the password hunter works", "the password [REDACTED] works"],
+  ["the secret is zebra", "the secret is [REDACTED]"],
+  ["the token is zebra", "the token is [REDACTED]"],
+  ["my pin is zebra", "my pin is [REDACTED]"],
+  ["the api key is zebra", "the api key is [REDACTED]"],
+  ["the key is zebra", "the key is [REDACTED]"],
+  ["la clave es zebra", "la clave es [REDACTED]"],
+  ["a senha é zebra", "a senha é [REDACTED]"],
+  ["use token abcdef here", "use token [REDACTED] here"],
+  ["Should I use token abcdef?", "Should I use token [REDACTED]"],
+  ["use the key abcdef", "use the key [REDACTED]"],
+  ["type my pin zebra", "type my pin [REDACTED]"],
+  ["--token word", "--token [REDACTED]"],
+  ["--password word?", "--password [REDACTED]"],
+  ["--client-secret=word", "--client-secret=[REDACTED]"],
+  ["Authorization: Bearer word", "Authorization: Bearer [REDACTED]"],
+  ["authorization=basic word", "authorization=basic [REDACTED]"],
+  ["token: Bearer word", "token: Bearer [REDACTED]"],
+  ["the token Bearer word", "the token [REDACTED] word"],
+  ['{"token": "word"}', '{"token": "[REDACTED]"}'],
+  ['{"password": "word or two?"}', '{"password": [REDACTED]'],
+  ["'api_key': 'word'", "'api_key': '[REDACTED]'"],
+  ['password: "correct horse"', "password: [REDACTED]"],
+  ["the pin 4821", "the pin [REDACTED]"],
+  ["key ab12cd34ef", "key [REDACTED]"],
+  ["token ab12cd34ef ok?", "token [REDACTED] ok?"],
+  ["log in with admin / Hunter2! there", "log in with admin / [REDACTED] there"],
+  ["the password for the lab is ana/hunter", "the password for the lab is [REDACTED]"],
+  ["https://ana:word@x.test/a", "https://[REDACTED]@x.test/a"],
+  ["curl -u ana:word x.test", "curl -u [REDACTED] x.test"],
+];
+
 describe("redactProse", () => {
+  test.each(MASKED_BEFORE)(
+    "Given %j, Then nothing shows that was masked before",
+    (text, before) => {
+      const shown = new Set(before.split(/\s+/u));
+      const now = redactProse(text);
+      expect(now).toContain("[REDACTED]");
+      expect(now.split(/\s+/u).filter((word) => !shown.has(word))).toEqual([]);
+    },
+  );
+
+  test("Given an ordinary word after 'key', 'token' or 'pin', or a choice after a colon, Then it stays", () => {
+    for (const text of [
+      "API key: per user or per team?",
+      "Token: per user or per team?",
+      "Which API key format do you want?",
+      "Key: composite or single?",
+      "PIN: four digits or six?",
+      "OTP: by mail or by app?",
+      "is the token zebra",
+      "Pin the version of React?",
+      "The API key page needs a title",
+      "The key handler ignores repeats",
+    ])
+      expect(redactProse(text)).toBe(text);
+  });
+
+  test("Given what looks like a value behind the same words, Then it is masked, in a question too", () => {
+    for (const text of [
+      "API key: ab12cd34ef",
+      "Is the token ab12cd34ef still valid?",
+      "Should I use the password Hunter2x?",
+      "the pin is 4821",
+      "api_key: gatito",
+    ])
+      expect(redactProse(text), text).toContain("[REDACTED]");
+  });
+
+  test("Given a colon after 'is', or another word for a password, Then the value is masked", () => {
+    for (const text of [
+      "the password is: gatito azul",
+      "la contraseña es: gatito",
+      "wifi pass: gatito",
+      "the passcode is gatito",
+      "pw: gatito",
+    ])
+      expect(redactProse(text), text).not.toContain("gatito");
+    expect(redactProse("fix(core): pass an explicit PATH key to the a/b spawn")).toContain("a/b");
+  });
+
   test("Given an agent's sentence with an address, a code in a link or a secret word's value, Then it is masked", () => {
     for (const [text, secret] of [
       ["ask ana.b+c@mail.example.com first", "ana.b"],

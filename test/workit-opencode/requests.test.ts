@@ -1,0 +1,461 @@
+// Taking down what the person asks for on OpenCode V2 (docs/specs/requests.md):
+// one request beside the session, to the session's own provider, and no wait.
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { createRequests, smallModelFor } from "@/packages/workit-opencode/src/v2/requests";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
+import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core/src/requests";
+
+const dirs: string[] = [];
+const stops: Array<() => void> = [];
+const saved = process.env.WORKIT_CONFIG;
+const state = process.env.WORKIT_STATE_DIR;
+const temp = () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-requests-oc-"));
+  dirs.push(dir);
+  return dir;
+};
+const configure = (config: Record<string, unknown>) =>
+  writeFileSync(path.join(process.env.WORKIT_CONFIG!, "config.json"), JSON.stringify(config));
+beforeEach(() => {
+  process.env.WORKIT_CONFIG = temp();
+  process.env.WORKIT_STATE_DIR = temp();
+  configure({ requests: "silent" });
+});
+afterEach(() => {
+  setSystemTime();
+  for (const stop of stops.splice(0)) stop();
+  if (saved === undefined) delete process.env.WORKIT_CONFIG;
+  else process.env.WORKIT_CONFIG = saved;
+  if (state === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = state;
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const repo = () => {
+  const root = temp();
+  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
+  mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
+  return root;
+};
+const words = (root: string) => {
+  const read = readRequests(root);
+  if (!read.ok) throw new Error(read.error);
+  return read.value.map((each) => each.words);
+};
+
+const OPUS = { id: "claude-opus-5-6", providerID: "anthropic" };
+const MODELS = [
+  { ...OPUS, cost: [{ input: 4, output: 20 }] },
+  { id: "claude-haiku-5-5", providerID: "anthropic", cost: [{ input: 0.1, output: 0.5 }] },
+  { id: "free", providerID: "mixed", cost: [{ input: 0, output: 0 }] },
+  { id: "paid", providerID: "mixed", cost: [{ input: 1, output: 1 }] },
+  { id: "claude-haiku-5-5", providerID: "mixed", cost: [] },
+];
+
+type Generate = (prompt: string) => Promise<string>;
+const boot = (
+  root: string,
+  generate: Generate,
+  session: Record<string, unknown> = {},
+  timeoutMs = 5_000,
+) => {
+  const calls: { prompt: string; model: { id: string; providerID: string } }[] = [];
+  const facts = { id: "ses_a", model: OPUS, viewed: 1 as number | undefined, ...session };
+  const host = { answer: "The menu is done.", undone: [] as string[] };
+  const requests = createRequests(
+    root,
+    {
+      session: async () => facts,
+      models: async () => MODELS,
+      answerBefore: async () => host.answer,
+      generate: (prompt, model) => {
+        calls.push({ prompt, model });
+        return generate(prompt);
+      },
+    },
+    { timeoutMs },
+  );
+  return {
+    calls,
+    facts,
+    host,
+    ...requests,
+    typed: async (sessionID: string, text: string, id: string) => {
+      // As the plugin does with what undo.ts tells it.
+      if (host.undone.length) void requests.undone(sessionID, host.undone);
+      await requests.typed(sessionID, text, id);
+      await requests.idle(sessionID);
+    },
+  };
+};
+
+test("Given a typed message, Then one request goes to the small model of the session's provider", async () => {
+  const root = repo();
+  const { calls, typed } = boot(root, async () => 'Asked: "add a dark mode"');
+  await typed("ses_a", "add a dark mode", "msg_1");
+  expect(calls).toHaveLength(1);
+  expect(calls[0].model).toEqual({ id: "claude-haiku-5-5", providerID: "anthropic" });
+  expect(calls[0].prompt).toContain("The menu is done.");
+  expect(words(root)).toEqual(["add a dark mode"]);
+});
+
+test("Given two messages while the small model reads, Then each is read once, in order, and nobody waits", async () => {
+  const root = repo();
+  const free: Array<() => void> = [];
+  const { calls, typed } = boot(root, async (prompt) => {
+    await new Promise<void>((go) => free.push(go));
+    return prompt.includes("<<<\nadd a menu")
+      ? 'Asked: "add a menu"'
+      : 'Asked: "remove the banner"';
+  });
+  const first = typed("ses_a", "add a menu", "msg_1");
+  const second = typed("ses_a", "remove the banner", "msg_2");
+  // The host sends the same message through a second path.
+  const twice = typed("ses_a", "remove the banner", "msg_2");
+  while (!free.length) await Bun.sleep(5);
+  expect(calls).toHaveLength(1);
+  free.shift()!();
+  while (!free.length) await Bun.sleep(5);
+  free.shift()!();
+  await Promise.all([first, second, twice]);
+  expect(calls).toHaveLength(2);
+  expect(words(root)).toEqual(["add a menu", "remove the banner"]);
+});
+
+test("Given a small model that hangs, fails or talks, Then nothing is taken down and a later message reads it", async () => {
+  const root = repo();
+  const answers: Generate[] = [
+    () => new Promise(() => {}),
+    async () => {
+      throw new Error("socket closed");
+    },
+    async () => 'Asked: "add a menu"',
+    async () => "NONE",
+    async () => "NONE",
+  ];
+  const { calls, typed } = boot(root, (prompt) => answers.shift()!(prompt), {}, 30);
+  await typed("ses_a", "add a menu", "msg_1");
+  await typed("ses_a", "is it done?", "msg_2");
+  expect(words(root)).toEqual([]);
+  await typed("ses_a", "thanks", "msg_3");
+  expect(calls).toHaveLength(5);
+  expect(words(root)).toEqual(["add a menu"]);
+  const read = reviewRequests(root);
+  expect(read.ok && read.value.map(({ how }) => how)).toEqual(["read", "read", "read"]);
+});
+
+test("Given the setting off, a subagent or a provider without a small model, Then no call and no row", async () => {
+  const root = repo();
+  const { calls, typed, facts } = boot(root, async () => "NONE");
+  Object.assign(facts, { parentID: "ses_lead" });
+  await typed("ses_a", "add a menu", "msg_1");
+  Object.assign(facts, { parentID: undefined, model: { id: "free", providerID: "mixed" } });
+  await typed("ses_a", "add a menu", "msg_2");
+  Object.assign(facts, { model: undefined });
+  await typed("ses_a", "add a menu", "msg_3");
+  Object.assign(facts, { model: OPUS });
+  await typed("ses_a", "/review add a menu", "msg_4");
+  configure({});
+  await typed("ses_a", "add a menu", "msg_5");
+  expect(calls).toEqual([]);
+  expect(existsSync(path.join(root, ".git", "workit", "ledger"))).toBe(false);
+});
+
+test("Given a session no screen has shown, Then its message waits until somebody looks or writes again", async () => {
+  const root = repo();
+  const { calls, typed, viewed, facts, host } = boot(root, async () => "NONE", {
+    viewed: undefined,
+  });
+  // `opencode run` ends here: nobody ever looks at it.
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(calls).toEqual([]);
+  // Said after the message, so it is no part of its reading.
+  host.answer = "I added the menu.";
+  facts.viewed = 1;
+  await viewed("ses_a");
+  expect(calls).toHaveLength(1);
+  expect(calls[0].prompt).toContain("The menu is done.");
+  expect(calls[0].prompt).not.toContain("I added the menu.");
+  await viewed("ses_a");
+  expect(calls).toHaveLength(1);
+  facts.viewed = undefined;
+  await typed("ses_a", "add a menu", "msg_2");
+  await typed("ses_a", "and a footer", "msg_3");
+  expect(calls).toHaveLength(3);
+});
+
+test("Given a free session, Then a paid model never reads for it, also when it is named", () => {
+  configure({ requests: "silent", requestsModels: { mixed: "paid" } });
+  expect(smallModelFor({ id: "free", providerID: "mixed" }, MODELS)).toEqual({
+    why: "paid costs, and the session's model is free",
+  });
+  configure({ requests: "silent", requestsModels: { mixed: "free" } });
+  expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toEqual({
+    model: { id: "free", providerID: "mixed" },
+  });
+  // Another provider's model of that name is no answer.
+  configure({ requests: "silent", requestsModels: { mixed: "claude-opus-5-6" } });
+  expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toHaveProperty("why");
+});
+
+test("Given a session that cannot be read, Then the reason is kept until one can", async () => {
+  const root = repo();
+  const { typed, facts } = boot(root, async () => "NONE");
+  Object.assign(facts, { model: { id: "gpt", providerID: "openai" } });
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(whyNotRead(root).join()).toContain("no small model is known for openai");
+  Object.assign(facts, { model: OPUS });
+  await typed("ses_a", "add a footer", "msg_2");
+  expect(whyNotRead(root)).toEqual([]);
+});
+
+test("Given a message taken back, Then its request goes at the next prompt, and a held one is taken back by its id alone", async () => {
+  const root = repo();
+  const { typed, viewed, host, facts, calls } = boot(root, async (prompt) =>
+    prompt.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
+  );
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(words(root)).toEqual(["add a menu"]);
+  host.undone = ["msg_1", "msg_answer"];
+  await typed("ses_a", "thanks", "msg_2");
+  expect(words(root)).toEqual([]);
+  expect(calls).toHaveLength(2);
+  // Held, and something else is undone: it stays.
+  Object.assign(facts, { id: "ses_b", viewed: undefined });
+  host.undone = [];
+  await typed("ses_b", "add a menu", "msg_3");
+  host.undone = ["msg_0"];
+  await typed("ses_b", "and a footer", "msg_4");
+  expect(calls).toHaveLength(4);
+  await viewed("ses_b");
+  // Held and undone: it goes.
+  Object.assign(facts, { id: "ses_c" });
+  host.undone = [];
+  await typed("ses_c", "add a menu", "msg_5");
+  host.undone = ["msg_5"];
+  await typed("ses_c", "and a footer", "msg_6");
+  expect(
+    calls
+      .slice(4)
+      .map(({ prompt }) => prompt)
+      .join(),
+  ).not.toContain("<<<\nadd a menu");
+});
+
+/** The registered plugin in a host whose events and session the test sets. */
+const host = async (root: string, generate: Generate) => {
+  const hooks = new Map<string, (event: unknown) => Promise<void> | void>();
+  const sent: unknown[] = [];
+  const asked: { prompt: string; model: unknown }[] = [];
+  const session = {
+    time: {} as { viewed?: number },
+    revert: undefined as { messageID: string } | undefined,
+    messages: [] as unknown[],
+    model: OPUS as typeof OPUS | undefined,
+    standard: null as typeof OPUS | null,
+  };
+  let deliver: (event: unknown) => void = () => {};
+  const on = (domain: string) => async (name: string, fn: (event: unknown) => void) => {
+    hooks.set(`${domain}.${name}`, fn);
+    return { dispose: async () => {} };
+  };
+  const registry = { list: () => [], get: () => undefined, add() {}, update() {}, remove() {} };
+  const domain = {
+    list: async () => ({ data: [] }),
+    transform: async (fn: (editor: unknown) => void) => fn(registry),
+  };
+  const stop = await definition.setup({
+    location: { directory: root },
+    session: {
+      get: async ({ sessionID }: { sessionID: string }) => ({
+        id: sessionID,
+        model: session.model,
+        time: session.time,
+        revert: session.revert,
+        location: { directory: root },
+      }),
+      hook: on("session"),
+      context: async () => session.messages,
+      synthetic: async (message: unknown) => void sent.push(message),
+    },
+    model: {
+      list: async () => ({ data: MODELS }),
+      default: async () => ({ data: session.standard }),
+    },
+    experimental: {
+      generate: {
+        text: async (input: { prompt: string; model: unknown }) => {
+          asked.push(input);
+          return { text: await generate(input.prompt) };
+        },
+      },
+    },
+    skill: domain,
+    command: domain,
+    permission: { hook: on("permission") },
+    shell: { hook: on("shell") },
+    tool: { ...domain, hook: on("tool") },
+    event: {
+      subscribe: ({ signal }: { signal: AbortSignal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise((resolve) => {
+              deliver = (value) => resolve({ done: false, value });
+              signal.addEventListener("abort", () => resolve({ done: true, value: undefined }));
+            }),
+        }),
+      }),
+    },
+  } as never);
+  if (typeof stop === "function") stops.push(stop);
+  return {
+    sent,
+    asked,
+    session,
+    emit: (event: unknown) => deliver(event),
+    prompt: async (text: string, messageID: string) => {
+      await hooks.get("session.prompt")!({
+        sessionID: "ses_a",
+        messageID,
+        prompt: { text },
+        delivery: "steer",
+      });
+    },
+  };
+};
+const until = async (done: () => boolean) => {
+  while (!done()) await Bun.sleep(5);
+};
+const said = (id: string, created: number, text: string) => ({
+  id,
+  type: "assistant",
+  time: { created },
+  content: [{ type: "text", text }],
+});
+
+test("Given the plugin in a host, Then the prompt hook does not wait for the small model and no message is sent", async () => {
+  const root = repo();
+  let answer: (text: string) => void = () => {};
+  const { sent, asked, session, prompt } = await host(
+    root,
+    () => new Promise((resolve) => (answer = resolve)),
+  );
+  session.time = { viewed: 1 };
+  await prompt("add a menu", "msg_1");
+  await until(() => asked.length > 0);
+  expect(asked).toMatchObject([{ model: { id: "claude-haiku-5-5", providerID: "anthropic" } }]);
+  answer('Asked: "add a menu"');
+  await until(() => words(root).length > 0);
+  expect(words(root)).toEqual(["add a menu"]);
+  expect(sent).toEqual([]);
+});
+
+test("Given a new session, When the host says that somebody looks at it, Then its first message is read with what came before", async () => {
+  const root = repo();
+  const { asked, session, prompt, emit } = await host(root, async () => 'Asked: "add a menu"');
+  session.messages = [said("msg_0", 1, "Hello there.")];
+  await prompt("add a menu", "msg_1");
+  await Bun.sleep(30);
+  expect(asked).toEqual([]);
+  session.messages.push(said("msg_2", 3, "I added the menu."));
+  session.time = { viewed: 1 };
+  emit({ type: "session.viewed", data: { sessionID: "ses_a" } });
+  await until(() => words(root).length > 0);
+  expect(asked).toHaveLength(1);
+  expect(asked[0].prompt).toContain("Hello there.");
+  expect(asked[0].prompt).not.toContain("I added the menu.");
+});
+
+test("Given a staged undo in the host, When the person writes again, Then the undone request goes", async () => {
+  const root = repo();
+  const { session, prompt } = await host(root, async (text) =>
+    text.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
+  );
+  session.time = { viewed: 1 };
+  await prompt("add a menu", "msg_1");
+  await until(() => words(root).length > 0);
+  // OpenCode stamps the message after the hook has written its row.
+  const created = Date.now() + 11;
+  session.messages = [{ id: "msg_1", type: "user", time: { created }, text: "add a menu" }];
+  session.revert = { messageID: "msg_1" };
+  await prompt("thanks", "msg_2");
+  await until(() => words(root).length === 0);
+  expect(words(root)).toEqual([]);
+});
+
+test("Given an undo that the host commits before the next message, Then its request goes too; a redo keeps it", async () => {
+  const root = repo();
+  const { session, prompt, emit } = await host(root, async (text) =>
+    text.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
+  );
+  session.time = { viewed: 1 };
+  await prompt("add a menu", "msg_1");
+  await until(() => words(root).length > 0);
+  const revert = async (what: string) => {
+    const data = { sessionID: "ses_a", revert: { messageID: "msg_1" } };
+    emit({ type: `session.revert.${what}`, data });
+    await Bun.sleep(30);
+  };
+  const listed = [{ id: "msg_1", type: "user", text: "add a menu" }];
+  session.messages = listed;
+  session.revert = { messageID: "msg_1" };
+  await revert("staged");
+  session.revert = undefined;
+  await revert("cleared");
+  await prompt("thanks", "msg_2");
+  await Bun.sleep(30);
+  expect(words(root)).toEqual(["add a menu"]);
+  session.revert = { messageID: "msg_1" };
+  await revert("staged");
+  // As the terminal app does: by the next prompt nothing shows the undo.
+  session.revert = undefined;
+  session.messages = [];
+  await revert("committed");
+  await until(() => words(root).length === 0);
+  await prompt("add a footer", "msg_3");
+  expect(words(root)).toEqual([]);
+});
+
+test("Given a session that names no model, Then the model of its last answer counts, and before one the host's default", async () => {
+  const root = repo();
+  const { asked, session, prompt } = await host(root, async () => 'Asked: "add a menu"');
+  session.time = { viewed: 1 };
+  session.model = undefined;
+  session.standard = OPUS;
+  await prompt("add a menu", "msg_1");
+  await until(() => asked.length === 1);
+  expect(asked[0].model).toEqual({ id: "claude-haiku-5-5", providerID: "anthropic" });
+  // Another provider answered since: its session is not read with Anthropic's model.
+  session.messages = [
+    {
+      ...said("msg_2", 2, "Done."),
+      model: { id: "gpt", providerID: "openai", variant: "default" },
+    },
+  ];
+  await prompt("add a footer", "msg_3");
+  await until(() => whyNotRead(root).length > 0);
+  expect(whyNotRead(root).join()).toContain("no small model is known for openai");
+  expect(asked).toHaveLength(1);
+});
+
+test("Given a small model out of its limit, Then it is not asked, the reason is said and the message is read after the reset", async () => {
+  const root = repo();
+  const { calls, typed } = boot(root, async () => "NONE");
+  const now = Date.now();
+  markExhausted("anthropic", new Date(now + 3_600_000), "5-hour limit");
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(calls).toEqual([]);
+  expect(whyNotRead(root).join()).toContain("usage limit until");
+  setSystemTime(now + 2 * 3_600_000);
+  await typed("ses_a", "add a footer", "msg_2");
+  expect(calls.map(({ prompt }) => /<<<\n(.*)\n/u.exec(prompt)?.[1])).toEqual([
+    "add a menu",
+    "add a footer",
+  ]);
+  expect(whyNotRead(root)).toEqual([]);
+});

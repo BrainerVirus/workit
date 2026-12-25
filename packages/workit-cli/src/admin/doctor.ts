@@ -89,6 +89,8 @@ import {
   type PressureReading,
 } from "@workit-dev/core/src/core/pressure";
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
+import { whyNotRead } from "@workit-dev/core/src/requests";
+import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
 import { OPENCODE_NPM_PIN, isCurrentWorkitPlugin } from "./registration";
@@ -232,6 +234,7 @@ type DoctorCheckId =
   | "checks_config"
   | "workit_notes"
   | "stray_workit"
+  | "requests"
   | "config_schema"
   | "release_packages"
   | "changelog_released"
@@ -2981,6 +2984,15 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
   };
 };
 
+/** Why `workit requests` takes nothing down here, when it does not. */
+const checkRequests = (res: Resolved): DoctorCheck => {
+  endOldWords(res.env);
+  const why = whyNotRead(res.cwd, { configDir: res.configDir, env: res.env });
+  return why.length
+    ? { id: "requests", status: "info", detail: why.join("; ") }
+    : { id: "requests", status: "pass", detail: "what the user asks for is taken down" };
+};
+
 export type WorkitNotesFix = {
   action: "moved" | "none" | "failed";
   /** Each move, `.workit/<rel>` to its absolute place under the notes dir. */
@@ -3957,6 +3969,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkChecksConfig,
   checkWorkitNotes,
   checkStrayWorkit,
+  checkRequests,
   checkUpdates,
   checkNativeDeny,
   checkUnstagedBackups,

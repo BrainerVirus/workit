@@ -31,7 +31,25 @@ export type ToolkitConfig = {
   updates?: UpdatesMode;
   /** Whether the catch-up shows by itself when the person is back (default `auto`). */
   catchUp?: CatchUpMode;
+  /** Whether what the person asks for is taken down (default `off`; docs/specs/requests.md). */
+  requests?: RequestsMode;
+  /** The small model that reads for it, by provider id. */
+  requestsModels?: Record<string, string>;
 };
+
+/** `silent`: a small model takes down what the person asks for, and only `workit requests` shows it. */
+export type RequestsMode = "off" | "silent";
+export const REQUESTS_MODES = ["off", "silent"] as const satisfies readonly RequestsMode[];
+const isRequestsMode = (value: unknown): value is RequestsMode =>
+  REQUESTS_MODES.includes(value as RequestsMode);
+const modelsByProvider = (value: unknown): Record<string, string> | null =>
+  isConfigObject(value)
+    ? Object.fromEntries(
+        Object.entries(value as object).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
+        ),
+      )
+    : null;
 
 /** `auto`: at the first message after 30 minutes away with 20 of work, a result or a question; `off`: never. */
 export type CatchUpMode = "auto" | "off";
@@ -167,6 +185,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
       ? input.commitPolicy?.preset
       : "conventional"
   ) as CommitFlavorPreset;
+  const models = modelsByProvider(input.requestsModels);
   const config: ToolkitConfig = {
     locale,
     localeOptions: Array.isArray(input.localeOptions)
@@ -194,6 +213,8 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
     },
     ...(isUpdatesMode(input.updates) ? { updates: input.updates } : {}),
     ...(isCatchUpMode(input.catchUp) ? { catchUp: input.catchUp } : {}),
+    ...(isRequestsMode(input.requests) ? { requests: input.requests } : {}),
+    ...(models ? { requestsModels: models } : {}),
   };
   if (!Object.hasOwn(PRESETS, input.branchPolicy?.preset as string))
     unchosenBranchPolicy.add(config);
@@ -241,6 +262,9 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     ...(current.updates ? { updates: current.updates } : {}),
     // Set only by `workit catch-up --set`.
     ...(current.catchUp ? { catchUp: current.catchUp } : {}),
+    // Set only by hand.
+    ...(current.requests ? { requests: current.requests } : {}),
+    ...(current.requestsModels ? { requestsModels: current.requestsModels } : {}),
   };
   mergedFrom.set(merged, input);
   return merged;
@@ -406,6 +430,8 @@ export const CONFIG_KEYS = [
   "catchUp",
   "breaks",
   "breaksSetAt",
+  "requests",
+  "requestsModels",
   "idleServers",
 ] as const;
 
@@ -440,6 +466,32 @@ export const writeConfig = (config: ToolkitConfig): void => {
 
 /** The `catchUp` setting; `auto` when it is missing or cannot be read. */
 export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp ?? "auto";
+
+/** The `requests` setting and its models; off when it is missing or cannot be read. */
+export const requestsSetting = (
+  dir?: string,
+): { mode: RequestsMode; models: Record<string, string> } => {
+  const { config } = readConfigTyped(dir);
+  return { mode: config?.requests ?? "off", models: config?.requestsModels ?? {} };
+};
+
+/**
+ * What config.json itself says of `requests`: `off` only in that word, `unset`
+ * without the file or the key, `damaged` when it cannot be read. What was kept is
+ * erased for `off` alone.
+ */
+export const requestsSaid = (dir?: string): "off" | "unset" | "damaged" | "other" => {
+  const file = path.join(dir ?? configDir(), "config.json");
+  if (!existsSync(file)) return "unset";
+  try {
+    const data: unknown = JSON.parse(readSafe(file) ?? "");
+    if (!isConfigObject(data)) return "damaged";
+    const { requests: said } = data as { requests?: unknown };
+    return said === undefined ? "unset" : said === "off" ? "off" : "other";
+  } catch {
+    return "damaged";
+  }
+};
 
 /** Set `catchUp` in config.json, keeping every other key; throws when it cannot. */
 export const writeCatchUpMode = (mode: CatchUpMode): void => {

@@ -1,9 +1,12 @@
-// The Workit sessions pane: a Claude Code mod, a thin client of
-// `workit sessions list --json` run through this plugin's own bin/workit.
+// Workit's Claude Code mod: the sessions pane, a thin client of
+// `workit sessions list --json` run through this plugin's own bin/workit, and
+// the small model that takes down what the person asks for
+// (docs/specs/requests.md): only a mod can call one beside the session.
 import { atom, read, update } from "claude-code";
 import type { EngineInterface, Register } from "claude-code";
 
 import type { SessionsSnapshot } from "../types";
+import { createRequestsFlow, type Reading, type RequestsPort } from "./requests-flow";
 import { parseSessions, sessionLine } from "./sessions-view";
 
 const PANE = "workit-sessions";
@@ -29,7 +32,36 @@ const refresh = async ($: EngineInterface): Promise<void> => {
   await update($, snapshot, () => next);
 };
 
+const requests = createRequestsFlow();
+
+const requestsPort = ($: EngineInterface): RequestsPort => ({
+  step: async (payload) => {
+    const env = await $.process.hookEnv();
+    const ran = await $.process.run(["node", `${env.CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs`], {
+      env,
+      stdin: JSON.stringify({
+        hook_event_name: "WorkitRequests",
+        session_id: await $.session.id(),
+        cwd: await $.session.cwd(),
+        model: await $.session.model(),
+        ...payload,
+      }),
+    });
+    return JSON.parse(ran.stdout) as Reading;
+  },
+  readFile: (file) => $.fs.read(file),
+  session: () => $.session.id(),
+  messages: () => $.session.messages(),
+  complete: (ask) => $.model.complete({ ...ask, maxTokens: 1024, timeoutMs: 30_000 }),
+});
+
 export const register: Register = (on) => {
+  on("prompt.submit", async ($, e, next) => {
+    const entered = await next(e);
+    if (!("drop" in entered)) void requests.submitted(requestsPort($), e);
+    return entered;
+  });
+
   on("session.start", async ($, e, next) => {
     await $.command.register({
       name: COMMAND,

@@ -129,7 +129,11 @@ const decodesToSecret = (blob: string): boolean => {
 };
 
 /** Mask secrets and strip terminal escapes. Works on whole (multi-line) text. */
-export function redactText(value: string): string {
+export function redactText(
+  value: string,
+  /** Leaves an assignment as it is: prose has ones that assign nothing ("Token: per user or per team?"). */
+  keeps: (lead: string, given: string, at: number, whole: string) => boolean = () => false,
+): string {
   let out = stripAnsi(value).replace(PRIVATE_KEY, "[REDACTED PRIVATE KEY]");
   out = out.replace(WEBHOOK, `$1/${R}`);
   out = out.replace(URL_USERINFO, `$1${R}@`);
@@ -151,8 +155,12 @@ export function redactText(value: string): string {
     return `${flag}${kept}${quote}${R}${closed ? quote : ""}`;
   });
   out = out.replace(QUERY_SECRET, `$1${R}`);
-  out = out.replace(ASSIGNMENT, (match, lead: string, scheme: string | undefined, secret: string) =>
-    secret.startsWith(R) ? match : `${lead}${scheme ?? ""}${R}`,
+  out = out.replace(
+    ASSIGNMENT,
+    (match, lead: string, scheme: string | undefined, secret: string, at: number, whole: string) =>
+      secret.startsWith(R) || (!scheme && keeps(lead, secret, at, whole))
+        ? match
+        : `${lead}${scheme ?? ""}${R}`,
   );
   return out
     .split("\n")
@@ -272,18 +280,19 @@ const maskLink = (link: string): string => {
 };
 
 const SECRET_WORD =
-  "(?:passwords?|passwd|passphrase|pwd|contraseñas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
+  "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
 /** Words that follow "password" in a sentence about one. */
 const ABOUT =
   "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
 const SECRET_SAID = new RegExp(
-  String.raw`(?<![\p{L}\w-])(${SECRET_WORD}[^\S\n]+(?:(?:is|es|é|to|a|now|=)[^\S\n]+)?["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
+  String.raw`(?<![\p{L}\w-])(${SECRET_WORD}(?:[^\S\n]+(?:is|es|é|to|a|now))?(?:[^\S\n]*[:=][^\S\n]*|[^\S\n]+)["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
   "giu",
 );
-const PASSPHRASE = "(?:passwords?|passwd|passphrase|contraseñas?|clave|senhas?)";
+const PASSPHRASE =
+  "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?)";
 /** "password: four plain words": where it ends nobody knows, so the line goes. */
 const PASSPHRASE_LINE = new RegExp(
-  String.raw`(?<![\p{L}\w-])(${PASSPHRASE}["'\x60]?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
+  String.raw`(?<![\p{L}\w-])((?:${PASSPHRASE}|(?:wi-?fi|user|login|admin|root|my|your|the|lab|db|mi|tu|la)[^\S\n]+pass)["'\x60]?(?:[^\S\n]+(?:is|are|es|é))?[^\S\n]*[:=][^\S\n]*)[^\s][^\n]*`,
   "giu",
 );
 /** "the password for the lab is ana/secret": one slash and no file's ending. */
@@ -305,11 +314,167 @@ export const redactDeep = <Value>(value: Value): Value => {
   ) as Value;
 };
 
-/** redactText for an agent's sentences: also addresses, codes in links and the word after "password". */
+/** A word of a sentence: no digit, no sign and no capital inside, and not long. */
+const PLAIN = /^\p{L}\p{Ll}{0,18}[?.!:]*$/u;
+/**
+ * "key", "token" and "pin" are also ordinary things. Nothing else is: not
+ * "password", "secret" or "cookie", and no name of a file or a header.
+ */
+const ORDINARY =
+  /^(?:(?:api|access|private|licen[cs]e) )?(?:keys?|tokens?|pin|otp)(?<then>:[^\S\n]+|[^\S\n]+)$/iu;
+const SCHEME = /^(?:bearer|basic|digest)$/iu;
+/** "… or …?", not "…, or not?". */
+const CHOICE = /\s(?:or|o|u|ou)\s+(?!(?:not|no|n[aã]o)(?!\p{L}))[^?]*\?$/iu;
+/** "use token abcdef": the word is what to use. */
+const HANDED =
+  /(?<!\p{L})(?:use|using|enter|type|paste|with|usa|con|ingresa)[^\S\n]+(?:(?:the|my|el|la|mi)[^\S\n]+)?$/iu;
+
+/**
+ * Whether `given`, after `lead`, is only the next word of a sentence and no value:
+ * "the key handler", and after a colon only where the sentence begins with it and
+ * asks to choose ("API key: per user or per team?"). Everything else is a value.
+ */
+const isNextWord = (lead: string, given: string, at: number, whole: string): boolean => {
+  const then = ORDINARY.exec(lead)?.groups?.then;
+  if (then === undefined || !PLAIN.test(given) || SCHEME.test(given)) return false;
+  if (!then.startsWith(":")) return !HANDED.test(whole.slice(Math.max(0, at - 40), at));
+  const rest = /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(at + lead.length))?.[0] ?? "";
+  return /(?:^|[.?!\n]\s*)$/u.test(whole.slice(0, at)) && CHOICE.test(rest);
+};
+
+/**
+ * redactText for an agent's sentences: also addresses, codes in links and what
+ * looks like the value after "password" or "key". What must not be kept in doubt
+ * asks `talksOfSecret` instead.
+ */
 export const redactProse = (value: string): string =>
-  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`))
+  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`), isNextWord)
     .replace(USER_SECRET, `$1${R}`)
     .replace(EMAIL, "[e-mail]")
     .replace(LINK, maskLink)
-    .replace(SECRET_SAID, (_all, lead: string) => `${lead}${R}`)
+    .replace(SECRET_SAID, (all, lead: string, given: string, at: number, whole: string) =>
+      isNextWord(lead, given, at, whole) ? all : `${lead}${R}`,
+    )
     .replace(PASSWORD_LIKE, R);
+
+/** What only a secret is called, in three languages. */
+const NAMES_SECRET =
+  /(?<![\p{L}\w$])(?:passwords?|passwd|passphrases?|passcodes?|passw|pswd|psw|pwd|pw|contrase[nñ]as?|claves?|senhas?|credentials?|credenciales|credenciais|secrets?|secretos?|segredos?|otp|pin[ -]?code|(?:api|access|private|secret|ssh|gpg|licen[cs]e|encryption|signing|auth|login|recovery)[ _-]?(?:keys?|tokens?|codes?)|(?:bearer|refresh)[ _-]?tokens?)(?![\p{L}\w])/iu;
+/** "pin", "key", "token" and "pass" are also other things: only with what makes them a secret. */
+const SAYS_SECRET =
+  /(?<![\p{L}\w-])(?:(?:my|your|his|her|their|our|mi|tu|su|el|meu|minha|seu|o|door|card|sim|phone|new|nuevo) pin(?![\p{L}\w-])|pin(?:[^\S\n]+(?:is|es|é|number)(?![\p{L}\w])|[^\S\n]*[:=]|[^\S\n]+\d)|(?:key|token|llave|chave)(?:[^\S\n]+(?:is|es|é)(?![\p{L}\w])|[^\S\n]*[:=])[^\S\n]*\S|(?:my|your|mi|tu|meu|the) (?:key|token)(?![\p{L}\w-])|pass(?:[^\S\n]+(?:is|es|é)(?![\p{L}\w])|[^\S\n]*[:=]))/iu;
+/** "pass gatito", never "the tests pass" or "pass it on". */
+const PASS_WORD = new RegExp(
+  String.raw`(?<![\p{L}\w-])pass[^\S\n]+(?!(?:${ABOUT}|all|both|along|down|up|over|through|these|those|them|their|my|your|our|me|us|every|each|no|some|any|more|again|locally|without|under|also|but|when|que|rate|props?|args?|flags?|options?)(?![\p{L}\w]))[\p{L}\w]`,
+  "iu",
+);
+
+const NAMED = ["password", "passphrase", "passcode", "contrasena", "credential", "credencial"];
+const DIGIT_LETTERS: Readonly<Record<string, string>> = {
+  0: "o",
+  1: "i",
+  3: "e",
+  4: "a",
+  5: "s",
+  "@": "a",
+  $: "s",
+};
+/** Close to one of them and another word. */
+const NOT_NAMED = /^(?:passports?|presidential)$/u;
+
+/** How many letters to add, take, change or swap make `a` into `b`; more than `most` counts as `most + 1`. */
+const editsBetween = (a: string, b: string, most: number): number => {
+  if (Math.abs(a.length - b.length) > most) return most + 1;
+  let [older, last] = [[] as number[], Array.from({ length: b.length + 1 }, (_, at) => at)];
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1] ? 0 : 1;
+      row[j] = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + same);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        row[j] = Math.min(row[j], older[j - 2] + 1);
+    }
+    [older, last] = [last, row];
+  }
+  return last[b.length];
+};
+
+/** "pasword", "p4ssword", "pass word", "contrasenia": a word of a password, misspelled. */
+const misspelled = (text: string): boolean => {
+  const words = (
+    text
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .match(/[a-z\d@$]+/gu) ?? []
+  ).map((word) =>
+    /[a-z]/u.test(word) ? word.replace(/[01345@$]/gu, (sign) => DIGIT_LETTERS[sign]) : "",
+  );
+  return words.some((word, at) =>
+    [word, word.startsWith("pas") ? word + (words[at + 1] ?? "") : ""].some(
+      (each) =>
+        each.length >= 6 &&
+        each.length <= 13 &&
+        !NOT_NAMED.test(each) &&
+        NAMED.some((name) => editsBetween(each, name, 2) <= 2),
+    ),
+  );
+};
+
+const CODE = "(?:code|c[oó]digo|pin|otp|passcode|token)";
+const NUMBER = String.raw`(?<![\d.#])(?:\d{4,8}|\d{3}[ -]\d{3,4})(?![\d.]\d)`;
+/** "the code is 482913", "482 913 is the code". */
+const CODE_NUMBER = new RegExp(
+  String.raw`(?<!\p{L})${CODE}(?!\p{L})[^\d\n]{0,24}${NUMBER}|${NUMBER}[^\d\n]{0,24}(?<!\p{L})${CODE}(?!\p{L})`,
+  "iu",
+);
+/** "admin / hunter2x", "user: ana". */
+const USER_VALUE =
+  /(?<![\p{L}\w/.-])(?:user(?:name)?|admin|root|login|usuario|usu[aá]rio)(?:[^\S\n]+[/|][^\S\n]+|[^\S\n]*[:=][^\S\n]*)[\p{L}\w]/iu;
+
+/** Words of sentences that no list of recovery words has (BIP 39). */
+const SENTENCE = new Set(
+  "the and for but not with from your our its was were are has his her how why which who would could does did los las una unos con por para que como del mas pero esta este esto sin sobre uma uns umas com sem mais mas isso essa esse nao tambem tem dos das".split(
+    " ",
+  ),
+);
+/** Twelve or more plain short words in a row: a recovery phrase. */
+const recoveryPhrase = (text: string): boolean => {
+  let run = 0;
+  for (const word of text.replace(/\d+[.)]?/gu, " ").split(/[\s,]+/u)) {
+    if (!word) continue;
+    run = /^[a-z]{3,8}$/u.test(word) && !SENTENCE.has(word) ? run + 1 : 0;
+    if (run >= 12) return true;
+  }
+  return false;
+};
+
+/**
+ * Whether `text` may talk of a password, a key, a code or a pin, or be one. In
+ * doubt it does. A help and no guarantee: no list knows every way to write one.
+ */
+export const talksOfSecret = (text: string): boolean =>
+  NAMES_SECRET.test(text) ||
+  SAYS_SECRET.test(text) ||
+  PASS_WORD.test(text) ||
+  // "PIN" is one, "pin the version" is not.
+  /(?<![\p{L}\w])PIN(?![\p{L}\w])/u.test(text) ||
+  CODE_NUMBER.test(text) ||
+  USER_VALUE.test(text) ||
+  misspelled(text) ||
+  recoveryPhrase(text);
+
+/** A code that somebody gets or types, not the code of a program. */
+const LOGIN_CODE =
+  /(?<!\p{L})(?:(?:verification|security|confirmation|login|sign-in|one[- ]time|2fa|mfa|two-factor|sms|e?-?mail(?:ed)?|access|pairing|device|reset|backup|digit) codes?|codes? (?:you (?:got|get|received|see)|(?:that )?(?:was|is|were) sent|from (?:your|the) (?:app|phone|e?-?mail|sms|message))|(?:enter|type|send me|tell me|give me|paste|what(?:'s| is)) the code|c[oó]digo (?:de (?:verifica|segur|acces|acess|confirma)|que (?:te|le|lleg|receb|recib)))/iu;
+const ASKS =
+  /\?|(?<!\p{L})(?:send|enter|type|paste|give|tell|share|provide|need|reply with|set|put|env[ií]a|escribe|ingresa|p[aá]same|dime|dame|necesito|manda|informe|digite|me diga|preciso)(?!\p{L})/iu;
+
+/** Whether the end of an agent's answer asks for a password, a code, a key or a pin: then the reply may be one. */
+export const asksForSecret = (answer: string): boolean =>
+  answer
+    .slice(-1500)
+    .split(/(?<=[.?!])\s+|\n+/u)
+    .some(
+      (sentence) => (talksOfSecret(sentence) || LOGIN_CODE.test(sentence)) && ASKS.test(sentence),
+    );
