@@ -124,6 +124,7 @@ export const createPanels = (root: string) => {
       const last = left ? shown.get(sessionID) : undefined;
       const read = readCatchUp(root, {
         session: last?.view === "repository" ? null : sessionID,
+        here: sessionID,
         env: process.env,
         running: runningChecks,
         ...(last?.away ? { left: Date.parse(last.away.from) } : {}),

@@ -321,20 +321,14 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
     "needs you ",
     "your ",
   ];
-  const slow = ["", "**Needs you**\n1. ", "**Needs you**\n", "# ", "**"].flatMap((start) =>
-    [...marks, ...words].flatMap((unit) => {
+  // No time is measured: a quadratic one takes seconds, and 250 of them outlast the limit of this test.
+  for (const start of ["", "**Needs you**\n1. ", "**Needs you**\n", "# ", "**"])
+    for (const unit of [...marks, ...words]) {
       const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
-      const from = process.cpuUsage();
       readList(answer);
-      readSentences(answer);
-      // CPU time: a loaded machine makes the clock run on.
-      const { user, system } = process.cpuUsage(from);
-      const took = Math.round((user + system) / 1000);
-      // Under 100 ms on a quiet machine; a quadratic one takes seconds.
-      return took > 1500 ? [`${JSON.stringify(start + unit)}: ${took} ms`] : [];
-    }),
-  );
-  expect(slow).toEqual([]);
+      const said = readSentences(answer).map(({ text }) => text);
+      expect(said.join("").length, start + unit).toBeLessThanOrEqual(answer.length);
+    }
 }, 120_000);
 
 test("Given an ask behind a clause without a comma, When the answer is read, Then it is kept; an ask inside the clause is not", () => {

@@ -6,7 +6,8 @@
 // so `workit` calls on the Bash tool know their host. The core resends
 // per-turn task context only when it changed (descriptor turnResend on-change).
 import { appendFileSync } from "node:fs";
-import { REQUESTS_EVENT, requestsStep } from "./requests";
+import type { catchUpStep } from "./catch-up";
+import type { requestsStep } from "./requests";
 import { stalePluginNotice } from "./stale-plugin";
 import { claudeCodeAdapter, hookOutput, type HostAdapter } from "@workit-dev/core/hooks";
 import {
@@ -18,6 +19,22 @@ import {
   type HookDeadline,
 } from "@workit-dev/core/src/hooks/deadline";
 import { recordHookRun } from "@workit-dev/core/src/hooks/hook-runs";
+
+/** What only this plugin's own mod asks: each in a file of its own (scripts/build.ts), so no hook of the host loads it. */
+type ModStep = typeof catchUpStep | typeof requestsStep;
+const MOD_STEPS = new Map([
+  ["WorkitCatchUp", { file: "catch-up.js", step: "catchUpStep" }],
+  ["WorkitRequests", { file: "requests.js", step: "requestsStep" }],
+]);
+/** Undefined for an event of the host. */
+const modAnswer = async (payload: Payload): Promise<unknown> => {
+  const asked = MOD_STEPS.get(String(payload.hook_event_name));
+  if (!asked) return undefined;
+  // Not a literal: the bundler would put it into this file.
+  const file = new URL(asked.file, import.meta.url).href;
+  const loaded = (await import(file)) as Record<string, ModStep>;
+  return loaded[asked.step](payload);
+};
 
 type Sink = { write(chunk: string): unknown };
 
@@ -95,9 +112,9 @@ export async function runClaudeHook(
   } catch {
     raw = undefined;
   }
-  // Asked by this plugin's own mod, not by Claude Code.
-  if (isRecord(raw) && raw.hook_event_name === REQUESTS_EVENT) {
-    stdout.write(`${JSON.stringify(requestsStep(raw))}\n`);
+  const answer = isRecord(raw) ? await modAnswer(raw) : undefined;
+  if (answer !== undefined) {
+    stdout.write(`${JSON.stringify(answer)}\n`);
     return 0;
   }
   // doctor's hook_runs; the launcher's fast path answers before this runs and is not counted.
