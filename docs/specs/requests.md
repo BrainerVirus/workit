@@ -67,9 +67,10 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
   of it, at the next message or `workit requests`. Only a `config.json` that says `off` erases: with a damaged one nothing is read and nothing is erased.
 - **Without the key** nothing is read either, and what was kept stays until its end: messages and closed requests 14 days, open requests then too, 90 days after their last change. `workit requests`
   says so. Where `<state>/requests` is a link, all is erased at its target, and `--forget` says when it could not. A row whose words are gone reads "(erased)".
-- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds what looks like a secret and no more: the rule "in doubt hold back" is the filter's alone, since the mask is all of Workit's. The mask leaves an ordinary word only after "key", "token" or "pin", and after
-  a colon only in a question that begins so and offers a choice ("API key: per user or per team?"). On 40 neutral texts about keys, pins, passwords and tokens it hides
-  something in 9 (23 before), on the 1,187 titles in 7 (14 before); the filter holds back 32 and 11.
+- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds what looks like a secret and no more: the rule "in doubt hold back" is the filter's alone, since the mask is all of Workit's. The mask goes by what speaks for a value: an assignment, a quote
+  or a word that looks like a secret is masked anywhere; a plain word behind "password" or "pin" only where the sentence hands it over ("the password is hunter"); behind "token" or "key" a plain word stays,
+  since a machine makes those. The password beside a login ("user ana, password hunter") is handed over too. So "the password hunter works" shows its word. Of 112 neutral sentences written after
+  the rule it changes none (39 before), of 1,203 commit titles 2 (7 before).
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.
 
