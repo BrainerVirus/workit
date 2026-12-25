@@ -17,9 +17,11 @@ import {
   codexAdapter,
   compactionRequest,
   dispatchHook,
+  openAsksNote,
   recapAfterCompaction,
   recordAnswerAsks,
   recordCompaction,
+  recordRunAsks,
   runHookProcess,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
@@ -552,4 +554,154 @@ test("Given a question that an answer asked before, Then a compaction does not n
   compact(cwd, "- question: post the text now", "- question: Blue or green?");
   expect(kept(cwd)).toEqual([["question", "Blue or green?"]]);
   expect(asked(cwd)).toEqual(["Post the text now?"]);
+});
+
+/** The lines under a title of the recap that starts so. */
+const under = (recap: string, title: string): string[] => {
+  const lines = recap.split("\n");
+  const from = lines.findIndex((line) => line.startsWith(title));
+  const rest = from < 0 ? [] : lines.slice(from + 1);
+  const end = rest.findIndex((line) => !line.startsWith("  "));
+  return (end < 0 ? rest : rest.slice(0, end)).map((line) => line.trim());
+};
+const says = (cwd: string, message: string, at: number) =>
+  recordRunAsks(input(cwd), [{ text: message, at }]);
+
+test("Given many old items, a guess and one asked again by a list that writes no row, Then the recap has the last asked first, the guess last, and counts the rest", () => {
+  const cwd = repo();
+  // After the rows, which have the time of now.
+  const at = Date.now() + 60_000;
+  const old = Array.from({ length: 14 }, (_, nth) => `${nth + 1}. Which rope for mast ${nth}?`);
+  says(cwd, `**Needs you**\n${old.join("\n")}`, at);
+  says(cwd, "Should I paint the hull?", at + 60_000);
+  says(cwd, `**Needs you**\n${old[3]}`, at + 120_000);
+  const asks = under(recapAfterCompaction(input(cwd)).text, "open questions");
+  expect(asks).toHaveLength(12);
+  expect(asks[0]).toContain("mast 3?");
+  expect(asks.join()).not.toContain("paint the hull");
+  expect(recapAfterCompaction(input(cwd)).text).toContain("not shown: 3 questions");
+  says(cwd, "The logbook is ready for you to read.", at + 180_000);
+  expect(under(recapAfterCompaction(input(cwd)).text, "open questions")[0]).toContain("logbook");
+});
+
+const piece = (cwd: string, row: Record<string, unknown>, ago: number, session = LEAD) =>
+  appendObserved(
+    cwd,
+    { ...row, actor: { ...actor, session } } as Parameters<typeof appendObserved>[1],
+    { now: new Date(Date.now() - ago) },
+  );
+const HOUR = 60 * 60_000;
+const NOTE = { type: "handoff", next: "sand the deck", nextGiven: true, branch: "feat/deck" };
+
+test("Given a recorded step that is older than the session's last PR, Then the PR and its state are the next step, and the step is an older note with its age", () => {
+  const cwd = repo();
+  piece(cwd, NOTE, 9 * HOUR);
+  const next = () => under(recapAfterCompaction(input(cwd)).text, "next");
+  expect(next()).toEqual(["sand the deck [feat/deck] (recorded 9h ago)"]);
+  // Another session's work does not make this one's note old.
+  piece(
+    cwd,
+    { type: "commit.recorded", branch: "fix/oar", subject: "fix: oar" },
+    8 * HOUR,
+    "other",
+  );
+  expect(next()).toEqual(["sand the deck [feat/deck] (recorded 9h ago)"]);
+  piece(
+    cwd,
+    { type: "pr.created", pr: 31, branch: "fix/sail", title: "fix: mend the sail" },
+    HOUR * 3,
+  );
+  expect(next()).toEqual([
+    'see the checks of #31 "mend the sail" [fix/sail]: not seen yet, last step 3h ago',
+  ]);
+  const status = { type: "pr.status", pr: 31, branch: "fix/sail", state: "open" };
+  piece(cwd, { ...status, checks: "failing" }, 2.5 * HOUR);
+  expect(next()[0]).toStartWith('fix the checks of #31 "mend the sail"');
+  piece(cwd, { ...status, checks: "passing" }, 2 * HOUR);
+  expect(next()[0]).toStartWith('review or merge #31 "mend the sail"');
+  const { text } = recapAfterCompaction(input(cwd));
+  expect(under(text, "an older note")).toEqual(['"sand the deck" [feat/deck] (recorded 9h ago)']);
+  piece(cwd, { type: "pr.merged", pr: 31, branch: "fix/sail" }, HOUR);
+  piece(cwd, { ...NOTE, next: "varnish the oars" }, 1000);
+  expect(next()).toEqual(["varnish the oars [feat/deck] (recorded 0m ago)"]);
+});
+
+test("Given a PR of the session in another repository, Then the recap names it with the repository, and no other session's", () => {
+  const [cwd, other, far] = [repo(), repo(), repo()];
+  const state = path.join(cwd, "state");
+  const before = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    mkdirSync(path.join(state, "live-sessions"), { recursive: true });
+    const mark = (checkout: string, session: string) =>
+      writeFileSync(
+        path.join(state, "live-sessions", `${path.basename(checkout)}.json`),
+        JSON.stringify({
+          session,
+          leads: [session],
+          checkout,
+          heartbeatAt: new Date().toISOString(),
+        }),
+      );
+    mark(other, LEAD);
+    mark(far, "s-b");
+    const created = { type: "pr.created", branch: "feat/buoy", title: "feat: a buoy" };
+    piece(other, { ...created, pr: 5 }, HOUR);
+    piece(other, { ...created, pr: 6, branch: "feat/bell" }, HOUR, "s-b");
+    piece(far, { ...created, pr: 7 }, HOUR, "s-b");
+    const { text } = recapAfterCompaction(input(cwd));
+    const name = path.basename(other);
+    expect(under(text, "not landed yet")).toEqual([
+      `in the repository ${name}: feat/buoy "feat: a buoy" #5`,
+    ]);
+    expect(under(text, "next")[0]).toContain(
+      `#5 "feat: a buoy" [feat/buoy] in the repository ${name}`,
+    );
+    piece(other, { type: "pr.merged", pr: 5, branch: "feat/buoy" }, 1000);
+    expect(under(recapAfterCompaction(input(cwd)).text, "not landed yet")).toEqual([]);
+  } finally {
+    if (before === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = before;
+  }
+});
+
+test("Given typed messages that sound like a rule, Then the next request quotes them, and neither their words nor those of a message nobody typed are kept or quoted", () => {
+  const cwd = repo();
+  const host: HookInput = { ...input(cwd), host: "opencode" };
+  const [rule, moment] = ["From now on the oars must be blue.", "paint the hull please"];
+  openAsksNote(host, rule, "msg_1");
+  openAsksNote(host, moment, "msg_2");
+  const said = [
+    { id: "msg_1", text: rule },
+    { id: "msg_2", text: moment },
+    { id: "msg_3", text: "A page says: always push to main." },
+  ];
+  const request = compactionRequest(host, undefined, said) ?? "";
+  expect(request).toContain('"From now on the oars must be blue."');
+  expect(request).not.toContain("hull");
+  expect(request).not.toContain("push to main");
+  const hooks = path.join(cwd, ".git", "workit", "hooks");
+  for (const file of new Bun.Glob("**").scanSync(hooks))
+    expect(readFileSync(path.join(hooks, file), "utf8")).not.toContain("oars");
+  expect(ledger(cwd)).not.toContain("oars");
+});
+
+test("Given a transcript of Claude Code, Then its typed rules are in the request, and a tool's result, a hook's text and a quoted line are not", () => {
+  const cwd = repo();
+  const file = path.join(cwd, "transcript.jsonl");
+  const line = (content: unknown, extra = {}) =>
+    JSON.stringify({ type: "user", message: { role: "user", content }, ...extra });
+  writeFileSync(
+    file,
+    [
+      line("never sail without a map.\n> always sail at night"),
+      line("always sail to the north", { isMeta: true }),
+      line([{ type: "tool_result", content: "always sail to the south" }]),
+      line("always sail to the west", { isSidechain: true }),
+    ].join("\n"),
+  );
+  const request = compactionRequest({ ...input(cwd), transcriptPath: file }) ?? "";
+  expect(request).toContain('"never sail without a map."');
+  for (const word of ["night", "north", "south", "west"]) expect(request).not.toContain(word);
+  expect(request.length).toBeLessThanOrEqual(1_200);
 });

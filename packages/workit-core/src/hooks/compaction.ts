@@ -9,14 +9,16 @@ import path from "node:path";
 import { readCatchUp, type CatchUp } from "../catch-up";
 import { hostLines, recapLines, type HostWork } from "../catch-up-agent";
 import { runningChecks } from "../catch-up-checks";
+import { workedElsewhere } from "../catch-up-elsewhere";
 import { redactProse } from "../forge/redact";
 import { appendHookObserved, str } from "../ledger";
 import { noteRows, sessionAskRows } from "../ledger-queries";
-import { askedIn, quoted, shortId } from "../needs-you";
+import { askedIn, quoted, shortId, surestFirst } from "../needs-you";
 import { currentBranch } from "../git/rev";
 import { askKey, askOf } from "./needs-reader";
 import { freePieces } from "./free-pieces";
-import { cut } from "./needs-you";
+import { rulesToKeep, type Said } from "./needs-rules";
+import { cut, withLastSaid } from "./needs-you";
 import { personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { readRecord, recordRequest, shownRequest } from "./record-lines";
@@ -54,7 +56,7 @@ const read = (
     running: runningChecks,
     until: Date.now() + limitMs,
   });
-  return state.ok ? state.value : null;
+  return state.ok ? { ...state.value, needsYou: withLastSaid(input, state.value.needsYou) } : null;
 };
 
 /** What is saved already, a line each, the newest of each kind in turn: old words, so quoted. */
@@ -62,7 +64,7 @@ const savedLines = (state: CatchUp): string[] => {
   const line = (kind: string, { item, text }: { item?: string; text: string }): string =>
     `${item ? `[${shortId({ item })}] ` : ""}${kind}: "${cut(quoted(text), LISTED_CHARS)}"`;
   const kinds = [
-    state.needsYou.toReversed().map((ask) => line("question", ask)),
+    surestFirst(state.needsYou).map((ask) => line("question", ask)),
     state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
     state.rules.map((rule) => line("rule", rule)),
     state.decisions.map((decision) => line("decision", decision)),
@@ -94,10 +96,12 @@ const newMark = (): string =>
 /**
  * What the host's compaction request has to ask for as well; null for no such
  * session. `room`: the tokens left in the window, where the host says it.
+ * `said`: the user messages of the conversation, where the host hands them over.
  */
 export function compactionRequest(
   input: HookInput,
   room = Number.POSITIVE_INFINITY,
+  said: readonly Said[] = [],
 ): string | null {
   try {
     const at = personSession(input);
@@ -116,8 +120,12 @@ export function compactionRequest(
     const known = savedLines(state);
     const shown = input.host === "claude_code";
     const [request, most] = shown ? [shownRequest, SHOWN_CHARS] : [recordRequest, REQUEST_CHARS];
-    while (known.length && request(mark, known).length > most) known.pop();
-    return request(mark, known);
+    const rules = rulesToKeep(input, at, said, redactProse);
+    const whole = (): string => [request(mark, known), ...rules].join("\n");
+    // The last of the saved entries go first: without them a line may come twice, without a rule it is lost.
+    while (known.length && whole().length > most) known.pop();
+    while (rules.length && whole().length > most) rules.splice(rules.length > 2 ? -1 : 0);
+    return whole();
   } catch {
     return null;
   }
@@ -237,6 +245,15 @@ const freeSlices = (cwd: string, session: string, open: CatchUp["needsYou"]): st
   }
 };
 
+/** The PRs of the session in other repositories; the recap does without them when they cannot be read. */
+const elsewhere = (cwd: string, session: string, until: number) => {
+  try {
+    return workedElsewhere(cwd, session, until);
+  } catch {
+    return [];
+  }
+};
+
 /** Their words are an agent's: a command may hold a secret. */
 const masked = ({ helpers, shells }: HostWork): HostWork => ({
   helpers: helpers.map((each) => ({ ...each, what: redactProse(each.what) })),
@@ -271,6 +288,7 @@ export function recapAfterCompaction(
   const own = host && masked(host);
   const textOf = (lines: readonly string[]): string =>
     lines.length ? [`${RECAP_HEAD}${later ? "the rest, " : ""}${AS_OF}`, ...lines].join("\n") : "";
+  const until = Date.now() + RECAP_MS;
   try {
     // What is open is open whatever its age.
     const state = read(input, at, RECAP_MS, 0);
@@ -279,6 +297,7 @@ export function recapAfterCompaction(
         since: readAsked(askedFile(input, at)).at,
         summary,
         slices: freeSlices(input.cwd, at.session, state.needsYou),
+        elsewhere: elsewhere(input.cwd, at.session, until),
         ...(own ? { host: own } : {}),
       });
       return { text: textOf(lines), whole: true };

@@ -2,8 +2,8 @@
 // that nobody began, else its recorded next step. Facts of the plans and the
 // ledger alone.
 import { redactProse } from "../forge/redact";
-import { lastStep, pieceRows } from "../ledger-queries";
-import { passes, str, type StoredRow } from "../ledger";
+import { lastStep, pieceRows, recentWork } from "../ledger-queries";
+import { ledgerPath, passes, str, type StoredRow } from "../ledger";
 import { quoted, type OpenAsk } from "../needs-you";
 import { resolveStore } from "../store/paths";
 import { cut } from "./needs-you";
@@ -14,6 +14,30 @@ const merged = (row: StoredRow): boolean =>
   (row.type === "pr.merged" ||
     (row.type === "pr.status" && row.state === "merged") ||
     (row.type === "delivery.verified" && row.expect === "merged"));
+
+const LATER: ReadonlySet<string> = new Set(["commit.recorded", "pr.created", "pr.merged"]);
+/** How old a recorded step is, once its session went on with something after it; else nothing. */
+const agedNote = (cwd: string, session: string, { at }: StoredRow): string => {
+  const file = ledgerPath(cwd);
+  const now = Date.now();
+  const read =
+    file.ok &&
+    recentWork(
+      file.value,
+      now,
+      () => Date.parse(at),
+      () => false,
+    );
+  const later =
+    read &&
+    read.ok &&
+    read.value.rows.some(
+      (row) => row.at > at && row.actor.session === session && LATER.has(row.type),
+    );
+  if (!later) return "";
+  const minutes = Math.round((now - Date.parse(at)) / 60_000);
+  return ` (recorded ${minutes < 120 ? `${minutes}m` : `${Math.round(minutes / 60)}h`} ago, and work went on since: is it still open?)`;
+};
 
 /** At most this many are named. */
 const PIECES = 3;
@@ -59,6 +83,8 @@ export const freePieces = (cwd: string, session: string, parked: readonly OpenAs
   const step = lastStep(cwd, session);
   const next = step.ok ? step.value : null;
   return next && !blocks(next.branch ?? "")
-    ? [`the recorded next step "${cut(quoted(redactProse(str(next.next) ?? "")), 120)}"`]
+    ? [
+        `the recorded next step "${cut(quoted(redactProse(str(next.next) ?? "")), 120)}"${agedNote(cwd, session, next)}`,
+      ]
     : [];
 };

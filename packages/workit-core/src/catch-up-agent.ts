@@ -1,14 +1,14 @@
 // The catch-up as an agent reads it, the recap (docs/specs/catch-up.md): the
 // person's facts with their ids, paths and commands, most useful first.
-import type { CatchUp } from "./catch-up";
+import type { CatchUp, Worked } from "./catch-up";
 import type { Checkout } from "./catch-up-checkout";
-import { quoted, shortId } from "./needs-you";
+import { quoted, shortId, surestFirst } from "./needs-you";
 
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
 export type RecapFor = "full" | "compacted" | "brief";
 
-/** `compacted`: at most 1,500 tokens, since ids take many. */
-const MAX_BYTES: Readonly<Record<RecapFor, number>> = { full: 4096, compacted: 4400, brief: 1200 };
+/** `compacted`: at most 1,500 tokens with the line above it, since ids take many. */
+const MAX_BYTES: Readonly<Record<RecapFor, number>> = { full: 4096, compacted: 4300, brief: 1200 };
 
 /** What the host itself says is at work for a session: no summary has to know it. */
 export type HostWork = {
@@ -18,12 +18,13 @@ export type HostWork = {
   shells: { id: string; command: string; what: string }[];
 };
 
-/** After a compaction. `since`: when the summary was asked for; `summary`: its text; `host`: what the host says; `slices`: of the plan, free to begin. */
+/** After a compaction. `since`: when the summary was asked for; `summary`: its text; `host`: what the host says; `slices`: of the plan, free to begin; `elsewhere`: PRs of the session in other repositories, the last touched first. */
 export type Compacted = {
   since?: string;
   summary?: string;
   host?: HostWork;
   slices?: readonly string[];
+  elsewhere?: readonly Worked[];
 };
 /** Entries of a section, and characters of an entry; each step gives up more. */
 const ROOMS = [
@@ -44,6 +45,57 @@ const oneLine = (text: string, max: number): string => {
 const age = (from: string, to: string): string => {
   const minutes = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60_000));
   return minutes < 120 ? `${minutes}m` : `${Math.round(minutes / 60)}h`;
+};
+
+/** How a piece stands, and what follows from that alone. */
+const pieceLine = (piece: Worked, now: string, cut: (text: string) => string): string => {
+  const { at, branch, title, pr, state, checks, repo } = piece;
+  const name = [
+    ...(pr === null ? [] : [`#${pr}`]),
+    ...(title === branch ? [] : [`"${cut(title)}"`]),
+    `[${oneLine(branch, 80)}]`,
+    ...(repo ? [`in the repository ${oneLine(repo, 60)}`] : []),
+  ].join(" ");
+  const last = `last step ${age(at, now)} ago`;
+  if (pr === null) return `go on with ${name}: no PR yet, ${last}`;
+  if (state !== "open") return `${name} is ${state}, ${last}`;
+  if (checks === "failing") return `fix the checks of ${name}: they failed, ${last}`;
+  if (checks === "passing") return `review or merge ${name}: its checks passed, ${last}`;
+  return `see the checks of ${name}: ${checks ?? "not seen yet"}, ${last}`;
+};
+
+/**
+ * The next step from what was done last: how that piece stands, and once it is
+ * over the newest one that is not, else what the newest helper brings, else the
+ * answer that is waited for.
+ */
+const nextFromWork = (
+  { worked, open, now, needsYou }: CatchUp,
+  { elsewhere = [], host }: Compacted,
+  cut: (text: string) => string,
+): string[] => {
+  const [other] = elsewhere;
+  const last = other && other.at > (worked?.at ?? "") ? other : worked;
+  const over = last !== null && last.pr !== null && last.state !== "open";
+  if (last && !over) return [pieceLine(last, now, cut)];
+  const piece = open.find(({ branch }) => branch !== last?.branch);
+  const left = elsewhere.find((each) => each.state === "open");
+  const [helper] = (host?.helpers ?? [])
+    .filter(({ state }) => state === "running")
+    .toSorted((a, b) => b.at - a.at);
+  const ask = surestFirst(needsYou).find(({ via, firm }) => via !== "text" || firm);
+  const then = piece
+    ? `go on with ${piece.pr === null ? "" : `#${piece.pr} `}"${cut(piece.title)}" [${piece.branch}]`
+    : left
+      ? pieceLine(left, now, cut)
+      : helper
+        ? `go on when helper ${helper.id} brings "${cut(helper.what)}"`
+        : ask
+          ? `wait for the user's answer to ${shortId(ask)}`
+          : null;
+  // A PR that was given up is no step, once there is another one.
+  const told = last && !(then && last.state === "closed") ? [pieceLine(last, now, cut)] : [];
+  return [...told, ...(then ? [then] : [])];
 };
 
 const sha = (head: string | null): string => (head ? ` @ ${head.slice(0, 12)}` : "");
@@ -74,7 +126,6 @@ const afterSummary = (state: CatchUp, { since, summary }: Compacted): CatchUp =>
   const { done, trouble } = state;
   return {
     ...state,
-    needsYou: state.needsYou.toReversed(),
     rules: unsaid(state.rules),
     decisions: unsaid(state.decisions),
     noted: unsaid(state.noted),
@@ -150,6 +201,7 @@ const AFTER = [
   ["running", "running checks"],
   ["failed", "failures"],
   ["done", "done"],
+  ["an older", "older next steps"],
 ] as const;
 const rank = ({ title }: Section): number => AFTER.findIndex(([each]) => title.startsWith(each));
 /** What only the host lists. */
@@ -215,9 +267,10 @@ const sections = (
   max: number,
   checkout: Checkout | null,
   use: RecapFor,
-  slices: readonly string[] = [],
+  compacted: Compacted = {},
 ): Section[] => {
   const { now, done, next } = state;
+  const asks = surestFirst(state.needsYou);
   const cut = (text: string): string => oneLine(text, max);
   const all: readonly RecapFor[] = ["full", "compacted", "brief"];
   const full: readonly RecapFor[] = ["full"];
@@ -237,10 +290,12 @@ const sections = (
       "next",
       next
         ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
-        : state.ready.map(
-            ({ pr, title, branch }) =>
-              `ready to merge: #${pr} ${cut(title)}${on(branch)}: workit pr status --pr ${pr}`,
-          ),
+        : state.ready.length || !state.session
+          ? state.ready.map(
+              ({ pr, title, branch }) =>
+                `ready to merge: #${pr} ${cut(title)}${on(branch)}: workit pr status --pr ${pr}`,
+            )
+          : nextFromWork(state, compacted, cut),
       full,
     ),
     section(
@@ -248,14 +303,23 @@ const sections = (
       [
         ...(next
           ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
-          : []),
-        ...slices,
+          : nextFromWork(state, compacted, cut)),
+        ...(compacted.slices ?? []),
       ],
       ["compacted"],
     ),
     section(
+      "an older note on the next step, from before the last work",
+      state.olderNext
+        ? [
+            `"${cut(state.olderNext.text)}"${on(state.olderNext.branch)} (recorded ${age(state.olderNext.at, now)} ago)`,
+          ]
+        : [],
+      ["full", "compacted"],
+    ),
+    section(
       "open questions to the person",
-      state.needsYou.map(
+      asks.map(
         (ask) =>
           `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
       ),
@@ -264,10 +328,19 @@ const sections = (
     ),
     section(
       "not landed yet, as far as Workit saw",
-      state.open.map(
-        ({ branch, title, pr, checks, worktree }) =>
-          `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
-      ),
+      [
+        ...state.open.map(
+          ({ branch, title, pr, checks, worktree }) =>
+            `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
+        ),
+        ...(compacted.elsewhere ?? []).flatMap(({ repo, branch, title, pr, checks, state: at }) =>
+          at === "open"
+            ? [
+                `in the repository ${oneLine(repo ?? "", 60)}: ${branch}${title === branch ? "" : ` "${cut(title)}"`} #${pr}${checks ? ` checks ${checks}` : ""}`,
+              ]
+            : [],
+        ),
+      ],
       ["compacted"],
     ),
     section(
@@ -355,7 +428,7 @@ export const recapLines = (
   if (use === "compacted")
     return fitted(
       (letters) => [
-        ...sections(shown, letters, checkout, use, compacted.slices),
+        ...sections(shown, letters, checkout, use, compacted),
         ...(compacted.host ? hostSections(compacted.host, letters, state.now) : []),
       ],
       shown.needsYou.length || (state.session && shown.noted.length) ? [done] : [],

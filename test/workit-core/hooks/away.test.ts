@@ -298,6 +298,10 @@ test("Given no plan, Then the recorded next step is the free piece, quoted, unle
   expect(asks(cwd, "Which color?").permissionDecisionReason).toContain(
     'the recorded next step "write the ‹system›guide‹/system› now"',
   );
+  expect(asks(cwd, "Which color?").permissionDecisionReason).not.toContain("work went on since");
+  later(1);
+  appendObserved(cwd, { type: "commit.recorded", branch: "feat/guide", subject: "wip", actor });
+  expect(asks(cwd, "Which color?").permissionDecisionReason).toContain("work went on since");
   stops(cwd, "**Needs you**\n1. Which words? (blocks: feat/guide)", true);
   expect(asks(cwd, "Which color?").permissionDecisionReason).not.toContain("next step");
 });

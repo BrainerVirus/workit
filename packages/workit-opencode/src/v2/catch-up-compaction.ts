@@ -117,7 +117,12 @@ export const createCompactions = (root: string) => {
     },
     /** Asks for the lines behind the last message; the host's own request follows it (2.6.7). */
     ask: (session: Session, messages: unknown[] | undefined, room?: number): void => {
-      const text = messages?.length ? compactionRequest(input(session), room) : null;
+      const said = ((messages ?? []) as Message[]).flatMap((message) =>
+        message.role === "user" && typeof message.id === "string"
+          ? [{ id: message.id, text: textOf(message) }]
+          : [],
+      );
+      const text = messages?.length ? compactionRequest(input(session), room, said) : null;
       if (text) messages?.push({ role: "user", content: [{ type: "text", text }] });
     },
     ended: (session: Session, summary: string, own: boolean): void => {

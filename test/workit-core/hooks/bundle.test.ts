@@ -312,7 +312,11 @@ const HOOK_ENTRIES = [
 // plus 2 KiB.
 // All five (#1369, #1371, #1373, #1372 and #1375, 2026-12-24, Bun 1.4.5) together take Claude Code's bundle,
 // now the largest, to 806,906 B and core run to 793,332 B. The ceiling is the largest plus 2 KiB.
-const BUDGET = 808_954;
+// Nothing that was asked goes missing (2026-12-25, Bun 1.4.5): the lists that a sentence announces and the
+// steps that are no question (hooks/needs-reader.ts), the next step from the last work, the PRs of other
+// repositories (catch-up-elsewhere.ts) and the typed rules (hooks/needs-rules.ts) take Claude Code's bundle from
+// 806,906 B to 819,798 B (+12,892 B). The ceiling is that plus 2 KiB.
+const BUDGET = 821_884;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");
