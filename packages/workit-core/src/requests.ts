@@ -1,9 +1,13 @@
 // What the person asked for (docs/specs/requests.md): the `request.*` ledger rows,
 // and what is open, worked out from them at each read. The hooks write the rows
 // (hooks/requests.ts); `workit requests` shows them and drops one with `--drop`.
+import fs from "node:fs";
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
 import { requestsSaid, requestsSetting } from "./core/config";
 import { requestRows } from "./ledger-queries";
+import type { HookInput } from "./hooks/protocol";
+import { limitIsOver } from "./hooks/requests-ask";
+import { sessionMarkerFile } from "./hooks/session-marker";
 import {
   eraseRequest,
   messageWords,
@@ -267,26 +271,67 @@ const FAILURES: Readonly<Record<ReadingFailure, string>> = {
 /** Longer than a reading may take, the host's own answers before it included. */
 const READING_MS = 60_000;
 
-/** What the last readings say when they gave nothing; null when the last one was read. */
-const failing = (rows: readonly StoredRow[]): string | null => {
-  const last = rows.filter((row) => row.type === "request.read").slice(-3);
-  const why = last.at(-1)?.how === "failed" ? String(last.at(-1)?.why) : null;
-  if (why === null) return null;
-  const said = Object.hasOwn(FAILURES, why) ? `: ${FAILURES[why as ReadingFailure]}` : "";
-  const all = last.length === 3 && last.every((row) => row.how === "failed");
-  return `the last ${all ? "3 readings" : "reading"} failed (${why})${said}; a message is tried again at the next one, 3 times at most`;
+/** Whose turn it is to read in a session: the file is there for as long as a reading goes on. */
+export const claimFile = (
+  at: Pick<HookInput, "host" | "cwd">,
+  session: string,
+  store?: string,
+): string => `${sessionMarkerFile(at as HookInput, session, store)}.requests`;
+
+/** `live`: a reading goes on; `dead`: its reader ended without a word; null: there is none. */
+export const claimState = (file: string): "live" | "dead" | null => {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  return Date.now() - stat.mtimeMs > READING_MS ? "dead" : "live";
 };
 
-/** A reading that ended without a word, or never: a message waits for longer than one takes. */
-const stuck = (rows: readonly StoredRow[], dir: string): string | null => {
+/** What the last readings say when they gave nothing, while that still counts for the message of the last one. */
+const failing = (rows: readonly StoredRow[], messages: readonly ReadMessage[]): string | null => {
+  const last = rows.filter((row) => row.type === "request.read").slice(-3);
+  const why = last.at(-1)?.how === "failed" ? String(last.at(-1)?.why) : null;
+  // Read by another one, taken back or a day old: nothing is left of it.
+  const own = messages.find(
+    ({ message, how, at }) =>
+      message === last.at(-1)?.message &&
+      (how === "waiting" || (how === "failed" && Date.now() - Date.parse(at) < WAIT_MAX_MS)),
+  );
+  if (why === null || !own) return null;
+  const said = Object.hasOwn(FAILURES, why) ? `: ${FAILURES[why as ReadingFailure]}` : "";
+  const all = last.length === 3 && last.every((row) => row.how === "failed");
+  return `the last ${all ? "3 readings" : "reading"} failed (${why})${said}; ${
+    own.how === "waiting"
+      ? `a message is tried again at the next one, ${MAX_TRIES} times at most`
+      : `the message was tried ${MAX_TRIES} times and is not tried again`
+  }`;
+};
+
+/** A message that waits for longer than a reading takes, and what it waits for. */
+const stuck = (
+  cwd: string,
+  rows: readonly StoredRow[],
+  messages: readonly ReadMessage[],
+): string | null => {
   const tried = new Set(rows.flatMap((row) => (row.type === "request.read" ? [row.message] : [])));
-  const waits = messagesIn(rows, dir).find(
+  const waits = messages.find(
     ({ message, how, at }) =>
       how === "waiting" && !tried.has(message) && Date.now() - Date.parse(at) > READING_MS,
   );
-  return waits
-    ? `a message waits since ${new Date(waits.at).toTimeString().slice(0, 5)} and its reading never ended; it is tried again at the next message`
+  if (!waits) return null;
+  const since = new Date(waits.at).toTimeString().slice(0, 5);
+  const { host, session } = waits;
+  const claim = session
+    ? claimState(claimFile({ host: host as HookInput["host"], cwd }, session))
     : null;
+  // A session's messages are read in order.
+  const isFirst =
+    waits === messages.find((each) => each.session === session && each.how === "waiting");
+  if (claim === "live")
+    return isFirst
+      ? `the message of ${since} is being read now`
+      : `a message waits since ${since} behind one that is being read now`;
+  return claim === "dead" && isFirst
+    ? `a message waits since ${since} and its reading never ended; it is tried again at the next message`
+    : `a message waits since ${since}; it is read at the next message`;
 };
 
 /** Each reason why nothing, or not everything, is read now; empty when all is well. */
@@ -310,9 +355,12 @@ export const whyNotRead = (
   const rows = requestRows(cwd);
   const all = rows.ok ? rows.value : [];
   const bound = readingBound(all);
-  const hosts = unreadHosts(dir);
+  const hosts = unreadHosts(dir).filter(({ why }) => !limitIsOver(why));
+  const messages = messagesIn(all, dir);
   // One reason is enough: what waits behind it needs none of its own.
-  const last = bound ? null : (failing(all) ?? (hosts.length ? null : stuck(all, dir)));
+  const last = bound
+    ? null
+    : (failing(all, messages) ?? (hosts.length ? null : stuck(cwd, all, messages)));
   return [
     ...(rows.ok ? [] : [`nothing is read: ${rows.error}`]),
     ...hosts.map(

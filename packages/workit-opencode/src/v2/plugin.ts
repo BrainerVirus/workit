@@ -183,7 +183,7 @@ const resultContent = (value: unknown): { content: string } => ({
   content: JSON.stringify(value, null, 2),
 });
 
-const setup = async (ctx: Context): Promise<() => void> => {
+const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   const root = ctx.location.directory;
   const sourceMarker = markSourcesLoaded(pluginSourceFiles);
   let staleSourcesWarned = false;
@@ -691,18 +691,20 @@ const setup = async (ctx: Context): Promise<() => void> => {
   });
   const generate = generateIn(ctx);
   /** A session on the default model names none: that of its last answer, before one the host's default. */
-  const modelInUse = async (sessionID: string) => {
+  const modelInUse = async (sessionID: string, gone: AbortSignal) => {
+    if (gone.aborted) return undefined;
     const messages = await ctx.session.context({ sessionID });
     const answer = messages.findLast((message) => message.type === "assistant");
+    if (!answer?.model && gone.aborted) return undefined;
     const model = answer?.model ?? (await ctx.model.default()).data;
     return model ? { id: model.id, providerID: model.providerID } : undefined;
   };
   const requests = createRequests(root, {
-    session: async (sessionID) => {
+    session: async (sessionID, gone) => {
       const session = await sessionFacts(ctx, sessionID);
       if (!session) throw new Error("the host does not tell about the session");
       if (!sameWorkspace(root, session.directory)) return null;
-      return { ...session, model: session.model ?? (await modelInUse(sessionID)) };
+      return { ...session, model: session.model ?? (await modelInUse(sessionID, gone)) };
     },
     models: async () => (await ctx.model.list()).data,
     answerBefore: async (sessionID, messageID) => {
@@ -894,12 +896,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
   })();
   void breaks.resume();
   void nextModel.resume();
-  return () => {
+  return async () => {
     subscription.abort();
     breaks.stop();
     nextModel.stop();
-    requests.stop();
+    const kept = requests.stop();
     stopRoleAgents();
+    await kept;
   };
 };
 

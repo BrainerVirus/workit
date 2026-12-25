@@ -12,6 +12,8 @@ import { asksForSecret, redactProse, talksOfSecret } from "../forge/redact";
 import { appendHookObserved, type StoredRow } from "../ledger";
 import { requestRows } from "../ledger-queries";
 import {
+  claimFile,
+  claimState,
   messagesIn,
   readingBound,
   requestsIn,
@@ -35,7 +37,6 @@ import { cut } from "./needs-you";
 import { personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { COMMAND } from "./requests-mod";
-import { sessionMarkerFile } from "./session-marker";
 import { ownWords } from "./skill-nudge";
 
 /** The cheap model of a provider, where one is known. Any other provider needs `requestsModels`. */
@@ -82,8 +83,6 @@ const WORDS_MAX = 300;
 const LINES_MAX = 12;
 /** How long an adapter waits for the small model. */
 export const REQUEST_TIMEOUT_MS = 30_000;
-/** Longer than an answer may take: a reader that died does not keep the others out. */
-const CLAIM_MS = 2 * REQUEST_TIMEOUT_MS;
 
 const PASTED = "[pasted text]";
 const FENCE = /^[ \t]*(```+|~~~+)[^]*?(?:^[ \t]*\1[^\n]*$|$(?![^]))/gmu;
@@ -132,7 +131,7 @@ export function markUnread(input: HookInput, why: string | null): void {
   }
 }
 
-const NOT_WRITTEN = "the ledger takes no row";
+const NOT_WRITTEN = "the ledger cannot be written";
 const NOT_READABLE = "the ledger cannot be read";
 
 /** Whether the message may hold a secret: by its words, by what the agent asked for, or by the message before. */
@@ -232,16 +231,45 @@ const settle = (input: HookInput, dir: string): void => {
 /** One message for the small model. */
 export type RequestReading = { message: string; system: string; prompt: string };
 
-const claimFile = (input: HookInput, { session, store }: PersonSession): string =>
-  `${sessionMarkerFile(input, session, store)}.requests`;
+/**
+ * The readings that the ledger took no row for, by store: they count for every
+ * bound as its own rows do, for as long as this process lives.
+ */
+const unwritten = new Map<string, StoredRow[]>();
+const COUNTED_MS = 86_400_000;
+
+const withUnwritten = (rows: readonly StoredRow[], store: string): readonly StoredRow[] => {
+  const more = unwritten.get(store);
+  return more ? [...rows, ...more] : rows;
+};
+
+/** The ledger takes rows again: a message may be tried anew, the calls still count. */
+const writtenAgain = (store: string): void => {
+  const rows = unwritten.get(store);
+  if (rows)
+    unwritten.set(
+      store,
+      rows.map((row) => ({ ...row, message: null })),
+    );
+};
 
 /** The reading of `message` gave nothing: its row says why, or where the ledger takes none, the file beside the words. */
 const failed = (input: HookInput, message: string, why: ReadingFailure): void => {
+  const at = personSession(input);
+  const row = { type: "request.read", message, how: "failed", why };
   try {
-    const at = personSession(input);
-    if (at && write(input, at, { type: "request.read", message, how: "failed", why })) return;
+    if (at && write(input, at, row)) return writtenAgain(at.store);
   } catch {
-    // Said below.
+    // Counted and said below.
+  }
+  if (at) {
+    const now = Date.now();
+    const recent = (unwritten.get(at.store) ?? []).filter(
+      (each) => now - Date.parse(each.at) < COUNTED_MS,
+    );
+    const actor = { host: input.host, session: at.session, agentId: null };
+    const counted = { ...row, actor, at: new Date(now).toISOString() } as unknown as StoredRow;
+    unwritten.set(at.store, [...recent, counted]);
   }
   markUnread(input, NOT_WRITTEN);
 };
@@ -249,12 +277,12 @@ const failed = (input: HookInput, message: string, why: ReadingFailure): void =>
 /** One reader per session, over all processes: so each message is read once, in order. */
 const claim = (file: string): boolean => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const stat = fs.statSync(file, { throwIfNoEntry: false });
-  if (stat && Date.now() - stat.mtimeMs > CLAIM_MS) fs.rmSync(file, { force: true });
+  if (claimState(file) === "dead") fs.rmSync(file, { force: true });
   try {
     fs.closeSync(fs.openSync(file, "wx"));
     return true;
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     return false;
   }
 };
@@ -310,17 +338,20 @@ export function nextRequestReading(
   try {
     const at = requestsSetting().mode === "off" ? null : personSession(input);
     if (!at) return null;
-    const file = claimFile(input, at);
+    const file = claimFile(input, at.session, at.store);
     if (!claim(file)) return null;
     claimed = file;
     const rows = requestRows(input.cwd);
-    const [next] =
-      rows.ok && !readingBound(rows.value, at.session)
-        ? messagesIn(rows.value, wordsAt(at.store)).filter(
-            ({ session, how }) => session === at.session && how === "waiting",
-          )
-        : [];
+    const all = rows.ok ? withUnwritten(rows.value, at.store) : [];
+    const next = readingBound(all, at.session)
+      ? undefined
+      : messagesIn(all, wordsAt(at.store)).find(
+          ({ session, how }) => session === at.session && how === "waiting",
+        );
     if (!rows.ok) markUnread(input, NOT_READABLE);
+    // The rows alone do not show why this one is left.
+    else if (!next && unwritten.get(at.store)?.some(({ message }) => message !== null))
+      markUnread(input, NOT_WRITTEN);
     if (!rows.ok || !next?.text) {
       fs.rmSync(file, { force: true });
       return null;
@@ -332,7 +363,8 @@ export function nextRequestReading(
     return { message, system: REQUESTS_SYSTEM, prompt };
   } catch {
     if (begun) failed(input, begun, "broken");
-    else markUnread(input, "a reading could not begin");
+    // Beside the ledger not even an empty file can be made.
+    else markUnread(input, claimed ? "a reading could not begin" : NOT_WRITTEN);
     if (claimed) fs.rmSync(claimed, { force: true });
     return null;
   }
@@ -343,11 +375,13 @@ export function waitsUnread(input: HookInput): boolean {
   try {
     const at = requestsSetting().mode === "off" ? null : personSession(input);
     const rows = at && requestRows(input.cwd);
-    if (!at || !rows?.ok || readingBound(rows.value, at.session)) return false;
+    if (!at || !rows?.ok) return false;
+    const all = withUnwritten(rows.value, at.store);
+    if (readingBound(all, at.session)) return false;
     const tried = new Set(
       rows.value.flatMap((row) => (row.type === "request.read" ? [row.message] : [])),
     );
-    return messagesIn(rows.value, wordsAt(at.store)).some(
+    return messagesIn(all, wordsAt(at.store)).some(
       ({ session, how, message }) =>
         session === at.session && how === "waiting" && !tried.has(message),
     );
@@ -488,7 +522,7 @@ export function takeRequests(
   try {
     const at = personSession(input);
     if (!at) return false;
-    file = claimFile(input, at);
+    file = claimFile(input, at.session, at.store);
     if ("failed" in result) {
       failed(input, message, result.failed);
       return false;
@@ -517,6 +551,7 @@ export function takeRequests(
     const { refused } = read;
     const row = { type: "request.read", message, how: "read", ...(refused ? { refused } : {}) };
     if (!write(input, at, row)) throw new Error(NOT_WRITTEN);
+    writtenAgain(at.store);
     return true;
   } catch {
     failed(input, message, "broken");
