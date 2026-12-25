@@ -10,7 +10,7 @@ import type { RunningItem, RunningReader } from "./catch-up-checks";
 import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
-import { redactProse, redactText } from "./forge/redact";
+import { redactDeep, redactProse, redactText } from "./forge/redact";
 import { GIT_TIMEOUTS } from "./git/rev";
 import {
   STRONG_RESULTS,
@@ -120,10 +120,9 @@ const iso = (at: number): string => new Date(at).toISOString();
  * No secret gets out of the state, also none of an old row: the person's text,
  * the panel, the notices, the recap and `--json` are all made from it. An
  * agent's sentences lose more than a title or a name, in which "token refresh"
- * is no secret.
+ * is no secret: those, branches and addresses go through `redactDeep` at the end.
  */
 const prose = (text: string | null): string | null => text && redactProse(text);
-const title = (text: string | null): string | null => text && redactText(text);
 
 const byCli = (row: StoredRow): boolean => row.observer === "workit_cli";
 
@@ -531,7 +530,7 @@ const build = (
   /** A piece in words; the branch's name is the last way. */
   const nameOf = (branch: string): string => {
     const of = byBranch.get(branch) ?? [];
-    const named = title(str(of.findLast((row) => str(row.title))?.title));
+    const named = redactText(str(of.findLast((row) => str(row.title))?.title) ?? "");
     if (named) return readTitle({ title: named, branch, pr: 0 }).text;
     return pieceName(branch) ?? branch;
   };
@@ -541,7 +540,6 @@ const build = (
     .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,
-      name: redactText(item.name),
       title: item.branch && !TRUNK.test(item.branch) ? nameOf(item.branch) : null,
     }));
   const inHand = (branch: string): boolean => running.some((item) => item.branch === branch);
@@ -567,7 +565,7 @@ const build = (
     ...live.flatMap((each) => (each.kind === "check" ? [{ from: ms(each.since), to: now }] : [])),
   ];
   const work = absence && workIn(ends, absence, busy, stops);
-  return {
+  return redactDeep<CatchUp>({
     view: session ? "session" : "repository",
     session,
     now: iso(now),
@@ -591,15 +589,13 @@ const build = (
         .filter(({ at }) => counted(at))
         .map((each) => ({
           ...each,
-          title: title(each.title),
-          branch: title(each.branch),
           isNew: isNew(each.at),
         })),
       released: rows.flatMap((row) =>
         row.type === "released" && counted(row.at) && str(row.tag)
           ? [
               {
-                tag: redactText(String(row.tag)),
+                tag: String(row.tag),
                 at: row.at,
                 head: str(row.head),
                 isNew: isNew(row.at),
@@ -621,7 +617,6 @@ const build = (
       )
       .map((each) => ({
         ...each,
-        name: redactText(each.name),
         title: TRUNK.test(each.branch) ? each.branch : nameOf(each.branch),
         inHand: inHand(each.branch),
       })),
@@ -636,7 +631,7 @@ const build = (
       .flatMap((row) =>
         noteOf(row, row.what, row.why).map((note) => ({
           ...note,
-          undo: title(str(row.undo)) ?? "",
+          undo: str(row.undo) ?? "",
           isNew:
             here === null ? left === null || sinceLeft(row.at) : isNew(row.at) || sinceLeft(row.at),
         })),
@@ -662,7 +657,7 @@ const build = (
       .toReversed()
       .flatMap((row) => noteOf(row, row.what, row.why)),
     prs: prFactsIn(read.rows),
-  };
+  });
 };
 
 /** What waits for the person, of `session` or of all. */

@@ -28,12 +28,16 @@ const FILL_UP = 0.24;
 const NO_WORD = 0.3;
 /** Opened after this, it asks for the newest. */
 const OLD = 30;
+/** What came just now is not asked for again. */
+const FRESH = 2;
 
 /** A server part that does not answer at the start is asked so many times, so far apart. */
 const TRIES = 4;
 const AGAIN = 5;
-/** So often it looks whether a card is still in the message, only while there is one. */
-const WATCH = 2;
+/** A message box that is empty for a moment only, while a session comes, says nothing about its cards. */
+const SETTLES = 0.5;
+/** So long the tabs are drawn above the light that goes by under them. */
+const LIFT = 0.5;
 
 /** How long a text stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
@@ -82,6 +86,8 @@ const WORDS = [
   "reply",
   "takeBack",
   "settled",
+  "held",
+  "copy",
   "comment",
   "attach",
   "mine",
@@ -103,13 +109,13 @@ const readPanel = (metadata) => {
   return known ? data : null;
 };
 
-/** A link to a page of the repository's own forge, or null: nothing else is ever opened. */
-const linkOf = ({ link }, { forge }) =>
+/** A link to a page of a host that the data allow, or null: nothing else is ever opened. */
+const HOST = /^https?:\/\/[^\s\\@/]+\/$/iu;
+const linkOf = ({ link }, { hosts }) =>
   isText(link?.label) &&
   isText(link.url) &&
-  isText(forge) &&
-  /^https?:\/\/[^\s\\@/]+\/$/iu.test(forge) &&
-  link.url.startsWith(forge) &&
+  Array.isArray(hosts) &&
+  hosts.some((host) => isText(host) && HOST.test(host) && link.url.startsWith(host)) &&
   !/[\s\\@]/u.test(link.url)
     ? link
     : null;
@@ -149,6 +155,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const seen = Store.Memory("seen", []);
   /** Saved with the app: small or not, it stays as the person left it. */
   const small = Store.Value("small", false);
+  /** What of a session's panel is in its message, by item: also after another session, or a restart. */
+  const marks = Store.SessionValue("given", {});
   const changed = ctx.CreateSignal();
   const still = () => App.ReducedMotion();
   let windowHeight = 800;
@@ -185,13 +193,14 @@ module.exports = plugin.defineWindow((ctx) => {
   // show each time it is opened, and when a turn in it ends, as long as it has no
   // bar. The server part may not be there yet.
   let shownNow;
+  let retry = null;
   const seek = async (sessionId, left = TRIES) => {
     const data = await ask(sessionId, true).catch(() => null);
     if (open.Get()[sessionId]) return;
     if (data && !isEmpty(data)) {
       const now = Date.now();
       put(sessionId, { ...data, id: `back-${now}`, since: now });
-    } else if (!data && left > 1) task.delay(AGAIN, () => void seek(sessionId, left - 1));
+    } else if (!data && left > 1 && sessionId === shownNow) retry = task.delay(AGAIN, () => void seek(sessionId, left - 1));
   };
   const busy = {};
   Sessions.Changed.Connect(async ({ id, busy: works }) => {
@@ -202,15 +211,36 @@ module.exports = plugin.defineWindow((ctx) => {
     // Nothing was there until now; another session is asked for when it is opened.
     else if (id === shownNow && Composer.Active()) await seek(id, 1);
   });
+  /** A session comes on the screen, also from another page: what is new there shows at once. */
+  const visit = (sessionId) => {
+    if (sessionId === shownNow) return;
+    shownNow = sessionId;
+    if (retry) task.cancel(retry);
+    retry = null;
+    for (const card of Object.values(cards)) card.sure = false;
+    if (!sessionId) return;
+    const data = open.Get()[sessionId];
+    if (!data) void seek(sessionId);
+    else if (Date.now() - data.since > FRESH * 1000) void renew(sessionId);
+    if (Object.keys(cards).length > 0) task.delay(SETTLES, tidy);
+  };
+  App.RouteChanged.Connect((route) => visit(route?.kind === "session" ? route.sessionId : undefined));
   const look = (sessionId) => {
     if (Date.now() - open.Get()[sessionId].since > OLD * 1000) void renew(sessionId);
   };
 
-  // What of a panel is in the message now, by item: the card's id, and the item
-  // itself, for one that is answered elsewhere meanwhile.
-  const given = {};
+  // The app's own card of a mark, as long as the session stays on the screen: after
+  // another page the app gives its cards new ids and tells them nobody.
+  const cards = {};
   const keyOf = (sessionId, item) => `${sessionId}\n${item}`;
-  const isAgreed = (sessionId, item) => given[keyOf(sessionId, item)]?.main === true;
+  const marksOf = (sessionId) => (sessionId ? (marks.Get(sessionId) ?? {}) : {});
+  const unmark = (sessionId, items) => {
+    const left = Object.entries(marksOf(sessionId)).filter(([item]) => !items.includes(item));
+    for (const item of items) delete cards[keyOf(sessionId, item)];
+    marks.Set(sessionId, Object.fromEntries(left));
+    changed.Fire();
+  };
+  const isAgreed = (sessionId, item) => marksOf(sessionId)[item]?.main === true;
   /**
    * The tabs as they are drawn: a question that was agreed to stays, but no more
    * in the count and the texts; one that is no longer in the data stays as long
@@ -219,10 +249,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const openTabs = ({ tabs, words }, sessionId) =>
     tabs.map((tab) => {
       const has = (id) => tab.items.some((item) => item.id === id);
-      const settled = Object.entries(given)
-        .filter(([key, { tab: of, item }]) =>
-          of === tab.id && key === keyOf(sessionId, item.id) && !has(item.id))
-        .map(([, { item }]) => ({ ...item, note: words.settled, meta: undefined, struck: true, settled: true }));
+      const settled = Object.values(marksOf(sessionId))
+        .filter(({ tab: of, item }) => of === tab.id && !has(item.id))
+        .map(({ item }) => ({ ...item, note: words.settled, meta: undefined, struck: true, settled: true }));
       const agreed = tab.items.filter(({ id }) => isAgreed(sessionId, id)).length;
       if (agreed + settled.length === 0) return tab;
       return {
@@ -233,31 +262,48 @@ module.exports = plugin.defineWindow((ctx) => {
         ...(tab.first > 0 ? { first: tab.first + settled.length } : {}),
       };
     });
-  // No event tells that the person took a card out of the message, but the app
-  // changes nothing on one that is gone, and says so. It knows only the cards of
-  // the session on the screen.
-  let watch = null;
+  // No event tells that the person took a card out of the message. The app changes
+  // nothing on a card that is gone, and says so: it is asked when the pointer comes
+  // to the panel, since each question costs a frame. An id that the app does not
+  // know after another page says nothing: that card is there until the message is
+  // sent, or empty.
   const tidy = () => {
-    watch = null;
-    const keys = Object.keys(given);
-    const here = Composer.Active() && Sessions.Routed()?.id === shownNow;
-    const gone = keys.filter((key) =>
-      here && key.startsWith(keyOf(shownNow, "")) && Composer.UpdateAttachment(given[key].card, {}) === false);
-    for (const key of gone) delete given[key];
-    if (gone.length > 0) changed.Fire();
-    if (keys.length > gone.length) watch = task.delay(WATCH, tidy);
+    if (!shownNow || !Composer.Active() || Sessions.Routed()?.id !== shownNow) return;
+    const gone = [];
+    let lost = false;
+    for (const item of Object.keys(marksOf(shownNow))) {
+      const card = cards[keyOf(shownNow, item)];
+      if (!card) continue;
+      if (Composer.UpdateAttachment(card.id, {}) !== false) card.sure = true;
+      else if (card.sure) gone.push(item);
+      else {
+        delete cards[keyOf(shownNow, item)];
+        lost = true;
+      }
+    }
+    if (gone.length > 0) unmark(shownNow, gone);
+    else if (lost) changed.Fire();
+  };
+  let emptying = false;
+  /** An empty message box has no card any more. */
+  const emptied = (sessionId) => {
+    if (emptying) return;
+    emptying = true;
+    task.delay(SETTLES, () => {
+      emptying = false;
+      if (Sessions.Routed()?.id === sessionId && Composer.Active() && Composer.IsEmpty())
+        unmark(sessionId, Object.keys(marksOf(sessionId)));
+    });
   };
   Composer.Submitted.Connect(({ sessionId }) => {
+    if (!sessionId) return;
     const data = open.Get()[sessionId];
-    if (!data) return;
-    const tabs = openTabs(data, sessionId).map((tab) => ({
+    const tabs = data && openTabs(data, sessionId).map((tab) => ({
       ...tab,
       items: tab.items.filter(({ id, settled }) => !settled && !isAgreed(sessionId, id)),
     }));
-    for (const key of Object.keys(given))
-      if (key.startsWith(keyOf(sessionId, ""))) delete given[key];
-    put(sessionId, { ...data, tabs });
-    changed.Fire();
+    if (tabs) put(sessionId, { ...data, tabs });
+    unmark(sessionId, Object.keys(marksOf(sessionId)));
   });
 
   const command = COMMAND[App.Locale().slice(0, 2)] ?? COMMAND.en;
@@ -562,8 +608,9 @@ module.exports = plugin.defineWindow((ctx) => {
         { kind: "rect", rect: [7.4, 4.6, 1.2, 4.2] },
         { kind: "rect", rect: [7.4, 10, 1.2, 1.2] },
       );
-    if (sign === "open") return drawnSign("icon-weaker");
-    return ui.box({ w: 16, h: 16, shrink: false });
+    if (sign === "none") return ui.box({ w: 16, h: 16, shrink: false });
+    // Open, and one that this file does not know.
+    return drawnSign("icon-weaker");
   };
 
   // An item is quoted as a whole. The app's quote card takes no comment from a
@@ -584,30 +631,32 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** Into the message, never sent: the item, and under it what the button says. */
   const give = (sessionId, item, { label, card: name, say, main }, words) => {
-    const card = attach(`${item.text}\n${say}`, `${name ?? label} · ${words.from}`);
-    if (!card) return;
-    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => items.some(({ id }) => id === item.id));
-    const own = { card, main: main === true, part: still() ? 1 : 0, item, tab };
-    given[keyOf(sessionId, item.id)] = own;
-    watch ??= task.delay(WATCH, tidy);
+    // Never twice, whatever became of its card.
+    if (marksOf(sessionId)[item.id]) return;
+    const id = attach(`${item.text}\n${say}`, `${name ?? label} · ${words.from}`);
+    if (!id) return;
+    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => items.some((each) => each.id === item.id));
+    const card = { id, sure: true, part: still() ? 1 : 0 };
+    cards[keyOf(sessionId, item.id)] = card;
+    marks.Set(sessionId, { ...marksOf(sessionId), [item.id]: { main: main === true, item, tab } });
     if (!still())
       frames(
         FILL_UP,
         (part) => {
-          own.part = part;
+          card.part = part;
         },
         () => {
-          own.part = 1;
+          card.part = 1;
         },
       );
     changed.Fire();
     Composer.Focus();
   };
   const takeBack = (sessionId, item) => {
-    const key = keyOf(sessionId, item.id);
-    Composer.DetachAttachment(given[key].card);
-    delete given[key];
-    changed.Fire();
+    const card = cards[keyOf(sessionId, item.id)];
+    // Not taken out: gone by hand, or the app gave it another id meanwhile.
+    if (!Composer.DetachAttachment(card.id) && !card.sure) return tidy();
+    unmark(sessionId, [item.id]);
   };
   ctx.AddPopover({
     id: "quote",
@@ -700,6 +749,8 @@ module.exports = plugin.defineWindow((ctx) => {
   /** What can be done with an item: its own buttons and a reply, or only a sign for a reply. */
   const actsOf = (view, item, data, sessionId, mark) => {
     const { words } = data;
+    // Without its id only the person can take a card out.
+    if (mark && !cards[keyOf(sessionId, item.id)]) return null;
     if (mark)
       return ui.button({
         key: "back",
@@ -757,13 +808,31 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   const WORDS_OF = { size: 13, lineHeight: 16, wrap: true, selectable: true };
+  /** What has places to break at is not selected, or they would be copied too: a button copies it clean. */
+  const inks = (text) => (breakable(text) === text ? WORDS_OF : { ...WORDS_OF, selectable: false });
+  const copyOf = (view, item, words) =>
+    [item.text, item.note].some((text) => text && breakable(text) !== text)
+      ? ui.iconButton({
+          key: `copy-${item.id}`,
+          icon: "copy",
+          size: "small",
+          my: -4,
+          label: words.copy,
+          help: words.copy,
+          revealOnHover: true,
+          onPress: view.Handler(() =>
+            ctx.GetService("System").CopyText([item.text, item.note].filter(Boolean).join("\n"))),
+        })
+      : null;
   const itemRow = (view, item, data, sessionId) => {
-    const mark = given[keyOf(sessionId, item.id)];
+    const mark = marksOf(sessionId)[item.id];
+    const card = cards[keyOf(sessionId, item.id)];
+    const note = mark && !card ? [item.settled && item.note, data.words.held].filter(Boolean).join(". ") : item.note;
     const over = item.struck === true || mark?.main === true;
     const link = linkOf(item, data);
     const plainInk = item.sign === "none" ? "text-muted" : "text-chrome";
     const struck = (more) =>
-      ui.rich([{ text: breakable(item.text), strike: true }], { ...WORDS_OF, color: "text-faint", ...more });
+      ui.rich([{ text: breakable(item.text), strike: true }], { ...inks(item.text), color: "text-faint", ...more });
     return ui.row(
       {
         key: `item-${item.id}`,
@@ -777,15 +846,16 @@ module.exports = plugin.defineWindow((ctx) => {
         hoverGroup: true,
       },
       [
-        signOf(item, mark?.main ? mark.part : undefined),
+        signOf(item, mark?.main ? (card?.part ?? 1) : undefined),
         ui.col({ grow: 1, shrink: true, minW: 0, gap: 3 }, [
           over
             ? struck({ key: "over", ...(mark && !still() ? { enter: "fade spring:0.28" } : {}) })
-            : ui.text(breakable(item.text), { ...WORDS_OF, key: "text", color: plainInk }),
-          item.note
-            ? ui.text(breakable(item.note), { ...WORDS_OF, color: over ? "text-faint" : "text-muted" })
+            : ui.text(breakable(item.text), { ...inks(item.text), key: "text", color: plainInk }),
+          note
+            ? ui.text(breakable(note), { ...inks(note), color: over ? "text-faint" : "text-muted" })
             : null,
         ]),
+        copyOf(view, item, data.words),
         actsOf(view, item, data, sessionId, mark),
         item.meta
           ? ui.text(item.meta, {
@@ -876,15 +946,32 @@ module.exports = plugin.defineWindow((ctx) => {
 
   /** No name of a tab, state or link takes more. */
   const LABEL = { size: 13, lineHeight: 16, truncate: true, maxW: WIDEST };
+  // What is raised is drawn apart, and every frame of the window pays for it, also
+  // those of a caret that blinks: so only while the light moves.
+  let lastLit;
+  let lifted = false;
+  let lower = null;
+  const lift = () => {
+    if (lower) task.cancel(lower);
+    lifted = true;
+    changed.Fire();
+    lower = task.delay(LIFT, () => {
+      lower = null;
+      lifted = false;
+      changed.Fire();
+    });
+  };
   /**
    * The tabs, with a light that goes to the one that is shown. The app draws what
    * moves so over all that came before it: so the light lies in a row of its
-   * own, as wide by the same words, unseen, and the tabs come after it, raised.
+   * own, as wide by the same words, unseen, and the tabs come after it.
    */
   const tabBar = (view, data, sessionId, lit) => {
     const glides = !still() && !narrow() && !(small.Get() && calm());
-    // Raised and cut parts are drawn apart, which a text that goes by pays with each frame.
-    const raised = glides && !(small.Get() && (line.run || line.gone > 0));
+    if (lit !== lastLit) {
+      if (glides && lastLit !== undefined) task.defer(lift);
+      lastLit = lit;
+    }
     const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, gap: 6, align: "center" };
     const name = (text, own) =>
       ui.text(text, {
@@ -940,7 +1027,7 @@ module.exports = plugin.defineWindow((ctx) => {
       [
         ui.row({ key: "under" }, under),
         ui.frame(
-          { key: "over", direction: "row", focusGroup: true, raise: raised, pin: { left: 0, top: 0 } },
+          { key: "over", direction: "row", focusGroup: true, raise: lifted, pin: { left: 0, top: 0 } },
           tabs,
         ),
       ],
@@ -1020,17 +1107,28 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   };
 
-  /** The app has no icon for these two. */
+  /** The app has no icon for these. */
   const PAUSE = [
     { kind: "rect", rect: [5.4, 5, 1.6, 6] },
     { kind: "rect", rect: [9, 5, 1.6, 6] },
   ];
   const RESUME = [{ kind: "polygon", points: [[6, 4.5], [11.5, 8], [6, 11.5]] }];
-  const pauseButton = (view, words) => {
-    const name = halts.person ? words.resume : words.pause;
-    return ui.row(
+  /**
+   * A chevron, down at 0 and up at 1. Not the app's icon turned with `rotate`:
+   * what is turned costs each frame of the window, also at rest.
+   */
+  const arrow = (part) => {
+    const angle = Math.PI * part;
+    const points = [[-3.5, -1.75], [0, 1.75], [3.5, -1.75]].map(([x, y]) => [
+      8 + x * Math.cos(angle) - y * Math.sin(angle),
+      8 + x * Math.sin(angle) + y * Math.cos(angle),
+    ]);
+    return [{ kind: "polyline", points, color: "icon-base", width: 1 }];
+  };
+  const drawnButton = (key, name, shapes, onPress) =>
+    ui.row(
       {
-        key: "pause",
+        key,
         role: "button",
         label: name,
         help: name,
@@ -1042,28 +1140,26 @@ module.exports = plugin.defineWindow((ctx) => {
         radius: 6,
         hover: "surface-hover",
         press: "surface-press",
-        onPress: view.Handler(() => {
-          line = { ...line, rounds: 0 };
-          halt("person", !halts.person);
-        }),
+        onPress,
       },
-      [
-        ui.canvas({
-          w: 16,
-          h: 16,
-          viewBox: [16, 16],
-          shapes: (halts.person ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
-        }),
-      ],
+      [ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes })],
     );
-  };
+  const pauseButton = (view, words) =>
+    drawnButton(
+      "pause",
+      halts.person ? words.resume : words.pause,
+      (halts.person ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
+      view.Handler(() => {
+        line = { ...line, rounds: 0 };
+        halt("person", !halts.person);
+      }),
+    );
 
   const bar = (view, data, sessionId, lit) => {
     const isSmall = small.Get();
     const { words } = data;
     // The arrow turns while the panel moves.
     const turned = moving?.turns ? moving.part : 1;
-    const toggles = isSmall ? words.open : words.small;
     return ui.row({ key: "bar", w: "full", h: BAR, px: SIDE, align: "center" }, [
       tabBar(view, data, sessionId, lit),
       rolls() ? rolling(view, data, sessionId) : ui.spacer({ key: "gap" }),
@@ -1081,19 +1177,16 @@ module.exports = plugin.defineWindow((ctx) => {
             help: data.title,
           }),
       rolls() && !tight() ? pauseButton(view, words) : null,
-      ui.iconButton({
-        key: "size",
-        icon: "chevron-down",
-        label: toggles,
-        help: toggles,
-        shrink: false,
-        onPress: view.Handler(() => {
+      drawnButton(
+        "size",
+        isSmall ? words.open : words.small,
+        arrow(isSmall ? turned : 1 - turned),
+        view.Handler(() => {
           if (!small.Get()) return fold();
           unfold(sessionId, rolls() ? line.rows[line.at].tab : undefined);
           look(sessionId);
         }),
-        rotate: 180 * (isSmall ? turned : 1 - turned),
-      }),
+      ),
     ]);
   };
 
@@ -1111,7 +1204,10 @@ module.exports = plugin.defineWindow((ctx) => {
         fill: ground(),
         radius: RADIUS,
         shadow: "raised",
-        onHover: view.Handler(({ entered }) => halt("pointer", entered === true)),
+        onHover: view.Handler(({ entered }) => {
+          if (entered) tidy();
+          halt("pointer", entered === true);
+        }),
         // Small, the key goes on to the app.
         ...(isSmall ? {} : { keys: ["Escape"], onKey: view.Handler(fold) }),
       },
@@ -1139,16 +1235,14 @@ module.exports = plugin.defineWindow((ctx) => {
     render: (view, { sessionId }) => {
       const found = open.Get()[sessionId];
       const data = found && { ...found, tabs: openTabs(found, sessionId) };
-      if (sessionId !== shownNow) {
-        shownNow = sessionId;
-        if (sessionId && !data) task.defer(() => void seek(sessionId));
-      }
+      if (sessionId !== shownNow) task.defer(() => visit(sessionId));
+      if (Object.keys(marksOf(sessionId)).length > 0 && Composer.IsEmpty()) task.defer(() => emptied(sessionId));
       // Nothing to show yet: no bar, but for the person who asked.
       const shows = data !== undefined && (data.asked === true || !isEmpty(data));
       if (shows && small.Get()) roll(data, sessionId);
       // A panel that goes from under the pointer does not say that it left.
       else if (!shows) halts.pointer = false;
-      const version = [sessionId, themeKey(), open, small, changed]
+      const version = [sessionId, themeKey(), open, small, marks, changed]
         .map((each) => each?.Version?.() ?? each)
         .concat(Composer.Quotable())
         .join(":");

@@ -70,7 +70,7 @@ import { isCheckName } from "./check-config";
 // Not ./checks: it reaches SQLite, which no hook loads (this module is on the hooks' path).
 import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./core/blob-file";
 import { defaultBase } from "./git/default-base";
-import { redactProse, redactText } from "./forge/redact";
+import { redactDeep, redactProse, redactText } from "./forge/redact";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
 import { readBranchCommit } from "./git/refs-read";
 import {
@@ -3262,7 +3262,7 @@ export function summarizeRow(row: ReadRow): RowSummary {
     id: row.id,
     at: row.at,
     type: row.type,
-    branch: row.branch,
+    branch: row.branch && redactText(row.branch),
     // The rows stay as they were written; what is shown of them has no token.
     summary: redactText(summary),
     labels: rowLabels(row),
@@ -3633,11 +3633,12 @@ export function buildHandoff(
   const nextCommand = nextCommandFor(partial);
   return {
     ok: true,
-    value: {
+    // Branches, subjects and paths too: the brief is shown, and read by an agent.
+    value: redactDeep({
       ...partial,
       nextCommand,
       next: givenNext ?? nextCommand,
       nextGiven: givenNext !== null,
-    },
+    }),
   };
 }

@@ -27,10 +27,12 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
   Undo, Keep as rule and Drop do as Agree does, with their own words and the command as it was written. Nothing is sent by a button.
   An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
-  The part looks every 2 s, only while a card waits, whether the person took it out by hand; then the question is open again. One that is answered elsewhere meanwhile says so and keeps "Take back" as long as its card is there.
+  The mark is kept with the session, over other pages and restarts, until the message is sent, so an answer is never in it twice. A card taken out by hand is noticed when the pointer comes to the
+  panel, or when the message box is empty. After another page or a restart the app gives its cards new ids and tells nobody: then only the person can take that card out, and the row says so instead of "Take back".
+  One that is answered elsewhere meanwhile says that too.
   A count that is no plain number ("1/3") is never changed by the part.
 - **No secrets.** Every text loses tokens, passwords and addresses with codes where the state is built (`catch-up.ts`), so also those of old rows, in the panel, the terminal, the notices, the recap and `--json`.
-  Titles and names lose only what is a token by its form: the rule for sentences would also mask "token refresh" (14 of 1186 commit titles here).
+  Titles, names, branches and addresses lose only what is a token by its form: the rule for sentences would also mask "token refresh" (14 of 1186 commit titles here).
 - **Long words** get places to break at every 8 letters, on the screen only. Names, states and links are cut at 160 points.
 - **Links.** A point shows its pull request (`#214`) or, once a release has its merge commit, the version (`2.3.0`); its state is in the tooltip, a press opens the browser.
   Only from the ledger: the address as the forge gave it when the PR was opened, or that of another PR of the same repository with the recorded number.
@@ -48,9 +50,9 @@ part's files.
 | `version` | 2 |
 | `title`, `away` | the sentence on the absence, and the same in a few letters |
 | `words` | the labels that `WORDS` in `init.js` names, all needed |
-| `forge` | what each link must start with, `https://<host>/`; null: no links |
+| `hosts[]` | what a link must start with, each `https://<host>/`: the forge of the origin, and the issue tracker that Workit's configuration names, when there are requests; empty: no links |
 | `tabs[]` | `id`, `name`, `none` (what stands there without items), `items`, `roll`; if wanted `count` (any text), and `first` with `more`: so many items at first, the others behind a button that says `more` |
-| `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`, `none`), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `quote` |
+| `tabs[].items[]` | `id` (stays the same for the same thing, and is in one tab only), `text`; if wanted `sign` (`open`, `work`, `done`, `bad`, `run`, `none` for a gap; any other has the ring of `open`), `note` (a line under it), `meta` (a state or a time beside it), `struck`, `link` (`label`, `url`, `help`), `acts`, `quote` |
 | `acts[]` | `label`, `say` (goes under the item's text into the message); if wanted `card` (the name on its card) and `main`: it answers the item, which is then struck through and gone once it is sent, and its buttons show without the pointer |
 | `tabs[].roll[]` | `text`; if wanted `item`, the id of the item it is about |
 
@@ -93,8 +95,9 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | A height that glides | **no** | `layout: true` and `matched` with `matchedCrop` jump. Own frames: `task.wait()` and `h`, with the content pinned to the bottom. How high it will be tells a scroll box of no width over all of it, by its `maxY`. Found: nothing comes from a box of which no part is drawn, nor from one with the same key and size as before |
 | What goes while something else comes | yes | `exit`; it is kept where it was, so its box needs `clip` |
 | Open a page | yes | `System.OpenExternal(url)`, without a capability |
-| A card is taken out of the message | in part | no event tells that the person did. Found: `UpdateAttachment(id, {})` changes nothing on a card that is there and answers false for one that is gone; it knows only those of the session on the screen |
-| A word longer than its row | in part | text breaks only between words, and there is no setting. U+200B in it is a place to break, and is not seen |
+| A card is taken out of the message | in part | no event tells that the person did. Found: `UpdateAttachment(id, {})` changes nothing on a card that is there and answers false for one that is gone. It is of no use after another page or a restart, where every id is new; each question costs a frame |
+| A word longer than its row | in part | text breaks only between words, and there is no setting. U+200B in it is a place to break, and is not seen, but it is copied: such a text cannot be selected, a button copies it clean |
+| What a still panel costs | found | every frame of the window, also one of a blinking caret, draws anew what is `raise`d or `rotate`d: 17 to 41% of a core. So the tabs are raised for half a second while the light moves, and the arrow is drawn at its angle |
 | A chip in the row of the app's own chips ("2 subagents") | in part | `AddComposerPill`: the app places it right of its own pill, or at the left when alone, and draws it: one label, cut with "…" at 280 points, an icon, a click or a menu. No own drawing in it, so no rolling text; no event for the pointer or the keyboard |
 | An own chip floated into that row | in part | from `composer.before`, with height 0 and `pin: { bottom: 10 }`: this was built first. The app keeps the strip free (32 points, 10 above the message box) whether it has chips or not, so nothing jumps and nothing lies under it. Nothing tells how wide the app's chips are, so it cannot stand right beside them |
 | Messages that wait in the queue | yes | they stand between the strip and `composer.before`, where the chip would cover them. `Server.Resource` reads the session's inbox; `composer.before` itself stands under them |
@@ -107,16 +110,17 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 CPU of the whole app on one core, 12 s each, drawn by software in a virtual display: nothing moves 0.5 to 1.5%; `slide` 8%
 (52 frames a second); own frames 29% at 57, 19% at 28, 11% at 19. So the app moves the text, and the part only starts and ends it.
 
-The small bar against the chip that it replaces, the same texts, one after the other on the same display, in percent of one core of the app
-(2026-12-24, OpenCode Desktop 2.6.7, four runs; other work on the machine makes the numbers differ from run to run, so only runs side by side compare).
+In percent of one core of the app, 60 s each, the caret blinking in the message box, one run after the other on a quiet machine (2026-12-24, OpenCode Desktop 2.6.7, drawn by software):
 
-| | Small bar | Chip before |
+| | This panel | The panel of 4.2.0 |
 | --- | --- | --- |
-| The first minute, with motion | 5.6 to 5.9 (170 to 177 frames) | 8.6 to 12.3 (647 to 683 frames) |
-| A minute later on | 1.9 to 2.0 (15 frames) | 3.4 (39 to 40 frames) |
-| Paused | 0 | 0 |
+| No bar | 0.8 | 0.8 |
+| Big | 0.7 | 0.8 |
+| Big, a card waits in the message | 0.7 | |
+| Small, the first minute, with motion | 3.5 | 11.3 |
+| Small, later on | 0.7 | 3.3 |
 
-The big panel costs nothing while nothing changes; Now with something that runs costs for the 5 s in which its sign moves.
+On a busy machine all of them are higher. Now with something that runs costs more for the 5 s in which its sign moves.
 
 Tried live with a scripted provider, from an isolated profile, with the packed plugin: a real absence, `/workit-catch-up` (no request to the model), a merged pull request
 with and one without a release, a link (the system got its address), Agree up to the message that the model got, Take back, a question that was closed and left at the end of the turn, two subagents that run above the bar,
@@ -125,7 +129,6 @@ hardware.
 
 ## Limits
 
-- A card stays in the message box over a restart of the app; its question then shows as open again.
 - The window part and the server part come in one package. Between an update and the restart of the server the new part may show nothing.
 - After a restart of the server too, What's new counts from the start of the day, not from the absence.
 - A question answered in another session goes when the next turn in the panel's own session ends, or when the person opens the panel.

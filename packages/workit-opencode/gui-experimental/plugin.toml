@@ -8,3 +8,6 @@ capabilities = ["server-rpc"]
 
 [[stores]]
 name = "small"
+
+[[stores]]
+name = "given"

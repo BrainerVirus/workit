@@ -37,7 +37,8 @@ export const prFactsIn = (rows: readonly StoredRow[]): PrFact[] => {
   return [...facts.values()];
 };
 
-const WEB = /^https?:\/\/[^\s\\@\p{Cc}]+$/iu;
+/** Without the brackets of what was masked in it. */
+const WEB = /^https?:\/\/[^\s\\@\p{Cc}[\]]+$/iu;
 /** The page of a PR: the repository's own page, and what stands between it and the number. */
 const PR_PAGE = /^(.+?)(\/pull\/|\/-\/merge_requests\/)\d+\/?$/u;
 

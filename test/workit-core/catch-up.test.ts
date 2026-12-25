@@ -1,6 +1,6 @@
 // `workit catch-up`: one state, the person's text and the agent's recap, from
 // made-up ledgers written with their own times (docs/specs/catch-up.md).
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -16,6 +16,9 @@ import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
+
+// Each makes repositories, and on a busy machine git takes its time, in the hooks too.
+setDefaultTimeout(SLOW_TEST_TIMEOUT_MS);
 
 const dirs: string[] = [];
 const children: ChildProcess[] = [];
@@ -1054,23 +1057,30 @@ test("Given a token in each kind of row, also an old one, When the catch-up is m
       ago: HOUR,
       name: `test ${token}`,
       result: "failed",
-      branch: "fix/b",
+      branch: `fix/${token}-b`,
       configured: true,
     },
-    { type: "pr.created", ago: 2 * HOUR, pr: 8, branch: "fix/b", title: say("fix: check") },
+    {
+      type: "pr.created",
+      ago: 2 * HOUR,
+      pr: 8,
+      branch: `fix/${token}-b`,
+      title: say("fix: check"),
+      url: `https://github.com/example/made-up/pull/8?${token}`,
+    },
     {
       type: "fanout.worktree.created",
       ago: 10 * MINUTE,
       slice: say("slice"),
       path: os.tmpdir(),
-      branch: "fix/c",
+      branch: `fix/${token}-c`,
       fanout: "f",
     },
     { type: "standing", ago: HOUR, what: say("order"), fanout: "f" },
   ]);
   const state = stateOf(place);
   // Each of them is there, without its token.
-  const words = JSON.stringify({ ...state, prs: [] });
+  const words = JSON.stringify(state);
   for (const kind of [
     "Deploy",
     "Old guess",

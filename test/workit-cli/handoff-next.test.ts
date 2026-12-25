@@ -9,7 +9,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendObserved, type HandoffBrief } from "@/packages/workit-core/src/ledger";
 
-if (process.platform === "win32") setDefaultTimeout(60_000);
+setDefaultTimeout(60_000);
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -313,6 +313,10 @@ test("Given a step and a note with a token in them, When they are recorded, Then
     note: `old ${token}`,
     nextGiven: true,
   });
+  // The branch it stands on, and a path that is not committed.
+  git(root, "checkout", "-qb", `feature/${token}`);
+  writeFileSync(path.join(root, `${token}.txt`), "x\n");
+  await record(root, "s-two", "--next", `go on with ${token}`);
   for (const args of [
     ["handoff"],
     ["handoff", "--json"],

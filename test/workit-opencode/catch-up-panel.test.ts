@@ -1,7 +1,7 @@
 // The catch-up as a panel in OpenCode Desktop (docs/specs/catch-up-panel.md): the
 // data that the message carries, and the shipped window part run against a small
 // host that keeps what the app's API (contract 1.22) keeps, with a clock of its own.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +12,8 @@ import type { CatchUp } from "@/packages/workit-core/src/catch-up";
 import { personTabs, type PersonRequest } from "@/packages/workit-core/src/catch-up-tabs";
 import { sshSeam } from "@/packages/workit-core/src/core/remotes";
 import { createPanels, panelData } from "@/packages/workit-opencode/src/v2/catch-up-panel";
+
+setDefaultTimeout(60_000);
 
 const PART = path.join(import.meta.dir, "../../packages/workit-opencode/gui-experimental");
 const HOME = "https://github.com/example/made-up";
@@ -26,7 +28,7 @@ beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), "wk-panel-"));
   git("init", "-q");
   git("remote", "add", "origin", "git@github.com:example/made-up.git");
-}, 60_000);
+});
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const NOW = "2026-03-04T15:00:00.000Z";
@@ -353,6 +355,15 @@ const app = (saved: Saved = {}) => {
     Set: (next: unknown) => void (values[name] = structuredClone(next)),
     Version: () => JSON.stringify(values[name]),
   });
+  const sessionValue = (values: Saved) => (name: string, initial: unknown) => {
+    const all = (): Saved => (values[name] ?? {}) as Saved;
+    return {
+      Get: (sessionId: string) => structuredClone(all()[sessionId] ?? initial),
+      Set: (sessionId: string, next: unknown) =>
+        void (values[name] = { ...all(), [sessionId]: structuredClone(next) }),
+      Version: () => JSON.stringify(values[name]),
+    };
+  };
   /** What the part did to the app, in order. */
   const did: unknown[][] = [];
   const note =
@@ -364,7 +375,10 @@ const app = (saved: Saved = {}) => {
     reduced: false,
     quotable: true,
     composer: true,
-    gone: [] as string[],
+    /** The app's cards by the ids that it knows, and whether anything is in the message box. */
+    cards: [] as string[],
+    filled: false,
+    routed: "ses_a",
   };
   /** What the server part answers; undefined: it is not there. */
   const server = { answer: undefined as unknown, asked: [] as unknown[] };
@@ -401,28 +415,38 @@ const app = (saved: Saved = {}) => {
       AttachQuote: note("quote"),
       AttachNote: (spec: unknown) => {
         did.push(["note", structuredClone(spec)]);
-        return is.composer ? `card-${++cards}` : null;
+        if (!is.composer) return null;
+        is.filled = true;
+        is.cards.push(`card-${++cards}`);
+        return `card-${cards}`;
       },
-      DetachAttachment: note("take out"),
-      /** It changes nothing on a card that the person took out. */
-      UpdateAttachment: (id: string) => !is.gone.includes(id),
+      DetachAttachment: (id: string) => {
+        did.push(["take out", id]);
+        const known = is.cards.includes(id);
+        is.cards = is.cards.filter((each) => each !== id);
+        return known;
+      },
+      IsEmpty: () => !is.filled,
+      /** It changes nothing on a card that it does not know. */
+      UpdateAttachment: (id: string) => is.cards.includes(id),
     },
-    Store: { Memory: value({}), Value: value(saved) },
+    Store: { Memory: value({}), Value: value(saved), SessionValue: sessionValue(saved) },
     App: {
       Locale: () => "en",
       ReducedMotion: () => is.reduced,
       ReducedMotionChanged: signal("reduced"),
       VisibilityChanged: signal("visible"),
+      RouteChanged: signal("route"),
     },
     Sessions: {
       Get: () => ({ directory: "/work" }),
-      Routed: () => ({ id: "ses_a" }),
+      Routed: () => ({ id: is.routed }),
       Changed: signal("session-changed"),
     },
     Layout: { Focus: note("focus") },
     Popover: { Open: note("open"), Close: note("close") },
     Toast: { Info: note("toast") },
-    System: { OpenExternal: note("browser") },
+    System: { OpenExternal: note("browser"), CopyText: note("copy") },
   };
   const node =
     (kind: string) =>
@@ -697,6 +721,9 @@ test("Given no data, damaged data or a version the part does not know, Then it s
   // A sign it does not know, a link without an address: the words still show.
   const odd = big({ workitCatchUp: withItem({ sign: "later", link: { label: "#1" } }) });
   expect(shown(odd)).toContain("Release 2.4.0?");
+  // With the ring of what is open, not with a gap.
+  const ring = (of: Host) => all(of.draw("ses_a")).find(({ kind }) => kind === "canvas");
+  expect(ring(odd)).toEqual(ring(big({ workitCatchUp: withItem({}) })));
 });
 
 test("Given a prompt that carries the data, Then nothing shows: only a synthetic message brings a panel", () => {
@@ -710,11 +737,11 @@ test("Given a prompt that carries the data, Then nothing shows: only a synthetic
 
 test("Given a link, When it is pressed, Then the browser opens it; one that is not of the repository's forge is not there", () => {
   const data = dataOf();
-  const linked = (link: unknown, forge: unknown = "https://github.com/") => {
+  const linked = (link: unknown, hosts: unknown = ["https://github.com/"]) => {
     const { workitCatchUp: good } = data;
     const [tab] = good.tabs;
     const host = big({
-      workitCatchUp: { ...good, forge, tabs: [{ ...tab, items: [{ ...tab.items[0], link }] }] },
+      workitCatchUp: { ...good, hosts, tabs: [{ ...tab, items: [{ ...tab.items[0], link }] }] },
     });
     return { host, node: keyed(host.draw("ses_a"), "link") };
   };
@@ -722,18 +749,19 @@ test("Given a link, When it is pressed, Then the browser opens it; one that is n
   expect(node.props).toMatchObject({ role: "link", help: "Merged" });
   node.props.onPress();
   expect(host.did).toEqual([["browser", `${HOME}/pull/5`]]);
-  for (const [url, forge] of [
+  for (const [url, hosts] of [
     ["https://evil.example/pull/5"],
     ["https://github.com.evil.example/pull/5"],
     ["file:///etc/passwd"],
     ["javascript:alert(1)"],
     [`${HOME}/pull/5 x`],
     ["https://github.com/\\evil.example"],
-    ["file:///etc/passwd", "file:///"],
-    ["https://evil.example/x", "https:"],
+    ["file:///etc/passwd", ["file:///"]],
+    ["https://evil.example/x", ["https:"]],
     [`${HOME}/pull/5`, null],
-  ])
-    expect(linked({ label: "#5", url }, forge).node, url!).toBeUndefined();
+    [`${HOME}/pull/5`, "https://github.com/"],
+  ] as [string, unknown?][])
+    expect(linked({ label: "#5", url }, hosts).node, url).toBeUndefined();
 });
 
 test("Given the part's files, Then no color in them is fixed: all are names of the app's theme, and what is drawn has one", () => {
@@ -857,17 +885,88 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
 });
 
-test("Given an agreed question, When the person takes its card out of the message by hand, Then it is open again a moment later, and no timer waits any more", async () => {
+/** The pointer comes to the panel: then the part looks what became of its cards. */
+const point = (host: Host): void => {
+  for (const entered of [true, false])
+    keyed(host.draw("ses_a"), "panel").props.onHover({ entered });
+};
+/** Another page and back: the app gives its cards new ids and tells nobody. */
+const leave = async (host: Host): Promise<void> => {
+  await host.fire("route", { kind: "home" });
+  host.is.cards = host.is.cards.map((id) => `new-${id}`);
+  await host.fire("route", { kind: "session", sessionId: "ses_a" });
+  host.pass(3);
+  await settle();
+};
+
+test("Given an agreed question, When the person takes its card out of the message by hand, Then it is open again once the pointer comes to the panel or the message box is empty, and no timer waits for it", async () => {
+  for (const by of ["pointer", "empty"]) {
+    const host = big();
+    press(host.draw("ses_a"), "Agree");
+    await settle();
+    host.pass(10);
+    expect(host.waits()).toBe(0);
+    point(host);
+    expect(shown(host)).toContain("Needs you | 1 |");
+    host.is.cards = [];
+    if (by === "pointer") point(host);
+    else {
+      host.is.filled = false;
+      host.pass(1);
+    }
+    expect(shown(host), by).toStartWith("Release 2.4.0? | yes, today | Agree");
+    expect(shown(host), by).toContain("Needs you | 2 |");
+  }
+});
+
+test("Given an agreed question, When the person goes to another page and back or starts the app again, Then it stays agreed until the message is sent, and its answer is never there twice", async () => {
+  const saved = {};
+  const host = big(dataOf(), saved);
+  const before = structuredClone(host.did);
+  press(host.draw("ses_a"), "Agree");
+  await settle();
+  const notes = (of: Host) => of.did.filter(([name]) => name === "note").length;
+  await leave(host);
+  point(host);
+  host.pass(20);
+  expect(before).toEqual([]);
+  const again = big(dataOf(), saved);
+  again.is.filled = true;
+  for (const each of [host, again]) {
+    // Only the person can take that card out now, and the row says so.
+    expect(shown(each)).toStartWith(
+      "Release 2.4.0? | In your message. To take it back, remove its card there | Change",
+    );
+    expect(shown(each)).toContain("Needs you | 1 |");
+  }
+  expect([notes(host), notes(again)]).toEqual([1, 0]);
+  void again.fire("submitted", { sessionId: "ses_a" });
+  expect(shown(again)).toStartWith("Change the lab password");
+  expect(saved).toMatchObject({ given: { ses_a: {} } });
+});
+
+test("Given a message box that is empty only while a session comes, Then an agreed question keeps its mark", async () => {
   const host = big();
   press(host.draw("ses_a"), "Agree");
   await settle();
-  host.pass(10);
-  expect(shown(host)).toContain("Needs you | 1 |");
-  host.is.gone.push("card-1");
+  host.is.filled = false;
+  host.draw("ses_a");
+  await host.fire("route", { kind: "home" });
+  await host.fire("route", { kind: "session", sessionId: "ses_a" });
+  host.draw("ses_a");
+  host.is.filled = true;
   host.pass(3);
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
+  expect(shown(host)).toContain("Needs you | 1 |");
+});
+
+test("Given questions that came while the person was on another page, When they come back to the same session, Then they are there at once", async () => {
+  const host = big(dataOf({ needsYou: [] }));
+  host.server.answer = dataOf();
+  host.pass(5);
+  await host.fire("route", { kind: "home" });
+  await host.fire("route", { kind: "session", sessionId: "ses_a" });
+  await settle();
   expect(shown(host)).toContain("Needs you | 2 |");
-  expect(host.waits()).toBe(0);
 });
 
 test("Given a question that is answered elsewhere while its card waits, Then its row says so and keeps Take back until the card is sent or gone", async () => {
@@ -886,8 +985,8 @@ test("Given a question that is answered elsewhere while its card waits, Then its
     "taken back": (host) => press(host.draw("ses_a"), "Take back"),
     sent: (host) => void host.fire("submitted", { sessionId: "ses_a" }),
     "taken out": (host) => {
-      host.is.gone.push("card-1");
-      host.pass(3);
+      host.is.cards = [];
+      point(host);
     },
   };
   for (const [name, end] of Object.entries(ends)) {
@@ -984,9 +1083,17 @@ test("Given a word longer than the row, an address say, Then it has places to br
     expect(part.replaceAll("\u200B", "")).toBe(address);
     expect(Math.max(...part.split("\u200B").map((piece) => piece.length))).toBeLessThanOrEqual(8);
   }
+  // Marked with the pointer it would be copied with those places: a button copies it without.
+  for (const { text: drawn, props } of all(host.draw("ses_a")))
+    if (drawn?.includes("\u200B")) expect(props.selectable).toBe(false);
+  press(host.draw("ses_a"), "Copy");
+  expect(host.did).toEqual([["copy", `${address}\n${address}`]]);
   press(host.draw("ses_a"), "Agree");
   expect(JSON.stringify(host.did)).not.toContain("\u200B");
   expect(shown(big())).not.toContain("\u200B");
+  const usual = all(big().draw("ses_a"));
+  expect(usual.find((node) => node.text === "Release 2.4.0?")!.props.selectable).toBe(true);
+  expect(usual.some(({ props }) => props.label === "Copy")).toBe(false);
 });
 
 test("Given no message box that takes a card, When the person agrees, Then the question stays as it was", () => {
@@ -1217,6 +1324,51 @@ test("Given reduced motion, Then a long text goes on by what is in view, and not
   expect(keyed(host.draw("ses_a"), "frame").props.h).toBeUndefined();
 });
 
+test("Given the panel, big or small, Then nothing in it is turned or scaled: every frame of the window pays for it, also those of a blinking caret", () => {
+  for (const host of [big(), small()])
+    for (const { props } of all(host.draw("ses_a")))
+      expect([props.rotate, props.scale]).toEqual([undefined, undefined]);
+});
+
+test("Given the tabs, Then they are raised only while the light moves: every frame of the window pays for it", async () => {
+  for (const host of [big(), small()]) {
+    const raised = () => all(host.draw("ses_a")).filter(({ props }) => props.raise).length;
+    host.pass(0.1);
+    expect(raised()).toBe(0);
+    if (keyed(host.draw("ses_a"), "roll")) {
+      while (rolls(host)[0] === "needs") host.pass(1);
+    } else go(host, "tab-now");
+    expect(raised()).toBe(1);
+    host.pass(0.6);
+    expect(raised()).toBe(0);
+  }
+});
+
+test("Given a request with a link to the issue tracker, Then it is there only when the configuration names that tracker", () => {
+  const link = { label: "MU-1", url: "https://tracker.example/issue/MU-1", help: "Open" };
+  const asked: PersonRequest[] = [{ id: "q", words: "A table", state: "asked", link }];
+  const linkIn = () => tabsOf({}, { requests: asked }).tabs[1].items[0].link;
+  expect(linkIn()).toBeUndefined();
+  const config = mkdtempSync(path.join(os.tmpdir(), "wk-panel-config-"));
+  const before = process.env.WORKIT_CONFIG_DIR;
+  process.env.WORKIT_CONFIG_DIR = config;
+  try {
+    writeFileSync(
+      path.join(config, "youtrack.json"),
+      JSON.stringify({ baseUrl: "https://tracker.example" }),
+    );
+    expect(linkIn()).toEqual(link);
+    const host = big(dataOf({}, asked));
+    go(host, "tab-requests");
+    keyed(host.draw("ses_a"), "link").props.onPress();
+    expect(host.did).toEqual([["browser", link.url]]);
+  } finally {
+    if (before === undefined) delete process.env.WORKIT_CONFIG_DIR;
+    else process.env.WORKIT_CONFIG_DIR = before;
+    rmSync(config, { recursive: true, force: true });
+  }
+});
+
 test("Given a bar that opens, folds or gets another tab, Then its height goes from the one it has to the one the app tells, and is the content's own afterwards", async () => {
   const host = small();
   const height = () => keyed(host.draw("ses_a"), "frame").props.h;
@@ -1290,7 +1442,8 @@ test("Given a bar that is no longer drawn, or big, Then no timer goes on; small 
   expect(host.waits()).toBe(1);
   host.pass(20, "ses_b");
   expect(host.waits()).toBe(0);
-  host.draw("ses_a");
+  // The light moved meanwhile, for a moment.
+  host.pass(1);
   expect(host.waits()).toBe(1);
   host.is.reduced = true;
   go(host, "size");
@@ -1452,7 +1605,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "f3cb59eadb60a5911a4b574d9dbb0c2344964c5535d943d0c1b2af60da98d67c";
+const HASH = "00798cf46cc9733f09fb90769d5321ce05d16087d5b6aa6430d390f620409de7";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

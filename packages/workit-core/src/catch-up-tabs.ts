@@ -15,6 +15,7 @@ import {
   versionOf,
 } from "./catch-up-person";
 import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
+import { youTrackTarget } from "./core/youtrack";
 import { redactProse } from "./forge/redact";
 import { shortId } from "./needs-you";
 
@@ -55,8 +56,8 @@ export type PersonTabs = {
   title: string;
   /** The same in a few letters. */
   away: string;
-  /** What a link must start with. */
-  forge: string | null;
+  /** What a link must start with: the forge of the origin, and the issue tracker that the configuration names. */
+  hosts: string[];
   tabs: PanelTab[];
 };
 
@@ -415,8 +416,11 @@ const rolled = (items: readonly PanelItem[], max: number): PanelTab["roll"] =>
 const requestsTab = (
   requests: readonly PersonRequest[],
   max: number,
+  hosts: readonly string[],
   { words, own, letters }: Context,
 ): PanelTab => {
+  const linkOf = ({ link }: PersonRequest) =>
+    hosts.some((host) => link?.url.startsWith(host)) ? link : undefined;
   const isOver = ({ state }: PersonRequest): boolean => SIGNS[state] === "done";
   const open = requests.filter((each) => !isOver(each));
   const sorted = [...open, ...requests.filter(isOver)];
@@ -427,8 +431,8 @@ const requestsTab = (
     ...(each.note ? { note: plain(redactProse(each.note), letters) } : {}),
     ...(isOver(each) ? { struck: true } : {}),
     // Of what is over the link says it all.
-    ...(isOver(each) && each.link ? {} : { meta: own.state[each.state] }),
-    ...(each.link ? { link: each.link } : {}),
+    ...(isOver(each) && linkOf(each) ? {} : { meta: own.state[each.state] }),
+    ...(linkOf(each) ? { link: linkOf(each) } : {}),
     ...(each.acts?.length ? { acts: each.acts } : {}),
   }));
   const shown = upTo(items, max, words);
@@ -448,6 +452,14 @@ const requestsTab = (
   };
 };
 
+/** The issue tracker of this checkout, as the person configured it; null for none. */
+const trackerOf = (cwd: string): string | null => {
+  const url = youTrackTarget(cwd);
+  return url && URL.canParse(url) && /^https?:$/u.test(new URL(url).protocol)
+    ? `${new URL(url).origin}/`
+    : null;
+};
+
 type Options = {
   locale: string;
   /** Left out: there is no list of them, and no tab. */
@@ -465,6 +477,9 @@ export const personTabs = (
   const words = wordsFor(locale);
   const own = WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN;
   const links = readLinks(cwd, state);
+  const hosts = [...new Set([links.forge, requests && trackerOf(cwd)])].filter(
+    (host) => typeof host === "string",
+  );
   for (const [max, letters] of ROOMS) {
     const context: Context = { state, words, own, links, letters };
     const tab = (
@@ -491,10 +506,10 @@ export const personTabs = (
       away: away
         ? own.away(timeOf(Date.parse(away.to) - Date.parse(away.from), words))
         : own.asOf(clockOf(state.now)),
-      forge: links.forge,
+      hosts,
       tabs: [
         tab("needs", words.labels.needs, needsItems(context), hidden),
-        ...(requests ? [requestsTab(requests, max, context)] : []),
+        ...(requests ? [requestsTab(requests, max, hosts, context)] : []),
         tab("now", own.now, nowItems(context)),
         tab("news", own.news, newsItems(context)),
       ],
