@@ -69,7 +69,7 @@ test("Given a git that never answers, When a helper reads the repository, Then i
 test("Given a stopped call, When its words are read, Then they name the subcommand, the time and that the computer may be busy, never an argument", () => {
   hangGit();
   const call = callGit("/", ["-c", "http.x=y", "ls-remote", "https://user:secret@example.test/r"]);
-  expect(call).toEqual({ stopped: true, command: "git ls-remote", ms: 20_000 });
+  expect(call).toMatchObject({ stopped: true, command: "git ls-remote", ms: 20_000 });
   expect(() => remoteNames("/")).toThrow(
     "git did not answer in time (`git remote` was stopped after 20 s); the computer or the disk may be busy",
   );
@@ -81,6 +81,13 @@ test("Given a flow that changes the repository, When its change is stopped, Then
   expect(step).toMatchObject({ ok: false, timedOut: true });
   expect(gitError(step)).toContain("`git switch` was stopped after 20 s");
   expect(() => gitStep("/", ["status", "--porcelain"])).toThrow(GitStopped);
+});
+
+test("Given a commit whose hook hangs, When it is stopped, Then its error has the time and what the hook had printed", () => {
+  hangGit(() => false, "lint: 3 files checked\n");
+  const said = gitError(gitStep("/", ["commit", "-m", "x"]));
+  expect(said).toContain("`git commit` was stopped after 20 s");
+  expect(said).toContain("lint: 3 files checked");
 });
 
 test("Given a git that something else killed, When its error is told, Then it does not say that time ran out", () => {
@@ -126,7 +133,7 @@ test("Given a budget, When every call in it hangs, Then all together take the bu
   });
   expect(value).toBe("done");
   expect(git.spent()).toBe(5_000);
-  expect(stop).toEqual({ stopped: true, command: "git remote", ms: 5_000 });
+  expect(stop).toMatchObject({ stopped: true, command: "git remote", ms: 5_000 });
 });
 
 test("Given a budget inside a smaller one, Then the smaller one holds", () => {

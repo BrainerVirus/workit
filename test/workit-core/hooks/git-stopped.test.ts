@@ -31,7 +31,10 @@ const PLUGIN_MS = 3_000;
 
 let home: ConfigHome;
 let root: string;
+const state = process.env.WORKIT_STATE_DIR;
 beforeEach(() => {
+  // A SubagentStart records an issued session there.
+  process.env.WORKIT_STATE_DIR = tempRoot("workit-git-stopped-state-");
   home = useConfigHome("workit-git-stopped-");
   const parent = tempRoot("workit-git-stopped-");
   root = path.join(parent, "work");
@@ -90,6 +93,8 @@ afterEach(() => {
   restoreGit();
   gitStops.clear();
   home.restore();
+  if (state === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = state;
 });
 
 const bash = (command: string) => ({
@@ -284,7 +289,7 @@ test("Given OpenCode, When git hangs, Then neither its permission nor its shell 
 });
 
 test("Given a stop, When the call is a write, Then only a path that this hook alone protects is denied", () => {
-  const stop = { stopped: true, command: "git config", ms: 3_000 } as const;
+  const stop = { stopped: true, command: "git config", ms: 3_000, printed: "" } as const;
   const write = (file: string): Pick<HookInput, "event" | "session"> => ({
     event: { kind: "write.pre", tool: "Edit", paths: [file], toolUseId: null },
     session: { id: "s1", agentId: null, agentType: null, parentId: null },

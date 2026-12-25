@@ -11,20 +11,23 @@ export type HungGit = {
   spent: () => number;
 };
 
-/** `answers`: calls that real git still answers, at once. */
-export const hangGit = (answers: (args: string[]) => boolean = () => false): HungGit => {
+/** `answers`: calls that real git still answers, at once; `printed`: what the others print before they hang. */
+export const hangGit = (
+  answers: (args: string[]) => boolean = () => false,
+  printed = "",
+): HungGit => {
   let now = 0;
   const calls: string[][] = [];
   gitSeam.now = () => now;
   gitSeam.spawn = ((command: string, args: string[], options: { timeout: number }) => {
     calls.push(args);
-    if (answers(args)) return real.spawn(command, args, options as never);
+    if (answers(args)) return real.spawn(command, args, options);
     now += options.timeout;
     return {
       status: null,
       signal: "SIGKILL",
       stdout: "",
-      stderr: "",
+      stderr: printed,
       error: Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" }),
     };
   }) as never;

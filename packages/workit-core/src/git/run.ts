@@ -14,7 +14,7 @@
 //   to clean up after it.
 // - withGitBudget bounds all git calls of one hook together: a host kills a
 //   hook at its own limit and OpenCode runs them in its own process.
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
 
 /** Default bounds (ms) for git subprocesses; every network helper takes an override. */
 export const GIT_TIMEOUTS = { local: 20_000, worktree: 120_000, network: 15_000 } as const;
@@ -34,7 +34,13 @@ export type GitAnswer<Out = string> = {
 };
 
 /** Git was stopped at its limit, or not started because a hook's budget was over (`ms` 0). */
-export type GitStop = { stopped: true; command: string; ms: number };
+export type GitStop = {
+  stopped: true;
+  command: string;
+  ms: number;
+  /** What it had printed until then (a slow hook's lines): for a person to read, never an answer. */
+  printed: string;
+};
 
 export type GitCall<Out = string> = GitAnswer<Out> | GitStop;
 
@@ -48,7 +54,15 @@ export type GitOptions = {
 };
 
 /** Tests swap these to count time instead of spending it. */
-export const gitSeam = { spawn: spawnSync, now: (): number => performance.now() };
+export const gitSeam = {
+  // Looked up at each call, so that a spy on node:child_process sees git's calls too.
+  spawn: (
+    command: string,
+    args: string[],
+    { timeout, ...options }: SpawnSyncOptions & { timeout: number },
+  ): SpawnSyncReturns<string | Buffer> => spawnSync(command, args, { ...options, timeout }),
+  now: (): number => performance.now(),
+};
 
 const VALUE_OPTIONS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--config-env"]);
 
@@ -102,12 +116,13 @@ export const noteChange = (what: string): void => {
   lastChange = what;
 };
 
-const stop = (args: readonly string[], ms: number, mayStop = false): GitStop => {
+const stop = (args: readonly string[], ms: number, mayStop = false, printed = ""): GitStop => {
   // The verb alone: an argument can hold a URL with a password.
   const found: GitStop = {
     stopped: true,
     command: `git ${fromVerb(args)[0] ?? ""}`.trim(),
     ms,
+    printed,
   };
   if (mayStop) return found;
   lastStop = found;
@@ -144,10 +159,13 @@ function spawned(
     timeout: ms,
     killSignal: "SIGKILL",
     windowsHide: true,
-  }) as SpawnSyncReturns<string | Buffer>;
+  });
   if (budget) budget.left -= gitSeam.now() - at;
   const error: NodeJS.ErrnoException | undefined = run.error;
-  if (error?.code === "ETIMEDOUT") return stop(args, ms, options.mayStop);
+  if (error?.code === "ETIMEDOUT") {
+    const printed = [run.stdout, run.stderr].map((text) => String(text ?? "")).filter(Boolean);
+    return stop(args, ms, options.mayStop, printed.join("\n"));
+  }
   return { run, error };
 }
 
@@ -255,7 +273,7 @@ export function gitStep(
     status: null,
     signal: "SIGKILL",
     stdout: "",
-    stderr: "",
+    stderr: call.printed,
     error: stoppedText(call),
     timedOut: true,
   };

@@ -125,10 +125,10 @@ export const gitError = (
     .filter((value) => value && !value.startsWith("hint:"));
   // Past a stale lock git prints advice; the line that names the file is what helps.
   const lock = lines.find((line) => /\.lock': File exists/u.test(line));
+  const said = (lock ?? lines.slice(-max).join(" / ")).slice(0, 400);
+  if (run.timedOut && run.error) return said ? `${run.error}; it had printed: ${said}` : run.error;
   return (
-    (lock ?? lines.slice(-max).join(" / ")).slice(0, 400) ||
-    (run.timedOut && run.error) ||
-    (run.signal ? `git was killed by ${run.signal} and printed nothing` : "git failed")
+    said || (run.signal ? `git was killed by ${run.signal} and printed nothing` : "git failed")
   );
 };
 
@@ -206,7 +206,7 @@ const OUTPUT_LINE_CHARS = 1000;
  * a failing lint hook's errors reach the agent. Long output keeps the first
  * and last OUTPUT_LINES / 2 lines.
  */
-const gitOutput = (run: { stderr: string; stdout?: string }): string => {
+const gitOutput = (run: { stderr: string; stdout?: string; error?: string | null }): string => {
   const lines = redactText(`${run.stderr}\n${run.stdout ?? ""}`)
     .split(/\r?\n/u)
     .map((value) => value.trimEnd())
@@ -214,7 +214,7 @@ const gitOutput = (run: { stderr: string; stdout?: string }): string => {
     .map((value) =>
       value.length > OUTPUT_LINE_CHARS ? `${value.slice(0, OUTPUT_LINE_CHARS)}…` : value,
     );
-  if (!lines.length) return "git failed";
+  if (!lines.length) return run.error ?? "git failed";
   if (lines.length <= OUTPUT_LINES) return lines.join("\n");
   const half = OUTPUT_LINES / 2;
   return [
@@ -1293,7 +1293,7 @@ function commitInTurn(
     const fix = hookFixCommand(output);
     return failure(
       "failed",
-      `git commit failed (a hook or git refused it):\n${output}${refusal ? `\n${refusal}` : ""}${unrestored ? `\n${unrestored}` : ""}`,
+      `git commit failed (${committed.timedOut ? committed.error : "a hook or git refused it"}):\n${output}${refusal ? `\n${refusal}` : ""}${unrestored ? `\n${unrestored}` : ""}`,
       fix ? hookFixRoute(fix) : undefined,
     );
   }
