@@ -2,13 +2,13 @@
   "name": "@workit-dev/mcp",
   "version": "13.0.0",
   "private": false,
-  "description": "Workit shared MCP transport for the task operation families and read-only session tools",
+  "description": "The MCP server of Workit: its task tools, and read-only views of sessions, Git, pull requests and issues",
   "keywords": [
     "agentic-coding",
     "ai-agents",
     "mcp",
+    "mcp-server",
     "model-context-protocol",
-    "server",
     "workflow"
   ],
   "homepage": "https://github.com/BrainerVirus/workit#readme",

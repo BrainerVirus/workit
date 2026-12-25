@@ -2,15 +2,14 @@
   "name": "@workit-dev/core",
   "version": "13.0.0",
   "private": false,
-  "description": "Workit shared core — task, policy, evidence, review, decision, worker, and writer state for agentic coding workflows",
+  "description": "The shared core of Workit: task store, ledger, checks, policy and forge logic. Install @workit-dev/cli or a host plugin instead",
   "keywords": [
     "agentic-coding",
     "ai-agents",
+    "claude-code",
     "codex",
-    "mcp",
+    "ledger",
     "opencode",
-    "policy-engine",
-    "task-management",
     "typescript",
     "workflow"
   ],

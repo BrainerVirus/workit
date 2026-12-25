@@ -2,7 +2,7 @@
   "name": "workit",
   "displayName": "Workit",
   "version": "13.0.0",
-  "description": "Workflow rails for agentic coding: task context on every session, branch policy on shell commands, and the workit method skills",
+  "description": "Workit for Claude Code: checks and reviews on record, limits you set, and a band above the prompt that shows what needs you when you are back",
   "author": {
     "name": "BrainerVirus"
   },
@@ -11,9 +11,14 @@
   "license": "MIT",
   "keywords": [
     "agentic-coding",
-    "branch-policy",
+    "ai-agents",
+    "claude-code",
+    "claude-code-plugin",
+    "code-review",
+    "hooks",
+    "ledger",
+    "plugin",
     "skills",
-    "task-management",
     "workflow"
   ],
   "types": "./types/index.d.ts"
