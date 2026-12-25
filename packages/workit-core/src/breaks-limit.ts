@@ -173,7 +173,8 @@ const EN = {
   askHit: (who: string, until: string, next: string) =>
     `${who} is used up until ${until}. To go on with ${next}: /${NEXT_COMMAND}`,
   /** Under both: what the yes means. */
-  given: "Its provider then gets the whole conversation; paid per use, that costs money.",
+  given: (provider: string) =>
+    `${provider} then gets the whole conversation; paid per use, that costs money.`,
   always: `Workit does it by itself with: ${SET}`,
   single: (who: string, until: string) =>
     `${who} is used up, or nearly, until ${until}, and no other model is named.`,
@@ -201,7 +202,8 @@ const WORDS: Readonly<Record<string, Words>> = {
       `${who} va en ${used} hasta ${until}. Seguir después con ${next}: /${NEXT_COMMAND}`,
     askHit: (who, until, next) =>
       `${who} se agotó hasta ${until}. Para seguir con ${next}: /${NEXT_COMMAND}`,
-    given: "Su proveedor recibe así toda la conversación; si se paga por uso, cuesta dinero.",
+    given: (provider) =>
+      `${provider} recibe así toda la conversación; si se paga por uso, cuesta dinero.`,
     always: `Workit lo hace solo con: ${SET}`,
     single: (who, until) =>
       `${who} se agotó, o casi, hasta ${until}, y no hay otro modelo nombrado.`,
@@ -226,7 +228,8 @@ const WORDS: Readonly<Record<string, Words>> = {
       `${who} está em ${used} até ${until}. Depois seguir com ${next}: /${NEXT_COMMAND}`,
     askHit: (who, until, next) =>
       `${who} se esgotou até ${until}. Para continuar com ${next}: /${NEXT_COMMAND}`,
-    given: "O provedor dele recebe então a conversa inteira; se é pago por uso, custa dinheiro.",
+    given: (provider) =>
+      `${provider} recebe então a conversa inteira; se é pago por uso, custa dinheiro.`,
     always: `O Workit faz isso sozinho com: ${SET}`,
     single: (who, until) =>
       `${who} se esgotou, ou quase, até ${until}, e não há outro modelo indicado.`,
@@ -256,7 +259,7 @@ const until = (at: number): string => {
 };
 const percent = ({ used }: Reading): string => `${Math.round(used * 100)}%`;
 
-/** `provider/model` as the host shows it; the id of the model where it says nothing. */
+/** `provider/model`, and `provider` alone, as the host shows it; the id where it says nothing. */
 export type HostNames = ReadonlyMap<string, string>;
 
 /**
@@ -272,6 +275,8 @@ export const nextLines = (locale: string, names: HostNames) => {
     other !== undefined && other !== name && plainName(other) === plainName(name)
       ? `${plainName(name)} (${name.slice(0, name.indexOf("/"))})`
       : plainName(name);
+  const given = ({ providerID }: ModelRef): string =>
+    words.given(names.get(providerID) ?? providerID);
   /** The two of a line that names both. */
   const both = (one: string, other: string) => [shown(one, other), shown(other, one)] as const;
   return {
@@ -279,13 +284,13 @@ export const nextLines = (locale: string, names: HostNames) => {
       const [who, to] = both(nameOf(model), nameOf(next));
       return [
         words.askNear(who, percent(reading), until(reading.resetsAt), to),
-        words.given,
+        given(next),
         words.always,
       ];
     },
     askHit: (model: ModelRef, reset: number, next: ModelRef): string[] => {
       const [who, to] = both(nameOf(model), nameOf(next));
-      return [words.askHit(who, until(reset), to), words.given, words.always];
+      return [words.askHit(who, until(reset), to), given(next), words.always];
     },
     none: (model: ModelRef, reset: number, { others, free }: Next): string[] =>
       others

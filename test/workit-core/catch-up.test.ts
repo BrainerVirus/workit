@@ -770,6 +770,18 @@ test("Given two sessions that ask the same, or what this one asks, Then it is on
   expect(lineOf(from("s-b", "b1b1b1b1b1b1", "Mine: blue or green?", HOUR))).not.toContain(
     "session",
   );
+  // Another recommendation is another answer: that one is told.
+  const advised = (session: string, item: string, recommend: string, ago: number): Row[] => [
+    { ...seen(5 * HOUR), session },
+    { ...ask(ago, item, FONT, recommend), session },
+  ];
+  expect(
+    lineOf(
+      advised("s-b", "b1b1b1b1b1b1", "Inter", 2 * HOUR),
+      advised("s-c", "c1c1c1c1c1c1", "Inter, it is there already", 3 * HOUR),
+      advised("s-d", "d1d1d1d1d1d1", "Georgia", HOUR),
+    ),
+  ).toStartWith("2 more wait in 2 other sessions");
   // "It" is another thing in each.
   expect(
     lineOf(

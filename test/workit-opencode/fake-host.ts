@@ -75,6 +75,7 @@ export const fakeHost = async (
     chosen: undefined as Record<string, unknown> | undefined,
     /** Models the server has besides its default. */
     others: [] as { providerID: string; id: string; name?: string }[],
+    providers: [] as { id: string; name: string }[],
     /** What the server calls its models, by id. */
     names: {} as Record<string, string>,
     switched: [] as Record<string, unknown>[],
@@ -132,6 +133,7 @@ export const fakeHost = async (
         })),
       }),
     },
+    provider: { list: async () => ({ data: state.providers }) },
     skill: domain,
     command: domain,
     permission: { hook: on("permission") },

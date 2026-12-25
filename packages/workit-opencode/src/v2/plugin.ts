@@ -53,6 +53,7 @@ import {
 import {
   injectSkillNudge,
   notTold,
+  agreedItems,
   observeAgreed,
   observeAnswer,
   observePerson,
@@ -62,6 +63,7 @@ import {
   observeUndo,
   openForPerson,
 } from "./skills";
+import { createAgreedWatch } from "./agreed";
 import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
 import {
@@ -427,6 +429,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
       void requests.undone(sessionID, undone.ids);
     },
   );
+  const agreed = createAgreedWatch(
+    async (sessionID) => await ctx.session.context({ sessionID }),
+    async (sessionID, message) => {
+      const session = await sessionFacts(ctx, sessionID);
+      if (session && sameWorkspace(root, session.directory)) observeAgreed(root, session, message);
+    },
+  );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
@@ -445,9 +454,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       // Before the catch-up and the note: neither tells what the person just agreed to.
-      if (session && prompt && sameWorkspace(root, session.directory))
-        observeAgreed(root, session, prompt);
-      const back = session && prompt ? observePerson(root, session, prompt.text) : null;
+      const closing =
+        session && prompt && sameWorkspace(root, session.directory)
+          ? agreedItems(root, session, prompt.metadata)
+          : [];
+      const back = session && prompt ? observePerson(root, session, prompt.text, closing) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
@@ -461,6 +472,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
                 async () => await ctx.session.context({ sessionID }),
                 session.undoStaged,
               ),
+              closing,
             )
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
@@ -858,6 +870,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
           }
           void stopControl.onEvent(event);
           undo.onEvent(event);
+          void agreed.onEvent(event);
           if (event.type === "session.created") endOldWords();
           if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")

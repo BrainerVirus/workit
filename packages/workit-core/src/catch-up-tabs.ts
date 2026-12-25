@@ -221,32 +221,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
   },
 };
 
-export type Agreed = {
-  /** What the card says of each question, with its short id; the first has the advice. */
-  asks: { id: string; words: string }[];
-  advice: string;
-};
-
-const NAMED = /^(.*\S) \[([0-9a-f]{6})\]$/u;
-
-/**
- * What a sent card says yes to, by its title and its text: the question, the
- * recommendation, and each other question of the row. Null for any other card,
- * and for one whose text the person changed: their words are the agent's to read.
- */
-export const readAgreed = (title: string, text: string): Agreed | null => {
-  const own = [EN, ...Object.values(WORDS)].find((each) => title.startsWith(`${each.agreed} · `));
-  const [words, ...lines] = text.trimEnd().split("\n");
-  const [first, ...others] = lines.flatMap((line) => {
-    const [, said, id] = NAMED.exec(line) ?? [];
-    return id ? [{ id, words: said }] : [];
-  });
-  const start = own?.agreedTo("") ?? "";
-  if (!own || !first || others.length + 1 !== lines.length || !first.words.startsWith(start))
-    return null;
-  return { asks: [{ id: first.id, words }, ...others], advice: first.words.slice(start.length) };
-};
-
 const MAX_PANEL_BYTES = 16_000;
 /** Items in a tab and letters in a text; the next step when all of it is over the bytes. */
 const ROOMS = [
@@ -300,6 +274,48 @@ const releaseLink = (
 };
 
 /**
+ * What **Agree** says of a row, under the words of its first question: with their
+ * ids Workit knows what to close when the message arrives (`agreedIn`).
+ */
+const agreeSay = (
+  [ask, ...others]: readonly OpenAsk[],
+  advice: string,
+  wordings: ReadonlyMap<OpenAsk, string>,
+  own: TabWords,
+): string =>
+  [
+    `${own.agreedTo(advice)} [${shortId(ask)}]`,
+    ...others.map((each) => `${wordings.get(each)} [${shortId(each)}]`),
+  ].join("\n");
+
+/**
+ * The row that a sent card says yes to, by its title and its text: only when the
+ * panel would put exactly this text on it for `asks`, the open ones of a session.
+ * So nothing closes that changed meanwhile, nor by a text that the person changed.
+ * Where the panel cut it, a change behind the cut would not show: then nothing.
+ */
+export const agreedIn = (title: string, text: string, asks: readonly OpenAsk[]): OpenAsk[] => {
+  const own = [EN, ...Object.values(WORDS)].find((each) => title.startsWith(`${each.agreed} · `));
+  if (!own) return [];
+  for (const [, letters] of ROOMS) {
+    const wordings = wordingsOf(asks, letters);
+    for (const row of twinsOf(asks)) {
+      const [{ recommend }] = row;
+      const advice = recommend && plain(recommend, letters);
+      if (!advice || text !== `${wordings.get(row[0])}\n${agreeSay(row, advice, wordings, own)}`)
+        continue;
+      const isHidden =
+        advice !== plain(recommend, Number.POSITIVE_INFINITY) ||
+        row.some(
+          (ask) => ask.before && wordings.get(ask) !== plain(ask.text, Number.POSITIVE_INFINITY),
+        );
+      return isHidden ? [] : row;
+    }
+  }
+  return [];
+};
+
+/**
  * The rows of the text (`twinsOf`). A row has one answer, about its newest words
  * and recommendation: Agree and a quote name each of its questions with its id.
  */
@@ -321,8 +337,6 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
         })
         .join(", "),
     );
-    // The ids are for the agent, behind the words: the box of Reply and a card show the start.
-    const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
     const note = [
       advice,
       piece && words.blocks(plain(pieceWords(piece), letters)),
@@ -336,7 +350,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
         const older = olderOf(each);
         return [wordings.get(each), ...(older ? [words.recommend(older)] : [])];
       }),
-      // In the order of the questions.
+      // For the agent, in the order of the questions.
       ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
     ];
     return {
@@ -350,8 +364,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
               {
                 label: own.agree,
                 // The host puts the words of the first one above it.
-                // With their ids Workit knows what to close when it is sent (`readAgreed`).
-                say: [`${own.agreedTo(advice)} [${shortId(ask)}]`, ...others.map(named)].join("\n"),
+                say: agreeSay(row, advice, wordings, own),
                 card: own.agreed,
                 main: true,
               },

@@ -632,13 +632,14 @@ export function noteMayCome(input: HookInput): boolean {
  * its one line.
  * `message` is the host's id of the message, so two plugin instances tell it once.
  * `recapped`: what the recap of a compaction tells in the same request, so that
- * the note does not tell it again.
+ * the note does not tell it again. `closing`: items that this message settles.
  */
 export function openAsksNote(
   input: HookInput,
   prompt: string | null | undefined,
   message?: string,
   recapped: Recapped | null = null,
+  closing: readonly string[] = [],
 ): string | null {
   try {
     const at = typedByPerson(input, prompt);
@@ -659,8 +660,9 @@ export function openAsksNote(
     const { spent = 0 } = last;
     const read = asksInSession(input.cwd, at.session);
     if (!read.ok) return null;
-    const { open, expired } = read.value;
-    const answered = expired.filter((ask) => ask.answered);
+    const { expired } = read.value;
+    const open = read.value.open.filter(({ item }) => !closing.includes(item));
+    const answered = expired.filter((ask) => ask.answered && !closing.includes(ask.item));
     const heard = new Set(last.left?.split(" "));
     const left = answered.filter((ask) => !heard.has(shortId(ask)));
     const told = open.map((ask) => ask.item).join(" ");
@@ -679,7 +681,8 @@ export function openAsksNote(
     writeShown(file, {
       ...last,
       // Only a guess and an old item change by themselves, with the messages of the person.
-      due: open.some((ask) => ask.via === "text" || ask.aging),
+      // One that is closing may stay open after all: the message can still be taken out of the queue.
+      due: closing.length > 0 || open.some((ask) => ask.via === "text" || ask.aging),
       ...(once
         ? { turns: open.length ? Math.max(...open.map(({ passed = 0 }) => passed)) : null }
         : {}),

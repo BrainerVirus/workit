@@ -862,9 +862,9 @@ const waitingAt = (
   };
   const needsYou = all.needsYou.filter((ask) => !others.has(ask.session ?? ""));
   // What this one asks too, or another of them, is one question.
-  const told = new Set(needsYou.map(({ text }) => questionKey(text)));
-  const isTold = ({ text }: OpenAsk): boolean => {
-    const key = questionKey(text);
+  const told = new Set(needsYou.map(questionKey));
+  const isTold = (ask: OpenAsk): boolean => {
+    const key = questionKey(ask);
     return key !== null && told.has(key);
   };
   const elsewhere = [...others]
@@ -872,7 +872,7 @@ const waitingAt = (
     .toSorted((a, b) => b.at.localeCompare(a.at))
     .flatMap(({ untold, at }) => {
       const own = twinsOf(untold).filter((row) => !row.some(isTold));
-      for (const { text } of untold) told.add(questionKey(text));
+      for (const ask of untold) told.add(questionKey(ask));
       return own.length ? [{ text: redactProse(own[0][0].text), count: own.length, at }] : [];
     });
   return {

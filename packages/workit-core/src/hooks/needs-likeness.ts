@@ -293,10 +293,12 @@ const advisesOther = (a: Listed, b: Listed): boolean =>
 const mayShare = (a: Listed, b: Listed): boolean =>
   !apart(a.text, b.text) && (again(a.text, b.text) || !advisesOther(a, b));
 
-/** The same for two sessions that ask the same; null for one that says it only at its place, as "merge it?" does. */
-export const questionKey = (text: string): string | null => {
+/** The same for two sessions that ask the same and recommend the same choice; null for one that says it only at its place, as "merge it?" does. */
+export const questionKey = ({ text, recommend }: Pick<Listed, "text" | "recommend">) => {
   const { label, asks, points } = toldOf(text);
-  return points || asks.length < 2 ? null : [label, ...asks].join(" ");
+  return points || asks.length < 2
+    ? null
+    : [label, asks.join(" "), choiceOf(recommend), behindColon(recommend)].join("\0");
 };
 
 /** More questions than this no row shows whole, and an answer to a row closes all of it. */

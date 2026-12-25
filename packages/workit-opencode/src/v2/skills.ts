@@ -16,7 +16,7 @@ import {
   type Recapped,
   type Overview,
 } from "@workit-dev/core/hooks";
-import { closeAgreed, reopenAgreed } from "@workit-dev/core/src/catch-up-agreed";
+import { aboutToClose, closeAgreed, reopenAgreed } from "@workit-dev/core/src/catch-up-agreed";
 import type { Undone } from "./undo";
 
 const hookInput = (root: string, sessionID: string, subagent: boolean): HookInput => ({
@@ -47,7 +47,14 @@ export const observeSkillLoad = (
 export const observeStart = (root: string, session: { id: string; parentID?: string }): void =>
   markSaidOnce(hookInput(root, session.id, session.parentID !== undefined));
 
-/** The cards of **Agree** in the person's message settle their questions. Never throws. */
+/** What the cards of **Agree** in the person's message will settle once it arrives. Never throws. */
+export const agreedItems = (
+  root: string,
+  session: { id: string; parentID?: string },
+  metadata: unknown,
+): string[] => aboutToClose(hookInput(root, session.id, session.parentID !== undefined), metadata);
+
+/** The person's message arrived: its cards of **Agree** settle their questions. Never throws. */
 export const observeAgreed = (
   root: string,
   session: { id: string; parentID?: string },
@@ -63,11 +70,13 @@ export const observePerson = (
   root: string,
   session: { id: string; parentID?: string },
   text: string,
+  closing: readonly string[] = [],
 ): Overview | null => {
   const input = hookInput(root, session.id, session.parentID !== undefined);
   // The agents run in this process: when it started, none of them was at work.
   return overviewOnReturn(input, recordPersonSeen(input, text), {
     hostStart: performance.timeOrigin,
+    closing,
   });
 };
 
@@ -77,12 +86,14 @@ export const openForPerson = (
   session: { id: string; parentID?: string },
   prompt: { text: string; messageID?: string },
   recapped: Recapped | null = null,
+  closing: readonly string[] = [],
 ): string | null =>
   openAsksNote(
     hookInput(root, session.id, session.parentID !== undefined),
     prompt.text,
     prompt.messageID,
     recapped,
+    closing,
   );
 
 /** The person took back their message of `since`, one of `ids`, and what followed: it closed nothing, and the agent lost what it was told. Never throws. */

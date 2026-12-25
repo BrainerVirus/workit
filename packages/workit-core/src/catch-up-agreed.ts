@@ -1,17 +1,16 @@
 // A message that has cards of **Agree** (docs/specs/catch-up-panel.md) settles
-// their questions itself, like `--done` in the person's terminal: it is their own
+// their questions itself once it reaches the agent, like `--done` in the person's terminal: it is their own
 // decision, whatever the agent answers. The app tells the cards of a plugin apart
 // from the text of the message (`metadata.comments`), so a typed or pasted text
 // that looks like one closes nothing. Every failure closes nothing.
-import { readAgreed } from "./catch-up-tabs";
-import { plain } from "./catch-up-person";
+import { agreedIn } from "./catch-up-tabs";
 import { redactProse } from "./forge/redact";
 import { isRecord } from "./hooks/hosts/fields";
 import { personSession } from "./hooks/person-seen";
 import type { HookInput } from "./hooks/protocol";
 import { appendHookObserved, type StoredRow } from "./ledger";
 import { askRows } from "./ledger-queries";
-import { asksIn, reopenedRow, settledRow, type OpenAsk } from "./needs-you";
+import { asksIn, reopenedRow, settledRow, shortId, type OpenAsk } from "./needs-you";
 
 /** The cards that this plugin put into a message. */
 const cardsIn = (metadata: unknown): { title: string; comment: string }[] =>
@@ -26,20 +25,6 @@ const cardsIn = (metadata: unknown): { title: string; comment: string }[] =>
         : [],
     );
 
-/** Whether `shown` on a card is `text`, also where the panel had to cut it. */
-const isShown = (shown: string, text = ""): boolean => {
-  const whole = plain(redactProse(text), Number.POSITIVE_INFINITY);
-  if (shown === whole) return true;
-  const [start, ...parts] = shown.split("…").map((part) => part.trim());
-  if (!parts.length || !start || !whole.startsWith(start)) return false;
-  let at = start.length;
-  return parts.every((part) => {
-    const found = whole.indexOf(part, at);
-    at = found + part.length;
-    return found >= 0;
-  });
-};
-
 const write = (
   input: HookInput,
   { session, store }: { session: string; store: string },
@@ -51,31 +36,50 @@ const write = (
     { store: { root: store, shared: true } },
   );
 
-/** Closes what the cards of the message `message` say yes to, as long as it is still asked in those words and with that advice. */
+/** What the cards in `metadata` of a message say yes to, as long as the panel would still say it so. */
+const agreedNow = (input: HookInput, metadata: unknown): OpenAsk[] => {
+  const cards = cardsIn(metadata);
+  const rows = cards.length ? askRows(input.cwd) : null;
+  if (!rows?.ok) return [];
+  const { open, expired } = asksIn(rows.value);
+  const found = cards.flatMap(({ title, comment }) => {
+    const ids = new Set([...comment.matchAll(/\[([0-9a-f]{6})\]$/gmu)].map(([, id]) => id));
+    const isNamed = (ask: OpenAsk): boolean => ids.has(shortId(ask));
+    const waiting = [...open, ...expired.filter(isNamed)];
+    const session = waiting.find(isNamed)?.session;
+    const own = waiting.flatMap((ask) =>
+      ask.session === session
+        ? [
+            {
+              ...ask,
+              // As the panel has them.
+              text: redactProse(ask.text),
+              ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
+            },
+          ]
+        : [],
+    );
+    return agreedIn(title, comment, own);
+  });
+  return [...new Map(found.map((ask) => [ask.item, ask])).values()];
+};
+
+/** The items that a message is about to settle: nothing tells the agent or the person of them any more. */
+export const aboutToClose = (input: HookInput, metadata: unknown): string[] => {
+  try {
+    return personSession(input) ? agreedNow(input, metadata).map(({ item }) => item) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** The message `message` reached the agent: what its cards say yes to is settled. */
 export function closeAgreed(input: HookInput, metadata: unknown, message: string): void {
   try {
-    const cards = cardsIn(metadata).flatMap(
-      ({ title, comment }) => readAgreed(title, comment) ?? [],
-    );
-    const at = cards.length ? personSession(input) : null;
-    const rows = at && askRows(input.cwd);
-    if (!at || !rows?.ok) return;
-    const { open, expired } = asksIn(rows.value);
-    const waiting = [...open, ...expired];
-    const closed = new Set<string>();
-    for (const { asks, advice } of cards) {
-      const [first, ...others] = asks.map(({ id, words }): OpenAsk | undefined => {
-        const [ask, other] = waiting.filter(({ item }) => item.startsWith(id));
-        return other || !isShown(words, ask?.text) ? undefined : ask;
-      });
-      // Asked anew meanwhile, or with other advice: that is another question.
-      if (!first || !isShown(advice, first.recommend)) continue;
-      for (const ask of [first, ...others])
-        if (ask && !closed.has(ask.item)) {
-          closed.add(ask.item);
-          write(input, at, { ...settledRow(ask, "done"), message });
-        }
-    }
+    const at = cardsIn(metadata).length ? personSession(input) : null;
+    if (!at) return;
+    for (const ask of agreedNow(input, metadata))
+      write(input, at, { ...settledRow(ask, "done"), message });
   } catch {
     // The agent still reads the card, and may settle it.
   }

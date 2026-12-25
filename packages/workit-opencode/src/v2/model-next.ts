@@ -122,15 +122,21 @@ export const createNextModel = (
     transcriptPath: null,
     event: { kind: "context.turn" },
   });
-  /** What the host calls its models, by `provider/model`. */
+  /** What the host calls its models, by `provider/model`, and its providers. */
   const names = new Map<string, string>();
+  const providerNames = async () => await ctx.provider.list();
   const words = () => nextLines(configuredLocale(), names);
   const markOf = (model: ModelRef) => exhaustionFor(nameOf(model), "opencode");
   /** The setting, or `auto` where the person asked for it in this session (`command`). */
   const modeOf = ({ auto, home }: NextState): WhenUsedUp =>
     auto && (auto > Date.now() || home) ? "auto" : whenUsedUp(root);
   const known = async (): Promise<(model: ModelRef) => boolean> => {
-    const { data } = await ctx.model.list();
+    const [{ data }, providers] = await Promise.all([
+      ctx.model.list(),
+      // Only for their names.
+      providerNames().catch(() => ({ data: [] })),
+    ]);
+    for (const { id, name } of providers.data) names.set(id, name);
     const has = new Set(data.map(nameOf));
     for (const model of data) if (model.name) names.set(nameOf(model), model.name);
     return (model) => has.has(nameOf(model));

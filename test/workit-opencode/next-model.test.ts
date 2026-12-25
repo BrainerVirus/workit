@@ -98,6 +98,7 @@ const boot = async (root: string, chosen?: Record<string, unknown>): Promise<Hos
     chosen,
     // What the host shows; `model` is also what an answer names.
     names: { opus: "Claude Opus" },
+    providers: [{ id: "openai", name: "OpenAI" }],
   });
   stops.push(host.stop);
   return host;
@@ -267,7 +268,7 @@ test("Given `ask`, which is the default, Then one notice with the choice, before
   expect(await early.refuse(OPUS, claudeLimit())).toEqual({ retry: false });
   await end(early, "failed", { error: claudeLimit() });
   const given = [
-    "Its provider then gets the whole conversation; paid per use, that costs money.",
+    "OpenAI then gets the whole conversation; paid per use, that costs money.",
     "Workit does it by itself with: workit workspace set --global models.whenUsedUp=auto",
   ];
   expect(lines(early)).toEqual([
@@ -813,6 +814,7 @@ test("Given every line about a limit, in each language and with the long names o
   const names = new Map([
     ["claude-agent/opus", "Claude Opus 5.6"],
     ["openai/gpt-6", "GPT-6 Codex"],
+    ["openai", "OpenCode Console"],
   ]);
   const at = Date.now() + HOUR;
   const near = { window: "5h", used: 0.92, resetsAt: at } as const;
