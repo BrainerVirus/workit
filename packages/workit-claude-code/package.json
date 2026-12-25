@@ -24,6 +24,9 @@
   },
   "files": [
     ".claude-plugin/",
+    "hooks/catch-up-band.tsx",
+    "hooks/catch-up-flow.ts",
+    "hooks/catch-up-view.ts",
     "hooks/hooks.json",
     "hooks/register.tsx",
     "hooks/requests-flow.ts",

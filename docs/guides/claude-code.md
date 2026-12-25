@@ -101,6 +101,32 @@ Every other call goes through. `workit doctor` counts these skips and denies
 over the last day in its `hook_deadline` row. To change the deadline and the
 hard limit together, set `WORKIT_HOOK_DEADLINE_MS`.
 
+## The catch-up above the prompt
+
+When you are back after half an hour or more, the [catch-up](concepts.md#catch-up) stands above
+the message box: what needs you first, then what goes on and what is new. It needs Claude Code
+2.1.326 or newer; an older one, and a band you collapsed, show all of it in the conversation instead.
+
+```text
+You were away 1 h 40 min. The agent worked the whole time.  0: Make small
+Needs you 2
+  ○ Which color should the button have? · blue, as in the header
+  ○ Publish 2.4.0 tonight? · yes
+What’s new 1
+  ✓ The last day counts
+```
+
+- **Small.** Press `0` in an empty message box, click "Make small", or just write your next message: one row with
+  the counts stays. "Open" makes it big again: click it, or press Ctrl+X, Tab and Enter.
+- **All of it.** "Show all" or `/workit-catch-up` opens a pane with everything as of now, with links to the pull
+  requests and releases that Workit recorded. It costs no model turn; Escape closes it.
+- **It keeps up.** After each turn what was answered goes and what is new comes. With nothing left, the row goes.
+- **Out of the way.** `[-]` or Ctrl+X Ctrl+A is Claude Code's own switch: it hides what every plugin shows there.
+  `workit catch-up --set off` turns the catch-up off.
+
+It is built for the Desktop app and VS Code too, and tested there only with Claude Code's test kit; in VS Code the
+buttons have no keys.
+
 ## Sessions pane
 
 The plugin also ships a mod (`hooks/register.tsx`, listed under `modules` in

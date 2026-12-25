@@ -2,7 +2,15 @@
 // after 30 minutes in which the agent worked 20 or more (docs/specs/catch-up.md).
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import fs, { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import fs, {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -13,6 +21,8 @@ import {
   recordPersonSeen,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
+import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "./hook-fixtures";
 
@@ -272,4 +282,65 @@ test("Given a host that started again during the absence, Then the agent did not
   const { text = "" } =
     overviewOnReturn(input(cwd), at, { hostStart: Date.now() - 248 * MINUTE }) ?? {};
   expect(text).toMatch(/^You were away 5 h\. The agent stopped .* and waits for you\./u);
+});
+
+/** Claude Code with this plugin's mod; `said`: its word on the band at this message. */
+const withMod = (cwd: string, said: unknown) => {
+  const saved = { data: process.env.CLAUDE_PLUGIN_DATA, pid: process.env.CLAUDE_PID };
+  const dir = tempRoot("workit-band-");
+  roots.push(dir);
+  const file = (kind: string) => path.join(dir, `catch-up-s-a.${kind}.json`);
+  if (said !== undefined)
+    writeFileSync(file("seen"), typeof said === "string" ? said : JSON.stringify(said));
+  process.env.CLAUDE_PLUGIN_DATA = dir;
+  process.env.CLAUDE_PID = "7";
+  try {
+    return { ...types(cwd), dir, back: file("back") };
+  } finally {
+    for (const [name, value] of [
+      ["CLAUDE_PLUGIN_DATA", saved.data],
+      ["CLAUDE_PID", saved.pid],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
+};
+
+test("Given Claude Code with a band that can be seen, When the person is back, Then one line stays in the conversation and the band gets the absence and today's text, for the person alone", () => {
+  const { screen, back } = withMod(repo(AWAY), { shows: true, pid: "7", at: Date.now() });
+  expect(screen).toBe("You were away 1 h 40 min. Needs you: Pick a color");
+  const left = JSON.parse(readFileSync(back, "utf8"));
+  expect(left.view).toBe("session");
+  expect(Date.parse(left.away.to) - Date.parse(left.away.from)).toBe(100 * MINUTE);
+  expect(left.text).toStartWith("You were away 1 h 40 min. The agent worked the whole time.\n");
+  if (process.platform !== "win32") expect(statSync(back).mode & 0o077).toBe(0);
+});
+
+test("Given a collapsed band, a mod of another process or of before, damaged words or none, Then the conversation has all of it and nothing is left for the band", () => {
+  for (const said of [
+    undefined,
+    "{",
+    "null",
+    { shows: false, pid: "7", at: Date.now() },
+    { shows: true, pid: "8", at: Date.now() },
+    { shows: true, pid: "7", at: Date.now() - 5 * MINUTE },
+  ]) {
+    const { screen, back } = withMod(repo(AWAY), said);
+    expect(screen, JSON.stringify(said)).toContain("\n\nNeeds you\n  1. Pick a color\n");
+    expect(existsSync(back)).toBe(false);
+  }
+});
+
+test("Given the band asks again, Then it has the tabs of the same absence, also after the person typed, in the words of the locale and without secrets", () => {
+  const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  const cwd = repo([...AWAY, { ...ask(45, `Use ${secret}?`), item: "b1b2c3d4e5f6" }]);
+  const { back } = withMod(cwd, { shows: true, pid: "7", at: Date.now() });
+  const absence = JSON.parse(readFileSync(back, "utf8")) as BandAbsence;
+  setSystemTime(new Date(Date.now() + 10 * MINUTE));
+  writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ locale: "es" }));
+  const data = bandData(cwd, "s-a", absence)!;
+  expect(data).toMatchObject({ away: "1 h 40 min fuera", words: { open: "Abrir" } });
+  expect(data.absence.away).toEqual(absence.away);
+  expect(data.tabs[0].items.map(({ text }) => text)).toContain("Pick a color");
+  expect(JSON.stringify(data)).not.toContain(secret);
 });

@@ -225,7 +225,8 @@ It is never longer than 25 lines: Done gives way first. The labels follow `local
 and `workit handoff` has their open questions, running work and failures too.
 
 By itself it costs no model turn: the agent only gets one line that says it was shown. In
-Claude Code, Codex and the OpenCode terminal you see all of it. OpenCode Desktop shows its
+Codex and the OpenCode terminal you see all of it. Claude Code 2.1.326 and newer shows one line and
+the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows all of it in the conversation. OpenCode Desktop shows its
 first line, with the first thing that waits for you, and all of it in a
 [panel above the message box](hosts.md#the-catch-up-panel-in-opencode-desktop) once you enable that: in tabs for what needs you, what
 goes on now and what is new, with links to the pull requests and releases that Workit recorded. While the agent works, it comes after the agent's next tool call. When it cannot be

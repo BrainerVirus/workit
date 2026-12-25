@@ -53,6 +53,9 @@ test(
     const files = listTarball(packed().tarball);
     for (const required of [
       ".claude-plugin/plugin.json",
+      "hooks/catch-up-band.tsx",
+      "hooks/catch-up-flow.ts",
+      "hooks/catch-up-view.ts",
       "hooks/hooks.json",
       "hooks/register.tsx",
       "hooks/requests-flow.ts",
@@ -64,6 +67,7 @@ test(
       "agents/reviewer.md",
       "agents/implementer.md",
       "dist/workit-hook.js",
+      "dist/catch-up.js",
       "dist/workit.js",
       "skills/review/SKILL.md",
       "assets/templates/workit-contract.md",

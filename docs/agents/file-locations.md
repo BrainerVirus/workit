@@ -60,6 +60,12 @@ imported once on the CLI's first open and deleted
 | `requests/` | hooks and CLI (`requests-texts.ts`) | file: one dir per repository, 0700 and 0600, with the user's own words while `requests` is on: `<message>.txt`, `<item>.open` and `.closed`, `<host>.unread`, `store` ([requests.md](../specs/requests.md#what-is-sent-and-what-is-kept)) | at a session start, each kept message, `workit gc`, `requests` and `doctor`, in every repository: 14 days, an open request's words while it is open, all of a repository that is gone; `workit requests --forget` and `requests: off` remove the dir |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
+The Claude Code plugin also keeps two files a session in its own data folder, which the host names
+(`CLAUDE_PLUGIN_DATA`, `~/.claude/plugins/data/<plugin>/`), since its mod can neither load `workit-paths.mjs` nor read the
+environment: `catch-up-<session>.seen.json` (whether the band above the prompt can be seen, the host's
+process and the time) and `catch-up-<session>.back.json` (0600: the last absence and the catch-up's text, emptied as soon as the mod
+has read it). The next catch-up in any session removes those older than a day (`core/src/catch-up-band.ts`).
+
 ### The account home (grants)
 
 Grants, and the user's own ssh and git config that the remote checks trust,

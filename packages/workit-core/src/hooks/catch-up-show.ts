@@ -5,6 +5,7 @@
 // it, so it has a time limit after which it shows nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
+import { handToBand } from "../catch-up-band";
 import { runningChecks } from "../catch-up-checks";
 import { bootedAt, readReturn, type CatchUp } from "../catch-up";
 import { personLines, returnLine } from "../catch-up-person";
@@ -86,7 +87,11 @@ export function overviewOnReturn(
     });
     if (!read.ok || !read.value?.away) return null;
     const overview = overviewOf(read.value, read.value.away);
-    return Date.now() <= until && claim(at.store, read.value.away.from) ? overview : null;
+    if (Date.now() > until || !claim(at.store, read.value.away.from)) return null;
+    // Said twice on one screen it is noise: beside the band one line stays in the conversation.
+    return input.host === "claude_code" && handToBand(at.session, read.value, overview.text)
+      ? { ...overview, text: overview.folded.split("\n", 1)[0] }
+      : overview;
   } catch {
     return null;
   }
