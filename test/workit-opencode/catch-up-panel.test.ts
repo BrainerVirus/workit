@@ -786,10 +786,10 @@ const readable = (node: Node | null): Node[] =>
 const texts = (node: Node | null): string[] =>
   !node || (node.props.opacity === 0 && !node.props.offset) || goes(node)
     ? []
-    : [node.text ?? node.props.text ?? [], ...node.children.map(texts)].flat();
+    : [node.text ?? (node.props.text || []), ...node.children.map(texts)].flat();
 const press = (node: Node | null, label: string): void =>
   all(node)
-    .find(({ props }) => (props.text ?? props.label) === label && props.onPress)!
+    .find(({ props }) => (props.text || props.label) === label && props.onPress)!
     .props.onPress();
 const dataOf = (more: State = {}, requests?: PersonRequest[]) =>
   panelData(root, { state: { ...FULL, ...more } as CatchUp, locale: "en", requests })!;
@@ -1418,7 +1418,7 @@ test("Given a word longer than the row, an address say, Then it has places to br
     if (drawn?.includes("\u200B")) expect(props.selectable).toBe(false);
   // On the first line, before the other buttons.
   const buttons = all(keyed(host.draw("ses_a"), "item-a")).filter(({ props }) => props.onPress);
-  expect(buttons.map(({ props }) => props.text ?? props.label)).toEqual(["Copy", "Agree", "Reply"]);
+  expect(buttons.map(({ props }) => props.text || props.label)).toEqual(["Copy", "Agree", "Reply"]);
   press(host.draw("ses_a"), "Copy");
   expect(host.did).toEqual([["copy", `${address}\n${address}`]]);
   press(host.draw("ses_a"), "Agree");
@@ -2711,7 +2711,7 @@ const buttonsIn = (host: Host, item: string): string[] =>
     const isHidden = inside.some(({ props }) => props.revealOnHover === true);
     const isRaised = button.kind === "button" && button.props.variant !== "ghost";
     const look = isHidden ? "quiet" : isRaised ? "raised" : "plain";
-    return [`${look} ${button.props.text ?? button.props.label}`];
+    return [`${look} ${button.props.text || button.props.label}`];
   });
 const placesIn = (host: Host, item: string): string[] =>
   all(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ props, children }) =>
@@ -2721,6 +2721,11 @@ const placesIn = (host: Host, item: string): string[] =>
 test("Given the buttons of any row, Then the main one is raised, the next one and what takes something back are plain, and each keeps its place when others come", async () => {
   const host = big();
   expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
+  // The app draws the ring of the keyboard only on its own buttons.
+  expect(keyed(host.draw("ses_a"), `reply-${ASK}`)).toMatchObject({
+    kind: "button",
+    props: { variant: "ghost", text: "", label: "Reply" },
+  });
   // Without a recommendation the reply is the main one.
   expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
   const places = placesIn(host, ASK);
@@ -3142,7 +3147,7 @@ test("Given reduced motion, Then no frame is asked for, whatever changes", async
 /** The app says that the texts of `item` do not fit on their line, or do again. */
 const cutIn = (host: Host, item: string, over: number): void => {
   for (const node of all(keyed(host.draw("ses_a"), `item-${item}`)))
-    if (node.props.key === "fits") node.props.onScroll({ maxX: over });
+    if (node.props.key === "fits") node.props.onScroll({ maxX: 4000 + (over || -50) });
 };
 const linesIn = (host: Host, item: string) =>
   readable(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ text, props }) =>
@@ -3188,6 +3193,59 @@ test("Given texts longer than their line, in any tab, Then each is one line with
   cutIn(other, "r1", 9);
   go(other, "more-r1");
   expect(linesIn(other, "r1")).toEqual(["whole"]);
+});
+
+test("Given a window that gets narrower and wide again, When the person goes to another tab and back, Then what is cut still has its Show more", async () => {
+  const text = "Which color for the chart, ".repeat(9).trim();
+  const host = big(dataOf({ needsYou: [{ ...FULL.needsYou[0], text }] }));
+  /** The app tells a line only that it scrolls, and only what it did not tell before, also when it is drawn anew. */
+  const told = new Map<string, number>();
+  const tell = (width: number): void => {
+    for (const row of all(host.draw("ses_a")).filter(({ props }) => props.role === "listitem"))
+      for (const [nth, { props, children }] of all(row)
+        .filter((node) => node.props.key === "fits")
+        .entries()) {
+        const ruler = `${row.props.key}/${nth}/${props.key}`;
+        const long = children.reduce(
+          (sum, { text: said, props: own }) => sum + (said ? said.length * 6 : own.w),
+          0,
+        );
+        const maxX = Math.max(0, long - width);
+        if ((told.get(ruler) ?? 0) === maxX) continue;
+        told.set(ruler, maxX);
+        props.onScroll({ maxX });
+      }
+  };
+  const isCut = (): boolean => keyed(host.draw("ses_a"), `more-${ASK}`) !== undefined;
+  tell(900);
+  expect(isCut()).toBe(true);
+  for (const widths of [
+    [600, 900],
+    [580, 700, 900],
+    [2000, 900],
+  ]) {
+    for (const width of widths) {
+      // The rows hear of it before the part knows how wide the window is.
+      tell(width);
+      host.size({ width });
+      tell(width);
+      expect(isCut(), `${width}`).toBe(width < 1400);
+    }
+    for (const tab of ["news", "needs"]) {
+      go(host, `tab-${tab}`);
+      await settle(host);
+      tell(900);
+    }
+    expect(isCut(), widths.join()).toBe(true);
+    go(host, "size");
+    go(host, "size");
+    await settle(host);
+    tell(900);
+    expect(isCut(), widths.join()).toBe(true);
+  }
+  // As large to press as it was at the end of the line, and in no more room than its word.
+  const { h, my } = keyed(host.draw("ses_a"), `more-${ASK}`).props;
+  expect([h, h + 2 * my]).toEqual([24, 16]);
 });
 
 test("Given a row that gets longer, Then nothing at its right moves, and its new lines come out behind a clean edge, with the button under it", async () => {
@@ -4254,7 +4312,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "937534e4b71a9ea6b351079b3c52baca5689e88f119d294bcdf089c3a55b7a92";
+const HASH = "8b67293367916ef50b7cbf88988e661d38aa2156c2e0343417224af58b036ab5";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

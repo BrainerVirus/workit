@@ -1286,7 +1286,6 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const unfold = (sessionId, tab) => {
     cancel();
-    measureAnew();
     if (tab) choose(sessionId, tab);
     move();
     start("arrow", SNAPPY);
@@ -1346,13 +1345,13 @@ module.exports = plugin.defineWindow((ctx) => {
     showing = true;
     changed.Fire();
   };
-  /** Which texts do not fit on their line, as the app says once they are drawn, and in how wide a window. */
+  /** Which texts do not fit on their line, as the app says once they are drawn. */
   const tooLong = new Map();
-  /** One that fits is told nothing when it is drawn anew: what another width said does not count then. */
-  const measureAnew = () => {
-    for (const [name, { width }] of tooLong) if (width !== windowWidth) tooLong.delete(name);
-  };
-  /** The words on one line, unseen: how far they scroll tells how much of them is cut. */
+  /**
+   * The words on one line, unseen: how far they scroll tells how much of them is cut. With much
+   * free room behind them, for the app tells nothing of a line that does not scroll: a text that
+   * fits again in a wider window would stay cut.
+   */
   const measure = (view, name, text) =>
     ui.row(
       {
@@ -1363,13 +1362,13 @@ module.exports = plugin.defineWindow((ctx) => {
         h: 16,
         scrollX: true,
         onScroll: view.Handler(({ maxX }) => {
-          const isCut = maxX > 0.5;
-          const wasCut = tooLong.get(name)?.isCut ?? false;
-          tooLong.set(name, { isCut, width: windowWidth });
-          if (wasCut !== isCut) changed.Fire();
+          const isCut = maxX - RULER > 0.5;
+          if ((tooLong.get(name) ?? false) === isCut) return;
+          tooLong.set(name, isCut);
+          changed.Fire();
         }),
       },
-      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" })],
+      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, shrink: false, color: "text-muted" }), ui.box({ w: RULER, h: 1, shrink: false })],
     );
 
   // The person's own click, and nothing else, writes about an item: the server part takes only
@@ -1805,12 +1804,17 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.row({ key: "rests", role: "none", center: true, pin: FILLS }, [ui.text(button.text, { ...NAME, px: 0, color: ink("text-muted") })]),
       ui.box({ key: "lit", pin: FILLS, revealOnHover: true }, [mainButton(button)]),
     ]);
-  /** Its words end where every row ends; the app's own button would have them in its middle. */
+  /**
+   * The app's own button, for its ring, without a word: that would stand in its middle. Ours lies
+   * over it and ends where every row ends.
+   */
   const plainButton = ({ key, text, isHeld, onPress }) =>
-    ui.row(
-      { key, role: "button", label: text, focusable: true, justify: "end", align: "center", w: "full", h: 24, pr: OVER, radius: 6, hoverGroup: true, onPress },
-      [ui.text(text, { ...NAME, px: 0, color: isHeld ? "text-chrome" : ink("text-muted"), hoverGroupColor: "text-chrome" })],
-    );
+    ui.box({ key: "plain", w: "full", h: 24, hoverGroup: true }, [
+      ui.button({ key, size: "small", w: "full", variant: "ghost", text: "", label: text, pressed: isHeld === true, onPress }),
+      ui.row({ key: "word", role: "none", justify: "end", align: "center", pin: FILLS, pr: OVER }, [
+        ui.text(text, { ...NAME, px: 0, color: isHeld ? "text-chrome" : ink("text-muted"), hoverGroupColor: "text-chrome" }),
+      ]),
+    ]);
   /** The two cells of an item's buttons; `sign`: the reply to what is no question. */
   const actsOf = (view, item, data, sessionId, mark, columns, wayIn, isQuiet) => {
     const { words } = data;
@@ -1967,14 +1971,19 @@ module.exports = plugin.defineWindow((ctx) => {
           focusable: true,
           cursor: "pointer",
           shrink: false,
-          h: 16,
+          // Its press reaches into the free room around the word, which nothing else needs.
+          h: 24,
+          my: -4,
+          mx: -6,
+          px: 6,
+          py: 4,
           radius: 4,
           hoverGroup: true,
           onPress: view.Handler(() => toggle(sessionId, id)),
         },
         [
           ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [words.more, words.less].map((text) => ui.text(text, SMALL))),
-          ui.row({ key: "word", pin: { left: 0, right: 0, top: 0 } }, [ui.text(isWide ? words.less : words.more, { ...SMALL, hoverGroupColor: "text-chrome" })]),
+          ui.row({ key: "word", pin: { left: 6, right: 6, top: 4 } }, [ui.text(isWide ? words.less : words.more, { ...SMALL, hoverGroupColor: "text-chrome" })]),
         ],
       ),
     ]);
@@ -2013,7 +2022,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     /** All of its words are shown. */
     const isWide = (isOpened(sessionId, id) || closing.has(folding)) && item.inside === undefined;
-    const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each)?.isCut);
+    const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
     const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}${item.does?.[0].how}`, sign: item.sign, was: last?.was };
     if (last && !goes) {
       if (last.isWide !== isWide && isWide && !awaited.has(folding)) expects(folding, sizeNow(folding) ?? sizes.get(folding));
@@ -2248,7 +2257,6 @@ module.exports = plugin.defineWindow((ctx) => {
           : [item]);
     // A row with others inside is the last one, whether all of the tab is shown or not.
     const [first, rest] = [tab.items.slice(0, cut ? least : undefined), cut ? tab.items.slice(least).filter(({ inside }) => inside) : []];
-    if (listed.of !== `${sessionId}\n${tab.id}`) measureAnew();
     const items = follows(`${sessionId}\n${tab.id}`, withClosed(tab, shown([...first, ...rest]), sessionId), !showing);
     showing = false;
     const columns = columnsOf(data, tab);

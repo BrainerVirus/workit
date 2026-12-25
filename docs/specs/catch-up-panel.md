@@ -162,7 +162,8 @@ Contract 1.22, tried in OpenCode Desktop 2.6.7 with a part that only tries thing
 | The next text rolls in | yes | `enter: "fade slide-up spring:<s>"` on a box with a new `key`. Found: it moves 8 points, whatever the height |
 | A text goes by | yes | `loop: "slide:<s>:<dx>:<dy>"`, drawn by the app. Found: `dx` counts in widths of the box that moves, it eases at both ends, and it starts anew when it is over: the timer takes it off at 96% of its time, 0.4% before the end |
 | The same with own frames | yes, dearer | `offset` in a loop of `task.wait`. `offset`, `justify` and `layout: true` do not move by themselves: they jump |
-| How much does not fit | yes | `onScroll` of a `scrollX` box has `maxX`. Found: it comes at the first drawing, without a scroll |
+| How much does not fit | yes | `onScroll` of a `scrollX` box has `maxX`. Found: it comes at the first drawing, without a scroll, but never for a box that does not scroll, so not when a text fits again, and never twice with the same number, also when the box is drawn anew. So the unseen copy of a text has 4000 points of free room behind it |
+| The ring of the keyboard on an own button | **no** | only the app's own controls draw it: under the word of the second button lies the app's ghost button without a word |
 | SVG `animate` | yes | in an icon file of the part; not used |
 | Reduced motion | yes | `App.ReducedMotion()` (the system's or the app's setting) and `ReducedMotionChanged`; the app stops `loop` itself |
 | The window is hidden | yes | `App.VisibilityChanged` |
