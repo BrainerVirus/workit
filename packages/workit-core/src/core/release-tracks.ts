@@ -37,6 +37,7 @@
 //   behavior unchanged (an explicit `--track` is then an error).
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { GIT_TIMEOUTS } from "../git/bounds";
 import { currentBranch, mergeBase, pushRemoteName, remoteNames, resolveRef } from "../git/rev";
 import { readFileSync } from "node:fs";
 import { vcsConfigPath } from "./config";
@@ -528,7 +529,7 @@ const git = (cwd: string, args: string[]): string | null => {
   const run = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    timeout: 20_000,
+    timeout: GIT_TIMEOUTS.local,
     windowsHide: true,
     stdio: ["ignore", "pipe", "ignore"],
   });

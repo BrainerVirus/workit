@@ -69,6 +69,7 @@ import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
 import { isCheckName } from "./check-config";
 // Not ./checks: it reaches SQLite, which no hook loads (this module is on the hooks' path).
 import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./core/blob-file";
+import { gitStderr } from "./git/bounds";
 import { defaultBase } from "./git/default-base";
 import { redactDeep, redactProse, redactText } from "./forge/redact";
 import { gitDirs, originUrl, withinCall } from "./git/facts";
@@ -368,7 +369,7 @@ const gitRun = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUTS.lo
   return {
     ok: run.status === 0,
     stdout: run.stdout ?? "",
-    stderr: run.error ? String(run.error.message) : (run.stderr ?? ""),
+    stderr: gitStderr(run, args, timeoutMs),
   };
 };
 

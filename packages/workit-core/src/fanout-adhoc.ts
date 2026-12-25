@@ -25,6 +25,7 @@ import {
   type FanoutResult,
 } from "./fanout";
 import type { LedgerActor } from "./ledger";
+import { GIT_TIMEOUTS } from "./git/bounds";
 
 /** Does `--name <value>` name a plan file (`*.json`, or a path to a file) rather than a plan? */
 export const isPlanPath = (cwd: string, value: string): boolean => {
@@ -53,12 +54,12 @@ export function locatePlanFile(cwd: string, value: string): string {
   const listed = spawnSync(
     "git",
     ["ls-files", "--full-name", "--cached", "--others", "--exclude-standard", "--", `*${base}`],
-    { cwd, encoding: "utf8", timeout: 10_000, killSignal: "SIGKILL" },
+    { cwd, encoding: "utf8", timeout: GIT_TIMEOUTS.local, killSignal: "SIGKILL" },
   );
   const top = spawnSync("git", ["rev-parse", "--show-toplevel"], {
     cwd,
     encoding: "utf8",
-    timeout: 10_000,
+    timeout: GIT_TIMEOUTS.local,
     killSignal: "SIGKILL",
   });
   const hits = [

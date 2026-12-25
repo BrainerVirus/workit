@@ -16,6 +16,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { GIT_TIMEOUTS } from "./git/bounds";
 
 export const AGENTS_BYTE_BUDGET = 8 * 1024;
 
@@ -143,7 +144,7 @@ const trackedTopLevel = (root: string): Set<string> | null => {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
-    timeout: 20_000,
+    timeout: GIT_TIMEOUTS.local,
     windowsHide: true,
   });
   if (run.status !== 0) return null;
