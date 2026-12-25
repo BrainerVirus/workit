@@ -29,6 +29,10 @@ export type OpenAsk = {
   via: AskedVia;
   /** From the text, but said outright: a step only the person can take, or "needs your OK". */
   firm?: true;
+  /** From the text: a direct question at the end of an answer, or an item that only waits. The person's next message is taken for its answer. */
+  brief?: true;
+  /** When that message came. */
+  endedAt?: string;
   /** The person wrote to the session after it was last asked. */
   personWrote: boolean;
   /** A guess from the text that is hidden from the person's next message on, unless an answer repeats it. */
@@ -55,7 +59,7 @@ export type Asks = {
   done: OpenAsk[];
 };
 
-const isGuess = ({ via, firm }: OpenAsk): boolean => via === "text" && !firm;
+const isGuess = ({ via, firm, brief }: OpenAsk): boolean => via === "text" && !firm && !brief;
 /** When it was last asked. */
 const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 /** The rows of one answer are written one after the other, no further apart than this. */
@@ -264,6 +268,11 @@ const track = (rows: readonly StoredRow[]) => {
         ask.turns += 1;
         ask.personWrote = ask.turns > 0;
         if (ask.passed !== undefined) ask.passed += 1;
+        // One that was parked has not been read yet.
+        if (ask.brief && ask.turns > 0) {
+          fold({ ...ask, endedAt: row.at });
+          continue;
+        }
         if (stale(ask) || forgotten(ask)) fold(ask);
         ask.expiring = ask.via === "text" && ask.turns === guessTurns(ask);
         if (ask.via !== "text" || ask.turns <= guessTurns(ask)) continue;
@@ -322,6 +331,7 @@ const track = (rows: readonly StoredRow[]) => {
         ...(piece ? { piece } : {}),
         via: viaOf(row.via),
         ...(row.firm === true ? { firm: true as const } : {}),
+        ...(row.brief === true ? { brief: true as const } : {}),
         personWrote: false,
         expiring: false,
         facts: settledBy(words),
@@ -476,6 +486,7 @@ export const reopenedRow = (ask: OpenAsk) => ({
   ...(ask.piece ? { piece: ask.piece } : {}),
   via: ask.via,
   ...(ask.firm ? { firm: true } : {}),
+  ...(ask.brief ? { brief: true } : {}),
   // One item and no whole list, which would hide what it lacks.
   by: "other",
   ...(ask.passed === undefined ? {} : { once: true }),

@@ -14,19 +14,22 @@ export type Ask = {
   piece?: string;
   /** A sentence that says outright what only the person can do or give, so more than a guess. */
   firm?: true;
+  /** A direct question at the end of an answer, or an item that only is "waiting on you": the person's next message is taken for its answer. */
+  brief?: true;
 };
 
 /** `own`: some of it stands under "Needs you" itself; `unsure`: what a paragraph between the items asks. */
 export type AskList = { asks: Ask[]; own?: true; unsure?: Ask[] };
 
 const HEADING =
-  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|(?:\w+ )?(?:decisions?|questions?|steps?|to-?dos?|choices?|answers?)(?: (?:that )?i(?: still)? need from| for) you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/i;
+  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? (?:you|your \w+)|(?:what )?i need (?:from )?you|(?:\w+ )?(?:decisions|questions|steps|to-?dos?|choices|answers)(?: (?:that )?i(?: still)? need from| for) you|(?:still )?pending (?:for|on) you|for you|your (?:call|decision|turn)|yours to decide|still yours|for you to (?:do|decide)|preguntas para ti|necesito de ti|pendiente tuyo|te necesita|precisa de você)[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/i;
 /** Of these only the list that the contract asks for, which has all that is open. */
 const OWN_HEADING = /(?<!\p{L})(?:needs? you|te necesita|precisa de você)(?!\p{L})/iu;
 /** The contract's own heading, which a weak model may leave without its marks. */
 const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
-/** A line that says of nothing that it waits; what stood under it was more often settled than open. */
-const BARE_WAITS = /^\W*(?:still |also )?(?:waiting|pending|open) (?:on|for) you\W*$/i;
+/** "**Waiting on you** (in the notes):", with a mark or a colon: what stands under it is soon settled. */
+const BARE_WAITS =
+  /^\s*(?:(?:#{1,6}\s|\*\*|__)\W{0,6}(?:still |also )?(?:waiting|pending|open) (?:on|for) you\b[^?]{0,90}$|\W{0,6}(?:still |also )?(?:waiting|pending|open) (?:on|for) you\b[^?.!]{0,90}:\W*$)/i;
 /** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
 const BARE_OTHER =
   /^[^\p{L}\p{N}?¿*+•-]{0,20}(?:te necesita|precisa de você)[^\p{L}\p{N}?]{0,20}(?:\d+[^\p{L}\p{N}?]{0,20})?$/iu;
@@ -60,6 +63,14 @@ const ORDER =
 /** "I need your OK", "waiting for you": said outright, and no question that may be answered by the way. */
 const NEEDS =
   /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|(?:i|we)(?: still| also)? need your|wait(?:s|ing)? (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|your .{0,30} is still pending|you(?:'ll| still)? need to)/iu;
+/** "**Decision for you:** …": one, and all that its paragraph says is about it. */
+const ONE =
+  /^\s*(?:[-*+•]\s+)?(?:#{1,6}\s|\*\*|__)?\W{0,6}(?:an? |one |the |last )?(?:question|decision|choice|step) for you\b[^:?.!]{0,20}(?::[\s*_]*|[*_]{2}[\s*_]*|$)/iu;
+/** A question that an answer puts to itself, to go on with what it says. */
+const TO_ITSELF =
+  /^\W*(?:(?:so|and|but|y|pero|e|mas) )?(?:why|how come|what(?:['’]s| is| was| are) (?:next|new|left|this|that|it|the)|what (?:happened|changed|went)|¿?(?:por qué|qué (?:pasó|sigue|cambió))|por que|o que (?:houve|mudou))(?!\p{L})/iu;
+/** The answer gives the answer itself: "Can we skip it? No, …". */
+const ITSELF = /^\W*(?:yes|no|nope|not|because|the answer|sí|porque|sim|não)(?!\p{L})/iu;
 /** What the person can do with something that lies ready. */
 const TASKS =
   "(?:read|review|check|run|do|try|test|open|watch|listen|look|merge|send|upload|post|publish|paste|sign|confirm|approve|decide|choose|pick|answer|fill)";
@@ -594,14 +605,16 @@ const withoutLetters = (lines: readonly (string | Block)[]): (string | Block)[] 
   return lines.filter((_, at) => !out.has(at));
 };
 
-/** Whether the last sentence of `line` announces that what follows is for the person. */
-const leadsIn = (line: string): boolean => {
-  if (!/:[\s*_]*$/.test(line) || HEADING.test(line)) return false;
+type Sort = { firm: true } | { brief: true };
+/** Whether the last sentence of `line` announces that what follows is for the person, and for how long. */
+const leadsIn = (line: string): Sort | null => {
+  if (line.length <= LEAD_MAX && BARE_WAITS.test(line)) return { brief: true };
+  if (!/:[\s*_]*$/.test(line) || HEADING.test(line)) return null;
   const last = sentences(line.replace(BULLET, "$2")).at(-1) ?? "";
-  if (last.length > LEAD_MAX) return false;
+  if (last.length > LEAD_MAX) return null;
   const said = plain(last.replace(QUOTED, "…")).replace(/:\W*$/, "");
   const main = said.replace(ASIDE, "").trim();
-  return LEADS.some((lead) => lead.test(main)) && !NOT_ASKED.test(main);
+  return LEADS.some((lead) => lead.test(main)) && !NOT_ASKED.test(main) ? { firm: true } : null;
 };
 
 /**
@@ -616,8 +629,24 @@ const ledLists = (lines: readonly (string | Block)[], mask: Mask) => {
   for (let at = 0; at < lines.length; at++) {
     const line = lines[at];
     if (!isText(line)) continue;
+    const one = ONE.exec(line);
+    if (one) {
+      const onLine = line.slice(one[0].length);
+      const from = onLine.trim()
+        ? at
+        : lines.findIndex((each, nth) => nth > at && !(isText(each) && !each.trim()));
+      const end = lines.findIndex((each, nth) => nth > from && !(isText(each) && each.trim()));
+      const to = from < 0 ? at + 1 : end < 0 ? lines.length : end;
+      const words = [onLine, ...lines.slice(at + 1, to).filter(isText)].join(" ").trim();
+      if (/\p{L}/u.test(words) && !NOTHING.test(words))
+        asks.push({ ...askOf(mask(words)), brief: true });
+      rest.push("");
+      at = to - 1;
+      continue;
+    }
     // Only behind a sentence that announces: else each blank line looks through all after it.
-    let next = leadsIn(line)
+    const sort = leadsIn(line);
+    let next = sort
       ? lines.findIndex((each, nth) => nth > at && !(isText(each) && !each.trim()))
       : -1;
     const first = lines[next];
@@ -646,7 +675,7 @@ const ledLists = (lines: readonly (string | Block)[], mask: Mask) => {
       ...listed.items
         .filter((item) => /\p{L}/u.test(item) && !NOTHING.test(item))
         .slice(0, MOST)
-        .map((item) => askOf(mask(item))),
+        .map((item) => ({ ...askOf(mask(item)), ...sort })),
     );
     // What stood before the announcing sentence on its line.
     rest.push(sentences(line).slice(0, -1).join(" "), "");
@@ -682,7 +711,36 @@ const isFirm = (sentence: string): boolean => {
   );
 };
 
-/** The sentences that ask the person something: an open question near the end, "needs your OK", or a step only they can take. */
+/**
+ * The direct questions to the person in the last paragraph of a whole answer.
+ * Further up one is mostly rhetorical or settled below it. Items of a list under
+ * a heading are not read again.
+ */
+export const readLastQuestions = (text: string, mask = same): Ask[] => {
+  const lines = withoutLetters([...spoken(text)]).filter((line) => typeof line === "string");
+  const end = lines.findLastIndex((line) => line.trim());
+  const from = lines.findLastIndex((line, at) => at < end && !line.trim()) + 1;
+  const paragraph = lines.slice(from, end + 1).filter((line) => !TABLE_ROW.test(line));
+  // Taken whole already.
+  if (paragraph.some((line) => ONE.test(line))) return [];
+  const all = sentences(paragraph.join("\n")).filter(Boolean);
+  const isQuestion = (sentence: string): boolean => /\?[_*)\s]*$/.test(sentence);
+  const asks: string[] = [];
+  all.forEach((sentence, at) => {
+    if (!isQuestion(sentence) || sentence.length > SENTENCE_MAX) return;
+    const words = sentence.replace(BULLET, "$2");
+    const said = plain(words.replace(QUOTED, "…"));
+    const next = all.slice(at + 1).find((each) => !isQuestion(each)) ?? "";
+    if (said.length <= 5 || TO_ITSELF.test(said) || ITSELF.test(next)) return;
+    // "Or should I …?" is the other half of the one before it.
+    const half = /^\W*(?:or|o|ou)\b/i.test(said) && at > 0 && isQuestion(all[at - 1]);
+    if (half && asks.length) asks.push(`${asks.pop()} ${words}`);
+    else asks.push(words);
+  });
+  return asks.map((words) => ({ ...askOf(mask(words)), brief: true }));
+};
+
+/** The sentences that say that something waits for the person: "needs your OK", or a step only they can take. */
 export const readSentences = (text: string, mask = same): Ask[] => {
   const lines = ledLists(withoutLetters([...spoken(text)]), mask).rest;
   const quiet = NOTHING_WAITS.test(lines.join("\n").replace(QUOTED, "…"));

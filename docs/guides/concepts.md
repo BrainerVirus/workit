@@ -77,7 +77,8 @@ them, per session, in the ledger:
   new or changes, and all of them only when you ask;
 - the questions of the host's question tool (Claude Code, OpenCode);
 - in an answer without a list, the sentences that say that something
-  waits for you, such as "I need your approval". A question that only stands in the text is not kept. They are read
+  waits for you, such as "I need your approval". A direct question at the end of an
+  answer is kept until your next message, which probably answers it. They are read
   from the text, so they carry a `?`. An answer that says that nothing needs you
   gives only its plain orders.
 

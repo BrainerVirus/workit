@@ -556,13 +556,15 @@ type Scope = {
   until: number;
   /** When all work of the agents ended at once: the machine, or the host they run in, started again. */
   stops: readonly number[];
+  /** The person is back with the message that was just typed: it answers no question they are only now shown. */
+  back?: boolean;
 };
 
 const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, since, left: announced, now, until, stops }: Scope,
+  { session, since, left: announced, now, until, stops, back = false }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -695,7 +697,7 @@ const build = (
             absence.to - work.last <= STEP_MS &&
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
-    ...waiting(read.asks, session, wanted),
+    ...waiting(read.asks, session, wanted, back ? now - MINUTE : null),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -778,8 +780,22 @@ const build = (
 };
 
 /** What waits for the person, of `session` or of all. */
-const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
-  const { open, expired, settled } = asksIn(rows);
+const waiting = (
+  rows: readonly StoredRow[],
+  session: string | null,
+  since: number,
+  /** What a message ended after this time (epoch ms) is still open. */
+  endedAfter: number | null,
+) => {
+  const all = asksIn(rows);
+  const { settled } = all;
+  const late = ({ brief, endedAt }: OpenAsk): boolean =>
+    endedAfter !== null && brief === true && endedAt !== undefined && ms(endedAt) >= endedAfter;
+  const open = [
+    ...all.open,
+    ...all.expired.filter(late).map((ask): OpenAsk => ({ ...ask, answered: undefined })),
+  ];
+  const expired = all.expired.filter((ask) => !late(ask));
   const own = (asks: OpenAsk[]) =>
     asks.flatMap((ask): OpenAsk[] =>
       session !== null && ask.session !== session
@@ -824,7 +840,7 @@ export type CatchUpOptions = {
 /** No agent works through a restart of the machine. */
 export const bootedAt = (): number => Date.now() - os.uptime() * 1000;
 
-type Read = { build: (session: string | null) => CatchUp };
+type Read = { build: (session: string | null, back?: boolean) => CatchUp };
 
 const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   const { env, since = null, now = Date.now(), until = Number.POSITIVE_INFINITY } = options;
@@ -845,8 +861,16 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   return {
     ok: true,
     value: {
-      build: (session) =>
-        build(cwd, read.value, running, { session, since, left: options.left, now, until, stops }),
+      build: (session, back) =>
+        build(cwd, read.value, running, {
+          session,
+          since,
+          left: options.left,
+          now,
+          until,
+          stops,
+          back,
+        }),
     },
   };
 };
@@ -877,7 +901,7 @@ export const readReturn = (
   if (!read.ok) return read;
   let own: CatchUp | null = null;
   for (const session of [options.session, null]) {
-    const state = read.value.build(session);
+    const state = read.value.build(session, true);
     // A return some messages ago is over.
     if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
     if (hasNews(state)) return { ok: true, value: state };

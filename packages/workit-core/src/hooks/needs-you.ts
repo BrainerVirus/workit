@@ -33,6 +33,7 @@ import {
   askKey,
   continued,
   isVague,
+  readLastQuestions,
   readLed,
   readList,
   readSentences,
@@ -147,12 +148,15 @@ const askedRow = (
   const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : kept;
   const piece = ask.piece ?? known?.piece;
   const firm = next.via === "text" && (ask.firm || known?.firm);
+  // What stands for longer already goes on to do so.
+  const brief = next.via === "text" && !firm && ask.brief && (known?.brief ?? true);
   const told =
     known?.text === text &&
     known.recommend === recommend &&
     known.piece === piece &&
     known.via === next.via &&
-    (known.firm ?? false) === (firm ?? false);
+    (known.firm ?? false) === (firm ?? false) &&
+    (known.brief ?? false) === (brief ?? false);
   // Repeated after a message of the person, only a guess counts its messages anew.
   if (told && !again && !(next.via === "text" && known.personWrote)) return null;
   return {
@@ -164,6 +168,7 @@ const askedRow = (
     ...(anew ? { anew } : {}),
     via: next.via,
     ...(firm ? { firm } : {}),
+    ...(brief ? { brief } : {}),
     by,
   };
 };
@@ -439,7 +444,8 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
     );
     known.push(...stored);
     written += stored.length;
-    news ||= stored.length > 0;
+    // The agent hears nothing of what the next message answers.
+    news ||= stored.some((row) => row.brief !== true);
   }
   const open = new Set(asksIn(known).open.map(({ item }) => item));
   if (news || last)
@@ -497,11 +503,16 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
         const list = text.trim() ? readList(text, redactProse) : null;
         const last = nth === length - 1;
         // "Two things need you:" and its items: said outright, but no list that the agent keeps whole.
-        const led =
-          list || !text.trim()
-            ? []
-            : readLed(text, redactProse).map((ask) => ({ ...ask, firm: true as const }));
+        const led = list || !text.trim() ? [] : readLed(text, redactProse);
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
+        // Of an answer that was cut nobody knows the end. What a list or a sentence has is not said twice.
+        const has = [...(list?.asks ?? []), ...led, ...unsure].map((ask) => askKey(ask.text));
+        const asked =
+          last && !part && text.trim()
+            ? readLastQuestions(text, redactProse).filter(
+                (ask) => !has.some((words) => words.includes(askKey(ask.text))),
+              )
+            : [];
         const nothing = !list && !led.length && !part && saysNothing(text);
         // What is not the agent's whole list says nothing about what it lacks.
         const by = list?.own && !part ? {} : { by: "other" as const };
@@ -511,7 +522,7 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
             ? [{ list: list ?? { asks: [] }, via: "list" as const, at, ...by, settled }]
             : []),
           ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
-          { list: { asks: [...led, ...unsure] }, via: "text", at },
+          { list: { asks: [...led, ...unsure, ...asked] }, via: "text", at },
         ];
       }),
     );
@@ -652,7 +663,8 @@ export function openAsksNote(
     const { spent = 0 } = last;
     const read = asksInSession(input.cwd, at.session);
     if (!read.ok) return null;
-    const { open, expired } = read.value;
+    const open = read.value.open.filter(({ brief }) => !brief);
+    const expired = read.value.expired.filter(({ brief }) => !brief);
     const answered = expired.filter((ask) => ask.answered);
     const heard = new Set(last.left?.split(" "));
     const left = answered.filter((ask) => !heard.has(shortId(ask)));

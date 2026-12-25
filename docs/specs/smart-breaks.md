@@ -120,13 +120,13 @@ Not proven yet: the quality with real models, and the saving, are from a replay,
 | In the recap | The 20 points, before / first version / now | 13 new points, first version / now |
 | --- | --- | --- |
 | Running helpers, commands | all / all / all (57) | all / all (27) |
-| Open questions | 12 / 14 / 10 of 15 | 3 / 3 of 3 |
-| Things only the person can do | 5 / 9 / 8 of 9 | 4 / 4 of 7 |
-| Items shown as open | | 33 / 14 |
-| Of them settled, no question or a repeat | | 25 / 6 |
+| Open questions | 12 / 14 / 14 of 15 | 3 / 3 of 3 |
+| Things only the person can do | 5 / 9 / 9 of 9 | 4 / 4 of 7 |
+| Items shown as open | | 33 / 11 |
+| Of them settled, no question or a repeat | | 25 / 4, two of them repeats |
 | Next step | 4 old notes / guessed at all 20 / facts | 2 wrong and 1 old of 13 / facts |
 
-So the word rules did not carry over: three of seven steps were missed, and half of what was shown (17 of 33 when a repeat counts as right) was not open. Since then most of those rules are gone, no step is guessed, and [three lines of the summary](catch-up.md#what-only-the-model-knows-the-compaction-asks) ask the model instead. What that costs in the recap is in the table: four questions of the old points, one a direct one in prose and three under a heading that says no more than "waiting for you".
+So the word rules did not carry over: three of seven steps were missed, and half of what was shown (17 of 33 when a repeat counts as right) was not open. Since then most of those rules are gone, no step is guessed, and [three lines of the summary](catch-up.md#what-only-the-model-knows-the-compaction-asks) ask the model instead. A question that only stands in the text counts until the person's next message, which brought the four questions of the old points back.
 Whether the model's lines make up for it is part 2, with real models: no open item called settled, every quote found, the next step never wrong.
 
 ## Other hosts

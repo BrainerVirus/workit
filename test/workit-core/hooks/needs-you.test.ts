@@ -1286,3 +1286,52 @@ test("Given a sentence that announces two items, When a whole list follows witho
   answers(CLAUDE, cwd, list("Sign the form."));
   expect(texts(cwd)).toEqual(["Sign the form."]);
 });
+
+for (const host of HOSTS)
+  test(`${host.host}: Given a direct question at the end of an answer, When the person writes next, Then it is probably answered, the agent hears nothing of it, and asked again it is open again`, () => {
+    const cwd = repo();
+    const ask = "The hull is dry.\n\nShould I paint it?";
+    answers(host, cwd, ask);
+    // Not answered by an answer without a message between.
+    answers(host, cwd, "The crew goes on.");
+    expect(open(cwd)).toMatchObject([{ text: "Should I paint it?", via: "text", brief: true }]);
+    const { json } = dispatchHook(
+      host.adapter,
+      fixture(host.file, "user-prompt-submit", cwd, { prompt: "how is the mast?" }),
+      {},
+    );
+    expect(JSON.stringify(json)).not.toContain("paint");
+    expect(texts(cwd)).toEqual([]);
+    expect(hidden(cwd)).toEqual([["Should I paint it?", true]]);
+    answers(host, cwd, ask);
+    expect(texts(cwd)).toEqual(["Should I paint it?"]);
+    writes(host, cwd);
+    answers(host, cwd, list("Should I paint it?"));
+    writes(host, cwd);
+    expect(texts(cwd)).toEqual(["Should I paint it?"]);
+  });
+
+test("Given a question that the list of the same answer has, or an answer that was cut, Then the question at its end is no second item", () => {
+  const cwd = repo();
+  answers(
+    CLAUDE,
+    cwd,
+    "**Needs you**\n1. Should I paint it? (I recommend: yes)\n\nShould I paint it?",
+  );
+  expect(texts(cwd)).toEqual(["Should I paint it?"]);
+  const under = repo();
+  answers(CLAUDE, under, "Dry.\n\n### Question for you\n\nPaint it now? Or wait? I'd wait.");
+  expect(texts(under)).toEqual(["Paint it now? Or wait? I'd wait."]);
+  const other = repo();
+  const event = { kind: "stop" as const, lastMessage: null, stopHookActive: false };
+  const input: HookInput = {
+    host: "opencode",
+    cwd: other,
+    session: { id: "s", agentId: null, agentType: null, parentId: null },
+    permissionMode: null,
+    transcriptPath: null,
+    event,
+  };
+  recordRunAsks(input, [{ text: "Dry.\n\nShould I paint it?", cut: true }]);
+  expect(texts(other)).toEqual([]);
+});

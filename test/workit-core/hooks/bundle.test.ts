@@ -316,8 +316,11 @@ const HOOK_ENTRIES = [
 // steps that are no question (hooks/needs-reader.ts), the next step from the last work, the PRs of other
 // repositories (catch-up-elsewhere.ts) and the typed rules (hooks/needs-rules.ts) take Claude Code's bundle from
 // 806,906 B to 819,798 B (+12,892 B). The ceiling is that plus 2 KiB. The summary's lines on now and the check of
-// a quote (hooks/needs-quotes.ts), without the word rules that went, stay under it.
-const BUDGET = 821_884;
+// a quote (hooks/needs-quotes.ts), without the word rules that went, take it to 821,337 B, and the questions that the next message answers to
+// 823,504 B. The ceiling is raised on purpose to that plus 2 KiB and no part is moved out here: what only Claude
+// Code's mod asks gets files of its own with the band (dist/catch-up.js, dist/requests.js), which takes about
+// 17 KB out of this bundle, and the ceiling ratchets down there.
+const BUDGET = 825_552;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

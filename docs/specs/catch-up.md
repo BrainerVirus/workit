@@ -63,16 +63,20 @@ or a wait in other words ("when you say so, it goes up"); 156 came, nearly all r
 
 | Rule | Right | Settled, no question or a repeat |
 | --- | --- | --- |
-| "waiting on you" as a heading over a list | 2 | 6 |
-| a direct question near the end of an answer without a list | 0 | 3 |
+| "waiting on you" as a heading over a list (back for a shorter time, below) | 2 | 6 |
+| a direct question near the end of an answer without a list (the same) | 0 | 3 |
 | "run this in your terminal", "only you can …" | 0 | 2 |
 | "your call", "your approval" with no need beside it | 0 | 2 |
 | "tell me …" | 0 | 1 |
 | "once you approve it, …" | 0 | 1 |
 | "one thing that needs your decision is …" | 0 | 1 |
 
-What stays: the agent's own list (2 right, 1 not), "question for you" and "decision for you" (2 and 2), and a need said outright (3 and 4; without the heading, which said two of them too, 4 and 3).
+What stays: the agent's own list (2 right, 1 not), "questions for you", and a need said outright (3 and 4; without the heading, which said two of them too, 4 and 3).
 A list of words fits the talks it was made on. What it misses now is asked of the model, which has read the talk: `waits` and `settled` [below](#what-only-the-model-knows-the-compaction-asks).
+
+**What the next message answers** (`brief` in the row). A direct question in the last paragraph of a whole answer ("Should I post it?"), an item under a heading that says no more than "waiting on you", and one "question for you:" or "decision for you:" are open until the person's next typed message in that session. Then they are probably answered: hidden, counted, under `--expired`.
+Most such questions are answered at once, and an agent that still wants to know asks again, which opens it again; a list that has it keeps it as a listed item. So it reaches the panel, a break in a pause and the catch-up after an absence: the message with which the person comes back does not end what it is only now shown. The agent is told nothing about them.
+Not taken: a question further up, one in a quote, a code block, a table or a letter, one that the answer puts to itself ("Why did it fail?", "What's next?") or answers in the next sentence ("No, …"), and the end of an answer that was cut. In 3,449 last answers of 30 days it takes 570, 328 different ones; of 40 read from an earlier, narrower version all were real questions.
 
 **A list that a sentence announces.** In an answer without a list under a heading, a sentence that says that what follows waits for the person ("I still need two choices from you:", "Two things need you:", "tell me:") makes its items asks that are said outright, as a step below (`readLed`): they hide nothing and end after six messages.
 The sentence itself is none then. **A step is no question.** "The draft is ready for you to read", "you'll need to push the tag", "your open task: …", "needs your OK" say outright what only the person can do or give (`firm` in the row). It is still read from the text, so it has its `?`, but it stands for six messages of theirs like a listed item, not two, and comes before the guesses.

@@ -1,7 +1,12 @@
 // What an answer says is waiting for the person: the **Needs you** list, else
 // the sentences that ask. The answers are made up in the shapes of real ones.
 import { expect, test } from "bun:test";
-import { readLed, readList, readSentences } from "@/packages/workit-core/src/hooks/needs-reader";
+import {
+  readLastQuestions,
+  readLed,
+  readList,
+  readSentences,
+} from "@/packages/workit-core/src/hooks/needs-reader";
 
 test("Given a Needs you list, When it is read, Then each numbered line is one ask with its recommendation, in any language", () => {
   const answer = [
@@ -317,6 +322,7 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
       readList(answer);
       readLed(answer);
       readSentences(answer);
+      readLastQuestions(answer);
       // CPU time: a loaded machine makes the clock run on.
       const { user, system } = process.cpuUsage(from);
       const took = Math.round((user + system) / 1000);
@@ -440,4 +446,64 @@ test("Given a step of a time to come, a wish not to act, a pointer or a letter t
     "The letter:\n\n---\n\nHola @marta, la carta va adjunta para tu revisión.\n\n---\n\nIt is saved.",
   ])
     expect(firm(answer), answer).toEqual([]);
+});
+
+const lastly = (answer: string) => readLastQuestions(answer).map((ask) => ask.text);
+
+test("Given a direct question in the last paragraph, in three languages, When the answer is read, Then it is taken for as long as the person says nothing, with its other half and its recommendation", () => {
+  for (const ask of [
+    "Should I post it?",
+    "Which one do you want?",
+    "Blue or green?",
+    "¿Lo publico así?",
+    "Posso apagar os registros antigos?",
+  ])
+    expect(readLastQuestions(`The hull is dry.\n\n${ask}\n`), ask).toEqual([
+      { text: ask, brief: true },
+    ]);
+  expect(lastly("Dry.\n\nShould I paint it? Or should I wait for Friday? I'd wait.")).toEqual([
+    "Should I paint it? Or should I wait for Friday?",
+  ]);
+  expect(lastly("Two left.\n\n1. Which mast?\n2. Which rope?")).toEqual([
+    "Which mast?",
+    "Which rope?",
+  ]);
+});
+
+test("Given a question in the middle, one that the answer puts to itself or answers, one in a quote, a code block, a table or a letter, When the answer is read, Then it is not taken", () => {
+  for (const answer of [
+    "Should I paint it? I can.\n\nThe hull is dry.",
+    "Dry.\n\nWhy did it leak? The seal was old.",
+    "Dry.\n\nWhat's next?",
+    "Dry.\n\nCan we skip the paint? No, the port asks for it.",
+    'Dry.\n\nThe form asks "should I paint it?" and goes on.',
+    "Dry.\n\n> Should I paint it?",
+    "Dry.\n\n```\nShould I paint it?\n```",
+    "Dry.\n\n| Should I paint it? |",
+    "The letter:\n\n---\n\nHola @marta, ¿la pintamos?\n\n---",
+  ])
+    expect(lastly(answer), answer).toEqual([]);
+});
+
+test("Given a heading that only waits, or one question for the person, When the answer is read, Then each item is taken for as long as the person says nothing", () => {
+  const brief = (text: string) => ({ text, brief: true as const });
+  for (const heading of [
+    "**Waiting on you:**",
+    "**Still waiting for you** (in the notes):",
+    "## Waiting for you",
+  ])
+    expect(readLed(`${heading}\n\n1. Which mast?\n2. Sign the form.\n\nDone.`), heading).toEqual([
+      brief("Which mast?"),
+      brief("Sign the form."),
+    ]);
+  for (const answer of [
+    "**Decision for you:** paint it now? Or wait? I'd wait.",
+    "### Question for you\n\npaint it now? Or wait? I'd wait.",
+  ]) {
+    expect(readLed(`Dry.\n\n${answer}\n\nThe crew goes on.`), answer).toEqual([
+      brief("paint it now? Or wait? I'd wait."),
+    ]);
+  }
+  // Taken once, also when it is the last paragraph.
+  expect(lastly("Dry.\n\n**Decision for you:** paint it now?")).toEqual([]);
 });

@@ -13,6 +13,7 @@ import {
   recordPersonSeen,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "./hook-fixtures";
 
@@ -272,4 +273,25 @@ test("Given a host that started again during the absence, Then the agent did not
   const { text = "" } =
     overviewOnReturn(input(cwd), at, { hostStart: Date.now() - 248 * MINUTE }) ?? {};
   expect(text).toMatch(/^You were away 5 h\. The agent stopped .* and waits for you\./u);
+});
+
+test("Given a question at the end of the last answer before an absence, Then the catch-up has it when the person is back, and a message later it is gone", () => {
+  const question = { ...ask(70, "Should I paint the hull?"), via: "text", brief: true };
+  const earlier = { ...question, ago: 200, item: "b1b2b3b4b5b6", text: "Should I oil the oars?" };
+  const cwd = repo([seen(260), earlier, seen(150), question, ...work(140, 5)]);
+  const typing: HookInput = {
+    host: "claude_code",
+    cwd,
+    session: { id: "s-a", agentId: null, agentType: null, parentId: null },
+    permissionMode: null,
+    transcriptPath: null,
+    event: { kind: "context.turn" },
+  };
+  const back = recordPersonSeen(typing, "I am back");
+  const shown = overviewOnReturn(typing, back);
+  expect(shown?.state.needsYou.map(({ text }) => text)).toEqual(["Should I paint the hull?"]);
+  const now = readCatchUp(cwd, { session: "s-a", env: {}, running: () => [], since: 0 });
+  if (!now.ok) throw new Error(now.error);
+  expect(now.value.needsYou).toEqual([]);
+  expect(now.value.expired).toHaveLength(2);
 });
