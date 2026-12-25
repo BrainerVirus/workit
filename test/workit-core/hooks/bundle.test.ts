@@ -315,7 +315,10 @@ const HOOK_ENTRIES = [
 // What only the mod asks has files of its own (dist/catch-up.js, dist/requests.js; 2026-12-25, Bun 1.4.5):
 // Claude Code's bundle goes from 808,026 B to 790,973 B, and core run, now the largest, is 794,256 B.
 // The ceiling ratchets down to that plus 2 KiB.
-const BUDGET = 796_304;
+// What waits in other sessions (2026-12-25, Bun 1.4.5): who typed where, the line in three languages, and a
+// session's own questions after another window showed the catch-up take core run to 796,928 B (+2,672 B). The
+// ceiling is that plus 2 KiB.
+const BUDGET = 798_976;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

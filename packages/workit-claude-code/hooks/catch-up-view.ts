@@ -73,11 +73,17 @@ export const hasNews = ({ tabs }: BandData): boolean =>
 export const roomOf = (maxRows: number, screen = maxRows * 2): number =>
   Math.min(MAX_ROWS, maxRows - FOR_OTHERS, Math.floor(screen / 2));
 
+/** The line on other sessions: it stands last, whatever fits. */
+export const elsewhereIn = (tabs: readonly Tab[]): string | undefined =>
+  tabs.flatMap(({ items }) => items).find(({ id }) => id === ELSEWHERE)?.text;
+const ELSEWHERE = "elsewhere";
+
 /** The lines under the title, from the first tab on, and how many items do not fit. */
 export const linesIn = (tabs: readonly Tab[], rows: number): { lines: Line[]; rest: number } => {
-  const all = tabs.flatMap((tab): Line[] =>
-    tab.items.length ? [{ head: tab }, ...tab.items.map((item) => ({ item }))] : [],
-  );
+  const all = tabs.flatMap((tab): Line[] => {
+    const items = tab.items.filter(({ id }) => id !== ELSEWHERE);
+    return items.length ? [{ head: tab }, ...items.map((item) => ({ item }))] : [];
+  });
   const room = Math.max(0, rows - 1);
   if (all.length <= room) return { lines: all, rest: 0 };
   const lines = all.slice(0, Math.max(0, room - 1));

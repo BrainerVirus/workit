@@ -6,6 +6,7 @@ import type { CatchUp } from "./catch-up";
 import { pieceName, readTitle } from "./catch-up-done";
 import { readLinks, type Links, type PrFact } from "./catch-up-links";
 import {
+  elsewhereLine,
   headLine,
   piecesOf,
   plain,
@@ -554,6 +555,8 @@ export const personTabs = (
     // No command and no id in what the person reads here: those are for the agent.
     const unseen = unseenLine(state, words);
     const hidden: PanelItem[] = unseen ? [{ id: "hidden", sign: "none", text: unseen }] : [];
+    const others = elsewhereLine(state, words);
+    if (others) hidden.push({ id: "elsewhere", sign: "none", text: others });
     const { away } = state;
     const data: PersonTabs = {
       title: headLine(state, words) ?? own.asOf(clockOf(state.now)),

@@ -69,6 +69,15 @@ const touch = (stamp: string): void => {
 export type PersonSession = {
   session: string;
   store: string;
+};
+export type PersonHere = PersonSession & {
+  /** False: they were not away, and only `isUnread` is why they may have something to see. */
+  isBack: boolean;
+  /**
+   * The catch-up showed somewhere since they last typed here, and this session once
+   * asked something: what it still asks stood in no window.
+   */
+  isUnread: boolean;
   /** When the absence began that the person had announced and this message ended. */
   left?: string;
 };
@@ -103,6 +112,31 @@ export const typedByPerson = (
   prompt: string | null | undefined,
 ): PersonSession | null => (prompt && typed(input.host, prompt) ? personSession(input) : null);
 
+/** Empty; its mtime is when a catch-up last showed in this repository. */
+export const shownStamp = (store: string): string =>
+  path.join(store, "hooks", "catch-up.last-shown");
+
+const typedStamp = (input: HookInput, { session, store }: PersonSession): string =>
+  `${sessionMarkerFile(input, session, store)}.typed`;
+
+/** The catch-up shows here and now: to this session's person it is told. */
+export const noteShown = (input: HookInput, at: PersonSession): void => {
+  touch(shownStamp(at.store));
+  touch(typedStamp(input, at));
+};
+
+/** Whether a catch-up showed since the person last typed in this session, which counts from now on. */
+const isFirstSinceShown = (input: HookInput, at: PersonSession): boolean => {
+  const shown = writtenAt(shownStamp(at.store));
+  if (shown === null) return false;
+  const stamp = typedStamp(input, at);
+  const last = writtenAt(stamp);
+  if (last !== null && last >= shown) return false;
+  touch(stamp);
+  // Without that file the session never asked anything (hooks/needs-you.ts).
+  return fs.existsSync(`${sessionMarkerFile(input, at.session, at.store)}.asks`);
+};
+
 const stampOf = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.seen`;
 
@@ -112,13 +146,13 @@ export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
 
 /**
  * The session, when the person was silent for half an hour before this message,
- * or nobody knows: only then may the catch-up have something to show.
+ * or nobody knows, or the catch-up showed in another window: only then may there be something to show.
  */
 export function recordPersonSeen(
   input: HookInput,
   prompt: string | null | undefined,
-): PersonSession | null {
-  let back: PersonSession | null = null;
+): PersonHere | null {
+  let back: PersonHere | null = null;
   const ended = endedBy(input, prompt);
   try {
     const at = typedByPerson(input, prompt);
@@ -127,8 +161,10 @@ export function recordPersonSeen(
     const here = path.join(at.store, "hooks", "person.seen");
     const silent = ageOf(here);
     touch(here);
-    if (ended || silent === null || silent >= AWAY_MS)
-      back = ended ? { ...at, left: ended.since } : at;
+    const isBack = ended !== null || silent === null || silent >= AWAY_MS;
+    const isUnread = isFirstSinceShown(input, at);
+    if (isBack || isUnread)
+      back = { ...at, isBack, isUnread, ...(ended ? { left: ended.since } : {}) };
     if (ended)
       appendHookObserved(
         input.cwd,

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createBandFlow, type BandPort } from "@/packages/workit-claude-code/hooks/catch-up-flow";
 import {
+  elsewhereIn,
   linesIn,
   parseBand,
   roomOf,
@@ -66,6 +67,14 @@ test("Given more than fits, Then the first tab goes first, no head stands alone,
     "needs 1",
     7,
   ]);
+});
+
+test("Given a line on other sessions, Then it is no line of its tab and nothing of the rest: the band has it last", () => {
+  const needs = tab("needs", 2);
+  needs.items.push({ id: "elsewhere", sign: "none", text: "1 more waits" });
+  expect(elsewhereIn([needs])).toBe("1 more waits");
+  expect(shown([needs], 9)).toEqual(["needs", "needs 0", "needs 1", 0]);
+  expect(elsewhereIn([tab("needs", 1)])).toBeUndefined();
 });
 
 test("Given the rows of the host, Then the band leaves two to other plugins, half of a low screen, and never takes more than 14", () => {
@@ -154,6 +163,14 @@ test("Given one absence, Then its file is taken once, and another conversation d
   // Nothing of the person's text stays there.
   expect(files.get(BACK)).toBe("");
   expect(flow.of("s-b")).toBeNull();
+});
+
+test("Given the questions of a session after another window showed the catch-up, Then the band asks for now, without an absence", async () => {
+  const { asked, files, flow, port } = screen([data(tab("needs", 1))]);
+  files.set(BACK, JSON.stringify({ away: null, view: "session", text: "Needs you" }));
+  await flow.entered(port, TYPED);
+  expect(asked).toEqual([{ away: null, view: "session" }]);
+  expect(flow.of("s-a")).not.toBeNull();
 });
 
 const WHOLE = ["Away", "Done  3 commits"];

@@ -2,7 +2,7 @@
 // row, and the pane with all of it. In the host's own colors.
 import type { ElementTable } from "claude-code";
 
-import { linesIn, linkOf, smallLine, type BandData, type Item } from "./catch-up-view";
+import { elsewhereIn, linesIn, linkOf, smallLine, type BandData, type Item } from "./catch-up-view";
 
 type Elements = Pick<ElementTable, "Box" | "Text" | "Button" | "Link">;
 export const CATCH_UP = "workit-catch-up";
@@ -28,7 +28,8 @@ type Props = {
 
 export const bigBand = ({ ui, data, rows, columns, onSmall, onAll }: Props) => {
   const { Box, Text, Button } = ui;
-  const { lines, rest } = linesIn(data.tabs, rows);
+  const others = elsewhereIn(data.tabs);
+  const { lines, rest } = linesIn(data.tabs, others ? rows - 1 : rows);
   const more = `  ${data.words.more.replace("{count}", String(rest))}`;
   const command = `/${CATCH_UP}`;
   // Two gaps, and the brackets of the button.
@@ -69,6 +70,11 @@ export const bigBand = ({ ui, data, rows, columns, onSmall, onAll }: Props) => {
           </Box>
           {isWide && <Text dimColor>{command}</Text>}
         </Box>
+      )}
+      {others && (
+        <Text dimColor wrap="truncate-end">
+          {others}
+        </Text>
       )}
     </Box>
   );

@@ -264,7 +264,10 @@ test("Given each limit that OpenCode reports with a type of its own, When a work
     expect([mark?.provider, more.length], key).toEqual([key, 0]);
     expect(outOf(...out, ...runs), key).toEqual(out);
     expect(mark.resetKnown, key).toBe(wait !== null);
-    if (wait !== null) expect(Math.abs(Date.parse(mark.until) - from - wait)).toBeLessThan(5000);
+    if (wait === null) continue;
+    // Between the start of this case and now, however long that is.
+    expect(Date.parse(mark.until)).toBeGreaterThanOrEqual(from + wait - 1000);
+    expect(Date.parse(mark.until)).toBeLessThanOrEqual(Date.now() + wait + 1000);
   }
 });
 

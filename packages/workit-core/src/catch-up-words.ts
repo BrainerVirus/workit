@@ -62,6 +62,9 @@ const en = {
     ].join(" and "),
   hidden: (unseen: string) => `${unseen} hidden: workit catch-up --expired`,
   more: (count: number) => `${count} more`,
+  /** `also`: something waits here too. */
+  elsewhere: (count: number, sessions: number, names: string, also: boolean) =>
+    `${count}${also ? " more" : ""} ${count === 1 ? "waits" : "wait"} in ${sessions === 1 ? "another session" : `${sessions} other sessions`}: ${names}`,
   allNew: "all new (+)",
   someNew: (count: number) => `${count} new (+)`,
   released: (tags: string) => `${tags} released`,
@@ -142,6 +145,8 @@ const es: Words = {
     ].join("; "),
   hidden: (unseen) => `Sin mostrar: ${unseen}: workit catch-up --expired`,
   more: (count) => `${count} más`,
+  elsewhere: (count, sessions, names, also) =>
+    `${count === 1 ? "Espera" : "Esperan"} ${count}${also ? " más" : ""} en ${sessions === 1 ? "otra sesión" : `otras ${sessions} sesiones`}: ${names}`,
   allNew: "todo nuevo (+)",
   someNew: (count) => `${count} ${count === 1 ? "nuevo" : "nuevos"} (+)`,
   released: (tags) => `${tags} publicada`,
@@ -226,6 +231,8 @@ const pt: Words = {
     ].join("; "),
   hidden: (unseen) => `Sem mostrar: ${unseen}: workit catch-up --expired`,
   more: (count) => `mais ${count}`,
+  elsewhere: (count, sessions, names, also) =>
+    `${also ? "Mais " : ""}${count} ${count === 1 ? "espera" : "esperam"} em ${sessions === 1 ? "outra sessão" : `outras ${sessions} sessões`}: ${names}`,
   allNew: "tudo novo (+)",
   someNew: (count) => `${count} ${count === 1 ? "novo" : "novos"} (+)`,
   released: (tags) => `${tags} publicada`,

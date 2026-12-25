@@ -224,6 +224,9 @@ It is never longer than 25 lines: Done gives way first. The labels follow `local
 `workit catch-up --agent` gives an agent the same facts with ids, paths and commands,
 and `workit handoff` has their open questions, running work and failures too.
 
+It shows in one window. When something waits in another session of the repository where you typed in the last 14 days, the
+last line says so, with the first words of the question; at your next message there, that session shows its own open questions.
+
 By itself it costs no model turn: the agent only gets one line that says it was shown. In
 Codex and the OpenCode terminal you see all of it. Claude Code 2.1.326 and newer shows one line and
 the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows all of it in the conversation. OpenCode Desktop shows its

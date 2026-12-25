@@ -1,8 +1,8 @@
 // `workit catch-up`: one state, the person's text and the agent's recap, from
 // made-up ledgers written with their own times (docs/specs/catch-up.md).
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
@@ -664,7 +664,7 @@ const month = (count: number): Row[] =>
   });
 
 test(
-  "Given 40,000 rows, Then an open question and an absence of any age are found, no merge is missed, and it takes under 200 ms of CPU",
+  "Given 40,000 rows, Then an open question and an absence of any age are found, no merge is missed, the file is read once, and only the rows that say something are parsed",
   () => {
     const place = repo([
       ask(80 * 24 * HOUR, "e5e5e5e5e5e5", "Renew the certificate"),
@@ -676,20 +676,78 @@ test(
       seen(72 * HOUR),
       ...Array.from({ length: 63 }, (_, at) => merge(70 * HOUR - at * HOUR, 10 + at, "fix(a): b")),
     ]);
-    let least = Number.POSITIVE_INFINITY;
-    for (let run = 0; run < 5; run += 1) {
-      const before = process.cpuUsage();
+    const read = spyOn(fs, "readSync");
+    const parse = spyOn(JSON, "parse");
+    try {
       const state = stateOf(place);
-      const { user, system } = process.cpuUsage(before);
-      least = Math.min(least, (user + system) / 1000);
+      const bytes = read.mock.results.reduce((sum, { value }) => sum + Number(value), 0);
+      const { size } = statSync(path.join(place.root, ".git", "workit", "ledger", "ledger.jsonl"));
+      // A block starts at a whole line, so what is before it is read again with the next one.
+      expect(bytes).toBeLessThan(size * 1.1);
+      expect(bytes).toBeGreaterThan(size * 0.9);
+      // The commits, and the checks of two days; the other checks are only looked at.
+      expect(parse.mock.calls.length).toBeLessThan(40_000 / 5);
       expect(state.needsYou.map(({ text }) => text)).toEqual(["Renew the certificate"]);
       expect(state.done.merged).toHaveLength(63);
       expect(state.away?.from).toBe(new Date(NOW - 72 * HOUR).toISOString());
+    } finally {
+      read.mockRestore();
+      parse.mockRestore();
     }
-    expect(least).toBeLessThan(200);
   },
   SLOW_TEST_TIMEOUT_MS,
 );
+
+test("Given questions in other sessions, When one session's view is made, Then its last line and the panel tell what waits there, uncounted: two named, no guess, none where the person did not type in 14 days", () => {
+  const DAY = 24 * HOUR;
+  const at = (session: string, row: Row): Row => ({ ...row, session });
+  const typed = (session: string, ago: number): Row => at(session, seen(ago));
+  const [mine, first, second] = [
+    ask(3 * HOUR, "a1a1a1a1a1a1", "Mine?"),
+    at("s-b", ask(2 * HOUR, "b1b1b1b1b1b1", "Which color for the door?")),
+    at("s-b", ask(2 * HOUR, "b2b2b2b2b2b2", "Paint the fence")),
+  ];
+  const other = [typed("s-b", 5 * HOUR), first, second];
+  const viewOf = (rows: readonly Row[], locale = "en") => {
+    const place = repo([...rows]);
+    const state = stateOf(place, { session: LEAD });
+    const [needs] = personTabs(place.root, state, { locale })!.tabs;
+    return { needs, last: person(state, undefined, locale).split("\n").at(-1), state };
+  };
+  const base = [seen(5 * HOUR), mine];
+
+  const { last, needs } = viewOf([...base, ...other]);
+  expect(last).toBe("2 more wait in another session: “Which color for the door?”");
+  expect(needs.count).toBe("1");
+  expect(needs.items.at(-1)).toEqual({ id: "elsewhere", sign: "none", text: last! });
+  expect(viewOf([...base, ...other], "es").last).toStartWith("Esperan 2 más en otra sesión: “");
+  expect(viewOf([...base, ...other], "pt").last).toStartWith("Mais 2 esperam em outra sessão: “");
+  // Nothing waits here.
+  expect(viewOf([seen(5 * HOUR), ...other.slice(0, 2)]).last).toStartWith("1 waits in another");
+
+  const more = ["s-c", "s-d"].flatMap((session, nth) => [
+    typed(session, 5 * HOUR),
+    at(session, ask(HOUR - nth * MINUTE, `c${nth}c1c1c1c1c1`, `Newest ${nth}?`)),
+  ]);
+  expect(viewOf([...base, ...other, ...more]).last).toBe(
+    "4 more wait in 3 other sessions: “Newest 1?”, “Newest 0?”, 1 more",
+  );
+
+  for (const [name, rows] of [
+    ["a guess", [typed("s-b", 5 * HOUR), { ...first, via: "text" }]],
+    ["a helper", [first, second]],
+    ["not for 15 days", [typed("s-b", 15 * DAY), { ...first, ago: 15 * DAY - HOUR }]],
+  ] as const) {
+    const { state, last: none } = viewOf([...base, ...rows]);
+    expect(state.elsewhere, name).toEqual([]);
+    expect(none, name).not.toContain("session");
+  }
+  // Typed before what is read of the work, and long ago enough for that alone.
+  const old = [typed("s-b", 13 * DAY), { ...first, ago: 13 * DAY - HOUR }];
+  expect(viewOf([...base, ...old]).state.elsewhere).toHaveLength(1);
+  // The repository's view has them all under Needs you.
+  expect(stateOf(repo([...base, ...other])).elsewhere).toEqual([]);
+});
 
 test("Given nobody seen for more than a week, Then the text says how long, and the count since when it knows", () => {
   const place = repo([

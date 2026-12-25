@@ -159,7 +159,9 @@ recap an OpenCode session got after its last compaction (secrets masked) with th
 the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the
 session's messages is read by the small model; a minute old it no longer counts. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
-the catch-up for the absence that began then was shown; the next one replaces it.
+the catch-up for the absence that began then was shown; the next one replaces it. `catch-up.last-shown` is empty: its mtime is
+when that was. `skills-<session>.json.typed` is empty: when the person first typed in the session after it, and
+`catch-up-<epoch ms>-<session hash>.shown` says that the session showed its own questions then.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told
 of (`lost` once a compaction took that line or it did not arrive), and `.away-shown` the one whose line the person saw. The absence itself is per user, without words:
 `<state>/away.json` (`since`, `until`), and `<state>/away-goes/`, one file per session that says how often

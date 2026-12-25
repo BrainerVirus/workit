@@ -25,6 +25,7 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
+import { twinsOf } from "./hooks/needs-likeness";
 import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
@@ -42,6 +43,8 @@ const DAY_MS = 24 * HOUR_MS;
 const READ_MS = 10 * MINUTE;
 /** As far back as it looks for a sign of the person. */
 const UNSEEN_MS = 7 * DAY_MS;
+/** In a session where they have not typed for so long, nothing waits for them any more. */
+const TYPED_MS = 14 * DAY_MS;
 const TRUNK = /^(?:main|master|develop|trunk)$/u;
 
 type Away = {
@@ -91,6 +94,8 @@ export type CatchUp = {
   /** The person's last absence, when they are just back or not back yet. */
   away: Away | null;
   needsYou: OpenAsk[];
+  /** Seen from one session: the others of the repository in which something waits, the newest first; `text`: its first question. */
+  elsewhere: { text: string; count: number }[];
   /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
   expired: OpenAsk[];
   /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
@@ -633,6 +638,7 @@ const build = (
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
     ...waiting(read.asks, session, wanted),
+    elsewhere: session === null ? [] : elsewhereIn(read, session, now),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -735,6 +741,29 @@ const waiting = (rows: readonly StoredRow[], session: string | null, since: numb
     expired: own(expired),
     settled: own(settled.filter((ask) => worthALook(ask, since))),
   };
+};
+
+/**
+ * What waits in the other sessions that the person typed in lately: nothing in
+ * this one would tell them. No guess, and nothing of a helper, where nobody types.
+ */
+const elsewhereIn = (
+  { asks, typed }: RecentWork,
+  session: string,
+  now: number,
+): CatchUp["elsewhere"] => {
+  const others = new Map<string, OpenAsk[]>();
+  for (const ask of asksIn(asks).open) {
+    const of = ask.session;
+    if (!of || of === session || ask.via === "text") continue;
+    if (now - (typed.get(of) ?? 0) > TYPED_MS) continue;
+    others.set(of, [...(others.get(of) ?? []), ask]);
+  }
+  const newest = (of: readonly OpenAsk[]): number =>
+    Math.max(...of.map(({ at, saidAt }) => ms(saidAt ?? at)));
+  return [...others.values()]
+    .toSorted((a, b) => newest(b) - newest(a))
+    .map((of) => ({ text: redactProse(of[0].text), count: twinsOf(of).length }));
 };
 
 export type CatchUpOptions = {

@@ -65,7 +65,7 @@ export const createBandFlow = () => {
     await port.write(file, "").catch(() => {});
     const { away, view, text } = parsed(left);
     const session = await port.session();
-    const data = await newest(port, away && view ? { away, view } : null);
+    const data = await newest(port, view ? { away: away ?? null, view } : null);
     band = data && hasNews(data) ? { session, data, isSmall: false } : null;
     port.redraw();
     // The hook made it one line in the conversation. Where no band says the rest (nothing

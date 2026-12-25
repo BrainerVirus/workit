@@ -23,6 +23,8 @@ import {
 } from "@/packages/workit-core/src/hooks/index";
 import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
 import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
+import { sessionMarkerFile } from "@/packages/workit-core/src/hooks/session-marker";
+import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "./hook-fixtures";
 
@@ -343,4 +345,69 @@ test("Given the band asks again, Then it has the tabs of the same absence, also 
   expect(data.absence.away).toEqual(absence.away);
   expect(data.tabs[0].items.map(({ text }) => text)).toContain("Pick a color");
   expect(JSON.stringify(data)).not.toContain(secret);
+});
+
+const inB = (row: Row): Row => ({ ...row, session: "s-b" });
+/** What the stop hook leaves once a session asked something. */
+const askedIn = (cwd: string, session: string) => {
+  const marker = sessionMarkerFile(
+    { ...input(cwd), host: "claude_code" },
+    session,
+    path.join(cwd, ".git", "workit"),
+  );
+  writeFileSync(`${marker}.asks`, "{}");
+};
+
+test("Given two sessions that both ask, When the person comes back to one, Then it names what waits in the other, and at their next message there the other shows its own questions, once", () => {
+  const cwd = repo([
+    ...AWAY,
+    seen(110, "s-b"),
+    inB({ ...ask(45, "Paint the fence?"), item: "b1b2c3d4e5f6" }),
+    merged(30, "s-b"),
+  ]);
+  for (const session of ["s-a", "s-b"]) askedIn(cwd, session);
+  const first = types(cwd, "s-a").screen!;
+  expect(first).toContain("  1. Pick a color\n");
+  expect(first).toEndWith("\n1 more waits in another session: “Paint the fence?”");
+  expect(types(cwd, "s-a").screen).toBeUndefined();
+
+  const { screen, model } = types(cwd, "s-b");
+  expect(screen).toBe("Needs you\n  1. Paint the fence?");
+  expect(model).toContain("what this session still asks the user is on their screen");
+  expect(types(cwd, "s-b").screen).toBeUndefined();
+});
+
+test("Given another window showed the catch-up, Then a session shows nothing that asks nothing, only guesses, or asked after the person typed there since; nor with the setting off", () => {
+  const guess = inB({ ...ask(45, "Paint the fence?"), item: "b1b2c3d4e5f6", via: "text" });
+  for (const [name, rows, asked] of [
+    ["nothing", [], false],
+    ["a guess", [guess], true],
+  ] as const) {
+    const cwd = repo([...AWAY, seen(110, "s-b"), ...rows]);
+    if (asked) askedIn(cwd, "s-b");
+    expect(types(cwd, "s-a").screen, name).toBeDefined();
+    expect(types(cwd, "s-b").screen, name).toBeUndefined();
+  }
+
+  const add = (cwd: string) => {
+    appendObserved(cwd, {
+      type: "needs.asked",
+      actor: { host: "claude_code", session: "s-b", agentId: null },
+      item: "b1b2c3d4e5f6",
+      text: "Paint the fence?",
+      via: "list",
+    });
+    askedIn(cwd, "s-b");
+  };
+  const here = repo([...AWAY, seen(110, "s-b")]);
+  types(here, "s-a");
+  types(here, "s-b");
+  add(here);
+  expect(types(here, "s-b").screen).toBeUndefined();
+
+  const off = repo([...AWAY, seen(110, "s-b")]);
+  types(off, "s-a");
+  add(off);
+  writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ catchUp: "off" }));
+  expect(types(off, "s-b").screen).toBeUndefined();
 });

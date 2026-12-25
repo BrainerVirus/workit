@@ -3,15 +3,16 @@
 // more, a PR merged, a release came out or a question was added. No model turn: the host puts the text on the screen, and the model gets
 // one line. `catchUp: "off"` in config.json turns it off. The prompt waits for
 // it, so it has a time limit after which it shows nothing: hooks fail open.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { handToBand } from "../catch-up-band";
 import { runningChecks } from "../catch-up-checks";
-import { bootedAt, readReturn, type CatchUp } from "../catch-up";
-import { personLines, returnLine } from "../catch-up-person";
+import { bootedAt, readCatchUp, readReturn, type CatchUp } from "../catch-up";
+import { needsText, personLines, returnLine } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
-import type { PersonSession } from "./person-seen";
+import { noteShown, shownStamp, type PersonHere } from "./person-seen";
 import type { HookInput } from "./protocol";
 
 /** From the first look at the ledger to the finished text. */
@@ -29,23 +30,32 @@ export type Overview = {
   locale: string;
 };
 
-/**
- * One absence shows once in a repository, whichever session, plugin instance
- * or host the person comes back to: the first one makes its file.
- */
-const claim = (store: string, from: string): boolean => {
-  const hooks = path.join(store, "hooks");
-  const own = `catch-up-${Date.parse(from)}.shown`;
+/** Files of absences that are over; `<epoch ms>-<session>` is of a session that told its own questions after one. */
+const SHOWN = /^catch-up-\d+(?:-[\w-]+)?\.shown$/u;
+
+/** The first one that makes `name` shows it, whichever session, plugin instance or host the person comes back to. */
+const claim = (store: string, name: string): boolean => {
   try {
-    fs.closeSync(fs.openSync(path.join(hooks, own), "wx"));
+    fs.closeSync(fs.openSync(path.join(store, "hooks", `catch-up-${name}.shown`), "wx"));
+    return true;
   } catch {
     return false;
   }
+};
+
+/** One absence shows once in a repository. */
+const claimAbsence = (store: string, from: string): boolean => {
+  const own = String(Date.parse(from));
+  if (!claim(store, own)) return false;
+  const hooks = path.join(store, "hooks");
   for (const name of fs.readdirSync(hooks))
-    if (/^catch-up-\d+\.shown$/u.test(name) && name !== own)
+    if (SHOWN.test(name) && name !== `catch-up-${own}.shown`)
       fs.rmSync(path.join(hooks, name), { force: true });
   return true;
 };
+
+const idOf = (session: string): string =>
+  createHash("sha256").update(session).digest("hex").slice(0, 16);
 
 const overviewOf = (state: CatchUp, away: NonNullable<CatchUp["away"]>): Overview => {
   const locale = configuredLocale();
@@ -64,32 +74,62 @@ const overviewOf = (state: CatchUp, away: NonNullable<CatchUp["away"]>): Overvie
   };
 };
 
+/** What this session still asks, for a person who saw the catch-up in another window; a guess alone is nothing. */
+const ownOf = (state: CatchUp): Overview | null => {
+  if (!state.needsYou.some(({ via }) => via !== "text")) return null;
+  const locale = configuredLocale();
+  const words = wordsFor(locale);
+  const text = needsText(state, words);
+  return {
+    text,
+    folded: `${returnLine(state, words)}\n${text}`,
+    note: "Workit: what this session still asks the user is on their screen: do not repeat it.",
+    state,
+    locale,
+  };
+};
+
 /**
- * What the person sees now that they are back at `at` (`recordPersonSeen`);
+ * What the person sees now that they typed at `at` (`recordPersonSeen`): the catch-up
+ * when they are back, else what this session asks when only another window showed one;
  * null when there is nothing to show. `hostStart`: when the process that runs
  * the agents started (epoch ms), where it is this one.
  */
 export function overviewOnReturn(
   input: HookInput,
-  at: PersonSession | null,
+  at: PersonHere | null,
   { hostStart, limitMs = LIMIT_MS }: { hostStart?: number; limitMs?: number } = {},
 ): Overview | null {
   try {
     if (!at || catchUpMode() === "off") return null;
     const until = Date.now() + limitMs;
-    const read = readReturn(input.cwd, {
-      session: at.session,
-      env: process.env,
-      running: runningChecks,
-      until,
-      left: at.left === undefined ? undefined : Date.parse(at.left),
-      stops: [bootedAt(), ...(hostStart === undefined ? [] : [hostStart])],
-    });
-    if (!read.ok || !read.value?.away) return null;
-    const overview = overviewOf(read.value, read.value.away);
-    if (Date.now() > until || !claim(at.store, read.value.away.from)) return null;
+    const { session, store } = at;
+    const options = { session, env: process.env, running: runningChecks, until };
+    const returned = (): Overview | null => {
+      const read = readReturn(input.cwd, {
+        ...options,
+        left: at.left === undefined ? undefined : Date.parse(at.left),
+        stops: [bootedAt(), ...(hostStart === undefined ? [] : [hostStart])],
+      });
+      if (!read.ok || !read.value?.away) return null;
+      const overview = overviewOf(read.value, read.value.away);
+      if (Date.now() > until || !claimAbsence(store, read.value.away.from)) return null;
+      noteShown(input, at);
+      return overview;
+    };
+    const unread = (): Overview | null => {
+      const shown = Math.floor(fs.statSync(shownStamp(store)).mtimeMs);
+      const read = readCatchUp(input.cwd, options);
+      const overview = read.ok ? ownOf({ ...read.value, away: null }) : null;
+      return overview && Date.now() <= until && claim(store, `${shown}-${idOf(session)}`)
+        ? overview
+        : null;
+    };
+    const overview = (at.isBack ? returned() : null) ?? (at.isUnread ? unread() : null);
     // Said twice on one screen it is noise: beside the band one line stays in the conversation.
-    return input.host === "claude_code" && handToBand(at.session, read.value, overview.text)
+    return overview &&
+      input.host === "claude_code" &&
+      handToBand(session, overview.state, overview.text)
       ? { ...overview, text: overview.folded.split("\n", 1)[0] }
       : overview;
   } catch {
