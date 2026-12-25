@@ -8,11 +8,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { handToBand } from "../catch-up-band";
 import { runningChecks } from "../catch-up-checks";
-import { bootedAt, readCatchUp, readReturn, type CatchUp } from "../catch-up";
+import { bootedAt, readCatchUp, readReturn, shownStamp, type CatchUp } from "../catch-up";
 import { needsText, personLines, returnLine } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
-import { noteShown, shownStamp, type PersonHere } from "./person-seen";
+import { noteShown, type PersonHere } from "./person-seen";
 import type { HookInput } from "./protocol";
 
 /** From the first look at the ledger to the finished text. */

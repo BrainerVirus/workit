@@ -24,6 +24,7 @@ import {
 import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
 import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
 import { sessionMarkerFile } from "@/packages/workit-core/src/hooks/session-marker";
+import { readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture, tempRoot } from "./hook-fixtures";
@@ -410,4 +411,55 @@ test("Given another window showed the catch-up, Then a session shows nothing tha
   add(off);
   writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ catchUp: "off" }));
   expect(types(off, "s-b").screen).toBeUndefined();
+});
+
+const FENCE = { ...ask(45, "Paint the fence?", "s-b"), item: "b1b2c3d4e5f6" };
+/** What a panel or a band of `session` reads now. */
+const stateIn = (cwd: string, session: string, isAll = false): CatchUp => {
+  const read = readCatchUp(cwd, {
+    session: isAll ? null : session,
+    here: session,
+    env: process.env,
+    running: () => [],
+  });
+  if (!read.ok) throw new Error(read.error);
+  return read.value;
+};
+
+test("Given a session without news of its own, When the person comes back to it, Then what another one asks is one line there, and stands in full in the other alone", () => {
+  const cwd = repo([seen(100), seen(110, "s-b"), ...work(100, 0, "s-b"), FENCE]);
+  askedIn(cwd, "s-b");
+  const { screen = "" } = types(cwd, "s-a");
+  expect(screen).toContain("\nNeeds you  nothing\n");
+  expect(screen).toEndWith("\n1 waits in another session: “Paint the fence?”");
+  expect(screen.match(/Paint the fence/gu)).toHaveLength(1);
+  expect(stateIn(cwd, "s-a", true)).toMatchObject({
+    needsYou: [],
+    elsewhere: [{ text: "Paint the fence?", count: 1 }],
+  });
+
+  expect(types(cwd, "s-b").screen).toBe("Needs you\n  1. Paint the fence?");
+  // Told there: no window names it any more, nor has it in full.
+  expect(stateIn(cwd, "s-a", true)).toMatchObject({ needsYou: [], elsewhere: [] });
+});
+
+test("Given a session that told its questions, When the other one shows its own, Then no line there names them, until the first one asks something new", () => {
+  const cwd = repo([...AWAY, seen(110, "s-b"), FENCE]);
+  for (const session of ["s-a", "s-b"]) askedIn(cwd, session);
+  // Back at this moment: nothing was told yet.
+  expect(types(cwd, "s-a").screen).toContain("1 more waits in another session");
+  expect(stateIn(cwd, "s-a").elsewhere).toHaveLength(1);
+  types(cwd, "s-b");
+  expect(stateIn(cwd, "s-b")).toMatchObject({ needsYou: [{ item: FENCE.item }], elsewhere: [] });
+  expect(stateIn(cwd, "s-a").elsewhere).toEqual([]);
+
+  setSystemTime(new Date(Date.now() + MINUTE));
+  appendObserved(cwd, {
+    type: "needs.asked",
+    actor: { host: "claude_code", session: "s-a", agentId: null },
+    item: "c1b2c3d4e5f6",
+    text: "Which roof?",
+    via: "list",
+  });
+  expect(stateIn(cwd, "s-b").elsewhere).toMatchObject([{ text: "Which roof?", count: 1 }]);
 });

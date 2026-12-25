@@ -4,7 +4,7 @@
 // (hooks/needs-you.ts) or an agent ended their absence. Every failure records nothing: hooks fail open.
 import fs from "node:fs";
 import path from "node:path";
-import { AWAY_MS } from "../catch-up";
+import { AWAY_MS, shownStamp } from "../catch-up";
 import { lastAgentEnd, typedWhileAway, type Away } from "../catch-up-away";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
@@ -111,10 +111,6 @@ export const typedByPerson = (
   input: HookInput,
   prompt: string | null | undefined,
 ): PersonSession | null => (prompt && typed(input.host, prompt) ? personSession(input) : null);
-
-/** Empty; its mtime is when a catch-up last showed in this repository. */
-export const shownStamp = (store: string): string =>
-  path.join(store, "hooks", "catch-up.last-shown");
 
 const typedStamp = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.typed`;

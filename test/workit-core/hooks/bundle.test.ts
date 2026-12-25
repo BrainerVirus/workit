@@ -317,8 +317,9 @@ const HOOK_ENTRIES = [
 // The ceiling ratchets down to that plus 2 KiB.
 // What waits in other sessions (2026-12-25, Bun 1.4.5): who typed where, the line in three languages, and a
 // session's own questions after another window showed the catch-up take core run to 796,928 B (+2,672 B). The
-// ceiling is that plus 2 KiB.
-const BUDGET = 798_976;
+// ceiling is that plus 2 KiB. With the last heads of the five and what tells each question in one window
+// alone, core run is 797,970 B; the ceiling is that plus 2 KiB.
+const BUDGET = 800_018;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

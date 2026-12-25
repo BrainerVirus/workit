@@ -32,6 +32,7 @@ export const bandData = (
 ): BandData | null => {
   const read = readCatchUp(cwd, {
     session: last?.view === "repository" ? null : session,
+    here: session,
     env: process.env,
     running: runningChecks,
     ...(last?.away ? { left: Date.parse(last.away.from) } : {}),
