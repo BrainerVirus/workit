@@ -252,17 +252,129 @@ test.each(["claude-code", "codex"] as const)(
   },
 );
 
-test("Given a record that cannot be written, Then its section alone is left out and says so", () => {
-  const session = leftToThem();
-  const state = session.state();
-  const broken = { ...state, theirs: [{ item: "a1b2c3d4e5f6" }] } as unknown as typeof state;
-  for (const use of ["full", "compacted", "brief"] as const) {
-    const recap = recapLines(broken, use).join("\n");
-    expect(recap, use).toContain(COLOR);
-    expect(recap, use).toMatch(
-      /the person does these themselves[^\n]*\n {2}left out, Workit could not write it/,
+test("Given damaged data in any field that the recap reads, Then what does not come from that field is still there", () => {
+  const at = new Date().toISOString();
+  const note = { id: "n", at, branch: null, why: null };
+  const state: Record<string, unknown> = {
+    view: "session",
+    session: "s-a",
+    now: at,
+    away: null,
+    needsYou: [{ item: "a1b2c3d4", at, text: "ASKED", via: "list" }],
+    theirs: [{ item: "b1b2c3d4", at, text: "THEIRS" }],
+    next: { ...note, text: "NEXT" },
+    movedOn: false,
+    ready: [],
+    worked: { at, branch: "WORKED", title: "x", pr: null, state: null, checks: null },
+    open: [{ branch: "OPEN", title: "OPEN", pr: null, checks: null, worktree: null }],
+    rules: [{ ...note, text: "RULE" }],
+    decisions: [{ ...note, text: "DECISION" }],
+    decided: [{ ...note, text: "DECIDED", undo: "git revert x" }],
+    noted: [{ item: "c1b2c3d4", at, kind: "wish", text: "NOTED", why: null, forPerson: false }],
+    running: [{ kind: "check", name: "RUNS", branch: null, since: at, ref: "1" }],
+    trouble: [{ kind: "check", name: "FAILS", branch: null, head: null, at, id: "r" }],
+    done: {
+      since: at,
+      cut: false,
+      merged: [{ pr: 1, title: "MERGED", branch: null, sha: null, at, isNew: true }],
+      released: [{ tag: "RELEASED", at }],
+    },
+  };
+  const compacted: Record<string, unknown> = {
+    since: "2020-01-01T00:00:00.000Z",
+    summary: "nothing",
+    slices: ["SLICE"],
+    elsewhere: [
+      {
+        at: "2020-01-01",
+        repo: "r",
+        branch: "ELSEWHERE",
+        title: "x",
+        pr: 2,
+        state: "open",
+        checks: null,
+      },
+    ],
+    host: {
+      helpers: [
+        { id: "h1", agent: "x", what: "HELPS", state: "running", at: 1 },
+        { id: "h2", agent: "x", what: "HELPED", state: "succeeded", at: 1 },
+      ],
+      shells: [{ id: "sh", command: "SHELL", what: "" }],
+    },
+  };
+  const checkout = { branch: "b", head: "abc", dirty: ["DIRTY"], dirtyCount: 1 };
+  /** What may go with a field: its own entries, and those that it decides about. */
+  const own: Record<string, string[]> = {
+    needsYou: ["ASKED"],
+    theirs: ["THEIRS"],
+    next: ["NEXT"],
+    worked: ["WORKED"],
+    open: ["OPEN"],
+    rules: ["RULE"],
+    decisions: ["DECISION"],
+    decided: ["DECIDED"],
+    noted: ["NOTED"],
+    running: ["RUNS"],
+    trouble: ["FAILS"],
+    done: ["MERGED", "RELEASED"],
+    "done.merged": ["MERGED", "RELEASED"],
+    "done.released": ["MERGED", "RELEASED"],
+    // Without a time the merges are taken to be in the summary.
+    since: ["MERGED", "RELEASED"],
+    slices: ["SLICE"],
+    elsewhere: ["ELSEWHERE"],
+    host: ["HELPS", "HELPED", "SHELL"],
+    "host.helpers": ["HELPS", "HELPED"],
+    "host.shells": ["SHELL"],
+    "checkout.dirty": ["DIRTY"],
+    "checkout.dirtyCount": ["DIRTY"],
+  };
+  const words = [...new Set(Object.values(own).flat())];
+  const recap = (use: "full" | "compacted" | "brief", ...parts: unknown[]): string =>
+    recapLines(parts[0] as never, use, parts[1] as never, parts[2] as never).join("\n");
+  const inside = (whole: Record<string, unknown>, part: string) =>
+    Object.keys(whole[part] as object).map(
+      (key) =>
+        [
+          `${part}.${key}`,
+          (bad: unknown) => ({ ...whole, [part]: { ...(whole[part] as object), [key]: bad } }),
+        ] as const,
     );
+  const fields = (whole: Record<string, unknown>) =>
+    Object.keys(whole).map((key) => [key, (bad: unknown) => ({ ...whole, [key]: bad })] as const);
+  for (const use of ["full", "compacted", "brief"] as const) {
+    const all = words.filter((word) => recap(use, state, checkout, compacted).includes(word));
+    expect(all.length, use).toBeGreaterThan(use === "brief" ? 3 : 10);
+    for (const bad of [undefined, null, 7, "x", {}, [null], [{}]]) {
+      const cases = [
+        ...[...fields(state), ...inside(state, "done")].map(
+          ([name, damage]) => [name, damage(bad), checkout, compacted] as const,
+        ),
+        ...[...fields(compacted), ...inside(compacted, "host")].map(
+          ([name, damage]) => [name, state, checkout, damage(bad)] as const,
+        ),
+        ...fields(checkout).map(
+          ([name, damage]) => [`checkout.${name}`, state, damage(bad), compacted] as const,
+        ),
+      ];
+      for (const [name, ...parts] of cases) {
+        // A true `movedOn` makes the next step an old note, which a brief leaves out.
+        const text = recap(use, ...parts);
+        const kept = all.filter(
+          (word) => !own[name]?.includes(word) && !(name === "movedOn" && word === "NEXT"),
+        );
+        expect(
+          kept.filter((word) => !text.includes(word)),
+          `${use} ${name} ${JSON.stringify(bad)}`,
+        ).toEqual([]);
+      }
+    }
   }
+  const broken = { ...state, running: null };
+  expect(recap("compacted", broken, null, compacted)).toMatch(
+    /\nrunning:\n {2}left out, Workit could not write it/,
+  );
 });
 
 test("Given an item with a day, When that is near, Then it comes back once and the agent hears of it; without a day it never does", () => {

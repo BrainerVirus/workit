@@ -114,6 +114,15 @@ type Section = {
   least?: number;
   inline?: true;
 };
+/** What `make` gives, or `other` where the data is damaged: one bad record never costs the whole recap. */
+const guarded = <T>(make: () => T, other: T): T => {
+  try {
+    return make();
+  } catch {
+    return other;
+  }
+};
+const LEFT_OUT = [`left out, Workit could not write it: ${ALL_OPEN}`];
 /** A section whose entries cannot be made says so in their place: the others are not lost with it. */
 const sectionOf = (
   place: Place,
@@ -122,12 +131,7 @@ const sectionOf = (
   where: readonly RecapFor[],
   least?: number,
 ): Section => {
-  let lines: string[];
-  try {
-    lines = entries();
-  } catch {
-    lines = [`left out, Workit could not write it: ${ALL_OPEN}`];
-  }
+  const lines = guarded(entries, LEFT_OUT);
   return { place, title, lines, count: lines.length, in: where, least };
 };
 /** Running helpers and open questions that are always named after a compaction. */
@@ -143,7 +147,7 @@ const afterSummary = (state: CatchUp, { since, summary }: Compacted): CatchUp =>
     told === null ? all : all.filter(({ text }) => !told.includes(flat(text)));
   // No time, no way to tell: the merges are most likely in it, a failure may still hold.
   const newer = <T extends { at: string }>(all: T[], unknown: T[]): T[] =>
-    since === undefined ? unknown : all.filter(({ at }) => at >= since);
+    !/^\d{4}-/u.test(String(since)) ? unknown : all.filter(({ at }) => at >= String(since));
   const { done, trouble } = state;
   return {
     ...state,
@@ -177,15 +181,15 @@ const hostSections = ({ helpers, shells }: HostWork, max: number, now: string): 
   const short = Math.min(max, 90);
   const line = ({ id, agent, what, state, at }: HostWork["helpers"][number]): string =>
     `${id} (${oneLine(agent, 30)}) "${oneLine(what, short)}" ${state} ${age(new Date(at).toISOString(), now)}`;
-  const running = helpers.filter(({ state }) => state === "running");
-  const idle = helpers.filter(({ state }) => state !== "running");
+  const running = () => helpers.filter(({ state }) => state === "running");
+  const idle = () => helpers.filter(({ state }) => state !== "running");
   const section = (place: Place, title: string, entries: () => string[], least?: number) =>
     sectionOf(place, title, entries, ["compacted"], least);
   return [
     section(
       "helpers",
       "helpers at work (you get each result; do not launch them again)",
-      () => running.map(line),
+      () => running().map(line),
       MOST_RUNNING,
     ),
     section(
@@ -201,7 +205,7 @@ const hostSections = ({ helpers, shells }: HostWork, max: number, now: string): 
     section(
       "idle",
       "helpers that are done and can go on (subagent with the sessionID)",
-      () => idle.map((each) => `${line(each)} ago`),
+      () => idle().map((each) => `${line(each)} ago`),
       2,
     ),
   ];
@@ -286,9 +290,13 @@ const sections = (
     least?: number,
   ) => sectionOf(place, title, entries, where, least);
   // After a compaction the pieces are in "not landed yet".
-  const running =
+  const running = () =>
     use === "compacted" ? state.running.filter(({ kind }) => kind !== "work") : state.running;
-  const fresh = done.merged.filter(({ isNew }) => isNew).length;
+  const doneTitle = (): string => {
+    if (use !== "full" || !done.merged.length) return "done";
+    const fresh = done.merged.filter(({ isNew }) => isNew).length;
+    return `done since ${done.since}${done.cut ? " (older rows not read)" : ""}: ${done.merged.length} merged${state.away ? `, ${fresh} new` : ""}`;
+  };
   return [
     section(
       "next",
@@ -306,18 +314,22 @@ const sections = (
       "next",
       "next",
       () => [
-        ...(next
-          ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`]
-          : []),
-        ...(compacted.slices ?? []),
+        ...guarded(
+          () =>
+            next ? [`${cut(next.text)}${on(next.branch)} (recorded ${age(next.at, now)} ago)`] : [],
+          LEFT_OUT,
+        ),
+        ...guarded(() => [...(compacted.slices ?? [])], LEFT_OUT),
       ],
       ["compacted"],
     ),
     {
-      ...section("worked", "last worked", () => lastWorked(worked, now, compacted), [
-        "full",
-        "compacted",
-      ]),
+      ...section(
+        "worked",
+        "last worked",
+        () => guarded(() => lastWorked(worked, now, compacted), lastWorked(worked, now, {})),
+        ["full", "compacted"],
+      ),
       inline: true as const,
     },
     section(
@@ -352,16 +364,24 @@ const sections = (
       "open",
       "not landed yet, as far as Workit saw",
       () => [
-        ...state.open.map(
-          ({ branch, title, pr, checks, worktree }) =>
-            `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
+        ...guarded(
+          () =>
+            state.open.map(
+              ({ branch, title, pr, checks, worktree }) =>
+                `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
+            ),
+          LEFT_OUT,
         ),
-        ...(compacted.elsewhere ?? []).flatMap(({ repo, branch, title, pr, checks, state: at }) =>
-          at === "open"
-            ? [
-                `in the repository ${oneLine(repo ?? "", 60)}: ${branch}${title === branch ? "" : ` "${cut(title)}"`} #${pr}${checks ? ` checks ${checks}` : ""}`,
-              ]
-            : [],
+        ...guarded(
+          () =>
+            (compacted.elsewhere ?? []).flatMap(({ repo, branch, title, pr, checks, state: at }) =>
+              at === "open"
+                ? [
+                    `in the repository ${oneLine(repo ?? "", 60)}: ${branch}${title === branch ? "" : ` "${cut(title)}"`} #${pr}${checks ? ` checks ${checks}` : ""}`,
+                  ]
+                : [],
+            ),
+          LEFT_OUT,
         ),
       ],
       ["compacted"],
@@ -396,7 +416,7 @@ const sections = (
       ["full", "compacted"],
     ),
     section("running", "running", () =>
-      running.map(
+      running().map(
         (item) =>
           `${item.kind} ${item.name}${on(item.branch)} ${age(item.since, now)} (${item.kind === "check" ? `pid ${item.ref}` : item.ref})`,
       ),
@@ -418,7 +438,7 @@ const sections = (
     ),
     section(
       "done",
-      "done",
+      guarded(doneTitle, "done"),
       () => [
         ...done.released.map(({ tag }) => `released ${tag}`),
         ...done.merged
@@ -429,14 +449,7 @@ const sections = (
       ],
       ["full", "compacted"],
     ),
-  ].map((each) =>
-    use === "full" && each.place === "done" && done.merged.length
-      ? {
-          ...each,
-          title: `done since ${done.since}${done.cut ? " (older rows not read)" : ""}: ${done.merged.length} merged${state.away ? `, ${fresh} new` : ""}`,
-        }
-      : each,
-  );
+  ];
 };
 
 /** The recap as lines, within its size. A section with nothing to say is left out. */
@@ -446,16 +459,12 @@ export const recapLines = (
   checkout: Checkout | null = null,
   compacted: Compacted = {},
 ): string[] => {
-  let shown = state;
-  try {
-    if (use === "compacted") shown = afterSummary(state, compacted);
-  } catch {
-    // Then it says again what the summary has.
-  }
+  // Where that fails it says again what the summary has.
+  const shown = use === "compacted" ? guarded(() => afterSummary(state, compacted), state) : state;
   const head =
     use === "full"
       ? [
-          `recap of ${state.session ? `session ${state.session}` : "the repository"}${checkout ? `, on ${checkout.branch ?? "(detached)"}${sha(checkout.head)}` : ""}`,
+          `recap of ${state.session ? `session ${state.session}` : "the repository"}${guarded(() => (checkout ? `, on ${checkout.branch ?? "(detached)"}${sha(checkout.head)}` : ""), "")}`,
         ]
       : [];
   const done = "answered, done or not true? workit catch-up --done <id>";
@@ -465,8 +474,8 @@ export const recapLines = (
         ...sections(shown, letters, checkout, use, compacted),
         ...(compacted.host ? hostSections(compacted.host, letters, state.now) : []),
       ],
-      shown.needsYou.length || (state.session && shown.noted.length) ? [done] : [],
-      state.done.cut,
+      shown.needsYou?.length || (state.session && shown.noted?.length) ? [done] : [],
+      state.done?.cut,
     );
   let lines: string[] = [];
   for (const [entries, letters] of ROOMS) {
@@ -482,7 +491,7 @@ export const recapLines = (
             ],
       );
     const tail = [
-      ...(shown.needsYou.length || (use !== "brief" && state.session && shown.noted.length)
+      ...(shown.needsYou?.length || (use !== "brief" && state.session && shown.noted?.length)
         ? [done]
         : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),
