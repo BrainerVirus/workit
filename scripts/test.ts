@@ -47,13 +47,10 @@ export const DOCS_TESTS = [
   "test/workit-core/no-legacy-name.test.ts",
 ];
 
-// Every run gets LOADED_TIMEOUT_MS per test instead of bun's 5 s default:
-// spawn- and git-heavy tests timed out at 5 s when files shared the machine,
-// in CI shards (2026-10-28) and in local full runs (2026-11-04, #415). Windows
-// shards get the same 15 s (3x bun's default for a ~3x slower runner); a file
-// that needs more sets `setDefaultTimeout(spawnHeavyTimeout())`
-// (test/shared/timeouts.ts), which wins over this flag. A `--timeout` passed
-// to a tier wins too.
+// Every run gets LOADED_TIMEOUT_MS per test instead of bun's 5 s default, which
+// a busy machine passes (#415, #1406). It only ends a test that hangs. A file's
+// own `setDefaultTimeout` wins over this flag, and a `--timeout` passed to a
+// tier wins too.
 const timeoutFlag = (args: readonly string[]): string[] =>
   args.some((arg) => arg.startsWith("--timeout")) ? [] : [`--timeout=${LOADED_TIMEOUT_MS}`];
 

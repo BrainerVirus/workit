@@ -24,6 +24,7 @@ import {
 } from "@/packages/workit-core/src/core/resources";
 import { readPressure } from "@/packages/workit-core/src/core/pressure";
 import { describeEstimate, estimateWait } from "@/packages/workit-core/src/core/heavy-eta";
+import { until } from "@/test/shared/until";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -35,14 +36,6 @@ const temp = () => {
   return dir;
 };
 const leases = () => path.join(temp(), "leases");
-const until = async (condition: () => boolean, ms = 5_000) => {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
-
 const GIB = 1024 ** 3;
 const HOST = { totalMemBytes: 32 * GIB, cpus: 8 };
 const ALIVE = { alive: () => true, boot: null } as const;
