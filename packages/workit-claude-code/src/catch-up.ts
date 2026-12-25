@@ -18,8 +18,7 @@ export const catchUpStep = (
   try {
     if (payload.isStanding === true && catchUpMode() === "off") return { isOff: true };
     const last = (payload.last ?? null) as BandAbsence | null;
-    const isStanding = payload.isStanding === true;
-    return bandData(text(payload.cwd), text(payload.session_id), last, isStanding) ?? {};
+    return bandData(text(payload.cwd), text(payload.session_id), last) ?? {};
   } catch {
     return {};
   }

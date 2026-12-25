@@ -60,8 +60,6 @@ export type Asks = {
 };
 
 const isGuess = ({ via, firm, brief }: OpenAsk): boolean => via === "text" && !firm && !brief;
-/** Listed, asked with the tool, or a direct question at the end of an answer: sure enough to be news, and to be named in another session. */
-export const isSure = ({ via, brief }: OpenAsk): boolean => via !== "text" || brief === true;
 /** When it was last asked. */
 const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 /** The rows of one answer are written one after the other, no further apart than this. */
@@ -355,6 +353,9 @@ const track = (rows: readonly StoredRow[]) => {
   return { open, expired, settled, done };
 };
 
+/** Whether words that close something say themselves that it is not. */
+export const doubts = (words: string): boolean => DOUBT.test(words);
+
 /** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
 const DOUBT =
   /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|(?:not|\p{L}+n['’]t)(?: \p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda|faltam)(?!\p{L})/iu;
@@ -365,7 +366,7 @@ const DOUBT =
  * only help to find a wrong one, so a language they lack loses nothing else.
  */
 export const worthALook = ({ settled = "", settledAt = "" }: OpenAsk, since: number): boolean =>
-  Date.parse(settledAt) >= since || DOUBT.test(settled);
+  Date.parse(settledAt) >= since || doubts(settled);
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what is no longer shown. */
 export const asksIn = (rows: readonly StoredRow[]): Asks => {

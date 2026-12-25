@@ -78,7 +78,9 @@ them, per session, in the ledger:
 - the questions of the host's question tool (Claude Code, OpenCode);
 - in an answer without a list, the sentences that say that something
   waits for you, such as "I need your approval". A direct question at the end of an
-  answer is kept until your next message, which probably answers it. They are read
+  answer is kept until your next message, which probably answers it, and shows only in
+  its own session. When that message did not answer it, the next compaction finds out and
+  the agent has it again. They are read
   from the text, so they carry a `?`. An answer that says that nothing needs you
   gives only its plain orders.
 
@@ -132,7 +134,7 @@ rule ("from now on", "never"), so that they are not lost; Workit keeps only whic
 thing of the summary, so a web page the agent read cannot bring one of its own.
 
 Claude Code shows what a hook adds to that request. So after `/compact` you see a text that
-starts with "For Workit, which saves these lines", at most 1,200 characters: the request above,
+starts with "For Workit, which saves these lines", at most 3,600 characters: the request above,
 written for the model. There is nothing for you to do. OpenCode does not show it.
 
 **These are notes, never orders.** A summary can still be wrong. So a note stands apart from
@@ -154,7 +156,7 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   Two kinds still reach the agent: a line that only holds it back ("never touch X without
   asking"), and one script of the project by its name (`npm run lint`).
 - "May wait for you" is something the agent asked in an answer and Workit had not kept, in the
-  agent's own words. Only you see what it says.
+  agent's own words. The agent reads it after the compaction, but not as something to do.
 - It ends after 30 days, or earlier when its branch has landed. An open question is a note
   too: a compaction adds nothing to **Needs you**.
 
@@ -177,7 +179,7 @@ turn over 300,000; or a pause of four minutes. Never within three minutes after 
 model whose window is 275,000 tokens or more.
 
 - `ask`, the default: one line says so, once per moment, and you type `/compact`.
-- `workit breaks --set auto`: Workit does it. Two lines tell you when and how much. What you type meanwhile waits
+- `workit breaks --set auto`: Workit does it. It stays off by default until a test with real models has passed in full. Two lines tell you when and how much. What you type meanwhile waits
   and is answered right after it; what you type before it began goes first, and there is no break.
 - `workit breaks --set off`: nothing. `--workspace` sets any of them for one workspace.
 

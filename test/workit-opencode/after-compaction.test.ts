@@ -512,7 +512,7 @@ test("Given a question that the summary calls settled, When the person writes af
   await host.emit("session.compaction.ended", { sessionID: LEAD, text });
   await settle();
   const recap = textOf((await host.request([checkpoint("msg_c", FORGETFUL)])).messages[1]);
-  expect(recap).toContain(`the summary calls 1 settled, not closed: ${id}:`);
+  expect(recap).toContain(`the summary calls 1 settled, not closed: ${id} "Which rope?":`);
   void host.stop();
   host = await boot(root);
   host.state.stored = [compacted("msg_c")];

@@ -2,7 +2,8 @@
 // person's facts with their ids, paths and commands, most useful first.
 import type { CatchUp, Worked } from "./catch-up";
 import type { Checkout } from "./catch-up-checkout";
-import { quoted, shortId, surestFirst } from "./needs-you";
+import { wordingsIn } from "./hooks/needs-likeness";
+import { quoted, shortId, surestFirst, type OpenAsk } from "./needs-you";
 
 /** `full`: a new session or host. `compacted`: the summary is there, so only what it loses or has old. `brief`: inside `workit handoff`, which has the rest. */
 export type RecapFor = "full" | "compacted" | "brief";
@@ -83,6 +84,19 @@ type Section = {
 /** Running helpers and open questions that are always named after a compaction. */
 const MOST_RUNNING = 20;
 const MOST_ASKS = 12;
+/** Of a question that the summary calls settled, so that nobody has to look its id up. */
+const FIRST_WORDS = 50;
+
+/** One line for each row that the person sees: the ids that say the same before its words, and other words of the row behind them. */
+const askLines = (asks: readonly OpenAsk[], cut: (text: string) => string): string[] =>
+  wordingsIn(asks).map((row) =>
+    row
+      .map(
+        (same) =>
+          `${same.map(shortId).join(" ")} ${same[0].via === "text" ? "? " : ""}"${cut(same[0].text)}"${same[0].recommend ? ` (you recommended: "${cut(same[0].recommend)}")` : ""}${same[0].piece ? ` (blocks: ${cut(same[0].piece)})` : ""}`,
+      )
+      .join(" · "),
+  );
 
 const flat = (text: string): string => quoted(text).toLowerCase();
 
@@ -112,9 +126,15 @@ const notedLines = ({ view, noted }: CatchUp, max: number): string[] => {
       ? [`${noted.length}, each for its own session: workit catch-up --noted`]
       : [];
   const own = noted.filter(({ forPerson }) => !forPerson);
-  const rest = noted.length - own.length;
+  const waits = noted.filter(({ kind }) => kind === "waits");
+  const rest = noted.length - own.length - waits.length;
   return [
     ...(rest ? [`${rest} that only the user may confirm: do not act on it, they see it`] : []),
+    // The agent's own words, from its own answer.
+    ...waits.map(
+      ({ item, text }) =>
+        `${shortId({ item })} you asked, may still wait for the user, not yours to do: "${oneLine(text, max)}"`,
+    ),
     ...own.map(
       ({ item, kind, text, why }) =>
         `${shortId({ item })} ${kind}: "${oneLine(text, max)}"${why ? ` (why: "${oneLine(why, max)}")` : ""}`,
@@ -307,10 +327,7 @@ const sections = (
     ),
     section(
       "open questions to the person",
-      asks.map(
-        (ask) =>
-          `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
-      ),
+      askLines(asks, cut),
       all,
       use === "compacted" ? MOST_ASKS : undefined,
     ),
@@ -413,10 +430,12 @@ export const recapLines = (
         ]
       : [];
   const done = "answered, done or not true? workit catch-up --done <id>";
-  const called = shown.needsYou.filter(({ item }) => compacted.settled?.has(item)).map(shortId);
+  const called = shown.needsYou
+    .filter(({ item }) => compacted.settled?.has(item))
+    .map((ask) => `${shortId(ask)} "${oneLine(ask.text, FIRST_WORDS)}"`);
   const settled = called.length
     ? [
-        `the summary calls ${called.length} settled, not closed: ${called.slice(0, MOST_ASKS).join(" ")}${called.length > MOST_ASKS ? " …" : ""}: workit catch-up --done <id>, or list it again`,
+        `the summary calls ${called.length} settled, not closed: ${called.slice(0, MOST_ASKS).join(", ")}${called.length > MOST_ASKS ? " …" : ""}: workit catch-up --done <id>, or list it again`,
       ]
     : [];
   if (use === "compacted")

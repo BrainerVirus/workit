@@ -287,7 +287,7 @@ test("Given a host that started again during the absence, Then the agent did not
   expect(text).toMatch(/^You were away 5 h\. The agent stopped .* and waits for you\./u);
 });
 
-test("Given a question at the end of the last answer before an absence, Then the catch-up has it when the person is back, and a message later it is gone", () => {
+test("Given a question at the end of the last answer before an absence, Then the catch-up at their return leaves it out, since that message is taken for its answer, and it is counted as hidden", () => {
   const question = { ...ask(70, "Should I paint the hull?"), via: "text", brief: true };
   const earlier = { ...question, ago: 200, item: "b1b2b3b4b5b6", text: "Should I oil the oars?" };
   const cwd = repo([seen(260), earlier, seen(150), question, ...work(140, 5)]);
@@ -301,7 +301,7 @@ test("Given a question at the end of the last answer before an absence, Then the
   };
   const back = recordPersonSeen(typing, "I am back");
   const shown = overviewOnReturn(typing, back);
-  expect(shown?.state.needsYou.map(({ text }) => text)).toEqual(["Should I paint the hull?"]);
+  expect(shown?.state.needsYou).toEqual([]);
   const now = readCatchUp(cwd, { session: "s-a", env: {}, running: () => [], since: 0 });
   if (!now.ok) throw new Error(now.error);
   expect(now.value.needsYou).toEqual([]);
@@ -488,27 +488,23 @@ test("Given a session that told its questions, When the other one shows its own,
 /** A direct question at the end of an answer. */
 const lastly = (row: Row): Row => ({ ...row, via: "text", brief: true });
 
-test("Given the last answer of another session ends with a question, When the person comes back here, Then it is named here until they type there, stands there in full at that message, and waits nowhere after it", () => {
+test("Given a session whose last answer ends with a question, Then its own panel has it until the next message there, and neither the other window, nor its return, nor the band does", () => {
   const cwd = repo([...AWAY, seen(110, "s-b"), lastly(FENCE)]);
   for (const session of ["s-a", "s-b"]) askedIn(cwd, session);
-  expect(types(cwd, "s-a").screen).toEndWith(
-    "\n1 more waits in another session: “Paint the fence?”",
-  );
-  expect(types(cwd, "s-b").screen).toBe("Needs you\n  1. ? Paint the fence?");
-  // That message answered it: also right after it no other window names or shows it.
-  for (const isAll of [false, true])
-    expect(stateIn(cwd, "s-a", isAll)).toMatchObject({ elsewhere: [] });
-  expect(stateIn(cwd, "s-a", true).needsYou.map(({ text }) => text)).toEqual(["Pick a color"]);
+  expect(stateIn(cwd, "s-b").needsYou).toMatchObject([{ text: "Paint the fence?" }]);
+  expect(types(cwd, "s-a").screen).not.toContain("fence");
+  for (const isAll of [false, true]) {
+    const { needsYou, elsewhere } = stateIn(cwd, "s-a", isAll);
+    expect(needsYou.map(({ text }) => text)).toEqual(["Pick a color"]);
+    expect(elsewhere).toEqual([]);
+  }
+  expect(types(cwd, "s-b").screen).toBeUndefined();
   expect(stateIn(cwd, "s-b").needsYou).toEqual([]);
-});
 
-test("Given a band that comes with the person's return, Then it has the question that the last answer ended with, and the band that stands there after the turn has it no more", () => {
-  const cwd = repo([...AWAY, { ...lastly(ask(45, "Paint the hull?")), item: "d1b2c3d4e5f6" }]);
-  const { back } = withMod(cwd, { shows: true, pid: "7", at: Date.now() });
+  const own = repo([...AWAY, { ...lastly(ask(45, "Paint the hull?")), item: "d1b2c3d4e5f6" }]);
+  const { back } = withMod(own, { shows: true, pid: "7", at: Date.now() });
   const absence = JSON.parse(readFileSync(back, "utf8")) as BandAbsence;
-  const needs = (isStanding: boolean) =>
-    bandData(cwd, "s-a", absence, isStanding)!.tabs[0].items.map(({ text }) => text);
-  expect(needs(false)).toContain("Paint the hull?");
-  expect(needs(true)).not.toContain("Paint the hull?");
-  expect(needs(true)).toContain("Pick a color");
+  const items = bandData(own, "s-a", absence)!.tabs[0].items.map(({ text }) => text);
+  expect(items).toContain("Pick a color");
+  expect(items).not.toContain("Paint the hull?");
 });

@@ -3,27 +3,30 @@
 // hooks/compaction.ts keeps the lines. When in doubt a line is left out: the
 // summary still says it.
 import { NOTE_KINDS, type NoteKind } from "../catch-up-notes";
+import { doubts } from "../needs-you";
 import { askKey, askOf } from "./needs-reader";
 
 const FORM: readonly string[] = [
   "decision: which way was chosen over another (why: the reason).",
   "dropped: a way that was given up (why: the reason).",
   "lesson: what failed or what works, and when.",
-  "rule: what the user wants from now on, each ban too.",
+  "rule: what the user wants from now on, each ban too; not your orders to helpers.",
   "wish: what the user wants later and no issue has.",
   "question: what still waits for the user's answer (I recommend: your answer).",
 ];
 
 /** Of this moment, so none of them has to count in a month. */
 const NOW: readonly string[] = [
-  "settled [id]: a question with that id in the list below that the user answered, or that is done.",
+  "settled [id]: a question with that id in the list below that the user answered, or that is done. Not one that is postponed, waits for an approval or was promised for later.",
+  "waits [id]: a question of that list marked `perhaps answered` that the user did not answer.",
   'waits: "what you asked or left for the user, not in the list", copied word for word from your own answer.',
   "next: the one step that comes next (holds: what it waits for).",
 ];
 
 /** The same for Claude Code, whose request the person sees. */
 const NOW_SHOWN: readonly string[] = [
-  "settled [id]: a listed question that is answered or done.",
+  "settled [id]: a listed question that is answered or done, not one postponed, promised or without its approval.",
+  "waits [id]: one marked `perhaps answered` that is not.",
   'waits: "your ask that is not in the list", word for word.',
   "next: the next step (holds: what it waits for).",
 ];
@@ -65,19 +68,20 @@ export const shownRequest = (mark: string, known: readonly string[]): string =>
 
 export type RecordLine = {
   kind: NoteKind | "settled" | "next";
-  /** The words; none of a settled one. */
+  /** The words; none of a settled one and of one that waits by its id. */
   text: string;
   why?: string;
   /** What a next step waits for. */
   holds?: string;
-  /** The id of a saved one that the line repeats, or of the question that is settled. */
+  /** The id of a saved one that the line repeats, or of the question that is settled or waits. */
   id?: string;
 };
 
 const HEADING = /^#{1,6} +for the record +(\w+) *$/i;
-const SETTLED = /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?settled\s*:?\s*`?\[?`?([0-9a-f]{6})\b/i;
-/** Between the first quote mark and the last: the words may have some of their own. */
-const QUOTE = /^["“«](.*)["”»][.,;]?\s*$/;
+const SETTLED = /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?settled\s*:?\s*`?\[?`?([0-9a-f]{6})\b[`\]]*(.*)$/i;
+const WAITS = /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?waits\s*:?\s*`?\[`?([0-9a-f]{6})\b/i;
+/** Up to the mark that ends it, which only a remark in brackets or behind a dash may follow: the words may have some of their own. */
+const QUOTE = /^["“”„«'‘’`](.+?)["“”»'‘’`]\s*(?:[([].*[)\]]|[—–-]\s.*)?[\s.,;]*$/;
 const HOLDS = /[([]\s?holds\s?:\s?(.*?)[)\]]\W*$/i;
 const LINE =
   /^\s*(?:(?:[-*+•]|\d+[.)])\s+)?(?:\[?([0-9a-f]{6})\]?\s+)?(decision|dropped|lesson|rule|wish|waits|next|(?:open )?question)s?\s*[:—–-]\s*(\S.*)$/i;
@@ -90,12 +94,18 @@ const EMPTY = /^\W*(?:$|<|(?:none|nothing|n\/a|nada|ninguna?|nenhuma?)\b)/i;
 
 /** The form itself, which a weak model may copy. */
 const COPIED = new Set(
-  [...FORM, ...NOW, ...NOW_SHOWN].map((line) => askKey(line.slice(line.indexOf(":") + 1))),
+  [...FORM, ...NOW, ...NOW_SHOWN].flatMap((line) => {
+    const words = line.slice(line.indexOf(":") + 1);
+    return [askKey(words), askKey(words.split(/(?<=\.) |; /)[0])];
+  }),
 );
 
 /** Whether the last line of an answer is whole: one that was cut has no end. */
 const whole = (line: string): boolean =>
-  SETTLED.test(line) || /\bwaits\s*:\s*["“«].*["”»]\s*$/i.test(line) || ended(line);
+  SETTLED.test(line) ||
+  WAITS.test(line) ||
+  QUOTE.test(/\bwaits\s*:\s*(\S.*)$/i.exec(line)?.[1] ?? "") ||
+  ended(line);
 const ended = (line: string): boolean =>
   /[.?!)\]](?:\*\*|["'”’`])?\s*$/.test(line) &&
   line.split(/[([]/).length === line.split(/[)\]]/).length;
@@ -136,7 +146,7 @@ export const readRecord = (
   own.forEach((line, at) => {
     if (!line.trim()) return;
     last = at;
-    if ([LINE, SETTLED].some((each) => each.test(line.replaceAll("**", ""))))
+    if ([LINE, SETTLED, WAITS].some((each) => each.test(line.replaceAll("**", ""))))
       lines.push(line.replaceAll("**", "").trim());
     // A long line that goes on in the next one.
     else if (lines.length && /^\s+[^\s\-*+•]/.test(line))
@@ -144,7 +154,10 @@ export const readRecord = (
   });
   if (end < 0 && last >= 0 && !whole(own[last])) lines.pop();
   return lines.flatMap((line): RecordLine[] => {
-    const closed = SETTLED.exec(line)?.[1];
+    const [, closed, remark = ""] = SETTLED.exec(line) ?? [];
+    // "settled [a1b2c3]: no, still open." says the opposite.
+    const open = closed && doubts(remark) ? closed : WAITS.exec(line)?.[1];
+    if (open) return [{ kind: "waits", text: "", id: open.toLowerCase() }];
     if (closed) return [{ kind: "settled", text: "", id: closed.toLowerCase() }];
     const [, id, named, words] = LINE.exec(line) ?? [];
     if (!words || EMPTY.test(words) || COPIED.has(askKey(words))) return [];
@@ -158,7 +171,7 @@ export const readRecord = (
     // Without its quote marks nobody knows whose words they are.
     if (kind === "waits") {
       const quote = QUOTE.exec(words)?.[1].trim();
-      return quote ? [{ kind, text: quote }] : [];
+      return quote ? [{ kind, text: quote, ...(id ? { id } : {}) }] : [];
     }
     if (kind === "question") {
       // "I recommend yes." for "(I recommend: yes)", and no period behind the bracket.

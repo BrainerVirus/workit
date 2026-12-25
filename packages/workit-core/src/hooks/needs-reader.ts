@@ -71,6 +71,46 @@ const TO_ITSELF =
   /^\W*(?:(?:so|and|but|y|pero|e|mas) )?(?:why|how come|what(?:['’]s| is| was| are) (?:next|new|left|this|that|it|the)|what (?:happened|changed|went)|¿?(?:por qué|qué (?:pasó|sigue|cambió))|por que|o que (?:houve|mudou))(?!\p{L})/iu;
 /** The answer gives the answer itself: "Can we skip it? No, …". */
 const ITSELF = /^\W*(?:yes|no|nope|not|because|the answer|sí|porque|sim|não)(?!\p{L})/iu;
+/** A question that is put to the person by its own words; any other with a sentence behind it has its answer there. */
+const PUT_TO =
+  /\b(?:do|did|would|will|could|can|are|have) you\b|\b(?:should|shall|can|could|may|must) (?:i|we)\b|\b(?:want|need) me\b|\bok(?:ay)? (?:to|if|with)\b|\byour (?:call|pick|choice|preference)\b|\bwhich (?:one|of)\b|(?<!\p{L})(?:quieres|prefieres|puedes|podrías|necesitas|te parece|puedo|podemos|debo|debemos|cuál de|(?:você )?(?:quer|prefere|pode)|posso|devo|devemos|qual d[aeo]s?)(?!\p{L})/iu;
+/** "¿Lo publico?", "Abro o PR?": of what the agent itself would do. */
+const OF_ITSELF =
+  /^\W*(?:(?:y|e|ou?) )?(?:(?:l[oa]s?|te|se|[oa]s?|eu|yo) )?(?!(?:c[oó]mo|cu[aá]ndo|cu[aá]nto|quando|quanto|es[ot]o|is[st]o|todo|tudo|who|two|also|zero)(?!\p{L}))\p{L}{2,}o(?!\p{L})/iu;
+/** "Blue or green?", but not "Is it on or off?". */
+const EITHER =
+  /^\W*(?!(?:is|are|was|were|does|did|has|had|who|what|why|how|when|where|es|está|c[oó]mo|qu[eé]|qui[eé]n|quem|cu[aá]ndo|quando|d[oó]nde|onde|é|são)(?!\p{L}))(?:[^?]*(?<!\p{L})(?:or|ou)(?!\p{L})|[^?¿]*¿[^?]* o )/iu;
+/** The agent's own view of its question is no answer to it. */
+const ADVICE =
+  /^\W*(?:i(?:['’]d|['’]ll| would| recommend| suggest| lean| can)\b|my \p{L}+|recommended|(?:te )?recomiendo|yo |mi \p{L}+|(?:eu )?recomendo|eu |minha )/iu;
+/** Said at the end of an answer out of politeness. */
+const POLITE = new RegExp(
+  String.raw`^\W*(?:(?:is there )?anything else(?: (?:i can|you|for|to)\b.{0,40})?|(?:does|did|do|is|was) (?:that|this|it|you)(?: all)? (?:help(?:ful)?|makes? sense|clear|answer (?:it|that|your question))(?: (?:to you|for you|now|so far))?|makes? sense|clear(?: so far)?|(?:do you have )?any (?:other |more )?questions(?: so far)?|(?:hay |necesitas |quieres )?algo m[aá]s.{0,30}|(?:es[ot]o )?(?:te )?(?:ayuda|sirve|tiene sentido|qued[ao] claro)|(?:tienes )?alguna (?:otra )?(?:duda|pregunta)|(?:precisa de )?mais alguma coisa.{0,30}|(?:isso )?(?:te )?(?:ajuda|ajudou|faz sentido|ficou claro)|(?:tem )?alguma (?:outra )?(?:dúvida|pergunta))\W*$`,
+  "iu",
+);
+/** "Tell me which one you prefer.": a question without its mark; "tell me if anything breaks" is none. */
+const TELL =
+  /(?:^|[,;:.—–-]|(?<!\p{L})(?:please|just|then|and|so|or|y|e|ou) )\W{0,4}(?:(?:tell me|let me know) (?:which|whether|what (?:you(?:['’]d)? (?:want|prefer|decide|choose|like)|to)|when (?:you|to|i)|how you|if (?:i should|you(?:['’]d| would)? (?:want|prefer|like|rather|agree)))|say (?:the word|go|yes|when)|(?:d[ií]me|av[ií]same|me (?:diga|diz|avise)|diga-me) (?:cu[aá]l(?:es)?|qu[eé] (?:prefieres|quieres|hago|hacemos)|si (?:quieres|prefieres|l[oa]s? |te parece)|c[oó]mo (?:quieres|prefieres)|cu[aá]ndo|qua(?:l|is)|o que (?:prefere|quer)|se (?:quer|prefere|você|devo)|como (?:quer|prefere)|quando))(?!\p{L})/iu;
+const TELL_LATER =
+  /(?<!\p{L})(?:anything|more|other|else|any|algo m[aá]s|otr[oa]|m[aá]s|mais|outr[oa]|algum)(?!\p{L})/iu;
+/** Of the sentence before a list of questions: they are for the person, or only told of. */
+const FOR_PERSON =
+  /(?<!\p{L})(?:questions?|decid\p{L}*|decisions?|choose|choices?|settle|open|confirm|need|left|before|you|your|preguntas?|dudas?|decisi\p{L}+|elegir|faltan?|necesito|antes|ti|perguntas?|dúvidas?|decis\p{L}+|escolher|preciso|você)(?!\p{L})/iu;
+const TOLD_OF =
+  /(?<!\p{L})(?:asked|answer(?:s|ed)|fixed|faq|readme|docs?|covers?|respondid[oa]s?|preguntó|perguntou|resuelt[oa]s?)(?!\p{L})/iu;
+/** "Branch: `fix/a`, head `abc`": facts below the last words. */
+const FOOTER =
+  /^\W*(?:(?:branch|head|pr|mr|commits?|sha|ci|checks?|worktree|links?|url|files?|logs?|evidence|rama|enlaces?|archivos?|ramo|arquivos?)\b[^:?]{0,20}:|https?:\/\/\S+\W*$)/iu;
+/** "If you want, …", "If the VPN drops, …": of a case that may never come. What waits for the person's word is none (`HOLDS`). */
+const IN_CASE = /^\W*(?:if|si|se|caso)(?!\p{L})/iu;
+/** "For tomorrow, waiting for you:": names what stands below it and asks nothing itself, unless it is an order. */
+const ONLY_NAMES =
+  /^(?!\W*(?:please|you(?:['’]ll| will)? (?:still )?need to|necesito que|preciso que|tienes que|você (?:precisa|tem que))(?!\p{L}))[^]*:[\s*_]*$/iu;
+/** An offer is no item, even where the agent lists it. */
+const OFFERS =
+  /^\W*(?:if you(?:['’]d| would)? (?:want|like|prefer|wish)|si (?:quieres|prefieres|deseas)|se (?:você )?(?:quiser|preferir|desejar))(?!\p{L})/iu;
+const isNoAsk = (said: string): boolean =>
+  ONLY_NAMES.test(said) || (IN_CASE.test(said) && !HOLDS.test(said) && !said.endsWith("?"));
 /** What the person can do with something that lies ready. */
 const TASKS =
   "(?:read|review|check|run|do|try|test|open|watch|listen|look|merge|send|upload|post|publish|paste|sign|confirm|approve|decide|choose|pick|answer|fill)";
@@ -80,11 +120,12 @@ const TO_COME = /\b(?:will|can(?!['’]t|not)|could|would|should|might|once)\b|[
 const NO_STEP = /\b(?:something|anything|everything|what|case|things?) you(?: still)? need to\b/i;
 /** A step that only the person can take, though it is no question. */
 const STEPS: readonly RegExp[] = [
+  // "Draft the comment for your approval" is the agent's own plan.
   new RegExp(
-    String.raw`\b(?:ready|here(?:['’]s| is| are)?|drafts?|commands?|scripts?|texts?|shown|saved|open|left|updated?|still)\b[^.?!;]{0,160}\bfor you(?:r (?:review|approval|ok|sign-off)\b| to ${TASKS}\b)`,
+    String.raw`\b(?:ready|here(?:['’]s| is| are)?|drafts?(?! (?:the|an?|it|that)\b)|commands?|scripts?|texts?|shown|saved|open|left|updated?|still)\b[^.?!;]{0,160}\bfor you(?:r (?:review|approval|ok|sign-off)\b| to ${TASKS}\b)`,
     "i",
   ),
-  /\byour (?:(?:open|next|remaining|only|last|first|own) )?(?:task|step|part|to-?do|checkpoint|move)s?\b[^.?!:]{0,30}:\s*\S/i,
+  /\byour (?:(?:open|next|remaining|only|last|first|own) )?(?:task|step|part|to-?do|checkpoint|move)s?\b[^.?!:]{0,30}:\s*(?!(?:none|nothing|no|nada|ningun[oa]?|nenhuma?)\b)\S/i,
   new RegExp(
     String.raw`^\W*please (?:just )?(?:${TASKS}|restart|delete|click|use|give|attach)\b`,
     "i",
@@ -315,7 +356,7 @@ const SENTENCE_MAX = 2_000;
 const asking = (sentence: string, quiet = false): boolean => {
   if (sentence.length > SENTENCE_MAX) return false;
   const said = plain(sentence.replace(BULLET, "$2").replace(QUOTED, "…"));
-  return said.length > 5 && states(said, quiet);
+  return said.length > 5 && !isNoAsk(said) && states(said, quiet);
 };
 
 const sentences = (paragraph: string): string[] =>
@@ -437,7 +478,8 @@ export const readList = (text: string, mask = same): AskList | null => {
   let own = false;
   /** Where the items under "Needs you" start; null under another heading. */
   let from: number | null = null;
-  const real = (item: string): boolean => /\p{L}/u.test(item) && !NOTHING.test(item);
+  const real = (item: string): boolean =>
+    /\p{L}/u.test(item) && !NOTHING.test(item) && !OFFERS.test(item);
   const close = (all: Listed): void => {
     all.end();
     own ||= from !== null && all.items.slice(from).some(real);
@@ -673,7 +715,7 @@ const ledLists = (lines: readonly (string | Block)[], mask: Mask) => {
     listed.end();
     asks.push(
       ...listed.items
-        .filter((item) => /\p{L}/u.test(item) && !NOTHING.test(item))
+        .filter((item) => /\p{L}/u.test(item) && !NOTHING.test(item) && !isNoAsk(plain(item)))
         .slice(0, MOST)
         .map((item) => ({ ...askOf(mask(item)), ...sort })),
     );
@@ -694,7 +736,7 @@ const isNow = (said: string, found: RegExpExecArray | null): boolean =>
 
 const isStep = (sentence: string): boolean => {
   const said = plain(sentence.replace(BULLET, "$2").replace(QUOTED, "…"));
-  if (said.length > SENTENCE_MAX || said.endsWith("?")) return false;
+  if (said.length > SENTENCE_MAX || said.endsWith("?") || isNoAsk(said)) return false;
   if (PENDING.test(said)) return !NOT_ASKED.test(said);
   const main = said.replace(ASIDE, "");
   return !NOT_ASKED.test(main) && STEPS.some((step) => isNow(said, step.exec(main)));
@@ -711,6 +753,42 @@ const isFirm = (sentence: string): boolean => {
   );
 };
 
+const isQuestion = (sentence: string): boolean => /\?[_*)\s]*$/.test(sentence);
+
+/** "The label is *Delete all files?*", "it matches https://x.io/a?": the mark belongs to what is named. */
+const namesOne = (sentence: string): boolean => {
+  const label = /^(.*\S)\s([*_]{1,3})(?=\S)([^*_]+)\?\2[)\s]*$/.exec(sentence);
+  const [, before, , inner] = label ?? [];
+  if (label) return !PUT_TO.test(before) && !(before.endsWith(":") && PUT_TO.test(inner));
+  return /:\/\/\S*$/.test(sentence) && !PUT_TO.test(sentence);
+};
+
+/** The last paragraph that is more than facts such as "Branch: …", and the line before it. */
+const lastParagraph = (lines: readonly string[]): { above: string; paragraph: string[] } => {
+  let end = lines.length;
+  for (;;) {
+    end = lines.findLastIndex((line, at) => at < end && line.trim() !== "");
+    const from = lines.findLastIndex((line, at) => at < end && !line.trim()) + 1;
+    const paragraph = lines.slice(from, end + 1);
+    if (end >= 0 && from > 0 && paragraph.every((line) => FOOTER.test(line))) {
+      end = from;
+      continue;
+    }
+    return { above: lines.slice(0, from).findLast((line) => line.trim()) ?? "", paragraph };
+  }
+};
+
+/** The sentences of a paragraph, without the questions of a list that its lead only tells of ("The FAQ has:"). */
+const ownSentences = (above: string, paragraph: readonly string[]): string[] => {
+  let lead = above;
+  return paragraph.flatMap((line) => {
+    if (!BULLET.test(line)) lead = line;
+    else if (/:[\s*_]*$/.test(lead) && (!FOR_PERSON.test(lead) || TOLD_OF.test(lead))) return [];
+    // "1." is no sentence.
+    return sentences(line.replace(/^\s*\d+[.)]\s+/, "- ")).filter(Boolean);
+  });
+};
+
 /**
  * The direct questions to the person in the last paragraph of a whole answer.
  * Further up one is mostly rhetorical or settled below it. Items of a list under
@@ -718,22 +796,31 @@ const isFirm = (sentence: string): boolean => {
  */
 export const readLastQuestions = (text: string, mask = same): Ask[] => {
   const lines = withoutLetters([...spoken(text)]).filter((line) => typeof line === "string");
-  const end = lines.findLastIndex((line) => line.trim());
-  const from = lines.findLastIndex((line, at) => at < end && !line.trim()) + 1;
-  const paragraph = lines.slice(from, end + 1).filter((line) => !TABLE_ROW.test(line));
+  const { above, paragraph } = lastParagraph(lines);
   // Taken whole already.
   if (paragraph.some((line) => ONE.test(line))) return [];
-  const all = sentences(paragraph.join("\n")).filter(Boolean);
-  const isQuestion = (sentence: string): boolean => /\?[_*)\s]*$/.test(sentence);
+  const all = ownSentences(
+    above,
+    paragraph.filter((line) => !TABLE_ROW.test(line)),
+  );
   const asks: string[] = [];
   all.forEach((sentence, at) => {
-    if (!isQuestion(sentence) || sentence.length > SENTENCE_MAX) return;
+    if (sentence.length > SENTENCE_MAX) return;
     const words = sentence.replace(BULLET, "$2");
     const said = plain(words.replace(QUOTED, "…"));
+    if (!isQuestion(sentence)) {
+      if (TELL.test(said) && !TELL_LATER.test(said) && !/:\W*$/.test(said)) asks.push(words);
+      return;
+    }
     const next = all.slice(at + 1).find((each) => !isQuestion(each)) ?? "";
-    if (said.length <= 5 || TO_ITSELF.test(said) || ITSELF.test(next)) return;
+    if (said.length <= 5 || TO_ITSELF.test(said) || ITSELF.test(next) || POLITE.test(said)) return;
+    if (namesOne(words)) return;
     // "Or should I …?" is the other half of the one before it.
     const half = /^\W*(?:or|o|ou)\b/i.test(said) && at > 0 && isQuestion(all[at - 1]);
+    // What follows is its answer, but for its options, what else is asked and the agent's own view.
+    const isAnswered =
+      next !== "" && ![BULLET, ADVICE, TELL].some((each) => each.test(next)) && !half;
+    if (isAnswered && ![PUT_TO, OF_ITSELF, EITHER].some((each) => each.test(said))) return;
     if (half && asks.length) asks.push(`${asks.pop()} ${words}`);
     else asks.push(words);
   });

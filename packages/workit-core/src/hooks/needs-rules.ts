@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { quoted } from "../needs-you";
-import { transcriptTail } from "./needs-quotes";
+import { textsOf, transcriptTail, type TranscriptRow } from "./needs-quotes";
 import { personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -97,11 +97,37 @@ export const noteRule = (input: HookInput, prompt: string, message: string | und
   }
 };
 
-/** What the person typed, by Claude Code's own transcript: a tool's result, a hook's text and a helper's prompt are marked there. */
-const typedInTranscript = (input: HookInput, file: string): string[] =>
-  transcriptTail(file, "user").flatMap(({ content, isMeta }) =>
-    !isMeta && typeof content === "string" && typedByPerson(input, content) ? [content] : [],
+/** Marks of a row that Claude Code wrote itself: a hook's or a skill's text, the summary of a compaction, a tool's result. */
+const SYNTHETIC = [
+  "isMeta",
+  "isCompactSummary",
+  "isVisibleInTranscriptOnly",
+  "sourceToolUseID",
+  "toolUseResult",
+] as const;
+/** A command, its output or a reminder, not a text; a pasted one comes with the words around it. */
+const TAGGED = /^\s*<(?!pasted_content[\s>])[a-z][\w-]*[\s>]/;
+
+/**
+ * What the person typed in a row of Claude Code's transcript. `origin` says who
+ * sent it (2.1.358: "human", "peer", "task-notification"); an older version has
+ * none, and a program's own message has none but a `promptSource`.
+ */
+const typedIn = (row: TranscriptRow): string[] => {
+  const { origin, promptSource, content } = row;
+  const kind = (origin as { kind?: unknown } | null | undefined)?.kind;
+  if (SYNTHETIC.some((mark) => row[mark])) return [];
+  if (kind === undefined ? promptSource !== undefined : kind !== "human") return [];
+  return (typeof content === "string" ? [content] : textsOf(content)).filter(
+    (text) => !TAGGED.test(text),
   );
+};
+
+/** What the person typed, by Claude Code's own transcript. */
+const typedInTranscript = (input: HookInput, file: string): string[] =>
+  transcriptTail(file, "user")
+    .flatMap(typedIn)
+    .filter((text) => typedByPerson(input, text));
 
 /** The lines of a compaction's request on what sounds like a rule; `said`: the user messages that the host is about to sum up. */
 export const rulesToKeep = (

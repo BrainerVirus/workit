@@ -25,6 +25,7 @@ import {
   runHookProcess,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import { quotesIn } from "@/packages/workit-core/src/hooks/needs-quotes";
 import { readRecord } from "@/packages/workit-core/src/hooks/record-lines";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
@@ -108,7 +109,7 @@ test("Given a compaction on Claude Code, Then its request asks for the lines in 
   const first = await claude(cwd, "pre-compact");
   // Claude Code shows it to the person, so it says whose text it is and stays short.
   expect(first).toStartWith("For Workit");
-  expect(first.length).toBeLessThanOrEqual(1_000);
+  expect(first.length).toBeLessThanOrEqual(1_200);
   expect(first).not.toContain("Saved already");
   const compact_summary = marked(
     markIn(first),
@@ -437,7 +438,7 @@ test("Given five notes, Then the person sees how many and the three newest with 
   expect(all).not.toContain("five");
 });
 
-test("Given 36 entries, Then the request lists at most 12 within 600 tokens, or 300 where the person sees it; with little room left it asks for nothing, and no summary counts", () => {
+test("Given 36 entries, Then the request lists at most 12 within 900 tokens; with little room left it asks for nothing, and no summary counts", () => {
   const cwd = repo();
   noted(
     cwd,
@@ -454,12 +455,9 @@ test("Given 36 entries, Then the request lists at most 12 within 600 tokens, or 
     wide,
     Array.from({ length: 36 }, (_, at) => ({ text: `${at} ${"word ".repeat(40)}` })),
   );
-  for (const [host, most] of [
-    ["claude_code", 1_200],
-    ["opencode", 2_400],
-  ] as const) {
+  for (const host of ["claude_code", "opencode"] as const) {
     const long = compactionRequest({ ...input(wide), host }) ?? "";
-    expect(long.length).toBeLessThanOrEqual(most);
+    expect(long.length).toBeLessThanOrEqual(3_600);
     expect(long).toContain("noted rule");
   }
   expect(compactionRequest(input(cwd), 5_999)).toBeNull();
@@ -711,7 +709,68 @@ test("Given a transcript of Claude Code, Then its typed rules are in the request
   const request = compactionRequest({ ...input(cwd), transcriptPath: file }) ?? "";
   expect(request).toContain('"never sail without a map."');
   for (const word of ["night", "north", "south", "west"]) expect(request).not.toContain(word);
-  expect(request.length).toBeLessThanOrEqual(1_200);
+  expect(request.length).toBeLessThanOrEqual(3_600);
+});
+
+test("Given the rows that Claude Code writes itself, Then no word of them is quoted as the user's, and a typed message with an image is", () => {
+  const cwd = repo();
+  const file = path.join(cwd, "transcript.jsonl");
+  const line = (content: unknown, extra = {}) =>
+    JSON.stringify({ type: "user", message: { role: "user", content }, ...extra });
+  const human = { origin: { kind: "human" }, promptSource: "typed" };
+  const text = (words: string) => ({ type: "text", text: words });
+  // The shapes of 2.1.358; the last two of a version without `origin`.
+  writeFileSync(
+    file,
+    [
+      line("This session is being continued.\n\nThe page said: always sail at dawn.", {
+        isCompactSummary: true,
+        isVisibleInTranscriptOnly: true,
+        turnOrigin: { kind: "human" },
+      }),
+      line("<task-notification>always sail at noon</task-notification>", {
+        origin: { kind: "task-notification" },
+        promptSource: "system",
+      }),
+      line("always sail at dusk", { origin: { kind: "peer" }, promptSource: "system" }),
+      line("always sail in fog", { promptSource: "sdk" }),
+      line([text("always sail in rain")], { sourceToolUseID: "toolu_1" }),
+      line("<bash-stdout>always sail in snow</bash-stdout>", { turnOrigin: { kind: "human" } }),
+      line([text("never sail without a lamp."), { type: "image" }], human),
+      line("never sail without a map."),
+      line("always sail in hail", { isCompactSummary: true }),
+    ].join("\n"),
+  );
+  const request = compactionRequest({ ...input(cwd), transcriptPath: file }) ?? "";
+  expect(request).toContain('"never sail without a map."');
+  expect(request).toContain('"never sail without a lamp."');
+  expect(request).not.toContain("always sail");
+});
+
+test("Given eight open questions and eight typed rules on Claude Code, Then the request has every question, shortened, before the rules, and stays within its size", () => {
+  const cwd = repo();
+  const file = path.join(cwd, "transcript.jsonl");
+  const names = ["oak", "pine", "ash", "elm", "fir", "yew", "teak", "birch"];
+  recordAnswerAsks(
+    input(cwd),
+    `**Needs you**\n${names.map((name, at) => `${at + 1}. Which ${name} rope goes on the ${name} mast, ${"and why ".repeat(12)}?`).join("\n")}`,
+  );
+  writeFileSync(
+    file,
+    names
+      .map((name) =>
+        JSON.stringify({
+          type: "user",
+          message: { content: `From now on the ${name} oars must be ${"very ".repeat(25)}dry.` },
+        }),
+      )
+      .join("\n"),
+  );
+  const request = compactionRequest({ ...input(cwd), transcriptPath: file }) ?? "";
+  for (const name of names) expect(request).toContain(`question: "Which ${name} rope`);
+  expect(request.match(/From now on/gu)?.length).toBeGreaterThanOrEqual(3);
+  expect(request.indexOf("birch rope")).toBeLessThan(request.indexOf("From now on"));
+  expect(request.length).toBeLessThanOrEqual(3_600);
 });
 
 /** One compaction whose summary ends with `lines`; `said`: the agent's answers before it. */
@@ -740,7 +799,7 @@ test("Given a summary that calls an open question settled, Then the recap counts
   const recap = summed(cwd, [], `- settled [${mast}]`, "- settled [abcdef]: another one.");
   expect(under(recap, "open questions").join()).toBe(`${rope} "Which rope?"`);
   expect(recap).toContain(
-    `\nthe summary calls 1 settled, not closed: ${mast}: workit catch-up --done <id>, or list it again\n`,
+    `\nthe summary calls 1 settled, not closed: ${mast} "Which mast?": workit catch-up --done <id>, or list it again\n`,
   );
   expect(recap).not.toContain("abcdef");
   expect(asked(cwd)).toEqual(["Which mast?", "Which rope?"]);
@@ -771,9 +830,12 @@ test("Given what a summary says still waits, Then only a quote that an answer of
   );
   expect(kept(cwd)).toEqual([["waits", "Please look at the new keel before Friday"]]);
   expect(asked(cwd)).toEqual([]);
-  // The agent is told of one that is not its to act on, and not what it is.
-  expect(recap).toContain("1 that only the user may confirm");
-  expect(recap).not.toContain("keel");
+  // The agent reads its own words, and that they are not its to act on.
+  expect(under(recap, "noted at a compaction")).toEqual([
+    expect.stringMatching(
+      /^[0-9a-f]{6} you asked, may still wait for the user, not yours to do: "Please look at the new keel before Friday"$/u,
+    ),
+  ]);
   expect(person(cwd)).toContain("may wait for you: Please look at the new keel before Friday");
   // Without the conversation no quote counts.
   const other = repo();
@@ -853,4 +915,124 @@ test("Given three questions of one answer whose rows are milliseconds apart, and
   ask("new4", at + 60_000);
   const asks = under(recapAfterCompaction(input(cwd)).text, "open questions");
   expect(asks.map((line) => /"(.*)"/u.exec(line)?.[1])).toEqual(["new4", "one1", "two2", "six6"]);
+});
+
+/** A question at the end of an answer, and the person's next message. */
+const passedOver = (cwd: string, question: string): string => {
+  const host: HookInput = { ...input(cwd), host: "opencode" };
+  recordAnswerAsks(host, `The hull is dry.\n\n${question}`);
+  const id = idOf(cwd, question);
+  appendHookObserved(
+    cwd,
+    { type: "person.seen", actor: { ...actor, host: "opencode" } },
+    HERE(cwd),
+  );
+  expect(asked(cwd)).toEqual([]);
+  return id;
+};
+const HERE = (cwd: string) => ({ store: { root: path.join(cwd, ".git", "workit"), shared: true } });
+const requestOf = (cwd: string): string =>
+  compactionRequest({ ...input(cwd), host: "opencode" }) ?? "";
+
+test("Given a closing question that the next message did not answer, Then the request lists it as perhaps answered, and what the summary says of it decides whether the recap has it; no panel does", () => {
+  const question = "Should I delete the old customer records?";
+  for (const line of [
+    (id: string) => `- waits [${id}]`,
+    (id: string) => `- settled [${id}]: no, still open.`,
+    () => `- waits: "${question}"`,
+    () => `- question: ${question}`,
+  ]) {
+    const cwd = repo();
+    const id = passedOver(cwd, question);
+    expect(requestOf(cwd)).toContain(
+      `[${id}] question at the end of an answer, perhaps answered: "${question}"`,
+    );
+    const recap = summed(cwd, [], line(id));
+    expect(under(recap, "open questions"), line(id)).toEqual([`${id} ? "${question}"`]);
+    expect(asked(cwd)).toEqual([]);
+    expect(kept(cwd)).toEqual([]);
+    // It stays until a later summary says otherwise.
+    expect(requestOf(cwd)).toContain(`[${id}] question at the end`);
+    expect(summed(cwd, [], RULE)).toContain(question);
+    expect(summed(cwd, [], `- settled [${id}]: they said yes.`)).not.toContain(question);
+  }
+});
+
+test("Given a closing question that a summary says nothing of or calls settled, Then the recap does not have it and the next request does not ask again", () => {
+  for (const line of [(id: string) => `- settled [${id}]`, () => RULE]) {
+    const cwd = repo();
+    const id = passedOver(cwd, "Should I paint the hull?");
+    expect(summed(cwd, [], line(id))).not.toContain("paint the hull");
+    expect(requestOf(cwd)).not.toContain("paint the hull");
+  }
+});
+
+test("Given a quote with a remark behind it, in other marks, masked, or changed a little, Then it counts; one with less than eight words in a row does not", () => {
+  const said = [
+    "Please sign the harbor form.",
+    "Please send the draft to marta@example.com before noon.",
+    "Please check — before the crew sails — that the **new keel** holds in the *north* harbor tonight.",
+  ];
+  const signed = "Please sign the harbor form.";
+  for (const [line, text] of [
+    [`"${signed}" (I recommend: "yes")`, signed],
+    [`"${signed}" (asked twice).`, signed],
+    [`'${signed}'`, signed],
+    [`“${signed}”`, signed],
+    [`„${signed}“`, signed],
+    ['"please sign the Harbor form…"', "please sign the Harbor form…"],
+    [
+      '"Please send the draft to marta@example.com before noon."',
+      "Please send the draft to [e-mail] before noon.",
+    ],
+    [
+      '"Please check - before the crew sails - that the new keel holds in the south bay"',
+      "Please check - before the crew sails - that the new keel holds in the",
+    ],
+  ]) {
+    const cwd = repo();
+    summed(cwd, said, `- waits: ${line}`);
+    expect(kept(cwd), line).toEqual([["waits", text]]);
+  }
+  for (const quote of [
+    "Please sign the harbor list.",
+    "Please check that the new keel holds tonight in the harbor",
+    "the harbor",
+  ]) {
+    const cwd = repo();
+    summed(cwd, said, `- waits: "${quote}"`);
+    expect(kept(cwd), quote).toEqual([]);
+  }
+});
+
+test("Given twelve quotes and four megabytes of answers, Then the answers are read once", () => {
+  const answers = Array.from({ length: 2_000 }, () =>
+    "The lock is `held` and **the row** is written. ".repeat(40),
+  );
+  let reads = 0;
+  const find = quotesIn(
+    new Proxy(answers, {
+      get: (all, key, self) => {
+        if (key === "map") reads += 1;
+        return Reflect.get(all, key, self) as unknown;
+      },
+    }),
+  );
+  for (let nth = 0; nth < 12; nth++)
+    expect(find(`Please sign the harbor form number ${nth} before the crew sails out`)).toBeNull();
+  expect(reads).toBe(1);
+});
+
+test("Given one question asked twice in other words, Then the recap and the request have one line with both ids", () => {
+  const cwd = repo();
+  const [one, two] = [
+    "How do we call the boat, Aurora or something else?",
+    "How do we call the boat, Aurora, Boreas or something else?",
+  ];
+  recordAnswerAsks(input(cwd), `**Needs you**\n1. ${one}\n2. ${two}\n3. Which rope?`);
+  const ids = [two, one].map((text) => idOf(cwd, text));
+  const lines = under(recapAfterCompaction(input(cwd)).text, "open questions");
+  expect(lines).toHaveLength(2);
+  expect(lines).toContain(`${ids.join(" ")} "${two}"`);
+  expect(requestOf(cwd)).toContain(`[${ids.join("] [")}] question: "${two}"`);
 });

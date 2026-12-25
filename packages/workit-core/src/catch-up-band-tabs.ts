@@ -29,13 +29,10 @@ export const bandData = (
   cwd: string,
   session: string,
   last: BandAbsence | null,
-  /** Read again for a band that stands there: by now the message that brought it answered its short-lived questions. */
-  isStanding = false,
 ): BandData | null => {
   const read = readCatchUp(cwd, {
     session: last?.view === "repository" ? null : session,
     here: session,
-    atMessage: last !== null && !isStanding,
     env: process.env,
     running: runningChecks,
     ...(last?.away ? { left: Date.parse(last.away.from) } : {}),

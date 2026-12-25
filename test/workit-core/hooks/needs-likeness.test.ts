@@ -271,3 +271,34 @@ test("Given eight questions under one title, Then no row has more than six, and 
   expect(rows.map((row) => row.length)).toEqual([6, 2]);
   expect(rows.flat().toSorted()).toEqual(asks);
 });
+
+test("Given a question or a step told again with more or less around it, Then it is one row, also when it was only read from the text; one other word, number or a guess beside a listed item makes two", () => {
+  const guess = { via: "text" } as const;
+  const [long, short] = [
+    "Is the old harbor key in the drawer still used by any crew?",
+    "Is that old harbor key [REDACTED] used by any crew?",
+  ];
+  expect(rowsOf(item(short, 1), item(long, 2))).toEqual([[long, short]]);
+  expect(
+    rowsOf(
+      item("Which mast and rope, for example M7 with R2? You can wait for M9.", 1),
+      item("Which mast and rope, for example M7 with R2?", 2),
+    ),
+  ).toHaveLength(1);
+  const steps = [
+    "While you wait, tell me about the gate: should the bell open the gate?",
+    "I'm waiting for your answer about the bell: should the bell open the gate at night?",
+  ];
+  expect(rowsOf(...steps.map((text, at) => item(text, at + 1, guess)))).toHaveLength(1);
+  for (const [one, two] of [
+    [
+      "Do you approve the text of the letter for the crew?",
+      "Do you approve the text of the letter for the port?",
+    ],
+    ["Should I paint the 2 old boats?", "Should I paint the 3 old boats?"],
+    ["Which mast?", "Which rope?"],
+  ])
+    for (const extra of [{}, guess])
+      expect(rowsOf(item(one, 1, extra), item(two, 2, extra)), one).toHaveLength(2);
+  expect(rowsOf(item(long, 1), item(long, 2, guess))).toHaveLength(2);
+});

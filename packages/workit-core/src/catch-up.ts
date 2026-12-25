@@ -27,7 +27,7 @@ import {
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
 import { twinsOf } from "./hooks/needs-likeness";
-import { asksIn, byFact, isSure, type OpenAsk, worthALook } from "./needs-you";
+import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
@@ -563,8 +563,6 @@ type Scope = {
   here: string | null;
   /** Since when the person is back (epoch ms), so that a session they typed in told them what it asks. */
   back: number;
-  /** Shown at the message that was just typed: it answers no question that they are only now shown. */
-  atMessage: boolean;
   since: number | null;
   /** The absence that ends now, where the person announced it. */
   left?: number;
@@ -579,7 +577,7 @@ const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, here: shower, back, atMessage, since, left: announced, now, until, stops }: Scope,
+  { session, here: shower, back, since, left: announced, now, until, stops }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -718,7 +716,6 @@ const build = (
       back,
       now,
       since: wanted,
-      endedAfter: atMessage ? now - MINUTE : null,
     }),
     done: {
       since: iso(start),
@@ -802,32 +799,8 @@ const build = (
 };
 
 /** What waits for the person, of `session` or of all. */
-const waiting = (
-  rows: readonly StoredRow[],
-  {
-    session,
-    here,
-    since,
-    endedAfter,
-  }: Pick<Scope, "session" | "here"> & {
-    since: number;
-    /** What a message in `here` ended after this time (epoch ms) is still open. */
-    endedAfter: number | null;
-  },
-) => {
-  const all = asksIn(rows);
-  const { settled } = all;
-  const late = ({ brief, endedAt, session: of }: OpenAsk): boolean =>
-    endedAfter !== null &&
-    brief === true &&
-    of === here &&
-    endedAt !== undefined &&
-    ms(endedAt) >= endedAfter;
-  const open = [
-    ...all.open,
-    ...all.expired.filter(late).map((ask): OpenAsk => ({ ...ask, answered: undefined })),
-  ];
-  const expired = all.expired.filter((ask) => !late(ask));
+const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
+  const { open, expired, settled } = asksIn(rows);
   const own = (asks: OpenAsk[]) =>
     asks.flatMap((ask): OpenAsk[] =>
       session !== null && ask.session !== session
@@ -853,7 +826,7 @@ const waiting = (
 /**
  * What waits as `here` shows it. Another session that the person typed in lately tells
  * them its own questions at their next message there, so here they are a line, and only
- * until that message. No guess but a direct question, and nothing of a helper, where nobody types.
+ * until that message. No guess, and nothing of a helper, where nobody types.
  */
 const waitingAt = (
   { asks, typed }: RecentWork,
@@ -863,18 +836,14 @@ const waitingAt = (
     back,
     now,
     since,
-    endedAfter,
-  }: Pick<Scope, "session" | "here" | "back" | "now"> & {
-    since: number;
-    endedAfter: number | null;
-  },
+  }: Pick<Scope, "session" | "here" | "back" | "now"> & { since: number },
 ): Pick<CatchUp, "needsYou" | "expired" | "settled" | "elsewhere"> => {
-  const all = waiting(asks, { session, here, since, endedAfter });
+  const all = waiting(asks, session, since);
   if (here === null) return { ...all, elsewhere: [] };
   const others = new Map<string, OpenAsk[]>();
   for (const ask of asksIn(asks).open) {
     const of = ask.session;
-    if (!of || of === here || !isSure(ask)) continue;
+    if (!of || of === here || ask.via === "text") continue;
     if (now - (typed.get(of) ?? 0) <= TYPED_MS) others.set(of, [...(others.get(of) ?? []), ask]);
   }
   const elsewhere = [...others].flatMap(([of, own]) => {
@@ -891,7 +860,10 @@ const waitingAt = (
   });
   return {
     ...all,
-    needsYou: all.needsYou.filter((ask) => !others.has(ask.session ?? "")),
+    // What only stood at the end of an answer is for the window that has the answer.
+    needsYou: all.needsYou.filter(
+      (ask) => !others.has(ask.session ?? "") && !(ask.brief && ask.session !== here),
+    ),
     elsewhere: elsewhere.toSorted((a, b) => b.at.localeCompare(a.at)),
   };
 };
@@ -915,8 +887,6 @@ export type CatchUpOptions = {
   until?: number;
   /** The person is back with this very message. */
   isReturn?: boolean;
-  /** It is shown at a message that was typed just now, also when they were not away. */
-  atMessage?: boolean;
   /** When all work of the agents ended at once (epoch ms); the start of the machine when left out. */
   stops?: readonly number[];
 };
@@ -959,7 +929,6 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
           session,
           here,
           back,
-          atMessage: options.isReturn === true || options.atMessage === true,
           since,
           now,
           until,
@@ -981,7 +950,7 @@ const hasNews = ({ view, away, decided, done, needsYou, elsewhere }: CatchUp): b
   away !== null &&
   (away.workedMs >= WORKED_MS ||
     [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
-    [...needsYou.filter(isSure), ...(view === "repository" ? elsewhere : [])]
+    [...needsYou.filter(({ via }) => via !== "text"), ...(view === "repository" ? elsewhere : [])]
       // One that they probably read is none.
       .some(({ at }) => ms(at) - ms(away.from) >= READ_MS));
 

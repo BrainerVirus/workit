@@ -12,7 +12,6 @@ import { bootedAt, readCatchUp, readReturn, shownStamp, type CatchUp } from "../
 import { needsText, personLines, returnLine } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
-import { isSure } from "../needs-you";
 import { noteShown, type PersonHere } from "./person-seen";
 import type { HookInput } from "./protocol";
 
@@ -77,7 +76,7 @@ const overviewOf = (state: CatchUp, away: NonNullable<CatchUp["away"]>): Overvie
 
 /** What this session still asks, for a person who saw the catch-up in another window; a guess alone is nothing. */
 const ownOf = (state: CatchUp): Overview | null => {
-  if (!state.needsYou.some(isSure)) return null;
+  if (!state.needsYou.some(({ via }) => via !== "text")) return null;
   const locale = configuredLocale();
   const words = wordsFor(locale);
   const text = needsText(state, words);
@@ -120,7 +119,7 @@ export function overviewOnReturn(
     };
     const unread = (): Overview | null => {
       const shown = Math.floor(fs.statSync(shownStamp(store)).mtimeMs);
-      const read = readCatchUp(input.cwd, { ...options, atMessage: true });
+      const read = readCatchUp(input.cwd, options);
       const overview = read.ok ? ownOf({ ...read.value, away: null }) : null;
       return overview && Date.now() <= until && claim(store, `${shown}-${idOf(session)}`)
         ? overview
