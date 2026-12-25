@@ -29,11 +29,16 @@ type Session = {
   /** When somebody last looked at it on a screen. */
   viewed?: number;
 };
-/** `answer`: what the agent had said before it. */
-type Message = { text: string; id: string; answer: Promise<string | null> };
+/** `answer`: what the agent had said before it. `session`: whose it is, asked when it was typed; undefined when the host did not say. */
+type Message = {
+  text: string;
+  id: string;
+  answer: Promise<string | null>;
+  session: Promise<Session | null | undefined>;
+};
 
 export type RequestsPort = {
-  /** Null for one that is not this plugin's. Throws when the host does not say, or once `gone` says that the plugin went. */
+  /** Null for one that is not this plugin's. Throws when the host does not say. Once `gone` says that the plugin went, it asks for no more than the session itself. */
   session(sessionID: string, gone: AbortSignal): Promise<Session | null>;
   models(): Promise<readonly ModelInfo[]>;
   /** The agent's last words before the message `messageID`. */
@@ -88,6 +93,10 @@ const inputOf = (root: string, sessionID: string): HookInput => ({
 const MAX_SESSIONS = 64;
 /** The host's own answers take no longer, so that a reading ends within a minute. */
 const HOST_MS = 5_000;
+const UNTOLD = "OpenCode did not tell about the session";
+const LOST = "Workit was unloaded before it could keep a message:";
+const LOST_UNTOLD = `${LOST} ${UNTOLD}`;
+const LOST_UNSEEN = `${LOST} no screen had shown the session yet, and "opencode run" sends the same`;
 /** The prompt waits no longer for the answer before it. */
 const PROMPT_MS = 1_000;
 /** When a reading that left no row is begun again; the last one after a claim has ended. */
@@ -138,11 +147,9 @@ export const createRequests = (
   }: Limits = {},
 ) => {
   const chains = new Map<string, Promise<void>>();
-  /** The plugin has gone: no timer, no call to the host and none to the model begins any more. */
+  /** The plugin has gone: nothing is read or tried again, and what is typed is only kept. */
   const gone = new AbortController();
   const isGone = (): boolean => gone.signal.aborted;
-  /** The sessions with a small model, for as long as something of them is read: what is typed there is kept without a look at the host. */
-  const readable = new Set<string>();
 
   const ask = async (prompt: string, model: ModelRef) => {
     const stop = new AbortController();
@@ -185,12 +192,18 @@ export const createRequests = (
     answers: Left["answers"],
   ): Promise<boolean> => {
     const input = inputOf(root, session.id);
+    if (isGone()) {
+      // Left for the next one that reads; a session on the default model may not have named it yet.
+      if (!port.generate || (session.model && !requestModel(session.model.providerID))) return true;
+      markUnread(input, null);
+      await keep(input, messages, answers);
+      return true;
+    }
     const small = await modelFor(session);
     markUnread(input, "why" in small ? small.why : null);
     if ("why" in small && !small.isForNow) return true;
     await keep(input, messages, answers);
     if ("why" in small) return false;
-    readable.add(session.id);
     for (let nth = 0; answers.size && nth < MAX_READINGS; nth++) {
       if (isGone()) return true;
       const { providerID, id } = small.model;
@@ -219,20 +232,24 @@ export const createRequests = (
     if (map.size > MAX_SESSIONS) map.delete(map.keys().next().value!);
   };
 
-  /** False when something is left to read. */
-  const hear = async (sessionID: string, now: Left): Promise<boolean> => {
-    let session: Session | null | undefined;
-    if (!isGone())
-      session = await within(hostMs, () => port.session(sessionID, gone.signal)).catch(
-        () => undefined,
-      );
-    if (isGone()) {
-      // Left for the next one that reads.
-      if (readable.has(sessionID)) await keep(inputOf(root, sessionID), now.messages, now.answers);
-      return true;
-    }
+  const lookAt = (sessionID: string): Message["session"] =>
+    within(hostMs, () => port.session(sessionID, gone.signal)).catch(() => undefined);
+
+  /** What was told of a session with a held message, which somebody looks at now. */
+  const seen = async (sessionID: string): Message["session"] => {
+    const session = await held.get(sessionID)?.[0]?.session;
+    return session && { ...session, viewed: Date.now() };
+  };
+
+  /** False when something is left to read. `typed`: what was asked of the host when the message came. */
+  const hear = async (
+    sessionID: string,
+    now: Left,
+    typed?: Message["session"],
+  ): Promise<boolean> => {
+    const session = await (typed ?? (isGone() ? seen(sessionID) : lookAt(sessionID)));
     if (session === undefined) {
-      markUnread(inputOf(root, sessionID), "OpenCode did not tell about the session");
+      markUnread(inputOf(root, sessionID), isGone() ? LOST_UNTOLD : UNTOLD);
       return false;
     }
     const messages = now.messages.splice(0);
@@ -240,6 +257,7 @@ export const createRequests = (
     const before = held.get(sessionID);
     if (messages.length === 1 && !before && session.viewed === undefined) {
       bounded(held, sessionID, messages);
+      if (isGone()) markUnread(inputOf(root, sessionID), LOST_UNSEEN);
       return true;
     }
     held.delete(sessionID);
@@ -256,9 +274,10 @@ export const createRequests = (
       answers: before?.answers ?? new Map(),
       again: message ? 0 : (before?.again ?? 0),
     };
-    if ((await hear(sessionID, now)) || isGone()) return;
+    if (await hear(sessionID, now, message?.session)) return;
     if (!now.messages.length && !waitsUnread(inputOf(root, sessionID))) return;
     bounded(left, sessionID, now);
+    if (isGone()) return;
     const wait = againMs[now.again];
     if (wait === undefined) return;
     now.again += 1;
@@ -284,9 +303,7 @@ export const createRequests = (
       .then(work)
       .catch(() => {})
       .finally(() => {
-        if (chains.get(sessionID) !== done) return;
-        chains.delete(sessionID);
-        readable.delete(sessionID);
+        if (chains.get(sessionID) === done) chains.delete(sessionID);
       });
     chains.set(sessionID, done);
     return done;
@@ -296,16 +313,17 @@ export const createRequests = (
     /**
      * The person typed `text`: it is read behind the earlier ones. What comes back
      * ends once the answer before it is looked up, or after a second; `idle` with the reading. Never throws.
+     * After `stop` it is kept and not read.
      */
     typed: async (sessionID: string, text: string, id: string): Promise<void> => {
-      if (isGone()) return;
       if (requestsSetting().mode === "off") {
         void chain(sessionID, async () => endRequests());
         return;
       }
-      // Asked for now: a message that is held is read with what came before it.
+      // Asked for now: a message that is held is read with what came before it, and one is kept also when the plugin goes meanwhile.
+      const session = lookAt(sessionID);
       const answer = within(hostMs, () => port.answerBefore(sessionID, id)).catch(() => null);
-      void chain(sessionID, () => read(sessionID, { text, id, answer }));
+      void chain(sessionID, () => read(sessionID, { text, id, answer, session }));
       await within(promptMs, () => answer).catch(() => null);
     },
     /** When all that was typed in the session so far is read or left. */
@@ -313,19 +331,20 @@ export const createRequests = (
       await chains.get(sessionID);
     },
     /** The person took back the messages `ids` (undo.ts), before the next one is typed. Never throws. */
-    undone: async (sessionID: string, ids: readonly string[]): Promise<void> => {
-      if (!isGone()) await chain(sessionID, async () => takeBack(sessionID, ids));
-    },
+    undone: (sessionID: string, ids: readonly string[]): Promise<void> =>
+      chain(sessionID, async () => takeBack(sessionID, ids)),
     /** Somebody looks at the session. Never throws. */
     viewed: async (sessionID: string): Promise<void> => {
       if (held.has(sessionID)) await chain(sessionID, () => read(sessionID));
     },
-    /** The plugin goes: nothing begins any more. An answer under way is still taken down. */
+    /** The plugin goes: nothing is read or tried again. An answer under way is still taken down, and what was typed is kept or its loss is said. */
     stop: (): void => {
       gone.abort();
-      for (const { timer } of left.values()) clearTimeout(timer);
-      left.clear();
-      held.clear();
+      for (const [sessionID, { timer, messages }] of left) {
+        clearTimeout(timer);
+        if (messages.length) markUnread(inputOf(root, sessionID), LOST_UNTOLD);
+      }
+      for (const sessionID of held.keys()) markUnread(inputOf(root, sessionID), LOST_UNSEEN);
     },
   };
 };

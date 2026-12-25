@@ -18,7 +18,8 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    leaves a row that says why. The message is tried again at the next one, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
    tried for 15 minutes, and that try does not count. Where a reading ends without a row (the host does not answer, a reader died with its claim), OpenCode begins it again by itself after 15 and
    after 65 seconds, then at the next message. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
-   When the plugin is unloaded, no timer, no call to the host and no call to the model begins any more; an answer under way is still taken down, and what was typed behind it waits in the ledger.
+   When the plugin is unloaded, nothing is read or tried again: no call to the model and no new try. An answer under way is still taken down. What was typed is kept in the ledger, also while the host has not told yet
+   whose session it is (asked when the message is typed) and also when it is typed during the unload; the next message in that session, after the next start, reads it.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
    `--review` shows the whole message beside them.
 7. **Never another provider, never paid for free.** The model is one of the session's provider; after [the session went on with another model](smart-breaks.md#before-a-usage-limit), of that one's, which has the conversation by then. Where the session's model is free, one that costs is not used,
@@ -36,7 +37,7 @@ The setting off, a slash command, a `!` line, a subagent, `claude -p` and the SD
 provider without a named small model. None of them has a row.
 
 `opencode run` sends the same event as a typed message and nothing in it says so. So the first message of an OpenCode session waits, in memory and with what the
-agent had said before it, until a screen has shown the session (`time.viewed`, set when its first run ends) or a second message comes. Limits: a restart before that loses it, and a script
+agent had said before it, until a screen has shown the session (`time.viewed`, set when its first run ends) or a second message comes. Limits: a restart before that loses it ([limits](#limits)), and a script
 that writes twice into one session is read.
 
 `workit requests` and `workit doctor` (row `requests`) say why nothing is read: off, no small model for the last session's provider and what to set, a limit and until
@@ -125,7 +126,9 @@ turn was answered by a script. Two requests in one line count as one found and o
 
 ## Limits
 
-- On OpenCode a message that is not in the ledger yet when the plugin is unloaded is lost: the first one of a session that no screen has shown, or one whose session the host has not told about.
+- On OpenCode two messages are lost when the plugin is unloaded, and `workit requests` says so until the next message is read: one whose session the host did not tell about within 5 seconds, and **the first one of a session
+  that no screen has shown**, which waits in memory for its whole first run. That one is not written at once on purpose: `opencode run` sends the same, so each script's prompt would leave a row in a ledger that cannot be erased,
+  and its words on the disk whenever the run ends or is killed before they could be taken back. A crash or a kill loses both kinds without a word, since nothing is left to say it.
 - On Claude Code an undo counts at the person's next message, is not seen across a restart, and finds a message by its words, so not one whose words were erased; there `--drop` is the way.
 - OpenCode does not mark pasted text. There only code fences and `>` lines are cut out; for other pastes the instructions to the model are the only guard.
 - The small model does not know the work: it can take a follow-up as something new.

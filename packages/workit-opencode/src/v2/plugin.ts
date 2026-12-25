@@ -692,10 +692,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
   const generate = generateIn(ctx);
   /** A session on the default model names none: that of its last answer, before one the host's default. */
   const modelInUse = async (sessionID: string, gone: AbortSignal) => {
-    gone.throwIfAborted();
+    if (gone.aborted) return undefined;
     const messages = await ctx.session.context({ sessionID });
     const answer = messages.findLast((message) => message.type === "assistant");
-    if (!answer?.model) gone.throwIfAborted();
+    if (!answer?.model && gone.aborted) return undefined;
     const model = answer?.model ?? (await ctx.model.default()).data;
     return model ? { id: model.id, providerID: model.providerID } : undefined;
   };
