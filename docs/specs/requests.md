@@ -18,7 +18,7 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is tried for 15 minutes, and that try does not count.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
    `--review` shows the whole message beside them.
-7. **Never another provider, never paid for free.** The model is one of the session's provider. Where the session's model is free, one that costs is not used,
+7. **Never another provider, never paid for free.** The model is one of the session's provider; after [the session went on with another model](smart-breaks.md#before-a-usage-limit), of that one's, which has the conversation by then. Where the session's model is free, one that costs is not used,
    also when it is named.
 8. **No word in the ledger.** It has no erase, so its rows hold ids, state, time and links. The person's words are files that can be erased ([below](#what-is-sent-and-what-is-kept)).
 9. **A filter for secrets, as a help.** A message that may hold one is neither read nor kept, only the fact that there was one (`talksOfSecret`): words for a password, a key or

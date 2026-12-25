@@ -833,8 +833,9 @@ prints the command under each mark, and `workit doctor` has a line
 session of yours on OpenCode does when its subscription is nearly used up or at
 its limit:
 
-- `ask`, the default: one line names the next model of `models.lead`; you change
-  it with `/models`.
+- `ask`, the default: one line names the next model of `models.lead`. Type
+  `/workit-next-model` (also in the command palette) and Workit does for this
+  limit what `auto` does always.
 - `auto`: a large session is compacted while the model still answers. At the
   limit it goes on with the next model of `models.lead` that has room, without a
   failed run, and in a pause after the reset it comes back. One line tells you of
@@ -845,8 +846,12 @@ its limit:
 workit workspace set --global models.whenUsedUp=auto
 ```
 
-Only models that you named in `models.lead` are used, never another provider, so
-name there only what may read the session. A workspace can have its own value. How near the limit is comes from Claude
+**The whole conversation goes to the provider of the next model**, with the
+files, tool results and images in it. A model that is paid per use costs money
+there. Only models that you named in `models.lead` are used, so name only those
+that you want for both. With [`requests`](concepts.md#what-you-asked-for) on, the
+small model that reads your messages is from then on the one of that provider: it
+has the conversation by then, and its login pays. A workspace can have its own value. How near the limit is comes from Claude
 (`claude-agent`) and ChatGPT logins; with other providers it starts at the limit
 itself ([smart-breaks.md](../specs/smart-breaks.md#before-a-usage-limit)).
 
