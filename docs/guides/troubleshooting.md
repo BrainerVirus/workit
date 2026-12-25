@@ -160,7 +160,9 @@ Ask for it first: `/workit-catch-up` in OpenCode Desktop and in Claude Code 2.1.
 - **OpenCode Desktop:** the panel is not enabled, or it is an app older than the part needs.
   Look in **Settings > Extensions > Plugins**. After an update of Workit, start the app again.
   Without anything to show there is no bar, also no small one. In 4.2.0 the panel stood still
-  while subagents ran: update Workit.
+  while subagents ran: update Workit. After going back to 4.2.0 its panel stays empty, since it
+  cannot read what the newer one kept in the app. Start the app again; in a session where you
+  answered from the newer panel its buttons can still fail, so update Workit again.
 - **OpenCode in a terminal, and Codex** have no panel: the text is in the conversation.
 - **Claude Code** needs 2.1.326 or newer, and a restart after an update of Workit. `[-]` or
   Ctrl+X Ctrl+A is Claude Code's own switch, which hides what every plugin shows there.

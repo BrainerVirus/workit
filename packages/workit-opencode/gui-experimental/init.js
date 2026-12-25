@@ -49,6 +49,10 @@ const PAUSE_SAVES = 0.5;
 /** The field has the keyboard after so many looks, this far apart: the first time the app gives it late or not at all. */
 const LOOKS = 40;
 const LOOK = 0.05;
+/** So many of the newest messages are read to see what became of a sent answer. */
+const PAGE = 50;
+/** A message that was sent is in the queue or the conversation after this. */
+const ON_ITS_WAY = 60;
 /** A field that loses the keyboard so soon after new data lost it by them. */
 const JUST = 1;
 /** So many sent messages are known with their cards, for an undo. */
@@ -339,7 +343,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
     // After the newest came: what is still open stands there with its newest words.
-    if (Array.isArray(ended)) for (const each of ended) if (isText(each)) endSent(each, true);
+    if (Array.isArray(ended)) for (const each of ended) if (isText(each)) await endSent(each);
   });
   // What changed while the server was away was told to nobody. Its part may come a little later.
   const recover = async (left = TRIES) => {
@@ -347,9 +351,8 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!sessionId) return;
     if (halts.hidden) missed = true;
     else if (!open.Get()[sessionId]) void seek(sessionId);
-    else if (await renew(sessionId).catch(() => false)) {
-      if (Sessions.Get(sessionId)?.busy === false) endSent(sessionId, true);
-    } else if (left > 1 && sessionId === shownNow) {
+    else if (await renew(sessionId).catch(() => false)) await endSent(sessionId);
+    else if (left > 1 && sessionId === shownNow) {
       if (retry) task.cancel(retry);
       retry = task.delay(AGAIN, () => void recover(left - 1));
     }
@@ -369,12 +372,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!open.Get()[sessionId]) void seek(sessionId);
     else if (Date.now() - (asked[sessionId] ?? 0) > FRESH * 1000) void renew(sessionId);
     // A turn may have ended while no window was there.
-    if (Sessions.Get(sessionId)?.busy === false) {
-      const known = batches.Get(sessionId) ?? [];
-      if (known.some((each) => each.message && !each.read))
-        batches.Set(sessionId, known.map((each) => (each.message ? { ...each, read: true } : each)));
-      endSent(sessionId, false);
-    }
+    void endSent(sessionId);
     if (Object.keys(cards).length > 0) task.delay(SETTLES, tidy);
   };
   App.RouteChanged.Connect((route) => visit(route?.kind === "session" ? route.sessionId : undefined));
@@ -416,17 +414,88 @@ module.exports = plugin.defineWindow((ctx) => {
   // queue, the mark goes on until the turn that read it (`read`) is over: till then the
   // question has its answer, whatever a refresh says.
   const isReply = (mark) => mark?.kind === "reply";
-  /** The answers whose turn is over: the row is what the newest data say. `read`: only those the agent had. */
-  const endSent = (sessionId, read) => {
-    const over = Object.entries(marksOf(sessionId)).flatMap(([item, mark]) =>
-      mark.sent && (mark.read || !read) ? [item] : []);
-    if (over.length > 0) unmark(sessionId, over);
+  const readServer = async (sessionId, what) => {
+    const { directory } = Sessions.Get(sessionId) ?? {};
+    const answer = await Server.RequestAsync("GET", `/api/session/${sessionId}/${what}`, undefined, { directory }).catch(() => null);
+    const list = answer?.ok ? answer.json?.data : null;
+    return { list: Array.isArray(list) ? list : null, isGone: answer?.status === 404, isThere: answer?.ok === true };
+  };
+  /**
+   * Ends the sent answers whose turn is over: the row is then what the newest data say.
+   * Only the server knows, and is asked while there are any. A session that is not at
+   * work says nothing: a queue that was stopped keeps its messages. What waits there stays
+   * sent; what is in the conversation is over once the agent wrote after it and came to
+   * rest; what is in neither was taken out. No answer: all stays as it is.
+   */
+  const endSent = async (sessionId) => {
+    const sent = () => Object.entries(marksOf(sessionId)).filter(([, mark]) => mark.sent);
+    const waiting = () => (batches.Get(sessionId) ?? []).filter((each) => each.message && !each.read);
+    if (sent().length === 0 && waiting().length === 0) return;
+    // In this order: a message goes from the queue into the conversation, never back.
+    const { list: inbox } = await readServer(sessionId, "inbox");
+    const { list: said } = inbox ? await readServer(sessionId, `message?order=desc&limit=${PAGE}`) : {};
+    if (!said) return;
+    const isKnown = ({ id }) => (batches.Get(sessionId) ?? []).some((each) => each.message === id);
+    // Sent, or changed in the queue, while no window heard of it.
+    for (const { id, type, payload } of inbox)
+      if (!isKnown({ id })) follow("session.inbox.enqueued", sessionId, id, { type, payload });
+    for (const { id, type, text, metadata } of said) {
+      const cardsOf = Array.isArray(metadata?.comments) ? metadata.comments.map((each) => printOf(String(each?.comment))) : [];
+      if (type !== "user" || isKnown({ id }) || !sent().some(([, mark]) => !mark.message && cardsOf.includes(mark.card))) continue;
+      follow("session.inbox.enqueued", sessionId, id, { type, payload: { text, metadata } });
+    }
+    const messages = new Set([...sent().map(([, mark]) => mark.message), ...waiting().map((each) => each.message)]);
+    messages.delete(undefined);
+    for (const message of messages) {
+      if (inbox.some(({ id }) => id === message)) continue;
+      let at = said.findIndex(({ id }) => id === message);
+      if (at < 0) {
+        const { isGone, isThere } = await readServer(sessionId, `message/${message}`);
+        if (isGone) leaveQueue(sessionId, message);
+        if (!isThere) continue;
+        // Older than the page.
+        at = said.length;
+      }
+      follow("session.inbox.delivered", sessionId, message);
+      const rest = said.findIndex(({ type }) => type === "idle");
+      const wrote = said.findIndex(({ type }) => type === "assistant");
+      if (rest < 0 || rest > at || wrote < 0 || wrote > at) continue;
+      const over = sent().flatMap(([item, mark]) => (mark.message === message ? [item] : []));
+      if (over.length > 0) unmark(sessionId, over);
+    }
+    // Its sending failed: no message has it. A moment is left for one that is on its way.
+    const lost = sent().filter(([, mark]) => !mark.message && Date.now() - (mark.sentAt ?? 0) > ON_ITS_WAY * 1000);
+    if (lost.length === 0) return;
+    unmark(sessionId, lost.map(([id]) => id));
+    for (const [id, mark] of lost) if (mark.say) keepSaid(sessionId, id, mark);
   };
   /** Two messages with the same cards: one was changed in the queue and is the other now. */
   const hasSameCard = (one, other) => Object.entries(one.marks).some(([id, { card }]) => card !== undefined && other.marks[id]?.card === card);
   /** The marks of a message without the person's words; `said`: the print of them. */
   const bare = ({ marks: own }) =>
     Object.fromEntries(Object.entries(own).map(([id, { say, ...mark }]) => [id, say ? { ...mark, said: printOf(say) } : mark]));
+  /**
+   * A message was taken out of the queue. Its questions are open again, and the words of a
+   * reply wait in its field, unless the message box turns out to have the cards again
+   * (`lookFor`).
+   */
+  const leaveQueue = (sessionId, message) => {
+    const own = marksOf(sessionId);
+    const known = batches.Get(sessionId) ?? [];
+    const batch = known.find((each) => each.message === message);
+    const others = known.filter((each) => each !== batch);
+    // Each window hears of it, and any may be the one whose box has it now.
+    if (batch && !batch.read) batches.Set(sessionId, known.map((each) => (each === batch ? { ...each, marks: bare(each), read: true } : each)));
+    for (const [id, { item: of, tab, say }] of Object.entries(batch?.marks ?? {})) {
+      // One that was changed there goes on in the new message.
+      const goesOn = others.some((each) => each.message && !each.read && hasSameCard(each, batch) && each.marks[id]?.say === say);
+      if (say && !goesOn) keepSaid(sessionId, id, { item: of, tab, say });
+    }
+    const back = Object.keys(own).filter((id) => own[id].message === message);
+    if (back.length > 0) unmark(sessionId, back);
+    if (batch && !others.some((each) => each.message && !each.read && hasSameCard(each, batch))) void lookFor(sessionId, batch);
+    if (sessionId === shownNow && open.Get()[sessionId]) void renew(sessionId);
+  };
   /** The way of a sent message: into the queue, to the agent, or taken out again. */
   const follow = (type, sessionId, message, item) => {
     const own = marksOf(sessionId);
@@ -482,22 +551,7 @@ module.exports = plugin.defineWindow((ctx) => {
       if (Object.values(own).some((mark) => mark.message === message))
         setMarks(sessionId, Object.fromEntries(Object.entries(own).map(([id, mark]) => [id, mark.message === message ? { ...mark, read: true } : mark])));
     } else if (type === "session.inbox.cancelled") {
-      // The questions are open again, and the words of a reply wait in its field, unless
-      // the message box turns out to have the cards again (`lookFor`).
-      const known = batches.Get(sessionId) ?? [];
-      const batch = known.find((each) => each.message === message);
-      const others = known.filter((each) => each !== batch);
-      // Each window hears of it, and any may be the one whose box has it now.
-      if (batch && !batch.read) batches.Set(sessionId, known.map((each) => (each === batch ? { ...each, marks: bare(each), read: true } : each)));
-      for (const [id, { item: of, tab, say }] of Object.entries(batch?.marks ?? {})) {
-        // One that was changed there goes on in the new message.
-        const goesOn = others.some((each) => each.message && !each.read && hasSameCard(each, batch) && each.marks[id]?.say === say);
-        if (say && !goesOn) keepSaid(sessionId, id, { item: of, tab, say });
-      }
-      const back = Object.keys(own).filter((id) => own[id].message === message);
-      if (back.length > 0) unmark(sessionId, back);
-      if (batch && !others.some((each) => each.message && !each.read && hasSameCard(each, batch))) void lookFor(sessionId, batch);
-      if (sessionId === shownNow && open.Get()[sessionId]) void renew(sessionId);
+      leaveQueue(sessionId, message);
     }
   };
   /** The marks `items` were sent: a later undo needs to know what the message had. */
@@ -526,7 +580,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const claimBox = (sessionId, batch, isReplaced = true) => {
     const own = { ...marksOf(sessionId) };
     for (const [item, { sent: _sent, message: _message, read: _read, ...mark }] of Object.entries(batch.marks)) {
-      own[item] = { ...mark, by: [me], at: Date.now(), back: true };
+      // Another window's message has an answer to it too: that one goes on when this box is emptied.
+      const others = own[item] && !own[item].sent ? holders(own[item]).filter((each) => each !== me) : [];
+      own[item] = others.length > 0 ? { ...own[item], by: [...others, me] } : { ...mark, by: [me], at: Date.now(), back: true };
       delete cards[keyOf(sessionId, item)];
     }
     setMarks(sessionId, own);
@@ -589,7 +645,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const own = { ...marksOf(sessionId) };
     const goOn = sent ? ended.filter((item) => own[item].main || isReply(own[item])) : [];
     for (const item of goOn) {
-      own[item] = { ...own[item], by: [], sent: true };
+      own[item] = { ...own[item], by: [], sent: true, sentAt: Date.now() };
       delete cards[keyOf(sessionId, item)];
     }
     if (goOn.length > 0) setMarks(sessionId, own);
