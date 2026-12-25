@@ -290,7 +290,7 @@ const HOOK_ENTRIES = [
 // 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
 // merge gate's rule for what ends a failed review stayed under it.
 // What waits is said once (2026-12-24, Bun 1.4.5): the mark of a session, both texts of the rule, the
-// `Settled:` line and the note that names an item once take core run to 775,912 B. The ceiling is core
+// `Settled:` line and the note that names an item once take core run to 776,419 B. The ceiling is core
 // run plus 2 KiB.
 // After a compaction (#1365, 2026-12-24, Bun 1.4.5): what is open whatever its age, what the host has at
 // work, and a count of what does not fit (catch-up-agent.ts), and the free slices in a module of their

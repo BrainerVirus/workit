@@ -103,7 +103,8 @@ export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, 
 
 /**
  * What stands under a row of more than one item: the id of the first, and each
- * other with its id and words. It says only that they stand together, which is
+ * other with its id and words; an older recommendation only when the newest words
+ * have none. It says only that they stand together, which is
  * all that is known.
  */
 const underRow = (
@@ -120,7 +121,7 @@ const underRow = (
           .map((each) =>
             [
               `[${shortId(each)}] ${wordings.get(each)}`,
-              ...(each.recommend && each.recommend !== ask.recommend
+              ...(each.recommend && !ask.recommend
                 ? [words.recommend(plain(each.recommend, max / 2))]
                 : []),
             ].join(" "),

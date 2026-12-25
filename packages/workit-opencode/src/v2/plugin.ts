@@ -61,6 +61,7 @@ import {
   observeUndo,
   openForPerson,
 } from "./skills";
+import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
 import {
   applySpawnModel,
@@ -393,16 +394,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
-  /** When a message was written (epoch ms); null when the host cannot tell. */
-  const writtenAt = async (sessionID: string, messageID: string): Promise<number | null> => {
-    try {
-      // Until the next prompt commits the undo, what it takes back is still listed.
-      const messages = await ctx.session.context({ sessionID });
-      return messages.find(({ id }) => id === messageID)?.time.created ?? null;
-    } catch {
-      return null;
-    }
-  };
+  /** What the person takes back closed nothing, and the agent lost what it was told there. */
+  const undo = createUndoWatch(
+    async (sessionID) => await ctx.session.context({ sessionID }),
+    async (sessionID, { since }) => {
+      const session = await sessionFacts(ctx, sessionID);
+      if (session && sameWorkspace(root, session.directory)) observeUndo(root, session, since);
+    },
+  );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
@@ -414,8 +413,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (session && prompt && session.idle === undefined && !session.running)
         observeStart(root, session);
       // Before this message gets its row: what is taken back came earlier.
-      if (session?.undoStaged && prompt)
-        observeUndo(root, session, await writtenAt(sessionID, session.undoStaged));
+      if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session && prompt) away.typed(session, prompt.text);
@@ -790,6 +788,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          undo.onEvent(event);
           if (event.type === "session.created") endOldWords();
           if (event.type === "session.revert.staged")
             void requests.revert(event.data.sessionID, "staged");

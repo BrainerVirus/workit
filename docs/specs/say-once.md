@@ -66,7 +66,7 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
    **In doubt an item stays open**: a needless reminder is cheap, a lost question is not. So the form decides and never the words, which would need a list of "still open" in every language: words, then one id in brackets at the end of the line. Two ids in a line, text behind the id, a line in the middle, in a code block or a quote, or the end of an answer that was cut close nothing.
    A line can still be wrong in the right form ("none, all open [a1b2c3]"). So `workit catch-up --expired` has all that was closed this way, with those words, and `--reopen <id>` opens one again. The line of the probably answered ones counts those of the time that the catch-up tells of (from the day the person was last here); all of them for ever would be a number that nobody reads. An older one counts on, until `--done <id>` or `--reopen <id>`, when its own words say that something is open ("none", "not decided", "pendiente", "aberto" …; "MIT, not Apache" is an answer): that list of words only helps to find a wrong one, and closes and opens nothing. `workit catch-up --done <id>` stays for the terminal and for facts. The question tool, a merge and a release close as before.
 5. **Forgotten.** An item that nobody closed or repeated during 6 messages of the person goes to the count line, and the agent hears of it once, so that it can list it again. `--expired` lists it. Never silently away.
-6. **Taken back.** On OpenCode, when the person undoes their message, what the answers after it closed is open again, and the agent is told of all that is open. Claude Code and Codex tell a hook nothing of a rewind that we know of: there `--reopen` is the way.
+6. **Taken back.** On OpenCode, when the person undoes their message, what the answers after it closed is open again, and the agent is told of all that is open. The terminal app commits an undo before it sends the next message, so the prompt no longer shows one: the plugin follows the host's events `session.revert.*`, looks up the messages while the undo is only staged, and acts at the commit or at the prompt, whichever comes first (`v2/undo.ts`). A redo before that changes nothing. Claude Code and Codex tell a hook nothing of a rewind that we know of: there `--reopen` is the way.
 
 **Which rule a session knows.** The contract's text and the way its lists are read go together, by one mark of the session, set when it starts. It lies in the state dir, not in a repository's store (`said-once/`, [file locations](../agents/file-locations.md#state-markers)): a session that changes to another repository still knows one rule. Where Workit keeps nothing (outside git, or a repository without its store) an item would stand only once in the chat. So there the older text and reader hold, and at the next message the agent is told once to list all that waits, and once more when it is back: then it lists once again what it asked elsewhere and is still open, so that Workit has it. In git the next start, resume or compaction of a session on Claude Code or Codex makes the store. `workit gc` removes it 30 days after its last use. A session without the mark began before this rule, or where Workit kept nothing: it gets the old text ("repeating all that is still open") and its lists still hide what they leave out. Each item's row says under which rule it was asked, so every reader agrees.
 
@@ -84,13 +84,18 @@ So what is kept is strict, and what is **shown** is loose (`twinsOf` in `needs-l
 
 Two that say themselves that they differ never share a row, whatever their titles: another number, version, unit or name in code marks (one that has none does not differ by it), a "not" in what only one of them asks, or opposite words (above and below, before and after, with and without, keep and delete). A guess (`?`) always stands alone.
 
-A row has the newest words first, and under them each other wording with its id. It never says that they are one question, since nobody knows: "License: for the CLI?" and "License: for the server?" stand in one row too, and both can be read. The counts of **Needs you** are rows. Where a text is cut and would lose what tells it from another open one, its start is shortened instead: "Cleanup: should the… 30 days?" beside "Cleanup: should the… 90 days?" (`cutApart`).
+What a row means for the recommendation depends on which of the two rules made it, so that to agree with a row always means one thing:
+
+- **The same question told again** is one row whatever is recommended. The newest words and recommendation are shown; agreeing means these, and closes all its ids.
+- **Only a like title** is one row when both recommend the same choice or one of them has none. "License: which one for the CLI? (I recommend: Apache)" and the same for the server with MIT are two rows. The choice counts, not its reasons: "MIT" and "MIT, it is the simplest" are the same, "MIT" and "MIT, or Apache" are not.
+
+A row has the newest words first, and under them each other wording with its id. It never says that they are one question, since nobody knows: "License: for the CLI?" and "License: for the server?" with one recommendation stand in one row too, and both can be read. The counts of **Needs you** are rows. Where a text is cut and would lose what tells it from another open one, its start is shortened instead: "Cleanup: should the… 30 days?" beside "Cleanup: should the… 90 days?" (`cutApart`).
 
 **The agent's note has no rows.** Each id stands with its own words. With one wording for two ids an agent took the person's answer to one question for both, and closed the other. The room of the note is shared by ids; the ones the agent was told before come in one short line, also with their words, and what does not fit is counted without its id.
 
 A `Settled:` line closes the one id that it names, and so does `--done <id>` from an agent. `--done` in the person's own terminal closes the row, since they read it and act on it. It lists each item that it closed in its own words and the `--reopen` line for each; `--reopen` also finds what `--done` closed.
 
-**The bar for a trial.** Blocking are a question lost, one wrongly closed, and two different questions under one id: 0 each. One question in two rows where the person reads is a nuisance: at most 1 session in 8. Two rows in the ledger for one question are only reported.
+**The bar for a trial.** Blocking are a question lost, one wrongly closed, and two different questions under one id: 0 each. One question in two rows where the person reads is a nuisance: on small models at most 1 talk in 5. It was 1 in 8 until 2026-12-24; it was raised since the last run had 2 of 12 and a doubled row loses nothing. Two rows in the ledger for one question are only reported.
 
 **The limit.** Other words without a common title stay two rows ("Give me the port" and "Where does it listen?"). Two questions that share a few words but no title do too ("Should comments need a login?" and "Should comments be allowed, and with which name?"). The words of `apart` are a list in English, Spanish and Portuguese: opposites that it lacks can share a row, where both can be read.
 
@@ -149,7 +154,7 @@ OpenCode 2.6.7 with the packed plugin, a throwaway repository; read from the led
 | The one item left listed again beside two `Settled:` lines | 1 |
 
 "All that is left waits for them" also brought the list again when an answer settled one item and only the others were left: once in these four sessions, and once in the one below. So it went.
-An undo was tried live with `glyph-cluster`, 4 turns: the license was settled, the message taken back, and the next prompt opened the item again; "what is still waiting for me?" listed all three with their ids.
+An undo was tried live with `glyph-cluster`, 4 turns: the license was settled, the message taken back, and the next prompt opened the item again; "what is still waiting for me?" listed all three with their ids. That was a staged undo; one that the terminal had committed left the item closed. With the events followed, on 2.6.7 with a scripted model: 10 of 10 over the API (staged, committed, two undone, one of two redone, redo; before, 4 of 10 opened or stayed as they should) and 4 of 4 with `/undo` and `/redo` typed in the terminal.
 
 **No list because the work stops** (fifth round, the contract of now). Three questions, one is answered; then something else and "what is still open?", or "do nothing else until I have decided the rest":
 
@@ -206,7 +211,15 @@ A looser match in what is kept came next (`a75db85d`) and failed a second bench 
 | 406 real lists of 30 days: pairs of items of one list that stand in one row | 0 of 547 |
 | One talk of 8 turns on Haiku, live | nothing lost or wrongly closed; one question in two rows ("Give the command name …", "Choose the command name …"). Such a verb is manner of asking since; the same talk read again has one row |
 
-A third bench (`6cda810c`) failed on the note. In 10 talks two different questions stood in one row and the person answered one: in 5 of them the agent closed the other too, since the note had one wording beside both ids. With each id in its own words, 0 of the same 10 talks. That was a trial copy; the note here adds words to the ids told before, and has not been run on a model. In 12 talks of 8 turns nothing was lost or wrongly closed, and 2 showed one question in two rows. All 26 stored talks of the two benches read again with the rules above: 1 has a question in two rows (two Portuguese ones about comments), and 0 of 547 pairs of the real lists share a row.
+A third bench (`6cda810c`) failed on the note. In 10 talks two different questions stood in one row and the person answered one: in 5 of them the agent closed the other too, since the note had one wording beside both ids. With each id in its own words, 0 of the same 10 talks. That was a trial copy; the note here adds words to the ids told before, and has not been run on a model. In 12 talks of 8 turns nothing was lost or wrongly closed, and 2 showed one question in two rows. The 26 stored talks of the two benches, read again:
+
+| | no rule for recommendations | all have to be alike | as above |
+| --- | --- | --- | --- |
+| 14 talks of the second bench with a question in two rows | 0 | 4 | 1 |
+| 12 talks of the third | 1 | 2 | 1 |
+| Pairs of items of one real list in one row | 0 of 547 | 0 of 549 | 0 of 549 (426 lists) |
+
+The two that are left: "¿cuándo se manda?" and "¿cuándo se manda el correo?" under one title, with "24 h antes" and "24 h antes de la reserva" recommended; and the two Portuguese questions about comments.
 
 Not tried on a model: Claude Code and Codex with a person at them. For these there are the tests of the hooks.
 

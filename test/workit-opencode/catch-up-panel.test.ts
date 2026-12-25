@@ -325,8 +325,8 @@ test("Given commit ids, markup and control characters in what an agent wrote, Th
   expect(item.text).toBe("Merge the ‹b›fix‹/b› now");
 });
 
-test("Given two questions in one row, Then Agree names the one whose recommendation it shows, all only when each has the same, and a quote has both", () => {
-  const twin = (item: string, text: string, at: number, recommend?: string) => ({
+test("Given one question in two wordings, or two of one title, Then a row has the newest words and recommendation, and Agree and a quote name each with its id", () => {
+  const ask = (item: string, text: string, at: number, recommend?: string) => ({
     ...FULL.needsYou[0],
     item,
     text,
@@ -334,22 +334,35 @@ test("Given two questions in one row, Then Agree names the one whose recommendat
     session: "ses_a",
     recommend,
   });
-  const cli = "License: which one for the CLI?";
-  const server = "License: which one for the server?";
-  const rowOf = (other?: string) => {
-    const [tab] = tabsOf({
-      needsYou: [twin("a1b2c3d4e5f6", cli, 9, other), twin("b1b2c3d4e5f6", server, 5, "MIT")],
-    }).tabs;
-    expect([tab.count, tab.items.length]).toEqual(["1", 1]);
-    expect(tab.items[0].note).toBe(`MIT · also asked: “${cli}”`);
-    return tab.items[0];
-  };
-  const agreed = "Agreed with the recommendation: MIT [b1b2c3]";
-  for (const other of ["Apache", undefined]) expect(rowOf(other).acts![0].say).toBe(agreed);
-  expect(rowOf("MIT").acts![0].say).toBe(`${agreed}\n${cli} [a1b2c3]`);
-  expect(rowOf("Apache").quote).toBe(
-    `${server}\nI recommend: MIT\n${cli}\nI recommend: Apache\n[b1b2c3] [a1b2c3]`,
+  const rows = (old: [string, string?], now: [string, string?]) =>
+    tabsOf({
+      needsYou: [ask("a1b2c3d4e5f6", old[0], 9, old[1]), ask("b1b2c3d4e5f6", now[0], 5, now[1])],
+    }).tabs[0].items;
+  const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
+  for (const advice of ["MIT", undefined]) {
+    const [row, ...more] = rows([cli, advice], [server, "MIT"]);
+    expect(more).toEqual([]);
+    expect(row.note).toBe(`MIT · also asked: “${cli}”`);
+    expect(row.acts![0].say).toBe(`Agreed with the recommendation: MIT [b1b2c3]\n${cli} [a1b2c3]`);
+    expect(row.quote).toBe(`${server}\nI recommend: MIT\n${cli}\n[b1b2c3] [a1b2c3]`);
+  }
+  // Two different choices are two rows, each with its own Agree.
+  const two = rows([cli, "Apache"], [server, "MIT"]);
+  expect(two.map(({ acts }) => acts![0].say)).toEqual([
+    "Agreed with the recommendation: Apache",
+    "Agreed with the recommendation: MIT",
+  ]);
+  // Told again it is one, whatever was recommended before.
+  const [again, ...none] = rows(
+    ["Boat name: what name do you want?", "Heron"],
+    ["Boat name: what should it be called?", "Kestrel"],
   );
+  expect(none).toEqual([]);
+  expect(again.note).toBe("Kestrel · also asked: “Boat name: what name do you want?”");
+  // The newest words have no recommendation: the older one is only shown.
+  const [open] = rows([cli, "MIT"], [server]);
+  expect(open.acts).toBeUndefined();
+  expect(open.note).toBe(`Also asked: “${cli}” (I recommend: MIT)`);
 });
 
 test("Given hidden questions, one that blocks a branch, and what can be undone or dropped, Then nothing that the person reads has an id, a command or a path", () => {

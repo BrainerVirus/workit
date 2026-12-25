@@ -277,29 +277,31 @@ const releaseLink = (
 };
 
 /**
- * The rows of the text (`twinsOf`). Agree is about the recommendation that the
- * row shows: it names the id of that question alone, and all of them only when
- * each has the same one. A quote has every question with its id.
+ * The rows of the text (`twinsOf`). A row has one answer, about its newest words
+ * and recommendation: Agree and a quote name each of its questions with its id.
  */
 const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
   const wordings = wordingsOf(state.needsYou, letters);
   const adviceOf = ({ recommend }: OpenAsk) => recommend && plain(recommend, letters);
   return twinsOf(state.needsYou).map((row) => {
-    const [ask] = row;
+    const [ask, ...others] = row;
     const { item, via, piece } = ask;
     const advice = adviceOf(ask);
+    /** An older recommendation counts only while the newest words have none. */
+    const olderOf = (each: OpenAsk) => (advice || !each.recommend ? null : adviceOf(each)!);
     const asked = wordings.get(ask) ?? "";
-    const others = row.slice(1);
     const more = others.length - MAX_ALSO;
     const also = own.alsoAsked(
       [
-        ...others.slice(0, MAX_ALSO).map((each) => `“${wordings.get(each)}”`),
+        ...others.slice(0, MAX_ALSO).map((each) => {
+          const older = olderOf(each);
+          return `“${wordings.get(each)}”${older ? ` (${words.recommend(older)})` : ""}`;
+        }),
         ...(more > 0 ? [words.more(more)] : []),
       ].join(", "),
     );
     // The ids are for the agent, behind the words: the box of Reply and a card show the start.
     const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
-    const same = row.every((each) => adviceOf(each) === advice) ? row.slice(1) : [];
     const note = [
       advice,
       piece && words.blocks(plain(pieceWords(piece), letters)),
@@ -307,10 +309,12 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
       others.length > 0 && (advice ? also : sentence(also)),
     ].filter(Boolean);
     const quote = [
-      ...row.flatMap((each) => [
-        wordings.get(each),
-        ...(each.recommend ? [words.recommend(adviceOf(each)!)] : []),
-      ]),
+      asked,
+      ...(advice ? [words.recommend(advice)] : []),
+      ...others.flatMap((each) => {
+        const older = olderOf(each);
+        return [wordings.get(each), ...(older ? [words.recommend(older)] : [])];
+      }),
       // In the order of the questions.
       ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
     ];
@@ -327,7 +331,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
                 // The host puts the words of the first one above it.
                 say: [
                   `${own.agreedTo(advice)}${others.length ? ` [${shortId(ask)}]` : ""}`,
-                  ...same.map(named),
+                  ...others.map(named),
                 ].join("\n"),
                 card: own.agreed,
                 main: true,

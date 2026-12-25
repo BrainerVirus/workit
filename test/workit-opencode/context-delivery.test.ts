@@ -666,6 +666,134 @@ test("Given an answer that settled an item, When the person takes their message 
   }
 });
 
+/** A session whose three questions are settled one by one, by the answers to msg_2, msg_3 and msg_4. */
+const settledOneByOne = async (model: typeof OTHER) => {
+  const { root } = standingRepo();
+  const host = await boot(root, model);
+  const stored: { id: string; [key: string]: unknown }[] = [];
+  host.current.stored = stored;
+  const open = () => {
+    const read = waitingForPerson(root, null);
+    return read.ok ? read.value : [];
+  };
+  let seq = 0;
+  const run = async (id: string, text: string) => {
+    await host.prompt(LEAD, "go on", "steer", id);
+    const created = Date.now();
+    stored.push(
+      { type: "user", id, time: { created }, text: "go on" },
+      {
+        type: "assistant",
+        id: `${id}-answer`,
+        time: { created: created + 1, completed: created + 1 },
+        finish: "stop",
+        content: [{ type: "text", text }],
+      },
+    );
+    host.current.time = { busy: created, idle: created + 2 };
+    host.current.outcome = "succeeded";
+    await host.emit({
+      type: "session.execution.succeeded",
+      data: { sessionID: LEAD },
+      durable: { seq: ++seq },
+    });
+  };
+  await run("msg_1", "**Needs you**\n1. Tabs?\n2. Which color?\n3. Which font?");
+  const settle = (id: string, item: string) => run(id, `Done.\n\nSettled: ok [${item}]`);
+  const items = open().map(({ item }) => item.slice(0, 6));
+  for (const [at, item] of items.entries()) await settle(`msg_${at + 2}`, item);
+  expect(open()).toEqual([]);
+  return {
+    host,
+    items,
+    settle,
+    texts: () =>
+      open()
+        .map(({ text }) => text)
+        .toSorted(),
+    /** What the host does and says at an undo, a redo and a commit. */
+    stage: async (messageID: string) => {
+      host.current.revert = { messageID };
+      await host.emit({
+        type: "session.revert.staged",
+        data: { sessionID: LEAD, revert: { messageID } },
+      });
+    },
+    clear: async () => {
+      host.current.revert = undefined;
+      await host.emit({ type: "session.revert.cleared", data: { sessionID: LEAD } });
+    },
+    /** Returns the event of it, which may come late. */
+    commit: async () => {
+      const { messageID } = host.current.revert!;
+      host.current.revert = undefined;
+      stored.splice(stored.findIndex(({ id }) => id === messageID));
+      return () =>
+        host.emit({ type: "session.revert.committed", data: { sessionID: LEAD, to: messageID } });
+    },
+  };
+};
+
+test("Given an undo that the host commits before the next message, Then what the undone answers settled is open again, whether the commit's event comes before that message or after it, and the agent is told", async () => {
+  for (const model of [CLAUDE, OTHER])
+    for (const late of [false, true]) {
+      const { host, texts, stage, commit } = await settledOneByOne(model);
+      await stage("msg_4");
+      expect(texts()).toEqual([]);
+      const event = await commit();
+      if (!late) {
+        await event();
+        expect(texts()).toEqual(["Which font?"]);
+      }
+      const before = host.sent.length;
+      await host.prompt(LEAD, "something else", "steer", "msg_5");
+      if (late) await event();
+      expect(texts()).toEqual(["Which font?"]);
+      expect(
+        host.sent
+          .slice(before)
+          .map(({ text }) => text)
+          .join("\n"),
+      ).toContain("Which font?");
+    }
+});
+
+test("Given an undo of two messages, or one of them redone, Then only what stays undone is open again; after a full redo nothing is", async () => {
+  const two = await settledOneByOne(OTHER);
+  await two.stage("msg_4");
+  await two.stage("msg_3");
+  await (
+    await two.commit()
+  )();
+  expect(two.texts()).toEqual(["Which color?", "Which font?"]);
+
+  const one = await settledOneByOne(OTHER);
+  await one.stage("msg_4");
+  await one.stage("msg_3");
+  await one.stage("msg_4");
+  await (
+    await one.commit()
+  )();
+  expect(one.texts()).toEqual(["Which font?"]);
+
+  const none = await settledOneByOne(OTHER);
+  await none.stage("msg_3");
+  await none.clear();
+  await none.host.prompt(LEAD, "go on", "steer", "msg_5");
+  expect(none.texts()).toEqual([]);
+});
+
+test("Given an undo that the next message commits, When the commit's event comes after an answer settled the item again, Then it stays closed", async () => {
+  const { host, items, settle, texts, stage, commit } = await settledOneByOne(OTHER);
+  await stage("msg_4");
+  await host.prompt(LEAD, "wait", "steer", "msg_5");
+  expect(texts()).toEqual(["Which font?"]);
+  const event = await commit();
+  await settle("msg_6", items[2]);
+  await event();
+  expect(texts()).toEqual([]);
+});
+
 /** The person left 100 minutes ago; since then the agent committed every five minutes and asked one thing. */
 const leftAlone = (root: string): void => {
   // The clock stands: a slow runner must not reach the time limit of the overview.

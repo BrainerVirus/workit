@@ -177,9 +177,11 @@ const akin = (a: string, b: string): boolean =>
 const names = (some: readonly string[], all: readonly string[]): boolean =>
   some.length > 0 && some.every((word) => all.some((other) => akin(word, other)));
 
+const again = (a: string, b: string): boolean => toldAgain(a, b) || toldAgain(b, a);
+
 /** Whether two items may be about one thing: told again, or one's title is in the other's. */
 const twins = (a: string, b: string): boolean => {
-  if (toldAgain(a, b) || toldAgain(b, a)) return true;
+  if (again(a, b)) return true;
   const [one, two] = [titleOf(a), titleOf(b)];
   return names(one, two) || names(two, one);
 };
@@ -261,14 +263,35 @@ const apart = (a: string, b: string): boolean => {
   );
 };
 
-type Listed = Pick<OpenAsk, "text" | "session" | "via" | "at" | "saidAt">;
+type Listed = Pick<OpenAsk, "text" | "recommend" | "session" | "via" | "at" | "saidAt">;
+
+/** What follows a recommended choice: why, or how. */
+const REASON = /[;:(]|[.,](?=\s|$)| [—–-] | (?:because|since|porque|ya que|pois|já que)(?= )/u;
+/** What so goes on is still the choice: "MIT, or Apache", "yes, but only the server". */
+const GOES_ON =
+  /^[\s,]*(?:and|or|but|only|except|unless|plus|y|o|pero|solo|sólo|salvo|e|ou|mas|só|exceto)(?!\p{L})/u;
+/** The choice that a recommendation names, without its reasons: "MIT, it is the simplest" is "MIT". */
+const choiceOf = (recommend = ""): string => {
+  const flat = recommend.normalize("NFC").toLowerCase().trim();
+  const end = REASON.exec(flat);
+  const goesOn = end && GOES_ON.test(flat.slice(end.index + end[0].length));
+  return wordsOf(end && !goesOn ? flat.slice(0, end.index) : flat).join(" ");
+};
+const advisesOther = (a: Listed, b: Listed): boolean => {
+  const [one, two] = [choiceOf(a.recommend), choiceOf(b.recommend)];
+  return one !== "" && two !== "" && one !== two;
+};
+/** One row has one answer: a question told again has its newest advice; under a like title both have to advise the same. */
+const mayShare = (a: Listed, b: Listed): boolean =>
+  !apart(a.text, b.text) && (again(a.text, b.text) || !advisesOther(a, b));
 
 /**
  * The open items as the rows that the person reads: those of one session that may
  * be about one thing stand together, the newest words first. Only the view is
  * loose. Each keeps its own id and closes by it, so two different questions in a
  * row are both there to read and none is lost. A guess stands alone, and so does
- * what is `apart` from any other of the row.
+ * what is `apart` from any other of the row, or only has its title and advises
+ * another choice.
  */
 export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
   const rows: T[][] = [];
@@ -281,7 +304,7 @@ export const twinsOf = <T extends Listed>(open: readonly T[]): T[][] => {
               each[0].via !== "text" &&
               each[0].session === ask.session &&
               each.some(({ text }) => twins(text, ask.text)) &&
-              !each.some(({ text }) => apart(text, ask.text)),
+              each.every((one) => mayShare(one, ask)),
           );
     if (row) row.unshift(ask);
     else rows.push([ask]);
