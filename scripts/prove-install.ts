@@ -170,6 +170,8 @@ const makeHome = async (
     delete env.HOME;
     env.HOMEDRIVE = path.parse(dir).root.slice(0, 2);
     env.HOMEPATH = dir.slice(2);
+    // Codex asks Windows for the profile, whatever USERPROFILE says.
+    env.CODEX_HOME = path.join(dir, ".codex");
   }
   const key = pathKey(env);
   env[key] = [launcherDir(env), npmPrefix, bin, env[key]].join(path.delimiter);
@@ -491,8 +493,6 @@ const proveUpgrade = async (home: Home, candidate: string, release: () => void):
   const installed = await step(`${PREVIOUS}: install`, async () => {
     if (WINDOWS) await installPreviousByHand(home);
     else {
-      // That version installs into Codex only once Codex was started.
-      mkdirSync(path.join(home.dir, ".codex"), { recursive: true });
       const cli = `@workit-dev/cli@${PREVIOUS}`;
       const args = ["-y", cli, "upgrade", "--hosts=none", "--cli", "--yes"];
       await must("npx upgrade --cli", run(home.env, "npx", args));
@@ -569,6 +569,8 @@ const main = async (): Promise<void> => {
     };
 
     const old = await home("upgrade");
+    // 4.1.0 installs into Codex only once Codex was started.
+    mkdirSync(path.join(old.dir, ".codex"));
     const hosts = await step("install the hosts from npm", async () => {
       const args = ["install", "--global", "--prefix", prefix, ...HOST_PACKAGES];
       await must("npm install", run(old.env, "npm", args));
