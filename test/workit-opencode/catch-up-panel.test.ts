@@ -2839,6 +2839,82 @@ test("Given rows that a press unfolds and folds, Then one edge goes over all of 
   }
 });
 
+test("Given a wrong Done, or Later, Then the row stays in its place, struck through, with Take back, which writes the reopening; the person's next message or another session ends that", async () => {
+  const [font, , port] = EARLIER;
+  const own = { ...FULL.needsYou[0], session: "ses_a", due: ago(-60) };
+  const marks = (host: Host) =>
+    host.server.asked.flatMap((call) => {
+      const [, name, input] = call as [string, string, { item: string; how: string }];
+      return name === "mark" ? [`${input.how} ${input.item}`] : [];
+    });
+  const order = (host: Host) =>
+    all(host.draw("ses_a")).flatMap(({ props }) => (props.role === "listitem" ? [props.key] : []));
+  const unfolded = async () => {
+    const host = big(panelOf({ needsYou: [], expired: EARLIER }));
+    go(host, "tab-needs");
+    keyed(host.draw("ses_a"), "item-hidden").props.onPress();
+    await settle(host);
+    host.server.mark = { saved: true };
+    host.server.answer = panelOf({ needsYou: [], expired: [font] });
+    const places = order(host);
+    press(keyed(host.draw("ses_a"), `item-earlier-${port.item}`), "Done");
+    await settle(host);
+    await settle(host);
+    expect(order(host)).toEqual(places);
+    expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["plain Take back"]);
+    expect(signIn(host, `earlier-${port.item}`)).toBe(FULL_SIGN);
+    expect(shown(host)).toContain("1 earlier question, not asked again");
+    return host;
+  };
+  const host = await unfolded();
+  // Over a refresh too.
+  await turn(host, panelOf({ needsYou: [], expired: [font], running: [] }));
+  expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["plain Take back"]);
+  host.server.answer = panelOf({ needsYou: [{ ...port, answered: undefined }], expired: [font] });
+  press(keyed(host.draw("ses_a"), `item-earlier-${port.item}`), "Take back");
+  await settle(host);
+  await settle(host);
+  expect(marks(host)).toEqual([`done ${port.item}`, `undo ${port.item}`]);
+  expect(shown(host)).toStartWith("Which port? | Reply | 1 earlier question");
+  expect(keyed(host.draw("ses_a"), `item-earlier-${port.item}`)).toBeUndefined();
+
+  for (const end of [
+    (each: Host) => each.fire("submitted", { sessionId: "ses_a" }),
+    (each: Host) => enqueue(each, []),
+    async (each: Host) => {
+      await each.fire("route", { kind: "session", sessionId: "ses_b" });
+      await each.fire("route", { kind: "session", sessionId: "ses_a" });
+    },
+  ]) {
+    const each = await unfolded();
+    await end(each);
+    await settle(each);
+    expect(shown(each)).not.toContain("Which port?");
+  }
+
+  // The last one of its tab: the tab stays, and the bar too.
+  const last = big(panelOf({ ...NONE, needsYou: [own] }));
+  last.server.mark = { saved: true };
+  last.server.answer = panelOf(NONE);
+  press(last.draw("ses_a"), "Later");
+  await settle(last);
+  await settle(last);
+  expect(shown(last)).toStartWith("Release 2.4.0? | yes, today | Take back | Needs you | Now");
+  expect(marks(last)).toEqual([`later ${ASK}`]);
+});
+
+test("Given the buttons that write, Then they are as far from each other as Agree and Reply", () => {
+  const host = big(
+    panelOf({
+      needsYou: [FULL.needsYou[0], { ...FULL.needsYou[1], session: "ses_a", due: ago(-60) }],
+    }),
+  );
+  const names = placesIn(host, "b1b2c3d4e5f6").map((each) => each.split("/"));
+  // Both second ones stand in a place as wide as "Take back".
+  expect(names[1]).toContain("Take back");
+  expect(placesIn(host, ASK)[1]).toContain("Take back");
+});
+
 test("Given what another session asked, or no session at all, Then nothing of it can be written from here", () => {
   const other = EARLIER.map((ask) => ({ ...ask, session: "ses_b" }));
   for (const data of [panelOf({ expired: other }), dataOf({ expired: EARLIER })]) {
@@ -2904,6 +2980,19 @@ test("Given an absence, Then the bar says that the person is back until they typ
   expect(label({}, { since, until }, "es")).toBe(
     `Fuera desde las ${clock(since)}, hasta las ${clock(until)}`,
   );
+  // Named with its day when that is not today, and an end that is over is left out.
+  const [before, later] = [ago(24 * 60), ago(-24 * 60)];
+  expect(label({}, { since: before, until: ago(60) })).toBe(
+    `Away since yesterday, ${clock(before)}`,
+  );
+  expect(label({}, { since: before, until: later }, "es")).toBe(
+    `Fuera desde ayer a las ${clock(before)}, hasta mañana a las ${clock(later)}`,
+  );
+  expect(label({}, { since: before, until: later }, "pt")).toBe(
+    `Fora desde ontem às ${clock(before)}, até amanhã às ${clock(later)}`,
+  );
+  const old = ago(3 * 24 * 60);
+  expect(label({}, { since: old, until: null })).toMatch(/^Away since 2026-03-01, \d\d:\d\d$/u);
   expect(label({}, { since, until }, "pt")).toBe(
     `Fora desde as ${clock(since)}, até as ${clock(until)}`,
   );
@@ -3452,6 +3541,16 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     expect(hidden().map(({ text }) => text)).toEqual(["Pick a color"]);
     rows = readFileSync(file, "utf8");
     row("needs.settled", -1, { item: "c1b2c3d4e5f6", how: "said" });
+    expect(mark("c1b2c3d4e5f6", "undo")).toBe(false);
+    expect(mark("c1b2c3d4e5f6", "done")).toBe(true);
+    // Only what a click closed, and only from its session.
+    expect(mark("c1b2c3d4e5f6", "undo", "another")).toBe(false);
+    expect(mark("a1b2c3d4e5f6", "undo")).toBe(false);
+    expect(mark("c1b2c3d4e5f6", "undo")).toBe(true);
+    expect(mark("c1b2c3d4e5f6", "undo")).toBe(false);
+    expect(needs(true)).toContain("Which name?");
+    rows = readFileSync(file, "utf8");
+    row("needs.settled", -2, { item: "c1b2c3d4e5f6", how: "said" });
     expect(mark("c1b2c3d4e5f6", "done")).toBe(true);
     expect([needs(true).includes("Which name?"), hidden().length]).toEqual([false, 1]);
     for (const of of [true, false]) {
@@ -3465,7 +3564,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "08f546301e643c9df93cd09ff432b5c55ba9493c87e440015ca45003394933c4";
+const HASH = "25c5cc0d68419bc0149d93c3e1b7bc6810935dfd693442bc755814c9036ec8c7";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

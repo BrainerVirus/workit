@@ -301,11 +301,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
   /** What an agent says was settled: it may be wrong, and only here it can be seen. */
   let settled: OpenAsk[] = [];
   let theirs: OpenAsk[] = [];
+  /** What a click of the person in a panel closed. */
+  let clicked: OpenAsk[] = [];
   if (values.expired) {
     const asks = readAsks(io.cwd, session);
     if (!asks.ok) return emit(io, fail(asks.code, asks.error));
     settled = asks.value.settled;
     theirs = asks.value.theirs;
+    clicked = asks.value.done.filter((ask) => ask.clicked);
     const shown = new Set(state.needsYou.map(({ item }) => item));
     hidden = [...asks.value.open.filter(({ item }) => !shown.has(item)), ...asks.value.expired];
   }
@@ -318,7 +321,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
     expired: hidden?.length ?? expired.length,
     settled: closedByAgent.length,
     userDoes: own.map(withId),
-    ...(hidden ? { expiredGuesses: hidden.map(withId), settledAsks: settled.map(withId) } : {}),
+    ...(hidden
+      ? {
+          expiredGuesses: hidden.map(withId),
+          settledAsks: settled.map(withId),
+          clickedDone: clicked.map(withId),
+        }
+      : {}),
   };
   return emit(io, ok(data), () => {
     if (values.noted) return notedList(state);
@@ -328,6 +337,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
           ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
         ]
       : [];
+    if (clicked.length)
+      closed.push(
+        "Closed with a click in the panel: --reopen <id> if one still waits",
+        ...clicked.map(lineOf),
+      );
     if (theirs.length)
       closed.push(
         "The user does these: --done <id> when it is done, --reopen <id> if it waits for them again",

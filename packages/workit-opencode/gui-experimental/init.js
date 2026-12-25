@@ -218,7 +218,7 @@ const printOf = (text) => {
   two = Math.imul(two ^ (two >>> 16), 2246822507) ^ Math.imul(one ^ (one >>> 13), 3266489909);
   return 4294967296 * (2097151 & two) + (one >>> 0);
 };
-const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
+const isEmpty = ({ tabs }) => tabs.every(({ items, closed = [] }) => items.length + closed.length === 0);
 const rowsOf = ({ tabs }) =>
   tabs.flatMap(({ id, roll }) => roll.map(({ text, item }) => ({ tab: id, text, item })));
 
@@ -356,6 +356,7 @@ module.exports = plugin.defineWindow((ctx) => {
   /** A session comes on the screen, also from another page: what is new there shows at once. */
   const visit = (sessionId) => {
     if (sessionId === shownNow) return;
+    letClosedGo();
     closeField();
     shownNow = sessionId;
     if (retry) task.cancel(retry);
@@ -400,6 +401,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const own = marksOf(sessionId);
     if (type === "session.inbox.enqueued") {
       if (item?.type !== "user") return;
+      if (sessionId === shownNow) letClosedGo();
       const { text, metadata } = item.payload ?? {};
       const comments = Array.isArray(metadata?.comments) ? metadata.comments.map((each) => printOf(String(each?.comment))) : [];
       const has = (mark) => mark.card !== undefined && comments.includes(mark.card);
@@ -551,7 +553,11 @@ module.exports = plugin.defineWindow((ctx) => {
         .map(({ tab, item }) => ({ tab, item: { ...item, ...over, acts: undefined, quote: quoteText(item) } })),
     ].filter(({ item }) => !isKnown(item.id));
     const homeOf = (id) => (tabs.some((tab) => tab.id === id) ? id : tabs[0].id);
-    return tabs.map((tab) => {
+    const withThem = (tab) => {
+      const gone = closedIn(tabs, sessionId, tab, words);
+      return gone.length > 0 ? { ...tab, items: tab.items.filter(({ id }) => !gone.some(({ row }) => row.id === id)).map((item) => (item.inside ? { ...item, inside: item.inside.filter(({ id }) => !gone.some(({ row }) => row.id === id)) } : item)), closed: gone } : tab;
+    };
+    return tabs.map(withThem).map((tab) => {
       const settled = kept.filter((each) => homeOf(each.tab) === tab.id).map(({ item }) => item);
       const answered = tab.items.filter((item) => isAnswered(sessionId, item)).map(({ id }) => id);
       // As it was when the person began to answer it.
@@ -617,6 +623,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   Composer.Submitted.Connect(({ sessionId }) => {
     if (!sessionId) return;
+    if (sessionId === shownNow) letClosedGo();
     const mine = mineIn(sessionId);
     const main = new Set(mine.filter((item) => isAgreed(sessionId, item)));
     if (mine.length > 0) keepBatch(sessionId, mine);
@@ -1149,15 +1156,55 @@ module.exports = plugin.defineWindow((ctx) => {
   // The person's own click, and nothing else, writes about an item: the server part takes only
   // what it offers for that item at that moment.
   const writing = new Set();
-  const write = async (sessionId, { how, item }, words) => {
+  // What such a click closed stays in its place, struck through, with "Take back", as after
+  // Agree: until the person's next message, or till another session is on the screen.
+  /** By item: the row, its tab, the row it lies in, the one above it and its place. `isNewest`: the data came after the click. */
+  let closed = new Map();
+  const letClosedGo = () => {
+    if (closed.size === 0) return;
+    closed = new Map();
+    changed.Fire();
+  };
+  const closedIn = (tabs, sessionId, tab, words) =>
+    [...closed.values()].flatMap((each) => {
+      if (each.sessionId !== sessionId || each.tab !== tab.id) return [];
+      // It waits again, whoever said so.
+      if (each.isNewest && tabs.some(({ items }) => hasItem(items, each.item) || hasItem(items, each.row.id))) return [];
+      const does = [{ label: words.takeBack, how: "undo", item: each.item }];
+      return [{ ...each, row: { ...each.row, sign: "done", struck: true, does } }];
+    });
+  /** The rows `items` with what was closed among them. */
+  const withClosed = (tab, items, sessionId) => {
+    const rows = [...items];
+    for (const { row, inside, after, at } of (tab.closed ?? []).toSorted((a, b) => a.at - b.at)) {
+      const holder = rows.find(({ id }) => id === inside);
+      if (holder && !isOpened(sessionId, inside)) continue;
+      const before = rows.findIndex(({ id }) => id === after);
+      rows.splice(before < 0 && after !== undefined ? Math.min(at, rows.length) : before + 1, 0, { ...row, under: holder !== undefined });
+    }
+    return rows;
+  };
+  const write = async (sessionId, { how, item }, words, row) => {
     if (writing.has(item)) return;
+    const { tabs } = open.Get()[sessionId];
+    const tab = tabOf(open.Get()[sessionId], sessionId);
+    const at = Math.max(0, listed.order.indexOf(row.id));
+    const inside = tab.items.find((each) => each.inside?.some(({ id }) => id === row.id))?.id;
     writing.add(item);
     changed.Fire();
     const directory = Sessions.Get(sessionId)?.directory;
     const answer = await Server.RpcAsync("workit", "mark", { sessionID: sessionId, item, how }, { directory }).catch(() => null);
     const isSaved = answer?.ok === true && (answer.json?.output ?? answer.json)?.saved === true;
     if (!isSaved) ctx.GetService("Toast").Info(words.unsaved);
+    else if (how === "undo") closed.delete(item);
+    else if (how !== "open") {
+      closed.set(item, { sessionId, item, row, tab: tab.id, inside, after: listed.order[at - 1], at });
+      // The tab stays, also when that was the last one in it.
+      if (tabs.some(({ id }) => id === tab.id)) chosen[sessionId] = { panel: open.Get()[sessionId].id, tab: tab.id };
+    }
     await renew(sessionId).catch(() => undefined);
+    const own = closed.get(item);
+    if (own) closed.set(item, { ...own, isNewest: true });
     writing.delete(item);
     changed.Fire();
   };
@@ -1473,7 +1520,7 @@ module.exports = plugin.defineWindow((ctx) => {
     return {
       // Those that write have columns of their own: the others do not move when they come.
       first: [...new Set(writes.map(([one]) => one.label))],
-      second: [...new Set(writes.flatMap((each) => each[1]?.label ?? []))],
+      second: [...new Set([words.takeBack, ...writes.flatMap((each) => each[1]?.label ?? [])])],
       main: [...new Set([words.edit, ...all.flatMap((names) => names.at(-2) ?? [])])],
       last: [...new Set([words.takeBack, ...all.flatMap((names) => names.at(-1) ?? [])])],
     };
@@ -1521,12 +1568,13 @@ module.exports = plugin.defineWindow((ctx) => {
       return actRow([
         copy,
         ...item.does.map((each, nth) =>
-          cell(each.how, columns[nth === 0 ? "first" : "second"], {
+          // What takes something back is the last one, and plain, as after Agree.
+          cell(each.how, columns[nth === 0 && each.how !== "undo" ? "first" : "second"], {
             key: `does-${each.how}-${each.item}`,
             text: each.label,
-            ...lookOf(nth === 0, writing.has(each.item)),
-            onPress: view.Handler(() => void write(sessionId, each, words)),
-          }, writing.has(each.item))),
+            ...lookOf(nth === 0 && each.how !== "undo", writing.has(each.item)),
+            onPress: view.Handler(() => void write(sessionId, each, words, item)),
+          }, writing.has(each.item), wayIn(nth))),
       ]);
     if (!Composer.Quotable() || item.quiet) return actRow([copy]);
     const buttons = (item.acts ?? []).map((act, nth) => ({
@@ -1690,7 +1738,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     const isWide = (isOpened(sessionId, id) || closing.has(name)) && item.inside === undefined;
     const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
-    const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}`, sign: item.sign, was: last?.was };
+    const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}${item.does?.[0].how}`, sign: item.sign, was: last?.was };
     if (last && !goes) {
       if (last.isWide !== isWide || last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
         face.was = last;
@@ -1886,7 +1934,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : [item]);
     // A row with others inside is the last one, whether all of the tab is shown or not.
     const [first, rest] = [tab.items.slice(0, cut ? least : undefined), cut ? tab.items.slice(least).filter(({ inside }) => inside) : []];
-    const items = follows(`${sessionId}\n${tab.id}`, shown([...first, ...rest]), !showing);
+    const items = follows(`${sessionId}\n${tab.id}`, withClosed(tab, shown([...first, ...rest]), sessionId), !showing);
     showing = false;
     const columns = columnsOf(tab, data.words);
     return ui.box(

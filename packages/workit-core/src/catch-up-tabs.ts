@@ -34,7 +34,7 @@ type PanelAct = { label: string; say: string; card?: string; main?: true; undo?:
  * What the person's own click writes about an item, without a message: it waits still
  * (as `--reopen`), it is over (`--done`), or they do it themselves (`--user-does`).
  */
-export type PanelDeed = "open" | "done" | "later";
+export type PanelDeed = "open" | "done" | "later" | "undo";
 type PanelWrite = { label: string; how: PanelDeed; item: string };
 export type PanelItem = {
   /** The same as long as it is about the same thing. */
@@ -100,6 +100,9 @@ const EN = {
   back: (time: string) => `Back after ${time}`,
   left: (since: string, until: string | null) =>
     `Away since ${since}${until ? `, until ${until}` : ""}`,
+  /** A time, with its day when that is another one than today: the days from today on, and the date. */
+  when: (clock: string, days: number, date: string) =>
+    days === 0 ? clock : `${{ [-1]: "yesterday", 1: "tomorrow" }[days] ?? date}, ${clock}`,
   stand: "Where things stand",
   none: {
     needs: "Nothing needs you",
@@ -156,7 +159,11 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     requests: "Tus pedidos",
     now: "Ahora",
     back: (time) => `De vuelta tras ${time}`,
-    left: (since, until) => `Fuera desde las ${since}${until ? `, hasta las ${until}` : ""}`,
+    left: (since, until) => `Fuera desde ${since}${until ? `, hasta ${until}` : ""}`,
+    when: (clock, days, date) =>
+      days === 0
+        ? `las ${clock}`
+        : `${{ [-1]: "ayer", 1: "mañana" }[days] ?? `el ${date}`} a las ${clock}`,
     stand: "Cómo van las cosas",
     none: {
       needs: "Nada te espera",
@@ -213,7 +220,9 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     requests: "Seus pedidos",
     now: "Agora",
     back: (time) => `De volta após ${time}`,
-    left: (since, until) => `Fora desde as ${since}${until ? `, até as ${until}` : ""}`,
+    left: (since, until) => `Fora desde ${since}${until ? `, até ${until}` : ""}`,
+    when: (clock, days, date) =>
+      days === 0 ? `as ${clock}` : `${{ [-1]: "ontem", 1: "amanhã" }[days] ?? date} às ${clock}`,
     stand: "Como estão as coisas",
     none: {
       needs: "Nada espera por você",
@@ -373,6 +382,9 @@ export const agreedIn = (title: string, text: string, asks: readonly OpenAsk[]):
   return [];
 };
 
+/** The local day of a time. */
+const dayOf = (at: string): string => dueDay(new Date(Date.parse(at) + 1).toISOString());
+
 const lastAskedAt = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 
 /**
@@ -389,7 +401,7 @@ export const deedsFor = (
   state: Pick<CatchUp, "expired" | "settled" | "needsYou">,
   here: string,
   item: string,
-): { ask: OpenAsk; hows: PanelDeed[] } | null => {
+): { ask: OpenAsk; hows: Exclude<PanelDeed, "undo">[] } | null => {
   const isIt = (ask: OpenAsk): boolean => ask.item === item && ask.session === here;
   const earlier = earlierAsks(state).find(isIt);
   if (earlier) return { ask: earlier, hows: ["open", "done"] };
@@ -411,7 +423,7 @@ const earlierRow = (context: Context, max: number): PanelItem[] => {
   const when = (at: string): string =>
     new Date(at).toDateString() === new Date(state.now).toDateString()
       ? clockOf(at)
-      : `${dueDay(new Date(Date.parse(at) + 1).toISOString())} ${clockOf(at)}`;
+      : `${dayOf(at)} ${clockOf(at)}`;
   return asks.length
     ? [
         {
@@ -706,12 +718,20 @@ const SAME_MS = 5000;
 
 /** That they are just back, until they type again; while they are away, since when. Else nothing. */
 const awayWords = (
-  { away, typedAt }: CatchUp,
+  { away, typedAt, now }: CatchUp,
   words: Words,
   own: TabWords,
   gone: Options["gone"],
 ): string => {
-  if (gone) return own.left(clockOf(gone.since), gone.until && clockOf(gone.until));
+  if (gone) {
+    const midnight = (at: string): number => new Date(at).setHours(0, 0, 0, 0);
+    const when = (at: string): string => {
+      const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
+      return own.when(clockOf(at), days, dayOf(at));
+    };
+    const until = gone.until && Date.parse(gone.until) > Date.parse(now) ? when(gone.until) : null;
+    return own.left(when(gone.since), until);
+  }
   if (!away || Date.parse(typedAt ?? away.to) - Date.parse(away.to) > SAME_MS) return "";
   return own.back(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
 };

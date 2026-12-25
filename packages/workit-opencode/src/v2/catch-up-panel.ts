@@ -19,7 +19,13 @@ import {
 import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { forgetNote, type Overview } from "@workit-dev/core/hooks";
 import { leaveToPerson } from "@workit-dev/core/src/hooks/needs-you";
-import { reopenAsk, settleAsk } from "@workit-dev/core/src/needs-you";
+import {
+  laterRow,
+  readAsks,
+  reopenAsk,
+  settleAsk,
+  type OpenAsk,
+} from "@workit-dev/core/src/needs-you";
 
 /** Raise it only for data the shipped panel cannot draw: it shows nothing for a version it does not know. */
 const PANEL_VERSION = 2;
@@ -139,7 +145,8 @@ export const PANEL_RPC = {
     },
     /**
      * What a click of the person writes about one item, by its whole id: it is still open, it is done, or
-     * they do it later themselves. Only what the panel of this very session offers at that moment.
+     * they do it later themselves. Only what the panel of this very session offers at that moment. `undo`:
+     * what such a click closed, and nothing else, waits again.
      */
     mark: {
       input: {
@@ -148,7 +155,7 @@ export const PANEL_RPC = {
           sessionID: { type: "string" },
           // No pattern: the host refuses every call of a schema that has one.
           item: { type: "string" },
-          how: { enum: ["open", "done", "later"] },
+          how: { enum: ["open", "done", "later", "undo"] },
         },
         required: ["sessionID", "item", "how"],
         additionalProperties: false,
@@ -219,6 +226,8 @@ export const createPanelChanges = (
       if (own) ended.add(sessionID);
       tell([sessionID]);
     },
+    /** Something that every panel shows is another one. */
+    all: (): void => tell(sessions()),
     close: (): void => {
       watcher?.close();
       if (timer) clearTimeout(timer);
@@ -264,16 +273,28 @@ export const createPanels = (root: string, gone: () => Gone = () => null) => {
     mark: (input: unknown): { saved: boolean } => {
       const { sessionID, item, how } = input as { sessionID: string; item: string; how: PanelDeed };
       const last = shown.get(sessionID);
-      const found = last && read(sessionID, last);
-      const offered = found?.ok ? deedsFor(found.value, sessionID, item) : null;
-      if (!offered?.hows.includes(how)) return { saved: false };
+      if (!last) return { saved: false };
+      const offered = (): OpenAsk | undefined => {
+        if (how === "undo") {
+          const asks = readAsks(root, sessionID);
+          const closed = asks.ok ? [...asks.value.done, ...asks.value.theirs] : [];
+          return closed.find((ask) => ask.item === item && ask.clicked);
+        }
+        const found = read(sessionID, last);
+        const deeds = found.ok ? deedsFor(found.value, sessionID, item) : null;
+        return deeds?.hows.includes(how) ? deeds.ask : undefined;
+      };
+      const ask = offered();
+      if (!ask) return { saved: false };
       const actor = { host: "opencode", session: sessionID, agentId: null };
-      const written =
-        how === "later"
-          ? leaveToPerson(root, actor, offered.ask)
-          : (how === "open" ? reopenAsk : settleAsk)(root, actor, offered.ask);
+      const opens = how === "open" || how === "undo";
+      const written = opens
+        ? reopenAsk(root, actor, ask)
+        : how === "later"
+          ? leaveToPerson(root, actor, ask, null, laterRow(ask))
+          : settleAsk(root, actor, ask, "click");
       // The agent took it for closed: at the next message it hears of all that is open.
-      if (written.ok && how === "open")
+      if (written.ok && opens)
         forgetNote({
           host: "opencode",
           cwd: root,

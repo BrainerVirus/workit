@@ -218,6 +218,20 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   expect((await run(root, "s-a", [])).out).not.toContain("hidden");
 });
 
+test("Given an item that a click in the panel closed, When --expired runs, Then it is there with its id, and --reopen opens it again; one that --done closed is not", async () => {
+  const root = repo();
+  const actor = { host: "opencode", session: "s-a", agentId: null };
+  const closed = { type: "needs.settled", actor, session: "s-a", how: "done" };
+  appendHookObserved(root, { ...closed, item: "a1b2c3d4e5f6", by: "click" });
+  const { out } = await run(root, "s-a", ["--expired"]);
+  expect(out).toContain(
+    "Closed with a click in the panel: --reopen <id> if one still waits\n  a1b2c3  Blue or green?",
+  );
+  expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
+  expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
+  expect((await run(root, "s-a", ["--expired"])).out).not.toContain("a click");
+});
+
 test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {
   const root = repo();
   const actor = { host: "claude_code", session: "s-a", agentId: null };

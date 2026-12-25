@@ -19,7 +19,7 @@ import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import { createBreaks, withoutLines } from "./breaks";
-import { readAway } from "@workit-dev/core/src/catch-up-away";
+import { readAway, watchAway } from "@workit-dev/core/src/catch-up-away";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import {
@@ -828,6 +828,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     // An older host lacks one of them: then a run ends at its limit, as before.
   }
   let panelChanges: ReturnType<typeof createPanelChanges> | null = null;
+  let awayChanges: ReturnType<typeof watchAway> = null;
   try {
     const { events } = await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
@@ -836,6 +837,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     panelChanges = createPanelChanges(root, shownPanels.sessions, (change) =>
       events.emit("changed", change),
     );
+    awayChanges = watchAway(process.env, panelChanges.all);
   } catch {
     // An older host has no RPC: the panel cannot be asked for again there.
   }
@@ -928,6 +930,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void nextModel.resume();
   return async () => {
     subscription.abort();
+    awayChanges?.close();
     panelChanges?.close();
     breaks.stop();
     nextModel.stop();
