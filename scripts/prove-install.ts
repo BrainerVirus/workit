@@ -42,7 +42,13 @@ const COMMAND_TIMEOUT_MS = 150_000;
 
 type Env = Record<string, string>;
 type Ran = { status: number; out: string; stdout: string };
-type Home = { dir: string; env: Env; project: string };
+type Home = {
+  dir: string;
+  env: Env;
+  project: string;
+  /** Where a command that npm itself installed goes (Windows, 4.1.0). */
+  npmPrefix: string;
+};
 
 const failures: { step: string; reason: string; silent: boolean }[] = [];
 const started = Date.now();
@@ -136,6 +142,7 @@ const makeHome = async (
 ): Promise<Home> => {
   const dir = path.join(base, name);
   const project = path.join(dir, "project");
+  const npmPrefix = path.join(base, `${name}-npm`);
   mkdirSync(project, { recursive: true });
   writeFileSync(
     path.join(dir, ".npmrc"),
@@ -165,9 +172,9 @@ const makeHome = async (
     env.HOMEPATH = dir.slice(2);
   }
   const key = pathKey(env);
-  env[key] = [launcherDir(env), bin, env[key]].join(path.delimiter);
+  env[key] = [launcherDir(env), npmPrefix, bin, env[key]].join(path.delimiter);
   await must("git init", run(env, "git", ["init", "-q", project]));
-  return { dir, env, project };
+  return { dir, env, project, npmPrefix };
 };
 
 /** The marketplace files of this checkout as the git repository the hosts clone. */
@@ -457,15 +464,40 @@ const leftovers = (home: Home): string => {
   return `kept by design: ${[...kept].join("; ")}`;
 };
 
+/**
+ * On Windows 4.1.0 starts neither npm nor a host's command, so its `install`
+ * and `upgrade` fail there: the command came from npm, the plugins from the
+ * hosts' own commands, and the way up is npx. Goes once PREVIOUS is later.
+ */
+const installPreviousByHand = async (home: Home): Promise<void> => {
+  const at = files(home);
+  const cli = ["install", "--global", "--prefix", home.npmPrefix, `@workit-dev/cli@${PREVIOUS}`];
+  await must("npm install of the command", run(home.env, "npm", cli));
+  for (const [host, ...args] of [
+    ["claude", "plugin", "marketplace", "add", "BrainerVirus/workit"],
+    ["claude", "plugin", "install", "workit@workit", "--scope", "user"],
+    ["codex", "plugin", "marketplace", "add", "https://github.com/BrainerVirus/workit.git"],
+    ["codex", "plugin", "add", "workit@workit"],
+  ])
+    await must(`${host} ${args.join(" ")}`, run(home.env, host, args));
+  edit(at.opencode, (value) => {
+    value.plugins = ["@workit-dev/opencode"];
+  });
+};
+
 const proveUpgrade = async (home: Home, candidate: string, release: () => void): Promise<void> => {
   const workit = (...args: string[]) =>
     must(`workit ${args.join(" ")}`, run(home.env, "workit", args));
   const installed = await step(`${PREVIOUS}: install`, async () => {
-    // That version installs into Codex only once Codex was started.
-    mkdirSync(path.join(home.dir, ".codex"), { recursive: true });
-    const args = ["-y", `@workit-dev/cli@${PREVIOUS}`, "upgrade", "--hosts=none", "--cli", "--yes"];
-    await must("npx upgrade --cli", run(home.env, "npx", args));
-    await workit("install", `--hosts=${HOSTS}`, "--yes");
+    if (WINDOWS) await installPreviousByHand(home);
+    else {
+      // That version installs into Codex only once Codex was started.
+      mkdirSync(path.join(home.dir, ".codex"), { recursive: true });
+      const cli = `@workit-dev/cli@${PREVIOUS}`;
+      const args = ["-y", cli, "upgrade", "--hosts=none", "--cli", "--yes"];
+      await must("npx upgrade --cli", run(home.env, "npx", args));
+      await workit("install", `--hosts=${HOSTS}`, "--yes");
+    }
     await workit("setup", "--yes");
     return versions(home, PREVIOUS);
   });
@@ -474,7 +506,12 @@ const proveUpgrade = async (home: Home, candidate: string, release: () => void):
   addOwn(home);
   release();
   await step(`upgrade to ${candidate}`, async () => {
-    await workit("upgrade", "--yes");
+    if (WINDOWS) {
+      const args = ["-y", "@workit-dev/cli@latest", "upgrade", "--yes"];
+      await must("npx upgrade", run(home.env, "npx", args));
+      const old = ["uninstall", "--global", "--prefix", home.npmPrefix, "@workit-dev/cli"];
+      await must("npm uninstall of the old copy", run(home.env, "npm", old));
+    } else await workit("upgrade", "--yes");
     return versions(home, candidate);
   });
   await step("upgrade: own settings kept", () => ownKept(home));
