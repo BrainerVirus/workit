@@ -237,6 +237,15 @@ const formed = (store, read, any = false) => {
   };
 };
 
+/** The person's words in the text of a reply's card, by their print: the quote before them may have any form. */
+const wordsIn = (card, said) => {
+  for (let at = card.indexOf("\n\n"); at >= 0; at = card.indexOf("\n\n", at + 1)) {
+    const from = card.indexOf(": ", at);
+    if (from >= 0 && printOf(card.slice(from + 2)) === said) return card.slice(from + 2);
+  }
+  return undefined;
+};
+
 /** A link to a page of a host that the data allow, or null: nothing else is ever opened. */
 const HOST = /^https?:\/\/[^\s\\@/]+\/$/iu;
 const linkOf = ({ link }, { hosts }) =>
@@ -555,7 +564,8 @@ module.exports = plugin.defineWindow((ctx) => {
       if (item?.type !== "user") return;
       if (sessionId === shownNow) letClosedGo();
       const { text, metadata } = item.payload ?? {};
-      const comments = Array.isArray(metadata?.comments) ? metadata.comments.map((each) => printOf(String(each?.comment))) : [];
+      const sentCards = Array.isArray(metadata?.comments) ? metadata.comments.map((each) => String(each?.comment)) : [];
+      const comments = sentCards.map(printOf);
       const has = (mark) => mark.card !== undefined && comments.includes(mark.card);
       // Whichever window sent it: what the message has is no more in a message box.
       const gone = Object.keys(own).filter((id) => !own[id].sent && has(own[id]));
@@ -568,8 +578,11 @@ module.exports = plugin.defineWindow((ctx) => {
       const at = known.findLastIndex((each) => Object.values(each.marks).some(has));
       if (at >= 0 && !known.some((each) => each.message === message)) {
         const all = Object.entries(known[at].marks);
+        // Sent again after an undo: the words were kept no more, but the message has them.
+        const withWords = ([id, { said, ...mark }]) =>
+          [id, { ...mark, say: mark.say ?? (said === undefined ? undefined : wordsIn(sentCards[comments.indexOf(mark.card)], said)) }];
         const typed = printOf((metadata?.displayText ?? text ?? "").trim());
-        const batch = { message, typed, marks: Object.fromEntries(all.filter(([, mark]) => has(mark))) };
+        const batch = { message, typed, marks: Object.fromEntries(all.filter(([, mark]) => has(mark)).map(withWords)) };
         const others = known[at].message ? known : known.filter((_each, nth) => nth !== at);
         batches.Set(sessionId, [...others, batch].slice(-SENT));
         // It was not said: taken out by hand, or its card is in another window's box, of which nobody knew more.
@@ -587,7 +600,7 @@ module.exports = plugin.defineWindow((ctx) => {
           });
         if (unsaid.length > 0 && open.Get()[sessionId]) void renew(sessionId);
         // What it holds has its answer, whatever became of the mark meanwhile.
-        const said = Object.entries(batch.marks).map(([id, mark]) => [id, { ...mark, ...marksOf(sessionId)[id], by: [], sent: true, read: false, message }]);
+        const said = Object.entries(batch.marks).map(([id, mark]) => [id, { ...mark, ...marksOf(sessionId)[id], say: mark.say, by: [], sent: true, read: false, message }]);
         setMarks(sessionId, { ...marksOf(sessionId), ...Object.fromEntries(said) });
         if (unsaid.length > 0 && open.Get()[sessionId]) void renew(sessionId);
       }
