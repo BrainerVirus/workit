@@ -52,13 +52,17 @@ ln -sfn versions/<previous> ~/.local/share/workit/current
 
 After the swap, the upgrade runs `workit --version` the way a new login shell finds it: in
 PATH order, without the npx cache directory `npx … upgrade` put first on PATH and without a
-host plugin's own launcher. If that prints anything other than the new version, the new CLI is
+host plugin's own launcher, here and then with the PATH a new terminal gets: what your login
+shell sets on Linux and macOS, the machine and user `Path` on Windows. If that prints anything other than the new version, the new CLI is
 installed and the hosts are upgraded with it, so the upgrade exits 0; it never prints
 `Verified`, and the CLI row's fix is the one command that is left. (With `--hosts=none` the CLI
 is all you asked for, so there the row fails and the upgrade exits 1.) That command makes
 PATH's `workit` the launcher: the removal of the copy PATH runs, a move of
 a foreign file at `~/.local/bin/workit` into the backup with the launcher link in its place,
-or the launcher's directory first on PATH. The row lists every `workit` install in `which -a`
+or the launcher's directory first on PATH, in your shell profile when only this terminal has it.
+A file of your own is never taken for the new command, whatever version it prints. Run in their
+order, the printed commands never leave a new terminal without a working `workit`: a removal that
+could is not printed, and the row says what is wrong instead. The row lists every `workit` install in `which -a`
 order, then the ones PATH does not reach. The npx cache copy that runs the upgrade is never
 listed or removed.
 
@@ -141,8 +145,9 @@ target leaves the script a foreign file, reported and never moved.
   replaced still runs is kept, and the row says why.
   `workit gc` never removes these backups: delete the folder once you no longer need it
   ([config backups](cleanup.md#config-backups-of-upgrade-and-uninstall)).
-- A copy goes only when the new command runs and its folder is on PATH. Until then all stay, and
-  the CLI row names the line for PATH.
+- A copy goes only when `workit` in a new terminal is then the new command. While the launcher's
+  folder is on PATH in this terminal only, a file of your own comes before the launcher, or the
+  login shell does not answer, all stay, and the CLI row says why and names the fix.
 - On `N`, in an agent's shell, or with `--json`, nothing is removed. The CLI row prints
   the exact commands that back up and remove each copy.
 

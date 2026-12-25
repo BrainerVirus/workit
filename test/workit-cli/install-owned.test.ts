@@ -184,7 +184,7 @@ test("Given two fnm Nodes each holding workit 8.52.3 and PATH resolving one, Whe
   const cli = JSON.parse(out).hosts.find((row: { host: string }) => row.host === "cli");
   expect(cli.status).toBe("failed");
   expect(cli.reason).toContain(`PATH runs ${first.bin}/workit (8.52.3), not 9.0.0`);
-  const listing = cli.details.join("\n");
+  const listing = [cli.fix, ...cli.details].join("\n");
   expect(listing).toContain(`${first.bin}/workit -> ${first.pkg}/dist/index.js (workit 8.52.3`);
   expect(listing).toContain(`${second.bin}/workit -> ${second.pkg}/dist/index.js (workit 8.52.3`);
   expect(listing).toContain(`npm uninstall --global --prefix ${first.prefix}`);
@@ -283,7 +283,7 @@ test("Given the answer N, Then every copy stays, the CLI row prints the commands
   expect(existsSync(w.first.pkg) && existsSync(w.second.pkg)).toBe(true);
   expect(readFileSync(w.wrapper, "utf8")).toContain("exec node");
   const cli = JSON.parse(w.out.join("")).hosts.find((row: { host: string }) => row.host === "cli");
-  const details = cli.details.join("\n");
+  const details = [cli.fix, ...cli.details].join("\n");
   expect(details).toContain(`npm uninstall --global --prefix ${w.second.prefix}`);
   expect(details).toContain(
     `ln -sf ${path.join(w.home, ".local/share/workit/bin/workit")} ${w.wrapper}`,

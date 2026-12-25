@@ -1,4 +1,3 @@
-import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { existsSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { chmodSync, copyFileSync, hostCommandRefusal, writeRefusal } from "../admin/guarded-fs";
@@ -24,13 +23,15 @@ import { stateDir as workitStateDir } from "@workit-dev/core/src/core/workit-pat
 import {
   describeInstall,
   describeInstallAt,
+  isForeignFile,
   listInstalls,
   persistentPath,
 } from "../install/discover";
+import { lineCounts, loginPath, withPath } from "../install/login-path";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
 import { resolveInstallNode } from "../install/node";
+import { holdsFolder, planPath, type PathPlan, type Removal } from "../install/path-plan";
 import { installOwned, writeLaunchers } from "../install/owned";
-import { realpathOr } from "../install/paths";
 import { pathResolvedWorkit } from "../install/verify";
 import { createProgress, type StepStatus } from "../progress";
 import { CODEX_INVENTORY_ARGS, codexInventory } from "./codex-inventory";
@@ -688,6 +689,13 @@ export async function applyUpgrade(
   return done(backup);
 }
 
+/** PATH in a new terminal. A run with an injected host runner is a test: it starts no login shell. */
+export const newTerminalPath = (
+  deps: UpgradeDeps,
+  env: NodeJS.ProcessEnv,
+): (() => string[] | null) =>
+  deps.loginPath ?? (deps.run || deps.runAsync ? () => persistentPath(env) : () => loginPath(env));
+
 const isSymbolicLink = (file: string): boolean => {
   try {
     return lstatSync(file).isSymbolicLink();
@@ -696,44 +704,8 @@ const isSymbolicLink = (file: string): boolean => {
   }
 };
 
-/**
- * The one command that makes PATH's `workit` the owned launcher: the left
- * copy's own removal command when that copy is what PATH runs; a foreign file
- * at the launcher's place moved into the backup and replaced by the link;
- * else the launcher's directory first on PATH.
- */
-export const pathFix = (
-  seen: string | null,
-  context: {
-    launcher: string;
-    linked: string;
-    backup: string;
-    left: { copy: { path: string }; command: string }[];
-    /** False when PATH lacks the launcher's folder: it comes before any removal. */
-    onPath?: boolean;
-  },
-): string => {
-  const left = context.left.find((entry) => entry.copy.path === seen);
-  if (left && context.onPath !== false) return left.command;
-  const { launcher, linked } = context;
-  if (seen === linked && realpathOr(linked) !== realpathOr(launcher)) {
-    const save = path.join(context.backup, "cli-copies", "launcher-place");
-    return posixLine(
-      `mkdir -p ${shellQuote(save)} && mv ${shellQuote(linked)} ${shellQuote(save)}/ && ln -s ${shellQuote(launcher)} ${shellQuote(linked)} && ls -l ${shellQuote(linked)}`,
-    );
-  }
-  if (seen === linked) return CLI_FIX;
-  return posixLine(`export PATH=${shellQuote(path.dirname(linked))}:"$PATH" && command -v workit`);
-};
-
-/** Whether PATH has the launcher's folder, and the launcher runs the new version. */
-const launcherAnswers = (
-  { launcher, linked }: { launcher: string; linked: string },
-  version: string,
-  env: NodeJS.ProcessEnv,
-): boolean => {
-  const same = (dir: string) => realpathOr(dir) === realpathOr(path.dirname(linked));
-  if (!persistentPath(env).some(same)) return false;
+/** Whether the launcher runs the new version. */
+const launcherRuns = (launcher: string, version: string, env: NodeJS.ProcessEnv): boolean => {
   const first = `${path.dirname(launcher)}${path.delimiter}${env.PATH ?? env.Path ?? ""}`;
   return pathResolvedWorkit({ ...env, Path: undefined, PATH: first }).version === version;
 };
@@ -780,10 +752,19 @@ const applyCli = async (
       );
   }
   const launchers = writeLaunchers({ env, installNode: node.node });
-  // A copy goes only when the new command answers and PATH has it: on Windows
-  // Workit's folder may not be there yet, and the old copy is the one that runs.
-  const taken = removeCopies && launcherAnswers(launchers, cli.latest, env);
-  const migration = await migrateCopies(migrationCopies(env), {
+  const folder = path.dirname(launchers.linked);
+  const loginDirs = newTerminalPath(deps, env)();
+  const copies = migrationCopies(env);
+  // A test that answers for PATH's `workit` has no Node that could start the launcher.
+  const runs = deps.pathWorkit !== undefined || launcherRuns(launchers.launcher, cli.latest, env);
+  const plan = (left: readonly Removal[], seen?: string | null) =>
+    planPath({ env, loginDirs, launchers, runs, left, backup, seen });
+  // A copy goes only when a new terminal's `workit` is then the new command, and this one's
+  // too: with the folder on PATH here only, or a file of the person's own in the launcher's
+  // place, the old copy is the one that runs.
+  const { stay } = plan(copies.map((copy) => ({ copy, command: "" })));
+  const taken = removeCopies && stay === null && holdsFolder(env, folder);
+  const migration = await migrateCopies(copies, {
     remove: taken,
     backup,
     env,
@@ -792,37 +773,64 @@ const applyCli = async (
   });
   // A foreign file at the launcher's place that migration did not replace stays visible.
   if (taken && launchers.foreign) writeLaunchers({ env, installNode: node.node });
-  const details = [
+  const done = [
+    ...(launchers.dangling
+      ? [`${launchers.linked} led nowhere (${launchers.dangling}); it is the launcher's link now`]
+      : []),
     ...migration.removed.map((copy) =>
       copy.kind === "wrapper" && isSymbolicLink(copy.path)
         ? `replaced with a link to ${launchers.launcher} (backup in ${backup}): ${describeInstall(copy)}`
         : `removed (backup in ${backup}): ${describeInstall(copy)}`,
     ),
-    ...(migration.left.length
-      ? [
-          `other installs left in place; back them up and remove them with:`,
-          ...leftLines(migration.left).flatMap((line) => line.split("\n")),
-        ]
-      : []),
   ];
-  // The proof: `workit --version` as a new login shell resolves it (no npx cache dir).
-  const seen = (deps.pathWorkit ?? (() => pathResolvedWorkit(env)))();
-  if (seen.version !== cli.latest) {
-    const listing = listInstalls(env).map(
-      (install) => `  ${describeInstallAt(install, launchers.linked)}`,
-    );
-    const onPath = path.dirname(launchers.linked);
+  /** The copies that stay, with the removals a new terminal survives. */
+  const others = (next: PathPlan): string[] => {
+    if (!migration.left.length) return [];
+    const why = next.stay
+      ? [
+          `the other installs stay: ${next.stay}`,
+          ...(next.removals.length || !next.fix
+            ? []
+            : ["run `workit upgrade` again after the fix to remove them"]),
+        ]
+      : [];
+    return [
+      ...why,
+      ...(next.removals.length
+        ? [
+            `other installs left in place; back them up and remove them with:`,
+            ...leftLines(next.removals).flatMap((line) => line.split("\n")),
+          ]
+        : []),
+    ];
+  };
+  // The proof: `workit --version` here (no npx cache dir), then in a new terminal.
+  const here = (deps.pathWorkit ?? (() => pathResolvedWorkit(env)))();
+  const loginEnv = loginDirs && withPath(env, loginDirs);
+  const later =
+    loginEnv && !deps.pathWorkit && here.version === cli.latest
+      ? { env: loginEnv, seen: pathResolvedWorkit(loginEnv) }
+      : null;
+  const { seen, env: view } = later ?? { env, seen: here };
+  const installs = listInstalls(view);
+  // A file of the person's own may print any version: it is never the new command.
+  const foreign = installs.some((one) => one.path === seen.path && isForeignFile(one));
+  if (seen.version !== cli.latest || foreign) {
+    const listing = installs.map((install) => `  ${describeInstallAt(install, launchers.linked)}`);
+    const next = plan(migration.left, seen.path);
     const missed = fail(
       seen.path
-        ? `installed ${cli.latest} under ${cli.root}, but PATH runs ${seen.path} (${seen.version ?? seen.error ?? "unknown"}), not ${cli.latest}; \`workit\` does not reach the owned install until the fix below runs`
-        : `installed ${cli.latest} under ${cli.root}, but ${seen.error ?? "no workit on PATH"}; put ${onPath} first on PATH (in your shell profile too)`,
-      [`workit installs (which -a order, then other prefixes):`, ...listing, ...details],
-      pathFix(seen.path, {
-        ...launchers,
-        backup,
-        left: migration.left,
-        onPath: persistentPath(env).some((dir) => realpathOr(dir) === realpathOr(onPath)),
-      }),
+        ? `installed ${cli.latest} under ${cli.root}, but ${later ? "a new terminal" : "PATH"} runs ${seen.path} (${foreign ? "a file of your own" : (seen.version ?? seen.error ?? "unknown")}), not ${cli.latest}; \`workit\` does not reach the owned install until the fix below runs`
+        : later
+          ? `installed ${cli.latest} under ${cli.root}, but ${folder} is on PATH in this terminal only; run the fix below, then ${lineCounts(env)}`
+          : `installed ${cli.latest} under ${cli.root}, but ${seen.error ?? "no workit on PATH"}; put ${folder} first on PATH (in your shell profile too)`,
+      [
+        `workit installs (which -a order, then other prefixes):`,
+        ...listing,
+        ...done,
+        ...others(next),
+      ],
+      next.fix ?? undefined,
     );
     return alone ? missed : { ...missed, status: "updated" };
   }
@@ -830,6 +838,10 @@ const applyCli = async (
     host: "cli",
     status: "updated",
     reason: cli.install ? `${cli.installed} -> ${cli.latest}` : `owned install ${cli.latest}`,
-    details: [`PATH runs ${seen.path} (workit ${seen.version})`, ...details],
+    details: [
+      `PATH runs ${seen.path} (workit ${seen.version})`,
+      ...done,
+      ...others(plan(migration.left)),
+    ],
   };
 };

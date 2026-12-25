@@ -20,7 +20,7 @@ type Env = NodeJS.ProcessEnv;
  * The per-user XDG base for `kind` (the parent of Workit's own dir there),
  * from the one resolver: Workit's own overrides are not the shell's.
  */
-const xdgBase = (kind: "data" | "config", env: Env, platform: NodeJS.Platform): string =>
+export const xdgBase = (kind: "data" | "config", env: Env, platform: NodeJS.Platform): string =>
   path.dirname(
     workitDir(kind, { ...env, WORKIT_CONFIG: undefined, WORKIT_CONFIG_DIR: undefined }, platform),
   );

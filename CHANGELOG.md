@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - What you said you will do yourself is not asked again: it leaves **Needs you**, and the agent is told once not to list it. The agent says so with a line in its answer, or you run `workit catch-up --user-does <id>`; `--due 2027-01-31` (or `3d`, `friday`) brings it back once, shortly before. When a list names the same command or path as something you answered or do yourself, or brings it again in the same words, the agent hears it with your next message and can close the repeat; until then you see it (#1396)
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
 - A new changelog entry no longer lands in a version that is already released when a forge merges it beside a changelog roll: `workit pr merge` brings the branch up to date first, and `workit git rebase`, `workit git merge` and `workit stack sync` keep it in place without the merge driver installed. The driver keeps every entry, also two with the same first line, and leaves a conflict where it is not sure (#1398)
+- `workit ci wait --head <sha>` ends at once when the PR is at another head, with exit code 3 and both heads named, and no longer holds back a wait for the PR's real head; `workit stack land` stops within about a minute in the same case (#1384)
+- `workit upgrade` removes an old npm copy only when `workit` in a new terminal is then the new command: a file of your own at `~/.local/bin/workit` stays and is named, and a folder that is on PATH in this terminal only counts as not on PATH, with the line that adds it for good (#1389)
+- `workit help finding resolve` names the keys of its payload with an example; the start of a finding's id is enough
 
 ## [4.2.0] - 2026-12-25
 

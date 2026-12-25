@@ -636,7 +636,7 @@ type PrReadiness = ReadyHead | Exclude<Readiness, { state: "ready" }>;
 export function prReadiness(
   doc: Pick<PrStatusDoc, "checks" | "mergeState"> & { head: { sha: string } },
   options: {
-    /** The head the wait is for (ci wait --head); a moved head waits. */
+    /** The head the wait is for (ci wait --head); another head reads waiting, and the wait ends on it. */
     head?: string | null;
     grace?: boolean;
     anyPending?: boolean;
@@ -723,6 +723,25 @@ export function waitVerdict(
     ...(options.expectedMissing ? { expectedMissing: options.expectedMissing } : {}),
   });
   return { state: verdict.state, reason: verdict.reason };
+}
+
+/** How long the forge may still report the head before a push. */
+export const PUSH_LAG_MS = 60_000;
+
+/**
+ * Whether the PR's reported `now` may be only the head from before the push of
+ * `head` (#1384): this checkout last saw the branch at `head` on the remote and
+ * holds `now`, or it has no tracking ref (a fork) and cannot tell. Another tip
+ * there, or a commit nobody here made, is a newer head: no check of `head` is
+ * left to wait for.
+ */
+export function pushLags(
+  cwd: string,
+  target: { remote: string; branch: string; head: string; now: string },
+): boolean {
+  const { remote, branch, head, now } = target;
+  const pushed = resolveRef(cwd, `refs/remotes/${remote}/${branch}`);
+  return pushed === null || (pushed.startsWith(head) && hasCommit(cwd, now));
 }
 
 /**
