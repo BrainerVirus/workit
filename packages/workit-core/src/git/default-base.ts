@@ -77,13 +77,14 @@ const shorten = (table: RefTable, full: string): string => {
  * Every ref and origin's HEAD target from one `git for-each-ref` (the
  * candidates were probed one spawn each: #284 N6). Read fresh on every call:
  * refs move during a workit call. Null when git refuses (a ref naming a
- * missing object makes for-each-ref fatal), so the caller probes instead.
+ * missing object makes for-each-ref fatal, or crash), so the caller probes instead.
  */
 function refTable(cwd: string): RefTable | null {
-  const run = askGit(cwd, [
-    "for-each-ref",
-    "--format=%(refname)%00%(objecttype)%00%(*objecttype)%00%(symref)",
-  ]);
+  const run = askGit(
+    cwd,
+    ["for-each-ref", "--format=%(refname)%00%(objecttype)%00%(*objecttype)%00%(symref)"],
+    { mayCrash: true },
+  );
   if (!run.ok) return null;
   const refs = new Map<string, boolean>();
   let target: string | null = null;

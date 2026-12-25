@@ -53,7 +53,12 @@ export type GitOptions = {
   maxBuffer?: number;
   /** A stop here says nothing of git itself (a server, a view's own short limit): only the caller hears of it. */
   mayStop?: boolean;
+  /** Git crashes by itself on some broken repositories, each time: a refusal here, as the caller asks another way. */
+  mayCrash?: boolean;
 };
+
+/** The signals of a program that crashed, not of one that somebody ended. */
+const CRASHES: ReadonlySet<string | null> = new Set(["SIGABRT", "SIGSEGV", "SIGBUS"]);
 
 /** Tests swap these to count time instead of spending it. */
 export const gitSeam = {
@@ -176,7 +181,8 @@ function spawned(
   if (held) held.left -= gitSeam.now() - at;
   const error: NodeJS.ErrnoException | undefined = run.error;
   // An output past maxBuffer is ended with a signal too: that one has an error of its own.
-  const killedBy = error ? null : run.signal;
+  const crashed = options.mayCrash === true && CRASHES.has(run.signal);
+  const killedBy = error || crashed ? null : run.signal;
   if (error?.code === "ETIMEDOUT" || killedBy) {
     const printed = [run.stdout, run.stderr].map((text) => String(text ?? "")).filter(Boolean);
     return stop(args, ms, { ...options, killedBy, printed: printed.join("\n") });

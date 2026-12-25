@@ -6,6 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { forgetGitDirs, gitDirs, originUrl } from "@/packages/workit-core/src/git/facts";
+import { defaultBase } from "@/packages/workit-core/src/git/default-base";
 import { gitBranch, gitError } from "@/packages/workit-core/src/git/ops";
 import { currentBranch, remoteNames, resolveRef } from "@/packages/workit-core/src/git/rev";
 import {
@@ -73,6 +74,17 @@ test("Given a stopped call, When its words are read, Then they name the subcomma
   expect(() => remoteNames("/")).toThrow(
     "git did not answer in time (`git remote` was stopped after 20 s); the computer or the disk may be busy",
   );
+});
+
+test("Given a repository on which git itself crashes when it opens what each ref names, When the default base is read, Then it is asked ref by ref; a git that somebody ended is not", () => {
+  const cwd = repo();
+  // The listing that opens each object, not the ones of names alone.
+  const opensNone = (args: string[]) => !args.some((arg) => arg.includes("objecttype"));
+  killGit("SIGABRT", opensNone);
+  expect(defaultBase(cwd)).toBe("main");
+  restoreGit();
+  killGit("SIGTERM", opensNone);
+  expect(() => defaultBase(cwd)).toThrow(GitStopped);
 });
 
 test("Given a flow that changes the repository, When its change is stopped, Then the flow gets a failed step to clean up after; a stopped read ends it", () => {
