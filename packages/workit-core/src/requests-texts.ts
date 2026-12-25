@@ -7,9 +7,9 @@
 //   <host>.unread    why the last session on a host is not read
 //   store            the repository's store: when that is gone, so are the words
 // A new file has an end from the start: `.open` comes last, once the row stands.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { writeFileAtomic } from "./core/safe-write";
 import { folderSlug, stateDir } from "./core/workit-paths.mjs";
 import { resolveStore } from "./store/paths";
 
@@ -61,8 +61,10 @@ const isOver = (file: string): boolean => {
 
 const writeOwn = (file: string, text: string): void => {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  // Whole or not at all: another process may read it now.
-  writeFileAtomic(file, text, 0o600);
+  // Whole or not at all: another process may read it now. The state dir may be behind a symlink.
+  const half = `${file}.${randomUUID()}.tmp`;
+  fs.writeFileSync(half, text, { mode: 0o600, flag: "wx" });
+  fs.renameSync(half, file);
   begin(file);
 };
 

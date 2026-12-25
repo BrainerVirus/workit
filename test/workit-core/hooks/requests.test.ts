@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -681,3 +682,15 @@ test("Given a message read again after its request row and before its read row, 
   takeRequests(input, message, answer);
   expect(requests(cwd).map(({ words }) => words)).toEqual(["add a dark mode toggle"]);
 });
+
+test.skipIf(process.platform === "win32")(
+  "Given a state dir behind a symlink, as every temp dir on macOS is, Then messages are kept",
+  () => {
+    const link = path.join(temp(), "state");
+    symlinkSync(process.env.WORKIT_STATE_DIR!, link);
+    process.env.WORKIT_STATE_DIR = link;
+    const cwd = repo();
+    says(cwd, "add a menu", 'Asked: "add a menu"');
+    expect(requests(cwd).map(({ words }) => words)).toEqual(["add a menu"]);
+  },
+);
