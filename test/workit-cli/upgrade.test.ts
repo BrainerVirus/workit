@@ -252,6 +252,7 @@ test("Given a CLI in a fnm prefix and no terminal, When `workit upgrade --cli` a
     let output = "";
     const deps = {
       ...cliDeps(f, { pathVersion: "2.1.0" }),
+      env: { PATH: path.join(f.home, ".local/bin") },
       out: { write: (text: string) => void (output += text) },
     };
     expect(await runUpgradeCommand(["--hosts=none", "--cli", "--apply", "--confirm"], deps)).toBe(

@@ -47,6 +47,13 @@ const backupOf = (backup: string, copy: MigrationCopy, index: number): string =>
 const relinks = (copy: MigrationCopy, linked: string, platform: NodeJS.Platform): boolean =>
   copy.path === linked || (copy.kind === "wrapper" && platform !== "win32");
 
+/** Whether `file` leads into the npm or volta package `copy` holds. */
+export const npmPackageHolds = (copy: FoundInstall, file: string | null): boolean => {
+  if (copy.kind === "wrapper" || !copy.packageDir || !file) return false;
+  const into = path.relative(realpathOr(copy.packageDir), realpathOr(file));
+  return !into.startsWith("..") && !path.isAbsolute(into);
+};
+
 /** The package dir an install's files live in, compared by realpath. */
 const packageKey = (dir: string | null): string | null => (dir ? realpathOr(dir) : null);
 
@@ -58,8 +65,16 @@ const wrapperPackage = (copy: MigrationCopy): string | null =>
 export const removalCommand = (
   copy: MigrationCopy,
   index: number,
-  context: { backup: string; launcher: string; linked: string; platform?: NodeJS.Platform },
+  context: {
+    backup: string;
+    launcher: string;
+    linked: string;
+    platform?: NodeJS.Platform;
+    /** The copies found with it: a wrapper that still runs this one keeps it. */
+    copies?: readonly MigrationCopy[];
+  },
 ): string => {
+  const platform = context.platform ?? process.platform;
   const target = backupOf(context.backup, copy, index);
   // It ends on what the backup holds: mv and cp say nothing.
   const line = (work: string) =>
@@ -68,14 +83,26 @@ export const removalCommand = (
       context.platform,
     );
   // What PATH finds where the launcher belongs becomes a link to the launcher.
-  const relink = relinks(copy, context.linked, context.platform ?? process.platform)
-    ? ` && ln -sf ${shellQuote(context.launcher)} ${shellQuote(copy.path)}`
-    : "";
+  const place = relinks(copy, context.linked, platform)
+    ? copy.path
+    : npmPackageHolds(copy, context.linked)
+      ? context.linked
+      : null;
+  const relink = place ? ` && ln -sf ${shellQuote(context.launcher)} ${shellQuote(place)}` : "";
   if (copy.kind === "wrapper")
     return line(
       `mv ${shellQuote(copy.path)} ${shellQuote(path.join(target, path.basename(copy.path)))}${relink}`,
     );
-  const keep = `cp -R ${shellQuote(copy.packageDir ?? copy.realpath)} ${shellQuote(path.join(target, "package"))}`;
+  // Its wrapper goes first; while that one is not replaced, this line stops here.
+  const free = (context.copies ?? [])
+    .filter((one) => one.kind === "wrapper" && npmPackageHolds(copy, one.runs))
+    .map((one) =>
+      platform === "win32"
+        ? `test ! -e ${shellQuote(one.path)} && `
+        : `cmp -s ${shellQuote(one.path)} ${shellQuote(context.launcher)} && `,
+    )
+    .join("");
+  const keep = `${free}cp -R ${shellQuote(copy.packageDir ?? copy.realpath)} ${shellQuote(path.join(target, "package"))}`;
   return copy.kind === "volta"
     ? line(`${keep} && volta uninstall ${CLI_PACKAGE_NAME}${relink}`)
     : line(
@@ -112,19 +139,19 @@ export const migrateCopies = async (
 ): Promise<MigrationOutcome> => {
   const platform = context.platform ?? process.platform;
   const { launcher, linked } = ownedPaths(context.env, platform);
-  const where = { backup: context.backup, launcher, linked, platform };
+  const where = { backup: context.backup, launcher, linked, platform, copies };
   const outcome: MigrationOutcome = { removed: [], left: [], manifest: null };
+  const ordered = [...copies.entries()].toSorted(
+    ([, a], [, b]) => Number(b.kind === "wrapper") - Number(a.kind === "wrapper"),
+  );
   if (!context.remove) {
-    outcome.left = copies.map((copy, index) => ({
+    outcome.left = ordered.map(([index, copy]) => ({
       copy,
       command: removalCommand(copy, index, where),
     }));
     return outcome;
   }
   const record: Record<string, unknown>[] = [];
-  const ordered = [...copies.entries()].toSorted(
-    ([, a], [, b]) => Number(b.kind === "wrapper") - Number(a.kind === "wrapper"),
-  );
   const keptWrappers: MigrationCopy[] = [];
   for (const [index, copy] of ordered) {
     const command = removalCommand(copy, index, where);
@@ -204,7 +231,9 @@ export const migrateCopies = async (
 };
 
 /** The lines a report prints for copies left in place. */
-export const leftLines = (left: MigrationOutcome["left"]): string[] =>
+export const leftLines = (
+  left: readonly { copy: FoundInstall; command: string; error?: string }[],
+): string[] =>
   left.map(
     (entry) =>
       `${describeInstall(entry.copy)}${entry.error ? ` [not removed: ${entry.error}]` : ""}\n    ${entry.command}`,

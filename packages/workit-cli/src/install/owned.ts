@@ -4,7 +4,7 @@
 // leaves `current` (and so the launcher) on the previous version. Installers
 // may overlap: each stages under its own pid, and the move, the swap and the
 // cleanup run under one lock.
-import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
 import path from "node:path";
 import {
   chmodSync,
@@ -126,7 +126,7 @@ export const writeLaunchers = (context: {
   env: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   installNode: string;
-}): { launcher: string; linked: string; foreign: string | null } => {
+}): { launcher: string; linked: string; foreign: string | null; dangling?: string } => {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
   const content =
@@ -145,6 +145,12 @@ export const writeLaunchers = (context: {
     return { launcher: paths.launcher, linked: paths.linked, foreign: paths.linked };
   if (existing?.isSymbolicLink() && readlinkSync(paths.linked) === paths.launcher)
     return { launcher: paths.launcher, linked: paths.linked, foreign: null };
+  if (existing?.isSymbolicLink() && !existsSync(paths.linked)) {
+    // It leads nowhere: nothing runs there, and nothing of the person's own is lost.
+    const dangling = readlinkSync(paths.linked);
+    linkLauncher(paths.launcher, paths.linked);
+    return { launcher: paths.launcher, linked: paths.linked, foreign: null, dangling };
+  }
   if (existing?.isSymbolicLink() && realpathOr(paths.linked) !== realpathOr(paths.launcher))
     // A link to another workit (an npm global bin): a copy for migration to record.
     return { launcher: paths.launcher, linked: paths.linked, foreign: paths.linked };
