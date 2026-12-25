@@ -321,7 +321,9 @@ const HOOK_ENTRIES = [
 // alone, core run is 797,970 B; the ceiling is that plus 2 KiB.
 // The mask tells a value from a word that describes (2026-12-25, Bun 1.4.5): its rule and the describing
 // words of three languages (forge/redact.ts) take core run to 806,849 B (+8,879 B). The ceiling is that plus 2 KiB.
-const BUDGET = 808_897;
+// The facts of the recap (2026-12-25, Bun 1.4.5): what was worked on last, here and in other repositories
+// (catch-up-elsewhere.ts), take core run to 810,481 B (+3,632 B). The ceiling is that plus 2 KiB.
+const BUDGET = 812_529;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

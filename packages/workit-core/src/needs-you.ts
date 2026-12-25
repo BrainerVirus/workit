@@ -53,6 +53,22 @@ export type Asks = {
   done: OpenAsk[];
 };
 
+/** The rows of one answer are written one after the other, no further apart than this. */
+const TOGETHER_MS = 1000;
+/** The last asked first, so that a limit drops the oldest. What one answer asked keeps its order. */
+export const lastAskedFirst = (asks: readonly OpenAsk[]): OpenAsk[] => {
+  const lastAsked = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
+  const answers: OpenAsk[][] = [];
+  let before = Number.NEGATIVE_INFINITY;
+  for (const ask of asks.toSorted((a, b) => lastAsked(a).localeCompare(lastAsked(b)))) {
+    const at = Date.parse(lastAsked(ask));
+    if (at - before > TOGETHER_MS) answers.push([]);
+    answers.at(-1)?.push(ask);
+    before = at;
+  }
+  return answers.toReversed().flat();
+};
+
 /** What shows an ask and what `--done` takes: the start of its item. */
 export const shortId = (ask: Pick<OpenAsk, "item">): string => ask.item.slice(0, 6);
 

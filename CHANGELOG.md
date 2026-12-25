@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit catch-up --reopen <id>` also opens what `--done` closed
 - Questions that may be about one thing stand in one row of the catch-up, each with its id and words; `--done <id>` in your own terminal closes the row and lists what it closed
 - On OpenCode, the note about the model set on a spawn is no longer repeated in `claude-agent` sessions
+- After a compaction the agent gets facts: what was worked on last, the newest open questions first, its pull requests in other repositories, and, also outside git, which helpers and commands still run. An older next step is marked as old, and a row of the catch-up has at most six questions
 
 ## [4.1.0] - 2026-12-24
 
