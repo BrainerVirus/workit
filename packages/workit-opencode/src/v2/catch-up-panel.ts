@@ -11,6 +11,7 @@ import { watchNeeds } from "@workit-dev/core/src/catch-up-changes";
 import { runningChecks } from "@workit-dev/core/src/catch-up-checks";
 import {
   deedsFor,
+  type BarMemory,
   personTabs,
   type PanelDeed,
   type PersonRequest,
@@ -119,6 +120,8 @@ type Shown = Pick<Overview, "state" | "locale"> & {
   /** The session whose panel it is, and since when the person said that they are away. */
   here?: string;
   gone?: Gone;
+  /** What this session's small bar was sent last. */
+  memory?: BarMemory;
 };
 /** What `workit away` says; the caller reads it. */
 type Gone = { since: string; until: string | null } | null;
@@ -126,9 +129,9 @@ type Gone = { since: string; until: string | null } | null;
 /** What the message carries for the panel; undefined when that would be too much. */
 export const panelData = (
   root: string,
-  { state, locale, requests, here, gone }: Shown,
+  { state, locale, requests, here, gone, memory }: Shown,
 ): PanelData | undefined => {
-  const tabs = personTabs(root, state, { locale, requests, here, gone });
+  const tabs = personTabs(root, state, { locale, requests, here, gone, memory });
   if (!tabs) return undefined;
   const words = { ...(WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN), ...ORIGIN };
   return { workitCatchUp: { version: PANEL_VERSION, words, ...tabs } };
@@ -244,6 +247,14 @@ type Away = NonNullable<Overview["state"]["away"]>;
 export const createPanels = (root: string, gone: () => Gone = () => null) => {
   /** The absence that each session's panel tells of; null: it was asked for without one. */
   const shown = new Map<string, { away: Away | null; view: Overview["state"]["view"] }>();
+  const bars = new Map<string, BarMemory>();
+  /** `isFresh`: a new panel, whose bar begins again, but for what is new. */
+  const bar = (sessionID: string, isFresh: boolean): BarMemory => {
+    const last = bars.get(sessionID);
+    const memory = last && !isFresh ? last : { seen: last?.seen ?? null, bar: new Set<string>() };
+    bars.set(sessionID, memory);
+    return memory;
+  };
   const read = (sessionID: string, last?: { away: Away | null; view: Overview["state"]["view"] }) =>
     readCatchUp(root, {
       session: last?.view === "repository" ? null : sessionID,
@@ -254,6 +265,7 @@ export const createPanels = (root: string, gone: () => Gone = () => null) => {
     });
   return {
     sessions: () => shown.keys(),
+    bar,
     /** The message with it was sent. */
     sent: (sessionID: string, { state: { away, view } }: Pick<Overview, "state">): void =>
       void shown.set(sessionID, { away, view }),
@@ -269,7 +281,13 @@ export const createPanels = (root: string, gone: () => Gone = () => null) => {
       const state = last ? { ...found.value, away: last.away } : found.value;
       if (!last) shown.set(sessionID, { away: state.away, view: state.view });
       return (
-        panelData(root, { state, locale: configuredLocale(), here: sessionID, gone: gone() }) ?? {}
+        panelData(root, {
+          state,
+          locale: configuredLocale(),
+          here: sessionID,
+          gone: gone(),
+          memory: bar(sessionID, !last),
+        }) ?? {}
       );
     },
     /** As `--reopen`, `--done` and `--user-does` do; false: the panel offers that for this item no more, or it cannot be written. */

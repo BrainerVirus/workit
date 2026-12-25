@@ -486,7 +486,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
-      const panel = overview && panelData(root, { ...overview, here: sessionID, gone: readAway() });
+      const panel =
+        overview &&
+        panelData(root, {
+          ...overview,
+          here: sessionID,
+          gone: readAway(),
+          memory: shownPanels.bar(sessionID, true),
+        });
       if (overview && panel) shownPanels.sent(sessionID, overview);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);

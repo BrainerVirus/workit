@@ -3670,6 +3670,40 @@ test("Given a small bar that rests, When something new comes, Then it is told at
   await staysAtRest(host);
 });
 
+test("Given more questions than the small bar takes, When a new one comes, Then it is told at once, stays among the texts, and an older one is never told as new", async () => {
+  const ask = (nth: number) => ({
+    item: `${nth}`.padStart(12, "a"),
+    text: `Question ${nth}?`,
+    via: "list",
+  });
+  const memory = { seen: null, bar: new Set<string>() };
+  const send = (...ids: number[]) =>
+    panelData(root, {
+      state: { ...FULL, ...NONE, needsYou: ids.map(ask) } as unknown as CatchUp,
+      locale: "en",
+      here: "ses_a",
+      memory,
+    })!;
+  const bar = (data: ReturnType<typeof send>) =>
+    data.workitCatchUp.tabs[0].roll.map(({ text }) => text.match(/\d/u)![0]).join("");
+  const host = small(send(1, 2, 3, 4, 5, 6));
+  for (let nth = 0; nth < 7; nth += 1) host.pass(4.1);
+  await settle(host);
+  expect(rolls(host)[1]).toBe("Question 1?");
+  const next = send(1, 2, 3, 4, 5, 6, 7);
+  expect(bar(next)).toBe("123457");
+  await turn(host, next);
+  expect(rolls(host)[1]).toBe("Question 7?");
+  host.pass(4.1);
+  await staysAtRest(host);
+  // For another window, and when one is answered or one more comes.
+  expect(bar(send(1, 2, 3, 4, 5, 6, 7))).toBe("123457");
+  expect(bar(send(1, 3, 4, 5, 6, 7))).toBe("13457");
+  expect(bar(send(1, 3, 4, 5, 6, 7, 8))).toBe("134578");
+  // Without a last send it is the first five.
+  expect(bar(dataOf({ ...NONE, needsYou: [1, 2, 3, 4, 5, 6, 7].map(ask) }))).toBe("12345");
+});
+
 test("Given a small bar that rests, When something comes while nobody looks or the pointer is on it, Then it stands, and tells it afterwards", async () => {
   for (const [stop, start] of [
     ["window-active", "window-active"],

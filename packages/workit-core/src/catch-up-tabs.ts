@@ -660,8 +660,29 @@ const orNothing = (
     ? [{ id: "nothing", sign: "done", text, quiet: true }]
     : [];
 
-const rolled = (items: readonly PanelItem[], max: number): PanelTab["roll"] =>
-  items.slice(0, max).map(({ id, sign, text, note, meta }) => {
+/** What a session's small bar was sent last: all there was, and the texts in it; by tab and item. */
+export type BarMemory = { seen: ReadonlySet<string> | null; bar: ReadonlySet<string> };
+
+/**
+ * The first `max`, and in any case what is new since the last send. That one stays while it
+ * is there: a text that left and came again would be told as new.
+ */
+const forBar = (
+  tab: string,
+  items: readonly PanelItem[],
+  max: number,
+  last?: BarMemory,
+): PanelItem[] => {
+  const keyOf = ({ id }: PanelItem) => `${tab}:${id}`;
+  const stays = (item: PanelItem): boolean =>
+    last?.bar.has(keyOf(item)) === true || last?.seen?.has(keyOf(item)) === false;
+  const chosen = new Set(items.filter(stays));
+  for (const item of items) if (chosen.size < max) chosen.add(item);
+  return items.filter((item) => chosen.has(item));
+};
+
+const rolled = (items: readonly PanelItem[]): PanelTab["roll"] =>
+  items.map(({ id, sign, text, note, meta }) => {
     const more = [meta && `, ${meta}`, sign === "bad" && note && `. ${note}`];
     return { item: id, text: plain([text, ...more].filter(Boolean).join(""), ROLL_LETTERS) };
   });
@@ -744,13 +765,15 @@ type Options = {
   here?: string;
   /** The person said that they are away: since when, and until when. */
   gone?: { since: string; until: string | null } | null;
+  /** Of this session's last send; what is sent now is written into it. */
+  memory?: BarMemory;
 };
 
 /** The catch-up in tabs; null when it cannot be made small enough. */
 export const personTabs = (
   cwd: string,
   state: CatchUp,
-  { locale, requests, here, gone }: Options,
+  { locale, requests, here, gone, memory }: Options,
 ): PersonTabs | null => {
   const words = wordsFor(locale);
   const own = WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN;
@@ -778,7 +801,7 @@ export const personTabs = (
       count: String(all.length || ""),
       none: own.none[id],
       items,
-      roll: rolled(all, MAX_ROLL[id]),
+      roll: rolled(forBar(id, all, MAX_ROLL[id], memory)),
     });
     // No command and no id in what the person reads here: those are for the agent.
     const others = elsewhereLine(state, words);
@@ -817,7 +840,19 @@ export const personTabs = (
           : newsTab,
       ],
     };
-    if (Buffer.byteLength(JSON.stringify(data)) <= MAX_PANEL_BYTES) return data;
+    if (Buffer.byteLength(JSON.stringify(data)) > MAX_PANEL_BYTES) continue;
+    if (memory) {
+      const all = { needs, now, news };
+      memory.seen = new Set(
+        Object.entries(all).flatMap(([id, items]) => items.map((item) => `${id}:${item.id}`)),
+      );
+      memory.bar = new Set(
+        data.tabs.flatMap(({ id, roll }) =>
+          roll.flatMap(({ item }) => item ?? []).map((item) => `${id}:${item}`),
+        ),
+      );
+    }
+    return data;
   }
   return null;
 };
