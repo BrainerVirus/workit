@@ -52,7 +52,7 @@ const notedList = ({ noted, orders }: CatchUp): string[] => [
         'Noted at a compaction, not confirmed. Not true or done: --done <id>. True: workit ledger decision "[user] …", with its id.',
         ...noted.map(
           (note) =>
-            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}${note.ofHelpers ? "  (an order to helpers, not your rule)" : ""}`,
+            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}${note.ofHelpers ? "  (from a helper's session, not told as your rule)" : ""}`,
         ),
       ]
     : ["Noted at a compaction: nothing"]),

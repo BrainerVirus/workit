@@ -28,7 +28,6 @@ import {
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
 import { questionKey, twinsOf } from "./hooks/needs-likeness";
-import { askKey } from "./hooks/needs-reader";
 import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
@@ -151,7 +150,7 @@ export type CatchUp = {
   ready: { pr: number; branch: string; title: string }[];
   /** What is begun and has not landed, newest first: open PRs and worktrees. */
   open: OpenPiece[];
-  /** Rules that the person confirmed: a standing order with the id of a noted one. */
+  /** The person's: a standing order with the id of a rule they confirmed, or marked `[user]`. */
   rules: Note[];
   /** Orders to the helpers that are still at work: of a lead, never a rule of the person. */
   orders: Note[];
@@ -162,7 +161,7 @@ export type CatchUp = {
   /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
   noted: (KeptNote & {
     isNew: boolean;
-    /** A rule that a helper's session noted, or in the words of an order to helpers. */
+    /** A rule that a helper's session noted. In the words of an order it still counts: a lead passes the person's on. */
     ofHelpers: boolean;
   })[];
   /** What the ledger says of the PRs of that time, whichever session's; for links. */
@@ -536,7 +535,8 @@ const confirmedIn = (notes: readonly StoredRow[]): ReadonlySet<string> => {
 
 /**
  * What is left of the orders: not cleared, and of a fanout with a piece that is not
- * over. One that names a rule the person confirmed is theirs, and outlives the fanout.
+ * over. One that names a rule the person confirmed, or is marked `[user]`, is theirs
+ * and outlives the fanout: better an order too many than a rule of theirs gone.
  */
 const ordersIn = (
   rows: readonly StoredRow[],
@@ -560,6 +560,7 @@ const ordersIn = (
       );
   }
   const isRule = ({ what }: StoredRow): boolean =>
+    /\[user\]/i.test(str(what) ?? "") ||
     (str(what)?.match(/\b[0-9a-f]{6}\b/g) ?? []).some((id) => confirmed.has(id));
   // Two fanouts may have the same order.
   const once = (orders: readonly StoredRow[]): Note[] => [
@@ -769,9 +770,6 @@ const build = (
     ...live.flatMap((each) => (each.kind === "check" ? [{ from: ms(each.since), to: now }] : [])),
   ];
   const work = absence && workIn(ends, absence, busy, stops);
-  const ordered = new Set(
-    rows.flatMap((row) => (row.type === "standing" ? [askKey(str(row.what) ?? "")] : [])),
-  );
   return redactDeep<CatchUp>({
     view: session ? "session" : "repository",
     session,
@@ -858,9 +856,7 @@ const build = (
         text: redactProse(note.text),
         why: prose(note.why),
         isNew: here === null ? counted(note.at) : isNew(note.at),
-        ofHelpers:
-          note.kind === "rule" &&
-          (note.session !== (lead ?? note.session) || ordered.has(askKey(note.text))),
+        ofHelpers: note.kind === "rule" && note.session !== (lead ?? note.session),
       }))
       .toReversed(),
     decisions: rows

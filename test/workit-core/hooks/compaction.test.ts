@@ -751,26 +751,39 @@ test("Given orders to helpers, a helper whose own session was compacted, and row
   const helper = `${LEAD}:implementer-abc123`;
   note("Paint only the hull.", helper);
   note("The mast is hollow.", helper, "lesson");
-  note("no push", LEAD);
+  // The person's own, which the lead passed on; and one that an older version marked as theirs.
+  note("Answer me in Spanish.", LEAD);
+  order("Answer me in Spanish.", 6 * HOUR);
+  piece(cwd, { type: "standing", fanout: "over", what: "[user] No emojis." }, 8 * HOUR);
   note("Never work on a Friday.", LEAD);
   const item = note("Ask before a rename.", LEAD);
   order(`Ask before a rename (${item.slice(0, 6)}).`, 6 * HOUR);
   confirmNotes(cwd, actor, [`Ask before a rename (${item.slice(0, 6)}).`], "user");
 
   const { text } = recapAfterCompaction(input(cwd));
-  expect(under(text, "rules")).toEqual([`Ask before a rename (${item.slice(0, 6)}).`]);
+  expect(under(text, "rules")).toEqual([
+    `Ask before a rename (${item.slice(0, 6)}).`,
+    "[user] No emojis.",
+  ]);
   const notes = under(text, "noted at a compaction, not confirmed by the user").join("\n");
   expect(notes).toContain("Never work on a Friday.");
+  expect(notes).toContain("Answer me in Spanish.");
   expect(notes).toContain("The mast is hollow.");
   expect(text).not.toMatch(/push|changelog|Paint only/iu);
   const known = compactionRequest(input(cwd)) ?? "";
   expect(known).toContain('rule: "Never work on a Friday."');
+  expect(known).toContain('rule: "Answer me in Spanish."');
+  expect(known).toContain('rule: "[user] No emojis."');
   expect(known).not.toMatch(/"no push|changelog|Paint only/iu);
 
   const state = stateOf(cwd);
-  expect(state.orders.map((each) => each.text)).toEqual(["Do not edit the changelog.", "No push."]);
+  expect(state.orders.map((each) => each.text)).toEqual([
+    "Answer me in Spanish.",
+    "Do not edit the changelog.",
+    "No push.",
+  ]);
   expect(state.noted.map((each) => each.text)).toEqual(
-    expect.arrayContaining(["Paint only the hull.", "no push"]),
+    expect.arrayContaining(["Paint only the hull.", "Answer me in Spanish."]),
   );
 });
 

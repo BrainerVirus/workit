@@ -148,7 +148,7 @@ what you or a decision recorded, and says that it was noted at a compaction and 
 
 - `workit catch-up` shows under **Noted** how many there are, and the newest ones since you
   were last here with their ids. `workit catch-up --noted` lists all of them, and the orders to helpers at work,
-  which the agent is never told as rules of yours.
+  which the agent is not told as rules of yours, unless one is marked `[user]`.
 - `workit catch-up --done <id>` drops one, and the same words do not come back.
 - A decision or a standing order that names its id takes its place:
   `workit ledger decision "<what>" --why "<why>" --ref <id>`. Only one that says it is yours,
@@ -184,7 +184,8 @@ model whose window is 275,000 tokens or more.
 
 Workit does it by itself, because a smaller session gives quicker and cheaper answers. It keeps as much as OpenCode's own
 compaction, not more; nothing you see goes away. Short lines tell you when, how much, and how to change it. What you
-type meanwhile waits and is answered right after it; what you type before it began goes first, and there is no break.
+type meanwhile waits and is answered right after it; the short lines may then show late, with the message after your
+next one. What you type before it began goes first, and there is no break.
 
 - `workit breaks --set ask`: only one line says that it is a good moment, once per moment, and you type `/compact`.
 - `workit breaks --set off`: nothing. OpenCode still compacts a session that is full.
