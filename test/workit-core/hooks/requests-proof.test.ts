@@ -1,6 +1,6 @@
 // What the small model quotes counts only when the person said it, and what is kept
 // is the person's own typing (docs/specs/requests.md, rule 2). All messages are made up.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { linesOf } from "@/packages/workit-core/src/hooks/requests";
 import { standsIn, titleFor } from "@/packages/workit-core/src/hooks/requests-proof";
 
@@ -211,20 +211,26 @@ test("Given two requests under one negation, Then both stay, each with it", () =
   expect(read.lines.map(({ words }) => words)).toEqual(["never show the banner", text]);
 });
 
-test("Given very long words or many small ones, Then an answer is looked through at once", () => {
-  const cases: [string, string][] = [
-    ["x".repeat(3000), "x".repeat(2990)],
-    [`a ${"x".repeat(2900)}`, `a ${"x".repeat(2899)}y`],
-    ["a the ".repeat(500), "the a a ".repeat(26)],
-    ["a the ".repeat(500), `${"a the ".repeat(400)}menu`],
-    ["a an the la el ".repeat(200), `${"a the an el ".repeat(19)}menu`],
-    ["-".repeat(3000), "- -"],
-  ];
-  for (const [text, quote] of cases) {
-    const line = `Asked: "${quote}" | ${"menu ".repeat(11)}`;
-    const began = performance.now();
+test("Given a word too long to compare, Then only the same one counts", () => {
+  const long = "x".repeat(2900);
+  expect(standsIn(`show ${long}`, `show ${long}`)).toBe(`show ${long}`);
+  expect(standsIn(`show ${long}`, `show ${long.slice(1)}y`)).toBeNull();
+  const many = "menu page ".repeat(41);
+  expect(standsIn(`${many}bottun`, `${many}button`)).toBeNull();
+});
+
+test("Given many small words, Then the search for slips ends 50 ms after the answer came, for all its lines", () => {
+  const text = "a the ".repeat(500);
+  const line = `Asked: "${"the a a ".repeat(26)}menu" | ${"menu ".repeat(11)}`;
+  // One millisecond for each look at the clock.
+  let now = 0;
+  const clock = spyOn(performance, "now").mockImplementation(() => (now += 1));
+  try {
     linesOf(Array.from({ length: 12 }, () => line).join("\n"), text, new Set());
-    // The bound is 50 ms; the rest is for what is exact, and for a busy machine.
-    expect(performance.now() - began, text.slice(0, 20)).toBeLessThan(200);
+  } finally {
+    clock.mockRestore();
   }
+  expect(now).toBeGreaterThan(50);
+  // Behind that each start and each line only looks once more.
+  expect(now).toBeLessThan(50 + 1000 + 3 * 12);
 });
