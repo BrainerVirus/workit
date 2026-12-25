@@ -5,36 +5,43 @@
 const R = "[REDACTED]";
 
 // Token formats that are secrets wherever they appear.
-const TOKEN_PATTERNS: readonly RegExp[] = [
+export const TOKEN_FORMS: readonly (readonly [kind: string, form: RegExp])[] = [
   // GitHub tokens (classic, fine-grained, app, OAuth, refresh).
-  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/gu,
+  ["a GitHub token", /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/gu],
   // GitLab tokens, by every prefix GitLab documents
   // (https://docs.gitlab.com/security/tokens/#token-prefixes) and only those:
   // a bare `gl…-` also matches words such as `global-setup-teardown-hook`.
-  /\b(?:glpat|gloas|gldt|glrtr|glrt|glcbt|glptt|glft|glimt|glagent|glwt|glsoat|glffct)-[A-Za-z0-9_-]{20,}/gu,
+  [
+    "a GitLab token",
+    /\b(?:glpat|gloas|gldt|glrtr|glrt|glcbt|glptt|glft|glimt|glagent|glwt|glsoat|glffct)-[A-Za-z0-9_-]{20,}/gu,
+  ],
   // GitLab's session cookie.
-  /\b_gitlab_session=[A-Za-z0-9%_-]{16,}/gu,
-  /\bnpm_[A-Za-z0-9]{30,}/gu,
+  ["a GitLab session", /\b_gitlab_session=[A-Za-z0-9%_-]{16,}/gu],
+  ["an npm token", /\bnpm_[A-Za-z0-9]{30,}/gu],
   // YouTrack and Hub permanent tokens: `perm:user.name.secret`, `perm-….….…`.
-  /\bperm[:-][A-Za-z0-9+/=_-]{2,}\.[A-Za-z0-9+/=_-]{2,}\.[A-Za-z0-9+/=_-]{10,}/gu,
+  [
+    "a YouTrack token",
+    /\bperm[:-][A-Za-z0-9+/=_-]{2,}\.[A-Za-z0-9+/=_-]{2,}\.[A-Za-z0-9+/=_-]{10,}/gu,
+  ],
   // SonarQube: user, project and global analysis tokens.
-  /\bsq[upa]_[0-9a-f]{40}/gu,
-  /\bhf_[A-Za-z0-9]{30,}/gu,
-  /\bpypi-[A-Za-z0-9_-]{50,}/gu,
-  /\bdo[opr]_v1_[0-9a-f]{64}/gu,
-  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}/gu,
-  /\bxox[abposr]-[A-Za-z0-9-]{10,}/gu,
-  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu,
-  /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/gu,
-  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/gu,
-  /\bAIza[0-9A-Za-z_-]{35}/gu,
+  ["a SonarQube token", /\bsq[upa]_[0-9a-f]{40}/gu],
+  ["a Hugging Face token", /\bhf_[A-Za-z0-9]{30,}/gu],
+  ["a PyPI token", /\bpypi-[A-Za-z0-9_-]{50,}/gu],
+  ["a DigitalOcean token", /\bdo[opr]_v1_[0-9a-f]{64}/gu],
+  ["a SendGrid key", /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}/gu],
+  ["a Slack token", /\bxox[abposr]-[A-Za-z0-9-]{10,}/gu],
+  ["an AWS key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu],
+  ["an API key (sk-)", /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/gu],
+  ["a Stripe key", /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/gu],
+  ["a Google API key", /\bAIza[0-9A-Za-z_-]{35}/gu],
   // Google OAuth: access tokens and client secrets.
-  /\bya29\.[A-Za-z0-9_-]{20,}/gu,
-  /\bGOCSPX-[A-Za-z0-9_-]{20,}/gu,
+  ["a Google OAuth token", /\bya29\.[A-Za-z0-9_-]{20,}/gu],
+  ["a Google OAuth secret", /\bGOCSPX-[A-Za-z0-9_-]{20,}/gu],
   // Shopify: admin, custom app and private app tokens, shared secrets.
-  /\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}/gu,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu,
+  ["a Shopify token", /\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}/gu],
+  ["a JSON web token", /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu],
 ];
+const TOKEN_PATTERNS = TOKEN_FORMS.map(([, form]) => form);
 
 // Slack/Discord webhooks: the path is the credential.
 const WEBHOOK =
@@ -488,11 +495,11 @@ const keepsWord = (lead: string, given: string, at: number, whole: string): bool
   return offersChoice(lead, given, at, whole);
 };
 
-const LOGIN = String.raw`(?:user(?:[ _-]?name)?|login|account|usu[aá]rio|cuenta|conta|correo|e-?mail)`;
-const AND = String.raw`(?:[^\S\n]*[,;/|&(][^\S\n]*|[^\S\n]+)(?:(?:and|with|y|con|e|com)[^\S\n]+)?(?:(?:the|its|la|su|a|sua)[^\S\n]+)?`;
-/** "user ana, ", "login ana with ", "[e-mail] / ", "10.0.0.5, ", "admin, ". */
+const LOGIN = String.raw`(?:user(?:[ _-]?name)?|login|account|usu[aá]rio|cuenta|conta|correo|e-?mail|credentials|credenciales|credenciais|(?:in|on|login|connect(?:ed)?|entr[aeo]r?|sesi[oó]n|acced[ae]|acess[ae]|conect[ae])[^\S\n]+(?:as|como))`;
+const AND = String.raw`(?:[^\S\n]*[,;/|&(][^\S\n]*|[^\S\n]+)(?:(?:and|with|has|y|con|tiene|e|com|tem)[^\S\n]+)?(?:(?:the|its|la|su|a|sua)[^\S\n]+)?`;
+/** "user ana, ", "sign in as ana, ", "credentials are ana and ", "login ana with ", "[e-mail] / ", "10.0.0.5, ", "admin, ". */
 const LOGIN_BEFORE = new RegExp(
-  String.raw`(?:(?<!\p{L})${LOGIN}(?:[^\S\n]+(?:is|es|é)[^\S\n]+|[^\S\n]*[:=][^\S\n]*|[^\S\n]+)(?<who>[^\s,;/|&()]+)${AND}|(?:\[e-mail\]|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?|[a-z]+:\/\/[^\s,;]+)${AND}|(?<!\p{L})(?:admin|administrator|root)(?:[^\S\n]*[,;/|&(][^\S\n]*|[^\S\n]+(?:and|with|y|con|e|com)[^\S\n]+))$`,
+  String.raw`(?:(?<!\p{L})${LOGIN}(?:[^\S\n]+(?:is|are|es|son|é|são)[^\S\n]+|[^\S\n]*[:=][^\S\n]*|[^\S\n]+)(?<who>[^\s,;/|&()]+)${AND}|(?:\[e-mail\]|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?|[a-z]+:\/\/[^\s,;]+)${AND}|(?<!\p{L})(?:admin|administrator|root)(?:[^\S\n]+(?:account|user|login))?(?:[^\S\n]*[,;/|&(][^\S\n]*|[^\S\n]+(?:and|with|has|y|con|tiene|e|com|tem)[^\S\n]+))$`,
   "iu",
 );
 /** ", user ana", " for user ana", " (login ana)". */
@@ -545,35 +552,44 @@ const isValue = ({ name, before, link, sep, quote, given, after }: Said): boolea
   );
 };
 
+/** Masks what a sentence says as a value; `only` limits it to these names. */
+const maskSaid = (text: string, only?: RegExp): string =>
+  text.replace(SECRET_SAID, (...found) => {
+    const { name, link = "", sep, quote, given } = found.at(-1) as Record<string, string>;
+    const [all, whole, at] = [found[0], found.at(-2) as string, found.at(-3) as number];
+    if (only && !only.test(name)) return all;
+    const said = {
+      before: whole.slice(Math.max(0, at - 80), at),
+      after: whole.slice(at + all.length, at + all.length + 40),
+      name,
+      link,
+      sep,
+      quote,
+      given,
+    };
+    if (!isValue(said) || (!link && offersChoice(`${name}${sep}`, given, at, whole))) return all;
+    return `${all.slice(0, all.length - given.length)}${R}`;
+  });
+
+const CHOSEN = new RegExp(`^${PASSPHRASE}$`, "iu");
+/** Whether a line says a password in words: "the password is hunter", "user ana, password hunter". */
+export const handsOverPassword = (line: string): boolean => maskSaid(line, CHOSEN) !== line;
+
 /**
  * redactText for an agent's sentences: also addresses, codes in links and a
  * value behind "password" or "key", by the rule above. What must not be kept in
  * doubt asks `talksOfSecret` instead.
  */
 export const redactProse = (value: string): string =>
-  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`), keepsWord)
-    .replace(USER_SECRET, (all, lead: string) => {
-      const pair = all.slice(lead.length);
-      return !looksSecret(pair) && describes(pair, "", true) ? all : `${lead}${R}`;
-    })
-    .replace(EMAIL, (all) => (PACKAGE.test(all) ? all : "[e-mail]"))
-    .replace(LINK, maskLink)
-    .replace(SECRET_SAID, (...found) => {
-      const { name, link = "", sep, quote, given } = found.at(-1) as Record<string, string>;
-      const [all, whole, at] = [found[0], found.at(-2) as string, found.at(-3) as number];
-      const said = {
-        before: whole.slice(Math.max(0, at - 80), at),
-        after: whole.slice(at + all.length, at + all.length + 40),
-        name,
-        link,
-        sep,
-        quote,
-        given,
-      };
-      if (!isValue(said) || (!link && offersChoice(`${name}${sep}`, given, at, whole))) return all;
-      return `${all.slice(0, all.length - given.length)}${R}`;
-    })
-    .replace(PASSWORD_LIKE, R);
+  maskSaid(
+    redactText(value.replace(PASSPHRASE_LINE, `$1${R}`), keepsWord)
+      .replace(USER_SECRET, (all, lead: string) => {
+        const pair = all.slice(lead.length);
+        return !looksSecret(pair) && describes(pair, "", true) ? all : `${lead}${R}`;
+      })
+      .replace(EMAIL, (all) => (PACKAGE.test(all) ? all : "[e-mail]"))
+      .replace(LINK, maskLink),
+  ).replace(PASSWORD_LIKE, R);
 
 /** What only a secret is called, in three languages. */
 const NAMES_SECRET =

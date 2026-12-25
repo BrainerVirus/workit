@@ -26,6 +26,7 @@
 // --subject/--body, or in a workspace with `trailers: false`, it sends the
 // whole message (the PR title and the branch's commits by default, on stdin)
 // with `Workit-Session:` lines dropped from each trailer block.
+import { messageRefusal } from "./outgoing";
 import {
   requireGrant,
   resolveAutonomy,
@@ -184,7 +185,7 @@ export function fillFromCommits(
     );
   const log = spawnSync(
     "git",
-    ["log", "--reverse", "--no-merges", "--format=%s%x1f%b%x1e", `${from}..HEAD`],
+    ["log", "--reverse", "--no-merges", "--format=%h%x1f%s%x1f%b%x1e", `${from}..HEAD`],
     {
       cwd,
       encoding: "utf8",
@@ -197,12 +198,17 @@ export function fillFromCommits(
     .map((entry) => entry.trim())
     .filter(Boolean)
     .map((entry) => {
-      const [subject = "", body = ""] = entry.split("\x1f");
+      const [id = "", subject = "", body = ""] = entry.split("\x1f");
       return {
+        ref: `commit ${id}`,
         subject: subject.trim(),
         body: stripSessionTrailers(body, { subject: false }).trim(),
       };
     });
+  const refusal = messageRefusal(
+    commits.map(({ ref, subject, body }) => ({ ref, text: `${subject}\n\n${body}` })),
+  );
+  if (refusal) return failure("blocked", refusal.error, refusal.unblock);
   if (commits.length === 0)
     return failure(
       "invalid_input",

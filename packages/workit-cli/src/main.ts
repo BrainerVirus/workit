@@ -90,6 +90,7 @@ Global flags:
   --json             Machine-readable output: {"ok","code","data","error"?,"unblock"?}
   --cwd <dir>        Run as if started in <dir>
   --session <id>     Act as session <id> (before the command; same as WORKIT_SESSION_ID=<id>, which it beats)
+  --allow-secret <w> Send a text refused for a secret (only you, in your own terminal)
   --version          Print the CLI version
   -h, --help         Show usage for the command and subcommand before it (runs nothing)
   help <cmd> [<sub>] The same, as a command
@@ -310,15 +311,19 @@ export async function main(
         );
       return help(routed, sub ? subcommandHelp(entry, sub) : verbHelp(entry));
     }
-    const guessed = subcommandGuess(entry, args);
+    const outgoing = postsText(entry.name, args)
+      ? await (await import("./outgoing")).checkOutgoing(entry.name, args, routed)
+      : args;
+    if (typeof outgoing === "number") return outgoing;
+    const guessed = subcommandGuess(entry, outgoing);
     if (guessed)
       return emit(
         routed,
-        fail("invalid_input", `unknown ${entry.name} subcommand "${firstWord(args)}"`, {
+        fail("invalid_input", `unknown ${entry.name} subcommand "${firstWord(outgoing)}"`, {
           unblock: guessed,
         }),
       );
-    const ended = endOfOptions(routed, entry, args);
+    const ended = endOfOptions(routed, entry, outgoing);
     if (typeof ended === "number") return ended;
     const checked = checkFlags(entry, ended);
     if ("error" in checked)
@@ -391,6 +396,28 @@ export async function main(
   const outcome = answer ?? (verbWord ? OUTCOMES[`${entry.name} ${verbWord}`] : undefined);
   return withFailureLine(io, command, route, outcome);
 }
+
+/** The subcommands that send text out (or write it where it goes out later): outgoing.ts reads it first. */
+const POSTS_TEXT: Record<string, ReadonlySet<string> | string> = {
+  pr: new Set(["create", "edit", "reply", "merge"]),
+  issue: new Set(["create", "comment", "close"]),
+  youtrack: new Set(["create", "note", "time", "meeting", "update"]),
+  git: new Set(["commit", "merge", "push"]),
+  release: new Set(["start", "finish", "publish", "notes", "package", "tag"]),
+  stack: new Set(["land"]),
+  changelog: new Set(["apply"]),
+  // Only `finding record --queue` files an issue; a draft of feedback masks its secrets and stays here.
+  finding: "--queue",
+  feedback: "--post",
+};
+
+const postsText = (verb: string, args: readonly string[]): boolean => {
+  if (!Object.hasOwn(POSTS_TEXT, verb)) return false;
+  const which = POSTS_TEXT[verb];
+  return typeof which === "string"
+    ? args.some((arg) => arg === which || arg.startsWith(`${which}=`))
+    : which.has(firstWord(args) ?? "");
+};
 
 /** Back to `dir` after a `--cwd` verb; a folder deleted meanwhile leaves the cwd where it is. */
 function returnTo(dir: string): void {

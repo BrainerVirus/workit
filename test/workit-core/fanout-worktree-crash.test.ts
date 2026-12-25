@@ -551,35 +551,39 @@ test.skipIf(process.platform !== "linux")(
   SLOW,
 );
 
-test("Given a file written while node_modules is deleted, When released, Then the release stops and keeps it, the next one names it, and --force removes it", async () => {
-  const at = await world();
-  await ok(create(at));
-  // Windows cannot run the fake `bun`, so the test makes what an install leaves.
-  mkdirSync(path.join(at.wt, "node_modules", "dep"), { recursive: true });
-  writeFileSync(path.join(at.wt, "node_modules", "dep", "index.js"), "1;\n");
-  const notes = path.join(at.wt, "notes.txt");
-  const real = fs.rmSync;
-  fs.rmSync = (file, options) => {
-    // By name: Windows spells the temp dir in two ways.
-    if (path.basename(String(file)) === "node_modules") writeFileSync(notes, "mine\n");
-    return real(file, options);
-  };
-  let failed: Awaited<ReturnType<typeof run>>;
-  try {
-    failed = await release(at);
-  } finally {
-    fs.rmSync = real;
-  }
-  expect(failed.code, failed.text).toBe(1);
-  expect(failed.json().error).toContain("notes.txt");
-  const blocked = await release(at);
-  expect(blocked.code, blocked.text).toBe(3);
-  expect(blocked.json().error).toContain("has 1 uncommitted change (?? notes.txt)");
-  expect(readFileSync(notes, "utf8")).toBe("mine\n");
-  expect(readFileSync(path.join(at.wt, "d", "file.txt"), "utf8")).toBe("tracked\n");
-  await ok(release(at, "--force"));
-  expectReleased(at);
-});
+test(
+  "Given a file written while node_modules is deleted, When released, Then the release stops and keeps it, the next one names it, and --force removes it",
+  async () => {
+    const at = await world();
+    await ok(create(at));
+    // Windows cannot run the fake `bun`, so the test makes what an install leaves.
+    mkdirSync(path.join(at.wt, "node_modules", "dep"), { recursive: true });
+    writeFileSync(path.join(at.wt, "node_modules", "dep", "index.js"), "1;\n");
+    const notes = path.join(at.wt, "notes.txt");
+    const real = fs.rmSync;
+    fs.rmSync = (file, options) => {
+      // By name: Windows spells the temp dir in two ways.
+      if (path.basename(String(file)) === "node_modules") writeFileSync(notes, "mine\n");
+      return real(file, options);
+    };
+    let failed: Awaited<ReturnType<typeof run>>;
+    try {
+      failed = await release(at);
+    } finally {
+      fs.rmSync = real;
+    }
+    expect(failed.code, failed.text).toBe(1);
+    expect(failed.json().error).toContain("notes.txt");
+    const blocked = await release(at);
+    expect(blocked.code, blocked.text).toBe(3);
+    expect(blocked.json().error).toContain("has 1 uncommitted change (?? notes.txt)");
+    expect(readFileSync(notes, "utf8")).toBe("mine\n");
+    expect(readFileSync(path.join(at.wt, "d", "file.txt"), "utf8")).toBe("tracked\n");
+    await ok(release(at, "--force"));
+    expectReleased(at);
+  },
+  SLOW,
+);
 
 test("Given a create killed after its last record, before the unlock, When released, Then the first release removes it", async () => {
   const at = await world();

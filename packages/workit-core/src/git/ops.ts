@@ -22,6 +22,7 @@
 //   pushing is not pushed by accident), force only as --force-with-lease with
 //   the tip workit last recorded, and success only when the remote tip
 //   observed afterwards equals the local SHA (`push.verified` row).
+import { messageRefusal } from "../forge/outgoing";
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -1640,6 +1641,64 @@ export function resolveExpectPrefix(
   };
 }
 
+const MESSAGES_MAX = 512 * 1024 * 1024;
+
+/**
+ * Whether what a push sends has a secret in a message: every commit that is on
+ * no remote yet, and the tags. A message that git cannot read is not sent.
+ */
+function unsentRefusal(
+  cwd: string,
+  tips: readonly string[],
+  known: readonly (string | null)[] = [],
+  tags: readonly string[] = [],
+): ForgeResult<never> | null {
+  const read = (args: readonly string[]) =>
+    spawnSync("git", ["-c", "i18n.logOutputEncoding=UTF-8", ...args], {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: MESSAGES_MAX,
+      timeout: GIT_TIMEOUTS.network,
+      killSignal: "SIGKILL",
+      windowsHide: true,
+    });
+  const there = known.filter((sha) => sha !== null && resolveRef(cwd, sha) !== null) as string[];
+  const log = read([
+    "log",
+    "--no-show-signature",
+    "--format=%h%x1f%B%x1e",
+    ...tips,
+    "--not",
+    "--remotes",
+    ...there,
+    "--",
+  ]);
+  const named = tags.map((ref) => ({
+    ref,
+    run: read(["for-each-ref", "--format=%(objecttype)%0a%(contents)", ref]),
+  }));
+  if (log.status !== 0 || named.some(({ run }) => run.status !== 0))
+    return failure(
+      "failed",
+      "messages_unread: nothing was pushed; git did not list the messages of the commits this push sends, so they cannot be read for secrets",
+      "git log HEAD --not --remotes  # see what it says, then push again",
+    );
+  const refusal = messageRefusal([
+    ...log.stdout
+      .split("\x1e")
+      .map((entry) => entry.trimStart().split("\x1f"))
+      .filter(([id]) => id)
+      .map(([id, text = ""]) => ({ ref: `commit ${id}`, text })),
+    ...named
+      .filter(({ run }) => run.stdout.startsWith("tag\n"))
+      .map(({ ref, run }) => ({
+        ref: `tag ${ref.replace("refs/tags/", "")}`,
+        text: run.stdout.slice("tag\n".length),
+      })),
+  ]);
+  return refusal && failure("blocked", refusal.error, refusal.unblock);
+}
+
 export function executePush(
   cwd: string,
   plan: PushPlan,
@@ -1670,6 +1729,8 @@ export function executePush(
   let forced = false;
   let pushed = false;
   if (before.sha !== plan.sha) {
+    const secret = unsentRefusal(cwd, [plan.sha], [before.sha]);
+    if (secret) return secret;
     const args = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"];
     // A first push only creates: an empty lease makes git refuse it if the
     // branch appeared on the remote since it was checked (never a fast-forward
@@ -2202,6 +2263,13 @@ export function executeReleasePush(
   }
   const pending = plan.refs.filter((ref) => previous.get(ref.ref) !== ref.sha);
   if (pending.length) {
+    const secret = unsentRefusal(
+      cwd,
+      pending.map((ref) => ref.sha),
+      [...previous.values()],
+      pending.filter((ref) => ref.kind === "tag").map((ref) => ref.ref),
+    );
+    if (secret) return secret;
     const run = gitNetwork(
       cwd,
       [

@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ForgeKind } from "../git/rev";
+import { writeRefusal, type SecretRefusal } from "./outgoing";
 import { redactText } from "./redact";
 import { failure, type ForgeResult } from "./types";
 
@@ -25,6 +26,8 @@ export type CliRun = {
   remainingMs?: number;
   /** The status line and headers of an `api` answer, read before its body. */
   http?: HttpHead;
+  /** Workit did not send it: the text holds a secret. */
+  refusal?: SecretRefusal;
   /** How often the request was sent, when it was retried. */
   attempts?: number;
 };
@@ -293,6 +296,9 @@ export function runLimited(
   write = false,
 ): CliRun {
   const mutates = write || namesMutation(args);
+  const refusal = mutates ? writeRefusal(args, options.input) : null;
+  if (refusal)
+    return { status: 1, stdout: "", stderr: "", timedOut: false, missing: false, refusal };
   const serverWaits = [...rateLimitDeps.serverErrorWaitsMs];
   let limitWaits = 1;
   const nextWait = (run: CliRun): number | null => {
@@ -340,6 +346,7 @@ export function cliFailure<T>(
   what: string,
   timeoutMs: number,
 ): ForgeResult<T> {
+  if (run.refusal) return failure("blocked", run.refusal.error, run.refusal.unblock);
   if (run.missing) return failure("unavailable", `${bin} is not installed`, installHint(bin));
   if (run.timedOut)
     return failure(

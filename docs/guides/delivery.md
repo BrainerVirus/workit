@@ -553,6 +553,24 @@ and how to fix it.
   bundled `sh`. There is no uninstall verb: delete the `prepare-commit-msg`
   hook (its header names Workit) and the helper.
 
+## No secret goes out
+
+Every verb that sends text (PRs, issues, comments, review answers, releases,
+YouTrack notes and work items, commit messages, changelog entries,
+`feedback --post`) reads it first. A token of a known form, a private key, a
+URL with a login, or a real-looking value given to a name such as
+`DB_PASSWORD` is refused before anything is sent:
+
+```text
+workit: secret_in_text: nothing was sent; the text holds a secret: --body-file pr.md line 12 (a GitHub token)
+```
+
+Take it out, or write a stand-in: `<token>`, `$TOKEN`, `ghp_xxx` and
+`[REDACTED]` pass. A password in plain words ("the password is …") is only a
+warning, so read that line again. If the text must go out as it is, you, and no
+agent, add `--allow-secret "<why>"` in your own terminal; the ledger keeps the
+reason. The content of a commit and a raw `gh` or `ytrack` call are not read.
+
 ## Pull requests and CI
 
 ```bash
