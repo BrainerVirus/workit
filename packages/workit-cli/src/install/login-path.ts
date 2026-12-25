@@ -5,9 +5,10 @@
 import { posixLine, shellQuote } from "@workit-dev/core/src/core/person-command";
 import { userHome } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mkdtempSync, rmSync } from "../admin/guarded-fs";
 import { xdgBase } from "../completion/install";
 import { persistentPath } from "./discover";
 

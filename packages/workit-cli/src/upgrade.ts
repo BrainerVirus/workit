@@ -297,10 +297,12 @@ async function upgradeOnce(
   const cliSpoke = result.hosts.some(
     ({ host, status }) => host === "cli" && (status === "updated" || status === "failed"),
   );
+  // version_mix names the same commands when PATH runs an older copy.
+  const installsFix = report.checks.find(({ id }) => id === "cli_installs")?.fix;
   const left = report.checks
     .filter((check) => check.status === "warn" || check.status === "fail")
     .map((check) =>
-      cliSpoke && check.id === "cli_installs"
+      cliSpoke && installsFix !== undefined && check.fix === installsFix
         ? { ...check, fix: undefined, detail: `${check.detail}; see the cli row above` }
         : check,
     );
