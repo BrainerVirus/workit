@@ -341,14 +341,14 @@ test("Given two questions in one row, Then Agree names the one whose recommendat
       needsYou: [twin("a1b2c3d4e5f6", cli, 9, other), twin("b1b2c3d4e5f6", server, 5, "MIT")],
     }).tabs;
     expect([tab.count, tab.items.length]).toEqual(["1", 1]);
-    expect(tab.items[0].note).toContain(`[a1b2c3] ${cli}`);
+    expect(tab.items[0].note).toBe(`MIT · also asked: “${cli}”`);
     return tab.items[0];
   };
   const agreed = "Agreed with the recommendation: MIT [b1b2c3]";
   for (const other of ["Apache", undefined]) expect(rowOf(other).acts![0].say).toBe(agreed);
-  expect(rowOf("MIT").acts![0].say).toBe(`${agreed}\n[a1b2c3] ${cli}`);
+  expect(rowOf("MIT").acts![0].say).toBe(`${agreed}\n${cli} [a1b2c3]`);
   expect(rowOf("Apache").quote).toBe(
-    `[b1b2c3] ${server}\nI recommend: MIT\n[a1b2c3] ${cli}\nI recommend: Apache`,
+    `${server} [b1b2c3]\nI recommend: MIT\n${cli} [a1b2c3]\nI recommend: Apache`,
   );
 });
 

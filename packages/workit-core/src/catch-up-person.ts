@@ -106,7 +106,7 @@ export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, 
  * other with its id and words. It says only that they stand together, which is
  * all that is known.
  */
-export const underRow = (
+const underRow = (
   [ask, ...others]: readonly OpenAsk[],
   words: Words,
   wordings: ReadonlyMap<OpenAsk, string>,

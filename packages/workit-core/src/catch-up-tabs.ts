@@ -12,7 +12,6 @@ import {
   runningWords,
   troubleWords,
   unseenLine,
-  underRow,
   versionOf,
   wordingsOf,
 } from "./catch-up-person";
@@ -88,6 +87,7 @@ const EN = {
     news: "Nothing new.",
   },
   guess: "Maybe not a question for you",
+  alsoAsked: (texts: string) => `also asked: ${texts}`,
   agree: "Agree",
   agreed: "Agreed",
   agreedTo: (advice: string) => `Agreed with the recommendation: ${advice}`,
@@ -137,6 +137,7 @@ const WORDS: Readonly<Record<string, TabWords>> = {
       news: "Nada nuevo.",
     },
     guess: "Quizás no es una pregunta para ti",
+    alsoAsked: (texts) => `también preguntó: ${texts}`,
     agree: "De acuerdo",
     agreed: "Aceptado",
     agreedTo: (advice) => `Acepto la recomendación: ${advice}`,
@@ -184,6 +185,7 @@ const WORDS: Readonly<Record<string, TabWords>> = {
       news: "Nada novo.",
     },
     guess: "Talvez não seja uma pergunta para você",
+    alsoAsked: (texts) => `também perguntou: ${texts}`,
     agree: "De acordo",
     agreed: "Aceito",
     agreedTo: (advice) => `Aceito a recomendação: ${advice}`,
@@ -234,6 +236,8 @@ const MAX_ROLL = { needs: 5, now: 3, news: 3 } as const;
 const ROLL_LETTERS = 200;
 /** Of what is over, so many requests stand there at first. */
 const OVER_AT_FIRST = 2;
+/** So many of a row's other questions stand under it; the rest are counted. */
+const MAX_ALSO = 5;
 
 const SIGNS = {
   asked: "open",
@@ -285,17 +289,25 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
     const { item, via, piece } = ask;
     const advice = adviceOf(ask);
     const asked = wordings.get(ask) ?? "";
-    const under = underRow(row, words, wordings, letters);
-    const named = (each: OpenAsk): string => `[${shortId(each)}] ${wordings.get(each)}`;
+    const others = row.slice(1);
+    const more = others.length - MAX_ALSO;
+    const also = own.alsoAsked(
+      [
+        ...others.slice(0, MAX_ALSO).map((each) => `“${wordings.get(each)}”`),
+        ...(more > 0 ? [words.more(more)] : []),
+      ].join(", "),
+    );
+    // The ids are for the agent, behind the words: the app shows the start of a card.
+    const named = (each: OpenAsk): string => `${wordings.get(each)} [${shortId(each)}]`;
     const same = row.every((each) => adviceOf(each) === advice) ? row.slice(1) : [];
     const note = [
       advice,
       piece && words.blocks(plain(pieceWords(piece), letters)),
       via === "text" && own.guess,
-      under,
+      others.length > 0 && (advice ? also : sentence(also)),
     ].filter(Boolean);
     const quote = row.flatMap((each) => [
-      under ? named(each) : asked,
+      others.length ? named(each) : asked,
       ...(each.recommend ? [words.recommend(adviceOf(each)!)] : []),
     ]);
     return {
@@ -310,7 +322,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
                 label: own.agree,
                 // The host puts the words of the first one above it.
                 say: [
-                  `${own.agreedTo(advice)}${under ? ` [${shortId(ask)}]` : ""}`,
+                  `${own.agreedTo(advice)}${others.length ? ` [${shortId(ask)}]` : ""}`,
                   ...same.map(named),
                 ].join("\n"),
                 card: own.agreed,
