@@ -174,6 +174,7 @@ test("native registration verification follows Codex version caches", () => {
 
 test("native command context routes HOME and host data directories into the injected home", () => {
   const home = temp("workit-host-run-home-");
+  mkdirSync(path.join(home, ".codex"));
   try {
     const result = runHostCommand(
       {
@@ -192,6 +193,26 @@ test("native command context routes HOME and host data directories into the inje
       path.join(home, ".codex"),
       path.join(home, ".config"),
     ]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("Given Codex was never started, When a host command runs, Then it names no CODEX_HOME that is not there", () => {
+  const home = temp("workit-codex-first-start-");
+  const named = (env?: NodeJS.ProcessEnv) =>
+    runHostCommand(
+      {
+        command: process.execPath,
+        args: ["-e", "process.stdout.write(String(process.env.CODEX_HOME))"],
+        purpose: "read CODEX_HOME",
+      },
+      { home, env },
+    ).stdout;
+  try {
+    // Codex exits 1 on a CODEX_HOME that does not exist, and makes ~/.codex without one.
+    expect(named()).toBe("undefined");
+    expect(named({ CODEX_HOME: "/made/up" })).toBe("/made/up");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

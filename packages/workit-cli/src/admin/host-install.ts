@@ -635,6 +635,29 @@ export function runHostInstall(
   return { ok: true, results };
 }
 
+/**
+ * The environment a host command runs in: `home` and each host's folder below
+ * it. Codex refuses a CODEX_HOME that is not there and makes its own ~/.codex
+ * without one, so before its first start it gets the home alone.
+ */
+export const hostEnv = (home: string, own: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => {
+  const codexHome = path.join(home, ".codex");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...own,
+    HOME: home,
+    CODEX_HOME: own.CODEX_HOME ?? codexHome,
+    CLAUDE_CONFIG_DIR: own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude"),
+    XDG_CONFIG_HOME: own.XDG_CONFIG_HOME ?? path.join(home, ".config"),
+  };
+  if (env.CODEX_HOME === codexHome && !existsSync(codexHome)) {
+    delete env.CODEX_HOME;
+    // Windows programs read the home from here.
+    if (process.platform === "win32") env.USERPROFILE = home;
+  }
+  return env;
+};
+
 /** Synchronous, bounded command runner for the synchronous setup Apply API. */
 export function runHostCommand(
   step: HostInstallCommand,
@@ -650,14 +673,7 @@ export function runHostCommand(
   const timeout = context.timeoutMs ?? 60_000;
   const result = spawnSync(step.command, step.args, {
     cwd: step.cwd,
-    env: (() => {
-      const home = context.home ?? context.env?.HOME ?? os.homedir();
-      const env: NodeJS.ProcessEnv = { ...process.env, ...context.env, HOME: home };
-      env.CODEX_HOME = context.env?.CODEX_HOME ?? path.join(home, ".codex");
-      env.CLAUDE_CONFIG_DIR = context.env?.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
-      env.XDG_CONFIG_HOME = context.env?.XDG_CONFIG_HOME ?? path.join(home, ".config");
-      return env;
-    })(),
+    env: hostEnv(context.home ?? context.env?.HOME ?? os.homedir(), context.env),
     encoding: "utf8",
     timeout,
     windowsHide: true,
