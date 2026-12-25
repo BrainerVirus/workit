@@ -1,9 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { lineAstray, mergeChangelogFiles } from "@/packages/workit-core/src/core/changelog-merge";
 import { movedEntries, rollChangelog } from "@/packages/workit-core/src/core/changelog-roll";
+
+// Two git processes per random case: over 15 s on a Windows runner.
+setDefaultTimeout(60_000);
 
 const dirs: string[] = [];
 afterEach(() => {
