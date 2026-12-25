@@ -51,7 +51,8 @@ export const answersInTranscript = (file: string): string[] =>
 const LEAST_WORDS = 3;
 /** Without what a copy may lose: marks, line breaks, the kind of quote and the end. */
 const bare = (text: string): string =>
-  unemphasized(text.replace(/\s+/g, " "), (inner) => inner)
+  // A quoted line is somebody else's, often the person's own words.
+  unemphasized(text.replace(/^\s*>.*$/gm, " ").replace(/\s+/g, " "), (inner) => inner)
     .replaceAll("`", "")
     .replace(/["'“”‘’«»‹›]/g, "'")
     .trim();

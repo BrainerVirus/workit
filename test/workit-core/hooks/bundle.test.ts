@@ -315,7 +315,8 @@ const HOOK_ENTRIES = [
 // Nothing that was asked goes missing (2026-12-25, Bun 1.4.5): the lists that a sentence announces and the
 // steps that are no question (hooks/needs-reader.ts), the next step from the last work, the PRs of other
 // repositories (catch-up-elsewhere.ts) and the typed rules (hooks/needs-rules.ts) take Claude Code's bundle from
-// 806,906 B to 819,798 B (+12,892 B). The ceiling is that plus 2 KiB.
+// 806,906 B to 819,798 B (+12,892 B). The ceiling is that plus 2 KiB. The summary's lines on now and the check of
+// a quote (hooks/needs-quotes.ts), without the word rules that went, stay under it.
 const BUDGET = 821_884;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
