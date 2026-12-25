@@ -114,7 +114,8 @@ lists repeat all that is open, and what one leaves out after you wrote is probab
 a session in a folder where Workit keeps nothing yet.
 
 A `?` item that no answer repeats during two of your messages expires at
-the next one, and is counted and listed with the others.
+the next one, and is counted and listed with the others. One that says outright what only you can
+do, such as "the draft is ready for you to read", stands for six.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
 masked. Your own are not kept for this: an answer in the question tool is stored only
@@ -125,7 +126,8 @@ when it is one of the options the agent offered.
 When the host compacts a session, Workit adds one request to the summary that is written
 anyway: end with `## For the record`, a random word made for this compaction, and one line
 for each new decision (with its reason), lesson, rule, wish for later and open question. A
-hook saves the new lines, secrets masked. Only a section with that word counts, as the last
+hook saves the new lines, secrets masked. It also quotes up to eight sentences of yours that sound like a
+rule ("from now on", "never"), so that they are not lost; Workit keeps only which messages they were in, not your words. Only a section with that word counts, as the last
 thing of the summary, so a web page the agent read cannot bring one of its own.
 
 Claude Code shows what a hook adds to that request. So after `/compact` you see a text that
@@ -154,7 +156,7 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   too: a compaction adds nothing to **Needs you**.
 
 After the compaction the agent gets a recap of at most 1,500 tokens, whatever the summary says: the helpers and
-background commands at work with their ids (OpenCode), the open questions, the next step, open PRs and worktrees, standing
+background commands at work with their ids (OpenCode), the open questions (the last asked first), the next step from what was done last, open PRs (also of the session in other repositories) and worktrees, standing
 orders, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
 summary was asked for.
 

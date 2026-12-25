@@ -115,6 +115,19 @@ A replay on at least 20 real break points, all of it:
 
 Not proven yet: the quality with real models, and the saving, are from a replay, not from use.
 
+**Part 1, the recap alone** (20 break points of 9 sessions, no model turn; today's recorder replayed up to each, in brackets before 2026-12-25):
+
+| In the recap | |
+| --- | --- |
+| Running helpers, background commands | 38 of 38, 19 of 19 (the same) |
+| Open questions | 15 of 15 (12) |
+| Things only the person can do | 9 of 9 (5) |
+| Next step | at 20 points one from what was done last (none at 16, an old note at 4) |
+| Open PRs whose state could be checked | 9 of 9, one of them in another repository (8) |
+| Largest recap | 4,403 bytes |
+
+With the messages at their real times the recorder has 158 open items at the 20 points, before 107; the count beyond 12 is said. The rules that were found and the wording were made on these sessions, so new ones may do worse.
+
 ## Other hosts
 
 Claude Code: a mod may compact between turns (`$.session.compact`, read in the documentation, not tried). Codex: only its app server can. Both get the recap at `SessionStart`, without helpers and commands, which no hook tells them.
