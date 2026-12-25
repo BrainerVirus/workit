@@ -138,7 +138,7 @@ Each line was seen in an isolated OpenCode Desktop 2.6.7 on 2026-12-25, frame by
 
 **No word is ever covered.** The light lies under the words in the tree and is moved by the part, so the app never draws it over them. 4.2.0 used `matched`, which the app draws over all that came before it until its spring has settled: a word was covered in 14 of 18 cases (six changes, three words).
 
-**No typed word is lost by a movement.** A row whose field is open stays where it is, also when a refresh has it no more, and goes when the field is closed.
+**No typed word is lost by a movement.** A row whose field is open keeps its place in the list, also when a refresh has it no more. It goes once the field is closed with nothing in it; with words in it, it stays with them.
 
 ## What the app's window API has
 
