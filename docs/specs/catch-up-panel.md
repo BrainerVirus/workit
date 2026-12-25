@@ -25,6 +25,7 @@ Its data and how it comes: [catch-up.md](catch-up.md#the-panel-in-opencode-deskt
   what was answered goes, what is new comes, counted since the same absence.
 - **Agree** puts the question into the message, and under it "Agreed with the recommendation: …", on a card named "Agreed · Workit". The app makes the card's first line from the start of the
   text and its second from the title, both cut; a plugin sets no more, so the question goes first. **Reply** opens the quote with an empty comment; Enter adds both, the comment as "My reply: …", Escape does not.
+  Where a row has several questions, it names with its id the one whose recommendation the row shows, and all of them only when each has the same one; the others stay open. Reply quotes each with its id.
   Undo, Keep as rule and Drop do as Agree does, with their own words and the command as it was written. Nothing is sent by a button.
   An agreed question is filled and struck through and stays, with "Take back", until the message is sent; the count and the rolling texts leave it out at once, and have it again when it is taken back.
   The mark is kept with the session, over other pages and restarts, until the message is sent, so an answer is never in it twice. A card taken out by hand is noticed when the pointer comes to the

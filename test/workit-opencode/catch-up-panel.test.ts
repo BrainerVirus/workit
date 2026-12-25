@@ -325,7 +325,7 @@ test("Given commit ids, markup and control characters in what an agent wrote, Th
   expect(item.text).toBe("Merge the ‹b›fix‹/b› now");
 });
 
-test("Given two questions that may be about one thing, Then they are one item with both ids, and Agree names each", () => {
+test("Given two questions in one row, Then Agree names the one whose recommendation it shows, all only when each has the same, and a quote has both", () => {
   const twin = (item: string, text: string, at: number, recommend?: string) => ({
     ...FULL.needsYou[0],
     item,
@@ -334,17 +334,22 @@ test("Given two questions that may be about one thing, Then they are one item wi
     session: "ses_a",
     recommend,
   });
-  const needsYou = [
-    twin("a1b2c3d4e5f6", "License: which one for the CLI?", 9),
-    twin("b1b2c3d4e5f6", "License: which one for the server?", 5, "MIT"),
-  ];
-  const [tab] = tabsOf({ needsYou }).tabs;
-  expect([tab.count, tab.items.length]).toEqual(["1", 1]);
-  const [item] = tab.items;
-  expect(item.id).toBe("b1b2c3d4e5f6");
-  for (const words of [item.note, item.quote])
-    expect(words).toContain("[a1b2c3] License: which one for the CLI?");
-  expect(item.acts![0].say).toBe("Agreed with the recommendation: MIT [b1b2c3] [a1b2c3]");
+  const cli = "License: which one for the CLI?";
+  const server = "License: which one for the server?";
+  const rowOf = (other?: string) => {
+    const [tab] = tabsOf({
+      needsYou: [twin("a1b2c3d4e5f6", cli, 9, other), twin("b1b2c3d4e5f6", server, 5, "MIT")],
+    }).tabs;
+    expect([tab.count, tab.items.length]).toEqual(["1", 1]);
+    expect(tab.items[0].note).toContain(`[a1b2c3] ${cli}`);
+    return tab.items[0];
+  };
+  const agreed = `Agreed with the recommendation: MIT\n[b1b2c3] ${server}`;
+  for (const other of ["Apache", undefined]) expect(rowOf(other).acts![0].say).toBe(agreed);
+  expect(rowOf("MIT").acts![0].say).toBe(`${agreed}\n[a1b2c3] ${cli}`);
+  expect(rowOf("Apache").quote).toBe(
+    `[b1b2c3] ${server}\nI recommend: MIT\n[a1b2c3] ${cli}\nI recommend: Apache`,
+  );
 });
 
 test("Given Spanish or Portuguese, Then no word of the panel is English", () => {

@@ -20,7 +20,7 @@ import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
 import { youTrackTarget } from "./core/youtrack";
 import { redactProse } from "./forge/redact";
 import { twinsOf } from "./hooks/needs-likeness";
-import { shortId } from "./needs-you";
+import { shortId, type OpenAsk } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
 /** A button of an item: it puts the item with `say` under it into the message, on a card named `card`. */
@@ -268,23 +268,32 @@ const releaseLink = (
   return url ? { link: { label, url, help: own.release(label, pr) } } : {};
 };
 
-/** The rows of the text (`twinsOf`): what is agreed to in one counts for each id that stands in it. */
+/**
+ * The rows of the text (`twinsOf`). Agree is about the recommendation that the
+ * row shows: it names the id of that question alone, and all of them only when
+ * each has the same one. A quote has every question with its id.
+ */
 const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
   const wordings = wordingsOf(state.needsYou, letters);
+  const adviceOf = ({ recommend }: OpenAsk) => recommend && plain(recommend, letters);
   return twinsOf(state.needsYou).map((row) => {
     const [ask] = row;
-    const { item, via, piece, recommend } = ask;
-    const advice = recommend && plain(recommend, letters);
+    const { item, via, piece } = ask;
+    const advice = adviceOf(ask);
     const asked = wordings.get(ask) ?? "";
     const under = underRow(row, words, wordings, letters);
-    const ids = under ? row.map((each) => ` [${shortId(each)}]`).join("") : "";
+    const named = (each: OpenAsk): string => `[${shortId(each)}] ${wordings.get(each)}`;
+    const agreed = !under ? [] : row.every((each) => adviceOf(each) === advice) ? row : [ask];
     const note = [
       advice,
       piece && words.blocks(plain(piece, letters)),
       via === "text" && own.guess,
       under,
     ].filter(Boolean);
-    const quote = [asked, under, advice && words.recommend(advice)].filter(Boolean).join("\n");
+    const quote = row.flatMap((each) => [
+      under ? named(each) : asked,
+      ...(each.recommend ? [words.recommend(adviceOf(each)!)] : []),
+    ]);
     return {
       id: item,
       sign: "open",
@@ -295,14 +304,14 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
             acts: [
               {
                 label: own.agree,
-                say: `${own.agreedTo(advice)}${ids}`,
+                say: [own.agreedTo(advice), ...agreed.map(named)].join("\n"),
                 card: own.agreed,
                 main: true,
               },
             ],
           }
         : {}),
-      quote,
+      quote: quote.join("\n"),
     };
   });
 };
