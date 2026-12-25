@@ -20,15 +20,16 @@ import path from "node:path";
 import { type Io } from "@/packages/workit-cli/src/output";
 import { planInitCli } from "@/packages/workit-cli/src/upgrade/init-cli";
 import { run } from "@/packages/workit-cli/src/verbs/init";
-import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+import { spawnHeavyTimeout, windowsScaled } from "@/test/shared/timeouts";
 
 setDefaultTimeout(spawnHeavyTimeout());
 
 const NODE = Bun.which("node") ?? "";
 const RUNNING = "4.2.0";
 const scratch = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "wk-init-cli-"));
+const locks: string[] = [];
 afterAll(() => {
-  spawnSync("chmod", ["-R", "u+w", scratch]);
+  for (const dir of locks) chmodSync(dir, 0o755);
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -102,7 +103,13 @@ test("Given npx and no workit on PATH, When init runs with --yes, Then the runni
   expect(out.split("\n")[0]).toBe(`+ install the workit command ${RUNNING}: ${linked}`);
   expect(out).toContain(`Installed   ${linked} — workit ${RUNNING}\n`);
   expect(npm).toEqual([`@workit-dev/cli@${RUNNING}`]);
-  expect(spawnSync("workit", ["--version"], { env, encoding: "utf8" }).stdout.trim()).toBe(RUNNING);
+  const shell = spawnSync("/bin/sh", ["-c", "workit --version"], {
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: windowsScaled(10_000),
+  });
+  expect(shell.stdout.trim(), shell.stderr).toBe(RUNNING);
   expect(readFileSync(hosts(), "utf8")).toContain("workit-opencode");
   expect(out.indexOf("Installed")).toBeLessThan(out.indexOf("opencode"));
   expect(code, out).toBe(0);
@@ -143,6 +150,7 @@ test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const locked = path.join(home, ".local");
     mkdirSync(locked);
     chmodSync(locked, 0o555);
+    locks.push(locked);
     const { code, out } = await init("--yes");
     expect(out.match(/^ {2}run: .*$/gmu)).toEqual([
       `  run: sudo chown -R "$(id -un)" ${locked} && chmod -R u+w ${locked} && npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes`,
