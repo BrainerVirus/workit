@@ -371,3 +371,27 @@ test("Given a PR that Workit saw closed unmerged, Then it is no longer among wha
   expect(recap).toContain("#23");
   expect(recap).not.toMatch(/#2[12]/u);
 });
+
+test("Given a summary with a quote, Then it counts only when an answer of the conversation that OpenCode handed over has it, and not the agent's reasoning", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  const answer = {
+    role: "assistant",
+    id: "msg_2",
+    content: [
+      { type: "reasoning", text: "Maybe paint the hull again." },
+      { type: "text", text: "Please check the hull before noon." },
+    ],
+  };
+  const asked = textOf((await host.compaction([user("hello", "msg_1"), answer])).messages.at(-1));
+  const mark = /`## For the record (\w+)`/u.exec(asked)?.[1];
+  const text = `${FORGETFUL}\n\n## For the record ${mark}\n- waits: "Please check the hull before noon."\n- waits: "Maybe paint the hull again."\n`;
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text });
+  await settle();
+  const rows = readLedger(root);
+  if (!rows.ok) throw new Error(rows.error);
+  const kept = rows.value.rows.filter(({ type }) => type === "record.kept");
+  expect(kept.map(({ kind, what }) => [kind, what])).toEqual([
+    ["waits", "Please check the hull before noon."],
+  ]);
+});

@@ -83,6 +83,8 @@ const keep = <T>(map: Map<string, T>, key: string, value: T): void => {
 export const createCompactions = (root: string) => {
   const added = new Map<string, Added>();
   const recaps = new Map<string, KeptRecap>();
+  /** The agent's answers that the compaction at work sums up: a quote in the summary has to stand there. */
+  const answers = new Map<string, string[]>();
   /** Sessions whose provider keeps its own window instead of a checkpoint; their next request has the recap at its end. */
   const native = new Set<string>();
   /** Lead sessions with a compaction whose recap comes with their next request. */
@@ -123,10 +125,22 @@ export const createCompactions = (root: string) => {
           : [],
       );
       const text = messages?.length ? compactionRequest(input(session), room, said) : null;
+      // Its reasoning is no answer: the person did not read it.
+      const own = ((messages ?? []) as Message[]).flatMap(({ role, content }) =>
+        role !== "assistant"
+          ? []
+          : typeof content === "string"
+            ? [content]
+            : (Array.isArray(content) ? (content as Stored[]) : []).flatMap((part) =>
+                part.type === "text" ? [String((part as SystemPart).text ?? "")] : [],
+              ),
+      );
+      if (text) keep(answers, session.id, own);
       if (text) messages?.push({ role: "user", content: [{ type: "text", text }] });
     },
     ended: (session: Session, summary: string, own: boolean): void => {
-      recordCompaction(input(session), summary);
+      recordCompaction(input(session), summary, answers.get(session.id));
+      answers.delete(session.id);
       if (session.parentID !== undefined) return;
       waits.add(session.id);
       if (own) native.add(session.id);

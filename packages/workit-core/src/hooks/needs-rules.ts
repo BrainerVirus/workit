@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { quoted } from "../needs-you";
+import { transcriptTail } from "./needs-quotes";
 import { personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -96,37 +97,11 @@ export const noteRule = (input: HookInput, prompt: string, message: string | und
   }
 };
 
-/** The end of a transcript that is read. */
-const TAIL = 4 * 1024 * 1024;
-
 /** What the person typed, by Claude Code's own transcript: a tool's result, a hook's text and a helper's prompt are marked there. */
-const typedInTranscript = (input: HookInput, file: string): string[] => {
-  const fd = fs.openSync(file, "r");
-  try {
-    const { size } = fs.fstatSync(fd);
-    const block = Buffer.alloc(Math.min(size, TAIL));
-    fs.readSync(fd, block, 0, block.length, size - block.length);
-    return block
-      .toString("utf8")
-      .split("\n")
-      .flatMap((line): string[] => {
-        if (!line.includes('"type":"user"')) return [];
-        try {
-          const { type, isMeta, isSidechain, message } = JSON.parse(line) as Record<
-            string,
-            unknown
-          >;
-          const content = (message as { content?: unknown } | undefined)?.content;
-          const own = type === "user" && !isMeta && !isSidechain && typeof content === "string";
-          return own && typedByPerson(input, content) ? [content] : [];
-        } catch {
-          return [];
-        }
-      });
-  } finally {
-    fs.closeSync(fd);
-  }
-};
+const typedInTranscript = (input: HookInput, file: string): string[] =>
+  transcriptTail(file, "user").flatMap(({ content, isMeta }) =>
+    !isMeta && typeof content === "string" && typedByPerson(input, content) ? [content] : [],
+  );
 
 /** The lines of a compaction's request on what sounds like a rule; `said`: the user messages that the host is about to sum up. */
 export const rulesToKeep = (

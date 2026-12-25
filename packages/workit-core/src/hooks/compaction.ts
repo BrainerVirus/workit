@@ -11,17 +11,18 @@ import { hostLines, recapLines, type HostWork } from "../catch-up-agent";
 import { runningChecks } from "../catch-up-checks";
 import { workedElsewhere } from "../catch-up-elsewhere";
 import { redactProse } from "../forge/redact";
-import { appendHookObserved, str } from "../ledger";
+import { appendHookObserved, str, type StoredRow } from "../ledger";
 import { noteRows, sessionAskRows } from "../ledger-queries";
-import { askedIn, quoted, shortId, surestFirst } from "../needs-you";
+import { askedIn, asksIn, quoted, shortId, surestFirst, type OpenAsk } from "../needs-you";
 import { currentBranch } from "../git/rev";
 import { askKey, askOf } from "./needs-reader";
 import { freePieces } from "./free-pieces";
+import { answersInTranscript, stands } from "./needs-quotes";
 import { rulesToKeep, type Said } from "./needs-rules";
 import { cut, withLastSaid } from "./needs-you";
-import { personSession, type PersonSession } from "./person-seen";
+import { atLead, personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
-import { readRecord, recordRequest, shownRequest } from "./record-lines";
+import { readRecord, recordRequest, shownRequest, type RecordLine } from "./record-lines";
 import { sessionMarkerFile } from "./session-marker";
 
 /** A summary takes many seconds: the list may take this long to read. */
@@ -35,6 +36,10 @@ const MOST = 12;
 /** Entries in the list, and characters of one. */
 const LISTED = 12;
 const LISTED_CHARS = 120;
+/** So many of them are open questions at most. */
+const QUESTIONS = 8;
+/** So many lines of what still waits. */
+const MOST_WAITS = 5;
 /** The whole request: 600 tokens. */
 const REQUEST_CHARS = 2_400;
 /** And where the host shows it to the person. */
@@ -59,19 +64,18 @@ const read = (
   return state.ok ? { ...state.value, needsYou: withLastSaid(input, state.value.needsYou) } : null;
 };
 
-/** What is saved already, a line each, the newest of each kind in turn: old words, so quoted. */
+/** What is saved already, a line each: first the open questions, which a line may call settled, then the newest of each other kind in turn. Old words, so quoted. */
 const savedLines = (state: CatchUp): string[] => {
   const line = (kind: string, { item, text }: { item?: string; text: string }): string =>
     `${item ? `[${shortId({ item })}] ` : ""}${kind}: "${cut(quoted(text), LISTED_CHARS)}"`;
   const kinds = [
-    surestFirst(state.needsYou).map((ask) => line("question", ask)),
     state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
     state.rules.map((rule) => line("rule", rule)),
     state.decisions.map((decision) => line("decision", decision)),
   ];
-  return Array.from({ length: LISTED }, (_, at) => kinds.flatMap((lines) => lines[at] ?? []))
-    .flat()
-    .slice(0, LISTED);
+  const questions = surestFirst(state.needsYou).map((ask) => line("question", ask));
+  const rest = Array.from({ length: LISTED }, (_, at) => kinds.flatMap((lines) => lines[at] ?? []));
+  return [...questions.slice(0, QUESTIONS), ...rest.flat()].slice(0, LISTED);
 };
 
 /** `at`: when the session's last summary was asked for, so what is recorded later is not in it. `mark`: the word of its heading, until the summary came. */
@@ -131,8 +135,52 @@ export function compactionRequest(
   }
 }
 
-/** The new ones of the lines at the end of `summary`; the same summary again saves nothing. */
-export function recordCompaction(input: HookInput, summary: string): void {
+/**
+ * What a summary says of the open questions of now and of the next step: rows of
+ * the session, which close nothing and are no item of Needs you. Only an id that
+ * is open counts, and only the newest `next`.
+ */
+const momentRows = (lines: readonly RecordLine[], open: readonly OpenAsk[]) => {
+  const settled = new Set(lines.flatMap(({ kind, id }) => (kind === "settled" ? [id] : [])));
+  const next = lines.findLast(({ kind }) => kind === "next");
+  return [
+    ...open
+      .filter((ask) => settled.has(shortId(ask)))
+      .map(({ item }) => ({ type: "record.kept", item, kind: "settled", source: "compaction" })),
+    ...(next
+      ? [
+          {
+            type: "record.kept",
+            kind: "next",
+            source: "compaction",
+            what: cut(next.text, TEXT_MAX),
+            ...(next.holds ? { why: cut(next.holds, WHY_MAX) } : {}),
+          },
+        ]
+      : []),
+  ];
+};
+
+/** The answers of the agent before the compaction; none when they cannot be read, and then no quote counts. */
+const answersOf = (input: HookInput, said: readonly string[]): readonly string[] => {
+  if (said.length || input.host !== "claude_code" || !input.transcriptPath) return said;
+  try {
+    return answersInTranscript(input.transcriptPath);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * The new ones of the lines at the end of `summary`; the same summary again saves
+ * nothing. `said`: the agent's answers that the summary replaces, where the host
+ * hands them over.
+ */
+export function recordCompaction(
+  input: HookInput,
+  summary: string,
+  said: readonly string[] = [],
+): void {
   try {
     const at = personSession(input);
     const file = at && askedFile(input, at);
@@ -140,8 +188,17 @@ export function recordCompaction(input: HookInput, summary: string): void {
     if (!at || !file || !mark) return;
     // One word, one summary.
     fs.writeFileSync(file, JSON.stringify(last));
-    const lines = readRecord(summary, mark, redactProse).slice(0, MOST);
-    if (!lines.length) return;
+    const all = readRecord(summary, mark, redactProse);
+    if (!all.length) return;
+    const quotes = all.some(({ kind }) => kind === "waits") ? answersOf(input, said) : [];
+    const lines = [
+      ...all
+        .filter(({ kind }) => kind !== "settled" && kind !== "next" && kind !== "waits")
+        .slice(0, MOST),
+      ...all
+        .filter(({ kind, text }) => kind === "waits" && stands(text, quotes))
+        .slice(0, MOST_WAITS),
+    ];
     const rows = noteRows(input.cwd, at.session);
     const asks = sessionAskRows(input.cwd, at.session);
     if (!rows.ok || !asks.ok) return;
@@ -154,10 +211,14 @@ export function recordCompaction(input: HookInput, summary: string): void {
       [...known, ...asked.map(({ item }) => item)].map((item) => item?.slice(0, 6)),
     );
     const branch = currentBranch(input.cwd);
+    const actor = { host: input.host, session: at.session, agentId: null };
+    const store = { store: { root: at.store, shared: true } };
+    for (const row of momentRows(all, asksIn(asks.value).open))
+      if (!appendHookObserved(input.cwd, { ...row, branch, actor }, store).ok) return;
     for (const { kind, text, why, id } of lines) {
       if (id && ids.has(id)) continue;
       const words = askKey(askOf(text).text);
-      if (kind === "question" && askedKeys.has(words)) continue;
+      if ((kind === "question" || kind === "waits") && askedKeys.has(words)) continue;
       const item = createHash("sha256")
         .update([at.session, "record", words].join("\0"))
         .digest("hex")
@@ -173,9 +234,9 @@ export function recordCompaction(input: HookInput, summary: string): void {
           what: cut(text, TEXT_MAX),
           ...(why ? { why: cut(why, WHY_MAX) } : {}),
           branch,
-          actor: { host: input.host, session: at.session, agentId: null },
+          actor,
         },
-        { store: { root: at.store, shared: true } },
+        store,
       );
       if (!written.ok) return;
       known.add(item);
@@ -254,6 +315,23 @@ const elsewhere = (cwd: string, session: string, until: number) => {
   }
 };
 
+/** What summaries said of now: questions called settled and not asked again since, and the next step of the last one. */
+const momentOf = (rows: readonly StoredRow[], open: readonly OpenAsk[], since?: string) => {
+  const of = (kind: string) =>
+    rows.filter((row) => row.type === "record.kept" && row.kind === kind);
+  const settled = of("settled");
+  const next = of("next").findLast((row) => since !== undefined && row.at >= since);
+  const text = str(next?.what);
+  return {
+    settled: new Set(
+      open.flatMap(({ item, saidAt, at }) =>
+        settled.some((row) => row.item === item && row.at > (saidAt ?? at)) ? [item] : [],
+      ),
+    ),
+    ...(text ? { next: { text, holds: str(next?.why) } } : {}),
+  };
+};
+
 /** Their words are an agent's: a command may hold a secret. */
 const masked = ({ helpers, shells }: HostWork): HostWork => ({
   helpers: helpers.map((each) => ({ ...each, what: redactProse(each.what) })),
@@ -284,17 +362,25 @@ export function recapAfterCompaction(
   { summary, host, later = false }: { summary?: string; host?: HostWork; later?: boolean } = {},
 ): { text: string; whole: boolean } {
   const at = personSession(input);
-  if (!at) return { text: "", whole: true };
   const own = host && masked(host);
   const textOf = (lines: readonly string[]): string =>
     lines.length ? [`${RECAP_HEAD}${later ? "the rest, " : ""}${AS_OF}`, ...lines].join("\n") : "";
+  // Outside a git repository Workit keeps nothing, but the host still says what runs.
+  if (!at)
+    return {
+      text: own && atLead(input) ? textOf(hostLines(own, new Date().toISOString())) : "",
+      whole: true,
+    };
   const until = Date.now() + RECAP_MS;
   try {
     // What is open is open whatever its age.
     const state = read(input, at, RECAP_MS, 0);
     if (state) {
+      const since = readAsked(askedFile(input, at)).at;
+      const notes = noteRows(input.cwd, at.session);
       const lines = recapLines(state, "compacted", null, {
-        since: readAsked(askedFile(input, at)).at,
+        since,
+        ...momentOf(notes.ok ? notes.value : [], state.needsYou, since),
         summary,
         slices: freeSlices(input.cwd, at.session, state.needsYou),
         elsewhere: elsewhere(input.cwd, at.session, until),

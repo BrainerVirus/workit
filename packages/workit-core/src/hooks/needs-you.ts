@@ -496,19 +496,22 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
         const { closed, text } = part ? { closed: [], text: said } : takeSettled(said);
         const list = text.trim() ? readList(text, redactProse) : null;
         const last = nth === length - 1;
-        // "Two things need you:" and its items: a list that has not all that is open.
-        const led = list || !text.trim() ? [] : readLed(text, redactProse);
+        // "Two things need you:" and its items: said outright, but no list that the agent keeps whole.
+        const led =
+          list || !text.trim()
+            ? []
+            : readLed(text, redactProse).map((ask) => ({ ...ask, firm: true as const }));
         const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
         const nothing = !list && !led.length && !part && saysNothing(text);
         // What is not the agent's whole list says nothing about what it lacks.
         const by = list?.own && !part ? {} : { by: "other" as const };
         const settled = closed.length ? closed : undefined;
         return [
-          ...(list || led.length || settled
-            ? [{ list: list ?? { asks: led }, via: "list" as const, at, ...by, settled }]
+          ...(list || settled
+            ? [{ list: list ?? { asks: [] }, via: "list" as const, at, ...by, settled }]
             : []),
           ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
-          { list: { asks: unsure }, via: "text", at },
+          { list: { asks: [...led, ...unsure] }, via: "text", at },
         ];
       }),
     );

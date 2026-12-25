@@ -1272,8 +1272,8 @@ test("Given a sentence that announces two items, When a whole list follows witho
   const cwd = repo();
   answers(CLAUDE, cwd, "Two things need you:\n1. Which mast?\n2. Sign the form.");
   expect(open(cwd)).toMatchObject([
-    { text: "Which mast?", via: "list" },
-    { text: "Sign the form.", via: "list" },
+    { text: "Which mast?", via: "text", firm: true },
+    { text: "Sign the form.", via: "text", firm: true },
   ]);
   writes(CLAUDE, cwd, "the short one");
   answers(

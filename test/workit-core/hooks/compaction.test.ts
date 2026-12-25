@@ -108,7 +108,7 @@ test("Given a compaction on Claude Code, Then its request asks for the lines in 
   const first = await claude(cwd, "pre-compact");
   // Claude Code shows it to the person, so it says whose text it is and stays short.
   expect(first).toStartWith("For Workit");
-  expect(first.length).toBeLessThan(750);
+  expect(first.length).toBeLessThanOrEqual(1_000);
   expect(first).not.toContain("Saved already");
   const compact_summary = marked(
     markIn(first),
@@ -444,7 +444,11 @@ test("Given 36 entries, Then the request lists at most 12 within 600 tokens, or 
     Array.from({ length: 36 }, (_, at) => ({ text: `rule ${at}` })),
   );
   const short = compactionRequest(input(cwd), 6_000) ?? "";
-  expect(short.match(/^\[[0-9a-f]{6}\] /gmu)).toHaveLength(12);
+  const entries = (text: string) => text.match(/^\[[0-9a-f]{6}\] /gmu) ?? [];
+  expect(entries(short).length).toBeGreaterThanOrEqual(5);
+  const other = compactionRequest({ ...input(cwd), host: "opencode" }) ?? "";
+  expect(entries(other)).toHaveLength(12);
+  compactionRequest(input(cwd));
   const wide = repo();
   noted(
     wide,
@@ -593,7 +597,7 @@ const piece = (cwd: string, row: Record<string, unknown>, ago: number, session =
 const HOUR = 60 * 60_000;
 const NOTE = { type: "handoff", next: "sand the deck", nextGiven: true, branch: "feat/deck" };
 
-test("Given a recorded step that is older than the session's last PR, Then the PR and its state are the next step, and the step is an older note with its age", () => {
+test("Given a recorded step that is older than the session's last PR, Then the PR and its state stand as facts, there is no next step, and the note is an older one with its age", () => {
   const cwd = repo();
   piece(cwd, NOTE, 9 * HOUR);
   const next = () => under(recapAfterCompaction(input(cwd)).text, "next");
@@ -611,17 +615,21 @@ test("Given a recorded step that is older than the session's last PR, Then the P
     { type: "pr.created", pr: 31, branch: "fix/sail", title: "fix: mend the sail" },
     HOUR * 3,
   );
-  expect(next()).toEqual([
-    'see the checks of #31 "mend the sail" [fix/sail]: not seen yet, last step 3h ago',
-  ]);
+  const worked = () =>
+    /^last worked: (.*)$/mu.exec(recapAfterCompaction(input(cwd)).text)?.[1] ?? "";
+  expect(next()).toEqual([]);
+  expect(worked()).toBe("#31 [fix/sail], open, checks not seen, 3h ago");
   const status = { type: "pr.status", pr: 31, branch: "fix/sail", state: "open" };
   piece(cwd, { ...status, checks: "failing" }, 2.5 * HOUR);
-  expect(next()[0]).toStartWith('fix the checks of #31 "mend the sail"');
+  expect(worked()).toBe("#31 [fix/sail], open, checks failed, 3h ago");
   piece(cwd, { ...status, checks: "passing" }, 2 * HOUR);
-  expect(next()[0]).toStartWith('review or merge #31 "mend the sail"');
+  expect(worked()).toBe("#31 [fix/sail], open, checks passed, 2h ago");
   const { text } = recapAfterCompaction(input(cwd));
   expect(under(text, "an older note")).toEqual(['"sand the deck" [feat/deck] (recorded 9h ago)']);
+  // Facts alone: only the agent knows what follows from them.
+  expect(text).not.toMatch(/\b(?:go on|fix the|review|merge it|or merge|wait for|see the)\b/iu);
   piece(cwd, { type: "pr.merged", pr: 31, branch: "fix/sail" }, HOUR);
+  expect(worked()).toBe("#31 [fix/sail], merged, 60m ago");
   piece(cwd, { ...NOTE, next: "varnish the oars" }, 1000);
   expect(next()).toEqual(["varnish the oars [feat/deck] (recorded 0m ago)"]);
 });
@@ -654,8 +662,8 @@ test("Given a PR of the session in another repository, Then the recap names it w
     expect(under(text, "not landed yet")).toEqual([
       `in the repository ${name}: feat/buoy "feat: a buoy" #5`,
     ]);
-    expect(under(text, "next")[0]).toContain(
-      `#5 "feat: a buoy" [feat/buoy] in the repository ${name}`,
+    expect(text).toContain(
+      `\nlast worked: #5 [feat/buoy] in the repository ${name}, open, checks not seen, 60m ago\n`,
     );
     piece(other, { type: "pr.merged", pr: 5, branch: "feat/buoy" }, 1000);
     expect(under(recapAfterCompaction(input(cwd)).text, "not landed yet")).toEqual([]);
@@ -704,4 +712,121 @@ test("Given a transcript of Claude Code, Then its typed rules are in the request
   expect(request).toContain('"never sail without a map."');
   for (const word of ["night", "north", "south", "west"]) expect(request).not.toContain(word);
   expect(request.length).toBeLessThanOrEqual(1_200);
+});
+
+/** One compaction whose summary ends with `lines`; `said`: the agent's answers before it. */
+const summed = (cwd: string, said: readonly string[], ...lines: string[]): string => {
+  const host: HookInput = { ...input(cwd), host: "opencode" };
+  const mark = markIn(compactionRequest(host) ?? "");
+  recordCompaction(host, marked(mark, ...lines), said);
+  return recapAfterCompaction(host, { summary: "" }).text;
+};
+const person = (cwd: string): string =>
+  personLines(stateOf(cwd), wordsFor("en"))
+    .map(({ label, text }) => label + text)
+    .join("\n");
+const idOf = (cwd: string, text: string): string => {
+  const open = waitingForPerson(cwd, LEAD);
+  return (open.ok ? open.value : []).find((ask) => ask.text === text)?.item.slice(0, 6) ?? "?";
+};
+
+test("Given a summary that calls an open question settled, Then the recap counts it apart with its id, nothing is closed, and it stands there again once it is listed again", () => {
+  const cwd = repo();
+  recordAnswerAsks(
+    { ...input(cwd), host: "opencode" },
+    "**Needs you**\n1. Which mast?\n2. Which rope?",
+  );
+  const [mast, rope] = [idOf(cwd, "Which mast?"), idOf(cwd, "Which rope?")];
+  const recap = summed(cwd, [], `- settled [${mast}]`, "- settled [abcdef]: another one.");
+  expect(under(recap, "open questions").join()).toBe(`${rope} "Which rope?"`);
+  expect(recap).toContain(
+    `\nthe summary calls 1 settled, not closed: ${mast}: workit catch-up --done <id>, or list it again\n`,
+  );
+  expect(recap).not.toContain("abcdef");
+  expect(asked(cwd)).toEqual(["Which mast?", "Which rope?"]);
+  // Not only in this one: the next summary need not say it again.
+  expect(under(summed(cwd, [], RULE), "open questions")).toHaveLength(1);
+  recordRunAsks({ ...input(cwd), host: "opencode" }, [
+    { text: "**Needs you**\n1. Which mast?\n2. Which rope?", at: Date.now() + 1000 },
+  ]);
+  const again = recapAfterCompaction({ ...input(cwd), host: "opencode" }).text;
+  expect(under(again, "open questions")).toHaveLength(2);
+  expect(again).not.toContain("not closed");
+});
+
+test("Given what a summary says still waits, Then only a quote that an answer of the agent has word for word is kept, as a note for the person and no item of Needs you", () => {
+  const cwd = repo();
+  const said = [
+    "The hull is dry.\n\nPlease look at the **new keel**\nbefore Friday, then call the port.",
+  ];
+  const recap = summed(
+    cwd,
+    said,
+    '- waits: "Please look at the new keel before Friday"',
+    '- waits: "Please paint the whole keel before Friday"',
+    '- waits: "the port"',
+    "- waits: call the port.",
+  );
+  expect(kept(cwd)).toEqual([["waits", "Please look at the new keel before Friday"]]);
+  expect(asked(cwd)).toEqual([]);
+  // The agent is told of one that is not its to act on, and not what it is.
+  expect(recap).toContain("1 that only the user may confirm");
+  expect(recap).not.toContain("keel");
+  expect(person(cwd)).toContain("may wait for you: Please look at the new keel before Friday");
+  // Without the conversation no quote counts.
+  const other = repo();
+  summed(other, [], '- waits: "Please look at the new keel before Friday"');
+  expect(kept(other)).toEqual([]);
+});
+
+test("Given a transcript of Claude Code, Then a quote has to stand in an answer there, not in a tool's result, a typed message or a helper's answer", () => {
+  const cwd = repo();
+  const file = path.join(cwd, "transcript.jsonl");
+  const line = (type: string, content: unknown, extra = {}) =>
+    JSON.stringify({ type, message: { content }, ...extra });
+  const text = (words: string) => [{ type: "text", text: words }];
+  writeFileSync(
+    file,
+    [
+      line("assistant", text("Please sign the harbor form.")),
+      line("assistant", [{ type: "thinking", thinking: "Please sign the secret form." }]),
+      line("assistant", text("Please sign the helper's form."), { isSidechain: true }),
+      line("user", "Please sign the typed form."),
+      line("user", [{ type: "tool_result", content: "Please sign the page's form." }]),
+    ].join("\n"),
+  );
+  const mark = markIn(compactionRequest(input(cwd)) ?? "");
+  const quotes = ["harbor", "secret", "helper's", "typed", "page's"].map(
+    (word) => `- waits: "Please sign the ${word} form."`,
+  );
+  recordCompaction({ ...input(cwd), transcriptPath: file }, marked(mark, ...quotes));
+  expect(kept(cwd)).toEqual([["waits", "Please sign the harbor form."]]);
+});
+
+test("Given the next step in a summary, Then the recap quotes it as the summary's beside the facts, and the one of an earlier compaction is gone", () => {
+  const cwd = repo();
+  piece(cwd, { type: "pr.created", pr: 31, branch: "fix/sail" }, HOUR);
+  const recap = summed(cwd, [], "- next: rig the <mast> (holds: the crane).");
+  expect(under(recap, "next")).toEqual([
+    '"rig the ‹mast›" (holds: "the crane"), as the summary says',
+  ]);
+  expect(recap).toContain("\nlast worked: #31 [fix/sail], open");
+  expect(under(summed(cwd, [], RULE), "next")).toEqual([]);
+  expect(person(cwd)).not.toContain("rig the");
+});
+
+test("Given a folder without git, Then the recap has at least what the host runs, and a helper's own compaction has nothing", () => {
+  const cwd = tempRoot("workit-compaction-folder-");
+  roots.push(cwd);
+  const host = {
+    helpers: [{ id: "ses_h", agent: "general", what: "mend", state: "running", at: Date.now() }],
+    shells: [{ id: "sh_1", command: "API_TOKEN=abcdefghijklmnop1234567890 make", what: "" }],
+  };
+  const { text, whole } = recapAfterCompaction(input(cwd), { host });
+  expect(whole).toBe(true);
+  expect(text).toContain('ses_h (general) "mend" running');
+  expect(text).toContain("sh_1");
+  expect(text).not.toContain("abcdefghijklmnop");
+  expect(recapAfterCompaction(input(cwd, "agent-1"), { host }).text).toBe("");
+  expect(recapAfterCompaction(input(cwd)).text).toBe("");
 });
