@@ -3147,7 +3147,7 @@ test("Given reduced motion, Then no frame is asked for, whatever changes", async
 /** The app says that the texts of `item` do not fit on their line, or do again. */
 const cutIn = (host: Host, item: string, over: number): void => {
   for (const node of all(keyed(host.draw("ses_a"), `item-${item}`)))
-    if (node.props.key === "fits") node.props.onScroll({ maxX: 4000 + (over || -50) });
+    if (node.props.key?.startsWith("fits-")) node.props.onScroll({ maxX: 4000 + (over || -50) });
 };
 const linesIn = (host: Host, item: string) =>
   readable(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ text, props }) =>
@@ -3195,56 +3195,92 @@ test("Given texts longer than their line, in any tab, Then each is one line with
   expect(linesIn(other, "r1")).toEqual(["whole"]);
 });
 
-test("Given a window that gets narrower and wide again, When the person goes to another tab and back, Then what is cut still has its Show more", async () => {
-  const text = "Which color for the chart, ".repeat(9).trim();
-  const host = big(dataOf({ needsYou: [{ ...FULL.needsYou[0], text }] }));
-  /** The app tells a line only that it scrolls, and only what it did not tell before, also when it is drawn anew. */
+test("Given any order of windows, side panels, tabs, sessions, folding and opened texts, Then exactly what is cut has its Show more", () => {
+  const long = "Which color for the chart, ".repeat(9).trim();
+  /** Cut at 600, not at 900. */
+  const middle = "Which name for the report, ".repeat(5).trim();
+  const [one, two] = FULL.needsYou;
+  const needsYou = [
+    { ...one, text: long, recommend: "yes" },
+    { ...two, text: middle, piece: undefined },
+  ];
+  const host = big(dataOf({ needsYou }));
+  host.message("ses_b", dataOf({ needsYou: needsYou.toReversed() }));
+  let [session, width] = ["ses_a", 900];
+  /** What the app's side panel takes: the window is as wide as before. */
+  let side = 0;
+  const rows = () => all(host.draw(session)).filter(({ props }) => props.role === "listitem");
+  /** A line that stays is told each change; one that is drawn anew with a key it had is told nothing. */
   const told = new Map<string, number>();
-  const tell = (width: number): void => {
-    for (const row of all(host.draw("ses_a")).filter(({ props }) => props.role === "listitem"))
-      for (const [nth, { props, children }] of all(row)
-        .filter((node) => node.props.key === "fits")
-        .entries()) {
-        const ruler = `${row.props.key}/${nth}/${props.key}`;
-        const long = children.reduce(
-          (sum, { text: said, props: own }) => sum + (said ? said.length * 6 : own.w),
-          0,
-        );
-        const maxX = Math.max(0, long - width);
-        if ((told.get(ruler) ?? 0) === maxX) continue;
-        told.set(ruler, maxX);
-        props.onScroll({ maxX });
-      }
+  let there = new Set<string>();
+  const tell = (): void => {
+    // What it hears may draw another line.
+    for (let round = 0; round < 2; round += 1) {
+      const now = new Set<string>();
+      for (const row of rows())
+        for (const [nth, { props, children }] of all(row)
+          .filter((node) => node.props.key?.startsWith("fits-"))
+          .entries()) {
+          const line = `${session}/${row.props.key}/${nth}/${props.key}`;
+          const wide = children.reduce(
+            (sum, { text, props: own }) => sum + (text ? text.length * 6 : own.w),
+            0,
+          );
+          now.add(line);
+          const isBack = told.has(line) && !there.has(line);
+          const isSame = told.get(line) === wide - (width - side);
+          told.set(line, wide - (width - side));
+          if (!isBack && !isSame) props.onScroll({ maxX: wide - (width - side) });
+        }
+      there = now;
+    }
   };
-  const isCut = (): boolean => keyed(host.draw("ses_a"), `more-${ASK}`) !== undefined;
-  tell(900);
-  expect(isCut()).toBe(true);
-  for (const widths of [
-    [600, 900],
-    [580, 700, 900],
-    [2000, 900],
-  ]) {
-    for (const width of widths) {
-      // The rows hear of it before the part knows how wide the window is.
-      tell(width);
-      host.size({ width });
-      tell(width);
-      expect(isCut(), `${width}`).toBe(width < 1400);
-    }
-    for (const tab of ["news", "needs"]) {
-      go(host, `tab-${tab}`);
-      await settle(host);
-      tell(900);
-    }
-    expect(isCut(), widths.join()).toBe(true);
-    go(host, "size");
-    go(host, "size");
-    await settle(host);
-    tell(900);
-    expect(isCut(), widths.join()).toBe(true);
+  const has = (key: string): boolean =>
+    all(host.draw(session)).some(({ props }) => props.key === key);
+  const pressIn = (key: string): void =>
+    void all(host.draw(session))
+      .find(({ props }) => props.key === key)
+      ?.props.onPress();
+  const ways: [string, () => void][] = [
+    ...[600, 900].map((next): [string, () => void] => [
+      `${next}`,
+      () => {
+        width = next;
+        // The rows hear of it before the part knows how wide the window is.
+        tell();
+        host.size({ width });
+      },
+    ]),
+    ...["needs", "news"].map((tab): [string, () => void] => [tab, () => pressIn(`tab-${tab}`)]),
+    ...["ses_a", "ses_b"].map((next): [string, () => void] => [next, () => void (session = next)]),
+    ["side", () => void (side = side ? 0 : 300)],
+    ["fold", () => pressIn("size")],
+    [
+      "open",
+      () => {
+        if (!has(`more-${ASK}`)) return;
+        pressIn(`more-${ASK}`);
+      },
+    ],
+  ];
+  const roll = dice(7);
+  const past: string[] = [];
+  let seen = 0;
+  tell();
+  for (let step = 0; step < 4000; step += 1) {
+    const [name, way] = ways[roll(ways.length)];
+    past.push(name);
+    way();
+    tell();
+    if (!has(`item-${ASK}`)) continue;
+    seen += 1;
+    const found = [has(`more-${ASK}`), has(`more-${two.item}`)];
+    expect(found, `${width}: ${past.slice(-8).join(", ")}`).toEqual([true, width - side < 780]);
   }
+  expect(seen).toBeGreaterThan(500);
   // As large to press as it was at the end of the line, and in no more room than its word.
-  const { h, my } = keyed(host.draw("ses_a"), `more-${ASK}`).props;
+  if (!has(`more-${ASK}`)) for (const key of ["size", "tab-needs"]) pressIn(key);
+  const { h, my } = all(host.draw(session)).find(({ props }) => props.key === `more-${ASK}`)!.props;
   expect([h, h + 2 * my]).toEqual([24, 16]);
 });
 
@@ -4312,7 +4348,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "8b67293367916ef50b7cbf88988e661d38aa2156c2e0343417224af58b036ab5";
+const HASH = "4275bc5051db02e8df02609b1416b53c3cfd1dc9c7e3e034681ba1bba66fc63a";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

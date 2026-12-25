@@ -1286,6 +1286,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const unfold = (sessionId, tab) => {
     cancel();
+    askAnew("");
     if (tab) choose(sessionId, tab);
     move();
     start("arrow", SNAPPY);
@@ -1333,6 +1334,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const toggle = (sessionId, id) => {
     const key = keyOf(sessionId, id);
     const name = foldName(id);
+    askAnew("");
     if (!opened.delete(key)) {
       opened.add(key);
       low.set(name, sizes.get(name));
@@ -1348,6 +1350,14 @@ module.exports = plugin.defineWindow((ctx) => {
   /** Which texts do not fit on their line, as the app says once they are drawn. */
   const tooLong = new Map();
   /**
+   * A line that is drawn anew with the key it had is told nothing, whatever happened to its room
+   * meanwhile: each time that may be so (`of`: session, tab and width) all of them get another key.
+   */
+  let asking = { of: "", nth: 0 };
+  const askAnew = (of) => {
+    if (asking.of !== of) asking = { of, nth: asking.nth + 1 };
+  };
+  /**
    * The words on one line, unseen: how far they scroll tells how much of them is cut. With much
    * free room behind them, for the app tells nothing of a line that does not scroll: a text that
    * fits again in a wider window would stay cut.
@@ -1355,7 +1365,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const measure = (view, name, text) =>
     ui.row(
       {
-        key: "fits",
+        key: `fits-${asking.nth}`,
         role: "none",
         opacity: 0,
         pin: { left: 0, right: 0, top: 0 },
@@ -2257,6 +2267,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : [item]);
     // A row with others inside is the last one, whether all of the tab is shown or not.
     const [first, rest] = [tab.items.slice(0, cut ? least : undefined), cut ? tab.items.slice(least).filter(({ inside }) => inside) : []];
+    askAnew(`${sessionId}\n${tab.id}\n${windowWidth}`);
     const items = follows(`${sessionId}\n${tab.id}`, withClosed(tab, shown([...first, ...rest]), sessionId), !showing);
     showing = false;
     const columns = columnsOf(data, tab);
