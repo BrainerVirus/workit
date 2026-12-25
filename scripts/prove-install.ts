@@ -58,6 +58,8 @@ let npmSilence = (): string[] => [];
 /** One named step: a failure is kept and the next steps still run, so one run shows every fault. */
 const step = async <T>(name: string, run: () => T | Promise<T>): Promise<T | undefined> => {
   const began = Date.now();
+  // A hiccup that an earlier step got over is not this step's.
+  npmSilence();
   const took = () => `${Math.round((Date.now() - began) / 1000)} s`;
   try {
     const result = await run();
