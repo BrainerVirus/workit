@@ -190,6 +190,8 @@ export const REASON_IDS = [
   "ledger_tampered",
   "head_mismatch",
   "head_unfetched",
+  "changelog_misplaced",
+  "changelog_unchecked",
   "base_mismatch",
   "base_landed",
   "base_red",

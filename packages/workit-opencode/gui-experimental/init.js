@@ -66,6 +66,13 @@ const AGAIN = 5;
 const SETTLES = 0.5;
 /** So long a mark counts of which no window is known that has its card, in milliseconds. */
 const KEPT = 24 * 60 * 60 * 1000;
+/** What is typed into the field is saved after such a pause, for an app that ends without a word. */
+const PAUSE_SAVES = 0.5;
+/** The field has the keyboard after so many looks, this far apart: the first time the app gives it late or not at all. */
+const LOOKS = 40;
+const LOOK = 0.05;
+/** So many sent messages are known with their cards, for an undo. */
+const SENT = 20;
 /** How long a text stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
 const LETTERS = 15;
@@ -128,11 +135,12 @@ const WORDS = [
   "yours",
   "edit",
   "quoted",
+  "refused",
   "from",
   "more",
   "less",
   "chat",
-  "refused",
+  "unsaved",
 ];
 
 /** The catch-up in the data, or null: damaged or unknown data show nothing. */
@@ -204,6 +212,17 @@ const isAsk = ({ acts = [], quote }) =>
   acts.some(({ main }) => main) || (acts.length === 0 && quote !== undefined);
 /** Among the rows of a tab, and those that one of them shows under it. */
 const hasItem = (items, id) => items.some((item) => item.id === id || (item.inside ?? []).some((each) => each.id === id));
+/** A card's text as a number of 53 bits: enough to know it again, and its words are kept nowhere. */
+const printOf = (text) => {
+  let [one, two] = [0xdeadbeef, 0x41c6ce57];
+  for (let at = 0; at < text.length; at += 1) {
+    one = Math.imul(one ^ text.charCodeAt(at), 2654435761);
+    two = Math.imul(two ^ text.charCodeAt(at), 1597334677);
+  }
+  one = Math.imul(one ^ (one >>> 16), 2246822507) ^ Math.imul(two ^ (two >>> 13), 3266489909);
+  two = Math.imul(two ^ (two >>> 16), 2246822507) ^ Math.imul(one ^ (one >>> 13), 3266489909);
+  return 4294967296 * (2097151 & two) + (one >>> 0);
+};
 const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
 const rowsOf = ({ tabs }) =>
   tabs.flatMap(({ id, roll }) => roll.map(({ text, item }) => ({ tab: id, text, item })));
@@ -229,6 +248,10 @@ module.exports = plugin.defineWindow((ctx) => {
   const small = Store.Value("small", false);
   /** What of a session's panel is in its message, by item: also after another session, or a restart. */
   const marks = Store.SessionValue("given", {});
+  /** The cards of the last messages of a session, for the one that an undo puts back into the message box. */
+  const batches = Store.SessionValue("sent", []);
+  /** Words that were typed into a field that closed before they were in the message, by item. */
+  const drafts = Store.SessionValue("drafts", {});
   const changed = ctx.CreateSignal();
   // A session's value tells the other windows nothing, one in memory does, though a
   // window in the background may draw later: `give` looks at the marks again.
@@ -282,11 +305,12 @@ module.exports = plugin.defineWindow((ctx) => {
     const next = await ask(sessionId, true);
     const last = open.Get()[sessionId];
     // Another panel came meanwhile.
-    if (!next || last?.id !== before) return;
+    if (!next || last?.id !== before) return next !== null;
     asked[sessionId] = Date.now();
     const newer = { ...last, ...next };
     // The same again draws nothing.
     if (!isSame(newer, last)) put(sessionId, newer);
+    return true;
   };
   // After a start of the app nothing is in memory: a session gets what there is to
   // show each time it is opened, and when something changes in it, as long as it
@@ -296,7 +320,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const seek = async (sessionId, left = TRIES) => {
     const data = await ask(sessionId, true).catch(() => null);
     if (open.Get()[sessionId]) return;
-    if (data && !isEmpty(data)) {
+    if (data && !isEmpty({ tabs: openTabs(data, sessionId) })) {
       const now = Date.now();
       asked[sessionId] = now;
       put(sessionId, { ...data, id: `back-${now}` });
@@ -318,11 +342,28 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
     // After the newest came: what is still open stands there with its newest words.
-    if (Array.isArray(ended)) for (const each of ended) if (isText(each)) endReplies(each, true);
+    if (Array.isArray(ended)) for (const each of ended) if (isText(each)) endSent(each, true);
+  });
+  // What changed while the server was away was told to nobody. Its part may come a little later.
+  const recover = async (left = TRIES) => {
+    const sessionId = shownNow;
+    if (!sessionId) return;
+    if (halts.hidden) missed = true;
+    else if (!open.Get()[sessionId]) void seek(sessionId);
+    else if (await renew(sessionId).catch(() => false)) {
+      if (Sessions.Get(sessionId)?.busy === false) endSent(sessionId, true);
+    } else if (left > 1 && sessionId === shownNow) {
+      if (retry) task.cancel(retry);
+      retry = task.delay(AGAIN, () => void recover(left - 1));
+    }
+  };
+  Server.Connected.Connect((isUp) => {
+    if (isUp) void recover();
   });
   /** A session comes on the screen, also from another page: what is new there shows at once. */
   const visit = (sessionId) => {
     if (sessionId === shownNow) return;
+    closeField();
     shownNow = sessionId;
     if (retry) task.cancel(retry);
     retry = null;
@@ -331,7 +372,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!open.Get()[sessionId]) void seek(sessionId);
     else if (Date.now() - (asked[sessionId] ?? 0) > FRESH * 1000) void renew(sessionId);
     // A turn may have ended while no window was there.
-    if (Sessions.Get(sessionId)?.busy === false) endReplies(sessionId, false);
+    if (Sessions.Get(sessionId)?.busy === false) endSent(sessionId, false);
     if (Object.keys(cards).length > 0) task.delay(SETTLES, tidy);
   };
   App.RouteChanged.Connect((route) => visit(route?.kind === "session" ? route.sessionId : undefined));
@@ -351,11 +392,12 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
   };
   // What a mark is of: `main`, the answer that a button gives; `kind: "reply"`, the
-  // person's own words, in `say`. A reply settles nothing, so its mark goes on after its
-  // message was sent (`sent`) until the turn that read it (`read`) is over.
+  // person's own words, in `say`. After its message was sent (`sent`), which may wait in the
+  // queue, the mark goes on until the turn that read it (`read`) is over: till then the
+  // question has its answer, whatever a refresh says.
   const isReply = (mark) => mark?.kind === "reply";
-  /** The replies whose turn is over: the row is what the newest data say. `read`: only those the agent had. */
-  const endReplies = (sessionId, read) => {
+  /** The answers whose turn is over: the row is what the newest data say. `read`: only those the agent had. */
+  const endSent = (sessionId, read) => {
     const over = Object.entries(marksOf(sessionId)).flatMap(([item, mark]) =>
       mark.sent && (mark.read || !read) ? [item] : []);
     if (over.length > 0) unmark(sessionId, over);
@@ -363,24 +405,96 @@ module.exports = plugin.defineWindow((ctx) => {
   /** The way of a sent message: into the queue, to the agent, or taken out again. */
   const follow = (type, sessionId, message, item) => {
     const own = marksOf(sessionId);
-    const change = (isIt, more) => {
-      const found = Object.entries(own).filter(([, mark]) => mark.sent && isIt(mark));
-      if (found.length === 0) return false;
-      setMarks(sessionId, { ...own, ...Object.fromEntries(found.map(([id, mark]) => [id, { ...mark, ...more }])) });
-      return true;
-    };
     if (type === "session.inbox.enqueued") {
-      if (item?.type === "user") change((mark) => !mark.message, { message });
-    } else if (type === "session.inbox.delivered") change((mark) => mark.message === message, { read: true });
-    else if (type === "session.inbox.cancelled") {
+      if (item?.type !== "user") return;
+      const { text, metadata } = item.payload ?? {};
+      const comments = Array.isArray(metadata?.comments) ? metadata.comments.map((each) => printOf(String(each?.comment))) : [];
+      const has = (mark) => mark.card !== undefined && comments.includes(mark.card);
+      // Whichever window sent it: what the message has is no more in a message box.
+      const gone = Object.keys(own).filter((id) => !own[id].sent && has(own[id]));
+      if (gone.length > 0) {
+        keepBatch(sessionId, gone);
+        endMarks(sessionId, gone, true);
+      }
+      const known = batches.Get(sessionId) ?? [];
+      // One that was changed in the queue comes as a new message, before the old one is cancelled.
+      const at = known.findLastIndex((each) => Object.values(each.marks).some(has));
+      if (at >= 0 && !known.some((each) => each.message === message)) {
+        const all = Object.entries(known[at].marks);
+        const typed = printOf((metadata?.displayText ?? text ?? "").trim());
+        const batch = { message, typed, marks: Object.fromEntries(all.filter(([, mark]) => has(mark))) };
+        const others = known[at].message ? known : known.filter((_each, nth) => nth !== at);
+        batches.Set(sessionId, [...others, batch].slice(-SENT));
+        // It was not said: taken out by hand, or its card is in another window's box, of which nobody knew more.
+        const { from, known: sure = [], message: before } = known[at];
+        const unsaid = before ? [] : all.filter(([, mark]) => !has(mark));
+        const rest = windows.Get().filter((each) => each !== from);
+        const now = marksOf(sessionId);
+        const elsewhere = unsaid.filter(([id]) => !sure.includes(id) && rest.length > 0 && (!now[id] || now[id].sent));
+        const stale = unsaid.flatMap(([id]) => (now[id]?.sent && !elsewhere.some(([each]) => each === id) ? [id] : []));
+        if (stale.length > 0) unmark(sessionId, stale);
+        if (elsewhere.length > 0)
+          setMarks(sessionId, {
+            ...marksOf(sessionId),
+            ...Object.fromEntries(elsewhere.map(([id, mark]) => [id, { ...mark, by: rest, back: true }])),
+          });
+        if (unsaid.length > 0 && open.Get()[sessionId]) void renew(sessionId);
+        // What it holds has its answer, whatever became of the mark meanwhile.
+        const said = Object.entries(batch.marks).map(([id, mark]) => [id, { ...mark, ...marksOf(sessionId)[id], by: [], sent: true, read: false, message }]);
+        setMarks(sessionId, { ...marksOf(sessionId), ...Object.fromEntries(said) });
+        if (unsaid.length > 0 && open.Get()[sessionId]) void renew(sessionId);
+      }
+    } else if (type === "session.inbox.delivered") {
+      if (Object.values(own).some((mark) => mark.message === message))
+        setMarks(sessionId, Object.fromEntries(Object.entries(own).map(([id, mark]) => [id, mark.message === message ? { ...mark, read: true } : mark])));
+    } else if (type === "session.inbox.cancelled") {
       const back = Object.entries(own).flatMap(([id, mark]) => (mark.message === message ? [id] : []));
       if (back.length > 0) unmark(sessionId, back);
+      bringBack(sessionId, message);
       if (sessionId === shownNow && open.Get()[sessionId]) void renew(sessionId);
     }
   };
-  // What the person takes back was never answered.
+  /** The marks `items` were sent: a later undo needs to know what the message had. */
+  const keepBatch = (sessionId, items) => {
+    const own = marksOf(sessionId);
+    // Without the person's words: they are in the message.
+    const batch = Object.fromEntries(items.map((item) => [item, { ...own[item], say: undefined }]));
+    /** Which of them this window knows by their ids: the others it may have, as after a start. */
+    const known = items.filter((item) => cards[keyOf(sessionId, item)]);
+    batches.Set(sessionId, [...(batches.Get(sessionId) ?? []), { marks: batch, from: me, known }].slice(-SENT));
+  };
+  /**
+   * An undo, or a message taken out of the queue to change it, puts the message with its
+   * cards back into the message box of one window, before the event of it: there the
+   * questions have their answer again. The app gave the cards new ids and tells
+   * nobody, so only the person can take them out.
+   */
+  const bringBack = (sessionId, message) => {
+    const batch = (batches.Get(sessionId) ?? []).find((each) => each.message === message);
+    const claim = () => {
+      if (Sessions.Routed()?.id !== sessionId || !Composer.Active() || Composer.IsEmpty()) return false;
+      if (printOf(Composer.Text().trim()) !== batch.typed) return false;
+      const own = { ...marksOf(sessionId) };
+      for (const [item, { sent: _sent, message: _message, read: _read, ...mark }] of Object.entries(batch.marks)) {
+        own[item] = { ...mark, by: [me], at: Date.now(), back: true };
+        delete cards[keyOf(sessionId, item)];
+      }
+      setMarks(sessionId, own);
+      changed.Fire();
+      // What else was in the box gave way to that message.
+      tidy();
+      return true;
+    };
+    if (batch && !claim()) task.delay(SETTLES, claim);
+  };
   Server.OnEvent("session.revert.staged").Connect(({ data }) => {
-    if (isText(data?.sessionID)) endReplies(data.sessionID, false);
+    const [sessionId, message] = [data?.sessionID, data?.revert?.messageID];
+    if (!isText(sessionId) || !isText(message)) return;
+    // What the person takes back was never answered; what still waits in the queue is.
+    const own = marksOf(sessionId);
+    const back = Object.keys(own).filter((id) => own[id].sent && (own[id].read || own[id].message === message));
+    if (back.length > 0) unmark(sessionId, back);
+    bringBack(sessionId, message);
   });
   const isMine = ({ by }) => by.includes(me);
   const holders = ({ by }) => by.filter((each) => windows.Get().includes(each));
@@ -390,19 +504,25 @@ module.exports = plugin.defineWindow((ctx) => {
     const ended = items.filter((item) => own[item] && holders(own[item]).every((each) => each === me));
     const shared = items.filter((item) => own[item] && !ended.includes(item));
     for (const item of shared) own[item] = { ...own[item], by: own[item].by.filter((each) => each !== me) };
-    const goOn = sent ? ended.filter((item) => isReply(own[item])) : [];
+    if (shared.length > 0) setMarks(sessionId, own);
+    endMarks(sessionId, ended, sent);
+    return ended;
+  };
+  const endMarks = (sessionId, ended, sent) => {
+    const own = { ...marksOf(sessionId) };
+    const goOn = sent ? ended.filter((item) => own[item].main || isReply(own[item])) : [];
     for (const item of goOn) {
       own[item] = { ...own[item], by: [], sent: true };
       delete cards[keyOf(sessionId, item)];
     }
-    if (shared.length + goOn.length > 0) setMarks(sessionId, own);
+    if (goOn.length > 0) setMarks(sessionId, own);
     if (ended.length > goOn.length) unmark(sessionId, ended.filter((item) => !goOn.includes(item)));
-    return ended;
   };
   const mineIn = (sessionId) =>
     Object.entries(marksOf(sessionId)).flatMap(([item, mark]) => (isMine(mark) ? [item] : []));
   const visited = new Set();
   ctx.Disposing.Connect((reason) => {
+    closeField();
     const others = windows.Get().filter((each) => each !== me);
     // A closed window's message box is gone for good; that of the last one, or of an
     // app that quits, comes back with the next start.
@@ -424,22 +544,35 @@ module.exports = plugin.defineWindow((ctx) => {
    * in the count and the texts; one that is no longer in the data stays as long
    * as its card.
    */
-  const openTabs = ({ tabs, words }, sessionId) =>
-    tabs.map((tab) => {
-      const has = (id) => hasItem(tab.items, id);
-      const settled = Object.values(marksOf(sessionId))
-        .filter(({ tab: of, item, sent }) => of === tab.id && !sent && !has(item.id))
-        .map(({ item }) => ({ ...item, note: words.settled, meta: undefined, struck: true, settled: true }));
+  const openTabs = ({ tabs, words }, sessionId) => {
+    const own = marksOf(sessionId);
+    const field = replying?.sessionId === sessionId ? replying : null;
+    const isKnown = (id) => tabs.some(({ items }) => hasItem(items, id));
+    const over = { note: words.settled, meta: undefined, settled: true };
+    /** What the data no longer have and the person still needs: a card in the message, an open field, words not added yet. */
+    const kept = [
+      ...Object.values(own).flatMap(({ tab, item, sent, main, back }) =>
+        sent ? [] : [{ tab, item: { ...item, ...(back ? {} : { ...over, struck: true }), ...(back && main ? { struck: true } : {}) } }]),
+      ...[...(field ? [field] : []), ...Object.values(draftsOf(sessionId))]
+        .filter(({ item }, nth, all) => !own[item.id] && all.findIndex((each) => each.item.id === item.id) === nth)
+        .map(({ tab, item }) => ({ tab, item: { ...item, ...over, acts: undefined, quote: quoteText(item) } })),
+    ].filter(({ item }) => !isKnown(item.id));
+    const homeOf = (id) => (tabs.some((tab) => tab.id === id) ? id : tabs[0].id);
+    return tabs.map((tab) => {
+      const settled = kept.filter((each) => homeOf(each.tab) === tab.id).map(({ item }) => item);
       const answered = tab.items.filter((item) => isAnswered(sessionId, item)).map(({ id }) => id);
-      if (answered.length + settled.length === 0) return tab;
+      // As it was when the person began to answer it.
+      const items = field ? tab.items.map((item) => (item.id === field.item.id ? field.item : item)) : tab.items;
+      if (answered.length + settled.length === 0) return items === tab.items ? tab : { ...tab, items };
       return {
         ...tab,
         count: lessBy(tab.count, answered.length),
-        items: [...settled, ...tab.items],
+        items: [...settled, ...items],
         roll: tab.roll.filter(({ item }) => !answered.includes(item)),
         ...(tab.first > 0 ? { first: tab.first + settled.length } : {}),
       };
     });
+  };
   // No event tells that the person took a card out of the message. The app changes
   // nothing on a card that is gone, and says so: it is asked when the pointer comes
   // to the panel, since each question costs a frame. An id that the app does not
@@ -491,8 +624,10 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   Composer.Submitted.Connect(({ sessionId }) => {
     if (!sessionId) return;
-    const main = new Set(mineIn(sessionId).filter((item) => isAgreed(sessionId, item)));
-    const sent = release(sessionId, mineIn(sessionId), true);
+    const mine = mineIn(sessionId);
+    const main = new Set(mine.filter((item) => isAgreed(sessionId, item)));
+    if (mine.length > 0) keepBatch(sessionId, mine);
+    const sent = release(sessionId, mine, true);
     const data = open.Get()[sessionId];
     if (!data || sent.length === 0) return;
     const tabs = data.tabs.map((tab) => {
@@ -577,12 +712,13 @@ module.exports = plugin.defineWindow((ctx) => {
   /** `from`: the text that was there, when the list is another one meanwhile. */
   const go = (at, from = line.rows[line.at]) => {
     const { rows, turn, gone } = line;
-    const to = rows[at % rows.length];
-    const isWithin = !from || from.tab === to?.tab;
+    // None is left when the last question got its answer.
+    const to = rows[rows.length > 0 ? at % rows.length : 0];
+    const isWithin = !from || !to || from.tab === to.tab;
     lastText = { text: from?.text, gone, x: isWithin ? 0 : ASIDE * (tabOrder.indexOf(to.tab) < tabOrder.indexOf(from.tab) ? -1 : 1), y: isWithin ? UP : 0 };
     start("text", SNAPPY, { wait: from ? 0.05 : 0 });
     start("last", even(0.08));
-    line = { ...line, at: at % rows.length, turn: turn + 1, over: 0, gone: 0, run: null };
+    line = { ...line, at: rows.length > 0 ? at % rows.length : 0, turn: turn + 1, over: 0, gone: 0, run: null };
   };
   const narrow = () => windowWidth < NARROW;
   const tight = () => room > 0 && room < LEGIBLE;
@@ -892,7 +1028,10 @@ module.exports = plugin.defineWindow((ctx) => {
   const tabOf = (data, sessionId) => {
     const own = chosen[sessionId];
     const { tabs } = data;
+    const field = replying?.sessionId === sessionId ? replying.item.id : null;
     return (
+      // Whatever comes, the row whose field is open stays on the screen.
+      (field && tabs.find(({ items }) => hasItem(items, field))) ||
       (own?.panel === data.id && tabs.find(({ id }) => id === own.tab)) ||
       tabs.find(({ count, items }) => isText(count) && items.length > 0) ||
       tabs.find(({ items }) => items.length > 0) ||
@@ -900,12 +1039,14 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   };
   const choose = (sessionId, tab) => {
+    closeField();
     const data = open.Get()[sessionId];
     const at = (id) => data.tabs.findIndex((each) => each.id === id);
     way = at(tab) < at(tabOf(data, sessionId).id) ? -1 : 1;
     chosen[sessionId] = { panel: data.id, tab };
   };
   const fold = () => {
+    closeField();
     move(true);
     start("arrow", SNAPPY);
     small.Set(true);
@@ -1005,7 +1146,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const directory = Sessions.Get(sessionId)?.directory;
     const answer = await Server.RpcAsync("workit", "mark", { sessionID: sessionId, item, how }, { directory }).catch(() => null);
     const isSaved = answer?.ok === true && (answer.json?.output ?? answer.json)?.saved === true;
-    if (!isSaved) ctx.GetService("Toast").Info(words.refused);
+    if (!isSaved) ctx.GetService("Toast").Info(words.unsaved);
     await renew(sessionId).catch(() => undefined);
     writing.delete(item);
     changed.Fire();
@@ -1064,13 +1205,22 @@ module.exports = plugin.defineWindow((ctx) => {
   // has an id, so the card can be taken out or replaced.
   const Popover = ctx.GetService("Popover");
   const comment = ctx.CreateEditor("");
-  comment.KeyPressed.Connect(() => Popover.Close());
+  // The person's own word that they do not want them: any other end of the field keeps the words.
+  comment.KeyPressed.Connect(() => closeField(true));
   const quoteText = ({ quote, text, note }) => quote ?? [text, note].filter(Boolean).join("\n");
   /** The app's card shows the start of the text, and the title under it. */
   const attach = (text, title) => Composer.AttachNote({ title, text });
-  /** A card is in the message: the item has its mark. */
+  const draftsOf = (sessionId) => (sessionId ? (drafts.Get(sessionId) ?? {}) : {});
+  const setDraft = (sessionId, item, draft) => {
+    const { [item]: _old, ...others } = draftsOf(sessionId);
+    drafts.Set(sessionId, draft ? { ...others, [item]: draft } : others);
+    marked.Set(marked.Get() + 1);
+  };
+  /** A card is in the message: the item has its mark. `card`: the print of its text, by which a sent message tells that it had it. */
   const setMark = (sessionId, item, id, more) => {
-    const { id: tab } = open.Get()[sessionId].tabs.find(({ items }) => hasItem(items, item.id));
+    const has = ({ items }) => hasItem(items, item.id);
+    const { tabs } = open.Get()[sessionId];
+    const tab = more.tab ?? (openTabs(open.Get()[sessionId], sessionId).find(has) ?? tabs[0]).id;
     cards[keyOf(sessionId, item.id)] = { id, sure: true };
     setMarks(sessionId, { ...marksOf(sessionId), [item.id]: { ...more, item, tab, by: [me], at: Date.now() } });
   };
@@ -1082,18 +1232,75 @@ module.exports = plugin.defineWindow((ctx) => {
     tidy();
     return false;
   };
-  /** The item whose field is open; `seen`: the app shows it. */
+  /** The item whose field is open; `seen`: the app shows it; `typed` and `saved`: what was kept of it last, in the field and with the item; `why`: why its words are not in the message. */
   let replying = null;
-  const isReplying = (sessionId, item) => replying?.sessionId === sessionId && replying.item === item;
-  // No event says that the app closed the field: each frame looks (`render`).
-  const stopReplying = (own) => {
+  const isReplying = (sessionId, item) => replying?.sessionId === sessionId && replying.item.id === item;
+  /** The words of the field are kept with the item. In another window there may be some for the same item (`other`): then both are. */
+  const keepWords = (own) => {
+    const { sessionId, item, tab } = own;
+    const typed = comment.Text();
+    if (typed === own.typed) return;
+    const before = draftsOf(sessionId)[item.id]?.text;
+    if (before !== undefined && before !== own.saved && before !== typed) own.other = before;
+    own.typed = typed;
+    own.saved = [own.other, typed].filter((each) => each?.trim()).join("\n");
+    setDraft(sessionId, item.id, own.saved && { item, tab, text: own.saved });
+  };
+  /** They are in the message, or the person dropped them: only another window's stay. */
+  const dropWords = ({ sessionId, item, tab, saved, other }) => {
+    if (draftsOf(sessionId)[item.id]?.text === saved) setDraft(sessionId, item.id, other && { item, tab, text: other });
+  };
+  let saving = null;
+  comment.Changed.Connect(() => {
+    if (saving) task.cancel(saving);
+    saving = replying && task.delay(PAUSE_SAVES, () => {
+      saving = null;
+      if (replying) keepWords(replying);
+    });
+  });
+  /**
+   * The field is closed: by the person, or since its row goes from the screen. What was typed
+   * is kept for the next time, unless the person dropped it.
+   */
+  const stopReplying = (own, isDropped = false) => {
     if (replying !== own) return;
+    if (isDropped) dropWords(own);
+    else keepWords(own);
     replying = null;
+    comment.SetText("");
     changed.Fire();
   };
+  // No event says that the app closed the field: each frame looks (`render`).
+  const closeField = (isDropped) => {
+    if (!replying) return;
+    const own = replying;
+    stopReplying(own, isDropped);
+    Popover.Close();
+  };
+  /** Until the field has it, what is typed goes into the message box. */
+  const takeKeyboard = (own) => {
+    const isWaiting = () => replying === own && !comment.Focused();
+    task.spawn(async () => {
+      for (let nth = 0; nth < LOOKS && isWaiting(); nth += 1) {
+        comment.Focus();
+        await task.wait(LOOK);
+      }
+    });
+  };
+  // A press on the message box closes the field first: this is not the person's doing.
+  Composer.FocusChanged.Connect((isFocused) => {
+    const own = replying;
+    if (isFocused && own?.seen) task.defer(() => replying === own && Popover.IsOpen("quote") && takeKeyboard(own));
+  });
   const startReply = (sessionId, item, words) => {
+    closeField();
     const before = marksOf(sessionId)[item.id];
-    comment.SetText(before?.say ?? "");
+    const begun = draftsOf(sessionId)[item.id]?.text ?? before?.say ?? "";
+    const tab = openTabs(open.Get()[sessionId], sessionId).find(({ items }) => hasItem(items, item.id))?.id;
+    if (!tab) return;
+    comment.SetText(begun);
+    const own = { sessionId, item, tab, typed: begun, saved: begun, seen: false };
+    replying = own;
     Popover.Open({
       id: "quote",
       anchorKey: `item-${item.id}`,
@@ -1102,25 +1309,43 @@ module.exports = plugin.defineWindow((ctx) => {
       gap: 4,
       data: { sessionId, item, text: quoteText(item), words },
     });
-    const own = { sessionId, item: item.id, seen: false };
-    replying = own;
     task.delay(1, () => {
       if (!own.seen) stopReplying(own);
     });
+    takeKeyboard(own);
     changed.Fire();
   };
+  /** Why no other answer to the item can be added; null when the message has none, or one that this window can replace. */
+  const blockOf = (sessionId, item, words) => {
+    const before = marksOf(sessionId)[item.id];
+    if (!before || cards[keyOf(sessionId, item.id)]) return null;
+    if (before.sent) return words.settled;
+    return isMine(before) || holders(before).length === 0 ? words.held : words.elsewhere;
+  };
   const reply = ({ sessionId, item, text, words }) => {
-    const say = comment.Text().trim();
     const own = replying;
-    Popover.Close();
+    if (!own) return;
+    const say = comment.Text().trim();
+    /** The words stay in the field, and a line under it says why. */
+    const refuse = (why) => {
+      own.why = why;
+      changed.Fire();
+    };
+    const why = blockOf(sessionId, item, words);
+    if (why) return refuse(why);
+    const card = say ? `${text}\n\n${words.mine}: ${say}` : text;
+    const id = attach(card, `${words.yours} · ${words.from}`);
+    if (!id) return refuse(words.refused);
+    // One answer at a time: the card of the last one goes.
+    if (marksOf(sessionId)[item.id] && !takeOut(sessionId, item)) {
+      Composer.DetachAttachment(id);
+      return refuse(words.held);
+    }
+    setMark(sessionId, item, id, { kind: "reply", say, card: printOf(card), tab: own.tab });
+    replying = null;
     comment.SetText("");
-    // One answer at a time: the card of the last one goes first.
-    const isFree = !marksOf(sessionId)[item.id] || takeOut(sessionId, item);
-    const id = isFree && attach(say ? `${text}\n\n${words.mine}: ${say}` : text, `${words.yours} · ${words.from}`);
-    if (id) {
-      setMark(sessionId, item, id, { kind: "reply", say });
-      replying = null;
-    } else if (own) stopReplying(own);
+    dropWords(own);
+    Popover.Close();
     changed.Fire();
     task.defer(() => Composer.Focus());
   };
@@ -1128,9 +1353,10 @@ module.exports = plugin.defineWindow((ctx) => {
   const give = (sessionId, item, { label, card: name, say, main }, words) => {
     // Never twice, whatever became of its card.
     if (marksOf(sessionId)[item.id]) return changed.Fire();
-    const id = attach(`${item.text}\n${say}`, `${name ?? label} · ${words.from}`);
+    const card = `${item.text}\n${say}`;
+    const id = attach(card, `${name ?? label} · ${words.from}`);
     if (!id) return;
-    setMark(sessionId, item, id, { main: main === true });
+    setMark(sessionId, item, id, { main: main === true, card: printOf(card) });
     changed.Fire();
     Composer.Focus();
   };
@@ -1187,6 +1413,7 @@ module.exports = plugin.defineWindow((ctx) => {
               onPress: done,
             }),
           ]),
+          replying?.why ? ui.text(replying.why, { size: 13, lineHeight: 16, color: "text-muted", wrap: true, w: "full" }) : null,
         ],
       );
     },
@@ -1345,11 +1572,15 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** The items to draw: those of the data, and those that go now where they were. `lit`: what comes is new to the person. */
   const follows = (of, given, lit) => {
-    // A row whose field is open stays, whatever the data say: its words would go with it.
-    const held = listed.of === of && faces.get(replying?.item);
-    const isHeld = held && isReplying(of.split("\n")[0], held.item.id) && !given.some(({ id }) => id === held.item.id);
-    const items = [...given];
-    if (isHeld) items.splice(Math.max(0, listed.order.indexOf(held.item.id)), 0, held.item);
+    // What the data no longer have and the person still needs stays where it was: a field
+    // with words in it does not go up the list under their hands.
+    const known = listed.of === of ? listed.order : [];
+    const stays = given.filter((item) => item.settled && known.includes(item.id));
+    const items = given.filter((item) => !stays.includes(item));
+    for (const item of stays) {
+      const before = known.slice(0, known.indexOf(item.id)).findLast((id) => items.some((each) => each.id === id));
+      items.splice(items.findIndex(({ id }) => id === before) + 1, 0, item);
+    }
     const ids = items.map(({ id }) => id);
     if (listed.of !== of || still()) {
       for (const id of faces.keys()) if (listed.of !== of || !ids.includes(id)) letGo(id);
@@ -1431,7 +1662,7 @@ module.exports = plugin.defineWindow((ctx) => {
       mark && !mark.sent && !cards[keyOf(sessionId, id)] && (isMine(mark) || holders(mark).length === 0 ? words.held : words.elsewhere);
     const isOpen = isReplying(sessionId, id);
     /** The person's own words, in place of the recommendation. */
-    const own = isReply(mark) && (mark.say ? `${words.yours}: ${mark.say.replace(/\s+/gu, " ")}` : mark.sent ? words.yours : words.quoted);
+    const own = isReply(mark) && (mark.say ? `${words.yours}: ${mark.say.replace(/\s+/gu, " ")}` : mark.sent ? words.yours : !place && words.quoted);
     const note = place
       ? [item.settled && item.note, place].filter(Boolean).join(". ")
       : own && !item.settled
@@ -1639,13 +1870,15 @@ module.exports = plugin.defineWindow((ctx) => {
   const content = (view, data, sessionId, tab) => {
     const key = `${data.id}-${tab.id}`;
     const cut = tab.first > 0 && isText(tab.more) && whole[key] !== true;
+    const upTo = replying?.sessionId === sessionId ? tab.items.findIndex(({ id }) => id === replying.item.id) + 1 : 0;
+    const least = Math.max(tab.first ?? 0, upTo);
     const shown = (items) =>
       items.flatMap((item) =>
         item.inside && isOpened(sessionId, item.id)
           ? [item, ...item.inside.map((each) => ({ ...each, under: true }))]
           : [item]);
     // A row with others inside is the last one, whether all of the tab is shown or not.
-    const [first, rest] = [tab.items.slice(0, cut ? tab.first : undefined), cut ? tab.items.slice(tab.first).filter(({ inside }) => inside) : []];
+    const [first, rest] = [tab.items.slice(0, cut ? least : undefined), cut ? tab.items.slice(least).filter(({ inside }) => inside) : []];
     const items = follows(`${sessionId}\n${tab.id}`, shown([...first, ...rest]), !showing);
     showing = false;
     const columns = columnsOf(tab, data.words);
@@ -2036,22 +2269,25 @@ module.exports = plugin.defineWindow((ctx) => {
       const found = open.Get()[sessionId];
       const data = found && { ...found, tabs: openTabs(found, sessionId) };
       if (sessionId !== shownNow) task.defer(() => visit(sessionId));
-      if (replying) {
-        const now = replying;
-        if (Popover.IsOpen("quote")) now.seen = true;
-        else if (now.seen) task.defer(() => stopReplying(now));
-      }
       const own = marksOf(sessionId);
       if (Object.keys(own).length > 0 && !visited.has(sessionId)) task.defer(() => check(sessionId));
       else if (Object.values(own).some(isMine) && Composer.IsEmpty()) task.defer(() => check(sessionId));
       // Nothing to show yet: no bar, but for the person who asked.
       const shows = data !== undefined && (data.asked === true || !isEmpty(data));
+      if (replying) {
+        const now = replying;
+        // Its row is not there any more: the app would leave the field without a place, and with the keyboard.
+        if (now.sessionId !== sessionId || !shows || small.Get()) task.defer(() => replying === now && closeField());
+        else if (!Popover.IsOpen("quote")) {
+          if (now.seen) task.defer(() => stopReplying(now));
+        } else now.seen = true;
+      }
       if (shows && small.Get()) roll(data, sessionId);
       // A panel that goes from under the pointer does not say that it left.
       else if (!shows) halts.pointer = false;
       const theme = themeKey();
       showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"), theme);
-      const version = [sessionId, theme, open, small, marks, changed]
+      const version = [sessionId, theme, open, small, marks, drafts, changed]
         .map((each) => each?.Version?.() ?? each)
         .concat(Composer.Quotable())
         .join(":");

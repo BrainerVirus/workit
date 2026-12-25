@@ -321,12 +321,16 @@ const runningLine = (item: CatchUp["running"][number], now: string, words: Words
   return `${what} · ${time}`;
 };
 
+const MAX_REASON = 110;
+
 /** What failed, for how long, and whether somebody is on it. */
 export const troubleWords = (item: Trouble, now: string, words: Words): string => {
   const what =
     item.kind === "check"
       ? words.failed.check(checkWord(item.name, words))
-      : words.failed[item.kind];
+      : item.kind === "helper"
+        ? words.failed.helper(plain(item.reason ?? "", MAX_REASON))
+        : words.failed[item.kind];
   const time = Date.parse(now) - Date.parse(item.since);
   return [
     what,

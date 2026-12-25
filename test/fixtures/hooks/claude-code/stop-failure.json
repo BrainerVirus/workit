@@ -1,0 +1,12 @@
+{
+  "session_id": "claude-session-1",
+  "transcript_path": "/tmp/claude/transcript.jsonl",
+  "cwd": "__CWD__",
+  "prompt_id": "prompt-1",
+  "agent_id": "agent-1",
+  "agent_type": "general-purpose",
+  "model": "claude-haiku-4-5",
+  "hook_event_name": "StopFailure",
+  "error": "unknown",
+  "last_assistant_message": "API Error: 400 scripted: the model broke"
+}

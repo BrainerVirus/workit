@@ -472,6 +472,11 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     /** The app's cards by the ids that it knows, and whether anything is in the message box. */
     cards: [] as string[],
     filled: false,
+    typed: "",
+    /** The text of each card by its id. */
+    notes: {} as Record<string, string>,
+    /** The field takes the keyboard. */
+    focus: true,
     routed: "ses_a",
     stepped: false,
   };
@@ -483,6 +488,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     asked: [] as unknown[],
   };
   const editor = { text: "" };
+  const hooks = { onFocus: undefined as (() => void) | undefined };
   /** The popover that is open, as the app knows it, and how often the sign of what runs was painted. */
   const field = { open: false };
   let painted = 0;
@@ -506,6 +512,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
   const services: Record<string, unknown> = {
     Server: {
       OnEvent: signal,
+      Connected: signal("connected"),
       RpcAsync: async (...args: unknown[]) => {
         server.asked.push(args);
         if (args[1] === "mark") return { ok: true, json: { output: server.mark } };
@@ -516,6 +523,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     },
     Composer: {
       Submitted: signal("submitted"),
+      FocusChanged: signal("box-focus"),
       Quotable: () => is.quotable,
       Active: () => is.composer,
       Focus: note("focus the message box"),
@@ -525,6 +533,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
         if (!is.composer) return null;
         is.filled = true;
         is.cards.push(`card-${++cards}`);
+        is.notes[`card-${cards}`] = (spec as { text: string }).text;
         return `card-${cards}`;
       },
       DetachAttachment: (id: string) => {
@@ -534,6 +543,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
         return known;
       },
       IsEmpty: () => !is.filled,
+      Text: () => is.typed,
       /** It changes nothing on a card that it does not know. */
       UpdateAttachment: (id: string) => is.cards.includes(id),
     },
@@ -636,7 +646,10 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     },
     CreateEditor: () => ({
       KeyPressed: signal("comment-key"),
+      Changed: signal("comment-changed"),
+      Focused: () => is.focus,
       Text: () => editor.text,
+      Focus: () => hooks.onFocus?.(),
       SetText: (text: string) => void (editor.text = text),
     }),
     FocusChanged: signal("window-active"),
@@ -674,6 +687,9 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     commands,
     popover: (data: unknown) => popovers.quote(view, { data }),
     field,
+    set onFocus(fn: () => void) {
+      hooks.onFocus = fn;
+    },
     /** How often the sign of what runs was painted, and how often the panel was built. */
     painted: () => painted,
     drawn: () => drawn,
@@ -1053,7 +1069,11 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   void host.fire("submitted", { sessionId: "ses_a" });
   expect(shown(host)).toStartWith("Change the lab password");
   expect(shown(host)).toContain("Needs you | 1 |");
-  // The server part knows better: what is still open comes back.
+  // The server part knows better: what is still open when the turn that read it is over comes back.
+  await turn(host, dataOf());
+  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Change");
+  void enqueue(host, ["Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]"]);
+  void inbox(host, "delivered");
   await turn(host, dataOf());
   expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
 });
@@ -1472,8 +1492,8 @@ test("Given a reply in the message, Then the row has the person's words and no A
   // The field has the words of the first.
   expect(host.editor.text).toBe("first");
   expect(reply(host, "second\nline")).toEqual([
-    ["take out", "card-1"],
     card(`${QUOTE}\n\nMy reply: second\nline`),
+    ["take out", "card-1"],
     FOCUS,
   ]);
   expect(host.is.cards).toEqual(["card-2"]);
@@ -1493,8 +1513,17 @@ const inbox = (host: Host, what: string, inboxID = "m1", more = {}): unknown =>
     type: `session.inbox.${what}`,
     data: { sessionID: "ses_a", inboxID, ...more },
   });
-const enqueue = (host: Host): unknown =>
-  inbox(host, "enqueued", "m1", { item: { type: "user", payload: { text: "t" } } });
+/** The app puts a message into the session's inbox, with the texts of its cards. */
+const enqueue = (host: Host, comments = [`${QUOTE}\n\nMy reply: not yet`], id = "m1"): unknown =>
+  inbox(host, "enqueued", id, {
+    item: {
+      type: "user",
+      payload: {
+        text: "t and the cards",
+        metadata: { displayText: "t", comments: comments.map((comment) => ({ comment })) },
+      },
+    },
+  });
 
 test("Given a reply that was sent, Then its row waits without buttons until the turn that read it is over: gone when it was settled, else open again with its newest words", async () => {
   const sent = async () => {
@@ -1533,7 +1562,10 @@ test("Given a reply that was sent, Then its row waits without buttons until the 
   // Taken out of the queue, or undone, it was never said.
   for (const undo of [
     (host: Host) => inbox(host, "cancelled"),
-    (host: Host) => host.fire("session.revert.staged", { data: { sessionID: "ses_a" } }),
+    (host: Host) =>
+      host.fire("session.revert.staged", {
+        data: { sessionID: "ses_a", revert: { messageID: "m1" } },
+      }),
   ]) {
     const host = await sent();
     host.server.answer = dataOf();
@@ -1627,6 +1659,531 @@ test("Given every tab in every state and language, Then each row has a sign, and
   for (const { props } of all(big().draw("ses_a")))
     if (props.role === "listitem")
       expect([props.hover, props.cursor]).toEqual([undefined, undefined]);
+});
+
+/** An undo puts the text and the cards of a message back into the box, with new ids, before its event. */
+const undo = (host: Host, message = "m1"): unknown => {
+  host.is.filled = true;
+  host.is.typed = "t";
+  host.is.cards = ["new-1"];
+  return host.fire("session.revert.staged", {
+    data: { sessionID: "ses_a", revert: { messageID: message } },
+  });
+};
+const HELD = "In your message. To take it back, remove its card there";
+
+test("Given an answer that was sent and is undone, Then the question has it in the message again and offers no second one, for Agree and for a reply, also after the turn and a restart", async () => {
+  const agreed = "Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]";
+  for (const by of ["Agree", "Reply"])
+    for (const restarts of [false, true]) {
+      const saved = {};
+      const host = big(dataOf(), saved);
+      if (by === "Agree") press(host.draw("ses_a"), "Agree");
+      else reply(host, "not yet");
+      sendIn(host);
+      void enqueue(host, by === "Agree" ? [agreed] : undefined);
+      void inbox(host, "delivered");
+      const rest = dataOf({ needsYou: FULL.needsYou.slice(by === "Agree" ? 1 : 0) });
+      await turn(host, rest);
+      const now = restarts ? big(rest, saved) : host;
+      void undo(now);
+      await settle();
+      expect(shown(now), by).toStartWith(`Release 2.4.0? | ${HELD} | Change`);
+      expect(buttonsIn(now, ASK), by).toEqual([]);
+      expect(signIn(now), by).toBe(by === "Agree" ? FULL_SIGN : HALF);
+      // The words are in the message and nowhere in the app's store.
+      expect(JSON.stringify(saved)).not.toContain("not yet");
+      // Taken out by hand, with all the rest: open again.
+      now.is.filled = false;
+      now.is.cards = [];
+      now.pass(2);
+      await turn(now, dataOf());
+      expect(shown(now), by).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+    }
+  // Another box, or one with other words, did not get it.
+  const other = big();
+  reply(other, "not yet");
+  sendIn(other);
+  void enqueue(other);
+  void inbox(other, "delivered");
+  await turn(other, dataOf());
+  other.is.filled = true;
+  other.is.typed = "something else";
+  void other.fire("session.revert.staged", {
+    data: { sessionID: "ses_a", revert: { messageID: "m1" } },
+  });
+  other.pass(2);
+  expect(shown(other)).toStartWith("Release 2.4.0? | yes, today | Agree");
+});
+
+test("Given an answer that waits in the queue, When a refresh comes or the person changes the message there, Then the question keeps it", async () => {
+  const agreed = "Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]";
+  const host = big();
+  press(host.draw("ses_a"), "Agree");
+  sendIn(host);
+  void enqueue(host, [agreed]);
+  await turn(host, dataOf());
+  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Change");
+  expect(shown(host)).toContain("Needs you | 1 |");
+  // The new message comes before the old one is cancelled.
+  void enqueue(host, [agreed], "m2");
+  void inbox(host, "cancelled", "m1");
+  await settle();
+  expect(buttonsIn(host, ASK)).toEqual([]);
+  void inbox(host, "cancelled", "m2");
+  await settle();
+  expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
+});
+
+/** The field of an item with `typed` in it, on the screen. */
+const typing = async (host: Host, typed: string, item = ASK): Promise<void> => {
+  go(host, `reply-${item}`);
+  host.draw("ses_a");
+  await settle();
+  host.editor.text = typed;
+  void host.fire("comment-changed", typed);
+};
+const fieldOf = (host: Host) =>
+  host.popover(
+    (host.did.findLast(([name]) => name === "open") as [string, { data: unknown }])[1].data,
+  );
+const enter = (host: Host): void => keyed(fieldOf(host), "comment").props.onSubmit();
+
+test("Given an open field, When a refresh brings another list, another tab's news or the question's end, Then its row, its words and the keyboard stay, and Enter adds the reply to its question", async () => {
+  const others = FULL.needsYou.slice(1);
+  for (const next of [
+    dataOf({ needsYou: [{ ...FULL.needsYou[0], text: "Release 2.4.1?" }, ...others] }),
+    dataOf({ needsYou: others }),
+    dataOf(NONE),
+  ]) {
+    const host = big();
+    await typing(host, "not before Monday");
+    await turn(host, next);
+    host.pass(3);
+    await settle();
+    expect([host.field.open, host.editor.text]).toEqual([true, "not before Monday"]);
+    expect(shown(host)).toContain("Release 2.4.0?");
+    expect(keyed(host.draw("ses_a"), `item-${ASK}`).props.fill).toBe("surface-hover");
+    enter(host);
+    await settle();
+    expect(host.is.notes["card-1"]).toBe(`${QUOTE}\n\nMy reply: not before Monday`);
+    expect(shown(host)).toContain("Your reply: not before Monday");
+    expect([host.field.open, host.editor.text]).toEqual([false, ""]);
+  }
+});
+
+test("Given an open field, When it closes in any way but Escape, Then its words are there the next time; Escape drops them", async () => {
+  const ways: Record<string, (host: Host) => unknown> = {
+    "a press beside it": (host) => (host.field.open = false),
+    "the panel folds": (host) => go(host, "size"),
+    "another window folds": (host) =>
+      (
+        host.services.Store as {
+          Value: (name: string, initial: boolean) => { Set: (to: boolean) => void };
+        }
+      )
+        .Value("small", false)
+        .Set(true),
+    "another tab": (host) => go(host, "tab-news"),
+    "another page": (host) => host.fire("route", { kind: "home" }),
+    "another session": (host) => host.draw("ses_b"),
+    "the window closes": (host) => host.fire("disposing", "window-close"),
+    "the app is killed": (host) => host.pass(1),
+    Escape: (host) => host.fire("comment-key", "Escape"),
+  };
+  for (const reduced of [false, true])
+    for (const [name, way] of Object.entries(ways)) {
+      const saved = {};
+      const host = big(dataOf(), saved);
+      host.is.reduced = reduced;
+      await typing(host, "half a sentence");
+      await way(host);
+      host.draw(name === "another session" ? "ses_b" : "ses_a");
+      await settle();
+      if (name !== "the app is killed")
+        expect([host.field.open, host.editor.text], name).toEqual([false, ""]);
+      (saved as { small?: boolean }).small = false;
+      const later = big(dataOf(), saved);
+      go(later, `reply-${ASK}`);
+      expect(later.editor.text, name).toBe(name === "Escape" ? "" : "half a sentence");
+    }
+  // Its question may be over meanwhile: the row stays as long as the words.
+  const host = big();
+  await typing(host, "half a sentence");
+  host.field.open = false;
+  host.draw("ses_a");
+  await settle();
+  await turn(host, dataOf(NONE));
+  expect(shown(host)).toStartWith("Release 2.4.0? | Already answered elsewhere | Reply");
+  go(host, `reply-${ASK}`);
+  expect(host.editor.text).toBe("half a sentence");
+  void host.fire("comment-key", "Escape");
+  expect(host.draw("ses_a")).toBeNull();
+});
+
+test("Given one question's field open in two windows, Then the second Enter keeps its words and says why, and both windows' words are kept when they close", async () => {
+  const memory: Saved = {};
+  const saved: Saved = {};
+  const [one, two] = [app(saved, memory), app(saved, memory)];
+  one.message("ses_a", dataOf());
+  await typing(one, "from one");
+  await typing(two, "from two");
+  enter(one);
+  await settle();
+  enter(two);
+  await settle();
+  expect([two.field.open, two.editor.text, two.is.cards]).toEqual([true, "from two", []]);
+  expect(texts(fieldOf(two))).toContain("In your message in another window");
+  press(one.draw("ses_a"), "Take back");
+  enter(two);
+  expect(two.is.notes["card-1"]).toContain("My reply: from two");
+  // A message box that takes no card now.
+  const shell = big();
+  await typing(shell, "a word");
+  shell.is.composer = false;
+  enter(shell);
+  expect([shell.field.open, shell.editor.text]).toEqual([true, "a word"]);
+  expect(texts(fieldOf(shell)).join()).toContain("Your words stay here");
+
+  const both: Saved = {};
+  const shared: Saved = {};
+  const [left, right] = [app(both, shared), app(both, shared)];
+  left.message("ses_a", dataOf());
+  await typing(left, "left");
+  await typing(right, "right");
+  for (const host of [left, right]) {
+    host.pass(1);
+    host.field.open = false;
+    host.draw("ses_a");
+    await settle();
+  }
+  go(left, `reply-${ASK}`);
+  expect(left.editor.text).toBe("left\nright");
+});
+
+/** The same numbers for the same seed. */
+const dice = (seed: number) => {
+  let state = seed * 7919;
+  return (sides: number): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % sides;
+  };
+};
+
+/**
+ * Two windows of an app on one session, its queue and its undo as 2.6.7 has them. Each
+ * thing the person types is a word of its own, so it can be looked for afterwards.
+ */
+const world = async (seed: number) => {
+  const roll = dice(seed);
+  const saved: Saved = {};
+  let memory: Saved = {};
+  const asks = ["a1b2c3d4e5f6", "b1b2c3d4e5f6"].map((item, at) => ({
+    item,
+    text: `Question ${at}?`,
+    recommend: "yes",
+    via: "list",
+  }));
+  let list = asks;
+  const [helper] = FULL.running as unknown as Record<string, unknown>[];
+  const running = [{ ...helper, helper: "ses_child" }];
+  const data = () => dataOf({ ...NONE, needsYou: list, running });
+  type Sent = { id: string; cards: string[]; typed: string };
+  const queue: Sent[] = [];
+  const past: Sent[] = [];
+  let [words, messages] = [0, 0];
+  /** The questions that a press gave a second answer. */
+  let added: string[] = [];
+  const doubles = (): string[] => {
+    const cards = hosts.flatMap(cardsOf).concat(queue.flatMap((sent) => sent.cards));
+    return asks.flatMap(({ text }) =>
+      cards.filter((each) => each.startsWith(text)).length > 1 ? [text] : [],
+    );
+  };
+  /** What the person let go themselves. */
+  const dropped = new Set<string>();
+  const start = (): Host[] => {
+    const both = [app(saved, memory), app(saved, memory)];
+    for (const host of both) host.server.answer = data();
+    both[0].message("ses_a", data());
+    return both;
+  };
+  let hosts = start();
+  const rest = async (): Promise<void> => {
+    for (let round = 0; round < 2; round += 1)
+      for (const host of hosts) {
+        host.server.answer = data();
+        host.pass(0.7);
+        await settle();
+      }
+  };
+  const everywhere = async (event: (host: Host) => unknown): Promise<void> => {
+    for (const host of hosts) await event(host);
+  };
+  const cardsOf = (host: Host) => host.is.cards.map((id) => host.is.notes[id]);
+  const inWords = (text: string) => text.match(/word\d+/gu) ?? [];
+  const drop = (host: Host): void => {
+    for (const word of cardsOf(host).flatMap(inWords)) dropped.add(word);
+  };
+  const button = (host: Host, label: string, item: string) => {
+    const row = keyed(host.draw("ses_a"), `item-${item}`);
+    return row && all(row).find(({ kind, props }) => kind === "button" && props.text === label);
+  };
+  /** A press beside an open field only closes that. */
+  const free = async (host: Host): Promise<void> => {
+    if (!host.field.open) return;
+    host.field.open = false;
+    host.draw("ses_a");
+    await settle();
+  };
+  const pressIn = async (host: Host, label: string, item: string): Promise<boolean> => {
+    await free(host);
+    const found = button(host, label, item);
+    found?.props.onPress();
+    return found !== undefined;
+  };
+  const send = (host: Host, id: string, cards: string[], typed: string) => {
+    queue.push({ id, cards, typed });
+    return everywhere((each) =>
+      inbox(each, "enqueued", id, {
+        item: {
+          type: "user",
+          payload: {
+            metadata: { displayText: typed, comments: cards.map((comment) => ({ comment })) },
+          },
+        },
+      }),
+    );
+  };
+  const empty = (host: Host): void => {
+    Object.assign(host.is, { cards: [], filled: false, typed: "" });
+  };
+  const back = (host: Host, { cards, typed }: Sent): void => {
+    // What was in the box gives way: the app's own doing.
+    drop(host);
+    Object.assign(host.is, { filled: true, typed, cards: cards.map(() => `back-${++messages}`) });
+    host.is.cards.forEach((id, at) => (host.is.notes[id] = cards[at]));
+  };
+  /** Another page and back: the app gives the cards new ids. */
+  const leaveTo = async (host: Host, route: object): Promise<void> => {
+    await host.fire("route", route);
+    for (const [at, id] of host.is.cards.entries()) {
+      host.is.notes[`moved-${++messages}`] = host.is.notes[id];
+      host.is.cards[at] = `moved-${messages}`;
+    }
+    await host.fire("route", { kind: "session", sessionId: "ses_a" });
+  };
+  const ways: ((host: Host, item: string) => unknown)[] = [
+    async (host, item) => (await pressIn(host, "Reply", item)) || pressIn(host, "Edit", item),
+    (host) => {
+      if (!host.field.open) return;
+      host.editor.text += ` word${++words}`;
+      return host.fire("comment-changed", host.editor.text);
+    },
+    (host) => host.field.open && enter(host),
+    (host) => host.field.open && enter(host),
+    (host) => {
+      if (!host.field.open) return;
+      // Dropped are the words that nothing else has.
+      const said = inWords(host.editor.text);
+      const kept = new Set(
+        hosts
+          .flatMap(cardsOf)
+          .concat(queue.flatMap(({ cards }) => cards))
+          .flatMap(inWords),
+      );
+      for (const word of said) if (!kept.has(word)) dropped.add(word);
+      return host.fire("comment-key", "Escape");
+    },
+    free,
+    (host, item) => pressIn(host, "Agree", item),
+    async (host, item) => {
+      const before = new Set(host.is.cards);
+      if (!(await pressIn(host, "Take back", item))) return;
+      for (const id of before)
+        if (!host.is.cards.includes(id))
+          for (const word of inWords(host.is.notes[id])) dropped.add(word);
+    },
+    async (host) => {
+      await free(host);
+      if (!host.is.filled) return;
+      const [cards, typed] = [cardsOf(host), host.is.typed];
+      empty(host);
+      await host.fire("submitted", { sessionId: "ses_a" });
+      if (roll(3) === 0) await rest();
+      await send(host, `m${++messages}`, cards, typed);
+    },
+    async () => {
+      const next = queue.shift();
+      if (!next) return;
+      past.push(next);
+      await everywhere((host) => inbox(host, "delivered", next.id));
+      if (roll(2) === 0) await everywhere((host) => change(host, []));
+      await everywhere((host) => change(host, ["ses_a"], ++messages + 1000));
+    },
+    async (host) => {
+      await free(host);
+      const last = past.pop();
+      if (!last) return;
+      back(host, last);
+      await everywhere((each) =>
+        each.fire("session.revert.staged", {
+          data: { sessionID: "ses_a", revert: { messageID: last.id } },
+        }),
+      );
+    },
+    async (host) => {
+      await free(host);
+      const taken = queue.pop();
+      if (!taken) return;
+      if (roll(2) === 0) back(host, taken);
+      else for (const word of taken.cards.flatMap(inWords)) dropped.add(word);
+      await everywhere((each) => inbox(each, "cancelled", taken.id));
+    },
+    async (host) => {
+      // Changed in the queue.
+      const taken = queue.pop();
+      if (!taken) return;
+      await send(host, `m${++messages}`, taken.cards, `${taken.typed}!`);
+      await everywhere((each) => inbox(each, "cancelled", taken.id));
+    },
+    async () => {
+      list = asks.filter(() => roll(3) > 0);
+      await everywhere((host) => {
+        host.server.answer = data();
+        return change(host, [], ++messages + 1000);
+      });
+    },
+    async (host) => {
+      // The keyboard goes to another tab without a press.
+      const bar = host.draw("ses_a");
+      const tab = bar && keyed(bar, roll(2) ? "tab-news" : "tab-needs");
+      tab?.props.onPress();
+    },
+    (host) => host.draw("ses_a") && go(host, "size"),
+    (host) => leaveTo(host, { kind: "home" }),
+    async (host) => {
+      // A helper's chat, and back.
+      await free(host);
+      keyed(host.draw("ses_a"), "tab-now").props.onPress();
+      keyed(host.draw("ses_a"), "item-r1")?.props.onPress();
+      if (host.did.at(-1)?.[0] !== "tab") return;
+      await leaveTo(host, { kind: "session", sessionId: "ses_child" });
+    },
+    async (host, item) => {
+      // Show more, or Show less.
+      if (!keyed(host.draw("ses_a"), `item-${item}`)) return;
+      cutIn(host, item, 300);
+      await free(host);
+      keyed(host.draw("ses_a"), `more-${item}`)?.props.onPress();
+    },
+    async () => {
+      // One question more or less, while what moved before still moves.
+      list = list.length > 1 ? list.slice(roll(2), 1 + roll(2)) : asks;
+      await everywhere((host) => {
+        host.server.answer = data();
+        return change(host, [], ++messages + 1000);
+      });
+    },
+    (host) => host.fire("connected", true),
+    async (host) => {
+      host.is.reduced = !host.is.reduced;
+      await host.fire("reduced", host.is.reduced);
+    },
+    async () => {
+      const boxes = hosts.map(({ is }) => structuredClone(is));
+      for (const host of hosts) await host.fire("disposing", "quit");
+      memory = {};
+      hosts = start();
+      hosts.forEach((host, at) => {
+        const { cards, notes, filled, typed } = boxes[at];
+        // The same cards with new ids.
+        Object.assign(host.is, { filled, typed, cards: cards.map(() => `back-${++messages}`) });
+        host.is.cards.forEach((id, nth) => (host.is.notes[id] = notes[cards[nth]]));
+      });
+    },
+  ];
+  return {
+    step: async (): Promise<number> => {
+      // Answers, messages and undos more often than the rest.
+      const way = roll(2) ? [0, 1, 2, 6, 8, 9, 10][roll(7)] : roll(ways.length);
+      const [host, item] = [hosts[roll(2)], asks[roll(2)].item];
+      const before = doubles();
+      await ways[way](host, item);
+      // An undo can put a second one into the box: that is the app's own doing.
+      added = [2, 3, 6].includes(way) ? doubles().filter((each) => !before.includes(each)) : [];
+      await rest();
+      return way;
+    },
+    /** What is wrong now: a word that is nowhere, or a question with two answers on their way. */
+    faults: (): string[] => {
+      const cards = hosts.flatMap(cardsOf).concat(queue.flatMap((sent) => sent.cards));
+      const kept = new Set(
+        [
+          ...cards,
+          ...past.flatMap((sent) => sent.cards),
+          ...hosts.map(({ editor }) => editor.text),
+          JSON.stringify(saved.drafts ?? {}),
+        ].flatMap(inWords),
+      );
+      const lost = Array.from({ length: words }, (_, at) => `word${at + 1}`).filter(
+        (word) => !kept.has(word) && !dropped.has(word),
+      );
+      const twice = added.map((text) => `two answers: ${text}`);
+      return [...lost, ...twice];
+    },
+  };
+};
+
+test("Given any order of what can happen in two windows, Then each typed word is in a field, kept with its question or in a message, and no question has two answers on their way", async () => {
+  for (let seed = 1; seed < 21; seed += 1) {
+    const run = await world(seed);
+    const steps: number[] = [];
+    for (let step = 0; step < 40; step += 1) {
+      steps.push(await run.step());
+      expect(run.faults(), `seed ${seed}: ${steps.join(" ")}`).toEqual([]);
+    }
+  }
+});
+
+test("Given a field that gets the keyboard late, Then the part asks for it until it has it", async () => {
+  const host = big();
+  host.is.focus = false;
+  let asked = 0;
+  host.onFocus = () => {
+    asked += 1;
+    host.is.focus = asked === 3;
+  };
+  go(host, `reply-${ASK}`);
+  for (let round = 0; round < 5; round += 1) await settle();
+  expect(asked).toBe(3);
+  // The message box takes it while the field is open: the field takes it back, but not once it is closed.
+  host.draw("ses_a");
+  [asked, host.is.focus] = [0, false];
+  await host.fire("box-focus", true);
+  for (let round = 0; round < 5; round += 1) await settle();
+  expect(asked).toBe(3);
+  void host.fire("comment-key", "Escape");
+  [asked, host.is.focus] = [0, false];
+  await host.fire("box-focus", true);
+  await settle();
+  expect(asked).toBe(0);
+});
+
+test("Given a server that comes back, Then what was closed meanwhile goes without a turn; one whose part is late is asked again a few times", async () => {
+  const host = big();
+  host.server.answer = undefined;
+  void host.fire("connected", false);
+  await host.fire("connected", true);
+  for (let round = 0; round < 8; round += 1) {
+    if (round === 2) host.server.answer = dataOf({ needsYou: FULL.needsYou.slice(1) });
+    host.pass(5);
+    await settle();
+  }
+  expect(host.server.asked).toHaveLength(3);
+  expect(shown(host)).toStartWith("Change the lab password");
 });
 
 /** The buttons of a row: raised or plain, and the names that its place keeps free. */
@@ -1949,10 +2506,28 @@ test("Given a row whose field is open, When a refresh has it no more, Then it st
   await film(host, () => 0);
   expect(shown(host)).toStartWith("Release 2.4.0?");
   expect([host.field.open, host.editor.text]).toEqual([true, "half a sentence"]);
+  // In its place: it does not go up the list under the person's hands.
+  const order = () =>
+    all(host.draw("ses_a")).flatMap(({ props }) => (props.role === "listitem" ? [props.key] : []));
+  const second = await stepped();
+  go(second, "reply-b1b2c3d4e5f6");
+  second.editor.text = "half a sentence";
+  await turn(second, dataOf({ needsYou: FULL.needsYou.slice(0, 1) }));
+  await film(second, () => 0);
+  expect(shown(second)).toMatch(/^Release 2\.4\.0\? .*Change the lab password \| Already/u);
+  // Closed with words in it, the row stays with them; without any it goes.
   host.field.open = false;
   host.draw("ses_a");
   await film(host, () => 0);
-  expect(shown(host)).toStartWith("Change the lab password");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Already answered elsewhere");
+  go(host, `reply-${ASK}`);
+  expect(host.editor.text).toBe("half a sentence");
+  host.draw("ses_a");
+  host.editor.text = "";
+  host.field.open = false;
+  host.draw("ses_a");
+  await film(host, () => 0);
+  expect(order()).toEqual(["item-b1b2c3d4e5f6"]);
 });
 
 test("Given a number beside a tab, When it changes, Then the old one leaves upwards for more and downwards for less, and the new one is lit for a moment", async () => {
@@ -2827,7 +3402,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "6b48f27f7de56e3125b044e47155b3aeec425fce78cca6eddf26ef647b4b0e7f";
+const HASH = "b60a5eded1577cef03942f4aafca5149faf948f5829aaf646eea11a8e1108fd6";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

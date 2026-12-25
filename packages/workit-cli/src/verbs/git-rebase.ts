@@ -3,6 +3,7 @@
 // exactly where it was; a rewrite is recorded and names the leased push. A
 // conflict only in the workspace changelog that merges entry by entry (both
 // sides appended under Unreleased) is settled and the rebase goes on (#791).
+// A changelog its merge is not sure of stops with the rebase in progress (#1398).
 // The engine lives in core (forge/merge-rebase-onto.ts), shared with `pr merge`.
 import { rebaseOnto, type RebaseOutcome } from "@workit-dev/core/src/forge/merge-rebase-onto";
 import { emit, ok, type Io } from "../output";
@@ -12,7 +13,7 @@ const short = (sha: string): string => sha.slice(0, 12);
 
 /** `workit git rebase` once git.ts has parsed `--onto`. */
 export function rebase(onto: string | null, io: Io): number {
-  const result = rebaseOnto(io.cwd, io.env, onto);
+  const result = rebaseOnto(io.cwd, io.env, onto, undefined, true);
   if (!result.ok) {
     const data =
       "conflicts" in result

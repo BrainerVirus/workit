@@ -82,7 +82,7 @@ const PARSERS: Record<string, string[]> = {
   deslop: ["verbs/deslop.ts"],
   knowledge: ["verbs/knowledge.ts"],
   youtrack: ["verbs/youtrack.ts"],
-  changelog: ["verbs/changelog.ts", "verbs/changelog-roll.ts"],
+  changelog: ["verbs/changelog.ts", "verbs/changelog-check.ts", "verbs/changelog-roll.ts"],
   "catch-up": ["verbs/catch-up.ts"],
   away: ["verbs/away.ts"],
   breaks: ["verbs/breaks.ts"],

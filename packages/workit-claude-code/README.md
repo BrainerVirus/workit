@@ -47,7 +47,7 @@ export CLAUDE_CODE_PLUGIN_DIRS="$HOME/path/to/workit/packages/workit-claude-code
 | Path | Purpose |
 | --- | --- |
 | `.claude-plugin/plugin.json` | Manifest (version synced at release) |
-| `hooks/hooks.json` | SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, PostCompact, Stop, SubagentStart, SubagentStop ([what each does](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#what-it-registers)) |
+| `hooks/hooks.json` | SessionStart, SessionEnd, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, PostCompact, Stop, SubagentStart, SubagentStop, StopFailure ([what each does](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#what-it-registers)) |
 | `hooks/register.tsx`, `hooks/sessions-view.ts`, `types/` | The `/workit-sessions` mod: a pane listing `workit sessions list --json` ([guide](https://github.com/BrainerVirus/workit/blob/main/docs/guides/claude-code.md#sessions-pane)) |
 | `bin/workit-hook.mjs` | Hook launcher: source with Bun in a checkout, `dist/workit-hook.js` when installed; answers plain shell commands and edits in task-less checkouts with `{}` before loading the runtime; fails open (`{}` + one stderr line) when neither can run |
 | `bin/workit` | `workit` on the Bash tool's PATH (same source/dist switch) |

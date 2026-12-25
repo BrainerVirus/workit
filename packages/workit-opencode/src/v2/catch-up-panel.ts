@@ -44,7 +44,8 @@ const EN = {
   more: "Show more",
   less: "Show less",
   chat: "Open its chat",
-  refused: "Workit could not save that. Nothing changed.",
+  unsaved: "Workit could not save that. Nothing changed.",
+  refused: "The message box does not take it now. Your words stay here",
 };
 type PanelWords = typeof EN;
 const WORDS: Readonly<Record<string, PanelWords>> = {
@@ -68,7 +69,8 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     more: "Mostrar más",
     less: "Mostrar menos",
     chat: "Abrir su chat",
-    refused: "Workit no pudo guardarlo. Nada cambió.",
+    unsaved: "Workit no pudo guardarlo. Nada cambió.",
+    refused: "El mensaje no lo acepta ahora. Tus palabras quedan aquí",
   },
   pt: {
     small: "Deixar menor",
@@ -90,7 +92,8 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     more: "Mostrar mais",
     less: "Mostrar menos",
     chat: "Abrir a conversa dele",
-    refused: "O Workit não conseguiu salvar. Nada mudou.",
+    unsaved: "O Workit não conseguiu salvar. Nada mudou.",
+    refused: "A mensagem não aceita isso agora. Suas palavras ficam aqui",
   },
 };
 

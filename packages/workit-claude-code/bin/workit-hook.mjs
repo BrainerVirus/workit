@@ -727,6 +727,14 @@ const markerFor = (session, installed) =>
     createHash("sha256").update(`${session}\0${installed}`).digest("hex").slice(0, 32),
   );
 
+const helperWaits = (cwd) => {
+  try {
+    return readdirSync(path.join(gitStoreDir(cwd), "hooks", "helpers-failed")).length > 0;
+  } catch {
+    return false;
+  }
+};
+
 const fastAllow = (() => {
   try {
     if (parsed === undefined || lateDeny) return false;
@@ -781,9 +789,11 @@ const fastAllow = (() => {
     // spawn gate (hooks/spawn-gate.ts, the same WORKTREE test). One that names its
     // model has no default to fill (hooks/agent-model.ts) unless the user's
     // workspaces.json configures role models, which win over a named model.
+    // While a failed helper waits, the spawn may take it up (hooks/helper-failed.ts).
     if (value.tool_name === "Agent" || value.tool_name === "Task") {
       const spawn = value.tool_input ?? {};
       if (spawn.isolation !== undefined) return false;
+      if (helperWaits(String(value.cwd ?? "."))) return false;
       if (
         spawn.subagent_type === "workit:implementer" &&
         (typeof spawn.prompt !== "string" ||
@@ -893,13 +903,15 @@ dropStamps();
 // A SubagentStop loads the runtime only when its last message may be a
 // provider usage limit (W2.19: hooks/handle.ts marks the provider exhausted).
 const LIMIT_HINT = /\blimit\b|\bout of (?:extra )?usage\b|\bquota\b|\b429\b|rate_limit/iu;
+// A StopFailure loads it only for a subagent: the lead's own error is on the screen.
 const quietStop =
-  parsed?.hook_event_name === "SubagentStop" &&
-  !(
-    typeof parsed.last_assistant_message === "string" &&
-    parsed.last_assistant_message.length <= 1000 &&
-    LIMIT_HINT.test(parsed.last_assistant_message)
-  );
+  (parsed?.hook_event_name === "StopFailure" && !parsed.agent_id) ||
+  (parsed?.hook_event_name === "SubagentStop" &&
+    !(
+      typeof parsed.last_assistant_message === "string" &&
+      parsed.last_assistant_message.length <= 1000 &&
+      LIMIT_HINT.test(parsed.last_assistant_message)
+    ));
 
 process.env.WORKIT_PLUGIN_ROOT = root;
 if (lateDeny) {

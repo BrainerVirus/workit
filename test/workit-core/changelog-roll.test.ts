@@ -23,6 +23,7 @@ import {
   inferTagPrefix,
   parseGroups,
   releaseBlock,
+  rollChangelog,
   runChangelogRoll,
   tagSnapshots,
   versionNotes,
@@ -196,6 +197,18 @@ test("Given two [Unreleased] entries that start alike, Then each is matched on i
   expect(unreleased).toContain("not yet.");
   expect(unreleased).not.toContain("shipped.");
   expect(released).toContain("shipped.");
+});
+
+test("Given a shipped introduction and the next one beside it in either order, When rolled, Then only the shipped one goes to its release and both keep their paragraphs", () => {
+  const old = "Read this.\n\n![A picture](a.webp)";
+  const file = (intro: string) => `# C\n\n## [Unreleased]\n\n${intro}\n\n### Added\n\n- alpha\n`;
+  const shipped = file(old);
+  const exec: Exec = (_cmd, args) => (args[0] === "for-each-ref" ? "v1.0.0\t2026-01-01" : shipped);
+  const snapshots = tagSnapshots(exec, "v");
+  for (const intro of [`${old}\n\nNext, read that.`, `Next, read that.\n\n${old}`])
+    expect(rollChangelog(file(intro), { snapshots, tagPrefix: "v" }).text).toBe(
+      `# C\n\n## [Unreleased]\n\nNext, read that.\n\n## [1.0.0] - 2026-01-01\n\n${old}\n\n### Added\n\n- alpha\n`,
+    );
 });
 
 test("Given a release of the rest, Then the new section holds them, the notes are its groups, and without write nothing changes on disk", () => {
