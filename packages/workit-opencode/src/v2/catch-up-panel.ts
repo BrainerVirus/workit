@@ -143,7 +143,8 @@ export const PANEL_RPC = {
         type: "object",
         properties: {
           sessionID: { type: "string" },
-          item: { type: "string", pattern: "^[0-9a-f]{12}$" },
+          // No pattern: the host refuses every call of a schema that has one.
+          item: { type: "string" },
           how: { enum: ["open", "done", "later"] },
         },
         required: ["sessionID", "item", "how"],

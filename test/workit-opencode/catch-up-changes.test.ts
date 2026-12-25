@@ -124,3 +124,7 @@ test("Given a lead whose helpers still run, When its own turn ends with a new qu
   await until(() => events.length > 1);
   expect(events[1]).toMatchObject({ sessionIDs: [LEAD], ended: [] });
 });
+
+test("Given the schemas of the panel's RPC, Then none has a pattern: OpenCode 2.6.7 refuses every call of such a method", () => {
+  expect(JSON.stringify(PANEL_RPC)).not.toContain('"pattern"');
+});

@@ -2135,19 +2135,21 @@ test("Given a helper at work, When its row is pressed, Then its chat opens; a ro
   const [first, second] = FULL.running as unknown as Record<string, unknown>[];
   const host = big(dataOf({ needsYou: [], running: [{ ...first, helper: "ses_child" }, second] }));
   const row = (id: string) => keyed(host.draw("ses_a"), `item-${id}`);
-  expect(row("r1").props).toMatchObject({
-    hover: "surface-hover",
+  expect(row("r1").props).toMatchObject({ hover: "surface-hover", cursor: "pointer" });
+  // The keyboard stops at its arrow: a row that took it would keep it from the buttons inside.
+  expect(row("r1").props.focusable).toBeUndefined();
+  expect(keyed(row("r1"), "opens-r1").props).toMatchObject({
+    role: "button",
     focusable: true,
-    cursor: "pointer",
+    label: "installer: tests. Open its chat",
   });
+  keyed(row("r1"), "opens-r1").props.onPress();
+  expect(host.did.splice(0)).toEqual([["tab", { sessionId: "ses_child" }]]);
   expect(all(row("r1")).some(({ props }) => props.name === "go")).toBe(true);
   row("r1").props.onPress();
   expect(host.did).toEqual([["tab", { sessionId: "ses_child" }]]);
-  expect([row("r2").props.hover, row("r2").props.onPress, row("r2").props.focusable]).toEqual([
-    undefined,
-    undefined,
-    undefined,
-  ]);
+  expect([row("r2").props.hover, row("r2").props.onPress]).toEqual([undefined, undefined]);
+  expect(keyed(row("r2"), "opens-r2")).toBeUndefined();
   expect(all(row("r2")).some(({ props }) => props.name === "go")).toBe(false);
 });
 
@@ -2189,7 +2191,7 @@ test("Given questions that the agent did not ask again, Then a press unfolds onl
   expect(shown(host)).toStartWith(
     "Nothing needs you | 2 earlier questions, not asked again | Needs you",
   );
-  expect(hidden()).toMatchObject({ hover: "surface-hover", focusable: true });
+  expect(hidden().hover).toBe("surface-hover");
   hidden().onPress();
   await settle(host);
   expect(shown(host)).toMatch(
@@ -2787,7 +2789,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "b1273496f9a88156cc26e0a0b87ec74f22ead068274e30ce285d1f016563fbc8";
+const HASH = "6f6c360c498ac4fd0d88bea47805848edaf091457709bc31b06ac5f03b758d25";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

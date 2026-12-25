@@ -36,6 +36,8 @@ const SLOWER = 1;
 const LONGEST_STEP = 0.05;
 /** So long a sign, a line and the buttons of a row take into their new state. */
 const TURN = 0.9;
+/** So long the app takes to show the name in a button that is new. */
+const NAMED = 0.15;
 /** What is new stays lit so long, and then fades. */
 const LIT = 0.75;
 /** How far the content comes from the side, and how much later each row than the one before it. */
@@ -1214,8 +1216,9 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.col({ h: 24, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, NAME))),
       button && ui.box({ pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.button({ size: "small", w: "full", ...button })]),
       // The app fades the name in its button in by itself: this one is there from the first frame.
-      button && motions.has("view") && coming === "side"
-        ? ui.row({ key: "name", role: "none", center: true, pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.text(button.text, { ...NAME, px: 0 })])
+      // It goes as that one comes, or the two would look bold.
+      button && motions.has("view") && coming === "side" && reached("view") < NAMED
+        ? ui.row({ key: "name", role: "none", center: true, opacity: 1 - reached("view") / NAMED, pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.text(button.text, { ...NAME, px: 0 })])
         : null,
     ].filter(Boolean));
   /**
@@ -1502,7 +1505,7 @@ module.exports = plugin.defineWindow((ctx) => {
             radius: 6,
             ...(isOpen ? { fill: "surface-hover" } : {}),
             ...(opens
-              ? { hover: "surface-hover", cursor: "pointer", focusable: true, label: item.chat ? `${item.text}. ${words.chat}` : item.text, onPress: view.Handler(opens) }
+              ? { hover: "surface-hover", cursor: "pointer", onPress: view.Handler(opens) }
               : {}),
             ...(given.under ? { pl: 34 } : {}),
             hoverGroup: true,
@@ -1539,9 +1542,27 @@ module.exports = plugin.defineWindow((ctx) => {
                 })
               : null,
             link ? linkNode(view, link) : null,
-            item.chat ? ui.icon("go", { key: "goes", size: 16, color: "icon-weaker", hoverGroupColor: "icon-base", shrink: false }) : null,
-            item.inside
-              ? ui.box({ key: "goes", w: 16, h: 16, shrink: false }, [ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes: arrow(isOpened(sessionId, id) ? 1 : 0) })])
+            // The keyboard's stop of the row: a row that takes the keyboard would keep it from the buttons inside.
+            opens
+              ? ui.box(
+                  {
+                    key: `opens-${id}`,
+                    role: "button",
+                    label: item.chat ? `${item.text}. ${words.chat}` : item.text,
+                    ...(item.chat ? { help: words.chat } : {}),
+                    focusable: true,
+                    w: 16,
+                    h: 16,
+                    radius: 4,
+                    shrink: false,
+                    onPress: view.Handler(opens),
+                  },
+                  [
+                    item.chat
+                      ? ui.icon("go", { size: 16, color: "icon-weaker", hoverGroupColor: "icon-base" })
+                      : ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes: arrow(isOpened(sessionId, id) ? 1 : 0) }),
+                  ],
+                )
               : null,
           ],
         ),
