@@ -60,16 +60,18 @@ export const observePerson = (
   });
 };
 
-/** What is open for the person, for the agent that gets their message; null when nothing is. Never throws. */
+/** What is open for the person, for the agent that gets their message, unless a recap tells it (`recapped`); null when nothing is. Never throws. */
 export const openForPerson = (
   root: string,
   session: { id: string; parentID?: string },
   prompt: { text: string; messageID?: string },
+  recapped = false,
 ): string | null =>
   openAsksNote(
     hookInput(root, session.id, session.parentID !== undefined),
     prompt.text,
     prompt.messageID,
+    recapped,
   );
 
 /** The person took back their message of `since` and what followed: it closed nothing, and the agent lost what it was told. Never throws. */

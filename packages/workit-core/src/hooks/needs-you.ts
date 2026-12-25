@@ -606,11 +606,14 @@ const shortNote = (left: readonly OpenAsk[]): string => {
  * until the session's notes reach SESSION_CHARS; then a hidden item still gets
  * its one line.
  * `message` is the host's id of the message, so two plugin instances tell it once.
+ * `recapped`: the recap of a compaction brings the open ones to the same request,
+ * so they count as told and only those left out are named.
  */
 export function openAsksNote(
   input: HookInput,
   prompt: string | null | undefined,
   message?: string,
+  recapped = false,
 ): string | null {
   try {
     const at = typedByPerson(input, prompt);
@@ -641,8 +644,8 @@ export function openAsksNote(
       once ? last.told?.split(" ") : last.told === told ? open.map(({ item }) => item) : [],
     );
     const fresh = open.filter((ask) => !knows.has(ask.item));
-    const news = open.some((ask) => ask.expiring) ? open : fresh;
-    const also = once ? open.filter((ask) => !news.includes(ask)) : null;
+    const news = recapped ? [] : open.some((ask) => ask.expiring) ? open : fresh;
+    const also = once ? open.filter((ask) => !recapped && !news.includes(ask)) : null;
     const full = left.length || news.length ? noteOf(news, left, also) : null;
     const note = spent < SESSION_CHARS ? full : left.length ? shortNote(left) : null;
     writeShown(file, {

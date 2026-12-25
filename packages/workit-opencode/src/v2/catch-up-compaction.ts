@@ -84,6 +84,8 @@ export const createCompactions = (root: string) => {
   const recaps = new Map<string, KeptRecap>();
   /** Sessions whose provider keeps its own window instead of a checkpoint; their next request has the recap at its end. */
   const native = new Set<string>();
+  /** Lead sessions with a compaction whose recap comes with their next request. */
+  const waits = new Set<string>();
   const input = ({ id, parentID }: Session): HookInput => ({
     host: "opencode",
     cwd: root,
@@ -119,8 +121,12 @@ export const createCompactions = (root: string) => {
     },
     ended: (session: Session, summary: string, own: boolean): void => {
       recordCompaction(input(session), summary);
-      if (own && session.parentID === undefined) native.add(session.id);
+      if (session.parentID !== undefined) return;
+      waits.add(session.id);
+      if (own) native.add(session.id);
     },
+    /** The next request brings the recap, with all that is open: once per compaction. */
+    recapWaits: (sessionID: string): boolean => waits.delete(sessionID),
     /**
      * Puts the recap behind the checkpoint of `messages`, made once per
      * compaction with what `work` says then; without `work` (the request of the
@@ -154,6 +160,7 @@ export const createCompactions = (root: string) => {
       let told = true;
       if (work && checkpoint && recap?.at !== checkpoint.id) {
         native.delete(session.id);
+        waits.delete(session.id);
         const summary = textOf(checkpoint);
         const made = recapAfterCompaction(own, { summary, host: await work() });
         recap = { at: String(checkpoint.id), ...made, tries: 1 };

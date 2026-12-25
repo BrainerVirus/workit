@@ -421,7 +421,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
-          ? openForPerson(root, session, prompt)
+          ? openForPerson(root, session, prompt, compactions.recapWaits(sessionID))
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;

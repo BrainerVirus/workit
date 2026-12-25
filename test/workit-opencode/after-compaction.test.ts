@@ -107,6 +107,22 @@ test("Given a compaction, Then its recap stands there with the same bytes in the
   expect(textOf(next.messages[1])).not.toContain("ses_aaa");
 });
 
+test("Given a question asked right before a compaction, When the person writes, Then the recap alone tells it, and the note comes again with the next new question", async () => {
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await host.question("Tabs or one page?");
+  await host.compaction([user("hello", "msg_1")]);
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: FORGETFUL });
+  await settle();
+  await host.prompt("go on", "msg_2");
+  expect(host.state.sent).toEqual([]);
+  const { messages } = await host.request([checkpoint("msg_c", FORGETFUL), user("go on", "msg_2")]);
+  expect(textOf(messages[1])).toContain("Tabs or one page?");
+  await host.question("Which name?");
+  await host.prompt("and now", "msg_3");
+  expect(host.state.sent.map(({ text }) => text).join()).toContain("Which name?");
+});
+
 test("Given a session without a compaction, one whose checkpoint was undone, or a helper's own, Then nothing is added", async () => {
   const { root } = standingRepo();
   const host = await boot(root);
