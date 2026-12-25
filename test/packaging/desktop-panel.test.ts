@@ -25,7 +25,6 @@ test(
     const part = listTarball(tarball).filter((entry) => entry.startsWith("gui-experimental/"));
     expect(part.toSorted()).toEqual([
       "gui-experimental/icons/go.svg",
-      "gui-experimental/icons/run.svg",
       "gui-experimental/init.js",
       "gui-experimental/plugin.toml",
     ]);

@@ -30,6 +30,24 @@ const TALL = 264;
 const SHARE = 0.4;
 /** A window less wide than this has closer tabs and nothing beside them. */
 const NARROW = 560;
+/**
+ * One grid for all rows of all tabs: the text begins behind the sign and ends this far from what
+ * stands at the right (narrow: `CLOSE`); there the time, the main button and the second one have a
+ * column each, at least so wide, or as the widest that can stand in it.
+ */
+const SIGN = 26;
+const CLEAR = 28;
+const CLOSE = 8;
+const COLUMNS = { time: 56, main: 84, last: 56 };
+/** The time from the button, and what belongs together. */
+const APART = 16;
+const NEAR = 8;
+/** So far an arrow's line is from the edge of its picture. */
+const INSET = 4;
+/** What the second button takes beyond the words' right edge, for its press and its ring. */
+const OVER = 6;
+/** The least contrast of small text that is quiet; what the pointer lights takes a little of it. */
+const CONTRAST = 4.8;
 /** Everything that moves goes so many times slower: only to look at it. */
 const SLOWER = 1;
 /** A frame that came late moves nothing further than this. */
@@ -52,10 +70,6 @@ const NO_WORD = 0.3;
 const OLD = 30;
 /** What came just now is not asked for again. */
 const FRESH = 2;
-
-/** The sign of what runs: its steps a second, each a drawing of the panel, and in one round. */
-const STEPS = 3;
-const ROUND = 6;
 
 /** A server part that does not answer at the start is asked so many times, so far apart. */
 const TRIES = 4;
@@ -177,6 +191,8 @@ const spring = (response, damping) => {
 };
 const SMOOTH = spring(0.42, 1);
 const SNAPPY = spring(0.34, 0.86);
+/** A text that opens or closes: about 0.3 s. */
+const OPENS = spring(0.22, 1);
 const ROLL = spring(0.55, 0.78);
 /** The front edge of the light, and the one that follows. */
 const LEAD = spring(0.26, 0.92);
@@ -1005,7 +1021,6 @@ module.exports = plugin.defineWindow((ctx) => {
   const halt = (why, value) => {
     if (halts[why] === value) return;
     halts[why] = value;
-    twirl();
     // Big, nothing rolls.
     if (!small.Get()) return;
     const { over, gone, run } = line;
@@ -1032,7 +1047,6 @@ module.exports = plugin.defineWindow((ctx) => {
       awaited.clear();
       lights.clear();
     }
-    twirl();
     if (small.Get()) plan();
     changed.Fire();
   });
@@ -1070,49 +1084,6 @@ module.exports = plugin.defineWindow((ctx) => {
     drawn = true;
     // Only when there is a step to come: a deferred call draws again.
     if (!timer && wait() !== null) task.defer(plan);
-  };
-
-  // The sign of what runs, as the app draws it beside its subagents: a grid of dots
-  // that light up one after the other, with one timer for all rows, as long as somebody can
-  // see it. Drawn dots and no picture: each new picture makes the app draw its whole window.
-  /** When each dot has its turn, in sixteenths of a round, and how it lights up and goes. */
-  const TURNS = [0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9];
-  const glow = (part) => 0.25 + 0.75 * Math.max(0, part < 0.4 ? part / 0.4 : 1 - (part - 0.4) / 0.4);
-  let beat = 0;
-  let beats = null;
-  /** The sign was drawn since the last step: a page without it draws none. */
-  let seenRun = false;
-  const runSign = () => {
-    try {
-      const color = ctx.GetService("Theme").Resolve("icon-base").slice(0, 7);
-      const shapes = TURNS.map((turn, nth) => {
-        const alpha = Math.round(255 * glow((turn / 16 + beat / ROUND) % 1)).toString(16).padStart(2, "0");
-        return { kind: "rect", rect: [1 + (nth % 4) * 4, 1 + Math.floor(nth / 4) * 4, 2, 2], fill: ui.hex(`${color}${alpha}`) };
-      });
-      return ui.canvas({ key: "run", w: 16, h: 16, shrink: false, viewBox: [16, 16], shapes });
-    } catch {
-      // No theme to ask: it stands.
-      return ui.icon("run", { size: 16, color: "icon-base" });
-    }
-  };
-  const canTwirl = () => seenRun && !small.Get() && !still() && !halts.hidden && !halts.inactive;
-  const twirl = () => {
-    if (beats || !canTwirl()) return;
-    beats = task.delay(1 / STEPS, () => {
-      beats = null;
-      if (!canTwirl()) return;
-      beat = (beat + 1) % ROUND;
-      // It sets the next one itself: asked for in the frame, each step would cost more of them.
-      twirl();
-      // That frame asks this part what to draw, which says so again.
-      seenRun = false;
-      changed.Fire();
-    });
-  };
-  /** Each frame says whether a running row is in it. */
-  const showsRun = (isShown) => {
-    seenRun = isShown;
-    if (isShown && !beats && canTwirl()) task.defer(twirl);
   };
 
   // What the app does not move by itself goes on in frames of this part: one loop for
@@ -1166,7 +1137,12 @@ module.exports = plugin.defineWindow((ctx) => {
   const sized = (name, size, how = SMOOTH) => {
     sizes.set(name, size);
     const from = awaited.get(name);
-    if (from === undefined) return;
+    if (from === undefined) {
+      // A row got its "Show more" while the panel opens: it goes on to the new height.
+      const motion = name === "panel" && !folds && motions.get(name);
+      if (motion) motion.to = size;
+      return;
+    }
     awaited.delete(name);
     if (veil?.names.includes(name)) lift();
     else if (Math.abs(from - size) > 0.5) start(name, how, { from, to: size });
@@ -1201,6 +1177,8 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   const rowName = (id) => `row:${id}`;
+  /** The texts of a row, which open and close; its buttons stand beside them and do not move. */
+  const foldName = (id) => `fold:${id}`;
 
   /** What is new and lit, by name, with the timer that ends it. */
   const lights = new Map();
@@ -1228,6 +1206,38 @@ module.exports = plugin.defineWindow((ctx) => {
       return ui.hex(`#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`);
     } catch {
       return to;
+    }
+  };
+
+  /** Quiet text that can be read in each theme: as faint as `name`, or as much stronger as it takes. */
+  let inked = { of: "", is: {} };
+  const ink = (name) => {
+    const of = themeKey();
+    if (inked.of !== of) inked = { of, is: {} };
+    inked.is[name] ??= readableInk(name);
+    return inked.is[name];
+  };
+  const readableInk = (name) => {
+    try {
+      const Theme = ctx.GetService("Theme");
+      const lightOf = (color) =>
+        [0.2126, 0.7152, 0.0722].reduce((sum, part, at) => {
+          const value = Number.parseInt(color.slice(1 + 2 * at, 3 + 2 * at), 16) / 255;
+          return sum + part * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+        }, 0);
+      const [text, full, under] = [name, "text-chrome", ground()].map((each) => Theme.Resolve(each));
+      const base = lightOf(under);
+      for (let share = 0; share < 1; share += 0.05) {
+        const mixed = [1, 3, 5].map((at) => {
+          const [first, last] = [text, full].map((color) => Number.parseInt(color.slice(at, at + 2), 16));
+          return Math.round(first + (last - first) * share).toString(16).padStart(2, "0");
+        });
+        const own = lightOf(`#${mixed.join("")}`);
+        if ((Math.max(own, base) + 0.05) / (Math.min(own, base) + 0.05) >= CONTRAST) return between(name, "text-chrome", share);
+      }
+      return "text-chrome";
+    } catch {
+      return "text-muted";
     }
   };
 
@@ -1276,6 +1286,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const unfold = (sessionId, tab) => {
     cancel();
+    askAnew("");
     if (tab) choose(sessionId, tab);
     move();
     start("arrow", SNAPPY);
@@ -1316,20 +1327,21 @@ module.exports = plugin.defineWindow((ctx) => {
   // Each text is one line until the person wants all of it, and a row with others inside
   // is closed. Open they stay so, by session, over each refresh; in memory only.
   const opened = new Set();
-  /** How high a row was before its text was opened, and the rows whose text closes now. */
+  /** How high the texts of a row were before they were opened, and those that close now. */
   const low = new Map();
   const closing = new Set();
   const isOpened = (sessionId, id) => opened.has(keyOf(sessionId, id));
   const toggle = (sessionId, id) => {
     const key = keyOf(sessionId, id);
-    const name = rowName(id);
+    const name = foldName(id);
+    askAnew("");
     if (!opened.delete(key)) {
       opened.add(key);
       low.set(name, sizes.get(name));
     } else if (low.get(name) !== undefined && !still()) {
       // The long text stays until the edge is over it.
       closing.add(name);
-      start(name, SMOOTH, { from: sizeNow(name) ?? sizes.get(name), to: low.get(name) });
+      start(name, OPENS, { from: sizeNow(name) ?? sizes.get(name), to: low.get(name) });
     }
     // What comes was there before, so it is not lit.
     showing = true;
@@ -1337,24 +1349,36 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** Which texts do not fit on their line, as the app says once they are drawn. */
   const tooLong = new Map();
-  /** The words on one line, unseen: how far they scroll tells how much of them is cut. */
+  /**
+   * A line that is drawn anew with the key it had is told nothing, whatever happened to its room
+   * meanwhile: each time that may be so (`of`: session, tab and width) all of them get another key.
+   */
+  let asking = { of: "", nth: 0 };
+  const askAnew = (of) => {
+    if (asking.of !== of) asking = { of, nth: asking.nth + 1 };
+  };
+  /**
+   * The words on one line, unseen: how far they scroll tells how much of them is cut. With much
+   * free room behind them, for the app tells nothing of a line that does not scroll: a text that
+   * fits again in a wider window would stay cut.
+   */
   const measure = (view, name, text) =>
     ui.row(
       {
-        key: "fits",
+        key: `fits-${asking.nth}`,
         role: "none",
         opacity: 0,
         pin: { left: 0, right: 0, top: 0 },
         h: 16,
         scrollX: true,
         onScroll: view.Handler(({ maxX }) => {
-          const isCut = maxX > 0.5;
+          const isCut = maxX - RULER > 0.5;
           if ((tooLong.get(name) ?? false) === isCut) return;
           tooLong.set(name, isCut);
           changed.Fire();
         }),
       },
-      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" })],
+      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, shrink: false, color: "text-muted" }), ui.box({ w: RULER, h: 1, shrink: false })],
     );
 
   // The person's own click, and nothing else, writes about an item: the server part takes only
@@ -1448,7 +1472,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const signOf = ({ sign }, answer, share = 1) => {
     if (answer === "full") return drawnSign("icon-weak", ...(share > 0 ? [disc(share)] : []));
     if (answer === "half" || sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
-    if (sign === "run") return runSign();
+    // It stands: one that moved made the window draw all the time that something ran.
+    if (sign === "run") return drawnSign("text-chrome", ...[5, 8, 11].map((x) => ({ kind: "circle", center: [x, 8], radius: 0.95 })));
     if (sign === "done") return drawnSign("icon-weak", disc(1));
     if (sign === "bad")
       return drawnSign(
@@ -1700,7 +1725,7 @@ module.exports = plugin.defineWindow((ctx) => {
         h: 20,
         px: 5,
         my: -2,
-        mr: -5,
+        mx: -5,
         py: 2,
         radius: 4,
         hover: "surface-hover",
@@ -1720,96 +1745,143 @@ module.exports = plugin.defineWindow((ctx) => {
       ],
     );
 
-  /** What can be done with an item: its own buttons and a reply, or only a sign for a reply. */
-  const actRow = (nodes, more) =>
-    nodes.some(Boolean)
-      ? ui.row({ key: "acts", gap: 4, h: 24, shrink: false, align: "center", ...more }, nodes.filter(Boolean))
-      : null;
-  /** The names of an item's buttons, the main one first; what is not an answer has its reply as a sign. */
-  const namesOf = (item, words) => [...(item.acts ?? []).map(({ label }) => label), ...(isAsk(item) ? [words.reply] : [])];
-  /** Every name that the last button of a row in this tab can have, and the one before it: as wide as the widest, so nothing moves when one takes the place of another. */
-  const columnsOf = ({ items }, words) => {
-    const all = items.map((item) => namesOf(item, words));
-    const writes = items.flatMap(({ does, inside = [] }) => [does, ...inside.map((each) => each.does)]).filter(Boolean);
+  /** What is not an answer has its reply as a sign, beside its text. */
+  const isRaised = (act, nth) => nth === 0 && act.undo !== true && act.how !== "undo";
+  const allOf = ({ items }) => items.flatMap((item) => [item, ...(item.inside ?? [])]);
+  /** It has buttons at some time, so their columns are kept free. */
+  const hasColumns = (item, mark) => !item.quiet && (mark !== undefined || isAsk(item) || (item.acts ?? item.does ?? []).length > 0);
+  /**
+   * Every name that can stand in the column of the main button, in that of the second one and in that
+   * of the time: each is as wide as its widest, in all tabs, so nothing moves when one takes the place of another.
+   * In a narrow window the text needs the room more: only the names of this tab.
+   */
+  const columnsOf = (data, tab) => {
+    const { tabs, words, names } = data;
+    const ends = tab.items.filter((item) => !hasColumns(item));
+    const of = { main: [words.edit, words.reply], last: [words.takeBack, words.reply] };
+    if (!narrow()) for (const each of ["main", "last"]) if (Array.isArray(names?.[each])) of[each].push(...names[each].filter(isText));
+    for (const { acts, does } of (narrow() ? [tab] : tabs).flatMap(allOf))
+      (acts ?? does ?? []).forEach((act, nth) => of[isRaised(act, nth) ? "main" : "last"].push(act.label));
     return {
-      // Those that write have columns of their own: the others do not move when they come.
-      first: [...new Set(writes.map(([one]) => one.label))],
-      second: [...new Set([words.takeBack, ...writes.flatMap((each) => each[1]?.label ?? [])])],
-      main: [...new Set([words.edit, ...all.flatMap((names) => names.at(-2) ?? [])])],
-      last: [...new Set([words.takeBack, ...all.flatMap((names) => names.at(-1) ?? [])])],
+      main: [...new Set(of.main)],
+      last: [...new Set(of.last)],
+      time: [...new Set(allOf(tab).flatMap((item) => (hasColumns(item) && item.meta) || []))],
+      // Of the rows without buttons: a column that no row of the tab needs is not there.
+      ends: {
+        time: [...new Set(ends.flatMap(({ meta }) => meta || []))],
+        link: [...new Set(allOf(tab).flatMap((item) => linkOf(item, data)?.label ?? []))],
+        arrow: tab.items.some(({ chat, inside }) => chat || inside),
+      },
     };
   };
   const NAME = { size: 13, weight: "medium", noWrap: true, px: 9, color: "text-chrome" };
+  const FILLS = { left: 0, right: 0, top: 0, bottom: 0 };
   /** A button in its column, or the free place of one. */
-  const cell = (key, names, button, isHeld, style = {}) =>
-    ui.box({ key: `cell-${key}`, h: 24, shrink: false, radius: 6, ...style, ...(isHeld ? { fill: "surface-press" } : {}) }, [
-      ui.col({ h: 24, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, NAME))),
-      button && ui.box({ pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.button({ size: "small", w: "full", ...button })]),
-      // The app fades the name in its button in by itself: this one is there from the first frame.
-      // It goes as that one comes, or the two would look bold.
-      button && motions.has("view") && coming === "side" && reached("view") < NAMED
-        ? ui.row({ key: "name", role: "none", center: true, opacity: 1 - reached("view") / NAMED, pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.text(button.text, { ...NAME, px: 0 })])
-        : null,
-    ].filter(Boolean));
+  const cell = (key, names, button, isHeld, style = {}) => {
+    const isLast = key === "last";
+    const made = button && (isLast ? plainButton : button.isQuiet ? quietButton : mainButton)(button);
+    return ui.box(
+      {
+        key: `cell-${key}`,
+        h: 24,
+        shrink: false,
+        radius: 6,
+        ...(narrow() ? {} : { minW: COLUMNS[isLast ? "last" : "main"] + (isLast ? OVER : 0) }),
+        ...(isLast ? { ml: narrow() ? 0 : NEAR, mr: -OVER } : {}),
+        ...style,
+        ...(isHeld ? { fill: "surface-press" } : {}),
+      },
+      [
+        ui.col({ h: 24, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, NAME))),
+        button && ui.box({ key: "button", pin: FILLS }, [made]),
+        // The app fades the name in its button in by itself: this one is there from the first frame.
+        // It goes as that one comes, or the two would look bold.
+        button && !isLast && !button.isQuiet && motions.has("view") && coming === "side" && reached("view") < NAMED
+          ? ui.row({ key: "name", role: "none", center: true, opacity: 1 - reached("view") / NAMED, pin: FILLS }, [ui.text(button.text, { ...NAME, px: 0 })])
+          : null,
+      ].filter(Boolean),
+    );
+  };
   /**
-   * One look for all rows: the main button is raised, the next one plain, and what
-   * takes something back is plain also when it stands alone. One that is held shows its ground.
+   * One look for all rows: the main button is raised, and what stands in the second column is plain,
+   * also alone. One that is held shows its ground.
    */
-  const lookOf = (isMain, isHeld) => ({ ...(isMain && !isHeld ? {} : { variant: "ghost" }), pressed: isHeld });
-  const actsOf = (view, item, data, sessionId, mark, columns, wayIn) => {
+  const mainButton = ({ isQuiet: _quiet, isHeld, ...button }) =>
+    ui.button({ size: "small", w: "full", ...(isHeld ? { variant: "ghost" } : {}), pressed: isHeld === true, ...button });
+  /** In a row that is quiet the main one is raised only while the pointer or the keyboard is in the row. */
+  const quietButton = (button) =>
+    ui.box({ key: "quiet", w: "full", h: 24 }, [
+      ui.row({ key: "rests", role: "none", center: true, pin: FILLS }, [ui.text(button.text, { ...NAME, px: 0, color: ink("text-muted") })]),
+      ui.box({ key: "lit", pin: FILLS, revealOnHover: true }, [mainButton(button)]),
+    ]);
+  /**
+   * The app's own button, for its ring, without a word: that would stand in its middle. Ours lies
+   * over it and ends where every row ends.
+   */
+  const plainButton = ({ key, text, isHeld, onPress }) =>
+    ui.box({ key: "plain", w: "full", h: 24, hoverGroup: true }, [
+      ui.button({ key, size: "small", w: "full", variant: "ghost", text: "", label: text, pressed: isHeld === true, onPress }),
+      ui.row({ key: "word", role: "none", justify: "end", align: "center", pin: FILLS, pr: OVER }, [
+        ui.text(text, { ...NAME, px: 0, color: isHeld ? "text-chrome" : ink("text-muted"), hoverGroupColor: "text-chrome" }),
+      ]),
+    ]);
+  /** The two cells of an item's buttons; `sign`: the reply to what is no question. */
+  const actsOf = (view, item, data, sessionId, mark, columns, wayIn, isQuiet) => {
     const { words } = data;
-    const copy = copyOf(view, item, words);
-    // Without its id only the person can take a card out, and what was sent is sent.
-    if (mark && !cards[keyOf(sessionId, item.id)]) return actRow([copy]);
     const key = `reply-${item.id}`;
     const isOpen = isReplying(sessionId, item.id);
     const onPress = view.Handler(() => startReply(sessionId, item, words));
-    /** Where the sign for a reply stands on a row that is no question. */
-    const sign = isAsk(item) ? null : ui.box({ key: "sign", w: 24, h: 24, shrink: false });
-    if (mark)
-      return actRow([
-        copy,
-        cell("main", columns.main, isReply(mark) && { key, text: words.edit, ...lookOf(true, isOpen), onPress }, isOpen, wayIn(0)),
-        cell("last", columns.last, {
-          key: "back",
-          text: words.takeBack,
-          ...lookOf(false, false),
-          onPress: view.Handler(() => takeBack(sessionId, item)),
-        }, false, wayIn(isReply(mark) ? 1 : 0)),
-        sign,
-      ]);
+    const cells = (main, last, more = []) => [
+      ...more,
+      // In a narrow window the text has the place of a button that a row shows only under the pointer and has not.
+      narrow() && !main && !mark && !isAsk(item) && !item.does ? null : cell("main", columns.main, main && { ...main, isQuiet }, main?.isHeld, main ? wayIn(0) : {}),
+      cell("last", columns.last, last, last?.isHeld, last ? wayIn(main ? 1 : 0) : {}),
+    ].filter(Boolean);
+    const none = { cells: hasColumns(item, mark) ? cells() : [], shows: true };
+    if (mark) {
+      // Without its id only the person can take a card out, and what was sent is sent.
+      if (!cards[keyOf(sessionId, item.id)]) return none;
+      const edit = isReply(mark) && { key, text: words.edit, isHeld: isOpen, onPress };
+      const back = { key: "back", text: words.takeBack, onPress: view.Handler(() => takeBack(sessionId, item)) };
+      return { cells: cells(edit, back), shows: true };
+    }
+    const inPlaces = (buttons) => {
+      // The raised one is in the column of the main one also when it is alone.
+      const isAlone = buttons.length === 1 && buttons[0].raised;
+      const [last, main, ...more] = (isAlone ? [undefined, ...buttons] : buttons.toReversed()).map((button) => {
+        if (!button) return undefined;
+        const { raised: _raised, ...plain } = button;
+        return plain;
+      });
+      return cells(main, last, more.toReversed().map((each) => cell(each.key, [each.text], each, each.isHeld, { mr: NEAR })));
+    };
     if (item.does)
-      return actRow([
-        copy,
-        ...item.does.map((each, nth) =>
-          // What takes something back is the last one, and plain, as after Agree.
-          cell(each.how, columns[nth === 0 && each.how !== "undo" ? "first" : "second"], {
-            key: `does-${each.how}-${each.item}`,
-            text: each.label,
-            ...lookOf(nth === 0 && each.how !== "undo", writing.has(each.item)),
-            onPress: view.Handler(() => void write(sessionId, each, words, item)),
-          }, writing.has(each.item), wayIn(nth))),
-      ]);
-    if (!Composer.Quotable() || item.quiet) return actRow([copy]);
+      return {
+        cells: inPlaces(item.does.map((each, nth) => ({
+          key: `does-${each.how}-${each.item}`,
+          text: each.label,
+          raised: isRaised(each, nth),
+          isHeld: writing.has(each.item),
+          onPress: view.Handler(() => void write(sessionId, each, words, item)),
+        }))),
+        shows: true,
+      };
+    if (!Composer.Quotable() || item.quiet) return none;
     const buttons = (item.acts ?? []).map((act, nth) => ({
       key: `act-${nth}-${item.id}`,
       text: act.label,
-      ...lookOf(nth === 0 && act.undo !== true, false),
+      raised: isRaised(act, nth),
       onPress: view.Handler(() => give(sessionId, item, act, words)),
     }));
     // What waits for the person shows its buttons, the rest under the pointer.
     const always = isAsk(item);
-    if (always) buttons.push({ key, text: words.reply, ...lookOf(buttons.length === 0, isOpen), onPress });
-    const cells = buttons.map((button, nth) => {
-      const place = ["last", "main"][buttons.length - 1 - nth];
-      return cell(place ?? button.key, columns[place] ?? [button.text], button, button.key === key && isOpen, wayIn(nth));
-    });
-    const ofSign = always
+    if (always) buttons.push({ key, text: words.reply, raised: buttons.length === 0, isHeld: isOpen, onPress });
+    const sign = always
       ? null
-      : ui.box({ key: "sign", radius: 6, ...(isOpen ? { fill: "surface-press" } : {}) }, [
+      : ui.box({ key: "sign", radius: 6, ...(isOpen ? { fill: "surface-press" } : { revealOnHover: true }) }, [
           ui.iconButton({ key, icon: "comment", size: "small", label: words.reply, help: words.reply, pressed: isOpen, onPress }),
         ]);
-    return actRow([copy, ...cells, ofSign], always || isOpen ? {} : { revealOnHover: true });
+    return { cells: buttons.length > 0 ? inPlaces(buttons) : [], sign, shows: always || isOpen };
   };
 
   const WORDS_OF = { size: 13, lineHeight: 16, wrap: true, selectable: true };
@@ -1835,7 +1907,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const faces = new Map();
   const leaving = new Set();
   const letGo = (id) => {
-    for (const name of [rowName(id), `in:${id}`, `out:${id}`, `turn:${id}`]) forget(name);
+    for (const name of [rowName(id), foldName(id), `in:${id}`, `out:${id}`, `turn:${id}`]) forget(name);
     faces.delete(id);
     leaving.delete(id);
   };
@@ -1897,28 +1969,35 @@ module.exports = plugin.defineWindow((ctx) => {
 
   /** The helper's own chat, in a tab of the app: Escape or its "Main session" leads back. */
   const openChat = (id) => ctx.GetService("Tabs").Open({ sessionId: id });
-  /** "Show more" and "Show less" in one place, as wide as the longer one. */
-  const moreButton = (view, { words }, sessionId, id, isWide) =>
-    ui.box(
-      {
-        key: `more-${id}`,
-        role: "button",
-        label: isWide ? words.less : words.more,
-        focusable: true,
-        cursor: "pointer",
-        shrink: false,
-        h: 16,
-        radius: 4,
-        hoverGroup: true,
-        onPress: view.Handler(() => toggle(sessionId, id)),
-      },
-      [
-        ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [words.more, words.less].map((text) => ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" }))),
-        ui.row({ key: "word", justify: "end", pin: { left: 0, right: 0, top: 0 } }, [
-          ui.text(isWide ? words.less : words.more, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted", hoverGroupColor: "text-chrome" }),
-        ]),
-      ],
-    );
+  /** "Show more" and "Show less" in one place under the text, as wide as the longer one. */
+  const moreButton = (view, { words }, sessionId, id, isWide) => {
+    const SMALL = { size: 12, lineHeight: 16, noWrap: true, color: ink("text-faint") };
+    return ui.row({ key: "foot", mt: 5 }, [
+      ui.box(
+        {
+          key: `more-${id}`,
+          role: "button",
+          label: isWide ? words.less : words.more,
+          focusable: true,
+          cursor: "pointer",
+          shrink: false,
+          // Its press reaches into the free room around the word, which nothing else needs.
+          h: 24,
+          my: -4,
+          mx: -6,
+          px: 6,
+          py: 4,
+          radius: 4,
+          hoverGroup: true,
+          onPress: view.Handler(() => toggle(sessionId, id)),
+        },
+        [
+          ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [words.more, words.less].map((text) => ui.text(text, SMALL))),
+          ui.row({ key: "word", pin: { left: 6, right: 6, top: 4 } }, [ui.text(isWide ? words.less : words.more, { ...SMALL, hoverGroupColor: "text-chrome" })]),
+        ],
+      ),
+    ]);
+  };
 
   const itemRow = (view, given, data, sessionId, columns, placed) => {
     const goes = leaving.has(given.id);
@@ -1946,16 +2025,18 @@ module.exports = plugin.defineWindow((ctx) => {
     const kind = mark?.main ? "full" : isReply(mark) || isOpen ? "half" : "";
     const name = rowName(id);
     const sub = own || note || "";
-    /** All of its words are shown. */
-    if (closing.has(name) && !motions.has(name)) {
-      closing.delete(name);
-      sizes.set(name, low.get(name));
+    const folding = foldName(id);
+    if (closing.has(folding) && !motions.has(folding)) {
+      closing.delete(folding);
+      sizes.set(folding, low.get(folding));
     }
-    const isWide = (isOpened(sessionId, id) || closing.has(name)) && item.inside === undefined;
+    /** All of its words are shown. */
+    const isWide = (isOpened(sessionId, id) || closing.has(folding)) && item.inside === undefined;
     const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
     const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}${item.does?.[0].how}`, sign: item.sign, was: last?.was };
     if (last && !goes) {
-      if (last.isWide !== isWide || last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
+      if (last.isWide !== isWide && isWide && !awaited.has(folding)) expects(folding, sizeNow(folding) ?? sizes.get(folding));
+      if (last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
         face.was = last;
         if (last.kind !== kind || last.over !== over || last.isOwn !== face.isOwn) start(`turn:${id}`, even(TURN), { to: TURN });
         if (!awaited.has(name)) expects(name, sizeNow(name) ?? sizes.get(name));
@@ -1969,6 +2050,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const isUnder = isVeiled(name);
     const high = isUnder ? veilOver(name) : sizeNow(name);
     const isComing = motions.has(`in:${id}`);
+    const foldHigh = sizeNow(folding);
     const inside = isComing ? reached(`in:${id}`) : 1;
     const fadesOut = goes && !isUnder;
     const outside = fadesOut ? reached(`out:${id}`, 1) : 0;
@@ -1998,9 +2080,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const struck = turns && was.over !== over ? (over ? soft(portion(time - 0.11, 0.3)) : 1 - soft(portion(time, 0.3))) : over ? 1 : 0;
     const letters = Array.from(text);
     const first = Math.round(letters.length * struck);
-    const strong = item.quiet ? "text-muted" : "text-chrome";
+    /** What was asked before is quiet until the pointer or the keyboard is in its row. */
+    const isQuiet = given.under === true && !over && !mark && !isOpen;
+    const strong = item.quiet ? "text-muted" : isQuiet ? ink("text-muted") : "text-chrome";
     const oneLine = isWide ? {} : { wrap: false, truncate: true };
-    const style = { ...inks(item.text), ...oneLine, ...(opens ? { selectable: false } : {}), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
+    const style = { ...inks(item.text), ...oneLine, ...(isQuiet ? { hoverGroupColor: "text-chrome" } : {}), ...(opens ? { selectable: false } : {}), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
     const wordsNode =
       struck > 0
         ? ui.rich(
@@ -2015,7 +2099,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const lineOf = (said, isOwn) =>
       isOwn
         ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", wrap: isWide, truncate: !isWide, w: "full" })
-        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : "text-muted", w: "full" });
+        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : isQuiet ? ink("text-faint") : "text-muted", w: "full" });
     const changes = turns && was.line !== sub;
     const lineIn = changes ? sprung(SNAPPY, time - 0.05) : 1;
     const lines =
@@ -2050,7 +2134,6 @@ module.exports = plugin.defineWindow((ctx) => {
             // What comes and goes has its foot where it will be, or was; what gets longer its head.
             ...(high === undefined ? { w: "full" } : { pin: { left: 0, right: 0, [isComing || fadesOut ? "bottom" : "top"]: 0 } }),
             ...(isComing || fadesOut ? { opacity: Math.max(0, fades), scale: isComing ? 0.98 + 0.02 * grown : 1 - 0.03 * outside, offset: { x: 0, y: 10 * (1 - grown) } } : {}),
-            gap: 10,
             px: 8,
             py: 7,
             radius: 6,
@@ -2058,67 +2141,102 @@ module.exports = plugin.defineWindow((ctx) => {
             ...(opens
               ? { hover: "surface-hover", cursor: "pointer", onPress: view.Handler(opens) }
               : {}),
-            ...(given.under ? { pl: 34 } : {}),
+            ...(given.under ? { pl: 8 + SIGN } : {}),
             hoverGroup: true,
           },
           [
+            isQuiet ? ui.box({ key: "lit", role: "none", pin: FILLS, radius: 6, fill: "surface-hover", revealOnHover: true }) : null,
             lights.has(name)
-              ? ui.box({ key: "new", pin: { left: 0, right: 0, top: 0, bottom: 0 }, radius: 6, fill: "surface-hover", enter: "fade spring:0.3", exit: "fade spring:0.75" })
+              ? ui.box({ key: "new", pin: FILLS, radius: 6, fill: "surface-hover", enter: "fade spring:0.3", exit: "fade spring:0.75" })
               : null,
             ruler(view, `high-${rulers.get(name) ?? 0}`, "y", (size) => sized(name, size)),
-            ui.box({ key: "sign", w: 16, h: 16, shrink: false }, signs),
-            ui.row({ key: "says", grow: 1, shrink: true, minW: 0, gap: 8 }, [
-              isWide || goes ? null : measure(view, `${name}:text`, item.text),
-              isWide || goes || !sub ? null : ui.box({ key: "sub", role: "none", pin: { left: 0, right: 0, top: 19 } }, [measure(view, `${name}:line`, sub)]),
-              ui.col({ key: "all", grow: 1, shrink: true, minW: 0, gap: 3 }, [
-                ui.box({ key: "words", w: "full" }, [wordsNode]),
-                lines,
-                own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted", w: "full" }) : null,
+            ui.box({ key: "sign", w: 16, h: 16, mr: SIGN - 16, shrink: false }, signs),
+            ui.col({ key: "says", grow: 1, shrink: true, minW: 0 }, [
+              // A clean edge goes over the texts, and what stands under them goes with it.
+              ui.box({ key: "fold", w: "full", ...(foldHigh === undefined ? {} : { h: foldHigh, clip: true }) }, [
+                isWide || goes ? null : measure(view, `${name}:text`, item.text),
+                isWide || goes || !sub ? null : ui.box({ key: "sub", role: "none", pin: { left: 0, right: 0, top: 19 } }, [measure(view, `${name}:line`, sub)]),
+                ui.col({ key: "all", gap: 3, ...(foldHigh === undefined ? { w: "full" } : { pin: { left: 0, right: 0, top: 0 } }) }, [
+                  ruler(view, `fold-${rulers.get(folding) ?? 0}`, "y", (size) => sized(folding, size, OPENS)),
+                  ui.box({ key: "words", w: "full" }, [wordsNode]),
+                  lines,
+                  own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted", w: "full" }) : null,
+                ]),
               ]),
-              // At the end of the first line, and in the same place when it is open.
               isWide || isCut ? moreButton(view, data, sessionId, id, isOpened(sessionId, id)) : null,
             ]),
-            // In the middle of the closed row, and it stays there when the row gets longer.
-            fadesOut ? null : ui.box({ key: "does", shrink: false, my: -4, ...(sub ? { mt: 5.5 } : {}) }, [actsOf(view, item, data, sessionId, mark, columns, wayIn)]),
-            item.meta
-              ? ui.text(item.meta, {
-                  key: "meta",
-                  size: 13,
-                  lineHeight: 16,
-                  color: "text-muted",
-                  tabular: true,
-                  truncate: true,
-                  shrink: true,
-                  maxW: WIDEST,
-                })
-              : null,
-            link ? linkNode(view, link) : null,
-            // The keyboard's stop of the row: a row that takes the keyboard would keep it from the buttons inside.
-            opens
-              ? ui.box(
-                  {
-                    key: `opens-${id}`,
-                    role: "button",
-                    label: item.chat ? `${item.text}. ${words.chat}` : item.text,
-                    ...(item.chat ? { help: words.chat } : {}),
-                    focusable: true,
-                    w: 16,
-                    h: 16,
-                    radius: 4,
-                    shrink: false,
-                    onPress: view.Handler(opens),
-                  },
-                  [
-                    item.chat
-                      ? ui.icon("go", { size: 16, color: "icon-weaker", hoverGroupColor: "icon-base" })
-                      : ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes: arrow(isOpened(sessionId, id) ? 1 : 0) }),
-                  ],
-                )
-              : null,
+            ...rightOf(view, item, data, sessionId, { mark, columns, wayIn, isQuiet, opens, link, fadesOut }),
           ],
         ),
       ],
     );
+  };
+  /**
+   * What stands at the right of a row, all of it on the first line, so that nothing there moves when
+   * the text gets longer: the time and the buttons in their columns; without buttons the time, the
+   * link and the arrow, in columns of their own that are the same in each row of the tab.
+   */
+  const rightOf = (view, item, data, sessionId, { mark, columns, wayIn, isQuiet, opens, link, fadesOut }) => {
+    const { words } = data;
+    const { id, meta } = item;
+    const inColumns = hasColumns(item, mark);
+    const { cells, sign, shows } = fadesOut ? { cells: [] } : actsOf(view, item, data, sessionId, mark, columns, wayIn, isQuiet);
+    const TIME = { size: 13, lineHeight: 16, color: ink("text-faint"), tabular: true };
+    const time = meta && ui.text(meta, { ...TIME, key: "meta", truncate: true, ...(inColumns ? { noWrap: true } : { shrink: true, maxW: WIDEST }) });
+    // The keyboard's stop of the row: a row that takes the keyboard would keep it from the buttons inside.
+    const arrowNode = opens
+      ? ui.box(
+          {
+            key: `opens-${id}`,
+            role: "button",
+            label: item.chat ? `${item.text}. ${words.chat}` : item.text,
+            ...(item.chat ? { help: words.chat } : {}),
+            focusable: true,
+            w: 16,
+            h: 16,
+            mx: item.chat ? -6 : -INSET,
+            radius: 4,
+            shrink: false,
+            onPress: view.Handler(opens),
+          },
+          [
+            item.chat
+              ? ui.icon("go", { size: 16, color: "icon-weaker", hoverGroupColor: "icon-base" })
+              : ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes: arrow(isOpened(sessionId, id) ? 1 : 0) }),
+          ],
+        )
+      : null;
+    /** A column whose words end at one edge, as wide as the longest in the tab. */
+    const column = (key, texts, node) =>
+      ui.box({ key: `end-${key}`, h: 16, shrink: false }, [
+        ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, texts.map((each) => ui.text(each, { ...TIME, truncate: true, maxW: WIDEST }))),
+        node ? ui.row({ key: "is", justify: "end", align: "center", pin: FILLS }, [node]) : null,
+      ].filter(Boolean));
+    const { ends } = columns;
+    const isFull = !item.quiet && (!inColumns || link);
+    const inLine = [
+      isFull && !inColumns && ends.time.length > 0 ? column("time", ends.time, time) : null,
+      isFull && ends.link.length > 0 ? column("link", ends.link, link ? linkNode(view, link) : null) : null,
+      // As wide as its line, which ends at the edge.
+      (isFull && ends.arrow) || arrowNode
+        ? ui.row({ key: "end-arrow", w: 16 - 2 * INSET, h: 16, shrink: false, justify: "end" }, [arrowNode].filter(Boolean))
+        : null,
+    ].filter(Boolean);
+    const signs = [fadesOut ? null : copyOf(view, item, words), sign].filter(Boolean);
+    if (!inColumns && inLine.length + signs.length === 0) return [];
+    const clear = narrow() ? CLOSE : CLEAR;
+    return [
+      // What shows only under the pointer stands in the free room before the columns.
+      ui.row({ key: "clear", w: Math.max(clear, 24 * signs.length + (signs.length > 0 ? INSET : 0)), h: 24, my: -4, shrink: false, justify: "end", pr: signs.length > 0 ? INSET : 0 }, signs),
+      inColumns && !narrow()
+        ? ui.box({ key: "time", h: 16, minW: COLUMNS.time, pr: APART, shrink: false }, [
+            ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [...columns.time, ...(meta ? [meta] : [])].map((each) => ui.text(each, { ...TIME, noWrap: true }))),
+            time && ui.row({ key: "is", justify: "end", pin: { left: 0, right: APART, top: 0 } }, [time]),
+          ].filter(Boolean))
+        : null,
+      cells.length > 0 ? ui.row({ key: "does", h: 24, my: -4, shrink: false, align: "center", ...(shows ? {} : { revealOnHover: true }) }, cells) : null,
+      inLine.length > 0 ? ui.row({ key: "ends", h: 16, gap: NEAR, shrink: false, align: "center", ...(cells.length > 0 ? { ml: NEAR } : {}) }, inLine) : null,
+    ].filter(Boolean);
   };
 
   /** Off the screen: tells how wide or how high the room is that it lies in. */
@@ -2149,9 +2267,10 @@ module.exports = plugin.defineWindow((ctx) => {
           : [item]);
     // A row with others inside is the last one, whether all of the tab is shown or not.
     const [first, rest] = [tab.items.slice(0, cut ? least : undefined), cut ? tab.items.slice(least).filter(({ inside }) => inside) : []];
+    askAnew(`${sessionId}\n${tab.id}\n${windowWidth}`);
     const items = follows(`${sessionId}\n${tab.id}`, withClosed(tab, shown([...first, ...rest]), sessionId), !showing);
     showing = false;
-    const columns = columnsOf(tab, data.words);
+    const columns = columnsOf(data, tab);
     return ui.box(
       {
         key: `view-${tab.id}`,
@@ -2171,7 +2290,7 @@ module.exports = plugin.defineWindow((ctx) => {
           },
           [
             items.length === 0
-              ? ui.row({ w: "full", gap: 10, px: 8, py: 7, ...wayOf(0, 1) }, [
+              ? ui.row({ w: "full", gap: SIGN - 16, px: 8, py: 7, ...wayOf(0, 1) }, [
                   signOf({ sign: "done" }),
                   ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted" }),
                 ])
@@ -2483,7 +2602,8 @@ module.exports = plugin.defineWindow((ctx) => {
             help: data.title,
           }),
       rolls() && !tight() ? pauseButton(view, words) : null,
-      drawnButton(
+      // Its arrow ends where the rows end.
+      ui.row({ key: "fold", mr: -2, shrink: false }, [drawnButton(
         "size",
         isSmall ? words.open : words.small,
         arrow(isSmall ? turned : 1 - turned),
@@ -2492,7 +2612,7 @@ module.exports = plugin.defineWindow((ctx) => {
           unfold(sessionId, rolls() ? line.text?.tab : undefined);
           look(sessionId);
         }),
-      ),
+      )]),
     ]);
   };
 
@@ -2574,7 +2694,6 @@ module.exports = plugin.defineWindow((ctx) => {
     // A panel that goes from under the pointer does not say that it left.
     else if (!shows) halts.pointer = false;
     const theme = themeKey();
-    showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"));
     const version = [sessionId, theme, open, small, marks, drafts, batches, changed]
       .map((each) => each?.Version?.() ?? each)
       .concat(Composer.Quotable())

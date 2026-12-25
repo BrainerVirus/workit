@@ -80,6 +80,8 @@ export type PersonTabs = {
   away: string;
   /** What a link must start with: the forge of the origin, and the issue tracker that the configuration names. */
   hosts: string[];
+  /** Every name that the main button and the second one can have, so that their columns never get wider. */
+  names: { main: string[]; last: string[] };
   tabs: PanelTab[];
 };
 
@@ -310,6 +312,7 @@ type Context = {
   own: TabWords;
   links: Links;
   letters: number;
+  locale: string;
   /** The session whose panel it is: only what that one asked gets a button that writes. */
   here?: string;
 };
@@ -416,14 +419,21 @@ const writesFor = (item: string, { state, own, here }: Context): { does?: PanelW
   return found ? { does: found.hows.map((how) => ({ label: names[how], how, item })) } : {};
 };
 
+/** Another day in few letters: "Dec 24", "24 dic", "24 dez". */
+const dayWords = (at: string, locale: string): string =>
+  new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" })
+    .format(new Date(at))
+    .replace(" de ", " ")
+    .replace(".", "");
+
 /** One row for them all, closed at first. */
 const earlierRow = (context: Context, max: number): PanelItem[] => {
-  const { state, own, letters } = context;
+  const { state, own, letters, locale } = context;
   const asks = earlierAsks(state);
   const when = (at: string): string =>
     new Date(at).toDateString() === new Date(state.now).toDateString()
       ? clockOf(at)
-      : `${dayOf(at)} ${clockOf(at)}`;
+      : dayWords(at, locale);
   return asks.length
     ? [
         {
@@ -786,7 +796,7 @@ export const personTabs = (
     [max, DONE_AT_FIRST].map((old) => [max, letters, Math.min(max, old)] as const),
   );
   for (const [max, letters, old] of rooms) {
-    const context: Context = { state, words, own, links, letters, here };
+    const context: Context = { state, words, own, links, letters, locale, here };
     const needs = needsItems(context);
     const now = nowItems(context);
     const news = newsItems(context);
@@ -827,6 +837,10 @@ export const personTabs = (
       title: headLine(state, words) ?? own.stand,
       away: awayWords(state, words, own, gone),
       hosts,
+      names: {
+        main: [own.agree, own.still, own.done, own.keep],
+        last: [own.done, own.later, own.undo, own.drop],
+      },
       tabs: [
         tab("needs", words.labels.needs, needs, [
           ...orNothing(needs, beside, own.none.needs),
