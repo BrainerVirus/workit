@@ -194,8 +194,8 @@ Measured on 2026-12-25 with OpenCode Desktop 2.6.7 at 900 × 700 on a virtual di
 | Percent of one core | Before: app + drawing | Now: app + drawing |
 | --- | --- | --- |
 | At rest, big | 0.5 + 0.0 | 0.7 + 0.0, no frame but the caret's |
-| Small, after the first round | 0.4 to 0.6 + 1.2 to 2.5 | nothing: three times 60 s with 0.15 + 0.02, 0 and 0, without the panel 0.20 + 0, 0 and 0 |
-| Something runs | 3.8 + 21.6 | 3.1 + 1.0, in a session without a message; 2.5 + 0.0 with one |
+| Small, after the first round | 0.4 to 0.6 + 1.2 to 2.5 | nothing above the app without the panel: three times 60 s with 0 + 0, 0 + 0 and 0.03 + 0.23, without 0 + 0, 0 + 0 and 0.07 + 0.37 |
+| Something runs | 3.8 + 21.6 | 2.9 to 3.3 + 0.8 to 1.1, with messages in the session or without |
 
 | One movement, ms of a core in all, and frames | Before: app + drawing | Now: app + drawing |
 | --- | --- | --- |
