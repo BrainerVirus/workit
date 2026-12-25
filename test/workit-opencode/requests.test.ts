@@ -21,7 +21,7 @@ import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core/src/requests";
 
 const dirs: string[] = [];
-const stops: Array<() => void> = [];
+const stops: Array<() => unknown> = [];
 const saved = process.env.WORKIT_CONFIG;
 const state = process.env.WORKIT_STATE_DIR;
 const temp = () => {
@@ -361,7 +361,7 @@ const host = async (root: string, generate: Generate) => {
   } as never);
   if (typeof stop === "function") stops.push(stop);
   return {
-    stop: stop as () => void,
+    stop: stop as () => Promise<void>,
     /** How often the host was asked for a session, its messages or its models. */
     looks: () => looks,
     slowly: (wait: () => Promise<void>) => void (before = wait),
@@ -636,7 +636,7 @@ test("Given a reading under way, When the plugin goes, Then nothing more is read
   await hook("ses_a", "add a footer", "msg_2");
   await until(() => calls.length === 1);
   const before = looks;
-  stop();
+  void stop();
   fail();
   await idle("ses_a");
   await viewed("ses_a");
@@ -677,7 +677,7 @@ test("Given the host still tells of the session, When the plugin goes, Then noth
     await hook("ses_a", "add a menu", "msg_1");
     await until(() => asked.includes(call));
     const before = asked.length;
-    stop();
+    void stop();
     go();
     await idle("ses_a");
     await Bun.sleep(30);
@@ -693,7 +693,7 @@ test("Given a subagent's or a foreign session, When the plugin goes before the h
     const root = repo();
     const { hook, idle, stop } = boot(root, async () => "NONE", facts);
     void hook("ses_a", "add a menu", "msg_1");
-    stop();
+    void stop();
     await idle("ses_a");
     expect(kept(root)).toEqual([]);
   }
@@ -704,7 +704,7 @@ test("Given a host that never tells whose session it is, When the plugin goes, T
   const { hook, idle, stop, host: box } = boot(root, async () => "NONE");
   box.before.session = never;
   await hook("ses_a", "add a menu", "msg_1");
-  stop();
+  void stop();
   await idle("ses_a");
   expect(whyNotRead(root).join()).toContain("unloaded before it could keep a message");
 });
@@ -719,7 +719,7 @@ test("Given a first message that no screen has shown, When the plugin goes, Then
     const plugin = boot(root, async () => "NONE", { viewed: undefined });
     await plugin.typed("ses_a", "add a menu", "msg_1");
     expect(whyNotRead(root)).toEqual([]);
-    plugin.stop();
+    void plugin.stop();
     expect(whyNotRead(root).join()).toContain("no screen had shown the session yet");
     // `opencode run` looks the same, so no word of it is on the disk.
     expect(kept(root)).toEqual([]);
@@ -739,7 +739,7 @@ test("Given a message that waits to be tried again, When the plugin goes, Then i
     throw new Error("gone");
   };
   await typed("ses_a", "add a menu", "msg_1");
-  stop();
+  void stop();
   await Bun.sleep(80);
   expect(asked).toBe(1);
 });
@@ -761,7 +761,7 @@ test("Given the plugin in a host, When it is unloaded while it looks at a sessio
     if (nth < 2) waiting.splice(0).forEach((go) => go());
   }
   const before = looks();
-  stop();
+  void stop();
   slowly(async () => {});
   waiting.splice(0).forEach((go) => go());
   await typed;
@@ -802,3 +802,33 @@ test.if(process.platform !== "win32" && process.getuid?.() !== 0)(
     expect(whyNotRead(root).join()).toContain("the ledger cannot be written");
   },
 );
+
+test("Given messages behind a small model that is slow, When the unload has ended, Then each is kept once, without its answer", async () => {
+  const root = repo();
+  let answer: (text: string) => void = () => {};
+  const { calls, hook, idle, stop } = boot(root, () => new Promise((go) => (answer = go)));
+  await hook("ses_a", "add a menu", "msg_1");
+  await until(() => calls.length === 1);
+  await hook("ses_a", "add a footer", "msg_2");
+  await hook("ses_a", "add a header", "msg_3");
+  await stop();
+  const all = ["add a menu", "add a footer", "add a header"];
+  expect(kept(root)).toEqual(all.map((text) => [text, "waiting"]));
+  answer('Asked: "add a menu"');
+  await idle("ses_a");
+  expect(kept(root).map(([text]) => text)).toEqual(all);
+  expect(words(root)).toEqual(["add a menu"]);
+  expect(calls).toHaveLength(1);
+});
+
+test("Given the plugin in a host, When its unload has ended, Then what was just typed is kept", async () => {
+  const root = repo();
+  const { session, prompt, stop, slowly } = await host(root, async () => "NONE");
+  session.time = { viewed: 1 };
+  await prompt("add a menu", "msg_1");
+  await until(() => kept(root).length === 1);
+  slowly(() => Bun.sleep(20));
+  await prompt("add a footer", "msg_2");
+  await stop();
+  expect(kept(root).map(([text]) => text)).toEqual(["add a menu", "add a footer"]);
+});

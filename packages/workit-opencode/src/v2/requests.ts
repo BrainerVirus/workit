@@ -150,6 +150,9 @@ export const createRequests = (
   /** The plugin has gone: nothing is read or tried again, and what is typed is only kept. */
   const gone = new AbortController();
   const isGone = (): boolean => gone.signal.aborted;
+  /** The sessions whose small model is asked now, and what was typed that no reading has come to yet. */
+  const asking = new Set<string>();
+  const queued = new Map<Message, string>();
 
   const ask = async (prompt: string, model: ModelRef) => {
     const stop = new AbortController();
@@ -214,7 +217,9 @@ export const createRequests = (
       }
       const next = nextRequestReading(input, answers);
       if (!next) return nth > 0;
+      asking.add(session.id);
       const result = await ask(`${next.system}\n\n${next.prompt}`, small.model);
+      asking.delete(session.id);
       if (!takeRequests(input, next.message, result)) return false;
     }
     return !answers.size;
@@ -266,6 +271,7 @@ export const createRequests = (
 
   /** Reads `message` behind what is left of the earlier ones, and begins again by itself where that ends without a row. */
   const read = async (sessionID: string, message?: Message): Promise<void> => {
+    if (message) queued.delete(message);
     const before = left.get(sessionID);
     clearTimeout(before?.timer);
     left.delete(sessionID);
@@ -323,7 +329,9 @@ export const createRequests = (
       // Asked for now: a message that is held is read with what came before it, and one is kept also when the plugin goes meanwhile.
       const session = lookAt(sessionID);
       const answer = within(hostMs, () => port.answerBefore(sessionID, id)).catch(() => null);
-      void chain(sessionID, () => read(sessionID, { text, id, answer, session }));
+      const message = { text, id, answer, session };
+      queued.set(message, sessionID);
+      void chain(sessionID, () => read(sessionID, message));
       await within(promptMs, () => answer).catch(() => null);
     },
     /** When all that was typed in the session so far is read or left. */
@@ -337,14 +345,24 @@ export const createRequests = (
     viewed: async (sessionID: string): Promise<void> => {
       if (held.has(sessionID)) await chain(sessionID, () => read(sessionID));
     },
-    /** The plugin goes: nothing is read or tried again. An answer under way is still taken down, and what was typed is kept or its loss is said. */
-    stop: (): void => {
+    /** The plugin goes: nothing is read or tried again. An answer under way is still taken down, and what was typed is kept or its loss is said: once what comes back ends, which waits for the host's answers and not for the small model. Never throws. */
+    stop: async (): Promise<void> => {
       gone.abort();
       for (const [sessionID, { timer, messages }] of left) {
         clearTimeout(timer);
         if (messages.length) markUnread(inputOf(root, sessionID), LOST_UNTOLD);
       }
       for (const sessionID of held.keys()) markUnread(inputOf(root, sessionID), LOST_UNSEEN);
+      const others = [...chains].flatMap(([id, done]) => (asking.has(id) ? [] : [done]));
+      // Behind a slow answer, which the host may not wait for. Their own turn finds them kept.
+      const behind = [...queued].filter(([, sessionID]) => asking.has(sessionID));
+      const keepBehind = async (): Promise<void> => {
+        for (const [message] of behind) {
+          const session = await message.session;
+          if (session && session.parentID === undefined) await take(session, [message], new Map());
+        }
+      };
+      await within(hostMs, () => Promise.all([keepBehind(), ...others])).catch(() => {});
     },
   };
 };

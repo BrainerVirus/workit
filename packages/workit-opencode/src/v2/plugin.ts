@@ -183,7 +183,7 @@ const resultContent = (value: unknown): { content: string } => ({
   content: JSON.stringify(value, null, 2),
 });
 
-const setup = async (ctx: Context): Promise<() => void> => {
+const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   const root = ctx.location.directory;
   const sourceMarker = markSourcesLoaded(pluginSourceFiles);
   let staleSourcesWarned = false;
@@ -896,12 +896,13 @@ const setup = async (ctx: Context): Promise<() => void> => {
   })();
   void breaks.resume();
   void nextModel.resume();
-  return () => {
+  return async () => {
     subscription.abort();
     breaks.stop();
     nextModel.stop();
-    requests.stop();
+    const kept = requests.stop();
     stopRoleAgents();
+    await kept;
   };
 };
 

@@ -20,6 +20,7 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    after 65 seconds, then at the next message. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
    When the plugin is unloaded, nothing is read or tried again: no call to the model and no new try. An answer under way is still taken down. What was typed is kept in the ledger, also while the host has not told yet
    whose session it is (asked when the message is typed) and also when it is typed during the unload; the next message in that session, after the next start, reads it.
+   The unload ends once that is written, after 5 seconds at most, and does not wait for the small model.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
    `--review` shows the whole message beside them.
 7. **Never another provider, never paid for free.** The model is one of the session's provider; after [the session went on with another model](smart-breaks.md#before-a-usage-limit), of that one's, which has the conversation by then. Where the session's model is free, one that costs is not used,
