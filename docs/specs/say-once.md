@@ -87,6 +87,7 @@ Two that say themselves that they differ never share a row, whatever their title
 What a row means for the recommendation depends on which of the two rules made it, so that to agree with a row always means one thing:
 
 - **The same question told again** is one row whatever is recommended. The newest words and recommendation are shown; agreeing means these, and closes all its ids.
+- **At most six** questions stand in one row; what goes past that begins the next. "A" and "B", or "option: keep" and "option: delete", are different advice.
 - **Only a like title** is one row when both recommend the same choice or one of them has none. "License: which one for the CLI? (I recommend: Apache)" and the same for the server with MIT are two rows. The choice counts, not its reasons: "MIT" and "MIT, it is the simplest" are the same, "MIT" and "MIT, or Apache" are not.
 
 A row has the newest words first, and under them each other wording with its id. It never says that they are one question, since nobody knows: "License: for the CLI?" and "License: for the server?" with one recommendation stand in one row too, and both can be read. The counts of **Needs you** are rows. Where a text is cut and would lose what tells it from another open one, its start is shortened instead: "Cleanup: should the… 30 days?" beside "Cleanup: should the… 90 days?" (`cutApart`).

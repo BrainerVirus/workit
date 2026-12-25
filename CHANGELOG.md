@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
 - Claude Code (2.1.326 and newer) shows the catch-up right above the prompt: what needs you first, then what is new. Your next message or a button makes it one small row, and `/workit-catch-up` shows all of it (#1140)
 - The catch-up says when something waits for you in another session of the repository, with its first words
-- Workit sends out no secret: a PR, an issue, a comment, a review answer, release notes, a YouTrack note or work item, a commit message, a changelog entry or `feedback --post` with a token, a private key, a URL with a login or a real-looking value for a password or key is refused before anything is sent, with the line and the kind and never the value. Stand-ins such as `<token>` pass, a password in plain words is a warning, and only you, in your own terminal, can send it all the same with `--allow-secret "<why>"`
 - On OpenCode a session can go on with the next model of `models.lead` when a subscription is used up, and come back after the reset: `/workit-next-model` for this limit, or `models.whenUsedUp: ask | auto | off` (`ask`, the default, shows one line). The whole conversation then goes to that model's provider (#1365)
+- Workit sends out no secret: a PR, an issue, a comment, a review answer, release notes, a YouTrack note or work item, a commit message, a changelog entry or `feedback --post` with a token, a private key, a URL with a login or a real-looking value for a password or key is refused before anything is sent, with the line and the kind and never the value. Stand-ins such as `<token>` pass, a password in plain words is a warning, and only you, in your own terminal, can send it all the same with `--allow-secret "<why>"`
 
 ### Fixed
 
@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit catch-up --reopen <id>` also opens what `--done` closed
 - Questions that may be about one thing stand in one row of the catch-up, each with its id and words; `--done <id>` in your own terminal closes the row and lists what it closed
 - On OpenCode, the note about the model set on a spawn is no longer repeated in `claude-agent` sessions
+- After a compaction the agent gets facts: what was worked on last, the newest open questions first, its pull requests in other repositories, and, also outside git, which helpers and commands still run. An older next step is marked as old, and a row of the catch-up has at most six questions
 
 ## [4.1.0] - 2026-12-24
 

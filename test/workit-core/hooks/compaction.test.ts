@@ -1,7 +1,7 @@
 // A compaction asks for the lines worth keeping, saves the new ones once and
 // gives the agent the recap (docs/specs/catch-up.md). The payloads are the ones
 // Claude Code 2.1.357 sent with a scripted provider.
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -20,6 +20,7 @@ import {
   recapAfterCompaction,
   recordAnswerAsks,
   recordCompaction,
+  recordRunAsks,
   runHookProcess,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
@@ -39,6 +40,7 @@ beforeEach(() => {
   process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
 });
 afterEach(() => {
+  setSystemTime();
   if (entry === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
   else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
 });
@@ -552,4 +554,187 @@ test("Given a question that an answer asked before, Then a compaction does not n
   compact(cwd, "- question: post the text now", "- question: Blue or green?");
   expect(kept(cwd)).toEqual([["question", "Blue or green?"]]);
   expect(asked(cwd)).toEqual(["Post the text now?"]);
+});
+
+/** The lines under a title of the recap that starts so. */
+const under = (recap: string, title: string): string[] => {
+  const lines = recap.split("\n");
+  const from = lines.findIndex((line) => line.startsWith(title));
+  const rest = from < 0 ? [] : lines.slice(from + 1);
+  const end = rest.findIndex((line) => !line.startsWith("  "));
+  return (end < 0 ? rest : rest.slice(0, end)).map((line) => line.trim());
+};
+const says = (cwd: string, message: string, at: number) =>
+  recordRunAsks(input(cwd), [{ text: message, at }]);
+
+test("Given fourteen old items and then a question in the text, Then the recap and the request have the last asked first, the recap has twelve and counts the rest, and all stay open", () => {
+  const cwd = repo();
+  const at = Date.now() + 60_000;
+  const old = Array.from({ length: 14 }, (_, nth) => `${nth + 1}. Which rope for mast ${nth}?`);
+  says(cwd, `**Needs you**\n${old.join("\n")}`, at);
+  setSystemTime(new Date(Date.now() + 5_000));
+  says(cwd, "Should I paint the hull?", at + 60_000);
+  const { text } = recapAfterCompaction(input(cwd));
+  const asks = under(text, "open questions");
+  expect(asks).toHaveLength(12);
+  expect(asks[0]).toContain("paint the hull");
+  expect(asks[1]).toContain("mast 0?");
+  expect(text).toContain("not shown: 3 questions");
+  expect(asked(cwd)).toHaveLength(15);
+  const request = compactionRequest(input(cwd)) ?? "";
+  expect(/question: "(.*)"/u.exec(request)?.[1]).toBe("Should I paint the hull?");
+});
+
+const piece = (cwd: string, row: Record<string, unknown>, ago: number, session = LEAD) =>
+  appendObserved(
+    cwd,
+    { ...row, actor: { ...actor, session } } as Parameters<typeof appendObserved>[1],
+    { now: new Date(Date.now() - ago) },
+  );
+const HOUR = 60 * 60_000;
+const NOTE = { type: "handoff", next: "sand the deck", nextGiven: true, branch: "feat/deck" };
+
+test("Given a recorded step that is older than the session's last PR, Then the PR and its state stand as facts, there is no next step, and the note is an older one with its age", () => {
+  const cwd = repo();
+  piece(cwd, NOTE, 9 * HOUR);
+  const next = () => under(recapAfterCompaction(input(cwd)).text, "next");
+  expect(next()).toEqual(["sand the deck [feat/deck] (recorded 9h ago)"]);
+  // Another session's work does not make this one's note old.
+  piece(
+    cwd,
+    { type: "commit.recorded", branch: "fix/oar", subject: "fix: oar" },
+    8 * HOUR,
+    "other",
+  );
+  expect(next()).toEqual(["sand the deck [feat/deck] (recorded 9h ago)"]);
+  piece(
+    cwd,
+    { type: "pr.created", pr: 31, branch: "fix/sail", title: "fix: mend the sail" },
+    HOUR * 3,
+  );
+  const worked = () =>
+    /^last worked: (.*)$/mu.exec(recapAfterCompaction(input(cwd)).text)?.[1] ?? "";
+  expect(next()).toEqual([]);
+  expect(worked()).toBe("#31 [fix/sail], open, checks not seen, 3h ago");
+  const status = { type: "pr.status", pr: 31, branch: "fix/sail", state: "open" };
+  piece(cwd, { ...status, checks: "failing" }, 2.5 * HOUR);
+  expect(worked()).toBe("#31 [fix/sail], open, checks failed, 3h ago");
+  piece(cwd, { ...status, checks: "passing" }, 2 * HOUR);
+  expect(worked()).toBe("#31 [fix/sail], open, checks passed, 2h ago");
+  const { text } = recapAfterCompaction(input(cwd));
+  expect(under(text, "an older note")).toEqual(['"sand the deck" [feat/deck] (recorded 9h ago)']);
+  // Facts alone: only the agent knows what follows from them.
+  expect(text).not.toMatch(/\b(?:go on|fix the|review|merge it|or merge|wait for|see the)\b/iu);
+  piece(cwd, { type: "pr.merged", pr: 31, branch: "fix/sail" }, HOUR);
+  expect(worked()).toBe("#31 [fix/sail], merged, 60m ago");
+  piece(cwd, { ...NOTE, next: "varnish the oars" }, 1000);
+  expect(next()).toEqual(["varnish the oars [feat/deck] (recorded 0m ago)"]);
+});
+
+test("Given a PR of the session in another repository, Then the recap names it with the repository, and no other session's", () => {
+  const [cwd, other, far] = [repo(), repo(), repo()];
+  const state = path.join(cwd, "state");
+  const before = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    mkdirSync(path.join(state, "live-sessions"), { recursive: true });
+    const mark = (checkout: string, session: string) =>
+      writeFileSync(
+        path.join(state, "live-sessions", `${path.basename(checkout)}.json`),
+        JSON.stringify({
+          session,
+          leads: [session],
+          checkout,
+          heartbeatAt: new Date().toISOString(),
+        }),
+      );
+    mark(other, LEAD);
+    mark(far, "s-b");
+    const created = { type: "pr.created", branch: "feat/buoy", title: "feat: a buoy" };
+    piece(other, { ...created, pr: 5 }, HOUR);
+    piece(other, { ...created, pr: 6, branch: "feat/bell" }, HOUR, "s-b");
+    piece(far, { ...created, pr: 7 }, HOUR, "s-b");
+    const { text } = recapAfterCompaction(input(cwd));
+    const name = path.basename(other);
+    expect(under(text, "not landed yet")).toEqual([
+      `in the repository ${name}: feat/buoy "feat: a buoy" #5`,
+    ]);
+    expect(text).toContain(
+      `\nlast worked: #5 [feat/buoy] in the repository ${name}, open, checks not seen, 60m ago\n`,
+    );
+    piece(other, { type: "pr.merged", pr: 5, branch: "feat/buoy" }, 1000);
+    expect(under(recapAfterCompaction(input(cwd)).text, "not landed yet")).toEqual([]);
+  } finally {
+    if (before === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = before;
+  }
+});
+
+test("Given a folder without git, Then the recap has at least what the host runs, and a helper's own compaction has nothing", () => {
+  const cwd = tempRoot("workit-compaction-folder-");
+  roots.push(cwd);
+  const host = {
+    helpers: [{ id: "ses_h", agent: "general", what: "mend", state: "running", at: Date.now() }],
+    shells: [{ id: "sh_1", command: "API_TOKEN=abcdefghijklmnop1234567890 make", what: "" }],
+  };
+  const { text, whole } = recapAfterCompaction(input(cwd), { host });
+  expect(whole).toBe(true);
+  expect(text).toContain('ses_h (general) "mend" running');
+  expect(text).toContain("sh_1");
+  expect(text).not.toContain("abcdefghijklmnop");
+  expect(recapAfterCompaction(input(cwd, "agent-1"), { host }).text).toBe("");
+  expect(recapAfterCompaction(input(cwd)).text).toBe("");
+});
+
+test("Given three questions of one answer whose rows are milliseconds apart, and a later one, Then the later one is first and the three keep their order", () => {
+  const cwd = repo();
+  const at = Date.now() - HOUR;
+  const ask = (text: string, when: number) =>
+    appendHookObserved(
+      cwd,
+      {
+        type: "needs.asked",
+        item: `${text}aaaaaaaaaaaa`.slice(0, 12),
+        text,
+        via: "list",
+        by: "list",
+        actor,
+      },
+      { now: new Date(when) },
+    );
+  ["one1", "two2", "six6"].forEach((text, nth) => ask(text, at + nth * 3));
+  ask("new4", at + 60_000);
+  const asks = under(recapAfterCompaction(input(cwd)).text, "open questions");
+  expect(asks.map((line) => /"(.*)"/u.exec(line)?.[1])).toEqual(["new4", "one1", "two2", "six6"]);
+});
+
+test("Given lists in the shapes that agents write, Then the recap has each open item once with its id, or counts it", () => {
+  const items = (count: number) => Array.from({ length: count }, (_, nth) => `Which mast ${nth}?`);
+  for (const answer of [
+    `**Needs you**\n${items(3)
+      .map((text, at) => `${at + 1}. **${text}** (I recommend: oak ${at})`)
+      .join("\n")}`,
+    `## Needs you\n\n| Item | Why |\n|---|---|\n${items(4)
+      .map((text) => `| ${text} | wind |`)
+      .join("\n")}`,
+    `**Decisions for you**\n${items(2)
+      .map((text) => `- ${text}`)
+      .join("\n")}\n\n**Needs you**\n1. Sign the form:\n   - today`,
+    `**Needs you**\n${items(16)
+      .map((text, at) => `${at + 1}. ${text}`)
+      .join("\n")}\n\nShould I paint the hull?`,
+    "Done.\n\nShould I paint the hull? I need your approval for the rope.",
+  ]) {
+    const cwd = repo();
+    recordAnswerAsks(input(cwd), answer);
+    const open = waitingForPerson(cwd, LEAD);
+    const ids = (open.ok ? open.value : []).map(({ item }) => item.slice(0, 6));
+    const { text } = recapAfterCompaction(input(cwd));
+    const told = under(text, "open questions").map((line) => line.slice(0, 6));
+    expect(ids.length, answer).toBeGreaterThan(1);
+    expect(new Set(told).size).toBe(told.length);
+    expect(ids).toEqual(expect.arrayContaining(told));
+    const rest = Number(/not shown:.*?(\d+) question/u.exec(text)?.[1] ?? 0);
+    expect(told.length + rest, answer).toBe(ids.length);
+  }
 });

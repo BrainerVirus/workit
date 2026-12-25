@@ -241,3 +241,33 @@ test("Given one question told again with another recommendation, Then it is one 
   expect(rowsOf(first, second, other)).toEqual([[now, old], [other.text]]);
   expect(rowsOf(item("Retries: 3?", 1), item("Retries: 5?", 2))).toHaveLength(2);
 });
+
+test("Given one letter or a labelled choice as advice, When it differs, Then the items of a like title share no row", () => {
+  const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
+  const rows = (one: string, two: string) =>
+    rowsOf(item(cli, 1, { recommend: one }), item(server, 2, { recommend: two }));
+  for (const [one, two] of [
+    ["A", "B"],
+    ["B", "A"],
+    ["option A", "option B"],
+    ["option: keep", "option: delete"],
+    ["Option: keep, it is short", "Option: delete, it is short"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toEqual([[cli], [server]]);
+  for (const [one, two] of [
+    ["A", "a."],
+    ["option: keep", "Option: keep, it is short"],
+    ["MIT", "MIT: the simplest"],
+  ])
+    expect(rows(one, two), `${one} / ${two}`).toHaveLength(1);
+});
+
+test("Given eight questions under one title, Then no row has more than six, and each question is in one", () => {
+  const asks = Array.from(
+    { length: 8 },
+    (_, at) => `Berth: which one for boat ${"abcdefgh"[at]}x?`,
+  );
+  const rows = rowsOf(...asks.map((text, at) => item(text, at + 1)));
+  expect(rows.map((row) => row.length)).toEqual([6, 2]);
+  expect(rows.flat().toSorted()).toEqual(asks);
+});

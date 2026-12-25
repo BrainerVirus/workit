@@ -9,15 +9,16 @@ import path from "node:path";
 import { readCatchUp, type CatchUp } from "../catch-up";
 import { hostLines, recapLines, type HostWork } from "../catch-up-agent";
 import { runningChecks } from "../catch-up-checks";
+import { workedElsewhere } from "../catch-up-elsewhere";
 import { redactProse } from "../forge/redact";
 import { appendHookObserved, str } from "../ledger";
 import { noteRows, sessionAskRows } from "../ledger-queries";
-import { askedIn, quoted, shortId } from "../needs-you";
+import { askedIn, quoted, shortId, lastAskedFirst } from "../needs-you";
 import { currentBranch } from "../git/rev";
 import { askKey, askOf } from "./needs-reader";
 import { freePieces } from "./free-pieces";
 import { cut } from "./needs-you";
-import { personSession, type PersonSession } from "./person-seen";
+import { atLead, personSession, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
 import { readRecord, recordRequest, shownRequest } from "./record-lines";
 import { sessionMarkerFile } from "./session-marker";
@@ -62,7 +63,7 @@ const savedLines = (state: CatchUp): string[] => {
   const line = (kind: string, { item, text }: { item?: string; text: string }): string =>
     `${item ? `[${shortId({ item })}] ` : ""}${kind}: "${cut(quoted(text), LISTED_CHARS)}"`;
   const kinds = [
-    state.needsYou.toReversed().map((ask) => line("question", ask)),
+    lastAskedFirst(state.needsYou).map((ask) => line("question", ask)),
     state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
     state.rules.map((rule) => line("rule", rule)),
     state.decisions.map((decision) => line("decision", decision)),
@@ -228,6 +229,15 @@ const freeSlices = (cwd: string, session: string, open: CatchUp["needsYou"]): st
   }
 };
 
+/** The PRs of the session in other repositories; the recap does without them when they cannot be read. */
+const elsewhere = (cwd: string, session: string, until: number) => {
+  try {
+    return workedElsewhere(cwd, session, until);
+  } catch {
+    return [];
+  }
+};
+
 /** Their words are an agent's: a command may hold a secret. */
 const masked = ({ helpers, shells }: HostWork): HostWork => ({
   helpers: helpers.map((each) => ({ ...each, what: redactProse(each.what) })),
@@ -258,10 +268,16 @@ export function recapAfterCompaction(
   { summary, host, later = false }: { summary?: string; host?: HostWork; later?: boolean } = {},
 ): { text: string; whole: boolean } {
   const at = personSession(input);
-  if (!at) return { text: "", whole: true };
   const own = host && masked(host);
   const textOf = (lines: readonly string[]): string =>
     lines.length ? [`${RECAP_HEAD}${later ? "the rest, " : ""}${AS_OF}`, ...lines].join("\n") : "";
+  // Outside a git repository Workit keeps nothing, but the host still says what runs.
+  if (!at)
+    return {
+      text: own && atLead(input) ? textOf(hostLines(own, new Date().toISOString())) : "",
+      whole: true,
+    };
+  const until = Date.now() + RECAP_MS;
   try {
     // What is open is open whatever its age.
     const state = read(input, at, RECAP_MS, 0);
@@ -270,6 +286,7 @@ export function recapAfterCompaction(
         since: readAsked(askedFile(input, at)).at,
         summary,
         slices: freeSlices(input.cwd, at.session, state.needsYou),
+        elsewhere: elsewhere(input.cwd, at.session, until),
         ...(own ? { host: own } : {}),
       });
       return { text: textOf(lines), whole: true };
