@@ -5,6 +5,7 @@
 import {
   endRequests,
   markUnread,
+  mayNotAsk,
   nextRequestReading,
   noteRequestMessage,
   requestModel,
@@ -62,6 +63,11 @@ export const requestsStep = (payload: Record<string, unknown>): Step => {
   } else {
     noted = noteRequestMessage(input, text(payload.prompt), { answer: text(payload.answer) });
     if (!noted) return {};
+  }
+  const out = mayNotAsk(model, "claude_code");
+  if (out) {
+    markUnread(input, out);
+    return {};
   }
   const answers = new Map(noted ? [[noted, text(payload.answer)]] : []);
   const next = nextRequestReading(input, answers);

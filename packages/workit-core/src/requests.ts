@@ -7,6 +7,7 @@ import { requestRows } from "./ledger-queries";
 import {
   eraseRequest,
   messageWords,
+  wordsKept,
   requestWords,
   settleWords,
   unreadHosts,
@@ -262,7 +263,14 @@ export const whyNotRead = (
   if (requestsSaid(configDir) === "damaged")
     return ["nothing is read: config.json cannot be read; what was kept stays"];
   if (requestsSetting(configDir).mode === "off")
-    return ['off: nothing is read until "requests": "silent" is in config.json'];
+    return [
+      'off: nothing is read until "requests": "silent" is in config.json',
+      ...(wordsKept(env)
+        ? [
+            "what was kept stays until its end (messages and closed requests 14 days, open requests 90 days without a change); workit requests --forget erases it now",
+          ]
+        : []),
+    ];
   const dir = wordsIn(cwd, env);
   if (!dir) return [];
   const rows = requestRows(cwd);

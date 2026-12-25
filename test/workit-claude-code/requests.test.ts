@@ -16,6 +16,7 @@ import {
 } from "@/packages/workit-claude-code/hooks/requests-flow";
 import { PLUGIN_DIR } from "./plugin-helpers";
 import { runClaudeHook } from "@/packages/workit-claude-code/src/hook";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { readRequests, whyNotRead } from "@/packages/workit-core/src/requests";
 
 const dirs: string[] = [];
@@ -252,4 +253,11 @@ test("Given a model error, Then a used-up limit is told from another failure", (
   expect(failureOf({ reason: "api-error", status: 429 })).toBe("limit");
   expect(failureOf({ reason: "api-error", status: 500 })).toBe("error");
   expect(failureOf({ reason: "timeout" })).toBe("slow");
+});
+
+test("Given Haiku out of its limit, Then the mod is given nothing to ask, and the reason is said", async () => {
+  const cwd = repo();
+  markExhausted("anthropic", new Date(Date.now() + 3_600_000), "5-hour limit");
+  expect(await send(cwd, { step: "note", prompt: "add a menu" })).toEqual({});
+  expect(whyNotRead(cwd).join()).toContain("usage limit until");
 });

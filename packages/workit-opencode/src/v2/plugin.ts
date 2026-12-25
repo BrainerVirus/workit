@@ -618,10 +618,18 @@ const setup = async (ctx: Context): Promise<() => void> => {
     const at = revert ? messages.findIndex(({ id }) => id === revert.messageID) : -1;
     return { messages, revert, at };
   };
+  /** A session on the default model names none: that of its last answer, before one the host's default. */
+  const modelInUse = async (sessionID: string) => {
+    const messages = await ctx.session.context({ sessionID });
+    const answer = messages.findLast((message) => message.type === "assistant");
+    const model = answer?.model ?? (await ctx.model.default()).data;
+    return model ? { id: model.id, providerID: model.providerID } : undefined;
+  };
   const requests = createRequests(root, {
     session: async (sessionID) => {
       const session = await sessionFacts(ctx, sessionID);
-      return session && sameWorkspace(root, session.directory) ? session : null;
+      if (!session || !sameWorkspace(root, session.directory)) return null;
+      return { ...session, model: session.model ?? (await modelInUse(sessionID)) };
     },
     models: async () => (await ctx.model.list()).data,
     answerBefore: async (sessionID, messageID) => {

@@ -474,16 +474,18 @@ export const requestsSetting = (
 };
 
 /**
- * What config.json itself says of `requests`: `off` only in those words, `damaged`
- * when it is there and cannot be read. What was kept is erased for the first alone.
+ * What config.json itself says of `requests`: `off` only in that word, `unset`
+ * without the file or the key, `damaged` when it cannot be read. What was kept is
+ * erased for `off` alone.
  */
-export const requestsSaid = (dir?: string): "off" | "damaged" | "other" => {
+export const requestsSaid = (dir?: string): "off" | "unset" | "damaged" | "other" => {
   const file = path.join(dir ?? configDir(), "config.json");
-  if (!existsSync(file)) return "other";
+  if (!existsSync(file)) return "unset";
   try {
-    const said: unknown = JSON.parse(readSafe(file) ?? "");
-    if (!isConfigObject(said)) return "damaged";
-    return (said as { requests?: unknown }).requests === "off" ? "off" : "other";
+    const data: unknown = JSON.parse(readSafe(file) ?? "");
+    if (!isConfigObject(data)) return "damaged";
+    const { requests: said } = data as { requests?: unknown };
+    return said === undefined ? "unset" : said === "off" ? "off" : "other";
   } catch {
     return "damaged";
   }
