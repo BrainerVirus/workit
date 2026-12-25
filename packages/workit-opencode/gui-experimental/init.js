@@ -5,7 +5,17 @@
 // app asks the person again after each change here, which is also why no
 // formatter touches this file.
 const plugin = require("@opencode/plugin");
-const ui = require("@opencode/ui");
+const kit = require("@opencode/ui");
+
+// What has a key gets a fade of the app's own when it comes, with reduced motion too,
+// so a new tab was unreadable at first: here nothing moves unless it says so.
+const atOnce = (make) => (props, children) => make({ enter: "none", exit: "none", ...props }, children);
+const ui = {
+  ...kit,
+  ...Object.fromEntries(["box", "row", "col", "frame", "canvas", "image", "button", "iconButton"].map((name) => [name, atOnce(kit[name])])),
+  text: (text, props) => kit.text(text, { enter: "none", exit: "none", ...props }),
+  rich: (parts, props) => kit.rich(parts, { enter: "none", exit: "none", ...props }),
+};
 
 /** The data this file can draw; for another version the app's own line stays the only notice. */
 const VERSION = 2;
@@ -20,10 +30,22 @@ const TALL = 264;
 const SHARE = 0.4;
 /** A window less wide than this has closer tabs and nothing beside them. */
 const NARROW = 560;
-/** How long the panel takes to its new height, the light to a tab, and a sign to fill. */
-const GROW = 0.24;
-const LIGHT = 0.1;
-const FILL_UP = 0.24;
+/** Everything that moves goes so many times slower: only to look at it. */
+const SLOWER = 1;
+/** A frame that came late moves nothing further than this. */
+const LONGEST_STEP = 0.05;
+/** So long a sign, a line and the buttons of a row take into their new state. */
+const TURN = 0.9;
+/** So long the app takes to show the name in a button that is new. */
+const NAMED = 0.15;
+/** What is new stays lit so long, and then fades. */
+const LIT = 0.75;
+/** How far the content comes from the side, and how much later each row than the one before it. */
+const SLIDE = 18;
+const STAGGER = 0.014;
+/** The text in the small bar: how far it comes from below, and from the side. */
+const UP = 14;
+const ASIDE = 30;
 /** Without a word of the app on the height it stands at once. */
 const NO_WORD = 0.3;
 /** Opened after this, it asks for the newest. */
@@ -31,11 +53,9 @@ const OLD = 30;
 /** What came just now is not asked for again. */
 const FRESH = 2;
 
-/** The sign of what runs: its steps a second, each a redraw of the window, and in one round. */
+/** The sign of what runs: its steps a second, each a drawing of the panel, and in one round. */
 const STEPS = 3;
 const ROUND = 6;
-/** Pixels of its picture a side, for 16 points. */
-const PIXELS = 64;
 
 /** A server part that does not answer at the start is asked so many times, so far apart. */
 const TRIES = 4;
@@ -57,17 +77,14 @@ const ON_ITS_WAY = 60;
 const JUST = 1;
 /** So many sent messages are known with their cards, for an undo. */
 const SENT = 20;
-/** So long the tabs are drawn above the light that goes by under them. */
-const LIFT = 0.5;
-
 /** How long a text stands at least, and the letters a person reads in a second. */
 const LEAST = 4;
+/** No text in the small bar needs more letters. */
+const LONG_ENOUGH = 200;
 const LETTERS = 15;
 /** A text longer than its room: how fast it goes by, and how long its start and its end stand. */
 const SPEED = 80;
 const REST = 1.3;
-/** So many rounds with motion, which costs the battery: later a long text stands, cut, and each comes at once. */
-const ROUNDS = 1;
 /** The app's `slide` starts again when it is over; it is taken off at this part of it, 0.4% before the end. */
 const CUT = 0.96;
 /** `slide` counts in widths of what it moves. */
@@ -87,11 +104,14 @@ const isMaybeText = (value) => value === undefined || typeof value === "string";
 const isMaybeList = (value, isOne) =>
   value === undefined || (Array.isArray(value) && value.every(isOne));
 const isAct = (act) => isText(act?.label) && isText(act.say) && isMaybeText(act.card);
+const isWrite = (write) => [write?.label, write?.how, write?.item].every(isText);
 const isItem = (item) =>
   isText(item?.id) &&
   isText(item.text) &&
-  [item.sign, item.note, item.meta, item.quote].every(isMaybeText) &&
-  isMaybeList(item.acts, isAct);
+  [item.sign, item.note, item.meta, item.quote, item.chat].every(isMaybeText) &&
+  isMaybeList(item.acts, isAct) &&
+  isMaybeList(item.does, isWrite) &&
+  isMaybeList(item.inside, (each) => each?.inside === undefined && isItem(each));
 const isTab = (tab) =>
   [tab?.id, tab?.name, tab?.none].every(isText) &&
   [tab.count, tab.more].every(isMaybeText) &&
@@ -119,6 +139,10 @@ const WORDS = [
   "refused",
   "waiting",
   "from",
+  "more",
+  "less",
+  "chat",
+  "unsaved",
 ];
 
 /** The catch-up in the data, or null: damaged or unknown data show nothing. */
@@ -127,13 +151,40 @@ const readPanel = (metadata) => {
   const known =
     data?.version === VERSION &&
     isText(data.title) &&
-    isText(data.away) &&
+    typeof data.away === "string" &&
     WORDS.every((word) => isText(data.words?.[word])) &&
     Array.isArray(data.tabs) &&
     data.tabs.length > 0 &&
     data.tabs.every(isTab);
   return known ? data : null;
 };
+
+/**
+ * How something moves: `seconds` in all, and `at`: how much of the way it has
+ * made then. A spring with a `damping` of 1 or more never goes beyond its end.
+ */
+const spring = (response, damping) => {
+  const speed = (2 * Math.PI) / response;
+  const swing = speed * Math.sqrt(Math.max(0, 1 - damping ** 2));
+  const at = (time) =>
+    damping >= 1
+      ? 1 - Math.exp(-speed * time) * (1 + speed * time)
+      : 1 - Math.exp(-damping * speed * time) *
+          (Math.cos(swing * time) + ((damping * speed) / swing) * Math.sin(swing * time));
+  let seconds = 3;
+  while (seconds > 0.05 && Math.abs(1 - at(seconds)) < 0.002) seconds -= 0.01;
+  return { seconds, at };
+};
+const SMOOTH = spring(0.42, 1);
+const SNAPPY = spring(0.34, 0.86);
+const ROLL = spring(0.55, 0.78);
+/** The front edge of the light, and the one that follows. */
+const LEAD = spring(0.26, 0.92);
+const TRAIL = spring(0.44, 0.94);
+const even = (seconds) => ({ seconds, at: (time) => time / seconds });
+const portion = (time, seconds) => Math.min(1, Math.max(0, time / seconds));
+const soft = (value) => value * value * (3 - 2 * value);
+const sprung = (how, time) => (time <= 0 ? 0 : time >= how.seconds ? 1 : how.at(time));
 
 // What the app's stores hold outlives this file: an update of the plugin reads what the
 // one before it wrote, in a window that stays open too. So all of it is looked at like
@@ -221,6 +272,8 @@ const breakable = (text) =>
 /** It waits for an answer of the person: with a button that gives one, or a quote for a reply alone. */
 const isAsk = ({ acts = [], quote }) =>
   acts.some(({ main }) => main) || (acts.length === 0 && quote !== undefined);
+/** Among the rows of a tab, and those that one of them shows under it. */
+const hasItem = (items, id) => items.some((item) => item.id === id || (item.inside ?? []).some((each) => each.id === id));
 /** A card's text as a number of 53 bits: enough to know it again, and its words are kept nowhere. */
 const printOf = (text) => {
   let [one, two] = [0xdeadbeef, 0x41c6ce57];
@@ -232,11 +285,9 @@ const printOf = (text) => {
   two = Math.imul(two ^ (two >>> 16), 2246822507) ^ Math.imul(one ^ (one >>> 13), 3266489909);
   return 4294967296 * (2097151 & two) + (one >>> 0);
 };
-const isEmpty = ({ tabs }) => tabs.every(({ items }) => items.length === 0);
+const isEmpty = ({ tabs }) => tabs.every(({ items, closed = [] }) => items.length + closed.length === 0);
 const rowsOf = ({ tabs }) =>
-  tabs.flatMap(({ id, roll }) => roll.map(({ text }) => ({ tab: id, text })));
-/** The same texts but for their numbers: a time that went on is nothing new. */
-const gist = (rows) => rows.map(({ text }) => text.replace(/\d+/gu, "")).join("\n");
+  tabs.flatMap(({ id, roll }) => roll.map(({ text, item }) => ({ tab: id, text, item })));
 
 // The only words here: the app lists the command before any data came.
 const COMMAND = {
@@ -372,6 +423,7 @@ module.exports = plugin.defineWindow((ctx) => {
   /** A session comes on the screen, also from another page: what is new there shows at once. */
   const visit = (sessionId) => {
     if (sessionId === shownNow) return;
+    letClosedGo();
     closeField();
     shownNow = sessionId;
     if (retry) task.cancel(retry);
@@ -510,6 +562,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const own = marksOf(sessionId);
     if (type === "session.inbox.enqueued") {
       if (item?.type !== "user") return;
+      if (sessionId === shownNow) letClosedGo();
       const { text, metadata } = item.payload ?? {};
       const sentCards = Array.isArray(metadata?.comments) ? metadata.comments.map((each) => String(each?.comment)) : [];
       const comments = sentCards.map(printOf);
@@ -693,7 +746,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const openTabs = ({ tabs, words }, sessionId) => {
     const own = marksOf(sessionId);
     const field = replying?.sessionId === sessionId ? replying : null;
-    const isKnown = (id) => tabs.some(({ items }) => items.some((item) => item.id === id));
+    const isKnown = (id) => tabs.some(({ items }) => hasItem(items, id));
     const over = { note: words.settled, meta: undefined, settled: true };
     /** What the data no longer have and the person still needs: a card in the message, an open field, words not added yet. */
     const kept = [
@@ -704,7 +757,11 @@ module.exports = plugin.defineWindow((ctx) => {
         .map(({ tab, item }) => ({ tab, item: { ...item, ...over, acts: undefined, quote: quoteText(item) } })),
     ].filter(({ item }) => !isKnown(item.id));
     const homeOf = (id) => (tabs.some((tab) => tab.id === id) ? id : tabs[0].id);
-    return tabs.map((tab) => {
+    const withThem = (tab) => {
+      const gone = closedIn(tabs, sessionId, tab, words);
+      return gone.length > 0 ? { ...tab, items: tab.items.filter(({ id }) => !gone.some(({ row }) => row.id === id)).map((item) => (item.inside ? { ...item, inside: item.inside.filter(({ id }) => !gone.some(({ row }) => row.id === id)) } : item)), closed: gone } : tab;
+    };
+    return tabs.map(withThem).map((tab) => {
       const settled = kept.filter((each) => homeOf(each.tab) === tab.id).map(({ item }) => item);
       const answered = tab.items.filter((item) => isAnswered(sessionId, item)).map(({ id }) => id);
       // As it was when the person began to answer it.
@@ -770,6 +827,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   Composer.Submitted.Connect(({ sessionId }) => {
     if (!sessionId) return;
+    if (sessionId === shownNow) letClosedGo();
     const mine = mineIn(sessionId);
     const main = new Set(mine.filter((item) => isAgreed(sessionId, item)));
     if (mine.length > 0) keepBatch(sessionId, mine);
@@ -830,18 +888,35 @@ module.exports = plugin.defineWindow((ctx) => {
   // Small, the bar shows one text after the other. `over`: how much of it does
   // not fit; `gone`: how much of that went by. One timer at most, and none while
   // it stands still.
-  const start = (id, rows, panel) => ({
+  const rowKey = ({ tab, item }) => item ?? tab;
+  /** What stands there at rest: a question that waits, else what runs, else nothing. Without its minutes, which would go on. */
+  const restOf = ({ tabs }) => {
+    const [needs, now] = ["needs", "now"].map((id) => tabs.find((tab) => tab.id === id));
+    const question = needs?.roll.find(({ item }) => item !== undefined);
+    const found =
+      question ? needs.items.find(({ id }) => id === question.item) : now?.items.find(({ sign }) => sign === "run");
+    return found ? { tab: question ? needs.id : now.id, item: found.id, text: found.text.slice(0, LONG_ENOUGH) } : null;
+  };
+  /** `text`: the row that is told now, or null; `left`: what is to be told yet, by key. */
+  const begin = (id, rows, panel, rest = null) => ({
     id,
     rows,
     panel,
-    at: 0,
+    rest,
+    text: rows[0] ?? null,
     turn: 0,
-    rounds: 0,
+    left: rows.slice(1).map((row) => ({ key: rowKey(row) })),
+    // All was told once: no timer waits and nothing is drawn until something new comes.
+    rests: false,
     over: 0,
     gone: 0,
     run: null,
   });
-  let line = start("", []);
+  let line = begin("", []);
+  /** The tabs, from left to right. */
+  let tabOrder = [];
+  /** The text before this one, and where this one comes from: from below within a tab, else from the side of its tab. */
+  let lastText = { x: 0, y: UP, gone: 0 };
   let room = 0;
   let timer = null;
   let drawn = false;
@@ -851,25 +926,48 @@ module.exports = plugin.defineWindow((ctx) => {
     if (timer) task.cancel(timer);
     timer = null;
   };
-  const go = (at) => {
-    const { rows, turn } = line;
-    line = { ...line, at: at % rows.length, turn: turn + 1, over: 0, gone: 0, run: null };
+  const go = (to) => {
+    const { turn, gone, text: from } = line;
+    const isWithin = !from || !to || from.tab === to.tab;
+    lastText = { text: from?.text, gone, x: isWithin ? 0 : ASIDE * (tabOrder.indexOf(to.tab) < tabOrder.indexOf(from.tab) ? -1 : 1), y: isWithin ? UP : 0 };
+    start("text", SNAPPY, { wait: from ? 0.05 : 0 });
+    start("last", even(0.08));
+    line = { ...line, text: to, turn: turn + 1, over: 0, gone: 0, run: null };
   };
   const narrow = () => windowWidth < NARROW;
   const tight = () => room > 0 && room < LEGIBLE;
   /** A narrow window has no room for the texts: nothing rolls, and the light stays. */
   const rolls = () => small.Get() && line.rows.length > 0 && !narrow();
-  const calm = () => line.rounds >= ROUNDS && !still();
+  const isHalted = () => Object.values(halts).some(Boolean);
+  /** The next one that is to be told. */
+  const tell = () => {
+    const [next, ...left] = line.left;
+    go(line.rows.find((row) => rowKey(row) === next.key));
+    line = { ...line, left, rests: false };
+    if (next.isNew) start(`nudge:${line.text.tab}`, even(SMOOTH.seconds));
+  };
+  const settle = () => {
+    const { text, rest, gone } = line;
+    const isThere = text && rest && rowKey(text) === rowKey(rest) && gone === 0;
+    if (isThere) line = { ...line, text: rest };
+    else if (text || rest) go(rest);
+    line = { ...line, rests: true };
+  };
+  /** All of them once more. */
+  const again = () => {
+    line = { ...line, left: line.rows.map((row) => ({ key: rowKey(row) })) };
+    tell();
+  };
   /** Seconds until the next step; null when there is none. */
   const wait = () => {
-    const { rows, at, rounds, over, run } = line;
-    if (!rolls() || Object.values(halts).some(Boolean)) return null;
+    const { text, over, run, left, rests } = line;
+    if (!rolls() || isHalted()) return null;
     if (run) return run.seconds;
-    if (tight() || calm()) return rows.length < 2 ? null : LEAST;
-    // One text alone goes by once if it is long, and then stands.
-    if (rows.length < 2 && (over === 0 || rounds > 0)) return null;
+    // What came while the text was held.
+    if (rests) return left.length > 0 ? 0 : null;
+    if (tight()) return LEAST;
     if (over > 0 && !still()) return REST;
-    const letters = rows[at].text.length;
+    const letters = text?.text.length ?? 0;
     const shown = over > 0 && room > 0 ? room / (room + over) : 1;
     return Math.max(LEAST, (letters * shown) / LETTERS);
   };
@@ -883,12 +981,11 @@ module.exports = plugin.defineWindow((ctx) => {
     // Nobody sees the bar now: another page or session. Drawing it goes on from here.
     if (!drawn) return;
     drawn = false;
-    const { at, over, gone, run } = line;
+    const { over, gone, run, left, rests } = line;
     if (run) line = { ...line, gone: over, run: null };
-    else if (gone >= over || tight() || calm()) {
-      const rounds = line.rounds + (at + 1 === line.rows.length ? 1 : 0);
-      go(at + 1);
-      line = { ...line, rounds };
+    else if (rests || gone >= over || tight()) {
+      if (left.length > 0) tell();
+      else settle();
     }
     else if (still())
       line = { ...line, gone: Math.min(over, gone + Math.max(OVERLAP, room - OVERLAP)) };
@@ -930,27 +1027,44 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.FocusChanged.Connect((active) => halt("inactive", !active));
   App.ReducedMotionChanged.Connect(() => {
     line = { ...line, gone: 0, run: null };
+    if (still()) {
+      motions.clear();
+      awaited.clear();
+      lights.clear();
+    }
     twirl();
     if (small.Get()) plan();
     changed.Fire();
   });
   const roll = (data, sessionId) => {
     const rows = rowsOf(data);
-    const id = `${data.id}:${JSON.stringify(rows)}`;
+    tabOrder = data.tabs.map(({ id }) => id);
+    const rest = restOf(data);
+    const id = `${data.id}:${JSON.stringify([rows, rest])}`;
     if (line.id !== id) {
       cancel();
       if (line.panel === data.id) {
         // The same panel, newer: the person reads on where they are.
-        const { rows: before, at, rounds } = line;
-        const same = rows.findIndex(({ text }) => text === before[at]?.text);
-        line = { ...line, id, rows, rounds: gist(rows) === gist(before) ? rounds : 0 };
-        if (same < 0) go(0);
-        else line = { ...line, at: same };
+        const old = new Set(line.rows.map(rowKey));
+        const news = rows.map(rowKey).filter((key) => !old.has(key)).map((key) => ({ key, isNew: true }));
+        const has = (key) => rows.find((row) => rowKey(row) === key);
+        const left = [...news, ...line.left.filter(({ key }) => has(key))];
+        const { rests, text } = line;
+        const now = rests ? rest : text && has(rowKey(text));
+        const isGone = text !== null && (!now || rowKey(now) !== rowKey(text));
+        line = { ...line, id, rows, rest, left };
+        // What is new is told at once, unless the person holds the text: then afterwards.
+        if (news.length > 0 && !isHalted()) tell();
+        else if (rests ? isGone || !text : isGone && left.length === 0) settle();
+        else if (isGone) tell();
+        // A time in it that went on is nothing new.
+        else line = { ...line, text: now ?? null };
       } else {
         // Nor does the last one's pause hold this one, or a pointer on another session's.
         halts.person = false;
         if (line.sessionId !== undefined && line.sessionId !== sessionId) halts.pointer = false;
-        line = { ...start(id, rows, data.id), sessionId };
+        line = { ...begin(id, rows, data.id, rest), sessionId };
+        lastText = { x: 0, y: UP, gone: 0 };
       }
     }
     drawn = true;
@@ -959,12 +1073,8 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   // The sign of what runs, as the app draws it beside its subagents: a grid of dots
-  // that light up one after the other. One picture for all rows, and one timer that
-  // changes only its pixels: nothing of the panel is built again. It goes on as long
-  // as somebody can see it.
-  const Images = ctx.GetService("Images");
-  const picture = Images?.CreateSurface?.(PIXELS, PIXELS) ?? null;
-  const pixels = new Uint8Array(PIXELS * PIXELS * 4);
+  // that light up one after the other, with one timer for all rows, as long as somebody can
+  // see it. Drawn dots and no picture: each new picture makes the app draw its whole window.
   /** When each dot has its turn, in sixteenths of a round, and how it lights up and goes. */
   const TURNS = [0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9];
   const glow = (part) => 0.25 + 0.75 * Math.max(0, part < 0.4 ? part / 0.4 : 1 - (part - 0.4) / 0.4);
@@ -972,105 +1082,165 @@ module.exports = plugin.defineWindow((ctx) => {
   let beats = null;
   /** The sign was drawn since the last step: a page without it draws none. */
   let seenRun = false;
-  const paint = () => {
-    let color;
+  const runSign = () => {
     try {
-      color = ctx.GetService("Theme").Resolve("icon-base");
+      const color = ctx.GetService("Theme").Resolve("icon-base").slice(0, 7);
+      const shapes = TURNS.map((turn, nth) => {
+        const alpha = Math.round(255 * glow((turn / 16 + beat / ROUND) % 1)).toString(16).padStart(2, "0");
+        return { kind: "rect", rect: [1 + (nth % 4) * 4, 1 + Math.floor(nth / 4) * 4, 2, 2], fill: ui.hex(`${color}${alpha}`) };
+      });
+      return ui.canvas({ key: "run", w: 16, h: 16, shrink: false, viewBox: [16, 16], shapes });
     } catch {
-      // No theme to ask: the picture stays as it is.
-      return;
+      // No theme to ask: it stands.
+      return ui.icon("run", { size: 16, color: "icon-base" });
     }
-    const ink = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
-    const dot = PIXELS / 8;
-    TURNS.forEach((turn, nth) => {
-      const alpha = Math.round(255 * glow((turn / 16 + beat / ROUND) % 1));
-      const [left, top] = [nth % 4, Math.floor(nth / 4)].map((at) => dot / 2 + at * 2 * dot);
-      for (let y = top; y < top + dot; y += 1)
-        for (let x = left; x < left + dot; x += 1) pixels.set([...ink, alpha], (y * PIXELS + x) * 4);
-    });
-    Images.UpdateRgba(picture, pixels, PIXELS, PIXELS);
   };
   const canTwirl = () => seenRun && !small.Get() && !still() && !halts.hidden && !halts.inactive;
   const twirl = () => {
-    if (!picture || beats || !canTwirl()) return;
+    if (beats || !canTwirl()) return;
     beats = task.delay(1 / STEPS, () => {
       beats = null;
       if (!canTwirl()) return;
       beat = (beat + 1) % ROUND;
-      paint();
       // It sets the next one itself: asked for in the frame, each step would cost more of them.
       twirl();
       // That frame asks this part what to draw, which says so again.
       seenRun = false;
-    });
-  };
-  let painted;
-  /** Each frame says whether a running row is in it, and in which theme. */
-  const showsRun = (isShown, theme) => {
-    seenRun = isShown;
-    if (!isShown || !picture) return;
-    if (painted !== theme) {
-      painted = theme;
-      paint();
-    }
-    if (!beats && canTwirl()) task.defer(twirl);
-  };
-
-  /** Own frames, for what the app does not move by itself: `draw` gets 0 to 1, soon near the end. */
-  const frames = (seconds, draw, done) =>
-    task.spawn(async () => {
-      for (let part = 0; part < 1; part += (await task.wait()) / seconds) {
-        if (draw(1 - (1 - part) ** 4) === false) return;
-        changed.Fire();
-      }
-      done();
       changed.Fire();
     });
+  };
+  /** Each frame says whether a running row is in it. */
+  const showsRun = (isShown) => {
+    seenRun = isShown;
+    if (isShown && !beats && canTwirl()) task.defer(twirl);
+  };
 
-  // The panel's height while it changes; null: as high as what is in it. The
-  // app says how high the new content is once it is drawn (`tall`).
-  let moving = null;
-  let moves = 0;
-  let body = 0;
-  const glide = (to) => {
-    const own = moving;
-    const from = own.height;
-    own.waits = false;
-    frames(
-      GROW,
-      (part) => {
-        if (moving !== own) return false;
-        own.height = from + (to - from) * part;
-        own.part = part;
-        return true;
-      },
-      () => {
-        moving = null;
-      },
-    );
-  };
-  /** From the height it has now to that of what comes: to the bar alone, or `opens` from there. */
-  const move = (from, { folds = false, opens = false } = {}) => {
-    moves += 1;
-    if (still() || (folds && body === 0)) {
-      moving = null;
-      return;
+  // What the app does not move by itself goes on in frames of this part: one loop for
+  // all of it, that ends with the last movement. `motions` has what moves now, by name.
+  const motions = new Map();
+  let turning = false;
+  const loop = async () => {
+    while (motions.size > 0) {
+      changed.Fire();
+      const seconds = Math.min(LONGEST_STEP, await task.wait()) / SLOWER;
+      for (const [name, motion] of motions) {
+        motion.time += seconds;
+        if (motion.time >= motion.how.seconds && motions.get(name) === motion) motions.delete(name);
+      }
     }
-    const own = { height: from, folds, turns: folds || opens, part: 0, waits: true };
-    moving = own;
-    if (folds) glide(BAR);
-    else
-      task.delay(NO_WORD, () => {
-        if (moving !== own || !own.waits) return;
-        moving = null;
-        changed.Fire();
-      });
+    turning = false;
+    changed.Fire();
   };
-  const height = () => moving?.height ?? (small.Get() ? BAR : body + BAR);
-  const tall = (found) => {
-    if (found <= BAR) return;
-    body = found - BAR;
-    if (moving?.waits) glide(found);
+  /** From `from` to `to`, `wait` seconds from now. Also from a drawing: the loop begins after it. */
+  const start = (name, how, { from = 0, to = 1, wait: later = 0 } = {}) => {
+    if (still()) return void motions.delete(name);
+    motions.set(name, { how, from, to, time: -later });
+    if (turning) return;
+    turning = true;
+    task.defer(() => void task.spawn(loop));
+  };
+  /** Where it is now; `rest`: where it is when it does not move. */
+  const reached = (name, rest = 1) => {
+    const motion = motions.get(name);
+    return motion ? motion.from + (motion.to - motion.from) * sprung(motion.how, motion.time) : rest;
+  };
+
+  // How large something is, by name, as the app says once it is drawn (`ruler`). What
+  // gets another size keeps the one it had (`awaited`) until the app has told the new
+  // one, and goes there. Without a word of the app it stands there at once.
+  const sizes = new Map();
+  const awaited = new Map();
+  /** A ruler with the same name and size as before is told nothing: each one that waits has its own. */
+  const rulers = new Map();
+  const expects = (name, from) => {
+    if (still() || from === undefined) return;
+    awaited.set(name, from);
+    rulers.set(name, (rulers.get(name) ?? 0) + 1);
+    task.defer(() =>
+      task.delay(NO_WORD, () => {
+        if (awaited.get(name) !== from) return;
+        awaited.delete(name);
+        changed.Fire();
+      }));
+  };
+  const sized = (name, size, how = SMOOTH) => {
+    sizes.set(name, size);
+    const from = awaited.get(name);
+    if (from === undefined) return;
+    awaited.delete(name);
+    if (veil?.names.includes(name)) lift();
+    else if (Math.abs(from - size) > 0.5) start(name, how, { from, to: size });
+    changed.Fire();
+  };
+  // Rows that a press shows or hides are neither new nor over: one edge goes over all of
+  // them, from the first to the last, so no two lie over each other. `names`: in their order.
+  /** @type {{ names: string[], opens: boolean } | null} */
+  let veil = null;
+  const veiled = () => veil.names.reduce((sum, name) => sum + (sizes.get(name) ?? 0), 0);
+  /** All of them have been measured: the edge goes. */
+  const lift = () => {
+    if (!veil.names.some((name) => awaited.has(name))) start("veil", SMOOTH, { from: 0, to: veiled() });
+  };
+  const isVeiled = (name) =>
+    veil !== null && veil.names.includes(name) && (motions.has("veil") || (veil.opens && veil.names.some((each) => awaited.has(each))));
+  /** How much of it the edge has left free. */
+  const veilOver = (name) => {
+    if (!motions.has("veil")) return 0;
+    let free = reached("veil");
+    for (const each of veil.names) {
+      if (each === name) break;
+      free -= sizes.get(each) ?? 0;
+    }
+    return Math.min(sizes.get(name) ?? 0, Math.max(0, free));
+  };
+  /** The size it is drawn with now; undefined: its own. */
+  const sizeNow = (name) => (motions.has(name) ? reached(name) : awaited.get(name));
+  const forget = (name) => {
+    motions.delete(name);
+    awaited.delete(name);
+  };
+
+  const rowName = (id) => `row:${id}`;
+
+  /** What is new and lit, by name, with the timer that ends it. */
+  const lights = new Map();
+  const light = (name) => {
+    if (still()) return;
+    if (lights.has(name)) task.cancel(lights.get(name));
+    lights.set(name, null);
+    task.defer(() =>
+      lights.set(name, task.delay(LIT * SLOWER, () => {
+        lights.delete(name);
+        changed.Fire();
+      })));
+  };
+
+  /** A color between two of the theme's; without the theme it is the last one. */
+  const between = (from, to, share) => {
+    if (share >= 1) return to;
+    if (share <= 0) return from;
+    try {
+      const [first, last] = [from, to].map((name) => {
+        const color = ctx.GetService("Theme").Resolve(name);
+        return [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
+      });
+      const mixed = first.map((value, at) => Math.round(value + (last[at] - value) * share));
+      return ui.hex(`#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`);
+    } catch {
+      return to;
+    }
+  };
+
+  // The panel's height while it changes, else it is as high as what is in it.
+  let folds = false;
+  const height = () => sizeNow("panel") ?? (small.Get() ? BAR : (sizes.get("panel") ?? BAR));
+  /** From the height it has now to that of what comes, or to the bar alone. */
+  const move = (toBar = false) => {
+    const from = height();
+    forget("panel");
+    folds = toBar;
+    if (!toBar) expects("panel", from);
+    else if (from > BAR) start("panel", SMOOTH, { from, to: BAR });
   };
 
   /** The tab that each session's panel shows: the person's choice, or the first one with something in it. */
@@ -1082,7 +1252,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const field = replying?.sessionId === sessionId ? replying.item.id : null;
     return (
       // Whatever comes, the row whose field is open stays on the screen.
-      (field && tabs.find(({ items }) => items.some(({ id }) => id === field))) ||
+      (field && tabs.find(({ items }) => hasItem(items, field))) ||
       (own?.panel === data.id && tabs.find(({ id }) => id === own.tab)) ||
       tabs.find(({ count, items }) => isText(count) && items.length > 0) ||
       tabs.find(({ items }) => items.length > 0) ||
@@ -1098,7 +1268,8 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const fold = () => {
     closeField();
-    move(height(), { folds: true });
+    move(true);
+    start("arrow", SNAPPY);
     small.Set(true);
     // The person goes on typing.
     Composer.Focus();
@@ -1106,7 +1277,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const unfold = (sessionId, tab) => {
     cancel();
     if (tab) choose(sessionId, tab);
-    move(height(), { opens: true });
+    move();
+    start("arrow", SNAPPY);
+    comes("up");
     small.Set(false);
     changed.Fire();
   };
@@ -1114,13 +1287,131 @@ module.exports = plugin.defineWindow((ctx) => {
     if (small.Get()) unfold(sessionId, tab);
     else if (tabOf(open.Get()[sessionId], sessionId).id !== tab) {
       choose(sessionId, tab);
-      move(height());
+      move();
+      comes("side");
       changed.Fire();
     }
     look(sessionId);
   };
+  /** The rows of another tab, or of a panel that opens, come one a little after the other. */
+  let coming = "side";
+  const comes = (how) => {
+    coming = how;
+    start("view", even(SMOOTH.seconds + 12 * STAGGER * 2), { to: SMOOTH.seconds + 12 * STAGGER * 2 });
+  };
+  /** How the row `nth` of `count` is drawn on its way; nothing once it is there. */
+  const wayOf = (nth, count) => {
+    if (!motions.has("view")) return {};
+    const time = reached("view");
+    if (coming === "side") {
+      const after = time - Math.min(12, nth) * STAGGER;
+      // Readable from its first frame: no fade from nothing, and no two texts over each other.
+      return { offset: { x: way * SLIDE * (1 - sprung(SMOOTH, after)), y: 0 }, opacity: 0.6 + 0.4 * portion(time, 0.18) };
+    }
+    const there = sprung(SMOOTH, time - Math.min(12, count - 1 - nth) * STAGGER * 1.6);
+    return { offset: { x: 0, y: 12 * (1 - there) }, opacity: there };
+  };
   /** The tabs of which the person wants to see all. */
   const whole = {};
+  // Each text is one line until the person wants all of it, and a row with others inside
+  // is closed. Open they stay so, by session, over each refresh; in memory only.
+  const opened = new Set();
+  /** How high a row was before its text was opened, and the rows whose text closes now. */
+  const low = new Map();
+  const closing = new Set();
+  const isOpened = (sessionId, id) => opened.has(keyOf(sessionId, id));
+  const toggle = (sessionId, id) => {
+    const key = keyOf(sessionId, id);
+    const name = rowName(id);
+    if (!opened.delete(key)) {
+      opened.add(key);
+      low.set(name, sizes.get(name));
+    } else if (low.get(name) !== undefined && !still()) {
+      // The long text stays until the edge is over it.
+      closing.add(name);
+      start(name, SMOOTH, { from: sizeNow(name) ?? sizes.get(name), to: low.get(name) });
+    }
+    // What comes was there before, so it is not lit.
+    showing = true;
+    changed.Fire();
+  };
+  /** Which texts do not fit on their line, as the app says once they are drawn. */
+  const tooLong = new Map();
+  /** The words on one line, unseen: how far they scroll tells how much of them is cut. */
+  const measure = (view, name, text) =>
+    ui.row(
+      {
+        key: "fits",
+        role: "none",
+        opacity: 0,
+        pin: { left: 0, right: 0, top: 0 },
+        h: 16,
+        scrollX: true,
+        onScroll: view.Handler(({ maxX }) => {
+          const isCut = maxX > 0.5;
+          if ((tooLong.get(name) ?? false) === isCut) return;
+          tooLong.set(name, isCut);
+          changed.Fire();
+        }),
+      },
+      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" })],
+    );
+
+  // The person's own click, and nothing else, writes about an item: the server part takes only
+  // what it offers for that item at that moment.
+  const writing = new Set();
+  // What such a click closed stays in its place, struck through, with "Take back", as after
+  // Agree: until the person's next message, or till another session is on the screen.
+  /** By item: the row, its tab, the row it lies in, the one above it and its place. `isNewest`: the data came after the click. */
+  let closed = new Map();
+  const letClosedGo = () => {
+    if (closed.size === 0) return;
+    closed = new Map();
+    changed.Fire();
+  };
+  const closedIn = (tabs, sessionId, tab, words) =>
+    [...closed.values()].flatMap((each) => {
+      if (each.sessionId !== sessionId || each.tab !== tab.id) return [];
+      // It waits again, whoever said so.
+      if (each.isNewest && tabs.some(({ items }) => hasItem(items, each.item) || hasItem(items, each.row.id))) return [];
+      const does = [{ label: words.takeBack, how: "undo", item: each.item }];
+      return [{ ...each, row: { ...each.row, sign: "done", struck: true, does } }];
+    });
+  /** The rows `items` with what was closed among them. */
+  const withClosed = (tab, items, sessionId) => {
+    const rows = [...items];
+    for (const { row, inside, after, at } of (tab.closed ?? []).toSorted((a, b) => a.at - b.at)) {
+      const holder = rows.find(({ id }) => id === inside);
+      if (holder && !isOpened(sessionId, inside)) continue;
+      const before = rows.findIndex(({ id }) => id === after);
+      rows.splice(before < 0 && after !== undefined ? Math.min(at, rows.length) : before + 1, 0, { ...row, under: holder !== undefined });
+    }
+    return rows;
+  };
+  const write = async (sessionId, { how, item }, words, row) => {
+    if (writing.has(item)) return;
+    const { tabs } = open.Get()[sessionId];
+    const tab = tabOf(open.Get()[sessionId], sessionId);
+    const at = Math.max(0, listed.order.indexOf(row.id));
+    const inside = tab.items.find((each) => each.inside?.some(({ id }) => id === row.id))?.id;
+    writing.add(item);
+    changed.Fire();
+    const directory = Sessions.Get(sessionId)?.directory;
+    const answer = await Server.RpcAsync("workit", "mark", { sessionID: sessionId, item, how }, { directory }).catch(() => null);
+    const isSaved = answer?.ok === true && (answer.json?.output ?? answer.json)?.saved === true;
+    if (!isSaved) ctx.GetService("Toast").Info(words.unsaved);
+    else if (how === "undo") closed.delete(item);
+    else if (how !== "open") {
+      closed.set(item, { sessionId, item, row, tab: tab.id, inside, after: listed.order[at - 1], at });
+      // The tab stays, also when that was the last one in it.
+      if (tabs.some(({ id }) => id === tab.id)) chosen[sessionId] = { panel: open.Get()[sessionId].id, tab: tab.id };
+    }
+    await renew(sessionId).catch(() => undefined);
+    const own = closed.get(item);
+    if (own) closed.set(item, { ...own, isNewest: true });
+    writing.delete(item);
+    changed.Fire();
+  };
 
   /** The theme in use: what is drawn keeps its colors until the memo's version changes. */
   const themeKey = () => {
@@ -1138,14 +1429,12 @@ module.exports = plugin.defineWindow((ctx) => {
   // The signs of the app's own todo list: a ring, half full, full (16 points).
   const RING = { kind: "circle", center: [8, 8], radius: 6.5, strokeWidth: 1 };
   const HALF = "M8 4a4 4 0 0 0 0 8V4Z";
-  /** A disc of 4 points, so much of it, from the top on; `from`: from another place of its round. */
-  const disc = (part, from = 0) => {
-    if (part >= 1) return { kind: "circle", center: [8, 8], radius: 4 };
-    const [first, last] = [from, from + part].map((at) => {
-      const angle = 2 * Math.PI * at - Math.PI / 2;
-      return `${8 + 4 * Math.cos(angle)} ${8 + 4 * Math.sin(angle)}`;
-    });
-    return { kind: "path", d: `M8 8L${first}A4 4 0 ${part > 0.5 ? 1 : 0} 1 ${last}Z` };
+  /** A disc of 4 points, so much of it, from the top on. */
+  const disc = (share) => {
+    if (share >= 1) return { kind: "circle", center: [8, 8], radius: 4 };
+    const angle = 2 * Math.PI * share - Math.PI / 2;
+    const last = `${8 + 4 * Math.cos(angle)} ${8 + 4 * Math.sin(angle)}`;
+    return { kind: "path", d: `M8 8L8 4A4 4 0 ${share > 0.5 ? 1 : 0} 1 ${last}Z` };
   };
   const drawnSign = (color, ...fills) =>
     ui.canvas({
@@ -1155,16 +1444,11 @@ module.exports = plugin.defineWindow((ctx) => {
       viewBox: [16, 16],
       shapes: [{ ...RING, stroke: color }, ...fills.map((shape) => ({ ...shape, fill: color }))],
     });
-  /** `answer`: what the person did with it, `full` for agreed and `half` for a reply, and how much of that sign is drawn. */
-  const signOf = ({ sign }, answer) => {
-    if (answer?.kind === "full") return drawnSign("icon-weak", ...(answer.part > 0 ? [disc(answer.part)] : []));
-    if (answer?.kind === "half" && answer.part < 1)
-      return drawnSign("status-warning", ...(answer.part > 0 ? [disc(answer.part / 2, 0.5)] : []));
-    if (answer?.kind === "half" || sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
-    if (sign === "run")
-      return picture
-        ? ui.image({ key: "run", image: picture, w: 16, h: 16, shrink: false })
-        : ui.icon("run", { size: 16, color: "icon-base" });
+  /** `answer`: what the person did with it, `full` for agreed and `half` for a reply; `share`: so much of a full one is drawn. */
+  const signOf = ({ sign }, answer, share = 1) => {
+    if (answer === "full") return drawnSign("icon-weak", ...(share > 0 ? [disc(share)] : []));
+    if (answer === "half" || sign === "work") return drawnSign("status-warning", { kind: "path", d: HALF });
+    if (sign === "run") return runSign();
     if (sign === "done") return drawnSign("icon-weak", disc(1));
     if (sign === "bad")
       return drawnSign(
@@ -1175,25 +1459,6 @@ module.exports = plugin.defineWindow((ctx) => {
     // Open, and one that this file does not know.
     return drawnSign("icon-weaker");
   };
-  /** The signs that change now, by item: a short way to the new one, or back. */
-  const fills = {};
-  const fill = (key, kind, from, to) => {
-    if (still()) return;
-    const own = { kind, part: from };
-    fills[key] = own;
-    frames(
-      FILL_UP,
-      (part) => {
-        if (fills[key] !== own) return false;
-        own.part = from + (to - from) * part;
-        return true;
-      },
-      () => {
-        if (fills[key] === own) delete fills[key];
-      },
-    );
-  };
-
   // An item is quoted as a whole, on the app's note card: that takes a comment, and
   // has an id, so the card can be taken out or replaced.
   const Popover = ctx.GetService("Popover");
@@ -1211,7 +1476,7 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** A card is in the message: the item has its mark. `card`: the print of its text, by which a sent message tells that it had it. */
   const setMark = (sessionId, item, id, more) => {
-    const has = ({ items }) => items.some((each) => each.id === item.id);
+    const has = ({ items }) => hasItem(items, item.id);
     const { tabs } = open.Get()[sessionId];
     const tab = more.tab ?? (openTabs(open.Get()[sessionId], sessionId).find(has) ?? tabs[0]).id;
     cards[keyOf(sessionId, item.id)] = { id, sure: true };
@@ -1257,12 +1522,10 @@ module.exports = plugin.defineWindow((ctx) => {
    */
   const stopReplying = (own, isDropped = false) => {
     if (replying !== own) return;
-    const { sessionId, item } = own;
     if (isDropped) dropWords(own);
     else keepWords(own);
     replying = null;
     comment.SetText("");
-    if (!isReply(marksOf(sessionId)[item.id])) fill(keyOf(sessionId, item.id), "half", 1, 0);
     changed.Fire();
   };
   // No event says that the app closed the field: each frame looks (`render`).
@@ -1301,7 +1564,7 @@ module.exports = plugin.defineWindow((ctx) => {
     closeField();
     const before = marksOf(sessionId)[item.id];
     const begun = draftsOf(sessionId)[item.id]?.text ?? before?.say ?? "";
-    const tab = openTabs(open.Get()[sessionId], sessionId).find(({ items }) => items.some(({ id }) => id === item.id))?.id;
+    const tab = openTabs(open.Get()[sessionId], sessionId).find(({ items }) => hasItem(items, item.id))?.id;
     if (!tab) return;
     comment.SetText(begun);
     const own = { sessionId, item, tab, typed: begun, saved: begun, seen: false };
@@ -1314,7 +1577,6 @@ module.exports = plugin.defineWindow((ctx) => {
       gap: 4,
       data: { sessionId, item, text: quoteText(item), words },
     });
-    if (!before) fill(keyOf(sessionId, item.id), "half", 0, 1);
     task.delay(1, () => {
       if (!own.seen) stopReplying(own);
     });
@@ -1363,15 +1625,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const id = attach(card, `${name ?? label} · ${words.from}`);
     if (!id) return;
     setMark(sessionId, item, id, { main: main === true, card: printOf(card) });
-    if (main) fill(keyOf(sessionId, item.id), "full", 0, 1);
     changed.Fire();
     Composer.Focus();
   };
   const takeBack = (sessionId, item) => {
-    const before = marksOf(sessionId)[item.id];
-    if (!takeOut(sessionId, item)) return;
-    release(sessionId, [item.id]);
-    if (before?.main || isReply(before)) fill(keyOf(sessionId, item.id), before.main ? "full" : "half", 1, 0);
+    if (takeOut(sessionId, item)) release(sessionId, [item.id]);
   };
   ctx.AddPopover({
     id: "quote",
@@ -1465,31 +1723,40 @@ module.exports = plugin.defineWindow((ctx) => {
   /** What can be done with an item: its own buttons and a reply, or only a sign for a reply. */
   const actRow = (nodes, more) =>
     nodes.some(Boolean)
-      ? ui.row({ gap: 4, my: -4, shrink: false, align: "center", ...more }, nodes.filter(Boolean))
+      ? ui.row({ key: "acts", gap: 4, h: 24, shrink: false, align: "center", ...more }, nodes.filter(Boolean))
       : null;
   /** The names of an item's buttons, the main one first; what is not an answer has its reply as a sign. */
   const namesOf = (item, words) => [...(item.acts ?? []).map(({ label }) => label), ...(isAsk(item) ? [words.reply] : [])];
   /** Every name that the last button of a row in this tab can have, and the one before it: as wide as the widest, so nothing moves when one takes the place of another. */
   const columnsOf = ({ items }, words) => {
     const all = items.map((item) => namesOf(item, words));
+    const writes = items.flatMap(({ does, inside = [] }) => [does, ...inside.map((each) => each.does)]).filter(Boolean);
     return {
+      // Those that write have columns of their own: the others do not move when they come.
+      first: [...new Set(writes.map(([one]) => one.label))],
+      second: [...new Set([words.takeBack, ...writes.flatMap((each) => each[1]?.label ?? [])])],
       main: [...new Set([words.edit, ...all.flatMap((names) => names.at(-2) ?? [])])],
       last: [...new Set([words.takeBack, ...all.flatMap((names) => names.at(-1) ?? [])])],
     };
   };
   const NAME = { size: 13, weight: "medium", noWrap: true, px: 9, color: "text-chrome" };
   /** A button in its column, or the free place of one. */
-  const cell = (key, names, button, isHeld) =>
-    ui.box({ key: `cell-${key}`, h: 24, shrink: false, radius: 6, ...(isHeld ? { fill: "surface-press" } : {}) }, [
+  const cell = (key, names, button, isHeld, style = {}) =>
+    ui.box({ key: `cell-${key}`, h: 24, shrink: false, radius: 6, ...style, ...(isHeld ? { fill: "surface-press" } : {}) }, [
       ui.col({ h: 24, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, NAME))),
       button && ui.box({ pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.button({ size: "small", w: "full", ...button })]),
+      // The app fades the name in its button in by itself: this one is there from the first frame.
+      // It goes as that one comes, or the two would look bold.
+      button && motions.has("view") && coming === "side" && reached("view") < NAMED
+        ? ui.row({ key: "name", role: "none", center: true, opacity: 1 - reached("view") / NAMED, pin: { left: 0, right: 0, top: 0, bottom: 0 } }, [ui.text(button.text, { ...NAME, px: 0 })])
+        : null,
     ].filter(Boolean));
   /**
    * One look for all rows: the main button is raised, the next one plain, and what
    * takes something back is plain also when it stands alone. One that is held shows its ground.
    */
   const lookOf = (isMain, isHeld) => ({ ...(isMain && !isHeld ? {} : { variant: "ghost" }), pressed: isHeld });
-  const actsOf = (view, item, data, sessionId, mark, columns) => {
+  const actsOf = (view, item, data, sessionId, mark, columns, wayIn) => {
     const { words } = data;
     const copy = copyOf(view, item, words);
     // Without its id only the person can take a card out, and what was sent is sent.
@@ -1502,14 +1769,26 @@ module.exports = plugin.defineWindow((ctx) => {
     if (mark)
       return actRow([
         copy,
-        cell("main", columns.main, isReply(mark) && { key, text: words.edit, ...lookOf(true, isOpen), onPress }, isOpen),
+        cell("main", columns.main, isReply(mark) && { key, text: words.edit, ...lookOf(true, isOpen), onPress }, isOpen, wayIn(0)),
         cell("last", columns.last, {
           key: "back",
           text: words.takeBack,
           ...lookOf(false, false),
           onPress: view.Handler(() => takeBack(sessionId, item)),
-        }),
+        }, false, wayIn(isReply(mark) ? 1 : 0)),
         sign,
+      ]);
+    if (item.does)
+      return actRow([
+        copy,
+        ...item.does.map((each, nth) =>
+          // What takes something back is the last one, and plain, as after Agree.
+          cell(each.how, columns[nth === 0 && each.how !== "undo" ? "first" : "second"], {
+            key: `does-${each.how}-${each.item}`,
+            text: each.label,
+            ...lookOf(nth === 0 && each.how !== "undo", writing.has(each.item)),
+            onPress: view.Handler(() => void write(sessionId, each, words, item)),
+          }, writing.has(each.item), wayIn(nth))),
       ]);
     if (!Composer.Quotable() || item.quiet) return actRow([copy]);
     const buttons = (item.acts ?? []).map((act, nth) => ({
@@ -1523,7 +1802,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (always) buttons.push({ key, text: words.reply, ...lookOf(buttons.length === 0, isOpen), onPress });
     const cells = buttons.map((button, nth) => {
       const place = ["last", "main"][buttons.length - 1 - nth];
-      return cell(place ?? button.key, columns[place] ?? [button.text], button, button.key === key && isOpen);
+      return cell(place ?? button.key, columns[place] ?? [button.text], button, button.key === key && isOpen, wayIn(nth));
     });
     const ofSign = always
       ? null
@@ -1549,13 +1828,108 @@ module.exports = plugin.defineWindow((ctx) => {
             ctx.GetService("System").CopyText([item.text, item.note].filter(Boolean).join("\n"))),
         })
       : null;
-  const itemRow = (view, item, data, sessionId, columns) => {
-    const mark = marksOf(sessionId)[item.id];
-    const key = keyOf(sessionId, item.id);
+  // The list as it was drawn last: what comes, goes or gets another state since then
+  // is seen from it, whatever the reason was. `faces`: how each row looked.
+  /** @type {{ of: string, order: string[] }} */
+  let listed = { of: "", order: [] };
+  const faces = new Map();
+  const leaving = new Set();
+  const letGo = (id) => {
+    for (const name of [rowName(id), `in:${id}`, `out:${id}`, `turn:${id}`]) forget(name);
+    faces.delete(id);
+    leaving.delete(id);
+  };
+  /** The items to draw: those of the data, and those that go now where they were. `lit`: what comes is new to the person. */
+  const follows = (of, given, lit) => {
+    // What the data no longer have and the person still needs stays where it was: a field
+    // with words in it does not go up the list under their hands.
+    const known = listed.of === of ? listed.order : [];
+    const stays = given.filter((item) => item.settled && known.includes(item.id));
+    const items = given.filter((item) => !stays.includes(item));
+    for (const item of stays) {
+      const before = known.slice(0, known.indexOf(item.id)).findLast((id) => items.some((each) => each.id === id));
+      items.splice(items.findIndex(({ id }) => id === before) + 1, 0, item);
+    }
+    const ids = items.map(({ id }) => id);
+    if (listed.of !== of || still()) {
+      for (const id of faces.keys()) if (listed.of !== of || !ids.includes(id)) letGo(id);
+      listed = { of, order: ids };
+      return items;
+    }
+    const hides = lit ? [] : listed.order.filter((id) => !ids.includes(id) && !leaving.has(id) && faces.has(id) && sizes.has(rowName(id)));
+    if (hides.length > 0) {
+      for (const id of hides) leaving.add(id);
+      veil = { names: hides.map(rowName), opens: false };
+      start("veil", SMOOTH, { from: veiled(), to: 0 });
+    }
+    const shows = lit ? [] : ids.filter((id) => !listed.order.includes(id) || leaving.has(id));
+    if (shows.length > 0) {
+      motions.delete("veil");
+      veil = { names: shows.map(rowName), opens: true };
+    }
+    for (const id of listed.order) {
+      if (ids.includes(id) || (leaving.has(id) && isVeiled(rowName(id)))) continue;
+      if (!leaving.has(id) && faces.has(id) && sizes.has(rowName(id))) {
+        leaving.add(id);
+        start(rowName(id), SMOOTH, { from: sizeNow(rowName(id)) ?? sizes.get(rowName(id)), to: 0 });
+        start(`out:${id}`, even(0.18));
+      }
+      if (!motions.has(rowName(id)) || !leaving.has(id)) letGo(id);
+    }
+    for (const id of ids) {
+      if (listed.order.includes(id) && !leaving.has(id)) continue;
+      letGo(id);
+      expects(rowName(id), 0);
+      if (!lit) continue;
+      start(`in:${id}`, even(SNAPPY.seconds), { to: SNAPPY.seconds, wait: 0.07 });
+      light(rowName(id));
+    }
+    // What goes stays behind the one that it was behind.
+    const order = [...ids];
+    listed.order.forEach((id, at) => {
+      if (!leaving.has(id)) return;
+      const before = listed.order.slice(0, at).findLast((each) => order.includes(each));
+      order.splice(before === undefined ? 0 : order.indexOf(before) + 1, 0, id);
+    });
+    listed = { of, order };
+    return order.map((id) => items.find((each) => each.id === id) ?? faces.get(id).item);
+  };
+
+  /** The helper's own chat, in a tab of the app: Escape or its "Main session" leads back. */
+  const openChat = (id) => ctx.GetService("Tabs").Open({ sessionId: id });
+  /** "Show more" and "Show less" in one place, as wide as the longer one. */
+  const moreButton = (view, { words }, sessionId, id, isWide) =>
+    ui.box(
+      {
+        key: `more-${id}`,
+        role: "button",
+        label: isWide ? words.less : words.more,
+        focusable: true,
+        cursor: "pointer",
+        shrink: false,
+        h: 16,
+        radius: 4,
+        hoverGroup: true,
+        onPress: view.Handler(() => toggle(sessionId, id)),
+      },
+      [
+        ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [words.more, words.less].map((text) => ui.text(text, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted" }))),
+        ui.row({ key: "word", justify: "end", pin: { left: 0, right: 0, top: 0 } }, [
+          ui.text(isWide ? words.less : words.more, { size: 13, lineHeight: 16, noWrap: true, color: "text-muted", hoverGroupColor: "text-chrome" }),
+        ]),
+      ],
+    );
+
+  const itemRow = (view, given, data, sessionId, columns, placed) => {
+    const goes = leaving.has(given.id);
+    const { id } = given;
+    const last = faces.get(id);
+    // What goes keeps the look it had.
+    const { item, mark } = goes ? last : { item: given, mark: marksOf(sessionId)[id] };
     const { words } = data;
     const place =
-      mark && !mark.sent && !cards[key] && (isMine(mark) || holders(mark).length === 0 ? words.held : words.elsewhere);
-    const isOpen = isReplying(sessionId, item.id);
+      mark && !mark.sent && !cards[keyOf(sessionId, id)] && (isMine(mark) || holders(mark).length === 0 ? words.held : words.elsewhere);
+    const isOpen = isReplying(sessionId, id);
     /** The person's own words, in place of the recommendation. */
     const own = isReply(mark) && (mark.say ? `${words.yours}: ${mark.say.replace(/\s+/gu, " ")}` : mark.sent ? words.yours : !place && words.quoted);
     const waits = mark && !mark.sent && queued(sessionId, item.id) && words.waiting;
@@ -1565,61 +1939,184 @@ module.exports = plugin.defineWindow((ctx) => {
         ? undefined
         : item.note;
     const over = item.struck === true || mark?.main === true;
+    /** A press on the row opens something: only then it lights up under the pointer. */
+    const opens =
+      !goes && item.chat ? () => openChat(item.chat) : !goes && item.inside ? () => toggle(sessionId, id) : null;
     const link = linkOf(item, data);
-    const answer =
-      fills[key] ?? (mark?.main ? { kind: "full", part: 1 } : isReply(mark) || isOpen ? { kind: "half", part: 1 } : undefined);
-    // Struck through or not again, the one goes while the other comes, in the same
-    // place; any other time the words are there at once.
-    const turns = { w: "full", enter: fills[key]?.kind === "full" ? "fade spring:0.28" : "none", exit: still() ? "none" : "fade spring:0.28" };
-    return ui.row(
-      {
-        key: `item-${item.id}`,
-        role: "listitem",
-        w: "full",
-        gap: 10,
-        px: 8,
-        py: 7,
-        radius: 6,
-        // A press on the row does nothing, so it does not light up under the pointer.
-        ...(isOpen ? { fill: "surface-hover" } : {}),
-        hoverGroup: true,
-      },
+    const kind = mark?.main ? "full" : isReply(mark) || isOpen ? "half" : "";
+    const name = rowName(id);
+    const sub = own || note || "";
+    /** All of its words are shown. */
+    if (closing.has(name) && !motions.has(name)) {
+      closing.delete(name);
+      sizes.set(name, low.get(name));
+    }
+    const isWide = (isOpened(sessionId, id) || closing.has(name)) && item.inside === undefined;
+    const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
+    const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}${item.does?.[0].how}`, sign: item.sign, was: last?.was };
+    if (last && !goes) {
+      if (last.isWide !== isWide || last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
+        face.was = last;
+        if (last.kind !== kind || last.over !== over || last.isOwn !== face.isOwn) start(`turn:${id}`, even(TURN), { to: TURN });
+        if (!awaited.has(name)) expects(name, sizeNow(name) ?? sizes.get(name));
+      }
+    }
+    if (!goes) faces.set(id, face);
+    const { was } = face;
+    if (was) was.was = undefined;
+    const turns = was !== undefined && motions.has(`turn:${id}`);
+    const time = turns ? reached(`turn:${id}`) : TURN;
+    const isUnder = isVeiled(name);
+    const high = isUnder ? veilOver(name) : sizeNow(name);
+    const isComing = motions.has(`in:${id}`);
+    const inside = isComing ? reached(`in:${id}`) : 1;
+    const fadesOut = goes && !isUnder;
+    const outside = fadesOut ? reached(`out:${id}`, 1) : 0;
+    const grown = isComing ? sprung(SNAPPY, inside) : 1;
+    const fades = isComing ? portion(inside, 0.18) : 1 - outside;
+
+    const signs = [
+      turns && (was.kind !== kind || was.sign !== item.sign) && time < 0.18
+        ? ui.box({ key: "was", pin: { left: 0, top: 0 }, opacity: 1 - time / 0.18 }, [signOf(was.item, was.kind)])
+        : null,
+      ui.box(
+        {
+          key: "is",
+          ...(turns && was.kind !== kind && time < 0.6
+            ? kind === "full"
+              ? { scale: 1 + 0.16 * Math.sin(Math.PI * portion(time - 0.24, 0.3)) }
+              : { scale: 0.7 + 0.3 * sprung(SNAPPY, time), opacity: Math.min(1, sprung(SNAPPY, time)) }
+            : {}),
+        },
+        [signOf(item, kind, turns && was.kind !== kind ? soft(portion(time, 0.32)) : 1)],
+      ),
+    ];
+
+    // The line runs through the words, letter by letter: the app draws it only as a
+    // part of the text, and so it is right on every line of it.
+    const text = breakable(item.text);
+    const struck = turns && was.over !== over ? (over ? soft(portion(time - 0.11, 0.3)) : 1 - soft(portion(time, 0.3))) : over ? 1 : 0;
+    const letters = Array.from(text);
+    const first = Math.round(letters.length * struck);
+    const strong = item.quiet ? "text-muted" : "text-chrome";
+    const oneLine = isWide ? {} : { wrap: false, truncate: true };
+    const style = { ...inks(item.text), ...oneLine, ...(opens ? { selectable: false } : {}), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
+    const wordsNode =
+      struck > 0
+        ? ui.rich(
+            [
+              { text: letters.slice(0, first).join(""), strike: true },
+              ...(first < letters.length ? [{ text: letters.slice(first).join("") }] : []),
+            ],
+            style,
+          )
+        : ui.text(text, style);
+
+    const lineOf = (said, isOwn) =>
+      isOwn
+        ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", wrap: isWide, truncate: !isWide, w: "full" })
+        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : "text-muted", w: "full" });
+    const changes = turns && was.line !== sub;
+    const lineIn = changes ? sprung(SNAPPY, time - 0.05) : 1;
+    const lines =
+      sub || (changes && was.line && time < 0.08)
+        ? ui.box({ key: "line", w: "full" }, [
+            changes && was.line && time < 0.08
+              ? ui.box({ key: "was", pin: { left: 0, right: 0, top: 0 }, offset: { x: 0, y: -8 * (time / 0.08) }, opacity: 1 - time / 0.08 }, [
+                  lineOf(was.line, was.isOwn),
+                ])
+              : null,
+            sub
+              ? ui.box(
+                  { key: "is", w: "full", ...(changes && lineIn !== 1 ? { offset: { x: 0, y: 8 * (1 - lineIn) }, opacity: Math.min(1, lineIn) } : {}) },
+                  [lineOf(sub, Boolean(own))],
+                )
+              : null,
+          ])
+        : null;
+    const wayIn = (nth) => {
+      if (!turns || was.has === face.has) return {};
+      const there = sprung(SMOOTH, time - 0.04 * nth);
+      return there === 1 ? {} : { offset: { x: 6 * (1 - there), y: 0 }, opacity: there };
+    };
+    return ui.box(
+      { key: `slot-${id}`, w: "full", ...(high === undefined ? {} : { h: high, ...(isComing || fadesOut ? {} : { clip: true }) }), ...placed },
       [
-        signOf(item, answer),
-        ui.col({ grow: 1, shrink: true, minW: 0, gap: 3 }, [
-          ui.box({ key: "words", w: "full" }, [
-            over
-              ? ui.rich([{ text: breakable(item.text), strike: true }], {
-                  ...inks(item.text),
-                  ...turns,
-                  key: "over",
-                  color: "text-faint",
+        ui.row(
+          {
+            key: `item-${id}`,
+            // What goes is over already for who does not see it.
+            role: goes ? "none" : "listitem",
+            // What comes and goes has its foot where it will be, or was; what gets longer its head.
+            ...(high === undefined ? { w: "full" } : { pin: { left: 0, right: 0, [isComing || fadesOut ? "bottom" : "top"]: 0 } }),
+            ...(isComing || fadesOut ? { opacity: Math.max(0, fades), scale: isComing ? 0.98 + 0.02 * grown : 1 - 0.03 * outside, offset: { x: 0, y: 10 * (1 - grown) } } : {}),
+            gap: 10,
+            px: 8,
+            py: 7,
+            radius: 6,
+            ...(isOpen ? { fill: "surface-hover" } : {}),
+            ...(opens
+              ? { hover: "surface-hover", cursor: "pointer", onPress: view.Handler(opens) }
+              : {}),
+            ...(given.under ? { pl: 34 } : {}),
+            hoverGroup: true,
+          },
+          [
+            lights.has(name)
+              ? ui.box({ key: "new", pin: { left: 0, right: 0, top: 0, bottom: 0 }, radius: 6, fill: "surface-hover", enter: "fade spring:0.3", exit: "fade spring:0.75" })
+              : null,
+            ruler(view, `high-${rulers.get(name) ?? 0}`, "y", (size) => sized(name, size)),
+            ui.box({ key: "sign", w: 16, h: 16, shrink: false }, signs),
+            ui.row({ key: "says", grow: 1, shrink: true, minW: 0, gap: 8 }, [
+              isWide || goes ? null : measure(view, `${name}:text`, item.text),
+              isWide || goes || !sub ? null : ui.box({ key: "sub", role: "none", pin: { left: 0, right: 0, top: 19 } }, [measure(view, `${name}:line`, sub)]),
+              ui.col({ key: "all", grow: 1, shrink: true, minW: 0, gap: 3 }, [
+                ui.box({ key: "words", w: "full" }, [wordsNode]),
+                lines,
+                own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted", w: "full" }) : null,
+              ]),
+              // At the end of the first line, and in the same place when it is open.
+              isWide || isCut ? moreButton(view, data, sessionId, id, isOpened(sessionId, id)) : null,
+            ]),
+            // In the middle of the closed row, and it stays there when the row gets longer.
+            fadesOut ? null : ui.box({ key: "does", shrink: false, my: -4, ...(sub ? { mt: 5.5 } : {}) }, [actsOf(view, item, data, sessionId, mark, columns, wayIn)]),
+            item.meta
+              ? ui.text(item.meta, {
+                  key: "meta",
+                  size: 13,
+                  lineHeight: 16,
+                  color: "text-muted",
+                  tabular: true,
+                  truncate: true,
+                  shrink: true,
+                  maxW: WIDEST,
                 })
-              : ui.text(breakable(item.text), {
-                  ...inks(item.text),
-                  ...turns,
-                  key: "text",
-                  color: item.quiet ? "text-muted" : "text-chrome",
-                }),
-          ]),
-          own ? ui.text(own, { key: "own", size: 13, lineHeight: 16, color: "text-muted", truncate: true, w: "full" }) : null,
-          note
-            ? ui.text(breakable(note), { ...inks(note), color: over ? "text-faint" : "text-muted" })
-            : null,
-        ]),
-        actsOf(view, item, data, sessionId, mark, columns),
-        item.meta
-          ? ui.text(item.meta, {
-              size: 13,
-              lineHeight: 16,
-              color: "text-muted",
-              tabular: true,
-              truncate: true,
-              shrink: true,
-              maxW: WIDEST,
-            })
-          : null,
-        link ? linkNode(view, link) : null,
+              : null,
+            link ? linkNode(view, link) : null,
+            // The keyboard's stop of the row: a row that takes the keyboard would keep it from the buttons inside.
+            opens
+              ? ui.box(
+                  {
+                    key: `opens-${id}`,
+                    role: "button",
+                    label: item.chat ? `${item.text}. ${words.chat}` : item.text,
+                    ...(item.chat ? { help: words.chat } : {}),
+                    focusable: true,
+                    w: 16,
+                    h: 16,
+                    radius: 4,
+                    shrink: false,
+                    onPress: view.Handler(opens),
+                  },
+                  [
+                    item.chat
+                      ? ui.icon("go", { size: 16, color: "icon-weaker", hoverGroupColor: "icon-base" })
+                      : ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes: arrow(isOpened(sessionId, id) ? 1 : 0) }),
+                  ],
+                )
+              : null,
+          ],
+        ),
       ],
     );
   };
@@ -1638,24 +2135,27 @@ module.exports = plugin.defineWindow((ctx) => {
       [ui.box({ w: axis === "x" ? RULER : 1, h: axis === "x" ? 1 : RULER, shrink: false })],
     );
 
+  /** The rows that come now were there before, behind a button. */
+  let showing = false;
   const content = (view, data, sessionId, tab) => {
     const key = `${data.id}-${tab.id}`;
     const cut = tab.first > 0 && isText(tab.more) && whole[key] !== true;
     const upTo = replying?.sessionId === sessionId ? tab.items.findIndex(({ id }) => id === replying.item.id) + 1 : 0;
-    const items = cut ? tab.items.slice(0, Math.max(tab.first, upTo)) : tab.items;
+    const least = Math.max(tab.first ?? 0, upTo);
+    const shown = (items) =>
+      items.flatMap((item) =>
+        item.inside && isOpened(sessionId, item.id)
+          ? [item, ...item.inside.map((each) => ({ ...each, under: true }))]
+          : [item]);
+    // A row with others inside is the last one, whether all of the tab is shown or not.
+    const [first, rest] = [tab.items.slice(0, cut ? least : undefined), cut ? tab.items.slice(least).filter(({ inside }) => inside) : []];
+    const items = follows(`${sessionId}\n${tab.id}`, withClosed(tab, shown([...first, ...rest]), sessionId), !showing);
+    showing = false;
     const columns = columnsOf(tab, data.words);
     return ui.box(
       {
         key: `view-${tab.id}`,
         w: "full",
-        // Left out, the app takes a fade of its own, with reduced motion too.
-        ...(still()
-          ? { enter: "none", exit: "none" }
-          : {
-              // Readable from its first frame, and never through an empty one: no fade.
-              enter: `${way > 0 ? "slide-left" : "slide-right"} spring:0.14`,
-              exit: "none",
-            }),
       },
       [
         ui.col(
@@ -1671,14 +2171,14 @@ module.exports = plugin.defineWindow((ctx) => {
           },
           [
             items.length === 0
-              ? ui.row({ w: "full", gap: 10, px: 8, py: 7 }, [
+              ? ui.row({ w: "full", gap: 10, px: 8, py: 7, ...wayOf(0, 1) }, [
                   signOf({ sign: "done" }),
                   ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted" }),
                 ])
               : ui.frame(
                   // One stop of the Tab key; the arrows go from one button to the next.
                   { role: "list", label: tab.name, w: "full", focusGroup: true },
-                  items.map((item) => itemRow(view, item, data, sessionId, columns)),
+                  items.map((item, nth) => itemRow(view, item, data, sessionId, columns, wayOf(nth, items.length))),
                 ),
             cut
               ? ui.row({ pl: 26, pt: 2, pb: 4 }, [
@@ -1689,7 +2189,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     variant: "ghost",
                     onPress: view.Handler(() => {
                       whole[key] = true;
-                      move(height());
+                      showing = true;
                       changed.Fire();
                     }),
                   }),
@@ -1703,47 +2203,66 @@ module.exports = plugin.defineWindow((ctx) => {
 
   /** No name of a tab, state or link takes more. */
   const LABEL = { size: 13, lineHeight: 16, truncate: true, maxW: WIDEST };
-  // What is raised is drawn apart, and every frame of the window pays for it, also
-  // those of a caret that blinks: so only while the light moves. The app draws
-  // what is `matched` over the words until its spring has settled, which on a slow machine
-  // is long after. So before the tabs are lowered the light is drawn once as another one,
-  // which no transition holds; from there the next one starts.
+  // Each edge of the light moves by itself, the one in front runs ahead. It lies under the
+  // words, in a row of its own, so none is ever covered, and what `matched` draws over all
+  // that came before it is not needed. How wide each tab is says a ruler in its place.
   let lightAt;
-  let lifted = false;
-  let held = false;
-  let lower = null;
-  const lift = () => {
-    if (lower) task.cancel(lower);
-    lower = task.delay(LIFT, async () => {
-      const own = lower;
-      held = false;
-      changed.Fire();
-      await task.wait();
-      // It moves again already.
-      if (lower !== own) return;
-      lower = null;
-      lifted = false;
-      changed.Fire();
-    });
+  let lightFrom = [0, 0];
+  const edgesOf = ({ tabs }, id) => {
+    let left = 0;
+    for (const tab of tabs) {
+      const wide = sizes.get(`tab:${tab.id}`);
+      if (wide === undefined) return null;
+      if (tab.id === id) return [left, left + wide];
+      left += wide;
+    }
+    return null;
+  };
+  const lightNow = (data, id) => {
+    const to = edgesOf(data, id);
+    return to && ["left", "right"].map((side, at) => lightFrom[at] + (to[at] - lightFrom[at]) * reached(`light:${side}`));
+  };
+  /** The numbers beside the tabs, as they were drawn last, and the ones before those. */
+  let numbered = { of: undefined, is: {} };
+  const rolled = ({ tabs }, sessionId) => {
+    const isKnown = numbered.of === sessionId;
+    const is = {};
+    for (const { id, count = "" } of tabs) {
+      const last = isKnown ? numbered.is[id] : undefined;
+      is[id] = last && last.count === count ? last : { count, was: last?.count ?? "", up: (Number.parseFloat(count) || 0) >= (Number.parseFloat(last?.count) || 0) ? 1 : -1 };
+      if (!last || last.count === count) {
+        if (!last) for (const name of [`number:${id}`, `wide:${id}`]) forget(name);
+        continue;
+      }
+      const name = `wide:${id}`;
+      const wide = last.count ? (sizeNow(name) ?? sizes.get(name)) : 0;
+      start(`number:${id}`, ROLL);
+      if (count) expects(name, wide);
+      else if (wide) start(name, SMOOTH, { from: wide, to: 0 });
+      if (count) light(`number:${id}`);
+    }
+    numbered = { of: sessionId, is };
   };
   /**
-   * The tabs, with a light that goes to the one that is shown. The app draws what
-   * moves so over all that came before it: so the light lies in a row of its
-   * own, as wide by the same words, unseen, and the tabs come after it.
+   * The tabs, with a light that goes to the one that is shown: under them a row that
+   * is as wide by the same words, unseen.
    */
   const tabBar = (view, data, sessionId, lit) => {
-    const glides = !still() && !narrow() && !(small.Get() && calm());
     if (lit !== lightAt) {
-      if (glides && lightAt !== undefined) {
-        lifted = true;
-        held = true;
-        task.defer(lift);
-      }
+      const from = lightAt === undefined || still() || narrow() ? null : lightNow(data, lightAt);
+      const to = edgesOf(data, lit);
       lightAt = lit;
+      if (from && to) {
+        lightFrom = from;
+        start("light:left", to[0] > from[0] ? TRAIL : LEAD);
+        start("light:right", to[0] > from[0] ? LEAD : TRAIL);
+      } else for (const side of ["left", "right"]) motions.delete(`light:${side}`);
     }
-    // Lowered or in the transition; between the two it is the one that nothing holds.
-    const joins = glides && (held || !lifted);
-    const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, gap: 6, align: "center" };
+    rolled(data, sessionId);
+    const moves = motions.has("light:left") || motions.has("light:right");
+    const [left, right] = (moves && lightNow(data, lit)) || [];
+    const place = { shrink: false, h: TAB, px: narrow() ? 4 : 10, align: "center" };
+    const lightLook = { radius: 6, fill: isDark() ? "surface-2" : "surface-1", ...(isDark() ? {} : { border: "border-weak" }) };
     const name = (text, own) =>
       ui.text(text, {
         ...LABEL,
@@ -1751,22 +2270,40 @@ module.exports = plugin.defineWindow((ctx) => {
         color: own ? "text-chrome" : "text-muted",
         hoverGroupColor: "text-chrome",
       });
-    const COUNT = { ...LABEL, color: "text-muted", tabular: true };
+    const COUNT = { ...LABEL, tabular: true };
+    const quiet = { ...COUNT, color: "text-muted" };
+    /** The room of a number, that gets wider and narrower with it. */
+    const numberBox = (id, count, draws) => {
+      const wide = sizeNow(`wide:${id}`);
+      if (!count && wide === undefined) return null;
+      return ui.box({ key: "number", h: 16, shrink: false, ...(wide === undefined ? {} : { w: wide }), ...(draws && motions.has(`number:${id}`) ? { clip: true } : {}) }, draws ? numbersIn(id) : [
+        count ? ui.row({ key: `n-${count}`, pl: 6, ...(wide === undefined ? {} : { pin: { left: 0, top: 0 } }) }, [
+          ui.text(count, quiet),
+          ruler(view, `wide-${rulers.get(`wide:${id}`) ?? 0}`, "x", (size) => sized(`wide:${id}`, size)),
+        ]) : null,
+      ]);
+    };
+    const numbersIn = (id) => {
+      const { count, was, up } = numbered.is[id];
+      const there = reached(`number:${id}`);
+      const isRolling = motions.has(`number:${id}`);
+      const isLit = lights.has(`number:${id}`);
+      const row = (key, more, children) => ui.row({ key, pl: 6, enter: "none", exit: "none", ...more }, children);
+      return [
+        isRolling && was ? row("was", { pin: { left: 0, top: 0 }, offset: { x: 0, y: -16 * up * there }, opacity: Math.max(0, 1 - there) }, [ui.text(was, quiet)]) : null,
+        count
+          ? row("is", isRolling ? { offset: { x: 0, y: 16 * up * (1 - there) } } : {}, [
+              // Lit for a moment: the one color fades into the other in the same place.
+              ui.text(count, { ...COUNT, key: isLit ? "lit" : "quiet", color: isLit ? "text-chrome" : "text-muted", ...(still() ? {} : isLit ? { exit: "fade spring:0.6" } : { enter: isRolling || !was ? "none" : "fade spring:0.6" }) }),
+            ])
+          : null,
+      ];
+    };
     const under = data.tabs.map(({ id, name: text, count }) =>
       ui.row({ ...place, key: `under-${id}`, role: "none" }, [
-        id === lit
-          ? ui.box({
-              key: joins ? "light" : "still",
-              pin: { left: 0, right: 0, top: 0, bottom: 0 },
-              radius: 6,
-              fill: isDark() ? "surface-2" : "surface-1",
-              ...(isDark() ? {} : { border: "border-weak" }),
-              ...(joins
-                ? { matched: "workit-light", enter: held ? `spring:${LIGHT}` : "none", exit: `spring:${LIGHT}` }
-                : { enter: "none", exit: "none" }),
-            })
-          : null,
-        ui.row({ gap: 6, opacity: 0 }, [name(text, false), count ? ui.text(count, COUNT) : null]),
+        id === lit && !moves ? ui.box({ key: "light", pin: { left: 0, right: 0, top: 0, bottom: 0 }, ...lightLook }) : null,
+        ruler(view, "wide", "x", (size) => void sizes.set(`tab:${id}`, size)),
+        ui.row({ opacity: 0 }, [name(text, false), numberBox(id, count, false)]),
       ]),
     );
     const tabs = data.tabs.map(({ id, name: text, count }) =>
@@ -1775,32 +2312,22 @@ module.exports = plugin.defineWindow((ctx) => {
           ...place,
           key: `tab-${id}`,
           role: "tab",
+          ...(motions.has(`nudge:${id}`) ? { scale: 1 + 0.05 * Math.sin(Math.PI * reached(`nudge:${id}`)) } : {}),
           label: count ? `${text} ${count}` : text,
           focusable: true,
           radius: 6,
           hoverGroup: true,
           onPress: view.Handler(() => pick(sessionId, id)),
         },
-        [
-          name(text, id === lit),
-          count
-            ? ui.text(count, {
-                ...COUNT,
-                key: `count-${count}`,
-                ...(still() ? {} : { enter: "slide-up spring:0.2" }),
-              })
-            : null,
-        ],
+        [name(text, id === lit), numberBox(id, count, true)],
       ),
     );
     return ui.box(
       { key: "tabs", h: TAB, shrink: true, minW: 0, ...(narrow() ? { scrollX: true } : {}) },
       [
+        moves && left !== undefined ? ui.box({ key: "moving", pin: { left: Math.min(left, right), top: 0 }, w: Math.abs(right - left), h: TAB, ...lightLook }) : null,
         ui.row({ key: "under" }, under),
-        ui.frame(
-          { key: "over", direction: "row", focusGroup: true, raise: lifted, pin: { left: 0, top: 0 } },
-          tabs,
-        ),
+        ui.frame({ key: "over", direction: "row", focusGroup: true, pin: { left: 0, top: 0 } }, tabs),
       ],
     );
   };
@@ -1822,10 +2349,11 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   };
   /** The text in the small bar: it stands, goes by, or stands where it was stopped. */
-  const rollingText = ({ rows, at, over, gone, run, turn }) => {
+  const rollingText = ({ text: row, over, gone, run, turn }) => {
     const STYLE = { size: 13, lineHeight: 16, color: "text-muted", noWrap: true };
-    if (calm()) return ui.text(rows[at].text, { ...STYLE, key: "cut", w: "full", fadeOut: true });
-    const text = ui.text(rows[at].text, { ...STYLE, key: "text" });
+    if (!row) return null;
+    if (line.rests) return ui.text(row.text, { ...STYLE, key: "cut", w: "full", fadeOut: true });
+    const text = ui.text(row.text, { ...STYLE, key: "text" });
     if (gone === 0 && !run) return text;
     const slide = run && { loop: `slide:${run.seconds / CUT}:${(gone - over) / MOVER}:0` };
     return ui.row({ key: "gone", w: MOVER, shrink: false, offset: { x: -gone, y: 0 } }, [
@@ -1833,14 +2361,17 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   };
   const rolling = (view, data, sessionId) => {
-    const { rows, at, turn, over, gone, run } = line;
-    const glides = !tight() && !calm();
+    const { text: row, turn, over, gone, run } = line;
+    const glides = !tight() && !line.rests;
+    const there = reached("text");
+    const out = reached("last");
+    const leaves = motions.has("last") && lastText.text !== undefined;
     return ui.row(
       {
         key: "roll",
-        role: "button",
-        label: rows[at].text,
-        help: data.words.open,
+        ...(row
+          ? { role: "button", label: row.text, help: data.words.open, onPress: view.Handler(() => pick(sessionId, row.tab)) }
+          : { role: "none" }),
         grow: 1,
         shrink: true,
         w: 0,
@@ -1849,18 +2380,19 @@ module.exports = plugin.defineWindow((ctx) => {
         ml: 10,
         clip: true,
         exit: "none",
-        onPress: view.Handler(() => pick(sessionId, rows[at].tab)),
       },
       [
+        leaves ? ui.row({ key: "last", pin: { left: 0, top: 0 }, h: TAB, align: "center", enter: "none", exit: "none", offset: { x: -lastText.gone - lastText.x * out, y: -lastText.y * out }, opacity: 1 - out }, [
+          ui.text(lastText.text, { size: 13, lineHeight: 16, color: "text-muted", noWrap: true }),
+        ]) : null,
         ui.row(
           {
             key: `text${turn}`,
             w: "full",
             h: TAB,
             align: "center",
-            enter: still() || calm() ? "none" : "fade slide-up spring:0.2",
-            exit: "none",
-            ...(calm()
+            ...(there === 1 ? {} : { offset: { x: lastText.x * (1 - there), y: lastText.y * (1 - there) }, opacity: Math.min(1, Math.max(0, there)) }),
+            ...(line.rests
               ? {}
               : { scrollX: true, onScroll: view.Handler(({ maxX }) => measured(turn, maxX)) }),
           },
@@ -1915,26 +2447,29 @@ module.exports = plugin.defineWindow((ctx) => {
       },
       [ui.canvas({ w: 16, h: 16, viewBox: [16, 16], shapes })],
     );
-  const pauseButton = (view, words) =>
-    drawnButton(
+  /** At rest it is the one that starts: all of them once more. */
+  const pauseButton = (view, words) => {
+    const stands = halts.person || line.rests;
+    return drawnButton(
       "pause",
-      halts.person ? words.resume : words.pause,
-      (halts.person ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
+      stands ? words.resume : words.pause,
+      (stands ? RESUME : PAUSE).map((shape) => ({ ...shape, fill: "icon-weak" })),
       view.Handler(() => {
-        line = { ...line, rounds: 0 };
-        halt("person", !halts.person);
+        if (line.rests) again();
+        halts.person = stands;
+        halt("person", !stands);
       }),
     );
+  };
 
   const bar = (view, data, sessionId, lit) => {
     const isSmall = small.Get();
     const { words } = data;
-    // The arrow turns while the panel moves.
-    const turned = moving?.turns ? moving.part : 1;
+    const turned = reached("arrow");
     return ui.row({ key: "bar", w: "full", h: BAR, px: SIDE, align: "center" }, [
       tabBar(view, data, sessionId, lit),
       rolls() ? rolling(view, data, sessionId) : ui.spacer({ key: "gap" }),
-      isSmall || narrow()
+      isSmall || narrow() || data.away === ""
         ? null
         : ui.text(data.away, {
             key: "away",
@@ -1954,7 +2489,7 @@ module.exports = plugin.defineWindow((ctx) => {
         arrow(isSmall ? turned : 1 - turned),
         view.Handler(() => {
           if (!small.Get()) return fold();
-          unfold(sessionId, rolls() ? line.rows[line.at].tab : undefined);
+          unfold(sessionId, rolls() ? line.text?.tab : undefined);
           look(sessionId);
         }),
       ),
@@ -1964,8 +2499,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const panel = (view, data, sessionId) => {
     const isSmall = small.Get();
     const tab = tabOf(data, sessionId);
-    const lit = rolls() ? line.rows[line.at].tab : tab.id;
-    const cuts = isSmall && !moving ? {} : { clip: RADIUS };
+    const lit = (rolls() && line.text?.tab) || tab.id;
+    const high = sizeNow("panel");
+    const cuts = isSmall && high === undefined ? {} : { clip: RADIUS };
     return ui.frame(
       {
         key: "panel",
@@ -1984,16 +2520,16 @@ module.exports = plugin.defineWindow((ctx) => {
       },
       [
         // Its foot stays where it is: what is cut while it moves is the top.
-        ui.box({ key: "frame", w: "full", ...cuts, ...(moving ? { h: moving.height } : {}) }, [
-          ui.col({ key: "in", ...(moving ? { pin: { left: 0, right: 0, bottom: 0 } } : { w: "full" }) }, [
+        ui.box({ key: "frame", w: "full", ...cuts, ...(high === undefined ? {} : { h: high }) }, [
+          ui.col({ key: "in", ...(high === undefined ? { w: "full" } : { pin: { left: 0, right: 0, bottom: 0 } }) }, [
             // What goes when another tab comes may be higher: not over the bar.
             ui.box({ key: "views", w: "full", ...(cuts.clip ? { clip: true } : {}) }, [
-              isSmall && !moving?.folds ? null : content(view, data, sessionId, tab),
+              isSmall && !(folds && high !== undefined) ? null : content(view, data, sessionId, tab),
             ]),
             bar(view, data, sessionId, lit),
             // As high as both: the app tells nothing of a box of which it draws no part,
             // nor a second time of one that is as high as before, so each has its own key.
-            isSmall ? null : ruler(view, `tall-${moves}`, "y", tall),
+            isSmall ? null : ruler(view, `tall-${rulers.get("panel") ?? 0}`, "y", (size) => { if (size > BAR) sized("panel", size); }),
           ]),
         ]),
       ],
@@ -2038,7 +2574,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // A panel that goes from under the pointer does not say that it left.
     else if (!shows) halts.pointer = false;
     const theme = themeKey();
-    showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"), theme);
+    showsRun(shows && !small.Get() && tabOf(data, sessionId).items.some(({ sign }) => sign === "run"));
     const version = [sessionId, theme, open, small, marks, drafts, batches, changed]
       .map((each) => each?.Version?.() ?? each)
       .concat(Composer.Quotable())

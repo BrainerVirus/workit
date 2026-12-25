@@ -40,6 +40,27 @@ export const readAway = (env: Env = process.env): Away | null => {
   }
 };
 
+/** Calls `onChange` when somebody leaves or is back, in whatever folder they said it; null where nothing can be watched. */
+export const watchAway = (env: Env, onChange: () => void): { close: () => void } | null => {
+  try {
+    const file = awayFile(env);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    let last = JSON.stringify(readAway(env));
+    const watcher = fs.watch(path.dirname(file), { persistent: false }, (_event, name) => {
+      // Much else is written in that folder.
+      if (name !== null && !String(name).startsWith(path.basename(file))) return;
+      const now = JSON.stringify(readAway(env));
+      if (now === last) return;
+      last = now;
+      onChange();
+    });
+    watcher.on("error", () => watcher.close());
+    return { close: () => watcher.close() };
+  } catch {
+    return null;
+  }
+};
+
 const write = (file: string, value: object): void => {
   const temp = `${file}.${randomUUID()}.tmp`;
   fs.mkdirSync(path.dirname(file), { recursive: true });

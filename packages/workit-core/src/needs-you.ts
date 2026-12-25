@@ -48,6 +48,8 @@ export type OpenAsk = {
   /** The person does it by then: it comes back once, at `back`. */
   due?: string;
   back?: string;
+  /** A click of the person in a panel closed it, or left it to them: another click may take that back. */
+  clicked?: true;
   /** From an earlier version: more messages of the person alone may hide it. */
   aging?: true;
 };
@@ -269,6 +271,7 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
         saidAt: ask.back,
         settled: undefined,
         settledAt: undefined,
+        clicked: undefined,
         personWrote: false,
         turns: 0,
         ...(ask.passed === undefined ? {} : { passed: 0 }),
@@ -306,7 +309,10 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
       const closed = ask ?? expired.get(item) ?? theirs.get(item);
       if (row.how === "done") {
         const known = closed ?? settled.get(item);
-        if (known) done.set(item, { ...known, expiring: false });
+        if (known) {
+          const clicked = row.by === "click" ? true : undefined;
+          done.set(item, { ...known, expiring: false, settledAt: row.at, clicked });
+        }
       }
       if (row.how === "answered" && closed) answered.set(item, { ...closed, expiring: false });
       const known = closed ?? settled.get(item) ?? done.get(item);
@@ -325,6 +331,7 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
           settledAt: row.at,
           due,
           back,
+          clicked: row.by === "click" ? true : undefined,
         });
         done.delete(item);
       }
@@ -368,6 +375,7 @@ const track = (rows: readonly StoredRow[], now = Date.now()) => {
         ...(recommend ? { recommend } : {}),
         ...(piece ? { piece } : {}),
         ...(known?.back ? { due: known.due, back: known.back } : {}),
+        ...(text(row.back) ? { due: text(row.due), back: text(row.back) } : {}),
         via: viaOf(row.via),
         personWrote: false,
         expiring: false,
@@ -530,8 +538,25 @@ export const reopenedRow = (ask: OpenAsk) => ({
   via: ask.via,
   // One item and no whole list, which would hide what it lacks.
   by: "other",
+  ...(ask.back ? { due: ask.due, back: ask.back } : {}),
   ...(ask.passed === undefined ? {} : { once: true }),
 });
+
+/** The start of the next day (epoch ms), when nobody is up any more and nobody is yet. */
+const nextDay = (now: number): number => {
+  const day = new Date(now);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, 5).getTime();
+};
+
+/** The row of a click on "Later": what came back for its day comes back the next day, else it is left without one. */
+export const laterRow = (ask: Pick<OpenAsk, "item" | "session" | "back">, now = Date.now()) => {
+  const back = ask.back === undefined ? null : new Date(nextDay(now)).toISOString();
+  return {
+    ...settledRow(ask, "theirs"),
+    by: "click",
+    ...(back === null ? {} : { due: back, back }),
+  };
+};
 
 const DAY_MS = 86_400_000;
 
@@ -565,5 +590,7 @@ export const settleAsk = (
   cwd: string,
   actor: LedgerActor,
   ask: OpenAsk,
+  /** A click in a panel did it. */
+  by?: "click",
 ): LedgerResult<Record<string, unknown>> =>
-  appendObserved(cwd, { ...settledRow(ask, "done"), actor });
+  appendObserved(cwd, { ...settledRow(ask, "done"), ...(by ? { by } : {}), actor });

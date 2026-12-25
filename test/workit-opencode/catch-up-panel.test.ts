@@ -123,7 +123,7 @@ const itemsOf = (id: string, more: State = {}) =>
 
 test("Given a catch-up with one of everything, Then three tabs have it with counts, signs, times and what can be done with it", () => {
   const { away, title, tabs } = tabsOf();
-  expect(away).toBe("1 h 40 min away");
+  expect(away).toBe("Back after 1 h 40 min");
   expect(title).toStartWith("You were away 1 h 40 min. The agent worked");
   expect(tabs.map(({ name, count }) => [name, count])).toEqual([
     ["Needs you", "2"],
@@ -297,7 +297,7 @@ test("Given a merged pull request that a release has, Then the point shows the v
   });
 });
 
-test("Given more than a screen holds, Then the panel has each question whole, at most 30 a tab and 16 KB, and counts the rest", () => {
+test("Given more than a screen holds, Then the panel has each question whole, at most 30 a tab and 48 KB, and counts the rest", () => {
   const long = "a sentence that goes on about many things ".repeat(7).trim();
   const many = (count: number, text: string) => ({
     needsYou: Array.from({ length: count }, (_, at) => ({
@@ -313,11 +313,11 @@ test("Given more than a screen holds, Then the panel has each question whole, at
   expect(items).toHaveLength(30);
   expect(items.at(-1)).toMatchObject({ sign: "open", text: "16 more", quiet: true });
   const huge = tabsOf(many(45, "ñ".repeat(3000)));
-  expect(Buffer.byteLength(JSON.stringify(huge))).toBeLessThanOrEqual(16_000);
+  expect(Buffer.byteLength(JSON.stringify(huge))).toBeLessThanOrEqual(48_000);
   expect(huge.tabs[0].count).toBe("45");
   expect(huge.tabs[0].items.at(-1)!.text).toBe(`${45 - huge.tabs[0].items.length + 1} more`);
   // An undo command is never cut: too much of it is left out, or there is no panel and the line stays.
-  const undo = "x".repeat(20_000);
+  const undo = "x".repeat(50_000);
   const state = { ...FULL, decided: [{ ...FULL.decided[0], undo }] };
   expect(JSON.stringify(panelData(root, { state, locale: "en" }))).not.toContain("xx");
   const lone = { ...state, done: { ...FULL.done, merged: [], released: [] }, noted: [] };
@@ -414,7 +414,14 @@ test("Given Spanish or Portuguese, Then no word of the panel is English", () => 
   }
 });
 
-type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
+type Node = {
+  kind: string;
+  props: Record<string, any>;
+  children: Node[];
+  text?: string;
+  /** The pieces of a text that is only partly struck through. */
+  parts?: { text: string; strike?: boolean }[];
+};
 type Listener = (event: any) => void;
 
 type Said = { id: string; type: string; [more: string]: unknown };
@@ -510,23 +517,32 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     /** The field takes the keyboard. */
     focus: true,
     routed: "ses_a",
+    stepped: false,
   };
   /** What the server part answers; undefined: it is not there. */
-  const server = { answer: undefined as unknown, asked: [] as unknown[], read: [] as string[] };
+  const server = {
+    answer: undefined as unknown,
+    /** To a click that writes. */
+    mark: { saved: false } as unknown,
+    asked: [] as unknown[],
+    read: [] as string[],
+  };
   const session = conversationOf(saved);
   const editor = { text: "" };
   const hooks = { onFocus: undefined as (() => void) | undefined };
-  /** The popover that is open, as the app knows it, and how often the sign of what runs was painted. */
+  /** The popover that is open, as the app knows it, and how often a drawing had the sign of what runs. */
   const field = { open: false };
   let painted = 0;
   let drawn = 0;
   let time = 0;
   let timers: { at: number; fn: () => void }[] = [];
+  let frames: ((seconds: number) => void)[] = [];
   const task = {
     defer: (fn: () => void) => fn(),
     spawn: (fn: () => unknown) => void fn(),
-    /** The next frame comes after all that is animated. */
-    wait: async () => 1,
+    /** The next frame: at once and late, or when a test lets it come (`frame`). */
+    wait: () =>
+      is.stepped ? new Promise<number>((next) => frames.push(next)) : Promise.resolve(1),
     delay: (seconds: number, fn: () => void) => {
       const timer = { at: time + seconds, fn };
       timers.push(timer);
@@ -551,6 +567,7 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
       Connected: signal("connected"),
       RpcAsync: async (...args: unknown[]) => {
         server.asked.push(args);
+        if (args[1] === "mark") return { ok: true, json: { output: server.mark } };
         return server.answer === undefined
           ? { ok: false }
           : { ok: true, json: { output: server.answer } };
@@ -611,13 +628,7 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
       IsOpen: () => field.open,
     },
     Theme: { Current: () => ({ id: "oc-2" }), IsDark: () => false, Resolve: () => "#5c5c5cff" },
-    Images: {
-      CreateSurface: () => "picture",
-      UpdateRgba: () => {
-        painted += 1;
-        return true;
-      },
-    },
+    Tabs: { Open: note("tab") },
     Toast: { Info: note("toast") },
     System: {
       RandomId: () => `window-${++windowCount}`,
@@ -644,6 +655,7 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
       props: { ...props, strike: parts.every(({ strike }) => strike) },
       children: [],
       text: parts.map(({ text }) => text).join(""),
+      parts,
     }),
     hex: (color: string) => color,
     ...Object.fromEntries(
@@ -706,6 +718,7 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
       if (memo.get(key)?.version !== version) {
         drawn += 1;
         memo.set(key, { version, node: build() });
+        if (all(memo.get(key)!.node).some(({ props }) => props.key === "run")) painted += 1;
       }
       return memo.get(key)!.node;
     },
@@ -727,11 +740,20 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     set onFocus(fn: () => void) {
       hooks.onFocus = fn;
     },
-    /** How often the sign of what runs was painted, and how often the panel was built. */
+    /** How often a drawing had the sign of what runs, and how often the panel was built. */
     painted: () => painted,
     drawn: () => drawn,
     /** How many timers wait. */
     waits: () => timers.length,
+    /** One frame of a sixtieth of a second, with `stepped`; false: the part waits for none. */
+    async frame(sessionId = "ses_a"): Promise<boolean> {
+      const waiting = frames;
+      frames = [];
+      for (const next of waiting) next(1 / 60);
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+      draw(sessionId);
+      return waiting.length > 0;
+    },
     /** The clock goes on, and the session on the screen is drawn after each step. */
     pass(seconds: number, sessionId = "ses_a") {
       const end = time + seconds;
@@ -757,9 +779,15 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
   };
 };
 const all = (node: Node | null): Node[] => (node ? [node, ...node.children.flatMap(all)] : []);
+/** What goes: the text that was there before, and a row that is over. */
+const goes = ({ props }: Node): boolean =>
+  ["was", "last", "name"].includes(props.key) ||
+  (props.key?.startsWith("item-") && props.role === "none");
+const readable = (node: Node | null): Node[] =>
+  node && !goes(node) ? [node, ...node.children.flatMap(readable)] : [];
 /** What the person can read: not the unseen words that make the light's row as wide as the tabs. */
 const texts = (node: Node | null): string[] =>
-  !node || node.props.opacity === 0
+  !node || (node.props.opacity === 0 && !node.props.offset) || goes(node)
     ? []
     : [node.text ?? node.props.text ?? [], ...node.children.map(texts)].flat();
 const press = (node: Node | null, label: string): void =>
@@ -790,8 +818,10 @@ const small = (data: unknown = dataOf()): Host => big(data, { small: true });
 const shown = (host: Host): string => texts(host.draw("ses_a")).join(" | ");
 const go = (host: Host, key: string): void => keyed(host.draw("ses_a"), key).props.onPress();
 /** The next frames: what the part animates itself is over then. */
-const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
+const settle = async (host?: Host): Promise<void> => {
+  // What changed is seen once it is drawn, and moves from there.
+  host?.draw("ses_a");
+  for (let turn = 0; turn < 300; turn += 1) await Promise.resolve();
 };
 let changes = 0;
 /** What the server part tells: something changed in `ses_a`, or its turn is over. */
@@ -810,7 +840,7 @@ test("Given a message with a catch-up, Then its session shows the tab that matte
   expect(host.draw()).toBeNull();
   const text = shown(host);
   expect(text).toStartWith("Release 2.4.0? | yes, today | Agree | Reply | Change the lab password");
-  expect(text).toEndWith("Needs you | 2 | Now | 4 | What’s new | 5 | 1 h 40 min away");
+  expect(text).toEndWith("Needs you | 2 | Now | 4 | What’s new | 5 | Back after 1 h 40 min");
   host.message("ses_a", dataOf({ needsYou: [] }), "msg_x");
   expect(shown(host)).toBe(text);
   // The next absence, in which nothing needs the person.
@@ -972,7 +1002,13 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
   const code = readFileSync(path.join(PART, "init.js"), "utf8");
   expect(code.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/giu)).toBeNull();
   // The one color made here is the theme's own, cut to clear for a fade.
-  expect(code.match(/ui\.hex\([^)]*\)/gu)).toEqual(["ui.hex(color)", "ui.hex(`${color}00`)"]);
+  // Another is between two of the theme's, on the way from the one to the other.
+  // And the dots of what runs are its icon color, more or less clear.
+  expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual([
+    "ui.hex(`${color}${a",
+    "ui.hex(`#${mixed.ma",
+    "ui.hex(color), ui.h",
+  ]);
   for (const icon of readdirSync(path.join(PART, "icons")))
     expect(readFileSync(path.join(PART, "icons", icon), "utf8")).not.toMatch(
       /(?:fill|stroke)="(?!currentColor|none)/u,
@@ -985,6 +1021,7 @@ test("Given the part's files, Then no color in them is fixed: all are names of t
     for (const { kind, props } of all(host.draw("ses_a"))) {
       const shapes = (props.shapes ?? []) as { fill?: string; stroke?: string }[];
       const { fill, border, hover, press: down, color, hoverGroupColor } = props;
+      if (props.key === "run") continue;
       const used = [fill, border, hover, down, color, hoverGroupColor].concat(
         shapes.flatMap((shape) => [shape.fill, shape.stroke]),
       );
@@ -1064,6 +1101,7 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   ]);
   const struck = () =>
     all(host.draw("ses_a")).flatMap((node) => (node.props.strike ? node.text : []));
+  await settle(host);
   expect(struck()).toEqual(["Release 2.4.0?"]);
   // It counts no more, and the small bar leaves it out.
   expect(shown(host)).toContain("Needs you | 1 |");
@@ -1076,10 +1114,13 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   // Taken back, its card leaves the message.
   press(host.draw("ses_a"), "Take back");
   expect(host.did.splice(0)).toEqual([["take out", "card-1"]]);
+  await settle(host);
   expect(struck()).toEqual([]);
   expect(shown(host)).toContain("Needs you | 2 |");
   press(host.draw("ses_a"), "Agree");
   void host.fire("submitted", { sessionId: "ses_b" });
+  host.draw("ses_a");
+  await settle();
   expect(struck()).toEqual(["Release 2.4.0?"]);
   void host.fire("submitted", { sessionId: "ses_a" });
   expect(shown(host)).toStartWith("Change the lab password");
@@ -1395,12 +1436,8 @@ test("Given a word longer than the row, an address say, Then it has places to br
   expect(JSON.stringify(host.did)).not.toContain("\u200B");
   expect(shown(big())).not.toContain("\u200B");
   const usual = all(big().draw("ses_a"));
-  // As wide as its row, or it would not break at all.
-  expect(usual.find((node) => node.text === "Release 2.4.0?")!.props).toMatchObject({
-    w: "full",
-    wrap: true,
-  });
-  expect(usual.find((node) => node.text === "Release 2.4.0?")!.props.selectable).toBe(true);
+  const words = usual.find((node) => node.text === "Release 2.4.0?" && node.props.key === "text")!;
+  expect(words.props).toMatchObject({ w: "full", selectable: true });
   expect(usual.some(({ props }) => props.label === "Copy")).toBe(false);
 });
 
@@ -1444,7 +1481,7 @@ const card = (text: string) => ["note", { title: "Your reply · Workit", text }]
 const FOCUS = ["focus the message box"];
 /** The sign of an item: which of the app's own it is, by its color and what fills its ring. */
 const signIn = (host: Host, item = ASK): string => {
-  const [{ stroke }, ...fills] = all(keyed(host.draw("ses_a"), `item-${item}`)).find(
+  const [{ stroke }, ...fills] = readable(keyed(host.draw("ses_a"), `item-${item}`)).find(
     ({ kind }) => kind === "canvas",
   )!.props.shapes as { stroke?: string }[];
   return `${stroke} ${fills.length}`;
@@ -1523,7 +1560,7 @@ test("Given a reply in the message, Then the row has the person's words and no A
   expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
   expect(signIn(host)).toBe(OPEN);
   press(host.draw("ses_a"), "Agree");
-  await settle();
+  await settle(host);
   expect([signIn(host), host.is.cards]).toEqual([FULL_SIGN, ["card-3"]]);
 });
 
@@ -2228,11 +2265,17 @@ const world = async (seed: number, first: number[] = []) => {
     via: "list",
   }));
   let list = asks;
-  const data = () => dataOf({ ...NONE, needsYou: list });
+  const [helper] = FULL.running as unknown as Record<string, unknown>[];
+  const running = [{ ...helper, helper: "ses_child" }];
+  /** Back for its day, so its row has Done and Later. */
+  let isDue = false;
+  const due = () => (isDue ? { session: "ses_a", due: ago(-60) } : {});
+  const data = () =>
+    panelOf({ ...NONE, needsYou: list.map((each) => ({ ...each, ...due() })), running });
   type Sent = { id: string; cards: string[]; typed: string };
   const queue: Sent[] = [];
   const past: Sent[] = [];
-  let [words, messages] = [0, 0];
+  let [words, messages, pressed] = [0, 0, 0];
   /** The questions that a press gave a second answer. */
   let added: string[] = [];
   const doubles = (): string[] => {
@@ -2311,6 +2354,15 @@ const world = async (seed: number, first: number[] = []) => {
       cards: cards.map(() => `back-${++messages}`),
     });
     host.is.cards.forEach((id, at) => (host.is.notes[id] = cards[at]));
+  };
+  /** Another page and back: the app gives the cards new ids. */
+  const leaveTo = async (host: Host, route: object): Promise<void> => {
+    await host.fire("route", route);
+    for (const [at, id] of host.is.cards.entries()) {
+      host.is.notes[`moved-${++messages}`] = host.is.notes[id];
+      host.is.cards[at] = `moved-${messages}`;
+    }
+    await host.fire("route", { kind: "session", sessionId: "ses_a" });
   };
   const ways: ((host: Host, item: string) => unknown)[] = [
     async (host, item) => (await pressIn(host, "Reply", item)) || pressIn(host, "Edit", item),
@@ -2415,13 +2467,52 @@ const world = async (seed: number, first: number[] = []) => {
       tab?.props.onPress();
     },
     (host) => host.draw("ses_a") && go(host, "size"),
+    (host) => leaveTo(host, { kind: "home" }),
     async (host) => {
-      await host.fire("route", { kind: "home" });
-      for (const [at, id] of host.is.cards.entries()) {
-        host.is.notes[`moved-${++messages}`] = host.is.notes[id];
-        host.is.cards[at] = `moved-${messages}`;
+      // A helper's chat, and back.
+      await free(host);
+      keyed(host.draw("ses_a"), "tab-now").props.onPress();
+      keyed(host.draw("ses_a"), "item-r1")?.props.onPress();
+      if (host.did.at(-1)?.[0] !== "tab") return;
+      await leaveTo(host, { kind: "session", sessionId: "ses_child" });
+    },
+    async (host, item) => {
+      // Show more, or Show less.
+      if (!keyed(host.draw("ses_a"), `item-${item}`)) return;
+      cutIn(host, item, 300);
+      await free(host);
+      keyed(host.draw("ses_a"), `more-${item}`)?.props.onPress();
+    },
+    async () => {
+      // One question more or less, while what moved before still moves.
+      list = list.length > 1 ? list.slice(roll(2), 1 + roll(2)) : asks;
+      await everywhere((host) => {
+        host.server.answer = data();
+        return change(host, [], ++messages + 1000);
+      });
+    },
+    async (host, item) => {
+      // Done or Later, and perhaps that was wrong.
+      const renewed = async () => {
+        await everywhere((each) => {
+          each.server.answer = data();
+          return change(each, [], ++messages + 1000);
+        });
+        await rest();
+      };
+      isDue = true;
+      await renewed();
+      host.server.mark = { saved: true };
+      const isPressed = await pressIn(host, roll(2) ? "Done" : "Later", item);
+      if (isPressed) {
+        list = list.filter((each) => each.item !== item);
+        await rest();
+        pressed += 1;
+        if (roll(2) && (await pressIn(host, "Take back", item)))
+          list = asks.filter((each) => each.item === item || list.includes(each));
       }
-      await host.fire("route", { kind: "session", sessionId: "ses_a" });
+      isDue = false;
+      await renewed();
     },
     (host) => host.fire("connected", true),
     // Stop: the run is over, and what waits in the queue goes on waiting.
@@ -2463,6 +2554,8 @@ const world = async (seed: number, first: number[] = []) => {
     },
   ];
   return {
+    /** How often Done or Later was pressed. */
+    pressed: () => pressed,
     step: async (): Promise<number> => {
       // Answers, messages and undos more often than the rest.
       const given = first.shift();
@@ -2523,17 +2616,20 @@ const world = async (seed: number, first: number[] = []) => {
   };
 };
 
-const play = async (seed: number, first?: number[]): Promise<void> => {
+const play = async (seed: number, first?: number[]): Promise<number> => {
   const run = await world(seed, first);
   const steps: number[] = [];
   for (let step = 0; step < 40; step += 1) {
     steps.push(await run.step());
     expect(run.faults(), `seed ${seed}: ${steps.join(" ")}`).toEqual([]);
   }
+  return run.pressed();
 };
 
 test("Given any order of what can happen in two windows, Then each typed word is in a field, kept with its question or in a message, and no question has two answers on their way", async () => {
-  for (let seed = 1; seed < 13; seed += 1) await play(seed);
+  let pressed = 0;
+  for (let seed = 1; seed < 13; seed += 1) pressed += await play(seed);
+  expect(pressed).toBeGreaterThan(0);
 });
 
 test("Given the way of seed 97 (reply, sent, read, undone, sent again, out of the queue), Then no word is lost, whatever comes after it", async () => {
@@ -2717,6 +2813,8 @@ const rest = async (host: Host): Promise<number[]> => {
   return [host.waits(), ...after.map((count, at) => count - before[at])];
 };
 
+const MORE = [{ item: "c9b2c3d4e5f6", text: "A third one?", via: "list" }, ...FULL.needsYou];
+
 test("Given any change, When it is over, Then no timer waits and nothing is drawn or asked", async () => {
   const quiet = dataOf({ running: [] });
   const ways: Record<string, (host: Host) => unknown> = {
@@ -2728,6 +2826,13 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
     "taken back": (host) => {
       press(host.draw("ses_a"), "Agree");
       press(host.draw("ses_a"), "Take back");
+    },
+    "a row that comes": (host) => turn(host, dataOf({ running: [], needsYou: MORE })),
+    "a row that goes": (host) => turn(host, dataOf({ running: [], needsYou: [] })),
+    folded: (host) => go(host, "size"),
+    "folded and opened": (host) => {
+      go(host, "size");
+      go(host, "size");
     },
     "a reply": (host) => reply(host, "no"),
     "a reply that was sent": (host) => {
@@ -2742,6 +2847,9 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
   };
   for (const [name, way] of Object.entries(ways)) {
     const host = big(quiet);
+    // One text alone stands when it is small: with more of them the next one is a change.
+    host.is.reduced = false;
+    if (name === "folded") void host.fire("window-active", false);
     host.server.answer = quiet;
     host.pass(1);
     await way(host);
@@ -2750,13 +2858,13 @@ test("Given any change, When it is over, Then no timer waits and nothing is draw
   }
 });
 
-test("Given something that runs, Then its sign moves with one timer and without a new drawing as long as it can be seen, and rests small, hidden, inactive, on another tab or page and with reduced motion", async () => {
+test("Given something that runs, Then its sign moves with one timer and a few drawings a second as long as it can be seen, and rests small, hidden, inactive, on another tab or page and with reduced motion", async () => {
   const host = big(dataOf({ needsYou: [] }));
   const moves = async (): Promise<boolean> => (await rest(host))[3] > 0;
   host.server.answer = dataOf({ needsYou: [] });
   host.pass(3);
   const [waits, drawn, asked, painted] = await rest(host);
-  expect([waits, drawn, asked]).toEqual([1, 0, 0]);
+  expect([waits, drawn, asked]).toEqual([1, painted, 0]);
   // Two rows run; few steps a second for both.
   expect(painted).toBeGreaterThan(20);
   expect(painted).toBeLessThan(60);
@@ -2793,31 +2901,624 @@ test("Given something that runs, Then its sign moves with one timer and without 
   expect(await moves()).toBe(false);
 });
 
-test("Given another tab, Then its content is there from the first frame without a fade, and no transition holds the light any more when the tabs over it are lowered", async () => {
-  const host = big();
-  host.pass(1);
-  for (const tab of ["now", "news", "needs", "news"]) {
-    go(host, `tab-${tab}`);
-    /** How the light is drawn, step by step: raised or not, and which one it is. */
-    const seen: string[] = [];
-    for (let step = 0; step < 8; step += 1) {
-      const nodes = all(host.draw("ses_a"));
-      const view = keyed(host.draw("ses_a"), `view-${tab}`).props;
-      expect([view.enter, view.exit].join()).not.toContain("fade");
-      const light = nodes.find(({ props }) => props.key === "light" || props.key === "still")!;
-      const under = keyed(host.draw("ses_a"), `under-${tab}`);
-      expect(all(under)).toContain(light);
-      const now = `${nodes.some(({ props }) => props.raise) ? "raised" : "lowered"} ${light.props.matched ? "moves" : "still"}`;
-      if (seen.at(-1) !== now) seen.push(now);
-      host.pass(0.1);
-      // The frame after it.
-      const next = all(host.draw("ses_a"));
-      const free = next.find(({ props }) => props.key === "still");
-      if (free) seen.push(`${next.some(({ props }) => props.raise) ? "raised" : "lowered"} still`);
-      await settle();
+/** The app tells the size of what a ruler lies in; it does so once for each ruler. */
+const toldTo = new WeakMap<Host, Set<string>>();
+const tellSizes = (host: Host, high: (key: string) => number): void => {
+  const known = toldTo.get(host) ?? new Set<string>();
+  toldTo.set(host, known);
+  const visit = (node: Node, where: string): void => {
+    const trail = `${where}/${node.props.key ?? ""}`;
+    const isRuler = node.props.onScroll && node.props.opacity === 0 && node.props.pin;
+    if (isRuler && !known.has(trail)) {
+      known.add(trail);
+      const size = high(trail);
+      node.props.onScroll({ maxX: 4000 - size, maxY: 4000 - size });
     }
-    expect(seen).toEqual(["raised moves", "raised still", "lowered moves"]);
+    for (const child of node.children) visit(child, trail);
+  };
+  visit(host.draw("ses_a")!, "");
+};
+/** Tabs of 100, rows of 49, numbers of 14. */
+const sizeOf = (trail: string): number =>
+  /under-/u.test(trail) ? (/wide-\d/u.test(trail) ? 14 : 100) : /item-/u.test(trail) ? 49 : 200;
+/** A panel whose frames come one by one, with the sizes that the app would tell. */
+const stepped = async (data: unknown = dataOf(), saved: Saved = {}): Promise<Host> => {
+  const host = big(data, saved);
+  tellSizes(host, sizeOf);
+  await settle();
+  host.pass(1);
+  host.is.stepped = true;
+  return host;
+};
+/** Every frame until nothing moves any more: what `look` finds in each, the first one too. */
+const film = async <T>(host: Host, look: () => T): Promise<T[]> => {
+  const found: T[] = [];
+  for (let nth = 0; nth < 200; nth += 1) {
+    tellSizes(host, sizeOf);
+    found.push(look());
+    if (!(await host.frame()) && nth > 0) return found;
   }
+  throw new Error("it never ends");
+};
+const isRising = (values: number[]): boolean =>
+  values.every((value, at) => at === 0 || value >= values[at - 1]);
+
+test("Given another tab, Then the light stretches on its way, its front edge ahead, and in every frame each tab's word is there with nothing over it", async () => {
+  const host = await stepped();
+  for (const [tab, from, to] of [
+    ["news", 0, 200],
+    ["needs", 200, 0],
+  ] as const) {
+    go(host, `tab-${tab}`);
+    const frames = await film(host, (): [number, number] | undefined => {
+      const tabs = keyed(host.draw("ses_a"), "tabs");
+      const light = all(tabs).find(({ props }) => props.key === "moving");
+      // The words come after the light, so they are drawn over it.
+      expect(tabs.children.at(-1)!.props.key).toBe("over");
+      expect(texts(tabs)).toEqual(["Needs you", "2", "Now", "4", "What’s new", "5"]);
+      for (const { props } of all(tabs))
+        expect([props.matched, props.raise]).toEqual([undefined, undefined]);
+      return light && ([light.props.pin.left, light.props.w] as [number, number]);
+    });
+    const moves = frames.filter((each) => each !== undefined);
+    expect(moves.length).toBeGreaterThan(15);
+    expect(moves[0]).toEqual([from, 100]);
+    expect(Math.max(...moves.map(([, wide]) => wide))).toBeGreaterThan(150);
+    const front = moves.map(([left, wide]) => (to > from ? left + wide - 100 : left));
+    const back = moves.map(([left, wide]) => (to > from ? left : left + wide - 100));
+    const gone = (at: number) => Math.abs(at - from);
+    expect(front.slice(1, 12).every((edge, at) => gone(edge) > gone(back[at + 1]))).toBe(true);
+    // At rest it lies in the tab itself.
+    expect(
+      all(keyed(host.draw("ses_a"), `under-${tab}`)).some(({ props }) => props.key === "light"),
+    ).toBe(true);
+  }
+});
+
+test("Given another tab, Then the old content is gone at once and the new one can be read from its first frame, comes from the side of its tab, and the height glides", async () => {
+  const host = await stepped();
+  for (const [tab, first, side] of [
+    ["now", "installer: tests", 1],
+    ["needs", "Release 2.4.0?", -1],
+  ] as const) {
+    go(host, `tab-${tab}`);
+    const frames = await film(host, () => {
+      const row = all(host.draw("ses_a")).find(({ props }) => props.key?.startsWith("slot-"))!;
+      expect(shown(host)).toStartWith(first);
+      return { x: row.props.offset?.x ?? 0, seen: row.props.opacity ?? 1 };
+    });
+    expect(frames[0]).toEqual({ x: 18 * side, seen: 0.6 });
+    expect(isRising(frames.map(({ x }) => -x * side))).toBe(true);
+    expect(isRising(frames.map(({ seen }) => seen))).toBe(true);
+    expect(frames.at(-1)).toEqual({ x: 0, seen: 1 });
+  }
+});
+
+test("Given a refresh, When a question comes, Then its row makes its room little by little and is lit for a moment; when it goes, it fades where it was and the gap closes", async () => {
+  const host = await stepped();
+  const slot = () => keyed(host.draw("ses_a"), "slot-c9b2c3d4e5f6");
+  const lit = () => slot() && all(slot()).some(({ props }) => props.key === "new");
+  await turn(host, dataOf({ needsYou: MORE }));
+  const comes = await film(host, () => slot().props.h as number | undefined);
+  expect(comes[0]).toBe(0);
+  expect(isRising(comes.filter((high) => high !== undefined))).toBe(true);
+  expect(comes.length).toBeGreaterThan(20);
+  expect(comes.at(-1)).toBeUndefined();
+  expect(lit()).toBe(true);
+  host.pass(1);
+  expect(lit()).toBe(false);
+  // The others were there and are not lit.
+  await turn(host, dataOf());
+  const going = await film(host, () => {
+    const row = slot();
+    return row && [row.props.h, row.children[0].props.opacity, row.children[0].props.pin.bottom];
+  });
+  const there = going.filter(Boolean);
+  expect(there[0]).toEqual([49, 1, 0]);
+  expect(isRising(there.map(([high]) => -high))).toBe(true);
+  expect(there.at(-1)![1]).toBe(0);
+  expect(going.at(-1)).toBeUndefined();
+  expect(shown(host)).toStartWith("Release 2.4.0?");
+});
+
+test("Given a row whose field is open, When a refresh has it no more, Then it stays with its field until that is closed, and goes then", async () => {
+  const host = await stepped();
+  go(host, `reply-${ASK}`);
+  host.editor.text = "half a sentence";
+  await turn(host, dataOf({ needsYou: FULL.needsYou.slice(1) }));
+  await film(host, () => 0);
+  expect(shown(host)).toStartWith("Release 2.4.0?");
+  expect([host.field.open, host.editor.text]).toEqual([true, "half a sentence"]);
+  // In its place: it does not go up the list under the person's hands.
+  const order = () =>
+    all(host.draw("ses_a")).flatMap(({ props }) => (props.role === "listitem" ? [props.key] : []));
+  const second = await stepped();
+  go(second, "reply-b1b2c3d4e5f6");
+  second.editor.text = "half a sentence";
+  await turn(second, dataOf({ needsYou: FULL.needsYou.slice(0, 1) }));
+  await film(second, () => 0);
+  expect(shown(second)).toMatch(/^Release 2\.4\.0\? .*Change the lab password \| Already/u);
+  // Closed with words in it, the row stays with them; without any it goes.
+  host.field.open = false;
+  host.draw("ses_a");
+  await film(host, () => 0);
+  expect(shown(host)).toStartWith("Release 2.4.0? | Already answered elsewhere");
+  go(host, `reply-${ASK}`);
+  expect(host.editor.text).toBe("half a sentence");
+  host.draw("ses_a");
+  host.editor.text = "";
+  host.field.open = false;
+  host.draw("ses_a");
+  await film(host, () => 0);
+  expect(order()).toEqual(["item-b1b2c3d4e5f6"]);
+});
+
+test("Given a number beside a tab, When it changes, Then the old one leaves upwards for more and downwards for less, and the new one is lit for a moment", async () => {
+  const host = await stepped();
+  const number = () =>
+    all(keyed(host.draw("ses_a"), "tab-needs")).find(({ props }) => props.key === "number")!;
+  for (const [more, count, way] of [
+    [{ needsYou: MORE }, "3", -1],
+    [{}, "2", 1],
+  ] as const) {
+    await turn(host, dataOf(more));
+    const frames = await film(host, () =>
+      number().children.map(({ props }) => props.offset?.y ?? 0),
+    );
+    const old = frames.filter((each) => each.length > 1).map(([y]) => y * way);
+    expect(old.length).toBeGreaterThan(10);
+    expect(Math.max(...old)).toBeGreaterThan(14);
+    expect(frames[0][1] * way).toBe(-16);
+    const [now] = number().children;
+    expect([now.children[0].text, now.children[0].props.color]).toEqual([count, "text-chrome"]);
+    host.pass(1);
+    expect(number().children[0].children[0].props.color).toBe("text-muted");
+  }
+});
+
+test("Given a question, When the person agrees and takes it back, Then the ring, the line through the words and the buttons go over into the new state in place", async () => {
+  const host = await stepped();
+  const row = () => keyed(host.draw("ses_a"), `item-${ASK}`);
+  const struck = (): number => {
+    const words = all(row()).find(({ props }) => props.key === "over");
+    return words
+      ? words.parts!.reduce((sum, { text, strike }) => sum + (strike ? text.length : 0), 0)
+      : 0;
+  };
+  const cell = () => all(row()).find(({ props }) => props.key === "cell-last")!.props;
+  press(host.draw("ses_a"), "Agree");
+  const agreed = await film(host, () => ({ line: struck(), button: cell().opacity ?? 1 }));
+  expect(isRising(agreed.map(({ line }) => line))).toBe(true);
+  expect(new Set(agreed.map(({ line }) => line)).size).toBeGreaterThan(8);
+  expect(agreed.at(-1)).toEqual({ line: "Release 2.4.0?".length, button: 1 });
+  expect(agreed[0].button).toBe(0);
+  press(host.draw("ses_a"), "Take back");
+  const back = await film(host, struck);
+  expect(isRising(back.map((line) => -line))).toBe(true);
+  expect([back[0], back.at(-1)]).toEqual(["Release 2.4.0?".length, 0]);
+});
+
+test("Given the small bar, Then the next text comes from below within a tab and from the side for another one, the light with it, and at the end it goes to what it rests on", async () => {
+  const host = await stepped(SHORT(), { small: true });
+  const ways: string[] = [];
+  let before = rolls(host)[0];
+  for (let nth = 0; nth < 5; nth += 1) {
+    host.pass(4);
+    const text = keyed(host.draw("ses_a"), "roll").children.find(({ props }) =>
+      props.key?.startsWith("text"),
+    )!;
+    const { x, y } = text.props.offset;
+    const [tab] = rolls(host);
+    const isLit = all(host.draw("ses_a")).some(({ props }) => props.key === "moving");
+    expect(isLit).toBe(tab !== before);
+    ways.push(`${before} ${tab} ${x} ${y}`);
+    before = tab;
+    await film(host, () => 0);
+  }
+  const round = [
+    "needs now 30 0",
+    "now news 30 0",
+    "news news 0 14",
+    "news news 0 14",
+    "news needs -30 0",
+  ];
+  expect(ways).toEqual(round);
+});
+
+test("Given reduced motion, Then no frame is asked for, whatever changes", async () => {
+  const host = await stepped();
+  host.is.reduced = true;
+  void host.fire("reduced", true);
+  await host.frame();
+  const ways = [
+    () => go(host, "tab-now"),
+    () => turn(host, dataOf({ needsYou: MORE })),
+    () => go(host, "tab-needs"),
+    () => press(host.draw("ses_a"), "Agree"),
+    () => press(host.draw("ses_a"), "Take back"),
+    () => turn(host, dataOf()),
+    () => go(host, "size"),
+    () => go(host, "size"),
+  ];
+  for (const way of ways) {
+    await way();
+    host.draw("ses_a");
+    expect(await host.frame()).toBe(false);
+    for (const { props } of all(host.draw("ses_a")).filter((node) => !goes(node)))
+      if (props.key !== "gone")
+        expect([props.offset, props.scale, props.loop]).toEqual([undefined, undefined, undefined]);
+  }
+});
+
+/** The app says that the texts of `item` do not fit on their line, or do again. */
+const cutIn = (host: Host, item: string, over: number): void => {
+  for (const node of all(keyed(host.draw("ses_a"), `item-${item}`)))
+    if (node.props.key === "fits") node.props.onScroll({ maxX: over });
+};
+const linesIn = (host: Host, item: string) =>
+  readable(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ text, props }) =>
+    text && ["text", "over", undefined].includes(props.key) && props.w === "full"
+      ? [props.truncate === true ? "one line" : "whole"]
+      : [],
+  );
+
+test("Given texts longer than their line, in any tab, Then each is one line with Show more only where something is cut; it opens in place, stays open over a refresh, and is closed after a restart", async () => {
+  const text = "Which color for the chart, ".repeat(9).trim();
+  const long = { needsYou: [{ ...FULL.needsYou[0], text, recommend: text.slice(0, 150) }] };
+  const saved = {};
+  const host = big(dataOf(long), saved);
+  expect([shown(host).includes("Show more"), linesIn(host, ASK)]).toEqual([
+    false,
+    ["one line", "one line"],
+  ]);
+  cutIn(host, ASK, 300);
+  expect(shown(host)).toContain("Show more");
+  go(host, `more-${ASK}`);
+  // The whole text is in the data.
+  expect(shown(host)).toStartWith(`${text} | ${text.slice(0, 150)} | Show less | Agree`);
+  expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
+  await turn(host, dataOf({ ...long, running: [] }));
+  await settle(host);
+  expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
+  go(host, `more-${ASK}`);
+  expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
+  // A window that is wide enough needs no button.
+  cutIn(host, ASK, 0);
+  expect(shown(host)).not.toContain("Show more");
+  go(host, `size`);
+  go(host, `size`);
+  cutIn(host, ASK, 300);
+  go(host, `more-${ASK}`);
+  const again = big(dataOf(long), saved);
+  expect(linesIn(again, ASK)).toEqual(["one line", "one line"]);
+  // In another tab too.
+  const { workitCatchUp: more } = dataOf(long);
+  more.tabs[1].items[0].text = text;
+  const other = big({ workitCatchUp: more });
+  go(other, "tab-now");
+  cutIn(other, "r1", 9);
+  go(other, "more-r1");
+  expect(linesIn(other, "r1")).toEqual(["whole"]);
+});
+
+test("Given a row that gets longer, Then its head and its buttons stay where they are, and the new lines come out behind a clean edge", async () => {
+  const host = await stepped();
+  const slot = () => keyed(host.draw("ses_a"), `slot-${ASK}`);
+  const buttons = () => keyed(slot(), "does").props;
+  const before = buttons();
+  cutIn(host, ASK, 300);
+  go(host, `more-${ASK}`);
+  const frames: (number | undefined)[] = [];
+  host.draw("ses_a");
+  frames.push(slot().props.h);
+  tellSizes(host, () => 97);
+  for (let nth = 0; nth < 60 && slot().props.h !== undefined; nth += 1) {
+    expect(slot().props.clip).toBe(true);
+    expect(slot().children[0].props.pin.top).toBe(0);
+    await host.frame();
+    frames.push(slot().props.h);
+  }
+  expect(frames[0]).toBe(49);
+  expect(isRising(frames.filter((high) => high !== undefined))).toBe(true);
+  expect(frames.at(-1)).toBeUndefined();
+  expect(buttons()).toEqual(before);
+  // Closed again, the long text stays until the edge is over it.
+  go(host, `more-${ASK}`);
+  const back: [number | undefined, string[]][] = [];
+  for (let nth = 0; nth < 60 && (nth === 0 || slot().props.h !== undefined); nth += 1) {
+    back.push([slot().props.h, linesIn(host, ASK)]);
+    tellSizes(host, () => 49);
+    await host.frame();
+  }
+  expect(back[0]).toEqual([97, ["whole", "whole"]]);
+  expect(isRising(back.map(([high]) => -(high ?? 49)))).toBe(true);
+  expect(back.filter(([high]) => high! > 50).every(([, lines]) => lines[0] === "whole")).toBe(true);
+  expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
+});
+
+test("Given a helper at work, When its row is pressed, Then its chat opens; a row without a chat does nothing and does not light up", () => {
+  const [first, second] = FULL.running as unknown as Record<string, unknown>[];
+  const host = big(dataOf({ needsYou: [], running: [{ ...first, helper: "ses_child" }, second] }));
+  const row = (id: string) => keyed(host.draw("ses_a"), `item-${id}`);
+  expect(row("r1").props).toMatchObject({ hover: "surface-hover", cursor: "pointer" });
+  // The keyboard stops at its arrow: a row that took it would keep it from the buttons inside.
+  expect(row("r1").props.focusable).toBeUndefined();
+  expect(keyed(row("r1"), "opens-r1").props).toMatchObject({
+    role: "button",
+    focusable: true,
+    label: "installer: tests. Open its chat",
+  });
+  keyed(row("r1"), "opens-r1").props.onPress();
+  expect(host.did.splice(0)).toEqual([["tab", { sessionId: "ses_child" }]]);
+  expect(all(row("r1")).some(({ props }) => props.name === "go")).toBe(true);
+  row("r1").props.onPress();
+  expect(host.did).toEqual([["tab", { sessionId: "ses_child" }]]);
+  expect([row("r2").props.hover, row("r2").props.onPress]).toEqual([undefined, undefined]);
+  expect(keyed(row("r2"), "opens-r2")).toBeUndefined();
+  expect(all(row("r2")).some(({ props }) => props.name === "go")).toBe(false);
+});
+
+const EARLIER = [
+  {
+    item: "e1b2c3d4e5f6",
+    text: "Which font?",
+    recommend: "Inter",
+    via: "list",
+    answered: true,
+    at: ago(300),
+    session: "ses_a",
+  },
+  {
+    item: "e2b2c3d4e5f6",
+    text: "a piece of a sentence?",
+    via: "text",
+    answered: true,
+    at: ago(200),
+    session: "ses_a",
+  },
+  {
+    item: "e3b2c3d4e5f6",
+    text: "Which port?",
+    via: "tool",
+    answered: true,
+    at: ago(100),
+    session: "ses_a",
+  },
+  { item: "e4b2c3d4e5f6", text: "Which guess?", via: "text", at: ago(90), session: "ses_a" },
+];
+const panelOf = (more: State) =>
+  panelData(root, { state: { ...FULL, ...more } as CatchUp, locale: "en", here: "ses_a" })!;
+
+test("Given questions that the agent did not ask again, Then a press unfolds only those it had listed, the newest first, with a button that opens one again and one that ends it", async () => {
+  const host = big(panelOf({ needsYou: [], expired: EARLIER }));
+  go(host, "tab-needs");
+  const hidden = () => keyed(host.draw("ses_a"), "item-hidden").props;
+  expect(shown(host)).toStartWith(
+    "Nothing needs you | 2 earlier questions, not asked again | Needs you",
+  );
+  expect(hidden().hover).toBe("surface-hover");
+  hidden().onPress();
+  await settle(host);
+  expect(shown(host)).toMatch(
+    /^Nothing needs you \| 2 earlier questions, not asked again \| Which port\? \| Still open \| Done \| [\d: -]+ \| Which font\? \| Inter \| Still open \| Done \| [\d: -]+ \| Needs you \| Now/u,
+  );
+  expect(buttonsIn(host, "earlier-e3b2c3d4e5f6")).toEqual(["raised Still open", "plain Done"]);
+  // It stays unfolded over a refresh, and is not lit.
+  await turn(host, panelOf({ needsYou: [], expired: EARLIER, running: [] }));
+  expect(shown(host)).toContain("Which font?");
+  expect(all(host.draw("ses_a")).some(({ props }) => props.key === "new")).toBe(false);
+  // Nothing writes but the press, and once.
+  expect(host.server.asked.filter((call) => (call as unknown[])[1] === "mark")).toEqual([]);
+  host.server.mark = { saved: true };
+  host.server.answer = panelOf({
+    needsYou: [{ ...EARLIER[2], answered: undefined }],
+    expired: EARLIER.slice(0, 1),
+    running: [],
+  });
+  press(keyed(host.draw("ses_a"), "item-earlier-e3b2c3d4e5f6"), "Still open");
+  press(keyed(host.draw("ses_a"), "item-earlier-e3b2c3d4e5f6"), "Still open");
+  await settle(host);
+  expect(host.server.asked.filter((call) => (call as unknown[])[1] === "mark")).toEqual([
+    [
+      "workit",
+      "mark",
+      { sessionID: "ses_a", item: "e3b2c3d4e5f6", how: "open" },
+      { directory: "/work" },
+    ],
+  ]);
+  expect(shown(host)).toStartWith("Which port? | Reply | 1 earlier question, not asked again");
+  expect(host.did).toEqual([]);
+  // Not saved: the person hears it, and the row stays.
+  host.server.mark = { saved: false };
+  press(keyed(host.draw("ses_a"), "item-earlier-e1b2c3d4e5f6"), "Done");
+  await settle(host);
+  expect(host.did).toEqual([["toast", "Workit could not save that. Nothing changed."]]);
+  expect(shown(host)).toContain("Which font?");
+});
+
+test("Given rows that a press unfolds and folds, Then one edge goes over all of them, so that in no frame two lie over each other, and none fades or is lit", async () => {
+  const host = await stepped(panelOf({ needsYou: [], expired: EARLIER }));
+  go(host, "tab-needs");
+  await film(host, () => 0);
+  const inside = ["earlier-e3b2c3d4e5f6", "earlier-e1b2c3d4e5f6"];
+  const rows = () => inside.map((id) => keyed(host.draw("ses_a"), `slot-${id}`)).filter(Boolean);
+  const heights = () =>
+    rows().map(({ props, children }) => {
+      if (props.h === undefined) return 49;
+      const [row] = children;
+      expect([props.clip, row.props.pin.top, row.props.opacity]).toEqual([true, 0, undefined]);
+      return props.h as number;
+    });
+  /** The second one shows only when the first is there as a whole. */
+  const inOrder = ([first, second]: number[]) =>
+    first === undefined || second === 0 || first === 49;
+  for (const way of [1, -1]) {
+    keyed(host.draw("ses_a"), "item-hidden").props.onPress();
+    const frames = await film(host, heights);
+    expect(frames.every(inOrder)).toBe(true);
+    const sums = frames.map((each) => way * each.reduce((sum, high) => sum + high, 0));
+    expect([isRising(sums), new Set(sums).size > 15]).toEqual([true, true]);
+    expect(rows()).toHaveLength(way > 0 ? 2 : 0);
+  }
+});
+
+test("Given a wrong Done, or Later, Then the row stays in its place, struck through, with Take back, which writes the reopening; the person's next message or another session ends that", async () => {
+  const [font, , port] = EARLIER;
+  const own = { ...FULL.needsYou[0], session: "ses_a", due: ago(-60) };
+  const marks = (host: Host) =>
+    host.server.asked.flatMap((call) => {
+      const [, name, input] = call as [string, string, { item: string; how: string }];
+      return name === "mark" ? [`${input.how} ${input.item}`] : [];
+    });
+  const order = (host: Host) =>
+    all(host.draw("ses_a")).flatMap(({ props }) => (props.role === "listitem" ? [props.key] : []));
+  const unfolded = async () => {
+    const host = big(panelOf({ needsYou: [], expired: EARLIER }));
+    go(host, "tab-needs");
+    keyed(host.draw("ses_a"), "item-hidden").props.onPress();
+    await settle(host);
+    host.server.mark = { saved: true };
+    host.server.answer = panelOf({ needsYou: [], expired: [font] });
+    const places = order(host);
+    press(keyed(host.draw("ses_a"), `item-earlier-${port.item}`), "Done");
+    await settle(host);
+    await settle(host);
+    expect(order(host)).toEqual(places);
+    expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["plain Take back"]);
+    expect(signIn(host, `earlier-${port.item}`)).toBe(FULL_SIGN);
+    expect(shown(host)).toContain("1 earlier question, not asked again");
+    return host;
+  };
+  const host = await unfolded();
+  // Over a refresh too.
+  await turn(host, panelOf({ needsYou: [], expired: [font], running: [] }));
+  expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["plain Take back"]);
+  host.server.answer = panelOf({ needsYou: [{ ...port, answered: undefined }], expired: [font] });
+  press(keyed(host.draw("ses_a"), `item-earlier-${port.item}`), "Take back");
+  await settle(host);
+  await settle(host);
+  expect(marks(host)).toEqual([`done ${port.item}`, `undo ${port.item}`]);
+  expect(shown(host)).toStartWith("Which port? | Reply | 1 earlier question");
+  expect(keyed(host.draw("ses_a"), `item-earlier-${port.item}`)).toBeUndefined();
+
+  for (const end of [
+    (each: Host) => each.fire("submitted", { sessionId: "ses_a" }),
+    (each: Host) => enqueue(each, []),
+    async (each: Host) => {
+      await each.fire("route", { kind: "session", sessionId: "ses_b" });
+      await each.fire("route", { kind: "session", sessionId: "ses_a" });
+    },
+  ]) {
+    const each = await unfolded();
+    await end(each);
+    await settle(each);
+    expect(shown(each)).not.toContain("Which port?");
+  }
+
+  // The last one of its tab: the tab stays, and the bar too.
+  const last = big(panelOf({ ...NONE, needsYou: [own] }));
+  last.server.mark = { saved: true };
+  last.server.answer = panelOf(NONE);
+  press(last.draw("ses_a"), "Later");
+  await settle(last);
+  await settle(last);
+  expect(shown(last)).toStartWith("Release 2.4.0? | yes, today | Take back | Needs you | Now");
+  expect(marks(last)).toEqual([`later ${ASK}`]);
+});
+
+test("Given the buttons that write, Then they are as far from each other as Agree and Reply", () => {
+  const host = big(
+    panelOf({
+      needsYou: [FULL.needsYou[0], { ...FULL.needsYou[1], session: "ses_a", due: ago(-60) }],
+    }),
+  );
+  const names = placesIn(host, "b1b2c3d4e5f6").map((each) => each.split("/"));
+  // Both second ones stand in a place as wide as "Take back".
+  expect(names[1]).toContain("Take back");
+  expect(placesIn(host, ASK)[1]).toContain("Take back");
+});
+
+test("Given what another session asked, or no session at all, Then nothing of it can be written from here", () => {
+  const other = EARLIER.map((ask) => ({ ...ask, session: "ses_b" }));
+  for (const data of [panelOf({ expired: other }), dataOf({ expired: EARLIER })]) {
+    const hidden = data.workitCatchUp.tabs[0].items.find(({ id }) => id === "hidden")!;
+    expect(hidden.inside!.map(({ does }) => does)).toEqual([undefined, undefined]);
+  }
+});
+
+test("Given something that the person said they do themselves, and that came back for its day, Then it has Done and Later in place of Agree and Reply; every other question keeps those", () => {
+  const own = { ...FULL.needsYou[0], session: "ses_a", due: ago(-60) };
+  const host = big(panelOf({ needsYou: [own, FULL.needsYou[1]] }));
+  expect(buttonsIn(host, ASK)).toEqual(["raised Done", "plain Later"]);
+  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
+});
+
+test("Given what a tidy-up noted, Then the notes are one closed row at the end, neither counted nor told, and a rule that waits for the person's word is a row of its own", async () => {
+  const note = (at: number, kind: string) => ({
+    item: `${at}1b2c3d4e5f6`,
+    kind,
+    text: `note ${at}`,
+    isNew: true,
+  });
+  const noted = [note(1, "lesson"), note(2, "rule"), note(3, "wish")];
+  const [news] = panelOf({ noted }).workitCatchUp.tabs.slice(2);
+  expect([news.count, news.items.at(-1)!.text, news.items.at(-1)!.quiet]).toEqual([
+    "5",
+    "2 notes from this conversation",
+    true,
+  ]);
+  expect(news.items.map(({ text }) => text)).toContain("note 2");
+  expect(JSON.stringify(news.roll)).not.toMatch(/note [13]|notes/u);
+  const host = big(panelOf({ noted }));
+  go(host, "tab-news");
+  expect(shown(host)).not.toContain("note 1");
+  keyed(host.draw("ses_a"), "item-notes").props.onPress();
+  await settle(host);
+  expect(shown(host)).toContain("note 1 | Noted from the conversation: lesson | Drop");
+  press(keyed(host.draw("ses_a"), "item-11b2c3d4e5f6"), "Drop");
+  expect(host.did[0]).toEqual([
+    "note",
+    { title: "Drop · Workit", text: "note 1\nDrop this note: `workit catch-up --done 11b2c3`" },
+  ]);
+  for (const [locale, one] of [
+    ["en", "1 note from this conversation"],
+    ["es", "1 nota de esta conversación"],
+    ["pt", "1 nota desta conversa"],
+  ])
+    expect(tabsOf({ noted: noted.slice(0, 1) }, { locale }).tabs[2].items.at(-1)!.text).toBe(one);
+});
+
+test("Given an absence, Then the bar says that the person is back until they type again, since when they are away, and otherwise nothing", () => {
+  const label = (more: State, gone?: { since: string; until: string | null }, locale = "en") =>
+    personTabs(root, { ...FULL, ...more } as CatchUp, { locale, gone })!.away;
+  const clock = (at: string) => new Date(at).toTimeString().slice(0, 5);
+  expect(label({ typedAt: NOW })).toBe("Back after 1 h 40 min");
+  expect(label({ typedAt: ago(-1) })).toBe("");
+  expect(label({ away: null })).toBe("");
+  const [since, until] = [ago(30), ago(-20)];
+  expect(label({}, { since, until: null })).toBe(`Away since ${clock(since)}`);
+  expect(label({ away: null }, { since, until })).toBe(
+    `Away since ${clock(since)}, until ${clock(until)}`,
+  );
+  expect(label({}, { since, until }, "es")).toBe(
+    `Fuera desde las ${clock(since)}, hasta las ${clock(until)}`,
+  );
+  // Named with its day when that is not today, and an end that is over is left out.
+  const [before, later] = [ago(24 * 60), ago(-24 * 60)];
+  expect(label({}, { since: before, until: ago(60) })).toBe(
+    `Away since yesterday, ${clock(before)}`,
+  );
+  expect(label({}, { since: before, until: later }, "es")).toBe(
+    `Fuera desde ayer a las ${clock(before)}, hasta mañana a las ${clock(later)}`,
+  );
+  expect(label({}, { since: before, until: later }, "pt")).toBe(
+    `Fora desde ontem às ${clock(before)}, até amanhã às ${clock(later)}`,
+  );
+  const old = ago(3 * 24 * 60);
+  expect(label({}, { since: old, until: null })).toMatch(/^Away since 2026-03-01, \d\d:\d\d$/u);
+  expect(label({}, { since, until }, "pt")).toBe(
+    `Fora desde as ${clock(since)}, até as ${clock(until)}`,
+  );
 });
 
 const LONG = "a sentence that goes on ".repeat(8).trim();
@@ -2841,7 +3542,9 @@ const rolls = (host: Host): [string, string] => {
 const measure = (host: Host, over: number, width = 200): void => {
   const drawn = host.draw("ses_a");
   keyed(drawn, "room").props.onScroll({ maxX: 4000 - width });
-  keyed(drawn, "roll").children[0].props.onScroll({ x: 0, maxX: over });
+  keyed(drawn, "roll")
+    .children.find(({ props }) => props.key?.startsWith("text"))!
+    .props.onScroll({ x: 0, maxX: over });
 };
 const moving = (host: Host): Node[] =>
   all(host.draw("ses_a")).filter(
@@ -2854,7 +3557,7 @@ const moving = (host: Host): Node[] =>
 const looped = (host: Host): string | undefined =>
   all(host.draw("ses_a")).find(({ props }) => props.loop)?.props.loop;
 
-test("Given the small bar, Then the texts come one after the other for four seconds or more, the light at the tab of each, and then from the start", () => {
+test("Given the small bar, Then the texts come one after the other for four seconds or more, the light at the tab of each, and then the bar rests on the question that waits", () => {
   const host = small(SHORT());
   const seen = [
     ["needs", "Change the lab password"],
@@ -2863,12 +3566,13 @@ test("Given the small bar, Then the texts come one after the other for four seco
     ["news", "A table"],
     ["news", "A chart"],
   ] as [string, string][];
-  for (const each of [...seen, seen[0]]) {
+  for (const each of seen) {
     expect(rolls(host)).toEqual(each);
     host.pass(3.5);
     expect(rolls(host)).toEqual(each);
     host.pass(0.5);
   }
+  expect(rolls(host)).toEqual(seen[0]);
   expect(host.did).toEqual([]);
 });
 
@@ -2938,35 +3642,137 @@ test("Given the pointer, a pause, a hidden window or one that is not the active 
   }
 });
 
-test("Given one round, Then a long text goes by no more but stands, cut, also when only a time went on; new words and a pause that ends start anew", async () => {
-  const later = () => {
-    const host = small(LONG_FIRST());
-    measure(host, 40);
-    host.pass(1.3);
-    expect(looped(host)).toBeDefined();
-    host.pass(1 + 1.3 + 4.01);
-    return host;
-  };
-  const cut = (host: Host) => keyed(host.draw("ses_a"), "cut");
-  const host = later();
-  for (let round = 2; round < 5; round += 1) {
-    expect(cut(host).props.fadeOut).toBe(true);
-    // Nothing of it moves any more.
-    expect(moving(host)).toEqual([]);
-    host.pass(4);
-    expect(rolls(host)[1]).toBe("short");
-    host.pass(4);
+/** Two questions and something that runs, small; its first round is over. */
+const rested = async (more: State = {}): Promise<Host> => {
+  const host = small(dataOf({ ...NONE, ...more }));
+  for (let nth = 0; nth < 12; nth += 1) host.pass(4);
+  await settle(host);
+  return host;
+};
+/** Nothing waits, and in a minute nothing is drawn or asked. */
+const staysAtRest = async (host: Host): Promise<void> => {
+  await settle(host);
+  // What was new is lit for a moment.
+  host.pass(1);
+  await settle(host);
+  const before = [host.drawn(), host.server.asked.length];
+  expect(host.waits()).toBe(0);
+  host.pass(60);
+  await settle(host);
+  expect([host.waits(), host.drawn(), host.server.asked.length]).toEqual([0, ...before]);
+};
+const [CHECK] = FULL.running;
+const restText = (host: Host) => keyed(host.draw("ses_a"), "roll").props.label;
+
+test("Given the small bar after its first round, Then it rests on a question that waits, else on what runs without its minutes, else on nothing, and for a minute no timer waits and nothing is drawn", async () => {
+  for (const [more, text] of [
+    [{ needsYou: FULL.needsYou, running: [CHECK] }, "Release 2.4.0?"],
+    [{ running: [CHECK], decided: FULL.decided }, "installer: tests"],
+    [{ decided: FULL.decided, trouble: FULL.trouble }, undefined],
+    [{ needsYou: FULL.needsYou.slice(0, 1) }, "Release 2.4.0?"],
+  ] as const) {
+    const host = await rested(more);
+    expect(restText(host)).toBe(text);
+    await staysAtRest(host);
   }
-  await turn(host, LONG_FIRST());
-  expect(cut(host)).toBeDefined();
-  await turn(host, dataOf());
-  expect(cut(host)).toBeUndefined();
-  const paused = later();
-  press(paused.draw("ses_a"), "Stop here");
-  press(paused.draw("ses_a"), "Go on");
-  measure(paused, 40);
-  paused.pass(1.3);
-  expect(looped(paused)).toBeDefined();
+  // A long one went by once and stands cut.
+  const host = small(LONG_FIRST());
+  measure(host, 40);
+  host.pass(1.3);
+  expect(looped(host)).toBeDefined();
+  host.pass(1 + 1.3 + 4.1);
+  expect(keyed(host.draw("ses_a"), "cut").props.fadeOut).toBe(true);
+  await staysAtRest(host);
+});
+
+test("Given a small bar that rests, When something new comes, Then it is told at once and once, and the bar rests again; a time that went on or an answer tells nothing", async () => {
+  const state = { needsYou: FULL.needsYou, running: [CHECK] };
+  const host = await rested(state);
+  await turn(host, dataOf({ ...NONE, ...state, decided: FULL.decided }));
+  expect(rolls(host)).toEqual(["news", "Kept the old name"]);
+  host.pass(4.1);
+  expect(rolls(host)).toEqual(["needs", "Release 2.4.0?"]);
+  await staysAtRest(host);
+  const later = { ...CHECK, since: ago(55) };
+  await turn(host, dataOf({ ...NONE, ...state, decided: FULL.decided, running: [later] }));
+  expect(restText(host)).toBe("Release 2.4.0?");
+  await staysAtRest(host);
+  await turn(host, dataOf({ ...NONE, needsYou: FULL.needsYou.slice(1), running: [later] }));
+  expect(restText(host)).toBe("Change the lab password");
+  await staysAtRest(host);
+});
+
+test("Given more questions than the small bar takes, When a new one comes, Then it is told at once, stays among the texts, and an older one is never told as new", async () => {
+  const ask = (nth: number) => ({
+    item: `${nth}`.padStart(12, "a"),
+    text: `Question ${nth}?`,
+    via: "list",
+  });
+  const memory = { seen: null, bar: new Set<string>() };
+  const send = (...ids: number[]) =>
+    panelData(root, {
+      state: { ...FULL, ...NONE, needsYou: ids.map(ask) } as unknown as CatchUp,
+      locale: "en",
+      here: "ses_a",
+      memory,
+    })!;
+  const bar = (data: ReturnType<typeof send>) =>
+    data.workitCatchUp.tabs[0].roll.map(({ text }) => text.match(/\d/u)![0]).join("");
+  const host = small(send(1, 2, 3, 4, 5, 6));
+  for (let nth = 0; nth < 7; nth += 1) host.pass(4.1);
+  await settle(host);
+  expect(rolls(host)[1]).toBe("Question 1?");
+  const next = send(1, 2, 3, 4, 5, 6, 7);
+  expect(bar(next)).toBe("123457");
+  await turn(host, next);
+  expect(rolls(host)[1]).toBe("Question 7?");
+  host.pass(4.1);
+  await staysAtRest(host);
+  // For another window, and when one is answered or one more comes.
+  expect(bar(send(1, 2, 3, 4, 5, 6, 7))).toBe("123457");
+  expect(bar(send(1, 3, 4, 5, 6, 7))).toBe("13457");
+  expect(bar(send(1, 3, 4, 5, 6, 7, 8))).toBe("134578");
+  // Without a last send it is the first five.
+  expect(bar(dataOf({ ...NONE, needsYou: [1, 2, 3, 4, 5, 6, 7].map(ask) }))).toBe("12345");
+});
+
+test("Given a small bar that rests, When something comes while nobody looks or the pointer is on it, Then it stands, and tells it afterwards", async () => {
+  for (const [stop, start] of [
+    ["window-active", "window-active"],
+    ["visible", "visible"],
+  ]) {
+    const host = await rested({ needsYou: FULL.needsYou });
+    const next = dataOf({ ...NONE, needsYou: FULL.needsYou, decided: FULL.decided });
+    await host.fire(stop, false);
+    host.server.answer = next;
+    if (stop === "visible") await change(host);
+    else await turn(host, next);
+    host.pass(30);
+    expect(restText(host)).toBe("Release 2.4.0?");
+    await host.fire(start, true);
+    await settle(host);
+    host.pass(0.1);
+    expect(rolls(host)).toEqual(["news", "Kept the old name"]);
+    host.pass(4.1);
+    await staysAtRest(host);
+  }
+});
+
+test("Given a small bar that rests, When its button is pressed, Then all of them come once more, and it rests again", async () => {
+  const host = await rested({ needsYou: FULL.needsYou, decided: FULL.decided });
+  press(host.draw("ses_a"), "Go on");
+  const seen: string[] = [];
+  for (let nth = 0; nth < 3; nth += 1) {
+    seen.push(rolls(host)[1]);
+    host.pass(4.1);
+  }
+  expect(seen).toEqual(["Release 2.4.0?", "Change the lab password", "Kept the old name"]);
+  await staysAtRest(host);
+  // While they come it holds the text, as before.
+  press(host.draw("ses_a"), "Go on");
+  press(host.draw("ses_a"), "Stop here");
+  host.pass(30);
+  expect([host.waits(), rolls(host)[1]]).toEqual([0, "Release 2.4.0?"]);
 });
 
 test("Given reduced motion, Then a long text goes on by what is in view, and nothing moves, big or small", async () => {
@@ -2978,7 +3784,7 @@ test("Given reduced motion, Then a long text goes on by what is in view, and not
   while (rolls(host)[1] !== "short") {
     expect(moving(host)).toEqual([]);
     at.push(-(keyed(host.draw("ses_a"), "gone")?.props.offset.x ?? 0));
-    host.pass(5);
+    host.pass(1);
   }
   // Each step leaves something of the last one in view.
   expect([...new Set(at)]).toEqual([0, 160, 300]);
@@ -2987,26 +3793,14 @@ test("Given reduced motion, Then a long text goes on by what is in view, and not
   expect(keyed(host.draw("ses_a"), "frame").props.h).toBeUndefined();
 });
 
-test("Given the panel, big or small, Then nothing in it is turned or scaled: every frame of the window pays for it, also those of a blinking caret", () => {
+test("Given the panel at rest, big or small, also after a change, Then nothing in it is turned, scaled or raised: every frame of the window pays for it, also those of a blinking caret", async () => {
   for (const host of [big(), small()])
-    for (const { props } of all(host.draw("ses_a")))
-      expect([props.rotate, props.scale]).toEqual([undefined, undefined]);
-});
-
-test("Given the tabs, Then they are raised only while the light moves: every frame of the window pays for it", async () => {
-  for (const host of [big(), small()]) {
-    const raised = () => all(host.draw("ses_a")).filter(({ props }) => props.raise).length;
-    host.pass(0.1);
-    expect(raised()).toBe(0);
-    if (keyed(host.draw("ses_a"), "roll")) {
-      while (rolls(host)[0] === "needs") host.pass(1);
-    } else go(host, "tab-now");
-    expect(raised()).toBe(1);
-    host.pass(0.6);
-    // The frame in which the light is let go.
-    await settle();
-    expect(raised()).toBe(0);
-  }
+    for (const more of [{}, { needsYou: [] }]) {
+      await turn(host, dataOf(more));
+      await rest(host);
+      for (const { props } of all(host.draw("ses_a")))
+        expect([props.rotate, props.scale, props.raise]).toEqual([undefined, undefined, undefined]);
+    }
 });
 
 test("Given a request with a link to the issue tracker, Then it is there only when the configuration names that tracker", () => {
@@ -3086,7 +3880,9 @@ test("Given the pointer on the panel, When it is made small under it, Then the t
 test("Given one text alone, Then no timer waits; a long one goes by once", () => {
   const alone = (text: string) =>
     small(dataOf({ ...NONE, needsYou: [{ item: "a", text, via: "list" }] }));
-  expect(alone("x").waits()).toBe(0);
+  const short = alone("x");
+  short.pass(4.1);
+  expect([short.waits(), rolls(short)[1]]).toEqual([0, "x"]);
   const host = alone(LONG);
   measure(host, 80);
   host.pass(1.4);
@@ -3122,6 +3918,7 @@ test("Given a turn that ends, Then what is new comes and what was answered goes,
   expect(rolls(host)[1]).toBe("Change the lab password");
   await turn(host, dataOf({ needsYou: FULL.needsYou.slice(1), trouble: [] }));
   expect(rolls(host)[1]).toBe("Change the lab password");
+  host.pass(1);
   expect(host.waits()).toBe(0);
   expect(shown(host)).toStartWith("Needs you | 1 | Now | 3");
   // The server part cannot tell: what is there stays.
@@ -3251,7 +4048,8 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     };
     row("needs.asked", 60, { item: "a1b2c3d4e5f6", text: "Release 2.4.0?", via: "list" });
     const now = ask(false);
-    expect(now.away).toMatch(/\d{1,2}:\d\d/u);
+    // Nobody was away: there is nothing to say.
+    expect(now.away).toBe("");
     expect(now.tabs[0].count).toBe("1");
     const away = { from: at(6000), to: at(50), workedMs: 0, working: false, lastStep: null };
     panels.sent("s", { state: { ...FULL, away } });
@@ -3261,15 +4059,57 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     const left = ask(true);
     const words = left.tabs.map(({ items }) => items.map(({ text }) => text));
     expect(words).toEqual([["Pick a color"], [], ["A chart"]]);
-    expect(left.away).toMatch(/^1 h 39 min/u);
+    expect(left.away).toBe("Back after 1 h 39 min");
     // Said once, an item stays while later lists have only what is new, until an answer settles it.
     const needs = (of: boolean) => ask(of).tabs[0].items.map(({ text }) => text);
     const once = { once: true, via: "list", by: "list" };
     row("needs.asked", 19, { ...once, item: "c1b2c3d4e5f6", text: "Which name?" });
     for (const age of [18, 17, 16]) row("person.seen", age, {});
+    // They typed again since: they are here.
+    expect(ask(true).away).toBe("");
     row("needs.asked", 15, { ...once, item: "d1b2c3d4e5f6", text: "Which license?" });
     for (const of of [true, false]) expect(needs(of)).toContain("Which name?");
-    row("needs.settled", 0, { item: "c1b2c3d4e5f6", how: "said" });
+    // An agent's word closed it: a click of the person says what is true, for this very item only.
+    row("needs.settled", 10, { item: "c1b2c3d4e5f6", how: "said" });
+    const mark = (item: string, how: string, sessionID = "s") =>
+      panels.mark({ sessionID, item, how }).saved;
+    const rowsNow = () => readFileSync(file, "utf8").trim().split("\n").length;
+    const before = rowsNow();
+    for (const [item, how, session] of [
+      ["c1b2c3d4e5f6", "open", "another"],
+      ["c1b2c3", "open"],
+      ["ffffffffffff", "done"],
+      // It waits: Agree and Reply are for that.
+      ["d1b2c3d4e5f6", "done"],
+      // The question tool's answer closed it.
+      ["a1b2c3d4e5f6", "open"],
+      ["c1b2c3d4e5f6", "later"],
+    ])
+      expect(mark(item, how, session), item).toBe(false);
+    expect(rowsNow()).toBe(before);
+    const hidden = () => ask(true).tabs[0].items.find(({ id }) => id === "hidden")?.inside ?? [];
+    expect(hidden().map(({ text, does }) => [text, does!.map(({ label }) => label)])).toEqual([
+      ["Which name?", ["Still open", "Done"]],
+      // A later list left it out.
+      ["Pick a color", ["Still open", "Done"]],
+    ]);
+    expect(mark("c1b2c3d4e5f6", "open")).toBe(true);
+    expect(needs(true)).toContain("Which name?");
+    expect(hidden().map(({ text }) => text)).toEqual(["Pick a color"]);
+    rows = readFileSync(file, "utf8");
+    row("needs.settled", -1, { item: "c1b2c3d4e5f6", how: "said" });
+    expect(mark("c1b2c3d4e5f6", "undo")).toBe(false);
+    expect(mark("c1b2c3d4e5f6", "done")).toBe(true);
+    // Only what a click closed, and only from its session.
+    expect(mark("c1b2c3d4e5f6", "undo", "another")).toBe(false);
+    expect(mark("a1b2c3d4e5f6", "undo")).toBe(false);
+    expect(mark("c1b2c3d4e5f6", "undo")).toBe(true);
+    expect(mark("c1b2c3d4e5f6", "undo")).toBe(false);
+    expect(needs(true)).toContain("Which name?");
+    rows = readFileSync(file, "utf8");
+    row("needs.settled", -2, { item: "c1b2c3d4e5f6", how: "said" });
+    expect(mark("c1b2c3d4e5f6", "done")).toBe(true);
+    expect([needs(true).includes("Which name?"), hidden().length]).toEqual([false, 1]);
     for (const of of [true, false]) {
       expect(needs(of)).toContain("Which license?");
       expect(needs(of)).not.toContain("Which name?");
@@ -3281,11 +4121,11 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "a4c984c6e90d56d3fc0bd0de7a43d01de13b11ff0019d54d0ff5e1265aca56ab";
+const HASH = "a828bee10301ee7963a6b2d333f29031807f49df0edc199608340ef859d945dc";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
-  expect(files).toEqual(["icons", "icons/run.svg", "init.js", "plugin.toml"]);
+  expect(files).toEqual(["icons", "icons/go.svg", "icons/run.svg", "init.js", "plugin.toml"]);
   const hash = createHash("sha256");
   for (const file of files.slice(1)) hash.update(readFileSync(path.join(PART, file), "utf8"));
   expect(hash.digest("hex")).toBe(HASH);

@@ -2,9 +2,10 @@
 // server part tells that a turn ended or an open item changed, once for all that
 // comes together. The app's own word on a session stays "busy" while a subagent runs.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { endAway, setAway, watchAway } from "@/packages/workit-core/src/catch-up-away";
 import { watchNeeds } from "@/packages/workit-core/src/catch-up-changes";
 import { recordAnswerAsks, type HookInput } from "@/packages/workit-core/src/hooks/index";
 import { appendObserved } from "@/packages/workit-core/src/ledger";
@@ -123,4 +124,23 @@ test("Given a lead whose helpers still run, When its own turn ends with a new qu
   await host.emit("session.execution.succeeded", { sessionID: "ses_helper" });
   await until(() => events.length > 1);
   expect(events[1]).toMatchObject({ sessionIDs: [LEAD], ended: [] });
+});
+
+test("Given the schemas of the panel's RPC, Then none has a pattern: OpenCode 2.6.7 refuses every call of such a method", () => {
+  expect(JSON.stringify(PANEL_RPC)).not.toContain('"pattern"');
+});
+
+test("Given somebody who leaves or is back, When it is said in another folder, Then it is told at once, and what else is written there is not", async () => {
+  let told = 0;
+  const watch = watchAway(process.env, () => (told += 1))!;
+  ends.push(watch.close);
+  writeFileSync(path.join(process.env.WORKIT_STATE_DIR!, "other.json"), "{}");
+  await Bun.sleep(100);
+  expect(told).toBe(0);
+  for (const change of [() => setAway(process.env, null), () => endAway(process.env)]) {
+    const before = told;
+    change();
+    await until(() => told > before);
+    expect(told).toBeGreaterThan(before);
+  }
 });

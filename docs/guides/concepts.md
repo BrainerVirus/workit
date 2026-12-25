@@ -93,7 +93,7 @@ them, per session, in the ledger:
 - you say that you will do it yourself: the agent ends its next answer with
   `- Yours: the login [a1b2c3]`, or someone runs `workit catch-up --user-does <id>`. It is yours then: not
   counted, and the agent is told once not to list it again. With `--due 2027-01-31` (or `3d`, `friday`) it comes back once,
-  a day before that day ends; without a day nothing reminds you. `--expired` lists these too, `--done` and `--reopen` take their ids;
+  a day before that day ends; without a day nothing reminds you. `--expired` lists these too, and what you closed with a click in the panel; `--done` and `--reopen` take their ids;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).
@@ -115,7 +115,8 @@ An answer that does not name an item says nothing about it: it stays open. One t
 settled or repeated during six of your messages is **probably answered**. It is no longer
 shown as waiting, but nothing is lost: `workit catch-up` counts such items, `--expired` lists
 them, `--done` closes one, and the agent hears of each once, so that it can list it again. The
-panel calls them "earlier questions, not asked again", since some may still be open.
+panel calls them "earlier questions, not asked again", since some may still be open; a click there shows those
+that the agent had listed, and opens one again or ends it.
 
 When you write, the agent gets the items it was not told of yet, with their ids, and only the
 ids of the others: after a new item, when a `?` item is about to expire, or, then all of them,

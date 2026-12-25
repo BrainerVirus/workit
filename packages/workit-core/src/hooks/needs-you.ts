@@ -952,8 +952,9 @@ export function leaveToPerson(
   actor: LedgerActor,
   ask: OpenAsk,
   due: number | null = null,
+  row: { type: string } & Record<string, unknown> = theirsRow(ask, due),
 ): LedgerResult<Record<string, unknown>> {
-  const written = appendObserved(cwd, { ...theirsRow(ask, due), actor });
+  const written = appendObserved(cwd, { ...row, actor });
   if (!written.ok || !ask.session) return written;
   const input: HookInput = {
     host: ask.host as HookInput["host"],

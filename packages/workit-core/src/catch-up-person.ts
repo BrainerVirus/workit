@@ -142,7 +142,8 @@ export const newsOf = ({ away, done, decided, noted }: CatchUp) => ({
   released: freshOf(done.released, away),
   merged: freshOf(done.merged, away),
   decided: decided.filter(({ isNew }) => isNew),
-  noted: noted.filter(({ isNew }) => isNew),
+  // A rule waits for the person's word; the other notes of a tidy-up are no news.
+  rules: noted.filter(({ isNew, kind }) => isNew && kind === "rule"),
 });
 
 /** The absence if there was one, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
@@ -303,14 +304,15 @@ export const runningWords = (
   item: CatchUp["running"][number],
   now: string,
   words: Words,
+  max = MAX_NAME,
 ): InWords => {
-  const name = item.title && plain(item.title, MAX_NAME);
+  const name = item.title && plain(item.title, max);
   const what =
     item.kind === "process"
-      ? words.command(plain(item.name, MAX_NAME))
+      ? words.command(plain(item.name, max))
       : item.kind === "check"
         ? [name, checkWord(item.name, words)].filter(Boolean).join(": ")
-        : (name ?? plain(item.name, MAX_NAME));
+        : (name ?? plain(item.name, max));
   return { what, time: timeOf(Date.parse(now) - Date.parse(item.since), words) };
 };
 
