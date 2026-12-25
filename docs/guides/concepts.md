@@ -251,17 +251,18 @@ Off by default. With `"requests": "silent"` in [`config.json`](configuration.md#
 type to a main session in Claude Code or OpenCode and takes down what you ask for, in your own words. Nothing shows in the chat, and your
 agent does not hear of it. `workit requests` lists it, `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
 was taken down, so that you can count what is missing or too much. When nothing is read, `workit requests` and `workit doctor` say why.
-Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back at your next message. Codex has no way to do this yet.
+Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back. It needs a Claude Code newer than 2.1.288. Codex has no way to do this yet.
 
 - **What is sent, and to whom.** Your message without pasted text, code blocks and lines that start with `>`, the open requests of the repository, and the last
-  600 characters of the agent's answer before it. Only to the provider your session runs on, with the same login: Haiku for Anthropic,
-  for another one the model you name in `requestsModels`. Tokens, keys and e-mail addresses are masked first, and a message that talks of a password, a
-  key or a pin is not sent at all. OpenCode does not mark pasted text, so there a paste without `>` is sent.
+  600 characters of the agent's answer before it. Only to the provider your session sends the same message to anyway, with the same login: Haiku for Anthropic,
+  for another one the model you name in `requestsModels`. OpenCode does not mark pasted text, so there a paste without `>` is sent.
 - **What each message costs.** About 700 tokens: some $0.0001 with Haiku 5.5, on your plan or your key. A paid model never reads for a free session.
-- **What is kept, and how long.** On this machine, in the repository's `.git/workit`: the short words of each request in the ledger, for good, and the messages
-  in `requests/`, readable only by you, for 14 days.
-- **How to erase it.** `workit requests --forget` removes the messages at once; setting `requests` to `off` does so at your next message. The ledger's short words stay,
-  since a ledger has no erase; `--drop` closes a request.
+- **What is kept, and where.** On this machine, in Workit's state folder (`requests/`), in files that only you can read: each message for 14 days, and the words of a request
+  while it is open and 14 days after it is closed. The ledger only gets ids and times, no word of yours.
+- **How to erase it.** `workit requests --forget` erases all of it at once, in every repository on this machine, and `--forget <id>` one request with the messages it stood in.
+  Setting `requests` to `off` erases all of it at your next message. What is gone shows as "(erased)".
+- **Passwords.** Workit masks what it knows as a secret and leaves out a message that seems to hold a password, a key, a code or a pin. That is a help and no
+  guarantee: one written in a way it does not know is kept like any other word until you erase it.
 
 The rules and the numbers: [requests](../specs/requests.md).
 

@@ -290,9 +290,9 @@ const HOOK_ENTRIES = [
 // 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
 // merge gate's rule for what ends a failed review stayed under it.
 // What the person asks for is taken down (2026-12-24, Bun 1.4.5): only Claude Code's bundle has it
-// (hooks/requests.ts, for its mod), which takes that from 760,162 B to 774,225 B (+14,063 B). The ceiling is that
+// (hooks/requests.ts, for its mod), which takes that from 760,162 B to 779,287 B (+19,125 B). The ceiling is that
 // plus 2 KiB.
-const BUDGET = 776_273;
+const BUDGET = 781_335;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

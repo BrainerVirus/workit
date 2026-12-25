@@ -1,88 +1,177 @@
-// The person's messages that `requests` reads, beside the ledger and not in it:
-// the ledger has no erase. One file for each message, for the user alone:
-// `<store>/requests/<message>.txt`. They end after 14 days, when `requests` is
-// off, and with `workit requests --forget`. `<host>.unread` beside them says why
-// the sessions of a host are not read.
+// The person's words that `requests` keeps (docs/specs/requests.md). The ledger
+// has no erase, so it gets ids alone; the words are files for the user alone,
+// in one place for all repositories: `<state>/requests/<repository>/`. There
+//   <message>.txt    a message, for 14 days
+//   <item>.open      the words of an open request, for as long as it is open
+//   <item>.closed    of a closed one, for 14 days more
+//   <host>.unread    why the last session on a host is not read
+//   store            the repository's store: when that is gone, so are the words
+// A new file has an end from the start: `.open` comes last, once the row stands.
 import fs from "node:fs";
 import path from "node:path";
+import { folderSlug, stateDir } from "./core/workit-paths.mjs";
 import { resolveStore } from "./store/paths";
 
-export const KEEP_DAYS = 14;
-const KEEP_MS = KEEP_DAYS * 86_400_000;
-const TEXT = ".txt";
-const UNREAD = ".unread";
+const KEEP_MS = 14 * 86_400_000;
+const [TEXT, OPEN, CLOSED, UNREAD] = [".txt", ".open", ".closed", ".unread"] as const;
+const STORE = "store";
 
-const dirOf = (store: string): string => path.join(store, "requests");
-/** The store of `cwd`; null where Workit keeps none. */
-export const requestStore = (cwd: string): string | null => {
-  const store = resolveStore(cwd);
-  return store instanceof Error || !store.shared ? null : store.dir;
+/** What one message said of a request. */
+export type Said = {
+  message: string;
+  kind: "asked" | "again" | "changed" | "dropped";
+  words: string;
 };
 
-const named = (store: string, ending: string): string[] => {
+type Env = NodeJS.ProcessEnv;
+const rootOf = (env: Env): string => path.join(stateDir(env), "requests");
+
+/** Where the words of the repository with the store `store` are. */
+export const wordsAt = (store: string, env: Env = process.env): string =>
+  path.join(rootOf(env), folderSlug(store));
+
+/** The same for `cwd`; null where Workit keeps no store. */
+export const wordsIn = (cwd: string, env?: Env): string | null => {
+  const store = resolveStore(cwd);
+  return store instanceof Error || !store.shared ? null : wordsAt(store.dir, env);
+};
+
+const names = (dir: string): string[] => {
   try {
-    return fs.readdirSync(dirOf(store)).filter((name) => name.endsWith(ending));
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+const read = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+};
+const remove = (file: string): void => fs.rmSync(file, { recursive: true, force: true });
+/** Its 14 days begin now, by the clock of the ledger's rows. */
+const begin = (file: string): void => fs.utimesSync(file, new Date(), new Date());
+const isOver = (file: string): boolean => {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return !stat || Date.now() - stat.mtimeMs > KEEP_MS;
+};
+
+const writeOwn = (file: string, text: string): void => {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, text, { mode: 0o600 });
+  begin(file);
+};
+
+/** Removes, in every repository, what is past its end or whose repository is gone. */
+export const endOld = (env: Env = process.env): void => {
+  const root = rootOf(env);
+  for (const each of names(root)) {
+    const dir = path.join(root, each);
+    const store = read(path.join(dir, STORE));
+    if (store === null ? isOver(dir) : !fs.existsSync(store)) remove(dir);
+    for (const name of names(dir))
+      if ([TEXT, CLOSED].some((ending) => name.endsWith(ending)) && isOver(path.join(dir, name)))
+        remove(path.join(dir, name));
+  }
+};
+
+/** Keeps the words of a message, for the repository with the store `store`. */
+export const keepMessage = (store: string, message: string, text: string): void => {
+  endOld();
+  const dir = wordsAt(store);
+  if (read(path.join(dir, STORE)) !== store) writeOwn(path.join(dir, STORE), store);
+  writeOwn(path.join(dir, message + TEXT), text);
+};
+
+/** The words of a message; null once they are erased, or past their end. */
+export const messageWords = (dir: string | null, message: string): string | null => {
+  const file = dir && path.join(dir, path.basename(message) + TEXT);
+  return file && !isOver(file) ? read(file) : null;
+};
+
+const itemFile = (dir: string, item: string, ending: string): string =>
+  path.join(dir, path.basename(item) + ending);
+
+/** What was said of a request, the first words first; empty once it is erased. */
+export const requestWords = (dir: string | null, item: string): Said[] => {
+  if (!dir) return [];
+  const closed = itemFile(dir, item, CLOSED);
+  const text = read(itemFile(dir, item, OPEN)) ?? (isOver(closed) ? null : read(closed));
+  try {
+    return text === null ? [] : (JSON.parse(text) as Said[]);
   } catch {
     return [];
   }
 };
 
-const writeOwn = (store: string, name: string, text: string): void => {
-  fs.mkdirSync(dirOf(store), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(dirOf(store), name), text, { mode: 0o600 });
+const writeWords = (dir: string, item: string, said: readonly Said[]): void => {
+  const [open, closed] = [itemFile(dir, item, OPEN), itemFile(dir, item, CLOSED)];
+  if (!said.length) return [open, closed].forEach(remove);
+  // An open one stays open: its end is not for this to say.
+  writeOwn(fs.existsSync(open) ? open : closed, JSON.stringify(said));
 };
 
-/** Removes what is older than 14 days. */
-const endOld = (store: string): void => {
-  for (const name of named(store, TEXT)) {
-    const file = path.join(dirOf(store), name);
-    const stat = fs.statSync(file, { throwIfNoEntry: false });
-    if (stat && Date.now() - stat.mtimeMs > KEEP_MS) fs.rmSync(file, { force: true });
+/** Adds what a message said of a request, before the ledger has the row. */
+export const addWords = (dir: string, item: string, said: Said): void =>
+  writeWords(dir, item, [
+    ...requestWords(dir, item).filter(({ message }) => message !== said.message),
+    said,
+  ]);
+
+/** Closes and opens the files as the requests are: `open` has the items of the open ones. */
+export const settleWords = (dir: string, open: ReadonlySet<string>): void => {
+  for (const name of names(dir)) {
+    const ending = [OPEN, CLOSED].find((each) => name.endsWith(each));
+    if (!ending) continue;
+    const item = name.slice(0, -ending.length);
+    const wanted = open.has(item) ? OPEN : CLOSED;
+    if (wanted === ending) continue;
+    fs.renameSync(path.join(dir, name), itemFile(dir, item, wanted));
+    if (wanted === CLOSED) begin(itemFile(dir, item, wanted));
   }
 };
 
-export const keepText = (store: string, message: string, text: string): void => {
-  endOld(store);
-  writeOwn(store, `${message}${TEXT}`, text);
-  // The clock of the rows, so that both end by the same one.
-  const now = new Date();
-  fs.utimesSync(path.join(dirOf(store), `${message}${TEXT}`), now, now);
-};
-
-/** The words of a message; null once they are erased, or past their end. */
-export const textOf = (store: string | null, message: string): string | null => {
-  if (!store || !/^[0-9a-f]+$/u.test(message)) return null;
-  const file = path.join(dirOf(store), `${message}${TEXT}`);
-  try {
-    return Date.now() - fs.statSync(file).mtimeMs > KEEP_MS ? null : fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
+/** Erases a message, and what it said of each request. */
+export const eraseMessage = (dir: string, message: string): void => {
+  remove(path.join(dir, path.basename(message) + TEXT));
+  for (const name of names(dir)) {
+    const ending = [OPEN, CLOSED].find((each) => name.endsWith(each));
+    if (!ending) continue;
+    const item = name.slice(0, -ending.length);
+    const said = requestWords(dir, item);
+    const left = said.filter((each) => each.message !== message);
+    if (left.length < said.length) writeWords(dir, item, left);
   }
 };
 
-export const eraseText = (store: string, message: string): void =>
-  fs.rmSync(path.join(dirOf(store), `${message}${TEXT}`), { force: true });
+/** Erases the words of one request, and the messages that they stood in. */
+export const eraseRequest = (dir: string, item: string): void => {
+  const messages = requestWords(dir, item).map(({ message }) => message);
+  for (const message of messages) remove(path.join(dir, path.basename(message) + TEXT));
+  writeWords(dir, item, []);
+};
 
-/** Removes every message and note at once; how many messages there were. */
-export const eraseTexts = (store: string): number => {
-  const { length } = named(store, TEXT);
-  fs.rmSync(dirOf(store), { recursive: true, force: true });
-  return length;
+/** Erases everything, of every repository on this machine; how many files with words there were. */
+export const eraseAll = (env: Env = process.env): number => {
+  const root = rootOf(env);
+  const count = names(root)
+    .flatMap((each) => names(path.join(root, each)))
+    .filter((name) => [TEXT, OPEN, CLOSED].some((ending) => name.endsWith(ending))).length;
+  remove(root);
+  return count;
 };
 
 /** Why the sessions of `host` are not read, for `workit requests` and doctor; null: they are. */
 export const setUnread = (store: string, host: string, why: string | null): void => {
-  const name = `${host}${UNREAD}`;
-  if (why !== null) writeOwn(store, name, why);
-  else fs.rmSync(path.join(dirOf(store), name), { force: true });
+  const file = path.join(wordsAt(store), host + UNREAD);
+  if (why === null) remove(file);
+  else if (read(file) !== why) writeOwn(file, why);
 };
 
-export const unreadHosts = (store: string): { host: string; why: string }[] =>
-  named(store, UNREAD).flatMap((name) => {
-    try {
-      const why = fs.readFileSync(path.join(dirOf(store), name), "utf8");
-      return [{ host: name.slice(0, -UNREAD.length), why }];
-    } catch {
-      return [];
-    }
+export const unreadHosts = (dir: string): { host: string; why: string }[] =>
+  names(dir).flatMap((name) => {
+    const why = name.endsWith(UNREAD) ? read(path.join(dir, name)) : null;
+    return why === null ? [] : [{ host: name.slice(0, -UNREAD.length), why }];
   });

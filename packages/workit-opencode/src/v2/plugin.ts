@@ -608,12 +608,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
   const generate = generateIn(ctx);
-  /** The first message that an undo takes back, which the next prompt commits. */
-  const undoneFrom = async (sessionID: string) => {
-    const { revert } = await ctx.session.get({ sessionID });
-    if (!revert) return null;
-    const messages = await ctx.session.context({ sessionID });
-    return messages.find(({ id }) => id === revert.messageID) ?? null;
+  /** The messages, and from which on a staged undo takes them back; the next prompt commits it. */
+  const withUndo = async (sessionID: string) => {
+    const [{ revert }, messages] = await Promise.all([
+      ctx.session.get({ sessionID }),
+      ctx.session.context({ sessionID }),
+    ]);
+    const at = revert ? messages.findIndex(({ id }) => id === revert.messageID) : -1;
+    return { messages, revert, at };
   };
   const requests = createRequests(root, {
     session: async (sessionID) => {
@@ -622,12 +624,16 @@ const setup = async (ctx: Context): Promise<() => void> => {
     },
     models: async () => (await ctx.model.list()).data,
     answerBefore: async (sessionID, messageID) => {
-      const undone = await undoneFrom(sessionID);
-      const messages = await ctx.session.context({ sessionID });
-      const at = messages.findIndex(({ id }) => id === messageID || id === undone?.id);
-      return lastAssistantText(at < 0 ? messages : messages.slice(0, at));
+      const { messages, at } = await withUndo(sessionID);
+      const own = messages.findIndex(({ id }) => id === messageID);
+      const ends = [own, at].filter((each) => each >= 0);
+      return lastAssistantText(ends.length ? messages.slice(0, Math.min(...ends)) : messages);
     },
-    undoneSince: async (sessionID) => (await undoneFrom(sessionID))?.time.created ?? null,
+    undone: async (sessionID) => {
+      const { messages, revert, at } = await withUndo(sessionID);
+      if (!revert) return [];
+      return at < 0 ? [revert.messageID] : messages.slice(at).map(({ id }) => id);
+    },
     generate:
       generate &&
       (async (prompt, model, signal) => (await generate.text({ prompt, model }, { signal })).text),
@@ -733,6 +739,12 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.revert.staged")
+            void requests.revert(event.data.sessionID, "staged");
+          if (event.type === "session.revert.cleared")
+            void requests.revert(event.data.sessionID, "cleared");
+          if (event.type === "session.revert.committed")
+            void requests.revert(event.data.sessionID, "committed");
           if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(event.data.sessionID, event.data.text);

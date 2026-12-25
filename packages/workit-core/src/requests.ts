@@ -4,14 +4,26 @@
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
 import { requestsSetting } from "./core/config";
 import { requestRows } from "./ledger-queries";
-import { requestStore, textOf, unreadHosts } from "./requests-texts";
+import {
+  eraseRequest,
+  messageWords,
+  requestWords,
+  settleWords,
+  unreadHosts,
+  wordsIn,
+  type Said,
+} from "./requests-texts";
+
+/** Stands for words that are gone. */
+const ERASED = "(erased)";
 
 export type PersonRequest = {
   /** What shows it and what `--drop` takes: the start of its item. */
   id: string;
   item: string;
-  /** The person's own words, the newest ones. */
+  /** The person's own words, the newest ones; "(erased)" once those are gone. */
   words: string;
+  erased?: true;
   /** What they said before, the first words first. */
   before?: string[];
   /** Later states come from the ledger's facts (a pull request, a release); nothing reads those yet. */
@@ -35,12 +47,12 @@ export type ReadMessage = {
   text: string | null;
   /**
    * `waiting`: not read yet; `failed`: given up after the last try; `expired`:
-   * nobody read it within a day; `withheld`: it talks of a password or a key.
+   * nobody read it within a day; `withheld`: it may hold a password or a key.
    */
   how: "read" | "waiting" | "failed" | "expired" | "withheld";
   /** Lines of the small model that broke a rule and were left out. */
   refused: number;
-  taken: { what: "asked" | "again" | "changed" | "dropped"; id: string; words: string }[];
+  taken: { what: Said["kind"]; id: string; words: string }[];
 };
 
 /** So often a message is given to the small model before it is left alone. */
@@ -64,30 +76,37 @@ const standing = (rows: readonly StoredRow[]): readonly StoredRow[] => {
   return undone.size ? rows.filter((row) => !undone.has(row.message)) : rows;
 };
 
-/** Every request that `rows` (oldest first) hold, in the order they were first asked. */
-export const requestsIn = (rows: readonly StoredRow[]): PersonRequest[] => {
+/** The words of a request: the newest that asked or changed it, and those before. */
+const wordsNow = (said: readonly Said[]): Pick<PersonRequest, "words" | "before" | "erased"> => {
+  const own = said.filter(({ kind }) => kind === "asked" || kind === "changed");
+  const words = own.at(-1)?.words;
+  if (words === undefined) return { words: ERASED, erased: true };
+  const before = own.slice(0, -1).map((each) => each.words);
+  return { words, ...(before.length ? { before } : {}) };
+};
+
+/** Every request that `rows` (oldest first) hold, in the order they were first asked; their words are in `dir`. */
+export const requestsIn = (rows: readonly StoredRow[], dir: string | null): PersonRequest[] => {
   const requests = new Map<string, PersonRequest>();
   for (const row of standing(rows)) {
-    const [item, words] = [str(row.item), str(row.words)];
+    const item = str(row.item);
     if (!item) continue;
     const known = requests.get(item);
-    if (row.type === "request.asked" && words) {
-      // Asked once more: open again, in the words it had.
+    if (row.type === "request.asked") {
+      // Asked once more: open again.
       if (known) requests.set(item, { ...known, state: "asked", droppedBy: undefined });
       else
         requests.set(item, {
           id: item.slice(0, ID_LETTERS),
           item,
-          words,
+          ...wordsNow(requestWords(dir, item)),
           state: "asked",
           at: row.at,
           message: str(row.message) ?? "",
           host: row.actor.host,
           session: row.actor.session,
         });
-    } else if (row.type === "request.changed" && known && words)
-      requests.set(item, { ...known, words, before: [...(known.before ?? []), known.words] });
-    else if (row.type === "request.dropped" && known)
+    } else if (row.type === "request.dropped" && known)
       requests.set(item, {
         ...known,
         state: "dropped",
@@ -97,8 +116,15 @@ export const requestsIn = (rows: readonly StoredRow[]): PersonRequest[] => {
   return [...requests.values()];
 };
 
-/** The messages in `rows` (oldest first) and what each one gave; their words are in `store`. */
-export const messagesIn = (rows: readonly StoredRow[], store: string | null): ReadMessage[] => {
+/** The files of the words are as open and closed as the requests of `rows` are. */
+export const settleRequests = (rows: readonly StoredRow[], dir: string): void =>
+  settleWords(
+    dir,
+    new Set(requestsIn(rows, null).flatMap(({ state, item }) => (state === "asked" ? item : []))),
+  );
+
+/** The messages in `rows` (oldest first) and what each one gave; their words are in `dir`. */
+export const messagesIn = (rows: readonly StoredRow[], dir: string | null): ReadMessage[] => {
   const messages = new Map<string, ReadMessage & { tries: number }>();
   const now = Date.now();
   for (const row of standing(rows)) {
@@ -113,7 +139,7 @@ export const messagesIn = (rows: readonly StoredRow[], store: string | null): Re
           host: row.actor.host,
           session: row.actor.session,
           text: null,
-          how: row.withheld === true ? "withheld" : "waiting",
+          how: row.withheld ? "withheld" : "waiting",
           refused: 0,
           taken: [],
           tries: 0,
@@ -132,52 +158,72 @@ export const messagesIn = (rows: readonly StoredRow[], store: string | null): Re
       }
       continue;
     }
-    const [item, words] = [str(row.item), str(row.words)];
-    if (!item || !words) continue;
+    const item = str(row.item);
+    if (!item) continue;
     const kind = row.type === "request.asked" && row.again === true ? "again" : row.type.slice(8);
+    const words = requestWords(dir, item).find((said) => said.message === message)?.words ?? ERASED;
     known.taken.push({
-      what: kind as ReadMessage["taken"][number]["what"],
+      what: kind as Said["kind"],
       id: item.slice(0, ID_LETTERS),
       words,
     });
   }
   return [...messages.values()].map(({ tries: _tries, ...message }) => {
-    const text = textOf(store, message.message);
+    const text = messageWords(dir, message.message);
     const late = text === null || now - Date.parse(message.at) >= WAIT_MAX_MS;
     return { ...message, text, how: message.how === "waiting" && late ? "expired" : message.how };
   });
 };
 
+type Env = NodeJS.ProcessEnv;
+
 /** What the person asked for in this repository, of `session` alone when it is given. */
-export const readRequests = (cwd: string, session?: string): LedgerResult<PersonRequest[]> => {
+export const readRequests = (
+  cwd: string,
+  { session, env }: { session?: string; env?: Env } = {},
+): LedgerResult<PersonRequest[]> => {
   const rows = requestRows(cwd);
   if (!rows.ok) return rows;
   // Another session may have changed or dropped it.
-  const own = requestsIn(rows.value).filter((each) => !session || each.session === session);
+  const own = requestsIn(rows.value, wordsIn(cwd, env)).filter(
+    (each) => !session || each.session === session,
+  );
   return { ok: true, value: own };
 };
 
-/** The messages of the last `days` and what was taken down from each, for a count by hand. */
-export const reviewRequests = (
-  cwd: string,
-  { days = 7, now = Date.now() }: { days?: number; now?: number } = {},
-): LedgerResult<ReadMessage[]> => {
+/** The messages of the last 7 days and what was taken down from each, for a count by hand. */
+export const reviewRequests = (cwd: string, env?: Env): LedgerResult<ReadMessage[]> => {
   const rows = requestRows(cwd);
   if (!rows.ok) return rows;
-  const from = now - days * DAY_MS;
+  const from = Date.now() - 7 * DAY_MS;
   return {
     ok: true,
-    value: messagesIn(rows.value, requestStore(cwd)).filter(({ at }) => Date.parse(at) >= from),
+    value: messagesIn(rows.value, wordsIn(cwd, env)).filter(({ at }) => Date.parse(at) >= from),
   };
 };
 
-/** `--drop`: it is no request, or no longer one. */
+/** `--drop`: it is no request, or no longer one. Its words end in 14 days. */
 export const dropRequest = (
   cwd: string,
   actor: LedgerActor,
   { item }: Pick<PersonRequest, "item">,
-): LedgerResult<Record<string, unknown>> =>
-  appendObserved(cwd, { type: "request.dropped", item, how: "cli", actor });
+  env?: Env,
+): LedgerResult<Record<string, unknown>> => {
+  const row = appendObserved(cwd, { type: "request.dropped", item, how: "cli", actor });
+  const [rows, dir] = [requestRows(cwd), wordsIn(cwd, env)];
+  if (row.ok && rows.ok && dir) settleRequests(rows.value, dir);
+  return row;
+};
+
+/** `--forget <id>`: the words of one request go, and the messages that they stood in. */
+export const forgetRequest = (
+  cwd: string,
+  { item }: Pick<PersonRequest, "item">,
+  env?: Env,
+): void => {
+  const dir = wordsIn(cwd, env);
+  if (dir) eraseRequest(dir, item);
+};
 
 const readsSince = (rows: readonly StoredRow[], from: number, session?: string): number =>
   rows.filter(
@@ -207,18 +253,21 @@ const HOST_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** Each reason why nothing, or not everything, is read now; empty when all is well. */
-export const whyNotRead = (cwd: string, configDir?: string): string[] => {
+export const whyNotRead = (
+  cwd: string,
+  { configDir, env }: { configDir?: string; env?: Env } = {},
+): string[] => {
   if (requestsSetting(configDir).mode === "off")
     return ['off: nothing is read until "requests": "silent" is in config.json'];
-  const store = requestStore(cwd);
-  if (!store) return [];
+  const dir = wordsIn(cwd, env);
+  if (!dir) return [];
   const rows = requestRows(cwd);
   const all = rows.ok ? rows.value : [];
   const bound = readingBound(all);
   const last = all.filter((row) => row.type === "request.read").slice(-3);
   const failing = last.length === 3 && last.every((row) => row.how === "failed");
   return [
-    ...unreadHosts(store).map(
+    ...unreadHosts(dir).map(
       ({ host, why }) => `the last session on ${HOST_NAMES[host] ?? host} is not read: ${why}`,
     ),
     ...(bound ? [`nothing is read now: ${bound}`] : []),

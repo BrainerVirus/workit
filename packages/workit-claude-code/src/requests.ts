@@ -39,7 +39,7 @@ export const requestsStep = (payload: Record<string, unknown>): Step => {
     event: { kind: "context.turn" },
   };
   if (payload.step === "where") {
-    endRequests(input.cwd);
+    endRequests();
     return { config: configFilePath("config.json") };
   }
   if (requestsSetting().mode === "off") return {};
@@ -60,7 +60,7 @@ export const requestsStep = (payload: Record<string, unknown>): Step => {
     // After a failure the rest waits for the next message.
     if (!takeRequests(input, text(payload.message), result)) return {};
   } else {
-    noted = noteRequestMessage(input, text(payload.prompt));
+    noted = noteRequestMessage(input, text(payload.prompt), { answer: text(payload.answer) });
     if (!noted) return {};
   }
   const answers = new Map(noted ? [[noted, text(payload.answer)]] : []);

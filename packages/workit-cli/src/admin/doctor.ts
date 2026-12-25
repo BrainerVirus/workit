@@ -2961,7 +2961,7 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
 
 /** Why `workit requests` takes nothing down here, when it does not. */
 const checkRequests = (res: Resolved): DoctorCheck => {
-  const why = whyNotRead(res.cwd, res.configDir);
+  const why = whyNotRead(res.cwd, { configDir: res.configDir, env: res.env });
   return why.length
     ? { id: "requests", status: "info", detail: why.join("; ") }
     : { id: "requests", status: "pass", detail: "what the user asks for is taken down" };

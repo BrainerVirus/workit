@@ -14,7 +14,11 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { HookInput } from "@/packages/workit-core/src/hooks/index";
+import {
+  claudeCodeAdapter,
+  dispatchHook,
+  type HookInput,
+} from "@/packages/workit-core/src/hooks/index";
 import {
   endRequests,
   linesOf,
@@ -30,10 +34,22 @@ import {
 } from "@/packages/workit-core/src/hooks/requests";
 import { listedRows } from "@/packages/workit-core/src/ledger-queries";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
-import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core/src/requests";
+import {
+  dropRequest,
+  forgetRequest,
+  readRequests,
+  reviewRequests,
+  whyNotRead,
+} from "@/packages/workit-core/src/requests";
+import { eraseAll, wordsIn } from "@/packages/workit-core/src/requests-texts";
+import { expectMod } from "@/packages/workit-core/src/hooks/requests-mod";
 
 const dirs: string[] = [];
-const saved = { config: process.env.WORKIT_CONFIG, entry: process.env.CLAUDE_CODE_ENTRYPOINT };
+const saved = {
+  config: process.env.WORKIT_CONFIG,
+  state: process.env.WORKIT_STATE_DIR,
+  entry: process.env.CLAUDE_CODE_ENTRYPOINT,
+};
 const restore = (name: string, value: string | undefined) => {
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
@@ -47,12 +63,14 @@ const configure = (config: Record<string, unknown>) =>
   writeFileSync(path.join(process.env.WORKIT_CONFIG!, "config.json"), JSON.stringify(config));
 beforeEach(() => {
   process.env.WORKIT_CONFIG = temp();
+  process.env.WORKIT_STATE_DIR = temp();
   process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
   configure({ requests: "silent" });
 });
 afterEach(() => {
   setSystemTime();
   restore("WORKIT_CONFIG", saved.config);
+  restore("WORKIT_STATE_DIR", saved.state);
   restore("CLAUDE_CODE_ENTRYPOINT", saved.entry);
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -84,12 +102,24 @@ const requests = (cwd: string) => {
   return read.value;
 };
 const DAY = 86_400_000;
-const messages = (cwd: string) => path.join(cwd, ".git", "workit", "requests");
+const messages = (cwd: string) => wordsIn(cwd)!;
 /** The kept messages, whole. */
 const kept = (cwd: string): string[] =>
   existsSync(messages(cwd))
-    ? readdirSync(messages(cwd)).map((name) => readFileSync(path.join(messages(cwd), name), "utf8"))
+    ? readdirSync(messages(cwd))
+        .filter((name) => name.endsWith(".txt"))
+        .map((name) => readFileSync(path.join(messages(cwd), name), "utf8"))
     : [];
+/** Every byte that is kept outside the ledger, in all repositories. */
+const everything = (): string => {
+  const root = path.join(process.env.WORKIT_STATE_DIR!, "requests");
+  if (!existsSync(root)) return "";
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .map((name) => path.join(root, name))
+    .filter((file) => statSync(file).isFile())
+    .map((file) => readFileSync(file, "utf8"))
+    .join("\n");
+};
 /** The person types `prompt`, and the small model says `answer`. */
 const says = (cwd: string, prompt: string, answer: string, session = "ses_a") => {
   const input = at(cwd, session);
@@ -201,54 +231,171 @@ test("Given a message that talks of a password, a key or a pin, Then it is neith
   );
 });
 
-test("Given a message, Then the ledger has its request's short words alone, and the file is the user's", () => {
+test("Given a secret in two parts, or as the reply to the agent's question, Then neither is read nor kept", () => {
   const cwd = repo();
-  const long = `add a menu that ${"very ".repeat(60)}long`;
-  says(cwd, `${long}. By the way, I am off to Lima.`, `Asked: "${long}"`);
-  expect(ledger(cwd)).not.toContain("Lima");
-  expect(requests(cwd)[0].words.length).toBeLessThanOrEqual(160);
-  expect(kept(cwd)).toEqual([`${long}. By the way, I am off to Lima.`]);
-  const [name] = readdirSync(messages(cwd));
-  if (process.platform !== "win32") {
-    expect(statSync(path.join(messages(cwd), name)).mode & 0o777).toBe(0o600);
-    expect(statSync(messages(cwd)).mode & 0o777).toBe(0o700);
-  }
+  const input = at(cwd);
+  expect(noteRequestMessage(input, "my password for the lab is next")).toBeNull();
+  expect(noteRequestMessage(input, "gatito azul")).toBeNull();
+  // Only the one right after it.
+  expect(noteRequestMessage(input, "add a menu")).toBeString();
+  for (const answer of ["Done. What is the password?", "Please enter the verification code."])
+    expect(noteRequestMessage(input, "gatito rojo", { answer }), answer).toBeNull();
+  expect(
+    noteRequestMessage(input, "yes, commit it", { answer: "Should I commit the code?" }),
+  ).toBeString();
+  expect(everything() + ledger(cwd)).not.toContain("gatito");
 });
 
-test("Given 14 days, or the setting off, Then the messages are erased", () => {
+test("Given a request, Then no word of the person is in the ledger, and the files are the user's alone", () => {
+  const cwd = repo();
+  says(cwd, "add a zebra menu", 'Asked: "add a zebra menu"');
+  const [{ id }] = requests(cwd);
+  says(cwd, "no, a giraffe menu", `Changed [${id}]: "a giraffe menu"`);
+  says(cwd, "forget the lion", `Dropped [${id}]: "forget the lion"`);
+  expect(ledger(cwd)).not.toMatch(/zebra|giraffe|lion|"words"|"text"/u);
+  expect(everything()).toMatch(/zebra[^]*giraffe[^]*lion|lion|giraffe/u);
+  if (process.platform === "win32") return;
+  expect(statSync(messages(cwd)).mode & 0o777).toBe(0o700);
+  for (const name of readdirSync(messages(cwd)))
+    expect(statSync(path.join(messages(cwd), name)).mode & 0o777, name).toBe(0o600);
+});
+
+test("Given an open request, Then its words stay; closed they end after 14 days and it reads (erased)", () => {
   const cwd = repo();
   const start = Date.now();
-  says(cwd, "add a menu", "NONE");
-  setSystemTime(start + 13 * DAY);
-  says(cwd, "add a footer", "NONE");
-  expect(kept(cwd)).toHaveLength(2);
+  setSystemTime(start);
+  says(cwd, "add a menu", 'Asked: "add a menu"');
+  says(cwd, "add a footer", 'Asked: "add a footer"');
+  setSystemTime(start + 20 * DAY);
+  says(cwd, "thanks", "NONE");
+  // The messages have ended, the words of what is open have not.
+  expect(kept(cwd)).toEqual(["thanks"]);
+  expect(requests(cwd).map(({ words }) => words)).toEqual(["add a menu", "add a footer"]);
+  dropRequest(cwd, { host: "cli", session: null, agentId: null }, requests(cwd)[0]);
+  setSystemTime(start + 33 * DAY);
+  expect(requests(cwd)[0]).toMatchObject({ words: "add a menu", state: "dropped" });
+  setSystemTime(start + 35 * DAY);
+  expect(requests(cwd)[0]).toMatchObject({ words: "(erased)", erased: true, state: "dropped" });
+  says(cwd, "hello", "NONE");
+  expect(everything()).not.toContain("add a menu");
+  expect(requests(cwd)[1].words).toBe("add a footer");
+});
+
+test("Given a crash between the words and their row, Then the words still have an end", () => {
+  const cwd = repo();
+  const start = Date.now();
+  noteRequestMessage(at(cwd), "add a menu");
+  const { message } = nextRequestReading(at(cwd))!;
+  const file = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+  const before = readFileSync(file, "utf8");
+  takeRequests(at(cwd), message, { text: 'Asked: "add a zebra"' });
+  takeRequests(at(cwd), message, { text: 'Asked: "add a menu"' });
+  // As if the process had died before any row of the reading.
+  writeFileSync(file, before);
+  setSystemTime(start + 1000);
+  noteRequestMessage(at(cwd, "ses_b"), "thanks");
+  takeRequests(at(cwd, "ses_b"), nextRequestReading(at(cwd, "ses_b"))!.message, { text: "NONE" });
   setSystemTime(start + 15 * DAY);
-  says(cwd, "add a header", "NONE");
-  expect(kept(cwd).toSorted()).toEqual(["add a footer", "add a header"]);
-  endRequests(cwd);
-  expect(kept(cwd)).toHaveLength(2);
+  noteRequestMessage(at(cwd), "hello");
+  expect(everything()).not.toContain("add a menu");
+});
+
+test("Given --forget or the setting off, Then the words go in every repository of this machine", () => {
+  const [one, two] = [repo(), repo()];
+  const fill = () => {
+    for (const cwd of [one, two]) says(cwd, "add a menu", 'Asked: "add a menu"');
+  };
+  fill();
+  expect(eraseAll()).toBeGreaterThan(0);
+  expect(everything()).toBe("");
+  for (const cwd of [one, two]) expect(requests(cwd)[0].words).toBe("(erased)");
+  fill();
+  endRequests();
+  expect(everything()).toContain("add a menu");
   configure({ requests: "off" });
-  endRequests(cwd);
-  expect(existsSync(messages(cwd))).toBe(false);
+  endRequests();
+  expect(everything()).toBe("");
+});
+
+test("Given --forget with an id, Then the words of that request and its messages go, and no other", () => {
+  const cwd = repo();
+  says(cwd, "add a menu", 'Asked: "add a menu"');
+  says(cwd, "add a footer", 'Asked: "add a footer"');
+  forgetRequest(cwd, requests(cwd)[0]);
+  expect(everything()).not.toContain("add a menu");
+  expect(requests(cwd).map(({ words }) => words)).toEqual(["(erased)", "add a footer"]);
+});
+
+test("Given a repository that is gone, Then its words go with it", () => {
+  const [one, two] = [repo(), repo()];
+  says(one, "add a menu", 'Asked: "add a menu"');
+  rmSync(one, { recursive: true });
+  says(two, "add a footer", 'Asked: "add a footer"');
+  expect(everything()).not.toContain("add a menu");
 });
 
 test("Given an undone message, Then what it asked goes and what it changed or dropped is back", () => {
   const cwd = repo();
-  const start = Date.now();
-  setSystemTime(start);
-  says(cwd, "make the save button green", 'Asked: "make the save button green"');
+  const input = at(cwd);
+  const type = (id: string, prompt: string, answer: string) => {
+    noteRequestMessage(input, prompt, { id });
+    takeRequests(input, nextRequestReading(input)!.message, { text: answer });
+  };
+  type("msg_1", "make the save button green", 'Asked: "make the save button green"');
   const [{ id }] = requests(cwd);
-  setSystemTime(start + 1000);
-  says(cwd, "no, blue. and add a menu", `Changed [${id}]: "no, blue"\nAsked: "add a menu"`);
-  says(cwd, "forget the button", `Dropped [${id}]: "forget the button"`);
-  noteRequestMessage(at(cwd), "add a footer");
-  undoRequests(at(cwd), { since: start + 1000 });
+  type("msg_2", "no, blue. and add a menu", `Changed [${id}]: "no, blue"\nAsked: "add a menu"`);
+  type("msg_3", "forget the button", `Dropped [${id}]: "forget the button"`);
+  noteRequestMessage(input, "add a footer", { id: "msg_4" });
+  // By the ids alone: all of it happened within the same moment.
+  undoRequests(input, { ids: ["msg_2", "msg_3", "msg_4", "msg_unknown"] });
   expect(requests(cwd)).toMatchObject([
     { id, words: "make the save button green", state: "asked" },
   ]);
   // One that waited is not read any more.
-  expect(nextRequestReading(at(cwd))).toBeNull();
+  expect(nextRequestReading(input)).toBeNull();
   expect(kept(cwd)).toEqual(["make the save button green"]);
+  expect(everything()).not.toMatch(/blue|menu|forget|footer/u);
+  // Open again, so its words have no end.
+  setSystemTime(Date.now() + 20 * DAY);
+  says(cwd, "thanks", "NONE");
+  expect(requests(cwd)[0].words).toBe("make the save button green");
+});
+
+test("Given a request taken back in the person's words, Then it is dropped, also when the model says Changed", () => {
+  const open = new Set(["d4e5f6"]);
+  const kindOf = (words: string) =>
+    linesOf(`Changed [d4e5f6]: "${words}"`, words, open)?.lines[0]?.kind;
+  for (const words of [
+    "forget the pdf export",
+    "actually, i take that back",
+    "take the export back",
+    "leave it as it was",
+    "olvida el pdf",
+    "we don't need it anymore",
+  ])
+    expect(kindOf(words), words).toBe("dropped");
+  for (const words of [
+    "forget the pdf, make it csv instead",
+    "drop the border but keep the shadow",
+    "no, blue",
+  ])
+    expect(kindOf(words), words).toBe("changed");
+});
+
+test("Given Claude Code's prompt hook, Then the reason stands until the mod has answered", () => {
+  const cwd = repo();
+  const input: HookInput = { ...at(cwd), host: "claude_code" };
+  expectMod(input, "/review it");
+  expect(whyNotRead(cwd)).toEqual([]);
+  // As Claude Code runs it, also a version whose mod never answers.
+  const prompt = { cwd, session_id: "ses_a", prompt: "add a menu" };
+  const event = { ...prompt, hook_event_name: "UserPromptSubmit", transcript_path: "" };
+  expect(dispatchHook(claudeCodeAdapter, event, {}).error).toBeNull();
+  expect(whyNotRead(cwd).join()).toContain("Claude Code 2.1.288 does not load it");
+  markUnread(input, null);
+  expect(whyNotRead(cwd)).toEqual([]);
+  expectMod(at(cwd), "add a menu");
+  expect(whyNotRead(cwd)).toEqual([]);
 });
 
 test("Given a rewind that tells no time, Then the newest message with the same words goes", () => {
@@ -298,9 +445,9 @@ test("Given three failures, Then the message is left alone; a limit pauses and d
 test("Given two messages quickly after each other, Then each is read once, in order, by one reader", () => {
   const cwd = repo();
   const input = at(cwd);
-  expect(noteRequestMessage(input, "add a menu", "msg_1")).toBeString();
-  expect(noteRequestMessage(input, "add a menu", "msg_1")).toBeNull();
-  const second = noteRequestMessage(input, "remove the banner", "msg_2")!;
+  expect(noteRequestMessage(input, "add a menu", { id: "msg_1" })).toBeString();
+  expect(noteRequestMessage(input, "add a menu", { id: "msg_1" })).toBeNull();
+  const second = noteRequestMessage(input, "remove the banner", { id: "msg_2" })!;
   const first = nextRequestReading(input, new Map([[second, "the last answer"]]))!;
   expect(first.prompt).toContain("add a menu");
   // It was said before the second message.

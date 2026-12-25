@@ -20,10 +20,12 @@ only `workit requests` shows. A week of real use decides whether the rest (state
    `--review` shows the whole message beside them.
 7. **Never another provider, never paid for free.** The model is one of the session's provider. Where the session's model is free, one that costs is not used,
    also when it is named.
-
-8. **A password in doubt is not read.** A message that talks of a password, a key or a pin (`talksOfSecret`, English, Spanish, Portuguese) is neither sent nor
-   kept, only the fact that there was one. No mask knows every password. On this repository's 1,187 commit titles the rule holds back 10; the mask hits 14, as before.
-9. **Undone is undone.** When the person takes a message back, what it asked goes, and what it changed or dropped is as it was.
+8. **No word in the ledger.** It has no erase, so its rows hold ids, state, time and links. The person's words are files that can be erased ([below](#what-is-sent-and-what-is-kept)).
+9. **A filter for secrets, as a help.** A message that may hold one is neither read nor kept, only the fact that there was one (`talksOfSecret`): words for a password, a key or
+   a pin in English, Spanish and Portuguese and near spellings of them, a number of 4 to 8 digits beside "code" or "pin", "user / value", twelve or more plain words in a
+   row. So is a reply to an answer that asks for one (`asksForSecret`), and the message after one that was held back. The small model is told to answer nothing for
+   a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 11.
+10. **Undone is undone.** When the person takes a message back, what it asked goes, and what it changed or dropped is as it was. By the message's id, or on Claude Code, which tells none, by its words; never by its time.
 
 ## Not read
 
@@ -55,11 +57,14 @@ On OpenCode the host must list the model for that provider. On Claude Code a ses
 
 - **Sent**, to the session's own provider with the session's own login: the person's own words (3,000 characters at most, the start and the end of a longer
   one), the open requests (20 at most, 120 characters each, also those of other sessions in the repository) and the last 600 characters of the agent's last answer.
-- **Kept in the ledger**, which has no erase: the short quoted words of each request (160 characters at most) and how the reading went.
-- **Kept beside it**, for `--review` and until a message is read: the person's words, in `<git-common-dir>/workit/requests/`, one file each, readable by the user
-  alone. They end after 14 days (at the next message that is kept, and none older is shown), when `requests` is off (at the next message, or `workit requests`), and at
-  once with `workit requests --forget`. The agent's answer is not kept.
-- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links.
+- **It is no new exposure**: the session sends the same message to the same provider. What is new is what Workit keeps.
+- **Kept in the ledger**, for good: that there was a message or a request, its id, state, time and session. No word, and no id made from the words.
+- **Kept in files**, `<state>/requests/<repository>/`, on this machine, readable by the user alone (0700, 0600): a message for 14 days; the words of a request for as long as it is
+  open and 14 days after it is closed. A file has its end from the start and loses it only once the ledger has the open request, so a crash leaves none without one. The end is
+  carried out at the next kept message in any repository; until then nothing shows it. When a repository is gone, its words go too.
+- **Erased**: `workit requests --forget` at once, in all repositories of this machine; `--forget <id>` the words of one request and of the messages it stood in; `requests: off` all
+  of it, at the next message or `workit requests`. A row whose words are gone reads "(erased)".
+- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds the usual forms and no more.
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.
 
@@ -67,9 +72,9 @@ On OpenCode the host must list the model for that provider. On Claude Code a ses
 
 | Row | Fields |
 | --- | --- |
-| `request.message` | `message` (its id, and the name of its file); `withheld` when it talks of a password or a key |
-| `request.asked` | `item`, `words`, `message`; `again` when it joined an open one |
-| `request.changed`, `request.dropped` | `item`, `words`, `message`; `how: "cli"` for `--drop` |
+| `request.message` | `message` (its id, and the name of its file); `withheld` when it may hold a secret (`talk`), or is beside one (`near`) |
+| `request.asked` | `item` (its id, and the name of its file), `message`; `again` when it joined an open one |
+| `request.changed`, `request.dropped` | `item`, `message`; `how: "cli"` for `--drop` |
 | `request.read` | `message`, `how` (`read` or `failed`), `why` (`limit`, `slow`, `error`, `nonsense`), `refused` |
 | `request.undone` | `message`: every row of that message no longer counts |
 
@@ -80,8 +85,8 @@ and where it came from, the shape the tab "Your requests" takes. Its states are 
 
 | | How |
 | --- | --- |
-| Claude Code | the plugin's mod: `prompt.submit` with `origin` `composer` or `bridge`, `$.model.complete`; `bin/workit-hook.mjs` keeps the rows and tells where `config.json` is, since a mod cannot load `node:` modules. Off costs one such process per session and one read of the file per message. Undo: at the next typed message, what a rewind left of the transcript, by the words of the messages that went (`session.load` would tell it at once, but Claude Code 2.1.288 does not load a mod that names it) |
-| OpenCode | `ctx.experimental.generate.text` with the model named, after the `prompt` hook returned. It takes no system text and no limit on the answer; a host without it reads nothing. Undo: `session.revert` at the next prompt, by the time of its message |
+| Claude Code | the plugin's mod: `prompt.submit` with `origin` `composer` or `bridge`, `$.model.complete`; `bin/workit-hook.mjs` keeps the rows and tells where `config.json` is, since a mod cannot load `node:` modules. Off costs one such process per session and one read of the file per message. Undo: at the next typed message, what a rewind left of the transcript, by the words of the messages that went (`session.load` would tell it at once, but is not in every version). Claude Code 2.1.288 does not load the mod at all: it has no `process.hookEnv`, without which a mod cannot find its own folder. There nothing is read, and the prompt hook says so in `workit requests` and `workit doctor`; 2.1.358 loads it |
+| OpenCode | `ctx.experimental.generate.text` with the model named, after the `prompt` hook returned. It takes no system text and no limit on the answer; a host without it reads nothing. Undo: the events `session.revert.staged`, `cleared` and `committed`, since the terminal app commits one before it sends the next message, and `session.revert` at the prompt |
 | Codex | none: it has no call beside the session |
 
 ## Numbers (2026-12-24)
@@ -93,6 +98,7 @@ turn was answered by a script. Two requests in one line count as one found and o
 | --- | --- | --- | --- | --- |
 | First instruction: 45 cases, 47 requests | 44 (94%) | 3 (6%) | 0 | 0 |
 | First instruction, a reviewer's own cases | 17 of 20 (85%) | not counted here | | |
+| Today's instruction, a reviewer's own cases | 26 of 29 (90%) | 0 | | |
 | Today's instruction: 18 new cases, 24 requests | 24 (100%) | 1 (4%) | 0 | 0 |
 | Today's instruction: 18 more, held back until the end, 26 requests | 25 (96%) | 2 (7%) | 0 | 0 |
 
@@ -100,12 +106,15 @@ turn was answered by a script. Two requests in one line count as one found and o
   changed between them. The 45 cases were not run again with today's instruction.
 - Missed in the last: "forget what i said about the font", which drops an open item. Too many: "tell me what broke", "give me the prices", "send me the file".
 - The person who wrote the instruction wrote these cases, so expect less in real use. Not tried: long sessions, other small models, OpenCode Desktop.
-- Live with a scripted provider: OpenCode 2.6.7 (headless, quick messages, a command, an undo), Claude Code (quick messages, a marked paste, `claude -p`, `/rewind`); one real
+- After the last set the instruction got two more rules, for a secret and for an item that is taken back. Four more turns: two take-backs became `Dropped`, two messages with a hidden
+  secret gave nothing. The sets were not run again.
+- Undo live on OpenCode 2.6.7 with a scripted provider: 8 of 8 over its API, 5 of 5 with `/undo` in the terminal, and a redo kept the request.
+- Live with a scripted provider: OpenCode 2.6.7 (headless, quick messages, a command), Claude Code (quick messages, a marked paste, `claude -p`, `/rewind`); one real
   message through `claude-agent`.
 
 ## Limits
 
-- An undo counts at the person's next message, not at once. On Claude Code it is not seen across a restart, and it finds a message by its words, so not one whose words were erased; there `--drop` is the way.
+- On Claude Code an undo counts at the person's next message, is not seen across a restart, and finds a message by its words, so not one whose words were erased; there `--drop` is the way.
 - OpenCode does not mark pasted text. There only code fences and `>` lines are cut out; for other pastes the instructions to the model are the only guard.
 - The small model does not know the work: it can take a follow-up as something new.
 - OpenCode's call is marked experimental. Whether a provider's own bill shows it apart is not known; the session's cost does not have it.

@@ -12,6 +12,7 @@ import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core
 const dirs: string[] = [];
 const stops: Array<() => void> = [];
 const saved = process.env.WORKIT_CONFIG;
+const state = process.env.WORKIT_STATE_DIR;
 const temp = () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wk-requests-oc-"));
   dirs.push(dir);
@@ -21,12 +22,15 @@ const configure = (config: Record<string, unknown>) =>
   writeFileSync(path.join(process.env.WORKIT_CONFIG!, "config.json"), JSON.stringify(config));
 beforeEach(() => {
   process.env.WORKIT_CONFIG = temp();
+  process.env.WORKIT_STATE_DIR = temp();
   configure({ requests: "silent" });
 });
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
   if (saved === undefined) delete process.env.WORKIT_CONFIG;
   else process.env.WORKIT_CONFIG = saved;
+  if (state === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = state;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -60,14 +64,14 @@ const boot = (
 ) => {
   const calls: { prompt: string; model: { id: string; providerID: string } }[] = [];
   const facts = { id: "ses_a", model: OPUS, viewed: 1 as number | undefined, ...session };
-  const host = { answer: "The menu is done.", undone: null as number | null };
+  const host = { answer: "The menu is done.", undone: [] as string[] };
   const requests = createRequests(
     root,
     {
       session: async () => facts,
       models: async () => MODELS,
       answerBefore: async () => host.answer,
-      undoneSince: async () => host.undone,
+      undone: async () => host.undone,
       generate: (prompt, model) => {
         calls.push({ prompt, model });
         return generate(prompt);
@@ -207,17 +211,37 @@ test("Given a session that cannot be read, Then the reason is kept until one can
   expect(whyNotRead(root)).toEqual([]);
 });
 
-test("Given a message taken back, Then its request goes at the next prompt", async () => {
+test("Given a message taken back, Then its request goes at the next prompt, and a held one is taken back by its id alone", async () => {
   const root = repo();
-  const { typed, host } = boot(root, async (prompt) =>
+  const { typed, viewed, host, facts, calls } = boot(root, async (prompt) =>
     prompt.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
   );
-  const since = Date.now();
   await typed("ses_a", "add a menu", "msg_1");
   expect(words(root)).toEqual(["add a menu"]);
-  host.undone = since;
+  host.undone = ["msg_1", "msg_answer"];
   await typed("ses_a", "thanks", "msg_2");
   expect(words(root)).toEqual([]);
+  expect(calls).toHaveLength(2);
+  // Held, and something else is undone: it stays.
+  Object.assign(facts, { id: "ses_b", viewed: undefined });
+  host.undone = [];
+  await typed("ses_b", "add a menu", "msg_3");
+  host.undone = ["msg_0"];
+  await typed("ses_b", "and a footer", "msg_4");
+  expect(calls).toHaveLength(4);
+  await viewed("ses_b");
+  // Held and undone: it goes.
+  Object.assign(facts, { id: "ses_c" });
+  host.undone = [];
+  await typed("ses_c", "add a menu", "msg_5");
+  host.undone = ["msg_5"];
+  await typed("ses_c", "and a footer", "msg_6");
+  expect(
+    calls
+      .slice(4)
+      .map(({ prompt }) => prompt)
+      .join(),
+  ).not.toContain("<<<\nadd a menu");
 });
 
 /** The registered plugin in a host whose events and session the test sets. */
@@ -345,12 +369,45 @@ test("Given a staged undo in the host, When the person writes again, Then the un
     text.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
   );
   session.time = { viewed: 1 };
-  const created = Date.now();
   await prompt("add a menu", "msg_1");
   await until(() => words(root).length > 0);
+  // OpenCode stamps the message after the hook has written its row.
+  const created = Date.now() + 11;
   session.messages = [{ id: "msg_1", type: "user", time: { created }, text: "add a menu" }];
   session.revert = { messageID: "msg_1" };
   await prompt("thanks", "msg_2");
   await until(() => words(root).length === 0);
+  expect(words(root)).toEqual([]);
+});
+
+test("Given an undo that the host commits before the next message, Then its request goes too; a redo keeps it", async () => {
+  const root = repo();
+  const { session, prompt, emit } = await host(root, async (text) =>
+    text.includes("<<<\nadd a menu") ? 'Asked: "add a menu"' : "NONE",
+  );
+  session.time = { viewed: 1 };
+  await prompt("add a menu", "msg_1");
+  await until(() => words(root).length > 0);
+  const revert = async (what: string) => {
+    emit({ type: `session.revert.${what}`, data: { sessionID: "ses_a" } });
+    await Bun.sleep(30);
+  };
+  const listed = [{ id: "msg_1", type: "user", text: "add a menu" }];
+  session.messages = listed;
+  session.revert = { messageID: "msg_1" };
+  await revert("staged");
+  session.revert = undefined;
+  await revert("cleared");
+  await prompt("thanks", "msg_2");
+  await Bun.sleep(30);
+  expect(words(root)).toEqual(["add a menu"]);
+  session.revert = { messageID: "msg_1" };
+  await revert("staged");
+  // As the terminal app does: by the next prompt nothing shows the undo.
+  session.revert = undefined;
+  session.messages = [];
+  await revert("committed");
+  await until(() => words(root).length === 0);
+  await prompt("add a footer", "msg_3");
   expect(words(root)).toEqual([]);
 });

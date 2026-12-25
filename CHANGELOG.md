@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The catch-up panel in OpenCode Desktop can be made a small chip in the row above the message box: its items roll by, it stops under the pointer or by a button, the arrow keys step through them, and the choice is kept
 - `workit requests` lists what you asked for, in your own words. A small model of your session's own provider reads each message you type beside the session, on Claude Code and OpenCode; nothing shows in the chat. Off until you set `"requests": "silent"` in `config.json`; Anthropic has a default model, `requestsModels` names one for another provider
-- `workit requests --review` lists last week's messages beside what was taken down from each, `--drop <id>` closes one, and `--forget` erases those messages, which otherwise go after 14 days. A message that talks of a password or a key is neither sent nor kept, and undoing a message takes its requests back
-- `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, or a limit
+- `workit requests --review` lists last week's messages beside what was taken down from each, and `--drop <id>` closes one. Your words are kept in files that only you can read, never in the ledger: a message for 14 days, a request while it is open and 14 days more. `--forget [<id>]` erases them, and so does `off`, in every repository on the machine. Undoing a message takes its requests back
+- `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
 - Quote an item of the panel with a comment, as in the conversation
 - `/workit-catch-up`, also in the command palette, opens the panel again with what is so now. For that the app asks once more to enable the panel, now with "Call server plugin RPC methods": the panel asks Workit's own part for the open points. After your next message it stays as a chip while questions wait for you, and answered questions leave it
 

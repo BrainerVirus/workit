@@ -56,6 +56,7 @@ imported once on the CLI's first open and deleted
 | `hook-runs/` | written by hooks, read by `workit doctor` | file | none needed: one per host and event |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
 | `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |
+| `requests/` | hooks and CLI (`requests-texts.ts`) | file: one dir per repository, 0700 and 0600, with the user's own words while `requests` is on: `<message>.txt`, `<item>.open` and `.closed`, `<host>.unread`, `store` ([requests.md](../specs/requests.md#what-is-sent-and-what-is-kept)) | at each kept message, in every repository: 14 days, an open request's words while it is open, all of a repository that is gone; `workit requests --forget` and `requests: off` remove the dir |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
 ### The account home (grants)
@@ -134,7 +135,6 @@ the per-clone kinds.
 | `<git-common-dir>/workit/blobs`      | per clone                 | stored candidates, the file copy of `workit check` logs (`blobs/logs`, pruned by `workit gc`), verdict captures (`blobs/captures`) | the task store, `workit check`, `workit ledger verdict` |
 | `<git-common-dir>/workit/plans`      | per clone                 | plan files (shape, fanout plan JSON, the one-slice plan an ad-hoc `fanout worktree create <slice>` writes): `workit dir plans` | agents, `workit fanout worktree create` |
 | `<git-common-dir>/workit/retros`     | per clone                 | retro reports and unposted `workit feedback` drafts (mode 0600): `workit dir retros` | agents (workit-retro), `workit feedback` |
-| `<git-common-dir>/workit/requests`   | per clone                 | the messages the user typed while `requests` is on, masked, one `<message>.txt` each, and `<host>.unread`, why a host's last session was not read (dir 0700, files 0600). A message ends after 14 days, when `requests` is off and with `workit requests --forget` ([requests.md](../specs/requests.md)) | the hooks of Claude Code's mod and the OpenCode plugin |
 | `<git-common-dir>/workit/handoffs`   | per clone                 | handoff notes too long for `--note`: `workit dir handoffs`                                           | agents (workit-continue)                              |
 | `<git-common-dir>/workit/notes`      | per clone                 | an agent's or user's notes, never in `.workit/`: `workit dir notes`                                 | agents, the user; `workit doctor --fix` moves untracked `.workit/` files here |
 | `<worktree>/.workit-scratch`         | per worktree              | a verifier's or reviewer's probes in the candidate worktree (hidden through `info/exclude`); a worker's scratch is `<state>/scratch/<repo>/<slice>` | the judge agents                                      |

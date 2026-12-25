@@ -19,7 +19,11 @@ import { runClaudeHook } from "@/packages/workit-claude-code/src/hook";
 import { readRequests, whyNotRead } from "@/packages/workit-core/src/requests";
 
 const dirs: string[] = [];
-const saved = { config: process.env.WORKIT_CONFIG, entry: process.env.CLAUDE_CODE_ENTRYPOINT };
+const saved = {
+  config: process.env.WORKIT_CONFIG,
+  state: process.env.WORKIT_STATE_DIR,
+  entry: process.env.CLAUDE_CODE_ENTRYPOINT,
+};
 const temp = () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wk-requests-cc-"));
   dirs.push(dir);
@@ -29,12 +33,14 @@ const configure = (config: Record<string, unknown>) =>
   writeFileSync(path.join(process.env.WORKIT_CONFIG!, "config.json"), JSON.stringify(config));
 beforeEach(() => {
   process.env.WORKIT_CONFIG = temp();
+  process.env.WORKIT_STATE_DIR = temp();
   process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
   configure({ requests: "silent" });
 });
 afterEach(() => {
   for (const [name, value] of [
     ["WORKIT_CONFIG", saved.config],
+    ["WORKIT_STATE_DIR", saved.state],
     ["CLAUDE_CODE_ENTRYPOINT", saved.entry],
   ] as const)
     if (value === undefined) delete process.env[name];
@@ -166,7 +172,9 @@ test("Given the setting off, Then the mod keeps and asks nothing, and turning it
   configure({ requests: "off" });
   await submitted(port, { text: "add a footer", ...COMPOSER });
   expect(asked).toHaveLength(1);
-  expect(() => readFileSync(path.join(cwd, ".git", "workit", "requests"))).toThrow(/ENOENT/u);
+  expect(() => readFileSync(path.join(process.env.WORKIT_STATE_DIR!, "requests"))).toThrow(
+    /ENOENT/u,
+  );
 });
 
 test("Given a prompt that no person typed here, Then the mod does nothing at all", async () => {

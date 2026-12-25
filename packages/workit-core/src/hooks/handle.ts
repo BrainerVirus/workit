@@ -57,6 +57,7 @@ import { compactionRequest, recapAfterCompaction, recordCompaction } from "./com
 import { overviewOnReturn } from "./catch-up-show";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
+import { expectMod } from "./requests-mod";
 import {
   forgetNote,
   openAsksNote,
@@ -389,6 +390,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return NONE;
     case "context.turn": {
       const typed = event.scheduled ? null : event.prompt;
+      expectMod(input, typed);
       const back = recordPersonSeen(input, typed);
       if (!usable(descriptor.context.perTurn)) return NONE;
       const overview = overviewOnReturn(input, back);

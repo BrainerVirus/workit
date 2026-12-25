@@ -3183,6 +3183,7 @@ export function summarizeRow(row: ReadRow): RowSummary {
     case "needs.asked":
       summary = `${text("via") === "text" ? "? " : ""}${text("text")}${text("recommend") ? ` (recommended: ${text("recommend")})` : ""}`;
       break;
+    // Ids alone: the user's words are not in the ledger (docs/specs/requests.md).
     case "request.message":
     case "request.undone":
       summary = text("message");
@@ -3190,7 +3191,7 @@ export function summarizeRow(row: ReadRow): RowSummary {
     case "request.asked":
     case "request.changed":
     case "request.dropped":
-      summary = `${text("item").slice(0, 6)}${text("words") ? ` "${text("words")}"` : ""}`;
+      summary = text("item").slice(0, 6);
       break;
     case "request.read":
       summary = `${text("message")} ${text("how")}${text("why") ? `: ${text("why")}` : ""}`;

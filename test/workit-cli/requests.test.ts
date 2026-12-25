@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
+import { wordsIn } from "@/packages/workit-core/src/requests-texts";
 
 const dirs: string[] = [];
 const saved = process.env.WORKIT_CONFIG;
@@ -36,11 +37,19 @@ const repo = (): string => {
   spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
   return root;
 };
-/** One message with two requests, one with none, one that nobody read. */
+const envOf = (root: string) => ({
+  PATH: process.env.PATH,
+  HOME: path.join(root, "home"),
+  WORKIT_STATE_DIR: path.join(root, "state"),
+});
+const wordsOf = (root: string): string => wordsIn(root, envOf(root))!;
+const ITEM = ["a1b2c3d4e5f6", "b1b2c3d4e5f6"] as const;
+/** One message with two requests, one with none, one that nobody read, one that changes a request. */
 const filled = (): string => {
   const root = repo();
-  const texts = path.join(root, ".git", "workit", "requests");
-  mkdirSync(texts, { recursive: true });
+  mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
+  const dir = wordsOf(root);
+  mkdirSync(dir, { recursive: true });
   const typed = {
     a1: "add a menu\nand a footer",
     a2: "thanks",
@@ -48,15 +57,24 @@ const filled = (): string => {
     a4: "no, red",
   };
   for (const [message, text] of Object.entries(typed)) {
-    writeFileSync(path.join(texts, `${message}.txt`), text);
+    writeFileSync(path.join(dir, `${message}.txt`), text);
     add(root, "message", { message });
   }
-  add(root, "asked", { message: "a1", item: "a1b2c3d4e5f6", words: "add a menu" });
-  add(root, "asked", { message: "a1", item: "b1b2c3d4e5f6", words: "and a footer" });
+  const said = (message: string, kind: string, words: string) => ({ message, kind, words });
+  writeFileSync(
+    path.join(dir, `${ITEM[0]}.open`),
+    JSON.stringify([said("a1", "asked", "add a menu")]),
+  );
+  writeFileSync(
+    path.join(dir, `${ITEM[1]}.open`),
+    JSON.stringify([said("a1", "asked", "and a footer"), said("a4", "changed", "no, red")]),
+  );
+  add(root, "asked", { message: "a1", item: ITEM[0] });
+  add(root, "asked", { message: "a1", item: ITEM[1] });
   add(root, "read", { message: "a1", how: "read", refused: 1 });
   add(root, "read", { message: "a2", how: "read" });
   add(root, "read", { message: "a3", how: "failed", why: "error" });
-  add(root, "changed", { message: "a4", item: "b1b2c3d4e5f6", words: "no, red" });
+  add(root, "changed", { message: "a4", item: ITEM[1] });
   add(root, "read", { message: "a4", how: "read" });
   return root;
 };
@@ -65,11 +83,7 @@ const run = async (cwd: string, ...args: string[]) => {
   let err = "";
   const code = await main(["requests", ...args], {
     cwd,
-    env: {
-      PATH: process.env.PATH,
-      HOME: path.join(cwd, "home"),
-      WORKIT_STATE_DIR: path.join(cwd, "state"),
-    },
+    env: envOf(cwd),
     stdout: (text: string) => void (out += text),
     stderr: (text: string) => void (err += text),
   });
@@ -120,17 +134,29 @@ test("Given a message that nobody read within a day, Then --review counts it as 
   );
 });
 
-test("Given --forget, Then the messages go at once and the short words stay", async () => {
+test("Given --forget, Then all words on this machine go and the rows read (erased)", async () => {
   const root = filled();
-  expect((await run(root, "--forget")).out).toStartWith("erased: 4 messages.");
-  expect(existsSync(path.join(root, ".git", "workit", "requests"))).toBe(false);
-  expect((await run(root, "--review")).out).toMatch(/1\. .*\(words not kept\)\n {5}asked/u);
-  expect((await run(root)).out).toContain("add a menu");
+  expect((await run(root, "--forget")).out).toContain("in all repositories on this machine");
+  expect(existsSync(path.join(root, "state", "requests"))).toBe(false);
+  expect((await run(root, "--review")).out).toMatch(
+    /1\. .*\(erased\)\n {5}asked \[a1b2c3\] \(erased\)/u,
+  );
+  expect((await run(root)).out).toMatch(/a1b2c3 .*\(erased\)/u);
+});
+
+test("Given --forget with an id, Then only that request's words and messages go", async () => {
+  const root = filled();
+  expect((await run(root, "--forget", "nope")).code).not.toBe(0);
+  expect((await run(root, "--forget", "a1b2c3")).code).toBe(0);
+  const { out } = await run(root);
+  expect(out).toMatch(/a1b2c3 .*\(erased\)/u);
+  expect(out).toContain('"no, red"');
+  expect((await run(root, "a1b2c3")).code).not.toBe(0);
 });
 
 test("Given the setting off, Then the list says that nothing is read, and what was kept goes", async () => {
   const root = filled();
   configure("off");
   expect((await run(root)).out).toContain("off: nothing is read until");
-  expect(existsSync(path.join(root, ".git", "workit", "requests"))).toBe(false);
+  expect(existsSync(path.join(root, "state", "requests"))).toBe(false);
 });
