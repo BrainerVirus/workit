@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
 import { prFactsIn, type PrFact } from "./catch-up-links";
@@ -25,6 +26,7 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
+import { twinsOf } from "./hooks/needs-likeness";
 import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
@@ -42,6 +44,9 @@ const DAY_MS = 24 * HOUR_MS;
 const READ_MS = 10 * MINUTE;
 /** As far back as it looks for a sign of the person. */
 const UNSEEN_MS = 7 * DAY_MS;
+/** In a session where they have not typed for so long, nothing waits for them any more. */
+const TYPED_MS = 14 * DAY_MS;
+const SHOWN_MS = 2000;
 const TRUNK = /^(?:main|master|develop|trunk)$/u;
 
 type Away = {
@@ -91,6 +96,12 @@ export type CatchUp = {
   /** The person's last absence, when they are just back or not back yet. */
   away: Away | null;
   needsYou: OpenAsk[];
+  /**
+   * Seen from one session: the others of the repository in which something waits that the
+   * person was not told since they are back, the newest first. `text`: its first question,
+   * `at`: when its newest was first asked.
+   */
+  elsewhere: { text: string; count: number; at: string }[];
   /** The probably answered, and guesses no answer repeated; counted, listed only when asked for. */
   expired: OpenAsk[];
   /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
@@ -518,6 +529,10 @@ const branchTips = (cwd: string, until: number): Map<string, string> => {
 
 type Scope = {
   session: string | null;
+  /** The session that shows it, also when that is the view of all: what others ask is told there. */
+  here: string | null;
+  /** Since when the person is back (epoch ms), so that a session they typed in told them what it asks. */
+  back: number;
   since: number | null;
   /** The absence that ends now, where the person announced it. */
   left?: number;
@@ -532,7 +547,7 @@ const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, since, left: announced, now, until, stops }: Scope,
+  { session, here: shower, back, since, left: announced, now, until, stops }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -632,7 +647,7 @@ const build = (
             absence.to - work.last <= STEP_MS &&
             !stops.some((at) => at > work.last! && at <= absence.to)),
       },
-    ...waiting(read.asks, session, wanted),
+    ...waitingAt(read, { session, here: shower, back, now, since: wanted }),
     done: {
       since: iso(start),
       cut: start > wanted,
@@ -737,9 +752,55 @@ const waiting = (rows: readonly StoredRow[], session: string | null, since: numb
   };
 };
 
+/**
+ * What waits as `here` shows it. Another session that the person typed in lately tells
+ * them its own questions at their next message there, so here they are a line, and only
+ * until that message. No guess, and nothing of a helper, where nobody types.
+ */
+const waitingAt = (
+  { asks, typed }: RecentWork,
+  {
+    session,
+    here,
+    back,
+    now,
+    since,
+  }: Pick<Scope, "session" | "here" | "back" | "now"> & {
+    since: number;
+  },
+): Pick<CatchUp, "needsYou" | "expired" | "settled" | "elsewhere"> => {
+  const all = waiting(asks, session, since);
+  if (here === null) return { ...all, elsewhere: [] };
+  const others = new Map<string, OpenAsk[]>();
+  for (const ask of asksIn(asks).open) {
+    const of = ask.session;
+    if (!of || of === here || ask.via === "text") continue;
+    if (now - (typed.get(of) ?? 0) <= TYPED_MS) others.set(of, [...(others.get(of) ?? []), ask]);
+  }
+  const elsewhere = [...others].flatMap(([of, own]) => {
+    const last = typed.get(of) ?? 0;
+    // The message is recorded a moment before the catch-up shows.
+    const untold = last < back - SHOWN_MS ? own : own.filter(({ at }) => ms(at) > last);
+    const at = untold
+      .map((ask) => ask.at)
+      .toSorted()
+      .at(-1);
+    return at === undefined
+      ? []
+      : [{ text: redactProse(untold[0].text), count: twinsOf(untold).length, at }];
+  });
+  return {
+    ...all,
+    needsYou: all.needsYou.filter((ask) => !others.has(ask.session ?? "")),
+    elsewhere: elsewhere.toSorted((a, b) => b.at.localeCompare(a.at)),
+  };
+};
+
 export type CatchUpOptions = {
   /** Null: every session of the repository. */
   session: string | null;
+  /** The session that shows it, where `session` is null for the view of all; left out: a list of everything. */
+  here?: string | null;
   env: NodeJS.ProcessEnv;
   /** What runs now: `runningNow`, or for a hook `runningChecks`, which waits for nothing. */
   running: RunningReader;
@@ -752,6 +813,8 @@ export type CatchUpOptions = {
   left?: number;
   /** Give up at this time (epoch ms). */
   until?: number;
+  /** The person is back with this very message. */
+  isReturn?: boolean;
   /** When all work of the agents ended at once (epoch ms); the start of the machine when left out. */
   stops?: readonly number[];
 };
@@ -759,7 +822,11 @@ export type CatchUpOptions = {
 /** No agent works through a restart of the machine. */
 export const bootedAt = (): number => Date.now() - os.uptime() * 1000;
 
-type Read = { build: (session: string | null) => CatchUp };
+/** Empty, beside the ledger; its mtime is when a catch-up last showed in this repository. */
+export const shownStamp = (store: string): string =>
+  path.join(store, "hooks", "catch-up.last-shown");
+
+type Read = { build: (session: string | null, here?: string | null) => CatchUp };
 
 const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   const { env, since = null, now = Date.now(), until = Number.POSITIVE_INFINITY } = options;
@@ -777,11 +844,25 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   const read = recentWork(file.value, now, wanted, byFact, until);
   if (!read.ok) return read;
   const running = options.running(cwd, env);
+  const shown = fs.statSync(shownStamp(path.dirname(path.dirname(file.value))), {
+    throwIfNoEntry: false,
+  });
+  // Who is back at this moment was told nothing yet.
+  const back = options.isReturn ? now : (shown?.mtimeMs ?? now);
   return {
     ok: true,
     value: {
-      build: (session) =>
-        build(cwd, read.value, running, { session, since, left: options.left, now, until, stops }),
+      build: (session, here = session) =>
+        build(cwd, read.value, running, {
+          session,
+          here,
+          back,
+          since,
+          now,
+          until,
+          stops,
+          left: options.left,
+        }),
     },
   };
 };
@@ -789,15 +870,17 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
 /** What the person or the agent has to know now, from one pass over the ledger. */
 export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<CatchUp> => {
   const read = readWork(cwd, options);
-  return read.ok ? { ok: true, value: read.value.build(options.session) } : read;
+  return read.ok ? { ok: true, value: read.value.build(options.session, options.here) } : read;
 };
 
 /** Whether something the person has to know came while they were away; a guess, or a question they probably read, does not count alone. */
-const hasNews = ({ away, decided, done, needsYou }: CatchUp): boolean =>
+const hasNews = ({ view, away, decided, done, needsYou, elsewhere }: CatchUp): boolean =>
   away !== null &&
   (away.workedMs >= WORKED_MS ||
     [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
-    needsYou.some(({ via, at }) => via !== "text" && ms(at) - ms(away.from) >= READ_MS));
+    [...needsYou.filter(({ via }) => via !== "text"), ...(view === "repository" ? elsewhere : [])]
+      // One that they probably read is none.
+      .some(({ at }) => ms(at) - ms(away.from) >= READ_MS));
 
 /**
  * What to show the person who just came back to `session`: null when they were
@@ -808,11 +891,11 @@ export const readReturn = (
   cwd: string,
   options: CatchUpOptions & { session: string },
 ): LedgerResult<CatchUp | null> => {
-  const read = readWork(cwd, options);
+  const read = readWork(cwd, { ...options, isReturn: true });
   if (!read.ok) return read;
   let own: CatchUp | null = null;
   for (const session of [options.session, null]) {
-    const state = read.value.build(session);
+    const state = read.value.build(session, options.session);
     // A return some messages ago is over.
     if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
     if (hasNews(state)) return { ok: true, value: state };

@@ -1,7 +1,8 @@
 // Between the mod's two halves of a reading (docs/specs/requests.md): the mod
 // (hooks/register.tsx) hears the typed message and calls the small model, since
 // only a mod can; this process, run as `bin/workit-hook.mjs` with an event of
-// our own, keeps the message, names the next one to read and takes the answer.
+// our own, keeps the message, names the next one to read and takes the answer. Its own
+// file in dist/, as src/catch-up.ts.
 import {
   endRequests,
   markUnread,
@@ -15,8 +16,6 @@ import {
   type RequestReading,
 } from "@workit-dev/core/hooks";
 import { configFilePath, requestsSetting } from "@workit-dev/core/src/core/config";
-
-export const REQUESTS_EVENT = "WorkitRequests";
 
 const FAILURES = ["limit", "slow", "error"] as const;
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
