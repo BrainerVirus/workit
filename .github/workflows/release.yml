@@ -19,8 +19,8 @@ permissions: {}
 # main keep their last-synced version, which nothing compares to the tag, so a
 # release adds no commit to main and leaves open PRs up to date. The same goes
 # for CHANGELOG.md: the release moves its entries out of [Unreleased] in this
-# checkout only, and main gets that split from a PR running
-# `workit changelog roll --tag-prefix workit-dev-v`.
+# checkout only, and main gets that split from the PR of
+# `bun run after-release`, which the job summary names.
 jobs:
   release:
     runs-on: ubuntu-latest

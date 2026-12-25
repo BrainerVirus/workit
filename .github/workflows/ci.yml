@@ -182,7 +182,7 @@ jobs:
             "actionlint"
             "zizmor --offline --no-progress --config .github/zizmor.yml .github/workflows"
             "bun scripts/test.ts docs"
-            "bun packages/workit-cli/src/main.ts changelog check --tag-prefix workit-dev-v"
+            "bun packages/workit-cli/src/main.ts changelog check --tag-prefix workit-dev-v && bun scripts/after-release.ts --check"
           )
           out="$RUNNER_TEMP/gates"
           mkdir -p "$out"

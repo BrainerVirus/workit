@@ -49,9 +49,8 @@ whitespace collapsed. The release's `generateNotesCmd` prints that block (`--no-
 --notes-format github`), and
 its `prepareCmd` moves the entries from `[Unreleased]` into
 `## [<version>] - <date>` in the release checkout. A release never writes back
-to `main`, so `main` gets the same split from a PR that runs
-`workit changelog roll`, the same way `sync-release-manifests.ts`
-brings the manifests up to date. Because entries are matched against the
+to `main`, so `main` gets the same split, and the manifests their version, from
+one PR ([after a release](#after-a-release)). Because entries are matched against the
 tags, an unrolled `main` never repeats an entry a release already shipped.
 `bun run lint` warns (repo rule `released-changelog`) at each such entry still
 under `[Unreleased]` and names the roll command. It
@@ -153,6 +152,29 @@ Adapter bundles inline workit-core (and the CLI/MCP sources) at build time.
 bundle inlined a registry copy from `packages/*/node_modules/@workit-dev`
 instead of the tagged source; the release job sets
 `NPM_CONFIG_WORKSPACES_UPDATE=false` so `npm version` never installs one.
+
+## After a release
+
+```bash
+bun run after-release            # --dry-run shows what it would change
+```
+
+This one command makes a worktree on the fetched `main`, rolls the changelog,
+syncs the manifests, the lockfile and the context budget, runs `workit changelog
+check`, commits, pushes `chore/after-<version>` and opens the PR. Run it again
+when `main` moved on: it makes the branch again from the new `main`. It stops
+when that branch has a commit it did not make.
+
+Nobody has to remember it. The release's job summary names it, and until it is
+merged each CI run carries a warning with the command. If it is forgotten all
+the same, the next `pr create --changelog` or `workit changelog apply` rolls the
+changelog, and nothing depends on the manifests.
+
+No workflow opens this PR (`test/artifacts/release-orchestration.test.ts` pins
+that a release writes nothing back). A PR made with a workflow's own token gets
+its CI only after a person selects **Approve workflows to run**, again after
+each update. CI without that needs a GitHub App or a personal token as a
+secret, which is the owner's choice.
 
 ## Tag rulesets
 
@@ -289,9 +311,8 @@ commit it:
 
 The committed manifests on `main` keep the version of the last sync. Nothing
 compares them to a tag. They only have to agree with each other
-(`test/artifacts/manifests.test.ts`). To bring them up to date, run
-`bun packages/workit-core/scripts/sync-release-manifests.ts` in any PR. Nothing
-requires it.
+(`test/artifacts/manifests.test.ts`). `bun run after-release` brings them up to
+date with the roll. Nothing requires it.
 
 ## Qualification
 
