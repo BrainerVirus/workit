@@ -108,7 +108,7 @@ test("Given a compaction on Claude Code, Then its request asks for the lines in 
   const first = await claude(cwd, "pre-compact");
   // Claude Code shows it to the person, so it says whose text it is and stays short.
   expect(first).toStartWith("For Workit");
-  expect(first.length).toBeLessThan(750);
+  expect(first.length).toBeLessThan(760);
   expect(first).not.toContain("Saved already");
   const compact_summary = marked(
     markIn(first),
@@ -723,6 +723,67 @@ test("Given a PR of the session in another repository, Then the recap names it w
     else process.env.WORKIT_STATE_DIR = before;
   }
 });
+
+test("Given orders to helpers, a helper whose own session was compacted, and rows of an older version, Then the recap shows none of them as a rule of the person, only what the person confirmed; `--noted` still has all", () => {
+  const cwd = repo();
+  // Rows as 4.2.0 wrote them: a fanout at work, its orders, and one with the id of a noted rule.
+  const tree = path.join(cwd, "tree");
+  mkdirSync(tree);
+  const at = { fanout: "sail", branch: "feat/sail", slice: "sail", path: tree };
+  piece(cwd, { type: "fanout.worktree.created", ...at }, 9 * HOUR);
+  const order = (what: string, ago: number) =>
+    piece(cwd, { type: "standing", fanout: "sail", what }, ago);
+  order("No push.", 8 * HOUR);
+  order("Do not edit the changelog.", 8 * HOUR);
+  const note = (what: string, session: string, kind = "rule") => {
+    const item = Bun.hash(what + session)
+      .toString(16)
+      .padStart(16, "0")
+      .slice(0, 12);
+    piece(
+      cwd,
+      { type: "record.kept", item, kind, source: "compaction", what, branch: "feat/sail" },
+      7 * HOUR,
+      session,
+    );
+    return item;
+  };
+  const helper = `${LEAD}:implementer-abc123`;
+  note("Paint only the hull.", helper);
+  note("The mast is hollow.", helper, "lesson");
+  note("no push", LEAD);
+  note("Never work on a Friday.", LEAD);
+  const item = note("Ask before a rename.", LEAD);
+  order(`Ask before a rename (${item.slice(0, 6)}).`, 6 * HOUR);
+  confirmNotes(cwd, actor, [`Ask before a rename (${item.slice(0, 6)}).`], "user");
+
+  const { text } = recapAfterCompaction(input(cwd));
+  expect(under(text, "rules")).toEqual([`Ask before a rename (${item.slice(0, 6)}).`]);
+  const notes = under(text, "noted at a compaction, not confirmed by the user").join("\n");
+  expect(notes).toContain("Never work on a Friday.");
+  expect(notes).toContain("The mast is hollow.");
+  expect(text).not.toMatch(/push|changelog|Paint only/iu);
+  const known = compactionRequest(input(cwd)) ?? "";
+  expect(known).toContain('rule: "Never work on a Friday."');
+  expect(known).not.toMatch(/"no push|changelog|Paint only/iu);
+
+  const state = stateOf(cwd);
+  expect(state.orders.map((each) => each.text)).toEqual(["Do not edit the changelog.", "No push."]);
+  expect(state.noted.map((each) => each.text)).toEqual(
+    expect.arrayContaining(["Paint only the hull.", "no push"]),
+  );
+});
+
+test.each([
+  ["claude_code", "No answers to questions, orders to helpers"],
+  ["opencode", "is no rule of the user, here and in the summary"],
+] as const)(
+  "%s: Then the request for the summary says that an order to a helper is no rule of the user",
+  (host, words) => {
+    const cwd = repo();
+    expect(compactionRequest({ ...input(cwd), host })).toContain(words);
+  },
+);
 
 test("Given a folder without git, Then the recap has at least what the host runs, and a helper's own compaction has nothing", () => {
   const cwd = tempRoot("workit-compaction-folder-");

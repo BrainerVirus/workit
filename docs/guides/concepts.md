@@ -147,7 +147,8 @@ which saves these lines", written for the model. There is nothing for you to do.
 what you or a decision recorded, and says that it was noted at a compaction and not confirmed:
 
 - `workit catch-up` shows under **Noted** how many there are, and the newest ones since you
-  were last here with their ids. `workit catch-up --noted` lists all of them.
+  were last here with their ids. `workit catch-up --noted` lists all of them, and the orders to helpers at work,
+  which the agent is never told as rules of yours.
 - `workit catch-up --done <id>` drops one, and the same words do not come back.
 - A decision or a standing order that names its id takes its place:
   `workit ledger decision "<what>" --why "<why>" --ref <id>`. Only one that says it is yours,
@@ -165,8 +166,8 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   too: a compaction adds nothing to **Needs you**.
 
 After the compaction the agent gets a recap of at most 1,500 tokens, whatever the summary says: the helpers and
-background commands at work with their ids (OpenCode), the open questions (the last asked first), the next step, what was worked on last, open PRs (also of the session in other repositories) and worktrees, standing
-orders, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
+background commands at work with their ids (OpenCode), the open questions (the last asked first), the next step, what was worked on last, open PRs (also of the session in other repositories) and worktrees, rules you
+confirmed, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
 summary was asked for. A recorded step from before the last work is told as an older note with its age, not as the next step. In a folder without git the recap has only the helpers and commands.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so

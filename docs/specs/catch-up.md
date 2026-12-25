@@ -38,7 +38,8 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
 | dropped approach, with its reason | the compaction | as a note: 30 days, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
-| rule of the person | `standing`; the compaction | as a note: 30 days, or its piece landed; confirmed by a decision or `standing` with its id |
+| rule of the person | the compaction | as a note: 30 days, or its piece landed; confirmed by a decision or `standing` with its id |
+| order to helpers | `standing` | cleared, or its fanout is over; never told as a rule of the person |
 | wish, not in an issue | the compaction | 30 days, or its piece landed, or the person drops it |
 | `away.set`, `away.ended`, `decided` | [away](#i-am-away) | the person is back and saw it |
 
@@ -146,6 +147,8 @@ came after the last `person.seen` before the absence and stands first; the older
 
 **After a compaction** the summary is there, and it forgets: of 37 running helpers it named 22, 10 with their id ([smart-breaks.md](smart-breaks.md)). So the recap has, each from the host or the ledger as of then, never retold:
 helpers at work and background commands (OpenCode; ids, agent, what for; secrets masked), all open questions with their ids, the next step and the free slices of the plan, open PRs and worktrees, then rules, decisions and notes word for word, helpers that are done and can go on, and facts newer than the summary.
+**Whose rule** (2026-12-25). `rules` of the recap were the orders that a lead gave its helpers ("no push"), and a summary then stated them as the person's. A rule is now one that they confirmed: a `standing` row with the id of a noted rule. All other `standing` rows are orders, which each brief carries anyway. A noted rule that another session wrote, a helper's, or that has the words of an order is left out too. `workit catch-up --noted` lists all of it.
+L: a rule that a summary noted in other words than the order cannot be told apart; it stands as "noted, not confirmed by the user", and the request says that an order to a helper is no rule.
 **Each section for itself** (2026-12-25). A section has its place in one table by type, and one that cannot be written is left out with a line that says so; the others stay.
 **Facts, no guess** (2026-12-25). `last worked: #31 [fix/sail], open, checks passed, 2h ago` is the newest commit, push, PR, verdict or worktree of the session, here or in another repository. What follows from it only the agent knows.
 A recorded next step stands under "an older note" with its age once its session opened or merged a PR after it, or did other work more than half an hour after it. The person's view still shows it as before.

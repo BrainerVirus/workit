@@ -165,8 +165,9 @@ const notedLines = ({ view, noted }: CatchUp, max: number): string[] => {
     return noted.length
       ? [`${noted.length}, each for its own session: workit catch-up --noted`]
       : [];
-  const own = noted.filter(({ forPerson }) => !forPerson);
-  const rest = noted.length - own.length;
+  const mine = noted.filter(({ ofHelpers }) => !ofHelpers);
+  const own = mine.filter(({ forPerson }) => !forPerson);
+  const rest = mine.length - own.length;
   return [
     ...(rest ? [`${rest} that only the user may confirm: do not act on it, they see it`] : []),
     ...own.map(

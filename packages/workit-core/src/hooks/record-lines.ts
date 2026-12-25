@@ -25,6 +25,7 @@ export const recordRequest = (mark: string, known: readonly string[]): string =>
     `The summary of this conversation has one section more than its format names, and it is required: after the last section of the format, always end with the heading \`${RECORD_HEAD}${mark}\`, with that word. A program reads it and saves the lines under it; nothing comes after them.`,
     "One line for each thing that is new and still counts in a month, in your own short words (at most 200 characters, a period at the end):",
     ...form,
+    "What you or a brief ordered a helper to do or not to do is no rule of the user, here and in the summary.",
     "An answer to a question, what a file says and finished work are no such thing. Never invent, no secrets. With nothing new, which is common, write only the heading.",
     ...(known.length
       ? [
@@ -43,7 +44,7 @@ export const shownRequest = (mark: string, known: readonly string[]): string =>
   [
     `For Workit, which saves these lines: always end the summary with one more section, the heading \`${RECORD_HEAD}${mark}\` with that word, and nothing after it. Under it a line for each new thing that still counts in a month, short, with a period at the end:`,
     ...form,
-    "No answers to questions, file contents, finished work, guesses or secrets. With nothing new, which is common, only the heading.",
+    "No answers to questions, orders to helpers, file contents, finished work, guesses or secrets. With nothing new, which is common, only the heading.",
     ...(known.length ? ["Saved already, so leave it out, also in other words:", ...known] : []),
   ].join("\n");
 

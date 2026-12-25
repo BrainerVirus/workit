@@ -46,16 +46,23 @@ const beforeOf = ({ before = [] }: OpenAsk): string[] =>
   before.map((words) => `          before: ${readable(words)}`);
 
 /** Every note a compaction made, a `?` before one that only the person may confirm. */
-const notedList = ({ noted }: CatchUp): string[] =>
-  noted.length
+const notedList = ({ noted, orders }: CatchUp): string[] => [
+  ...(noted.length
     ? [
         'Noted at a compaction, not confirmed. Not true or done: --done <id>. True: workit ledger decision "[user] …", with its id.',
         ...noted.map(
           (note) =>
-            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}`,
+            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}${note.ofHelpers ? "  (an order to helpers, not your rule)" : ""}`,
         ),
       ]
-    : ["Noted at a compaction: nothing"];
+    : ["Noted at a compaction: nothing"]),
+  ...(orders.length
+    ? [
+        "Orders to helpers at work, not rules of the user: workit ledger standing list",
+        ...orders.map(({ text }) => `  "${quoted(text)}"`),
+      ]
+    : []),
+];
 
 /** What goes with `ask`: the row that the person reads, when it is their own act; an agent closes what it names. */
 const rowOf = (io: Io, actor: LedgerActor, open: OpenAsk[], ask: OpenAsk): OpenAsk[] => {

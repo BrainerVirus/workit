@@ -65,7 +65,9 @@ const savedLines = (state: CatchUp): string[] => {
   const kinds = [
     lastAskedFirst(state.needsYou).map((ask) => line("question", ask)),
     state.theirs.map((ask) => line("the user does", ask)),
-    state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
+    state.noted.flatMap((note) =>
+      note.forPerson || note.ofHelpers ? [] : [line(`noted ${note.kind}`, note)],
+    ),
     state.rules.map((rule) => line("rule", rule)),
     state.decisions.map((decision) => line("decision", decision)),
   ];
