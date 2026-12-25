@@ -108,7 +108,9 @@ test(
       const cleanup = await mod.default.setup(fake);
       if (typeof cleanup === "function") cleanup();
       expect(skills).toHaveLength(WORKIT_METHOD_SKILLS.length);
-      expect(commands).toHaveLength(Object.keys(WORKIT_SKILL_ALIASES).length);
+      expect(commands.map(({ name }) => name).toSorted()).toEqual(
+        [...Object.keys(WORKIT_SKILL_ALIASES), "workit-next-model"].toSorted(),
+      );
       for (const skill of skills) {
         expect(existsSync(skill.path), skill.id).toBe(true);
         expect(realpathSync(skill.path).startsWith(realpathSync(skillsPath)), skill.id).toBe(true);
