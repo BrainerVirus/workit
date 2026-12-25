@@ -610,6 +610,22 @@ test("G the home folder, in no git repository and no workspace, W doctor runs, T
   expect(report.exitCode).toBe(0);
   expect(check(report, "workspace_mismatch").status).toBe("info");
   expect(JSON.stringify(report)).not.toContain("overlap");
+  // Two that tie are a fault of the file wherever it is read.
+  writeConfig(
+    path.join(fixture.configDir, "workspaces.json"),
+    JSON.stringify({
+      workspaces: [
+        { name: "wide", glob: `${fixture.home}/code/**` },
+        { name: "narrow", glob: `${fixture.home}/code/app/**` },
+        { name: "twin", glob: `${fixture.home}/code/*` },
+      ],
+    }),
+  );
+  const tied = run({ cwd: fixture.home });
+  expect(tied.exitCode).toBe(0);
+  expect(check(tied, "workspace_mismatch").status).toBe("info");
+  expect(check(tied, "workspace_mismatch").detail).toContain("(ambiguous)");
+  expect(check(tied, "workspace_mismatch").detail).not.toContain("wins at");
 });
 
 test("G a models.roles entry with an unknown role and host, W doctor runs, T workspace_mismatch warns naming both and the fix", () => {

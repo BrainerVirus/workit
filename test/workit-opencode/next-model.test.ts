@@ -734,6 +734,21 @@ test("Given `ask` near the limit, When the person types the command, Then it is 
   expect(host.state.switched).toEqual([GPT]);
 });
 
+test("Given `off` and no second model, When the person types the command at the limit, Then one line says until when it holds and that this is switched off here", async () => {
+  set("off", ["claude-agent/opus"]);
+  const { root } = standingRepo();
+  const host = await boot(root, OPUS);
+  await begin(host);
+  await host.refuse(OPUS, claudeLimit());
+  await end(host, "failed", { error: claudeLimit() });
+  expect(lines(host)).toEqual([]);
+  await host.command("workit-next-model");
+  expect(lines(host)).toEqual([
+    "Claude Opus: limit until 14:00. Going on with another model is switched off here.",
+  ]);
+  expect(host.state.switched).toEqual([]);
+});
+
 test("Given no limit is near, When the person types the command, Then nothing changes and one line says so", async () => {
   set("ask");
   const { root } = standingRepo();
@@ -831,6 +846,7 @@ test("Given every line about a limit, in each language and with the long names o
       ...words.askNear(OPUS, near, GPT),
       ...words.askHit(OPUS, at, GPT),
       ...words.none(OPUS, at, { next: null, others: 0, free: null }),
+      ...words.none(OPUS, at, { next: null, others: 0, free: null }, true),
       ...words.none(OPUS, at, { next: null, others: 1, free: at }),
       words.tidied(OPUS, near, GPT),
       words.ready(OPUS, GPT),

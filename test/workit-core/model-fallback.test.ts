@@ -1,3 +1,4 @@
+import { LIMIT_TEXTS, PLAN_TEXTS } from "../shared/host-limits";
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn } from "node:child_process";
 import {
@@ -25,6 +26,7 @@ import {
   liftExhausted,
   LIMITS_FILE,
   markExhausted,
+  promptKey,
   providerOf,
   shortTime,
 } from "@/packages/workit-core/src/core/model-fallback";
@@ -261,7 +263,8 @@ test("G an Opus limit, W a Sonnet verifier spawns on Claude Code, T only the Opu
   ).toBe(true);
 });
 
-test("G a worker that died on a limit, W the note is built twice for the same prompt, T it says re-dispatch once, then not again", () => {
+test("G a worker that died on a limit and a role with another model, W the note is built twice for the same prompt, T it says re-dispatch once, then not again", () => {
+  config({ models: { roles: { default: ["anthropic/claude-sonnet-5", "openai/gpt-5.5"] } } });
   const cwd = temp("wk-model-fallback-cwd-");
   const seen = recordUsageLimit("You've hit your weekly limit · resets 7pm (UTC)", {
     cwd,
@@ -269,8 +272,13 @@ test("G a worker that died on a limit, W the note is built twice for the same pr
   });
   if (!seen) throw new Error("no limit recorded");
   const worker = { label: "worker w1", prompt: "GOAL: x\nWORKTREE: /w" };
-  expect(redispatchNote(seen, worker)).toContain("Re-dispatch it once with the same prompt");
-  expect(redispatchNote(seen, worker)).toContain("do not re-dispatch it again");
+  const opening = `Workit: worker w1 died on a usage limit (You've hit your weekly limit · resets 7pm (UTC)); anthropic is marked exhausted until ${shortTime(seen.until)}.`;
+  expect(redispatchNote(seen, worker)).toBe(
+    `${opening} Re-dispatch it once with the same prompt: its role now runs on the next model in its list (\`workit models show\` names it).`,
+  );
+  expect(redispatchNote(seen, worker)).toBe(
+    `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; check \`workit models show\` and wait for the reset or add a model of another provider to its role.`,
+  );
 });
 
 test("G a lead list and the lead's provider exhausted, W the switch notice is built, T it names the next lead model and the host's switch command", () => {
@@ -330,7 +338,35 @@ test("G off and a second model that the person named for a role, W its first is 
   expect(off).toEqual(ask);
 });
 
-test("G off, W a worker dies of a limit twice, or as the one try, T the note says to wait for the reset and how to end the mark", () => {
+test("G a role with one model, or whose others are spent too, W its worker dies of the limit, T in every mode the note says to send it again after the reset, and the one re-dispatch is still there", () => {
+  const cwd = temp("wk-model-fallback-cwd-");
+  const both = ["anthropic/claude-sonnet-5", "openai/gpt-5.5"];
+  const set = (verifier: string[], whenUsedUp?: string) =>
+    config({ models: { roles: { verifier }, whenUsedUp } });
+  for (const mode of [undefined, "ask", "auto", "off"])
+    for (const list of [both.slice(0, 1), both]) {
+      freshState();
+      set(list, mode);
+      markExhausted("openai", new Date(Date.now() + HOUR), "limit");
+      const seen = recordUsageLimit("You've hit your weekly limit", {
+        cwd,
+        host: "opencode",
+        model: both[0],
+      })!;
+      const worker = { label: "subagent workit-verifier", prompt: "Verify PR 12." };
+      for (let death = 0; death < 2; death += 1) {
+        const note = redispatchNote(seen, worker);
+        expect(note).toContain("send it again after the reset, with the same prompt.");
+        expect(note).toContain("`workit models clear anthropic`");
+        expect(note).not.toMatch(/next model|another provider/u);
+      }
+      clearExhausted("openai");
+      set(both, mode);
+      expect(redispatchNote(seen, worker)).toContain("Re-dispatch it once with the same prompt");
+    }
+});
+
+test("G off, W a worker dies of a limit again after its re-dispatch, or as the one try, T the note says to wait for the reset and how to end the mark", () => {
   config({ models: { whenUsedUp: "off" } });
   const cwd = temp("wk-model-fallback-cwd-");
   const seen = recordUsageLimit("You've hit your weekly limit · resets 7pm (UTC)", {
@@ -338,48 +374,53 @@ test("G off, W a worker dies of a limit twice, or as the one try, T the note say
     host: "claude_code",
   })!;
   const worker = { label: "worker w1", prompt: "GOAL: x" };
-  const notes = [seen, seen, { ...seen, tried: true }].map((one) => redispatchNote(one, worker));
-  for (const note of notes) expect(note).not.toMatch(ELSEWHERE);
-  for (const note of notes.slice(1)) {
-    expect(note).toContain("the reset");
+  claimRedispatch(promptKey(worker.prompt));
+  const notes = [seen, { ...seen, tried: true }].map((one) => redispatchNote(one, worker));
+  expect(notes[0]).toContain("do not re-dispatch it again; wait for the reset.");
+  expect(notes[1]).toContain("Send it again after the reset");
+  for (const note of notes) {
+    expect(note).not.toMatch(ELSEWHERE);
     expect(note).toContain("`workit models clear anthropic`");
   }
 });
 
-test("G off and limits whose words advise another model, W models show runs, T each limit and its command stay and the advice is gone", async () => {
-  const cwd = temp("wk-model-fallback-cwd-");
+test("G off and marks with every field, with none, and of an older Workit, W models clear runs, T each is said in our words from what is known", async () => {
+  config({ models: { whenUsedUp: "off" } });
   const until = new Date(Date.now() + HOUR);
-  markExhausted("anthropic", until, "You've hit your weekly limit");
-  markExhausted(
-    "opencode/free",
-    until,
-    "Go is active here: use an OpenCode Go model",
-    undefined,
-    undefined,
-    { lasting: true },
-  );
-  markExhausted(
-    "opencode/nova",
-    until,
-    "Free usage limit reached. Switch to an OpenCode Go model to keep going",
-  );
-  const show = async (whenUsedUp: string) => {
-    const roles = { verifier: { opencode: "opencode/muse-free" } };
-    config({ models: { lead: { opencode: "anthropic/claude-opus-5" }, roles, whenUsedUp } });
-    let stdout = "";
-    const env = { ...process.env, WORKIT_HOST: "", WORKIT_SESSION_ID: "" };
-    const io = { cwd, env, stdout: (text: string) => void (stdout += text), stderr: () => {} };
-    expect(await main(["models", "show", "--host", "opencode"], io)).toBe(0);
-    // Where the lead's own model is set is no advice.
-    return stdout.replace("[models.lead in the global default]", "");
+  const mark = (key: string, scope: object) =>
+    markExhausted(key, until, "Switch models now", undefined, undefined, scope);
+  mark("claude-agent", { covers: "account", window: "week" });
+  mark("opencode/free", { covers: "free", lasting: true });
+  mark("opencode/paid", { covers: "paid", window: "month" });
+  mark("mistral", {});
+  const row = {
+    kind: "exhausted",
+    id: "old",
+    until: until.toISOString(),
+    since: at(0).toISOString(),
   };
-  expect(await show("ask")).toMatch(ELSEWHERE);
-  const off = await show("off");
-  expect(off).not.toMatch(ELSEWHERE);
-  expect(off).toContain("[You've hit your weekly limit]");
-  expect(off).toContain("[Go is active here]");
-  expect(off).toContain("[Free usage limit reached]");
-  expect(off).toContain("workit models clear anthropic");
+  appendFileSync(
+    path.join(state, LIMITS_FILE),
+    `${JSON.stringify({ ...row, reason: "Switch" })}\n`,
+  );
+  let stdout = "";
+  const io = {
+    cwd: state,
+    env: process.env,
+    stdout: (text: string) => void (stdout += text),
+    stderr: () => {},
+  };
+  expect(await main(["models", "clear", "nobody", "--json"], io)).toBe(0);
+  const { exhausted } = JSON.parse(stdout).data as {
+    exhausted: Array<{ provider: string; reason: string }>;
+  };
+  expect(Object.fromEntries(exhausted.map((one) => [one.provider, one.reason]))).toEqual({
+    "claude-agent": "the weekly usage limit of claude-agent is reached",
+    "opencode/free": "the free models of opencode cannot be used on this account for now",
+    "opencode/paid": "the monthly usage limit of the paid models of opencode is reached",
+    mistral: "the usage limit of mistral is reached",
+    old: "the usage limit of old is reached",
+  });
 });
 
 test("G lists in models.roles and a bad limitWindow, W issues are read, T lists are accepted and the window is reported", () => {
@@ -692,59 +733,7 @@ test("G a quota of gemini-3-pro whose text does not say what it covers, W gemini
 });
 
 test("G limit texts of hosts and providers, W each is recorded, T the row says what is covered, by which window, and masks a secret", () => {
-  const cases: Array<[string, string, string, string, string | null]> = [
-    [
-      "Opus weekly limit reached · resets 7pm (UTC)",
-      "claude-agent/opus",
-      "claude-agent/opus",
-      "family",
-      "week",
-    ],
-    [
-      "You've hit your weekly Opus limit",
-      "claude-agent/opus",
-      "claude-agent/opus",
-      "family",
-      "week",
-    ],
-    [
-      "You've hit your weekly limit · resets 7pm (UTC)",
-      "claude-agent/opus",
-      "claude-agent",
-      "account",
-      "week",
-    ],
-    [
-      "5-hour limit reached ∙ resets 3am (UTC)",
-      "anthropic/claude-opus-5",
-      "anthropic",
-      "account",
-      "5h",
-    ],
-    [
-      "You've hit your usage limit. Try again in 2 days.",
-      "openai/gpt-5.5",
-      "openai",
-      "account",
-      null,
-    ],
-    [
-      "You've hit your usage limit for GPT-5.3-Codex-Spark.",
-      "openai/gpt-5.3-codex-spark",
-      "openai/gpt-5.3-codex-spark",
-      "model",
-      null,
-    ],
-    [
-      "You've hit your usage limit for GPT-5.3-Codex-Spark.",
-      "openai/gpt-5",
-      "openai",
-      "unknown",
-      null,
-    ],
-    ["Daily limit reached", "google/gemini-3-pro", "google", "unknown", "day"],
-  ];
-  for (const [text, model, provider, covers, window] of cases) {
+  for (const [text, model, provider, covers, window] of LIMIT_TEXTS) {
     freshState();
     hit(text, model, 0);
     expect(exhaustedProviders(at(0)), text).toMatchObject([{ provider, model, covers, window }]);
@@ -887,36 +876,7 @@ test("G marks on claude-agent, one of its families and anthropic, W models clear
 });
 
 test("G Claude Code's and other plans' texts for a spent plan, W each is read, T it is a limit with its reset and what it covers; a sentence about one is none", () => {
-  const cases: Array<[string, string, string, string | null]> = [
-    [
-      "You're out of extra usage · resets 7pm (UTC)",
-      "claude-opus-5",
-      "anthropic",
-      "2026-11-03T19:00:00.000Z",
-    ],
-    [
-      "You're out of extra usage · resets Dec 29 (UTC)",
-      "claude-opus-5",
-      "anthropic",
-      "2026-12-29T00:00:00.000Z",
-    ],
-    [
-      "You're out of usage credits. Run /usage-credits to keep using Opus",
-      "claude-opus-5",
-      "anthropic/opus",
-      null,
-    ],
-    ["Your organization is out of usage credits.", "claude-opus-5", "anthropic", null],
-    ["You've hit your monthly spend limit", "claude-opus-5", "anthropic", null],
-    ["The usage limit has been reached", "openai/gpt-5.5", "openai", null],
-    [
-      "You've reached your weekly usage limit for your plan. Your limit resets at 2026-11-08T13:55:41.339Z. Please wait for the window to reset or upgrade your plan to continue.",
-      "commandcode/kimi",
-      "commandcode",
-      "2026-11-08T13:55:41.339Z",
-    ],
-  ];
-  for (const [text, model, key, until] of cases) {
+  for (const [text, model, key, until] of PLAN_TEXTS) {
     freshState();
     const seen = recordUsageLimit(text, { cwd: state, host: "claude_code", model, now: NOW });
     expect(seen?.key, text).toBe(key);

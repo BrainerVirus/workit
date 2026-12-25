@@ -174,13 +174,17 @@ const append = (line: Line, stateDir?: string): boolean => {
   return true;
 };
 
+/** The line that claimed `id`, or undefined. */
+const claimed = (kind: ClaimKind, id: string, now: Date, stateDir?: string): Line | undefined => {
+  const cutoff = now.getTime() - KEEP_MS;
+  return readLines(stateDir).find(
+    (line) => line.kind === kind && line.id === id && Date.parse(line.at) > cutoff,
+  );
+};
+
 /** Claim `id` once among all processes: the first line in the file wins. */
 const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boolean => {
-  const cutoff = now.getTime() - KEEP_MS;
-  const holder = () =>
-    readLines(stateDir).find(
-      (line) => line.kind === kind && line.id === id && Date.parse(line.at) > cutoff,
-    );
+  const holder = () => claimed(kind, id, now, stateDir);
   if (holder()) return false;
   const mine: Line = { kind, id, at: now.toISOString(), by: randomUUID() };
   if (!append(mine, stateDir)) return true;
@@ -439,14 +443,35 @@ export const clearExhausted = (name: string, now: Date = new Date(), stateDir?: 
 export const untilText = (mark: Pick<Mark, "until" | "reason" | "lasting">): string =>
   mark.lasting ? `out for now: ${mark.reason}` : `exhausted until ${shortTime(mark.until)}`;
 
-/** Where a limit's words, the host's own too, end by telling to take another model. */
-const ADVICE = /[\s.:;,]*\b(?:use|switch to) an? [\w ]+ model\b.*$/iu;
+const WINDOW_WORDS: Readonly<Record<string, string>> = {
+  "5h": "5-hour ",
+  day: "daily ",
+  week: "weekly ",
+  month: "monthly ",
+};
 
-/** For `models.whenUsedUp: "off"`: the limit without the advice in its reason. */
-export const withoutAdvice = <T extends { reason: string }>(mark: T): T => ({
-  ...mark,
-  reason: mark.reason.replace(ADVICE, ""),
-});
+/**
+ * For `models.whenUsedUp: "off"`: the limit with a reason made of its own
+ * fields. The host's sentence often advises another model or provider, in
+ * words that nobody can list. `key` is what the mark is on.
+ */
+export const inOwnWords = <
+  T extends { provider: string; key?: string; reason: string } & Pick<
+    Scope,
+    "covers" | "window" | "lasting"
+  >,
+>(
+  mark: T,
+): T => {
+  const key = mark.key ?? mark.provider;
+  const models =
+    mark.covers === "free" || mark.covers === "paid" ? `the ${mark.covers} models` : "";
+  const what = models ? `${models} of ${ownerOf(key)}` : key;
+  const reason = mark.lasting
+    ? `${what} cannot be used on this account for now`
+    : `the ${WINDOW_WORDS[mark.window ?? ""] ?? ""}usage limit of ${what} is reached`;
+  return { ...mark, reason };
+};
 
 /** The limits that hold at `now`, soonest reset first. */
 export const exhaustedProviders = (now: Date = new Date(), stateDir?: string): Mark[] =>
@@ -509,6 +534,10 @@ export const promptKey = (prompt: string): string =>
  */
 export const claimRedispatch = (key: string, now: Date = new Date(), stateDir?: string): boolean =>
   claim("redispatched", key, now, stateDir);
+
+/** Whether that one re-dispatch was used already; claims nothing. */
+export const wasRedispatched = (key: string, now: Date = new Date(), stateDir?: string): boolean =>
+  !!claimed("redispatched", key, now, stateDir);
 
 const UNITS: Record<string, number> = {
   d: 86_400_000,

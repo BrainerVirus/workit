@@ -67,6 +67,8 @@ test("Given a mark whose reason advises another model, When whenUsedUp is off, T
   set("ask");
   expect(row()?.detail).toContain("Go is active: use an OpenCode Go model");
   set("off");
-  expect(row()?.detail).toEndWith("out for now: Go is active");
+  expect(row()?.detail).toEndWith(
+    "out for now: opencode/free cannot be used on this account for now",
+  );
   expect(row()?.fix).toContain("workit models clear opencode/free");
 });

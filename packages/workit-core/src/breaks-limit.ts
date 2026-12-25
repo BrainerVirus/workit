@@ -179,6 +179,9 @@ const EN = {
   single: (who: string, until: string) =>
     `${who} is used up, or nearly, until ${until}, and no other model is named.`,
   name: "Add one to models.lead in workspaces.json, if its provider may get the conversation.",
+  /** `models.whenUsedUp: "off"`, and no other model is named. */
+  off: (who: string, until: string) =>
+    `${who}: limit until ${until}. Going on with another model is switched off here.`,
   all: (until: string | null) =>
     `No model of models.lead is left: used up, or no answer.${until ? ` The first is back at ${until}.` : ""}`,
   tidied: (who: string, used: string, next: string) =>
@@ -208,6 +211,8 @@ const WORDS: Readonly<Record<string, Words>> = {
     single: (who, until) =>
       `${who} se agotó, o casi, hasta ${until}, y no hay otro modelo nombrado.`,
     name: "Agrega uno a models.lead en workspaces.json, si su proveedor puede recibirla.",
+    off: (who, until) =>
+      `${who}: límite hasta ${until}. Seguir con otro modelo está desactivado aquí.`,
     all: (until) =>
       `Ningún modelo de models.lead puede seguir.${until ? ` El primero vuelve a las ${until}.` : ""}`,
     tidied: (who, used, next) =>
@@ -234,6 +239,8 @@ const WORDS: Readonly<Record<string, Words>> = {
     single: (who, until) =>
       `${who} se esgotou, ou quase, até ${until}, e não há outro modelo indicado.`,
     name: "Adicione um a models.lead em workspaces.json, se o provedor dele pode recebê-la.",
+    off: (who, until) =>
+      `${who}: limite até ${until}. Continuar com outro modelo está desativado aqui.`,
     all: (until) =>
       `Nenhum modelo de models.lead pode continuar.${until ? ` O primeiro volta às ${until}.` : ""}`,
     tidied: (who, used, next) =>
@@ -292,10 +299,11 @@ export const nextLines = (locale: string, names: HostNames) => {
       const [who, to] = both(nameOf(model), nameOf(next));
       return [words.askHit(who, until(reset), to), given(next), words.always];
     },
-    none: (model: ModelRef, reset: number, { others, free }: Next): string[] =>
-      others
-        ? [words.all(free === null ? null : until(free))]
-        : [words.single(shown(nameOf(model)), until(reset)), words.name],
+    none: (model: ModelRef, reset: number, { others, free }: Next, off = false): string[] => {
+      if (others) return [words.all(free === null ? null : until(free))];
+      if (off) return [words.off(shown(nameOf(model)), until(reset))];
+      return [words.single(shown(nameOf(model)), until(reset)), words.name];
+    },
     tidied: (model: ModelRef, reading: Reading, next: ModelRef): string => {
       const [who, to] = both(nameOf(model), nameOf(next));
       return words.tidied(who, percent(reading), to);

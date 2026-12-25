@@ -11,7 +11,7 @@
 // project's recent transcripts, where a dead worker's last assistant entry is
 // the limit text; it and the Stop hook also read which turns succeeded. OpenCode: the plugin hands a failed subagent
 // call's error here, and a background subagent's `session.execution.failed`.
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -26,10 +26,16 @@ import {
   providerOf,
   tryRuns,
   untilText,
-  withoutAdvice,
+  inOwnWords,
+  wasRedispatched,
   type Scope,
 } from "../core/model-fallback";
-import { nextSpawnModel, roleForAgentType, whenUsedUp } from "../core/role-models";
+import {
+  claudeAgentModel,
+  nextSpawnModel,
+  roleForAgentType,
+  whenUsedUp,
+} from "../core/role-models";
 import { redactProse } from "../forge/redact";
 
 export type UsageLimit = {
@@ -249,6 +255,8 @@ export type LimitSeen = {
   until: string;
   reason: string;
   lasting?: boolean;
+  covers?: Scope["covers"];
+  window?: Scope["window"];
   /** Where it was hit, and whether by the one spawn that tried a marked model. */
   cwd: string;
   host: string;
@@ -325,8 +333,8 @@ export const recordUsageLimit = (
     resetKnown,
   });
   const { cwd, host } = context;
-  const { until: end, lasting } = entry;
-  return { provider, key, until: end, reason, lasting, cwd, host, tried };
+  const { until: end, lasting, covers: reach, window } = entry;
+  return { provider, key, until: end, reason, lasting, covers: reach, window, cwd, host, tried };
 };
 
 /** Whether the limit still stands: no later turn has ended its mark. */
@@ -336,6 +344,8 @@ const stillHeld = (seen: LimitSeen, now: Date): boolean =>
 type DeadWorker = {
   label: string;
   prompt: string | null;
+  /** Its agent type, where the label does not name it. */
+  agent?: string | null;
   /** What the host's spawn takes for a configured model, as the spawn hook reads it. */
   accept?: (model: string) => string | null;
 };
@@ -345,16 +355,24 @@ const noAdvice = ({ cwd }: LimitSeen): boolean => whenUsedUp(cwd) === "off";
 const clearHint = ({ key }: LimitSeen): string =>
   `Is the limit over already? \`workit models clear ${key}\``;
 
+/** The agent type of a dead worker, and the model with room that its role runs on now, or null. */
+const nextFor = (
+  { cwd, host }: LimitSeen,
+  { label, prompt, agent: type, accept = (model) => model }: DeadWorker,
+  now: Date,
+): { agent: string; next: string | null } => {
+  const agent = type ?? /^subagent (\S+)$/u.exec(label)?.[1] ?? "general";
+  const role = roleForAgentType(agent, prompt);
+  return { agent, next: role && nextSpawnModel(cwd, role, host, accept, now) };
+};
+
 /**
  * After a try that hit the limit again: the spawn to send now, on the next
  * model of the role with room. Such a worker was sent only to look, so it is
  * sent again even when its prompt was once before.
  */
 const resendNote = (seen: LimitSeen, worker: DeadWorker, now: Date): string => {
-  const agent = /^subagent (\S+)$/u.exec(worker.label)?.[1] ?? "general";
-  const role = roleForAgentType(agent, worker.prompt);
-  const accept = worker.accept ?? ((model: string) => model);
-  const next = role && nextSpawnModel(seen.cwd, role, seen.host, accept, now);
+  const { agent, next } = nextFor(seen, worker, now);
   const which = worker.prompt ? ` (it begins "${quoted(worker.prompt).slice(0, 120)}")` : "";
   return next
     ? `It was the one try whether that limit is over. Send it again now: subagent with agent: "${agent}", model: "${next}" and the same description and prompt${which}.`
@@ -364,7 +382,8 @@ const resendNote = (seen: LimitSeen, worker: DeadWorker, now: Date): string => {
 /**
  * The note for the lead when a worker died on a usage limit: re-dispatch it
  * once with the same prompt (its role now runs on the next model), or, when
- * that prompt was already re-dispatched, not again.
+ * that prompt was already re-dispatched, not again. With no model of its role
+ * that has room it waits for the reset, and keeps its one re-dispatch.
  */
 export const redispatchNote = (
   limit: LimitSeen,
@@ -372,11 +391,14 @@ export const redispatchNote = (
   now: Date = new Date(),
 ): string => {
   const off = noAdvice(limit);
-  const seen = off ? withoutAdvice(limit) : limit;
+  const seen = off ? inOwnWords(limit) : limit;
   const held = stillHeld(seen, now);
   const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${held ? `${seen.key} is ${seen.lasting ? "out for now" : `marked ${untilText(seen)}`}` : `the limit of ${seen.key} is over by now`}.`;
   if (held && seen.tried) return `${opening} ${resendNote(seen, worker, now)}`;
-  if (worker.prompt && !claimRedispatch(promptKey(worker.prompt), now))
+  const key = worker.prompt ? promptKey(worker.prompt) : null;
+  if (held && !(key && wasRedispatched(key, now)) && !nextFor(seen, worker, now).next)
+    return `${opening} No other model of its role has room: send it again ${seen.lasting ? "once that is over" : "after the reset"}, with the same prompt. ${clearHint(seen)}`;
+  if (key && !claimRedispatch(key, now))
     return `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; ${off ? `wait for the reset. ${clearHint(seen)}` : "check `workit models show` and wait for the reset or add a model of another provider to its role."}`;
   if (!held) return `${opening} Re-dispatch it once with the same prompt.`;
   return `${opening} Re-dispatch it once with the same prompt: its role now runs on the next model in its list (\`workit models show\` names it).`;
@@ -520,6 +542,16 @@ const firstPrompt = (file: string): string | null => {
   return null;
 };
 
+/** The agent type of a subagent transcript, from the file that Claude Code keeps beside it, or null. */
+const agentTypeOf = (file: string): string | null => {
+  try {
+    const type = parse(readFileSync(file.replace(/\.jsonl$/u, ".meta.json"), "utf8"))?.agentType;
+    return typeof type === "string" ? type : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Claude Code's project directory name for a cwd. */
 export const claudeProjectSlug = (cwd: string): string => cwd.replace(/[^A-Za-z0-9]/gu, "-");
 
@@ -592,7 +624,12 @@ export const scanClaudeTranscripts = (
     if (worker)
       return redispatchNote(
         seen,
-        { label: `worker ${path.basename(file, ".jsonl")}`, prompt: firstPrompt(file) },
+        {
+          label: `worker ${path.basename(file, ".jsonl")}`,
+          prompt: firstPrompt(file),
+          agent: agentTypeOf(file),
+          accept: claudeAgentModel,
+        },
         now,
       );
     return stillHeld(seen, now) && !noAdvice(seen)

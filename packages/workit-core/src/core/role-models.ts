@@ -38,9 +38,10 @@ import {
   parseWindow,
   promptKey,
   providerOf,
+  inOwnWords,
   untilText,
-  withoutAdvice,
   type Mark,
+  type Scope,
 } from "./model-fallback";
 import { hostFamily, modelSources } from "./workspaces";
 
@@ -72,14 +73,15 @@ export type RoleModel = {
 };
 /** A role model chosen past exhausted providers: `skipped` names each model passed over. */
 export type AvailableRoleModel = RoleModel & {
-  skipped: Array<{
-    model: string;
-    provider: string;
-    until: string;
-    since: string;
-    reason: string;
-    lasting?: boolean;
-  }>;
+  skipped: Array<
+    {
+      model: string;
+      provider: string;
+      until: string;
+      since: string;
+      reason: string;
+    } & Pick<Scope, "covers" | "window" | "lasting">
+  >;
   /** Every candidate is exhausted: the primary runs anyway. */
   allExhausted: boolean;
 };
@@ -259,7 +261,7 @@ export const fallbackText = (chosen: AvailableRoleModel, mode: WhenUsedUp): stri
   if (!chosen.skipped.length) return null;
   const off = mode === "off";
   const clear = `Is a limit over already? \`workit models clear ${chosen.skipped[0].provider}\``;
-  const passed = (off ? chosen.skipped.map(withoutAdvice) : chosen.skipped)
+  const passed = (off ? chosen.skipped.map(inOwnWords) : chosen.skipped)
     .map((one) => `${one.model} (${one.provider} ${untilText(one)})`)
     .join(", ");
   return chosen.allExhausted

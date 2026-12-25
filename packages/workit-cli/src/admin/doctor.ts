@@ -106,7 +106,7 @@ import {
   exhaustedProviders,
   shortTime,
   untilText,
-  withoutAdvice,
+  inOwnWords,
 } from "@workit-dev/core/src/core/model-fallback";
 import { gitDirs } from "@workit-dev/core/src/git/facts";
 import { roleModelIssues, whenUsedUp } from "@workit-dev/core/src/core/role-models";
@@ -1781,20 +1781,20 @@ const branchPresetLine = (res: Resolved, workspace: WorkspaceConfig | null): str
 /**
  * Overlapping globs and which entry wins where both match (the most specific;
  * a tie is ambiguous and makes every command there fail), #444. An entry that
- * wins is by design: no part of a failure, and none of it outside a workspace.
+ * wins is by design: listed only inside a workspace, never in a failure.
  */
 const checkWorkspaceMismatch = (res: Resolved): DoctorCheck => {
   const check = checkWorkspaceMatch(res);
-  if (check.status === "info") return check;
   const result = readWorkspacesResult(res.configDir);
   if (result.status !== "valid") return check;
   const overlaps = workspaceOverlaps(result.entries);
   if (overlaps.length === 0) return check;
   const ties = overlaps.filter((overlap) => !overlap.winner);
-  const lines = (check.status === "fail" ? ties : overlaps).map((overlap) =>
-    overlap.winner
-      ? `overlap: ${overlap.inner} inside ${overlap.outer}, ${overlap.winner} wins at ${overlap.at}`
-      : `overlap: ${overlap.inner} and ${overlap.outer} tie at ${overlap.at} (ambiguous)`,
+  const lines = (check.status === "fail" || check.status === "info" ? ties : overlaps).map(
+    (overlap) =>
+      overlap.winner
+        ? `overlap: ${overlap.inner} inside ${overlap.outer}, ${overlap.winner} wins at ${overlap.at}`
+        : `overlap: ${overlap.inner} and ${overlap.outer} tie at ${overlap.at} (ambiguous)`,
   );
   return {
     ...check,
@@ -1911,7 +1911,7 @@ const checkModelLimits = (res: Resolved): DoctorCheck | null => {
   );
   if (!long.length) return null;
   const off = whenUsedUp(res.cwd, res.configDir) === "off";
-  const detail = (off ? long.map(withoutAdvice) : long)
+  const detail = (off ? long.map(inOwnWords) : long)
     .map((mark) => `${mark.provider} since ${shortTime(mark.since)}, ${untilText(mark)}`)
     .join("; ");
   return {

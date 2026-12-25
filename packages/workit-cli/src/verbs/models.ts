@@ -36,7 +36,7 @@ import {
   clearExhausted,
   exhaustedProviders,
   shortTime,
-  withoutAdvice,
+  inOwnWords,
 } from "@workit-dev/core/src/core/model-fallback";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
@@ -181,9 +181,9 @@ const AT_LIMIT: Readonly<Record<WhenUsedUp, string>> = {
 };
 
 type Marks = ReturnType<typeof exhaustedProviders>;
-/** As the person wants to read them: `models.whenUsedUp: "off"` leaves out what a limit advises. */
+/** As the person wants to read them: `models.whenUsedUp: "off"` leaves out the host's sentence, which may advise another model. */
 const asWanted = (marks: Marks, cwd: string): Marks =>
-  whenUsedUp(cwd) === "off" ? marks.map(withoutAdvice) : marks;
+  whenUsedUp(cwd) === "off" ? marks.map(inOwnWords) : marks;
 const markLines = (marks: Marks): string[] =>
   marks.map(
     (one) =>
