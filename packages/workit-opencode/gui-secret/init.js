@@ -72,7 +72,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 fill: "surface-1",
                 border: "border-weak",
               },
-              [ui.text(words.command, { mono: true, size: 12, wrap: true })],
+              [
+                // A line of its own each, in a column: only there does the app wrap it.
+                ui.col(
+                  { w: "full" },
+                  words.command.map((line) => ui.text(line, { mono: true, size: 12 })),
+                ),
+              ],
             ),
             ui.text(words.place, { size: 12, color: "text-base" }),
           ]),

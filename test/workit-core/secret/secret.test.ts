@@ -1,0 +1,184 @@
+// The hidden field's core (docs/specs/secret-field.md). Every value is made up.
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
+import {
+  createSecretQuestions,
+  type SecretAnswer,
+  type SecretQuestion,
+} from "@workit-dev/core/src/secret/questions";
+import { mask, refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
+
+const VALUE = "made-up/value 1";
+const cwd = mkdtempSync(path.join(tmpdir(), "secret-"));
+const QUESTION: SecretQuestion = {
+  name: "npm password",
+  why: "npm asks for it",
+  asker: "The agent asks",
+  command: "npm publish",
+  cwd,
+};
+const node = (code: string) => `"${process.execPath}" -e "${code}"`;
+
+describe("a question", () => {
+  const ask = (times = { field: 5_000, answer: 5_000 }, signal?: AbortSignal) => {
+    const questions = createSecretQuestions(times);
+    let id = "";
+    const answer = questions.ask(QUESTION, (given) => void (id = given), signal);
+    return { questions, id, answer };
+  };
+
+  test("is shown by one field only, and its key answers once", async () => {
+    const { questions, id, answer } = ask();
+    const taken = questions.take(id)!;
+    expect(taken).toMatchObject({ command: "npm publish", cwd });
+    expect(questions.take(id)).toBeNull();
+    expect(questions.answer(id, "00", VALUE)).toBe(false);
+    expect(questions.answer(id, taken.key, VALUE)).toBe(true);
+    expect(questions.answer(id, taken.key, "another")).toBe(false);
+    expect(await answer).toEqual({ kind: "value", value: VALUE });
+  });
+
+  test("cannot be answered by one who did not take it", async () => {
+    const { questions, id, answer } = ask({ field: 20, answer: 20 });
+    expect(questions.answer(id, "", VALUE)).toBe(false);
+    expect((await answer).kind).toBe("no_field");
+  });
+
+  const ends: [SecretAnswer["kind"], (asked: ReturnType<typeof ask>) => void][] = [
+    ["declined", ({ questions, id }) => questions.answer(id, questions.take(id)!.key)],
+    ["declined", ({ questions, id }) => questions.answer(id, questions.take(id)!.key, "")],
+    ["stopped", ({ questions }) => questions.stop()],
+    ["no_field", ({ questions, id }) => questions.noField(id)],
+  ];
+  test.each(ends)("ends as %s", async (kind, act) => {
+    const asked = ask();
+    act(asked);
+    expect(await asked.answer).toEqual({ kind } as SecretAnswer);
+  });
+
+  test("is over when the person does not answer, and late answers reach nothing", async () => {
+    const { questions, id, answer } = ask({ field: 5_000, answer: 20 });
+    const { key } = questions.take(id)!;
+    expect((await answer).kind).toBe("no_answer");
+    expect(questions.answer(id, key, VALUE)).toBe(false);
+  });
+
+  test("ends with the turn that asked", async () => {
+    const turn = new AbortController();
+    const { answer } = ask(undefined, turn.signal);
+    turn.abort();
+    expect((await answer).kind).toBe("stopped");
+  });
+});
+
+describe("the command", () => {
+  test("gets the value on stdin, not in its environment or arguments", async () => {
+    const code =
+      "let t='';process.stdin.on('data',d=>t+=d).on('end',()=>console.log(t.length,JSON.stringify([process.env,process.argv]).includes(t.trim())))";
+    const ran = await runWithSecret({ command: node(code), cwd }, VALUE);
+    expect(ran).toEqual({ exit: 0, output: `${VALUE.length + 1} false\n` });
+  });
+
+  test("gets it in the variable it named, and its output is masked", async () => {
+    const command = node("console.log('is',process.env.MY_CODE);process.exit(3)");
+    const ran = await runWithSecret({ command, cwd, env: "MY_CODE" }, VALUE);
+    expect(ran).toEqual({ exit: 3, output: "is [SECRET]\n" });
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "ends with the turn, and so does what it started",
+    async () => {
+      const turn = new AbortController();
+      const ran = runWithSecret({ command: "sleep 60 & sleep 60", cwd }, VALUE, {
+        signal: turn.signal,
+      });
+      setTimeout(() => turn.abort(), 100);
+      // The output closes only when the last program that holds it is gone.
+      expect((await ran).exit).toBeNull();
+    },
+  );
+
+  test("a value at the edge of a cut output leaves no part of it", async () => {
+    const command = node("console.log('x'.repeat(50)+process.env.MY_CODE+'y'.repeat(7990))");
+    const { output } = await runWithSecret({ command, cwd, env: "MY_CODE" }, VALUE);
+    expect(output).not.toContain("value 1");
+    expect(output).toContain("SECRET]");
+  });
+});
+
+test("masks the value and its common encodings, and shows nothing for a short one", () => {
+  const base64 = Buffer.from(VALUE).toString("base64").replace(/=+$/u, "");
+  const text = `${VALUE} ${encodeURIComponent(VALUE)} ${base64} ${Buffer.from(VALUE).toString("hex")}`;
+  expect(mask(text, VALUE)).toBe("[SECRET] [SECRET] [SECRET] [SECRET]");
+  expect(mask("the pin 123 is wrong", "123")).not.toContain("123");
+});
+
+describe("is not asked", () => {
+  const asked = { name: "a code", why: "npm asks", command: "npm publish" };
+  test.each([
+    ["the shell would put it into the arguments", { command: "x -p $MY_CODE", env: "MY_CODE" }],
+    ["the same with braces", { command: 'x "${MY_CODE}"', env: "MY_CODE" }],
+    ["the same on Windows", { command: "x %MY_CODE%", env: "MY_CODE" }],
+    ["the variable loads code", { env: "LD_PRELOAD" }],
+    ["the reason has lines that look like the question's", { why: "npm asks\nOnly this gets it" }],
+    ["the command is turned around", { command: "echo \u202Eabc" }],
+    ["a carriage return hides a part of it", { command: "rm -rf x\recho hello" }],
+    ["nobody can read all of it", { command: "x".repeat(4_001) }],
+  ])("when %s", (_why, change) => {
+    expect(refusal({ ...asked, ...change })).toBeString();
+  });
+
+  test("but it is, when the program reads the variable itself", () => {
+    expect(refusal({ ...asked, env: "NPM_CONFIG_OTP" })).toBeNull();
+    expect(refusal({ ...asked, command: "x $MY_CODES", env: "MY_CODE" })).toBeNull();
+  });
+});
+
+describe("the page", () => {
+  let page: SecretPage | undefined;
+  afterEach(() => page?.close());
+  const open = async (question: Partial<SecretQuestion> = {}) => {
+    const questions = createSecretQuestions();
+    let id = "";
+    const answer = questions.ask({ ...QUESTION, ...question }, (given) => void (id = given));
+    page = await openSecretPage(questions, id);
+    const { url } = page;
+    const send = (fields: Record<string, string>, origin = new URL(url).origin) =>
+      fetch(url, { method: "POST", headers: { origin }, body: new URLSearchParams(fields) });
+    return { url, answer, send };
+  };
+  const keyIn = (html: string) => /name="key" value="(\w+)"/u.exec(html)![1];
+
+  test("shows the command as text, once, and sends the value on", async () => {
+    const { url, answer, send } = await open({ command: "echo <b>x</b>" });
+    const html = await (await fetch(url)).text();
+    expect(html).toContain("echo &#60;b&#62;x&#60;/b&#62;");
+    expect((await fetch(url)).status).toBe(410);
+    expect((await send({ key: keyIn(html), value: VALUE, do: "run" })).status).toBe(200);
+    expect(await answer).toEqual({ kind: "value", value: VALUE });
+  });
+
+  test("takes nothing from another site, another name or another address", async () => {
+    const { url, answer, send } = await open();
+    expect((await fetch(url.replace("127.0.0.1", "localhost")).catch(() => null))?.status).not.toBe(
+      200,
+    );
+    expect((await fetch(new URL("/", url))).status).toBe(404);
+    const key = keyIn(await (await fetch(url)).text());
+    expect((await send({ key, value: VALUE, do: "run" }, "http://evil.test")).status).toBe(405);
+    expect((await send({ key, value: VALUE, do: "decline" })).status).toBe(200);
+    expect(await answer).toEqual({ kind: "declined" });
+  });
+});
+
+test("the window part in OpenCode Desktop holds no words of its own", () => {
+  const part = readFileSync(
+    path.join(import.meta.dir, "../../../packages/workit-opencode/gui-secret/init.js"),
+    "utf8",
+  );
+  // A change of the file asks the person again to enable it.
+  expect(part).not.toMatch(/ui\.text\("|text: "|placeholder: "/u);
+});

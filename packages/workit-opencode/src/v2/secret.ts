@@ -41,13 +41,14 @@ const breakable = (words: string): string =>
 
 /** What the window shows, all of it from here: the window part has no words. */
 const wordsOf = ({ name, why, asker, command, cwd, env }: SecretQuestion) => {
-  const lines = command.split("\n").length;
+  const lines = command.split("\n");
   return {
     name: breakable(name),
     asker: breakable(asker),
     why: breakable(why),
-    only: `Only this command gets it, once${lines > 8 ? ` (${lines} lines, scroll to read all)` : ""}:`,
-    command: breakable(command),
+    only: `Only this command gets it, once${lines.length > 8 ? ` (${lines.length} lines, scroll to read all)` : ""}:`,
+    // An empty line has no height.
+    command: lines.map((line) => breakable(line) || " "),
     place: breakable(`In ${cwd.replace(homedir(), "~")}${env ? `, as ${env}` : ""}`),
     placeholder: "Type it here",
     promise: "The agent, the chat and the logs never get what you type.",

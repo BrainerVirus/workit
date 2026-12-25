@@ -1,0 +1,144 @@
+# A secret is typed into a field, never into the chat
+
+Status: proposed 2026-12-25 ([#1359](https://github.com/BrainerVirus/workit/issues/1359)), with a working prototype on
+`feat/a-password-is-typed-into-a-field`. Not released. "Seen" means tried on that day on Linux; "read" means from the source or the documentation.
+
+An agent that needs a password, a token or a login code for one command asks with a tool. The person sees who asks, why, and the whole
+command, and types the value into a hidden field, or declines. Workit runs that command with the value and gives the agent the masked output.
+
+## The design
+
+1. **One call.** `workit_secret {name, why, command, env?}` on OpenCode, `workit secret run --name … --why … [--env VAR] -- <command>` elsewhere. It asks, waits, runs the command and returns the output.
+   **The agent gets no reference.** T3 Code returns one and a second call uses it. Here the question's id and key are the one-use reference, and they stay between Workit and the field: there is nothing that the agent, a helper or a later command could use.
+2. **Bound to the command.** The command and the checkout are fixed when the question is made. The value goes to that command, once. Each call asks again, also with the same command; a changed command is a new question. Nothing is saved.
+3. **A field takes the question** and gets a key of 256 bits with it. Only that key answers, once, while the question is open. So there is one field for a question, however many windows are open.
+4. **Time.** 30 s for a field to come up, then 5 minutes for the person (100 s for the CLI verb, since Claude Code stops a command after two minutes). After that the field closes and the command does not run.
+5. **The value** goes in on stdin, with a line end, as `sudo -S` and `--password-stdin` read it, or in the one variable that `env` names. Never as an argument, never in a file.
+6. **The output** is masked as a whole after the command ended, then cut to its last 8,000 characters.
+
+### What the person sees
+
+In this order: what to type (`name`), who asks (the agent or a helper, with the session's title), why, "Only this command gets it, once" with the command in a box, the folder and the variable, the hidden field, and **Decline** and **Run it** in the same size. Escape declines. Run it works once something is typed.
+
+- The command is shown as text, whole: every line wraps, a long one scrolls in its box, and the field and both buttons stay in view.
+- `name` and `why` are one line each (60 and 200 characters), so the agent's words cannot look like the question's own lines.
+- A command with a control or invisible character, or over 4,000 characters, is not asked at all.
+
+## Threats
+
+As in the [threat model](threat-model.md), the agent errs and is not an adversary. The person's own account is trusted: a program that runs as them can read what they type in any case.
+
+| Case | What happens | Kind |
+| --- | --- | --- |
+| The value reaches the chat, the model, a transcript, a log or the ledger | It does not pass any of them: field → loopback → Workit's memory → the command | guaranteed for what Workit does; searched for in the prototype |
+| The value in a process's arguments, which every user of the machine can list | Never put there by Workit. A command that expands the variable itself (`$TOKEN`, `${TOKEN}`, `%TOKEN%`) is refused | guaranteed for Workit; a script that the command starts can still do it |
+| Another process of the same user, while the command runs | The variable can be read in `/proc/<pid>/environ` (seen). Stdin cannot be opened that way: Node gives a socket (seen, `ENXIO`). So stdin is the default | **not** guaranteed with `env` |
+| The memory of Workit's or the host's process | The value is there until garbage collection: JavaScript cannot wipe a string. A debugger needs root on this system (`ptrace_scope` 1) | not guaranteed |
+| The command itself keeps, sends or prints the value | It can: the person approves a command, not a name. `docker login` saves a session, and `sudo` keeps a ticket unless it has `-k` | not guaranteed; the reason why the whole command is shown |
+| The output has the value | Masked: as typed, and in Base64, hex, URL and JSON form. Under 4 characters no output is returned at all | the exact forms only |
+| The output has it in another form: in parts, reversed, hashed, shifted by a prefix in Base64, compressed | It gets through | **not** guaranteed |
+| The output names many guesses, and the masked one is the value | A code of 6 digits can be found so by a command that prints them all; the cut to 8,000 characters makes it harder | not guaranteed, not an error that an agent makes |
+| A changed command | It is a new question | guaranteed |
+| A script that the command names changes after the question | The person saw its name, not its text | not guaranteed |
+| The host's rules and Workit's own guards | On OpenCode the command is judged as one of the shell tool: a deny opens no field, an ask comes first (seen) | guaranteed on OpenCode; **to build** for the CLI verb, whose command `raw-git.ts` does not read yet |
+| Decline, Escape, no answer | The command does not run. The agent reads that it must not ask in the chat | guaranteed (seen) |
+| The turn is stopped | The field closes (seen). A running command gets a SIGTERM with all it started (in a unit test) | guaranteed, but for a program that ignores the signal; on Windows only the shell itself is ended |
+| `workit away` | No question opens; the agent reads that nobody is there | guaranteed (seen for the verb) |
+| The window is closed, or the app is killed | Nothing runs; the question ends with its time (seen with `kill -9`) | guaranteed |
+| Workit or the host crashes | The question was only in memory. No file and no lock stays | guaranteed |
+| Two windows, Desktop and terminal at once | The one that shows the session gets the question first, after 1.5 s any of them, after 3 s the browser. The first that takes it has it | guaranteed: one field, by a unit test. Two real windows at once were **not tried** |
+| Two questions at once | A window shows one. The other comes in another window or on the page (seen) | |
+| A page or a file that imitates the question | It cannot get the command to run or read a typed value from Workit. It can still show a field of its own, and a person may type into it. In OpenCode Desktop the real one is a dialog over the whole app, which a conversation cannot draw | not guaranteed |
+| A web page that posts to the loopback page | Needs the address (256 random bits), the key inside the page, the right `Host` and the right `Origin` | guaranteed (seen) |
+| Another user of the machine reads the page's address from the arguments of `xdg-open` | They can open it first: then the person sees "opened elsewhere" and nothing runs. They can read the command and answer with a value of theirs. They never get the person's value | the value is safe, the command's text is not |
+| Another plugin of the host | It runs in the same process, sees the event with the id, can take the question and show its own field | **not** guaranteed: a plugin is as trusted as the host |
+| A second agent or a helper | Asks for itself, and the field says "A helper of …". There is no reference that it could take | guaranteed |
+| Saved by the browser, or read by one of its extensions | The field is `type="password"` with `autocomplete="off"`; browsers may offer to save it all the same, and an extension that reads all pages reads this one | not guaranteed; the reason to prefer the host's own field |
+| SSH, a container, no display | No field: the agent is told so, and to give the person the command for their own terminal (seen) | guaranteed: it never falls back to the chat |
+| A remote OpenCode server | The value goes from the window to that server on the connection that the window has. Without TLS or a tunnel it is readable on the way | **to decide**: refuse when the server is not on this machine |
+
+## Where it is typed
+
+| Host | Field | Seen on 2026-12-25 |
+| --- | --- | --- |
+| **OpenCode Desktop** 2.6.7 | An own dialog of a window part (`ui.field` with `secure`) | Works from the question to the masked output. `Dialog.PromptAsync` with `secret: true` works too, but it draws the command as one text with the rest: with 40 lines the field and both buttons lay outside the visible part |
+| **OpenCode, terminal** 2.6.7 | An own dialog of the TUI part, which draws dots and takes every key and paste | Works, typed and pasted. The app's `dialog.prompt` has no hidden mode (read). A command longer than the window is not scrolled yet |
+| **Claude Code, terminal** 2.1.358 | The page | Works with the CLI verb under `claude -p`. Its shell has no `/dev/tty`, so a prompt without echo cannot be asked there. MCP: a form field with `format: "password"` is refused, a plain one shows what is typed. **URL mode works**: it shows the address and asks before it opens it |
+| **Codex, terminal** 0.180.0-alpha.5.1 | The page | Works with the CLI verb under `codex exec` without its sandbox. No `/dev/tty`. MCP: the form shows what is typed. It says that it can do URL mode, and declined the loopback address without a word |
+| **Claude Code Desktop, Codex Desktop** | The page, by the same verb | **Not tried**: neither is on this machine |
+| **SSH, headless** | None | Refused, with the words for the agent |
+| **Windows, macOS** | The same | **Not tried** |
+
+A conversation is not in the browser, so the page needs no plugin and no approval. The browser is a second program that sees the value: where the host has a field, that one is used.
+
+### Two approvals in OpenCode Desktop, or one
+
+The app asks the person to enable a window part, and asks again after any change of its files. Seen: the field as a **part of its own** (`gui-secret/`, id `workit-secret`) has its own approval. After a change in it the app asked for the field alone, and the panel stayed enabled. So neither change disturbs the other. It asks for `server-rpc`, as the panel does.
+
+One npm package can name only one window part (`./gui-experimental`). The prototype is loaded by its folder. To ship it there are two ways:
+
+- **A package of its own**, `@workit-dev/opencode-secret`, that holds the window part and nothing else. `workit upgrade` adds it to the host's plugins. Recommended.
+- In the panel's folder. One card less at the first start, but every change of one asks for both.
+
+The part holds no words and no rules, as the panel does, so that it changes seldom. Without it, or when the person does not enable it, the page comes after 3 s.
+
+## The prototype
+
+| Part | Where |
+| --- | --- |
+| Questions, keys, times, what the agent reads | `packages/workit-core/src/secret/questions.ts` |
+| Refusals, the run, the mask | `packages/workit-core/src/secret/run.ts` |
+| The page, the browser | `packages/workit-core/src/secret/page.ts`, `browser.ts` |
+| The tool and its RPC | `packages/workit-opencode/src/v2/secret.ts`, `src/secret-rpc.ts` |
+| The field in Desktop, in the terminal | `packages/workit-opencode/gui-secret/`, `src/tui/secret.ts` |
+| The verb | `packages/workit-cli/src/verbs/secret.ts` |
+
+Tried in an isolated profile with a scripted provider and a random value that only the test's own process knew, typed as key events. The command read it from stdin, printed it as it is and in Base64, and printed its hash to prove that it was the right one:
+
+| | Desktop | Terminal | `claude -p` | `codex exec` |
+| --- | --- | --- | --- | --- |
+| The command got it and ended with 0 | yes | yes | yes | yes |
+| Files that have it (profile, database, logs at debug level, ledger, repository, temp files) | 0 of 7,676 | 0 | 0 of 706 | 0 of 680 |
+| Process arguments that have it | 0 in 260,001 reads | not looked for | not looked for | not looked for |
+| Requests to the model that have it | 0 of 95 | 0 | 0 of 2 | 0 of 2 |
+| The agent's output | masked | masked | masked | masked |
+
+The search was for the value as typed, and on Desktop also in Base64, hex and URL form. A file with the value put there on purpose was found. Not searched: swap, and the memory of the processes.
+
+Seen too: decline, Escape, the end of the time, a stopped turn, a killed app, a refusal and a denied command run nothing (a counter file).
+
+## What the agent is told
+
+- **OpenCode:** the tool's description, "Run one command that needs a password, token or login code: the user types it into a hidden field, you get the masked output. Never ask for one in chat." The whole tool is 600 characters as sent, about 150 tokens in each request; all tools together are 21,652 characters.
+- **Claude Code and Codex:** one line in the contract, about 31 tokens: "A password, token or login code goes through `workit secret run --name <what> --why <reason> -- <command>`, never the chat." Not in the prototype: always-loaded text needs the bench on weak models first ([testing.md](../agents/testing.md#agent-behaviour-eval)).
+- **When it does not run**, the answer says so and forbids the chat, as T3 Code's does: without that an agent asks again in other words.
+
+**The guess in `redact.ts`** (`asksForSecret`, which holds back a reply after a question for a secret) stays as it is, as a net for an agent that asks in the chat all the same and for people who paste. It gets no more words: each new wording was a new hole. #1416 stays parked until a week of use shows how often agents still ask in the chat. If that is rare, a bare "paste the code here" can count as program code, which is what #1416 wants.
+
+## Taken from T3 Code, and not
+
+Read at commit `865f3e1fb` of [pingdotgg/t3code](https://github.com/pingdotgg/t3code); ideas only, no code. `packages/contracts/src/secretRequest.ts` (the request, its ends), `apps/server/src/secrets/SecretRequests.ts` (store, one-use references), `docs/user/secrets.md`, `packages/provider-core/src/server/orchestrationInstructions.ts` (what the agent is told).
+
+| There | Here |
+| --- | --- |
+| The agent gets a `secretRef` for 24 h, bound to the project | No reference; bound to one command, for minutes |
+| For shell commands the value goes into a file of the user for about 24 h. Their open issues are about that: backups (#48078), any agent can read it (#59080) | No file |
+| The card does not name the command | The command is the main thing on it |
+| "Don't ask for it in chat or another way" after a decline | Taken |
+| Open: the card closes when the turn ends, and the agent asks again and again (#42749); a host's tool time ends the wait (#41797) | The call holds the turn; the time is ours and shorter than the host's |
+| Open: typed text is lost when the person changes the thread (#44045) | The dialog is over the app, so there is no other thread to go to |
+| A password manager's reference as the answer; several fields | Not now |
+
+## Open choices
+
+| Choice | Recommendation |
+| --- | --- |
+| How the field ships in Desktop | A package of its own: one more card once, and never again because of the panel |
+| `env` although other programs of the user can read it | Keep it: npm, `psql` and many more take a code only so. Stdin stays the default |
+| A remote OpenCode server | Refuse at first |
+| MCP URL mode in Claude Code in place of opening the browser ourselves | Later: it adds a question, but it also works where the browser is not on the machine of the agent |
+| A prompt without echo in a second terminal of the person (`workit secret answer`) for SSH | Later, when somebody needs it |
+
+## Before it is released
+
+The CLI verb's command goes through the same guards as a shell command; words in Spanish and Portuguese; scrolling in the terminal; the contract's line with its bench; an entry in the ledger that a question was asked and how it ended, without the value; Windows and macOS; a screen reader; Claude Code Desktop and Codex Desktop.

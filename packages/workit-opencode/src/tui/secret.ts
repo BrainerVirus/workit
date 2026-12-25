@@ -5,9 +5,9 @@
 import type { SECRET_RPC } from "../secret-rpc";
 
 type Words = Record<
-  "name" | "asker" | "why" | "only" | "command" | "place" | "promise" | "decline" | "run",
+  "name" | "asker" | "why" | "only" | "place" | "promise" | "decline" | "run",
   string
->;
+> & { command: string[] };
 type Key = {
   readonly name: string;
   readonly sequence: string;
@@ -110,7 +110,7 @@ export const watchSecrets = (
           return text;
         };
         line(`${words.name}\n${words.asker}: ${words.why}`);
-        line(`${words.only}\n\n  ${words.command.replaceAll("\n", "\n  ")}\n\n${words.place}`);
+        line(`${words.only}\n\n  ${words.command.join("\n  ")}\n\n${words.place}`);
         field = line("");
         line(`${words.promise}\nEnter: ${words.run}   Esc: ${words.decline}`);
         draw();
