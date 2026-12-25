@@ -468,6 +468,9 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     typed: "",
     /** The text of each card by its id. */
     notes: {} as Record<string, string>,
+    /** What the part writes into the message box. */
+    next: undefined as string | undefined,
+    wiped: false,
     /** The field takes the keyboard. */
     focus: true,
     routed: "ses_a",
@@ -482,11 +485,19 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
   let drawn = 0;
   let time = 0;
   let timers: { at: number; fn: () => void }[] = [];
+  /** The frame in which the message box gets what the part wrote. */
+  const write = (): void => {
+    if (is.next === undefined) return;
+    Object.assign(is, { typed: is.next, wiped: is.next === "", next: undefined });
+  };
   const task = {
     defer: (fn: () => void) => fn(),
     spawn: (fn: () => unknown) => void fn(),
     /** The next frame comes after all that is animated. */
-    wait: async () => 1,
+    wait: async () => {
+      write();
+      return 1;
+    },
     delay: (seconds: number, fn: () => void) => {
       const timer = { at: time + seconds, fn };
       timers.push(timer);
@@ -526,8 +537,11 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
         is.cards = is.cards.filter((each) => each !== id);
         return known;
       },
-      IsEmpty: () => !is.filled,
+      IsEmpty: () => (is.typed === "" && is.wiped ? is.cards.length === 0 : !is.filled),
       Text: () => is.typed,
+      Composing: () => false,
+      /** It holds from the next frame on. */
+      SetText: (text: string) => void (is.next = text),
       /** It changes nothing on a card that it does not know. */
       UpdateAttachment: (id: string) => is.cards.includes(id),
     },
@@ -629,6 +643,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     CreateEditor: () => ({
       KeyPressed: signal("comment-key"),
       Changed: signal("comment-changed"),
+      FocusChanged: signal("comment-focus"),
       Focused: () => is.focus,
       Text: () => editor.text,
       Focus: () => hooks.onFocus?.(),
@@ -679,6 +694,7 @@ const app = (saved: Saved = {}, memory: Saved = {}) => {
     waits: () => timers.length,
     /** The clock goes on, and the session on the screen is drawn after each step. */
     pass(seconds: number, sessionId = "ses_a") {
+      write();
       const end = time + seconds;
       for (;;) {
         draw(sessionId);
@@ -1089,7 +1105,7 @@ test("Given an agreed question, When the person goes to another page and back or
   for (const each of [host, again]) {
     // Only the person can take that card out now, and the row says so.
     expect(shown(each)).toStartWith(
-      "Release 2.4.0? | In your message. To take it back, remove its card there | Change",
+      "Release 2.4.0? | Should be in your message. To take it back, remove its card there | Change",
     );
     expect(shown(each)).toContain("Needs you | 1 |");
   }
@@ -1550,11 +1566,13 @@ test("Given a reply in the message, When the person goes to another page, starts
   again.pass(1);
   for (const each of [host, again]) {
     expect(shown(each)).toStartWith(
-      "Release 2.4.0? | Your reply: not yet | In your message. To take it back, remove its card there | Change",
+      "Release 2.4.0? | Your reply: not yet | Should be in your message. To take it back, remove its card there | Change",
     );
     expect(shown(each)).toContain("Needs you | 1 |");
   }
   sendIn(again);
+  void enqueue(again);
+  void inbox(again, "delivered");
   // Sent, an empty box or a day says nothing any more; a session at rest does.
   again.pass(5);
   expect(shown(again)).toStartWith("Release 2.4.0? | Your reply: not yet | Change");
@@ -1634,7 +1652,7 @@ const undo = (host: Host, message = "m1"): unknown => {
     data: { sessionID: "ses_a", revert: { messageID: message } },
   });
 };
-const HELD = "In your message. To take it back, remove its card there";
+const HELD = "Should be in your message. To take it back, remove its card there";
 
 test("Given an answer that was sent and is undone, Then the question has it in the message again and offers no second one, for Agree and for a reply, also after the turn and a restart", async () => {
   const agreed = "Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]";
@@ -1697,6 +1715,93 @@ test("Given an answer that waits in the queue, When a refresh comes or the perso
   void inbox(host, "cancelled", "m2");
   await settle();
   expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
+});
+
+test("Given a reply in the queue, When it is taken out there, Then no row says that a card is in the message, and Reply has its words, also after a restart; an agreed one is open", async () => {
+  const other = FULL.needsYou[1].item;
+  for (const restarts of [false, true]) {
+    const saved = {};
+    const before = big(dataOf(), saved);
+    reply(before, "not yet");
+    sendIn(before);
+    void enqueue(before);
+    const host = restarts ? big(dataOf(), saved) : before;
+    // The app brings back the text alone.
+    Object.assign(host.is, { filled: true, typed: "t", cards: [] });
+    host.server.answer = dataOf();
+    void inbox(host, "cancelled");
+    host.pass(2);
+    await settle();
+    expect(shown(host)).not.toContain("in your message");
+    expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
+    go(host, `reply-${ASK}`);
+    expect(host.editor.text).toBe("not yet");
+    void host.fire("comment-key", "Escape");
+    expect(JSON.stringify(saved)).not.toContain("not yet");
+    expect(buttonsIn(host, other)).toEqual(["raised Reply"]);
+  }
+});
+
+test("Given a message in the queue, When /undo takes it out with its cards, Then the questions have their answers in the message, and the box has its text again", async () => {
+  const host = big();
+  reply(host, "not yet");
+  sendIn(host);
+  void enqueue(host);
+  Object.assign(host.is, { filled: true, typed: "t", cards: ["new-1"] });
+  host.server.answer = dataOf();
+  void inbox(host, "cancelled");
+  for (let round = 0; round < 3; round += 1) await settle();
+  expect(shown(host)).toStartWith(`Release 2.4.0? | Your reply: not yet | ${HELD} | Change`);
+  expect(buttonsIn(host, ASK)).toEqual([]);
+  expect([host.is.next, host.is.typed]).toContain("t");
+  expect(host.is.next ?? host.is.typed).toBe("t");
+  // The person went to another session in that frame: the text is back with them.
+  const gone = big();
+  reply(gone, "not yet");
+  sendIn(gone);
+  void enqueue(gone);
+  Object.assign(gone.is, { filled: true, typed: "t", cards: [] });
+  void inbox(gone, "cancelled");
+  gone.is.routed = "ses_b";
+  await gone.fire("route", { kind: "home" });
+  await settle();
+  Object.assign(gone.is, { next: undefined, typed: "" });
+  gone.is.routed = "ses_a";
+  await gone.fire("route", { kind: "session", sessionId: "ses_a" });
+  expect(gone.is).toMatchObject({ next: "t" });
+});
+
+test("Given a sent answer that is undone while another waits in the queue, Then its row says so in each language, and the question has the other one when the box is emptied", async () => {
+  const lines = {
+    en: "Another answer waits in the queue",
+    es: "Otra respuesta espera en la cola",
+    pt: "Outra resposta espera na fila",
+  };
+  for (const [locale, line] of Object.entries(lines)) {
+    const data = panelData(root, { state: FULL, locale })!;
+    const host = big(data);
+    reply(host, "first");
+    sendIn(host);
+    const { mine } = data.workitCatchUp.words;
+    const [first, second] = ["first", "second"].map(
+      (say) => `${data.workitCatchUp.tabs[0].items[0].quote}\n\n${mine}: ${say}`,
+    );
+    void enqueue(host, [first]);
+    void inbox(host, "delivered");
+    await turn(host, data);
+    expect(shown(host)).not.toContain(line);
+    reply(host, "second");
+    sendIn(host);
+    void enqueue(host, [second], "m2");
+    expect(shown(host)).not.toContain(line);
+    void undo(host);
+    expect(shown(host)).toContain(`. ${line} |`);
+    Object.assign(host.is, { filled: false, typed: "", cards: [] });
+    host.pass(2);
+    expect(shown(host)).not.toContain(line);
+    expect(shown(host)).toContain("second");
+    expect(buttonsIn(host, ASK)).toEqual([]);
+  }
 });
 
 /** The field of an item with `typed` in it, on the screen. */
@@ -1925,7 +2030,11 @@ const world = async (seed: number) => {
   const back = (host: Host, { cards, typed }: Sent): void => {
     // What was in the box gives way: the app's own doing.
     drop(host);
-    Object.assign(host.is, { filled: true, typed, cards: cards.map(() => `back-${++messages}`) });
+    Object.assign(host.is, {
+      filled: cards.length > 0 || typed !== "",
+      typed,
+      cards: cards.map(() => `back-${++messages}`),
+    });
     host.is.cards.forEach((id, at) => (host.is.notes[id] = cards[at]));
   };
   const ways: ((host: Host, item: string) => unknown)[] = [
@@ -1966,7 +2075,7 @@ const world = async (seed: number) => {
       empty(host);
       await host.fire("submitted", { sessionId: "ses_a" });
       if (roll(3) === 0) await rest();
-      await send(host, `m${++messages}`, cards, typed);
+      await send(host, `m${++messages}`, cards, typed || `said ${messages}`);
     },
     async () => {
       const next = queue.shift();
@@ -1991,9 +2100,20 @@ const world = async (seed: number) => {
       await free(host);
       const taken = queue.pop();
       if (!taken) return;
-      if (roll(2) === 0) back(host, taken);
-      else for (const word of taken.cards.flatMap(inWords)) dropped.add(word);
+      // `/undo` brings it back whole, the button there adds the text alone, Remove nothing.
+      const how = roll(3);
+      if (how === 0) back(host, taken);
+      if (how === 1) {
+        host.is.typed = [host.is.typed, taken.typed].filter(Boolean).join("\n\n");
+        host.is.filled = host.is.cards.length > 0 || host.is.typed !== "";
+      }
       await everywhere((each) => inbox(each, "cancelled", taken.id));
+    },
+    async (host) => {
+      // The person empties the box by hand.
+      await free(host);
+      drop(host);
+      empty(host);
     },
     async (host) => {
       // Changed in the queue.
@@ -2030,6 +2150,8 @@ const world = async (seed: number) => {
       await host.fire("reduced", host.is.reduced);
     },
     async () => {
+      // With cards in both the panel cannot tell which window has which: a limit in the spec.
+      if (hosts.every(({ is }) => is.filled)) return;
       const boxes = hosts.map(({ is }) => structuredClone(is));
       for (const host of hosts) await host.fire("disposing", "quit");
       memory = {};
@@ -2069,7 +2191,21 @@ const world = async (seed: number) => {
         (word) => !kept.has(word) && !dropped.has(word),
       );
       const twice = added.map((text) => `two answers: ${text}`);
-      return [...lost, ...twice];
+      // After a restart it may be in the other window's box.
+      const unseen = hosts.flatMap((host) =>
+        asks.flatMap(({ item, text }) => {
+          const row = keyed(host.draw("ses_a"), `item-${item}`);
+          return row &&
+            texts(row).join().includes("Should be in your message") &&
+            !hosts.flatMap(cardsOf).some((each) => each.startsWith(text))
+            ? [`no card, but the row says so: ${text}`]
+            : [];
+        }),
+      );
+      const wiped = hosts
+        .filter(({ is }) => is.next === "" || is.wiped)
+        .map(() => "the box lost its text");
+      return [...lost, ...twice, ...unseen, ...wiped];
     },
   };
 };
@@ -2102,6 +2238,18 @@ test("Given a field that gets the keyboard late, Then the part asks for it until
   await host.fire("box-focus", true);
   for (let round = 0; round < 5; round += 1) await settle();
   expect(asked).toBe(3);
+  // Lost right after new data came: taken back. Later it was the Tab key.
+  for (const [seconds, times] of [
+    [0, 3],
+    [2, 0],
+  ]) {
+    await host.fire("store-open", {});
+    host.pass(seconds);
+    [asked, host.is.focus] = [0, false];
+    await host.fire("comment-focus", false);
+    for (let round = 0; round < 5; round += 1) await settle();
+    expect(asked).toBe(times);
+  }
   void host.fire("comment-key", "Escape");
   [asked, host.is.focus] = [0, false];
   await host.fire("box-focus", true);
@@ -2791,7 +2939,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "93c25780183adeb02fcbc5567156e76f67c2b02374db8504bc81579816b56b17";
+const HASH = "8c407aa55ccc83027977b6f45788188fb46eab72e5f778c77a495ed01f344b04";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

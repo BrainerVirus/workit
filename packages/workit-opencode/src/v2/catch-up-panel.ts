@@ -28,7 +28,7 @@ const EN = {
   reply: "Reply",
   takeBack: "Take back",
   settled: "Already answered elsewhere",
-  held: "In your message. To take it back, remove its card there",
+  held: "Should be in your message. To take it back, remove its card there",
   elsewhere: "In your message in another window",
   copy: "Copy",
   comment: "Add an optional comment…",
@@ -38,6 +38,7 @@ const EN = {
   edit: "Edit",
   quoted: "In your message",
   refused: "The message box does not take it now. Your words stay here",
+  waiting: "Another answer waits in the queue",
 };
 type PanelWords = typeof EN;
 const WORDS: Readonly<Record<string, PanelWords>> = {
@@ -49,7 +50,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     reply: "Responder",
     takeBack: "Quitar",
     settled: "Ya se respondió en otra parte",
-    held: "Está en tu mensaje. Para quitarlo, saca allí su tarjeta",
+    held: "Debería estar en tu mensaje. Para quitarlo, saca allí su tarjeta",
     elsewhere: "Está en tu mensaje en otra ventana",
     copy: "Copiar",
     comment: "Agrega un comentario opcional…",
@@ -59,6 +60,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     edit: "Editar",
     quoted: "En tu mensaje",
     refused: "El mensaje no lo acepta ahora. Tus palabras quedan aquí",
+    waiting: "Otra respuesta espera en la cola",
   },
   pt: {
     small: "Deixar menor",
@@ -68,7 +70,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     reply: "Responder",
     takeBack: "Retirar",
     settled: "Já foi respondido em outro lugar",
-    held: "Está na sua mensagem. Para retirar, remova o cartão lá",
+    held: "Deve estar na sua mensagem. Para retirar, remova o cartão lá",
     elsewhere: "Está na sua mensagem em outra janela",
     copy: "Copiar",
     comment: "Adicione um comentário opcional…",
@@ -78,6 +80,7 @@ const WORDS: Readonly<Record<string, PanelWords>> = {
     edit: "Editar",
     quoted: "Na sua mensagem",
     refused: "A mensagem não aceita isso agora. Suas palavras ficam aqui",
+    waiting: "Outra resposta espera na fila",
   },
 };
 
