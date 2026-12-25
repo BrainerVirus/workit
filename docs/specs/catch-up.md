@@ -55,8 +55,8 @@ Since 2026-12-24 a session that starts says each item once, and its lists hide n
 | Asking sentences found in the text | 34, 2 false (fresh sample: 10 of 14, 0 false) | fallback, marked `?` |
 | A verb the agent calls | one tool call each, and easily forgotten | only to close or correct |
 
-**What counts as an asking sentence.** A direct question near the end, or an order or a wait in the main clause ("I need your approval", "waiting for your OK", "up to you").
-Not: a relative or conditional clause, quoted words, a sentence about the list itself, "as you decided"; and in an answer that says of the whole that nothing needs the person, only a direct question or a plain order ("I need your approval to …").
+**What counts as an asking sentence.** An order or a wait in the main clause ("I need your approval", "waiting for your OK", "up to you").
+Not: a relative or conditional clause, quoted words, a sentence about the list itself, "as you decided"; and in an answer that says of the whole that nothing needs the person, only a plain order ("I need your approval to …").
 Measured on 6,110 answers without a list (one machine, read by the author of the change): 1,231 guesses before, 1,270 after. 117 went, of them about 24 real asks, most in a relative clause ("the next step, which needs you to …")
 or a wait in other words ("when you say so, it goes up"); 156 came, nearly all real ("once it's done, tell me"). Wrong among 80 statements drawn at random: 13 before, 6 after.
 **Rules that were taken out** (2026-12-25). At 13 break points of talks that no rule was made on, 33 items were shown as open; each was read by hand and given to the rule that found it. A rule with more wrong or repeated items than right ones went:
@@ -64,6 +64,7 @@ or a wait in other words ("when you say so, it goes up"); 156 came, nearly all r
 | Rule | Right | Settled, no question or a repeat |
 | --- | --- | --- |
 | "waiting on you" as a heading over a list | 2 | 6 |
+| a direct question near the end of an answer without a list | 0 | 3 |
 | "run this in your terminal", "only you can …" | 0 | 2 |
 | "your call", "your approval" with no need beside it | 0 | 2 |
 | "tell me …" | 0 | 1 |

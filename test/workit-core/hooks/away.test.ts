@@ -243,7 +243,7 @@ test("Given one session that works in two repositories, Then it goes on five tim
 test("Given only sentences that a hook took for questions, Then the agent does not go on", () => {
   const cwd = repo(PLAN);
   leave();
-  expect(stops(cwd, "Should I use blue for the button?").decision).toBeUndefined();
+  expect(stops(cwd, "Blue for the button is up to you.").decision).toBeUndefined();
   expect(open(cwd)).toMatchObject([{ via: "text" }]);
 });
 

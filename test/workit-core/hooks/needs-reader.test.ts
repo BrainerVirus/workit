@@ -98,9 +98,11 @@ test("Given a list of nothing, a quoted or fenced list, or no list, When it is r
     expect(readList(answer), answer).toBeNull();
 });
 
-test("Given an answer without a list, When its sentences are read, Then an open question near the end or a wait for the person is an ask; a finished report is not", () => {
+test("Given an answer without a list, When its sentences are read, Then a choice left to the person or a wait for them is an ask; a finished report is not", () => {
   const asks = (answer: string) => readSentences(answer).map((ask) => ask.text);
-  expect(asks("The draft is ready.\n\nShould I post it?")).toEqual(["Should I post it?"]);
+  expect(asks("The draft is ready.\n\nPosting it is up to you.")).toEqual([
+    "Posting it is up to you.",
+  ]);
   expect(asks("- The upload is waiting for your OK.\n- The tests pass.")).toEqual([
     "The upload is waiting for your OK.",
   ]);
@@ -132,17 +134,14 @@ test("Given a status sentence that only sounds like an ask, When the answer is r
     expect(guessed(answer), answer).toEqual([]);
 });
 
-test("Given a direct question or an order in a paragraph, in three languages, When the answer is read, Then it is kept", () => {
+test("Given an order or a wait in a paragraph, in three languages, When the answer is read, Then it is kept", () => {
   for (const ask of [
-    "Should I delete the old logs?",
     "I need your approval before I publish it.",
     "The upload is ready and waiting for your answer.",
     "I can't move that branch, so you'll need to push the tag.",
     'When you say "go", I\'ll publish it.',
-    "¿Borro los registros viejos?",
     "Necesito tu aprobación para publicar.",
     "Estoy esperando tu respuesta.",
-    "Posso apagar os registros antigos?",
     "Preciso da sua aprovação para publicar.",
     "Estou aguardando a sua resposta.",
   ]) {
@@ -151,7 +150,7 @@ test("Given a direct question or an order in a paragraph, in three languages, Wh
   }
 });
 
-test("Given an answer that says that nothing needs the person, When it is read, Then its statements are no guess, a direct question is", () => {
+test("Given an answer that says that nothing needs the person, When it is read, Then its statements are no guess", () => {
   const waits = "The upload is waiting for your OK.";
   for (const nothing of [
     "Nothing needs you right now.",
@@ -164,9 +163,6 @@ test("Given an answer that says that nothing needs the person, When it is read, 
     "Não preciso de nada de você.",
   ]) {
     expect(guessed(`${waits}\n\n${nothing}`), nothing).toEqual([]);
-    expect(guessed(`${nothing}\n\n${waits} Should I delete the logs?`), nothing).toEqual([
-      "Should I delete the logs?",
-    ]);
   }
   // Something does.
   for (const but of ["Nothing else needs you.", "Nothing needs you except the lab password."])
@@ -230,12 +226,12 @@ test("Given a table, a code block that never ends or bare subheadings, When the 
   };
   for (const [name, lines] of Object.entries(lists))
     expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
-  expect(readList("**Needs you**\n1. Pick a color\n\nShould I delete the logs too?")).toMatchObject(
-    {
-      asks: [{ text: "Pick a color" }],
-      unsure: [{ text: "Should I delete the logs too?" }],
-    },
-  );
+  expect(
+    readList("**Needs you**\n1. Pick a color\n\nDeleting the logs is up to you."),
+  ).toMatchObject({
+    asks: [{ text: "Pick a color" }],
+    unsure: [{ text: "Deleting the logs is up to you." }],
+  });
 });
 
 test("Given text in a list that is no item, When it is read, Then every item after it is kept", () => {

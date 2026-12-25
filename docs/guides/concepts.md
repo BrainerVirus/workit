@@ -76,10 +76,10 @@ them, per session, in the ledger:
   agent for it), each line with the agent's recommendation. An item is listed once, when it is
   new or changes, and all of them only when you ask;
 - the questions of the host's question tool (Claude Code, OpenCode);
-- in an answer without a list, the sentences that ask you something: a direct
-  question, or an order or a wait such as "I need your approval". They are read
+- in an answer without a list, the sentences that say that something
+  waits for you, such as "I need your approval". A question that only stands in the text is not kept. They are read
   from the text, so they carry a `?`. An answer that says that nothing needs you
-  gives only its direct questions and plain orders.
+  gives only its plain orders.
 
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 

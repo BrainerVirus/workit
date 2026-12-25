@@ -577,12 +577,12 @@ test("Given many old items, a guess and one asked again by a list that writes no
   const at = Date.now() + 60_000;
   const old = Array.from({ length: 14 }, (_, nth) => `${nth + 1}. Which rope for mast ${nth}?`);
   says(cwd, `**Needs you**\n${old.join("\n")}`, at);
-  says(cwd, "Should I paint the hull?", at + 60_000);
+  says(cwd, "Painting the hull is up to you.", at + 60_000);
   says(cwd, `**Needs you**\n${old[3]}`, at + 120_000);
   const asks = under(recapAfterCompaction(input(cwd)).text, "open questions");
   expect(asks).toHaveLength(12);
   expect(asks[0]).toContain("mast 3?");
-  expect(asks.join()).not.toContain("paint the hull");
+  expect(asks.join()).not.toContain("the hull");
   expect(recapAfterCompaction(input(cwd)).text).toContain("not shown: 3 questions");
   says(cwd, "The logbook is ready for you to read.", at + 180_000);
   expect(under(recapAfterCompaction(input(cwd)).text, "open questions")[0]).toContain("logbook");
@@ -758,6 +758,7 @@ test("Given what a summary says still waits, Then only a quote that an answer of
   const cwd = repo();
   const said = [
     "The hull is dry.\n\nPlease look at the **new keel**\nbefore Friday, then call the port.",
+    "> paint my boat in blue please\n\nDone.",
   ];
   const recap = summed(
     cwd,
@@ -765,6 +766,7 @@ test("Given what a summary says still waits, Then only a quote that an answer of
     '- waits: "Please look at the new keel before Friday"',
     '- waits: "Please paint the whole keel before Friday"',
     '- waits: "the port"',
+    '- waits: "paint my boat in blue please"',
     "- waits: call the port.",
   );
   expect(kept(cwd)).toEqual([["waits", "Please look at the new keel before Friday"]]);

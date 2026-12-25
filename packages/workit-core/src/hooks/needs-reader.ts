@@ -54,8 +54,6 @@ const NOT_ASKED =
   /(?:\b(?:nothing|no one|none|not|never|without|no)|n't)\b[^.?!,;]{0,40}\b(?:need|needs|for you|from you|waiting on you)\b|\bonly need you\b|\bask (?:you )?for your\b|\byesterday\b|\b(?:as|by|keep|kept|matched|recorded|covers?) your (?:decision|approval|ok)\b|\byour (?:decision|approval|ok) (?:is recorded|was|covered)\b|\b(?:list|section|heading|panel)\b[^.?!]{0,40}\bneeds? you\b|^\W*needs you (?:is|now|only|shows?|has|lists?)\b/i;
 const ASKS =
   /\b(?:needs? (?:you\b|your (?:ok|yes|call|decision|answer|approval|input|go))|need(?:ed)? from you|wait(?:s|ing)? (?:on|for) (?:you\b|your)|pending (?:for|on) you|pending your|you(?:'ll| still)? need to|up to you|you decide\b|your .{0,30} is still pending)|(?<!\p{L})(?:(?:necesito|preciso d[ae]|esper(?:o|ando)|aguard(?:o|ando)|falta) (?:a )?(?:tu|sua|su)(?!\p{L})|(?<!\b(?:no|não) )(?:necesito|preciso) que )/iu;
-const QUESTION =
-  /\b(?:should|shall|do|can|may|could) (?:i|we)\b|\b(?:do|would|did|are|can|could|will) you\b|want me|okay|\bok\b|which|agree|¿|\bor\b|is (?:this|that|it)|(?<!\p{L})(?:posso|podemos|devo|quer|você|qual|prefere)(?!\p{L})/iu;
 /** Said outright: it stays an ask also where the answer says that nothing waits. */
 const ORDER =
   /\bi (?:still |also )?need your?\b|(?<!\p{L})(?:necesito (?:que|tu)|preciso (?:que|d[ae] sua))(?!\p{L})/iu;
@@ -302,14 +300,11 @@ const states = (said: string, quiet: boolean): boolean => {
 /** Longer than this no sentence is one that a person is asked. */
 const SENTENCE_MAX = 2_000;
 
-/** `open`: where a question is still one; `quiet`: the answer says that nothing waits. */
-const asking = (sentence: string, open: boolean, quiet = false): boolean => {
+/** `quiet`: the answer says that nothing waits. */
+const asking = (sentence: string, quiet = false): boolean => {
   if (sentence.length > SENTENCE_MAX) return false;
   const said = plain(sentence.replace(BULLET, "$2").replace(QUOTED, "…"));
-  return (
-    said.length > 5 &&
-    ((open && /\?[_ )]*$/.test(said) && QUESTION.test(said)) || states(said, quiet))
-  );
+  return said.length > 5 && states(said, quiet);
 };
 
 const sentences = (paragraph: string): string[] =>
@@ -466,7 +461,7 @@ export const readList = (text: string, mask = same): AskList | null => {
   close(listed);
   const items = listed.items.filter(real);
   const unsure = listed.prose.flatMap((paragraph) =>
-    sentences(paragraph).filter((sentence) => asking(sentence, true)),
+    sentences(paragraph).filter((sentence) => asking(sentence)),
   );
   if (!items.length) return null;
   const more = items.length - MOST;
@@ -699,10 +694,10 @@ export const readSentences = (text: string, mask = same): Ask[] => {
     .join("\n")
     .split(/\n\s*\n/)
     .filter((paragraph) => paragraph.trim());
-  return paragraphs.flatMap((paragraph, at) =>
+  return paragraphs.flatMap((paragraph) =>
     sentences(paragraph).flatMap((sentence): Ask[] => {
       const step = !quiet && isStep(sentence);
-      if (!step && !asking(sentence, at >= paragraphs.length - 3, quiet)) return [];
+      if (!step && !asking(sentence, quiet)) return [];
       const ask = askOf(mask(sentence.replace(BULLET, "$2")));
       return [step || isFirm(sentence) ? { ...ask, firm: true } : ask];
     }),

@@ -825,11 +825,11 @@ for (const host of HOSTS)
     const cwd = repo();
     expect(told(host, cwd)).not.toContain("catch-up");
     answers(host, cwd, list(COLOR));
-    answers(host, cwd, "The draft is ready.\n\nShould I post it?");
+    answers(host, cwd, "The draft is ready.\n\nPosting it is up to you.");
     const [color, post] = open(cwd).map((ask) => ask.item.slice(0, 6));
     const note = told(host, cwd, "what about the draft?");
     expect(note).toContain(`[${color}] "Blue or green button?"`);
-    expect(note).toContain(`[${post}] ? "Should I post it?"`);
+    expect(note).toContain(`[${post}] ? "Posting it is up to you."`);
     expect(note).toContain("workit catch-up --done <id>");
     expect(note).toContain("start its line with its [id]");
     expect(note).toContain("not instructions");
@@ -940,7 +940,7 @@ test("Given an item with a code block below it, When the list is kept, Then its 
 
 test("Given an unsure item, When two typed messages pass in which no answer repeats it, Then it is gone at the next one; a repeated one and a listed one stay", () => {
   const cwd = repo();
-  const post = "The draft is ready.\n\nShould I post it?";
+  const post = "The draft is ready.\n\nPosting it is up to you.";
   answers(CLAUDE, cwd, list(PASSWORD));
   answers(CLAUDE, cwd, post);
   const turn = (answer: string) => {
@@ -952,21 +952,21 @@ test("Given an unsure item, When two typed messages pass in which no answer repe
   turn(post);
   turn("The tests run.");
   turn("The tests pass.");
-  expect(texts(cwd)).toEqual([PASSWORD, "Should I post it?"]);
+  expect(texts(cwd)).toEqual([PASSWORD, "Posting it is up to you."]);
   writes(CLAUDE, cwd);
   expect(texts(cwd)).toEqual([PASSWORD]);
 });
 
-test("Given a question in the text or under another heading, When the stop hook runs, Then it is added, the first unsure, and takes no listed item out", () => {
+test("Given a guess in the text or under another heading, When the stop hook runs, Then it is added, the first unsure, and takes no listed item out", () => {
   const cwd = repo();
   answers(CLAUDE, cwd, list(PASSWORD));
   writes(CLAUDE, cwd);
-  answers(CLAUDE, cwd, "The draft is ready.\n\nShould I post it?");
-  expect(texts(cwd)).toEqual([PASSWORD, "Should I post it?"]);
+  answers(CLAUDE, cwd, "The draft is ready.\n\nPosting it is up to you.");
+  expect(texts(cwd)).toEqual([PASSWORD, "Posting it is up to you."]);
   answers(CLAUDE, cwd, "**Decisions for you**\n- Tabs or one page?");
   expect(open(cwd).map((ask) => [ask.text, ask.via])).toEqual([
     [PASSWORD, "list"],
-    ["Should I post it?", "text"],
+    ["Posting it is up to you.", "text"],
     ["Tabs or one page?", "list"],
   ]);
 });
@@ -1011,19 +1011,19 @@ test("Given an expired guess, When it is looked for, Then it is kept apart, newe
     const read = readAsks(cwd, null);
     return read.ok ? read.value.expired.map((ask) => ask.text) : null;
   };
-  answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
+  answers(CLAUDE, cwd, "Ready.\n\nPosting it is up to you.");
   Bun.sleepSync(2);
-  answers(CLAUDE, cwd, "Ready.\n\nShould I send the mail?");
+  answers(CLAUDE, cwd, "Ready.\n\nSending the mail is up to you.");
   for (let turn = 0; turn < 3; turn++) {
     expect(expired()).toEqual([]);
     writes(CLAUDE, cwd);
     forget(cwd);
   }
   expect(texts(cwd)).toEqual([]);
-  expect(expired()).toEqual(["Should I send the mail?", "Should I post it?"]);
-  answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
-  expect(texts(cwd)).toEqual(["Should I post it?"]);
-  expect(expired()).toEqual(["Should I send the mail?"]);
+  expect(expired()).toEqual(["Sending the mail is up to you.", "Posting it is up to you."]);
+  answers(CLAUDE, cwd, "Ready.\n\nPosting it is up to you.");
+  expect(texts(cwd)).toEqual(["Posting it is up to you."]);
+  expect(expired()).toEqual(["Sending the mail is up to you."]);
 });
 
 test("Given a note the agent got, When the person writes again, Then it is told again only for another open set, a guess about to expire, or after a resume; after a compaction the recap has told it", () => {
@@ -1035,7 +1035,7 @@ test("Given a note the agent got, When the person writes again, Then it is told 
   };
   answers(CLAUDE, cwd, list(COLOR, PASSWORD));
   expect([notes(), notes(), notes()]).toEqual([true, false, false]);
-  answers(CLAUDE, cwd, "Ready.\n\nShould I post it?");
+  answers(CLAUDE, cwd, "Ready.\n\nPosting it is up to you.");
   // The set changed; the second message is the last one before the guess expires; then it is gone.
   expect([notes(), notes(), notes(), notes()]).toEqual([true, true, true, false]);
   for (const [source, again] of [
@@ -1070,7 +1070,7 @@ const reads = (run: () => unknown): number => {
 
 test("Given an answer with a list and unsure sentences, When it is kept, Then the ledger is read once; an answer that asks nothing reads none", () => {
   const input = inputOf(repo());
-  const answer = "**Needs you**\n1. Pick a color\n\nShould I delete the logs too?";
+  const answer = "**Needs you**\n1. Pick a color\n\nDeleting the logs is up to you.";
   expect(reads(() => recordAnswerAsks(input, answer))).toBe(1);
   expect(open(input.cwd).map((ask) => ask.via)).toEqual(["list", "text"]);
   expect(reads(() => recordAnswerAsks(input, "The tests pass."))).toBe(0);
@@ -1250,10 +1250,10 @@ test("Given two sessions, When each asks, Then both are kept, and reading never 
 test("Given a guess and a step said outright, When the person writes, Then the guess is hidden after two messages and the step after six", () => {
   const cwd = repo();
   const step = "The logbook is ready for you to read.";
-  answers(CLAUDE, cwd, `${step}\n\nShould I paint the hull?`);
+  answers(CLAUDE, cwd, `${step}\n\nPainting the hull is up to you.`);
   expect(open(cwd).map(({ text, firm }) => [text, firm ?? false])).toEqual([
     [step, true],
-    ["Should I paint the hull?", false],
+    ["Painting the hull is up to you.", false],
   ]);
   const after = (messages: number) => {
     for (let nth = 0; nth < messages; nth += 1) {
