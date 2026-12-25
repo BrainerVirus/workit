@@ -2104,11 +2104,15 @@ const world = async (seed: number) => {
   let list = asks;
   const [helper] = FULL.running as unknown as Record<string, unknown>[];
   const running = [{ ...helper, helper: "ses_child" }];
-  const data = () => dataOf({ ...NONE, needsYou: list, running });
+  /** Back for its day, so its row has Done and Later. */
+  let isDue = false;
+  const due = () => (isDue ? { session: "ses_a", due: ago(-60) } : {});
+  const data = () =>
+    panelOf({ ...NONE, needsYou: list.map((each) => ({ ...each, ...due() })), running });
   type Sent = { id: string; cards: string[]; typed: string };
   const queue: Sent[] = [];
   const past: Sent[] = [];
-  let [words, messages] = [0, 0];
+  let [words, messages, pressed] = [0, 0, 0];
   /** The questions that a press gave a second answer. */
   let added: string[] = [];
   const doubles = (): string[] => {
@@ -2321,6 +2325,29 @@ const world = async (seed: number) => {
         return change(host, [], ++messages + 1000);
       });
     },
+    async (host, item) => {
+      // Done or Later, and perhaps that was wrong.
+      const renewed = async () => {
+        await everywhere((each) => {
+          each.server.answer = data();
+          return change(each, [], ++messages + 1000);
+        });
+        await rest();
+      };
+      isDue = true;
+      await renewed();
+      host.server.mark = { saved: true };
+      const isPressed = await pressIn(host, roll(2) ? "Done" : "Later", item);
+      if (isPressed) {
+        list = list.filter((each) => each.item !== item);
+        await rest();
+        pressed += 1;
+        if (roll(2) && (await pressIn(host, "Take back", item)))
+          list = asks.filter((each) => each.item === item || list.includes(each));
+      }
+      isDue = false;
+      await renewed();
+    },
     (host) => host.fire("connected", true),
     async (host) => {
       host.is.reduced = !host.is.reduced;
@@ -2342,6 +2369,8 @@ const world = async (seed: number) => {
     },
   ];
   return {
+    /** How often Done or Later was pressed. */
+    pressed: () => pressed,
     step: async (): Promise<number> => {
       // Answers, messages and undos more often than the rest.
       const way = roll(2) ? [0, 1, 2, 6, 8, 9, 10][roll(7)] : roll(ways.length);
@@ -2391,6 +2420,7 @@ const world = async (seed: number) => {
 };
 
 test("Given any order of what can happen in two windows, Then each typed word is in a field, kept with its question or in a message, and no question has two answers on their way", async () => {
+  let pressed = 0;
   for (let seed = 1; seed < 13; seed += 1) {
     const run = await world(seed);
     const steps: number[] = [];
@@ -2398,7 +2428,9 @@ test("Given any order of what can happen in two windows, Then each typed word is
       steps.push(await run.step());
       expect(run.faults(), `seed ${seed}: ${steps.join(" ")}`).toEqual([]);
     }
+    pressed += run.pressed();
   }
+  expect(pressed).toBeGreaterThan(0);
 });
 
 test("Given a field that gets the keyboard late, Then the part asks for it until it has it", async () => {
