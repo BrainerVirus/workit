@@ -3,7 +3,7 @@
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -70,7 +70,10 @@ type Host = {
   model: typeof OTHER;
   send: "accept" | "reject" | "hang";
   time?: { busy?: number; idle?: number };
+  /** The session as `ctx.session.context` lists it. */
+  stored?: object[];
   revert?: { messageID: string };
+  outcome?: string;
 };
 const RUNNING = { busy: 30, idle: 20 };
 const IDLE = { busy: 30, idle: 40 };
@@ -98,10 +101,11 @@ const boot = async (root: string, model: typeof OTHER) => {
         model: current.model,
         time: current.time,
         revert: current.revert,
+        outcome: current.outcome,
         location: { directory: root },
       }),
       hook: on("session"),
-      context: async () => [],
+      context: async () => current.stored ?? [],
       synthetic: async (message: Sent) => {
         if (current.send === "reject") throw new Error("inbox closed");
         if (current.send === "hang") await new Promise(() => {});
@@ -552,7 +556,8 @@ test("Given an open question, When the person writes, Then every provider's mode
     await host.prompt(LEAD, "hello", "steer", "msg_0");
     const input = { questions: [{ question: "Tabs or one long page?", options: [] }] };
     await host.question("before", LEAD, { input });
-    const told = () => host.sent.filter((message) => message.text.includes("catch-up --done <id>"));
+    const told = () =>
+      host.sent.filter((message) => message.text.includes("`Settled: <what> [<id>]`"));
     expect(told()).toEqual([]);
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
     await host.prompt(LEAD, "why is it slow?", "steer", "msg_2");
@@ -570,6 +575,90 @@ test("Given an open question, When the person writes, Then every provider's mode
     host.current.time = RUNNING;
     await host.prompt(LEAD, "and this?", "steer", "msg_5");
     expect(told()).toHaveLength(2);
+  }
+});
+
+test("Given a session that begins now and one that ran before, When their requests are built, Then the first says once what waits, to its end, and the other repeats it", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const contract = async (host: Awaited<ReturnType<typeof boot>>) => {
+      const event = await host.context(LEAD);
+      return `${event.options.claudeCodeInstructions ?? ""}${systemText(event)}`;
+    };
+    // The session has the same id under both models.
+    rmSync(path.join(process.env.WORKIT_STATE_DIR!, "said-once"), { recursive: true, force: true });
+    const old = await boot(root, model);
+    old.current.time = IDLE;
+    await old.prompt(LEAD);
+    expect(await contract(old)).toContain("repeating all that is still open");
+
+    const host = await boot(root, model);
+    await host.prompt(LEAD);
+    expect(await contract(host)).toContain("Workit keeps it");
+    // After a run, a restart and a compaction it is the same session.
+    const later = await boot(root, model);
+    later.current.time = IDLE;
+    await later.prompt(LEAD, "again");
+    await later.compaction(LEAD);
+    expect(await contract(later)).toContain("Workit keeps it");
+  }
+});
+
+test("Given an answer that settled an item, When the person takes their message back and writes again, Then the item is open again and the agent is told of it anew", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    const stored: Record<string, unknown>[] = [];
+    host.current.stored = stored;
+    const open = () => {
+      const read = waitingForPerson(root, null);
+      return read.ok ? read.value.map(({ text }) => text) : null;
+    };
+    let seq = 0;
+    /** A run that the message `id` started and that ended with `text`. */
+    const run = async (id: string, prompt: string, text: string) => {
+      await host.prompt(LEAD, prompt, "steer", id);
+      const created = Date.now();
+      stored.push(
+        { type: "user", id, time: { created }, text: prompt },
+        {
+          type: "assistant",
+          id: `${id}-answer`,
+          time: { created: created + 1, completed: created + 1 },
+          finish: "stop",
+          content: [{ type: "text", text }],
+        },
+      );
+      host.current.time = { busy: created, idle: created + 2 };
+      host.current.outcome = "succeeded";
+      await host.emit({
+        type: "session.execution.succeeded",
+        data: { sessionID: LEAD },
+        durable: { seq: ++seq },
+      });
+    };
+    await run("msg_1", "hello", "**Needs you**\n1. Tabs or one long page?\n2. Which color?");
+    const [tabs] = (() => {
+      const read = waitingForPerson(root, null);
+      return read.ok ? read.value : [];
+    })();
+    expect(open()).toEqual(["Tabs or one long page?", "Which color?"]);
+    await run("msg_2", "tabs", `Done.\n\nSettled: it is tabs [${tabs.item.slice(0, 6)}]`);
+    expect(open()).toEqual(["Which color?"]);
+    host.current.revert = { messageID: "msg_2" };
+    const before = host.sent.length;
+    await host.prompt(LEAD, "wait, tell me more first", "steer", "msg_3");
+    expect(open()!.toSorted()).toEqual(["Tabs or one long page?", "Which color?"]);
+    // The undo holds messages back; the next one brings what it took.
+    host.current.revert = undefined;
+    stored.splice(2);
+    await host.prompt(LEAD, "and?", "steer", "msg_4");
+    expect(
+      host.sent
+        .slice(before)
+        .map(({ text }) => text)
+        .join("\n"),
+    ).toContain("Tabs or one long page?");
   }
 });
 

@@ -3,6 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
+import { cutApart, twinsOf } from "./hooks/needs-likeness";
 import { readable, shortId, type OpenAsk } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
@@ -88,6 +89,46 @@ const headLine = (state: CatchUp, words: Words): string | null => {
   return `${words.away(timeOf(length, words))} ${agent}`;
 };
 
+/** So many of a row's other wordings; the others are counted. */
+const MAX_WORDINGS = 5;
+
+/** The words of each open item, cut so that what tells one from another can be read. */
+export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, string> => {
+  const texts = cutApart(
+    asks.map(({ text }) => plain(text, Number.POSITIVE_INFINITY)),
+    max,
+  );
+  return new Map(asks.map((ask, at) => [ask, texts[at]]));
+};
+
+/**
+ * What stands under a row of more than one item: the id of the first, and each
+ * other with its id and words. It says only that they stand together, which is
+ * all that is known.
+ */
+export const underRow = (
+  [ask, ...others]: readonly OpenAsk[],
+  words: Words,
+  wordings: ReadonlyMap<OpenAsk, string>,
+  max: number,
+): string | null =>
+  others.length
+    ? [
+        `[${shortId(ask)}]`,
+        ...others
+          .slice(0, MAX_WORDINGS)
+          .map((each) =>
+            [
+              `[${shortId(each)}] ${wordings.get(each)}`,
+              ...(each.recommend && each.recommend !== ask.recommend
+                ? [words.recommend(plain(each.recommend, max / 2))]
+                : []),
+            ].join(" "),
+          ),
+        ...(others.length > MAX_WORDINGS ? [words.more(others.length - MAX_WORDINGS)] : []),
+      ].join(" · ")
+    : null;
+
 const MAX_LINE = 110;
 
 /** The absence, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
@@ -95,7 +136,7 @@ export const returnLine = (state: CatchUp, words: Words): string => {
   if (!state.away) return "";
   const time = timeOf(Date.parse(state.away.to) - Date.parse(state.away.from), words);
   const fresh = state.done.merged.filter(({ isNew }) => isNew).length;
-  const [ask, ...more] = state.needsYou;
+  const [[ask] = [], ...more] = twinsOf(state.needsYou);
   const done = fresh ? ` · ${words.labels.done}: ${fresh}` : "";
   const rest = more.length ? ` (+${more.length})` : "";
   const start = `${words.away(time)} ${words.labels.needs}: `;
@@ -104,9 +145,13 @@ export const returnLine = (state: CatchUp, words: Words): string => {
 };
 
 /** How many asks are not shown, and how to see them. */
-const hiddenLine = (expired: readonly OpenAsk[], words: Words): string[] => {
-  const answered = expired.filter((ask) => ask.answered).length;
-  return expired.length ? [words.hidden(answered, expired.length - answered)] : [];
+const hiddenLine = (
+  { expired, settled }: Pick<CatchUp, "expired" | "settled">,
+  words: Words,
+): string[] => {
+  const guesses = expired.filter((ask) => !ask.answered).length;
+  const answered = expired.length - guesses + settled.length;
+  return answered || guesses ? [words.hidden(answered, guesses)] : [];
 };
 
 /** What a check looks at, never its name. */
@@ -342,21 +387,28 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       text: "",
     });
   }
-  const asks = state.needsYou.slice(0, room.asks).map((ask, at) => {
+  const rows = twinsOf(state.needsYou);
+  const wordings = wordingsOf(state.needsYou, room.text);
+  const asks = rows.slice(0, room.asks).flatMap((row, at) => {
+    const [ask] = row;
     const advice = ask.recommend
       ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
       : "";
     const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
-    return `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${plain(ask.text, room.text)}${advice}${piece}`;
+    const under = underRow(row, words, wordings, room.text);
+    return [
+      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${wordings.get(ask)}${advice}${piece}`,
+      ...(under ? [`     ${under}`] : []),
+    ];
   });
-  const rest = state.needsYou.length - asks.length;
+  const rest = Math.max(0, rows.length - room.asks);
   part(
     labels.needs,
     [
       asks.length ? "" : words.nothing,
       ...asks,
       ...(rest ? [`     ${words.more(rest)}`] : []),
-      ...hiddenLine(state.expired, words).map((line) => `  ${line}`),
+      ...hiddenLine(state, words).map((line) => `  ${line}`),
     ],
     3,
   );
@@ -425,12 +477,21 @@ const panelSections = (
       max,
       words,
     );
-  const asks = state.needsYou.map(({ text, via, piece, recommend }, at) => ({
-    mark: `${at + 1}.`,
-    text: `${via === "text" ? "? " : ""}${plain(text, letters)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
-    ...(recommend ? { note: words.recommend(plain(recommend, letters)) } : {}),
-  }));
-  const hidden = hiddenLine(state.expired, words).map((text) => ({ text }));
+  const wordings = wordingsOf(state.needsYou, letters);
+  const asks = twinsOf(state.needsYou).map((row, at) => {
+    const [ask] = row;
+    const { via, piece, recommend } = ask;
+    const note = [
+      recommend && words.recommend(plain(recommend, letters)),
+      underRow(row, words, wordings, letters),
+    ].filter(Boolean);
+    return {
+      mark: `${at + 1}.`,
+      text: `${via === "text" ? "? " : ""}${wordings.get(ask)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
+      ...(note.length ? { note: note.join(" · ") } : {}),
+    };
+  });
+  const hidden = hiddenLine(state, words).map((text) => ({ text }));
   const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
   const running = piecesOf(state.running).map((item) =>
     runningLine(item, state.now, words, letters),

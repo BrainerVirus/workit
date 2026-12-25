@@ -440,6 +440,43 @@ export const readList = (text: string, mask = same): AskList | null => {
   };
 };
 
+/**
+ * `Settled: license is MIT [a1b2c3]`: what an answer settled, and at the end of
+ * the line the id that its note gave. Only the form is read, never the words: a
+ * list of words that say "still open" has no end in any language, and a question
+ * that closes wrongly is lost, while one that stays is only shown again.
+ */
+const SETTLED = /^ {0,3}(\*\*|__|)settled(?::\1|\1:) *(\S.*?) *\[`?([0-9a-f]{6})`?\][ *_]*$/i;
+const ANY_ID = /(?<![\p{L}\p{N}])[0-9a-f]{6}(?![\p{L}\p{N}])/iu;
+/** A line for the person is short; a longer one is something else. */
+const SETTLED_MAX = 400;
+
+export type Closing = { id: string; words: string };
+
+const settledIn = (line: string): Closing | null => {
+  const [, , words, id] = (line.length <= SETTLED_MAX && SETTLED.exec(line)) || [];
+  return id && !ANY_ID.test(words) ? { id: id.toLowerCase(), words } : null;
+};
+
+/** What the last lines of an answer settle, one item each, and the answer without them. */
+export const takeSettled = (text: string): { closed: Closing[]; text: string } => {
+  const lines = text.trimEnd().split("\n");
+  const closed: Closing[] = [];
+  let end = lines.length;
+  for (; end > 0; end--) {
+    const line = lines[end - 1].replace(/\r$/, "");
+    const found = settledIn(line);
+    if (!found && line.trim()) break;
+    if (found) closed.unshift(found);
+  }
+  const above = lines.slice(0, end);
+  // In a code block that never ends, or in the paragraph of a quote.
+  const fences = above.filter((line) => /^\s*(?:`{3}|~{3})/.test(line)).length;
+  const quote = /^\s*>/.test(above.at(-1) ?? "") && lines[end]?.trim() !== "";
+  if (!closed.length || fences % 2 || quote) return { closed: [], text };
+  return { closed, text: above.join("\n") };
+};
+
 /** `text` with a line break before each item, and none elsewhere. */
 const itemLines = (text: string): string =>
   text
