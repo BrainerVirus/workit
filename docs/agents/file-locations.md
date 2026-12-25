@@ -57,6 +57,7 @@ imported once on the CLI's first open and deleted
 | `said-once/` | hooks (`hooks/said-once.ts`: the session's rule for **Needs you**; empty, one file per host and session) | file | `workit gc`: 30 days after its last use (a hook that reads it refreshes it once a day) |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
 | `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |
+| `requests/` | hooks and CLI (`requests-texts.ts`) | file: one dir per repository, 0700 and 0600, with the user's own words while `requests` is on: `<message>.txt`, `<item>.open` and `.closed`, `<host>.unread`, `store` ([requests.md](../specs/requests.md#what-is-sent-and-what-is-kept)) | at a session start, each kept message, `workit gc`, `requests` and `doctor`, in every repository: 14 days, an open request's words while it is open, all of a repository that is gone; `workit requests --forget` and `requests: off` remove the dir |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
 ### The account home (grants)
@@ -149,7 +150,8 @@ ledger), the ids of the open items and the host's message id at the last note, a
 the characters of all notes, never a text. `skills-<session>.json.compact` holds the time
 at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it holds the
 recap an OpenCode session got after its last compaction (secrets masked) with the host's id of that checkpoint, since each request needs
-the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `person.seen` is empty: its mtime is the
+the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the
+session's messages is read by the small model; a minute old it no longer counts. `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told

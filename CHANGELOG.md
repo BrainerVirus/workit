@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit models clear <provider[/model]>` ends a usage-limit mark by hand; `workit models show` prints it under each mark, and `workit doctor` tells you when a mark holds for more than a day
 - The panel has tabs right above the message box: **Needs you**, **Now** and **What's new**. **Agree** puts a question with its recommended answer into your message and **Reply** opens it for your own words; nothing is sent before you send it. A point links to its pull request, or to the release that brought it
 - The panel can no longer be closed, but made small: a bar with the tabs in the same place, beside which the points show one after the other. It stays small or big as you left it, also when the app starts again, and is gone while there is nothing to show. The app asks once more to enable the panel
+- `workit requests` lists what you asked for, in your own words. A small model of your session's own provider reads each message you type beside the session, on Claude Code and OpenCode; nothing shows in the chat. Off until you set `"requests": "silent"` in `config.json`; Anthropic has a default model, `requestsModels` names one for another provider
+- `workit requests --review` lists last week's messages beside what was taken down from each, and `--drop <id>` closes one. Your words are kept in files that only you can read, never in the ledger: a message for 14 days, a request while it is open and 14 days more. `--forget [<id>]` erases them, and so does `off`, in every repository on the machine. Undoing a message takes its requests back
+- `workit requests` and `workit doctor` say why nothing is taken down: off, no small model for your provider, a limit, or a Claude Code that does not load Workit's mod (2.1.288)
 
 ### Fixed
 
@@ -38,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - More limits are noticed, also when your own session hits them: on OpenCode the limits of OpenCode Go, of the free models, of ChatGPT and of a workspace or model budget, in Claude Code "out of extra usage" and "out of usage credits". The next worker then goes to a model that has room. While OpenCode Go is active on your account its free models do not run, so Workit leaves them out and says why
 - `workit pr create` writes every `--changelog` entry instead of only the last one, also when the branch already has another entry, and says when it writes none; an unknown section stops it before anything is written, and after a refused commit the same command goes on
 - A token, a password or a code in a recorded next step, a title, a branch or a name no longer shows in the catch-up, the panel, `workit handoff` or the recap, also not from older rows. Tokens of YouTrack, SonarQube, Hugging Face, PyPI, DigitalOcean and SendGrid are known too
+- What Workit keeps of an agent's words also masks a password after "is:" ("the password is: …"), after "pass:" and "pw:", and a passcode
 
 ### Changed
 

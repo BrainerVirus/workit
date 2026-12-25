@@ -74,7 +74,9 @@ import {
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
 import { registerCommands, registerSkills } from "./registry";
+import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
+import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
@@ -100,6 +102,8 @@ type V2Session = {
   busy?: number;
   idle?: number;
   updated?: number;
+  /** When somebody last looked at it on a screen. */
+  viewed?: number;
   /** The first message that an undo takes back, which the next prompt will commit; it also deletes messages sent before that. */
   undoStaged?: string;
 };
@@ -128,6 +132,7 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       busy: session.time?.busy,
       idle: session.time?.idle,
       updated: session.time?.updated,
+      viewed: session.time?.viewed,
       undoStaged: session.revert?.messageID,
     };
   } catch {
@@ -632,13 +637,48 @@ const setup = async (ctx: Context): Promise<() => void> => {
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
-  await ctx.session.hook("prompt", (event) => {
-    breaks.typed(String(event.sessionID));
-    return updateClaude(String(event.sessionID), {
+  const generate = generateIn(ctx);
+  /** The messages, and from which on a staged undo takes them back; the next prompt commits it. */
+  const withUndo = async (sessionID: string) => {
+    const [{ revert }, messages] = await Promise.all([
+      ctx.session.get({ sessionID }),
+      ctx.session.context({ sessionID }),
+    ]);
+    const at = revert ? messages.findIndex(({ id }) => id === revert.messageID) : -1;
+    return { messages, revert, at };
+  };
+  const requests = createRequests(root, {
+    session: async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    models: async () => (await ctx.model.list()).data,
+    answerBefore: async (sessionID, messageID) => {
+      const { messages, at } = await withUndo(sessionID);
+      const own = messages.findIndex(({ id }) => id === messageID);
+      const ends = [own, at].filter((each) => each >= 0);
+      return lastAssistantText(ends.length ? messages.slice(0, Math.min(...ends)) : messages);
+    },
+    undone: async (sessionID) => {
+      const { messages, revert, at } = await withUndo(sessionID);
+      if (!revert) return [];
+      return at < 0 ? [revert.messageID] : messages.slice(at).map(({ id }) => id);
+    },
+    generate:
+      generate &&
+      (async (prompt, model, signal) => (await generate.text({ prompt, model }, { signal })).text),
+  });
+  await ctx.session.hook("prompt", async (event) => {
+    const sessionID = String(event.sessionID);
+    breaks.typed(sessionID);
+    // Only the look at an undo is waited for: the prompt commits it.
+    const seen = requests.typed(sessionID, event.prompt.text, String(event.messageID));
+    await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
     });
+    await seen;
   });
   await ctx.session.hook("context", async (event) => {
     const session = await sessionFacts(ctx, String(event.sessionID));
@@ -750,6 +790,14 @@ const setup = async (ctx: Context): Promise<() => void> => {
             // One event that cannot be handled must not cost the later ones.
           }
           void stopControl.onEvent(event);
+          if (event.type === "session.created") endOldWords();
+          if (event.type === "session.revert.staged")
+            void requests.revert(event.data.sessionID, "staged");
+          if (event.type === "session.revert.cleared")
+            void requests.revert(event.data.sessionID, "cleared");
+          if (event.type === "session.revert.committed")
+            void requests.revert(event.data.sessionID, "committed");
+          if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(
               event.data.sessionID,
