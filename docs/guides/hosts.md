@@ -407,7 +407,7 @@ The package also exports a TUI plugin (`@workit-dev/opencode/tui`, built to
 `opencode.json` that registers Workit; no `cli.json` entry is needed (checked
 live on 2026-12-15).
 
-It adds `/workit-sessions` to slash completion and the command palette
+It adds "Workit: go on with the next model" (`/workit-next-model`) to the command palette, and `/workit-sessions` to slash completion and the palette
 (OpenCode's own `/sessions` switches OpenCode sessions). The command runs
 `workit sessions list --json` when you invoke it, never at load, and opens a
 picker of the newest 50 sessions grouped by host. Each row reads repo, branch,

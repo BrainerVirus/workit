@@ -112,10 +112,13 @@ export const registerSkills = async (ctx: SkillContext): Promise<ReadonlySet<str
 export const registerCommands = async (
   ctx: SkillContext,
   registeredSkills: ReadonlySet<string>,
+  /** Commands of Workit that are no skill. */
+  others: readonly CommandDefinition[] = [],
 ): Promise<void> => {
   const listed = await ctx.command.list();
   const existing = new Set((listed?.data ?? []).map((command) => command.name));
   await ctx.command.transform((editor) => {
+    for (const command of others) if (!existing.has(command.name)) editor.add(command);
     for (const [alias, skill] of Object.entries(WORKIT_SKILL_ALIASES)) {
       if (!registeredSkills.has(skill) || existing.has(alias)) continue;
       editor.add({

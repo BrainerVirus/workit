@@ -50,7 +50,15 @@ export const fakeHost = async (
     hooks.set(`${domain}.${name}`, fn);
     return { dispose: async () => {} };
   };
-  const registry = { list: () => [], get: () => undefined, add() {}, update() {}, remove() {} };
+  type Command = { name: string; execute?: (call: object) => Promise<void> };
+  const commands = new Map<string, Command>();
+  const registry = {
+    list: () => [],
+    get: () => undefined,
+    add: (one: Command) => void commands.set(one.name, one),
+    update() {},
+    remove() {},
+  };
   const state = {
     model,
     window: 1_000_000,
@@ -63,6 +71,16 @@ export const fakeHost = async (
     revert: undefined as { messageID: string } | undefined,
     sent: [] as Sent[],
     compacted: [] as { sessionID: string; delivery?: string }[],
+    /** The model the session was put on, by anybody; without one it runs on the default. */
+    chosen: undefined as Record<string, unknown> | undefined,
+    /** Models the server has besides its default. */
+    others: [] as { providerID: string; id: string }[],
+    switched: [] as Record<string, unknown>[],
+    /** What the session was on before the last change. */
+    previous: undefined as Record<string, unknown> | undefined,
+    prompts: [] as { text: string }[],
+    /** Runs while the host changes the model: something else happens at the same moment. */
+    meanwhile: undefined as (() => void) | undefined,
     ...known,
   };
   let deliver: (event: unknown) => void = () => {};
@@ -77,7 +95,7 @@ export const fakeHost = async (
     outcome: state.outcome,
     ...(state.revert ? { revert: state.revert } : {}),
     location: { directory: root },
-    ...(id === lead ? {} : { parentID: lead }),
+    ...(id === lead ? { model: state.chosen } : { parentID: lead }),
   });
   const stop = await definition.setup({
     location: { directory: root },
@@ -93,10 +111,22 @@ export const fakeHost = async (
         state.compacted.push(call);
         return { id: `msg_break_${state.compacted.length}` };
       },
+      switchModel: async ({ model: next }: { model: Record<string, unknown> }) => {
+        state.meanwhile?.();
+        state.switched.push(next);
+        state.previous = state.chosen;
+        state.chosen = next;
+      },
+      prompt: async (message: { text: string }) => {
+        state.prompts.push(message);
+      },
     },
     model: {
       list: async () => ({
-        data: [{ ...state.model, limit: { context: state.window, output: 8_000 } }],
+        data: [state.model, ...state.others].map((one) => ({
+          ...one,
+          limit: { context: state.window, output: 8_000 },
+        })),
       }),
     },
     skill: domain,
@@ -149,6 +179,25 @@ export const fakeHost = async (
     },
     prompt: async (text: string, messageID: string, delivery = "steer") =>
       hooks.get("session.prompt")!({ sessionID: lead, messageID, prompt: { text }, delivery }),
+    /** A request that the provider refused; the event as the plugin leaves it. */
+    refuse: async (
+      ran: Record<string, unknown>,
+      error: Record<string, unknown>,
+      attempt = 2,
+      sessionID = lead,
+      /** What the host would do by itself. */
+      decision: object = { retry: false },
+    ) => {
+      const event = { sessionID, model: ran, error, attempt, decision };
+      await hooks.get("session.retry")!(event);
+      return event.decision;
+    },
+    /** The person types a command of the plugin. */
+    command: (name: string, text = "") =>
+      commands.get(name)!.execute!({ sessionID: lead, prompt: { text }, delivery: "steer" }),
+    /** A frame that the provider's websocket sent. */
+    frame: async (frame: object) =>
+      hooks.get("session.experimental.ws.receive")!({ frame: JSON.stringify(frame) }),
     idle: async (background: unknown[] = []) =>
       hooks.get("session.experimental.idle")?.({ sessionID: lead, background }),
     shellCall: async (id: string, input: Record<string, unknown>) =>

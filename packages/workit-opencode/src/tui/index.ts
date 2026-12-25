@@ -14,15 +14,25 @@ interface KeymapLayer {
     readonly description: string;
     readonly group: string;
     readonly palette: true;
-    readonly slash: { readonly name: string };
+    readonly slash?: { readonly name: string };
     readonly run: () => Promise<void>;
   }[];
 }
 
 interface TuiContext {
+  readonly client: {
+    readonly session: {
+      command(input: {
+        readonly sessionID: string;
+        readonly name: string;
+        readonly text: string;
+      }): Promise<unknown>;
+    };
+  };
   readonly keymap: { layer(factory: () => KeymapLayer): void };
   readonly ui: {
     readonly dialog: SessionsDialog;
+    readonly router: { current(): { readonly type: string; readonly sessionID?: string } };
     slot(claim: { readonly append: "app"; readonly render: () => null }): () => void;
   };
 }
@@ -44,6 +54,24 @@ export default {
               palette: true,
               slash: { name: "workit-sessions" },
               run: async () => (await import("./sessions")).showSessions(context.ui),
+            },
+            {
+              // Its slash is the server's own command, which every app of OpenCode lists.
+              id: "workit.next-model",
+              title: "Workit: go on with the next model",
+              description:
+                "At a usage limit: the next model of models.lead goes on, and its provider gets the whole conversation",
+              group: "Workit",
+              palette: true,
+              run: async () => {
+                const { sessionID } = context.ui.router.current();
+                if (sessionID)
+                  await context.client.session.command({
+                    sessionID,
+                    name: "workit-next-model",
+                    text: "",
+                  });
+              },
             },
           ],
         }));

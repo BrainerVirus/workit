@@ -236,6 +236,22 @@ export const createBreaks = (
   };
 
   return {
+    /** A line for the person alone, when the session is idle. */
+    show,
+    /**
+     * Compact now, before the next request, for a reason that cannot wait for a
+     * good moment (model-next.ts). False when one started or failed lately.
+     */
+    early: (sessionID: string, tokens: number): boolean => {
+      const input = inputOf(sessionID);
+      const state = forSettings(readBreak(input));
+      const now = Date.now();
+      if (gaveUp(state) || startedLately(state, now)) return false;
+      if (!writeBreak(input, breakBegins({ idle: now, tokens, since: null }, state, now)))
+        return false;
+      ctx.session.compact({ sessionID, delivery: "steer" }).catch(() => {});
+      return true;
+    },
     /** The person writes. */
     typed: drop,
     /** The person answered a question or ran a `!` line: no message says so. */

@@ -74,6 +74,9 @@ import {
   type SwitchNotices,
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
+import { NEXT_COMMAND } from "@workit-dev/core/src/breaks-limit";
+import { createNextModel } from "./model-next";
+import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
 import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
@@ -141,10 +144,16 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
   }
 };
 
-/** Whether a direct child of the session runs now; the host lists the latest updated first. */
-const childRuns = async (ctx: Context, parentID: string): Promise<boolean> => {
+/**
+ * Whether a direct child of the session runs now; the host lists the latest updated first.
+ * `since`: one that gave no sign of life from then on does not count.
+ */
+const childRuns = async (ctx: Context, parentID: string, since = 0): Promise<boolean> => {
   const { data } = await ctx.session.list({ parentID, limit: 100 });
-  return data.some((child) => childStillRuns(child.time, Date.now()));
+  return data.some(
+    ({ time }) =>
+      childStillRuns(time, Date.now()) && Math.max(time.busy ?? 0, time.updated ?? 0) >= since,
+  );
 };
 
 /** What the host shows of the session's direct children, one just launched as running. */
@@ -217,6 +226,19 @@ const setup = async (ctx: Context): Promise<() => void> => {
       return session && sameWorkspace(root, session.directory) ? session : null;
     },
     hostWork.of,
+  );
+  const loaded = Date.now();
+  const nextModel = createNextModel(
+    ctx,
+    root,
+    async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      return session && sameWorkspace(root, session.directory) ? session : null;
+    },
+    // A helper that a crash of the server ended still looks like one at work.
+    (sessionID) => childRuns(ctx, sessionID, loaded),
+    breaks,
+    loaded,
   );
   const away = createAway(root);
   const contextTool = createContextTool();
@@ -686,6 +708,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
     await requests.typed(sessionID, event.prompt.text, String(event.messageID));
   });
   await ctx.session.hook("context", async (event) => {
+    nextModel.asks(String(event.sessionID), false);
     const session = await sessionFacts(ctx, String(event.sessionID));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
     const alone = withoutLines(event.messages);
@@ -729,6 +752,7 @@ const setup = async (ctx: Context): Promise<() => void> => {
   };
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
+    nextModel.asks(sessionID, true);
     const session = await sessionFacts(ctx, sessionID);
     withoutLines(event.messages);
     // The copy it has, then a fresh one: the history shrinks.
@@ -750,6 +774,23 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // An older host has no such hook.
   }
   try {
+    await ctx.session.hook("retry", nextModel.onRetry);
+    // Only OpenAI's answers say it here; the request beside them, with its login, is not looked at.
+    const openai = { providerID: "openai" };
+    await ctx.session.hook(
+      "http.response",
+      ({ response }) => nextModel.read(openai.providerID, codexHeaders(response.headers)),
+      openai,
+    );
+    await ctx.session.hook(
+      "experimental.ws.receive",
+      ({ frame }) => nextModel.read(openai.providerID, codexFrame(frame)),
+      openai,
+    );
+  } catch {
+    // An older host lacks one of them: then a run ends at its limit, as before.
+  }
+  try {
     await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
     });
@@ -757,7 +798,15 @@ const setup = async (ctx: Context): Promise<() => void> => {
     // An older host has no RPC: the panel cannot be asked for again there.
   }
   const registeredSkills = await registerSkills(ctx as never);
-  await registerCommands(ctx as never, registeredSkills);
+  await registerCommands(ctx as never, registeredSkills, [
+    {
+      name: NEXT_COMMAND,
+      description:
+        "At a usage limit: tidy up and go on with the next model of models.lead, whose provider then gets the whole conversation",
+      execute: ({ sessionID, prompt, delivery }) =>
+        nextModel.command(String(sessionID), prompt, delivery),
+    },
+  ]);
   const sessionPort = {
     getSession: (sessionID: string) => sessionFacts(ctx, sessionID),
     messages: async (sessionID: string) => await ctx.session.context({ sessionID }),
@@ -788,7 +837,10 @@ const setup = async (ctx: Context): Promise<() => void> => {
           hostWork.onEvent(event);
           breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
-          void observeChildLimit(root, event, sessionPort, spawnNotes);
+          void observeChildLimit(root, event, sessionPort, spawnNotes).then(() =>
+            nextModel.onFailed(event),
+          );
+          nextModel.onEvent(event);
           try {
             await lifecycle.handleEvent(event);
           } catch {
@@ -817,9 +869,11 @@ const setup = async (ctx: Context): Promise<() => void> => {
     }
   })();
   void breaks.resume();
+  void nextModel.resume();
   return () => {
     subscription.abort();
     breaks.stop();
+    nextModel.stop();
     stopRoleAgents();
   };
 };
