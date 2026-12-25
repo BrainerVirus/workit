@@ -146,6 +146,13 @@ describe("workspaces.json schema", () => {
     expect(validateWorkspacesDocument(VALID, "workspaces.json").status).toBe("valid");
   });
 
+  test("Given a value of the wrong type, When validated, Then the message names both types in plain words", () => {
+    const messages = (bad: object) =>
+      configSchemaIssues("workspaces.json", bad).map(({ message }) => message);
+    expect(messages({ ...VALID, models: "opus" })).toEqual(["expected an object, got string"]);
+    expect(messages({ ...VALID, workspaces: {} })).toEqual(["expected an array, got object"]);
+  });
+
   test("Given an unknown key and bad values, When validated, Then each is an error at its JSON path", () => {
     const bad = structuredClone(VALID) as Json;
     Object.assign(bad.workspaces[0], {

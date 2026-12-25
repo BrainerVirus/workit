@@ -293,9 +293,11 @@ const advisesOther = (a: Listed, b: Listed): boolean =>
 const mayShare = (a: Listed, b: Listed): boolean =>
   !apart(a.text, b.text) && (again(a.text, b.text) || !advisesOther(a, b));
 
-/** Whether two sessions ask the same: "Merge it?" means another thing in each. */
-export const isSameAsk = (a: Pick<Listed, "text">, b: Pick<Listed, "text">): boolean =>
-  again(a.text, b.text) && !apart(a.text, b.text);
+/** The same for two sessions that ask the same; null for one that says it only at its place, as "merge it?" does. */
+export const questionKey = (text: string): string | null => {
+  const { label, asks, points } = toldOf(text);
+  return points || asks.length < 2 ? null : [label, ...asks].join(" ");
+};
 
 /** More questions than this no row shows whole, and an answer to a row closes all of it. */
 const ROW_MAX = 6;

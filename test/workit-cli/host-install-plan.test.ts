@@ -217,6 +217,8 @@ test("Given Codex enables workit@workit with its plugin cache missing, Then the 
     "plugin marketplace list",
     "plugin marketplace add https://github.com/BrainerVirus/workit.git",
     "plugin add workit@workit",
+    // Its agent files, from the version that Codex puts there.
+    `${path.join(w.home, ".codex/plugins/cache/workit/workit/<version>/dist/launch-mcp.js")} --install-agents`,
   ]);
 });
 

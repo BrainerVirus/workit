@@ -1,9 +1,9 @@
 // A compaction asks for the lines worth keeping, saves the new ones once and
 // gives the agent the recap (docs/specs/catch-up.md). The payloads are the ones
 // Claude Code 2.1.357 sent with a scripted provider.
-import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { confirmNotes, dropNote, readNotes } from "@/packages/workit-core/src/catch-up-notes";
 import { noteRows } from "@/packages/workit-core/src/ledger-queries";
@@ -154,6 +154,25 @@ test("Given a request that has the lines from the plugin's mod, Then PreCompact 
   // Without the mod, or with words of the person alone, the hook asks as before.
   expect(await claude(cwd, "pre-compact", { custom_instructions: "keep the plan" })).toStartWith(
     "For Workit",
+  );
+});
+
+test("Given a session that asked something, When it starts after a compaction, Then the ledger is read once, and the next note does not tell the questions again", async () => {
+  const cwd = repo();
+  recordAnswerAsks(input(cwd), "**Needs you**\n1. Which color? (I recommend: blue)");
+  const size = ledger(cwd).length;
+  const open = spyOn(fs, "openSync");
+  try {
+    const out = await claude(cwd, "session-start-compact");
+    expect(out).toContain("Which color?");
+    const reads = open.mock.calls.filter(([file]) => String(file).endsWith("ledger.jsonl"));
+    expect(reads).toHaveLength(1);
+  } finally {
+    open.mockRestore();
+  }
+  expect(ledger(cwd)).toHaveLength(size);
+  expect(await claude(cwd, "user-prompt-submit", { prompt: "go on" })).not.toContain(
+    "Which color?",
   );
 });
 

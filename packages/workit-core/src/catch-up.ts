@@ -26,7 +26,7 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
-import { isSameAsk, twinsOf } from "./hooks/needs-likeness";
+import { questionKey, twinsOf } from "./hooks/needs-likeness";
 import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
@@ -862,15 +862,17 @@ const waitingAt = (
   };
   const needsYou = all.needsYou.filter((ask) => !others.has(ask.session ?? ""));
   // What this one asks too, or another of them, is one question.
-  const told = [...needsYou];
+  const told = new Set(needsYou.map(({ text }) => questionKey(text)));
+  const isTold = ({ text }: OpenAsk): boolean => {
+    const key = questionKey(text);
+    return key !== null && told.has(key);
+  };
   const elsewhere = [...others]
     .flatMap(untoldIn)
     .toSorted((a, b) => b.at.localeCompare(a.at))
     .flatMap(({ untold, at }) => {
-      const own = twinsOf(untold).filter(
-        (row) => !row.some((ask) => told.some((each) => isSameAsk(each, ask))),
-      );
-      told.push(...untold);
+      const own = twinsOf(untold).filter((row) => !row.some(isTold));
+      for (const { text } of untold) told.add(questionKey(text));
       return own.length ? [{ text: redactProse(own[0][0].text), count: own.length, at }] : [];
     });
   return {

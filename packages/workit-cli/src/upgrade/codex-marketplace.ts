@@ -126,6 +126,32 @@ export const codexMarketplaceClone = (codexHome: string, name: string): string =
 /** The names Workit's install gave its marketplace; anyone may use them, so a name proves nothing. */
 export const CODEX_MARKETPLACES = [CODEX_MARKETPLACE, CODEX_LEGACY_MARKETPLACE];
 
+/** Where Codex keeps the versions of the plugin that it installed from Workit's marketplace. */
+const codexPluginCache = (codexHome: string): string =>
+  path.join(codexHome, "plugins", "cache", CODEX_MARKETPLACE, "workit");
+const agentsLauncherIn = (root: string): string => path.join(root, "dist", "launch-mcp.js");
+
+/** The newest of them; null without one. */
+export const codexPluginRoot = (codexHome: string): string | null => {
+  const cache = codexPluginCache(codexHome);
+  const newest = dirNames(cache)
+    .filter((version) => /^\d+\.\d+\.\d+$/u.test(version))
+    .toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }))
+    .at(-1);
+  return newest ? path.join(cache, newest) : null;
+};
+
+/** What copies its agent files with `--install-agents`; null when it is not there. */
+export const codexAgentsLauncher = (codexHome: string): string | null => {
+  const root = codexPluginRoot(codexHome);
+  const launcher = root && agentsLauncherIn(root);
+  return launcher && existsSync(launcher) ? launcher : null;
+};
+
+/** The same before Codex installed it, for a preview. */
+export const plannedAgentsLauncher = (codexHome: string): string =>
+  agentsLauncherIn(path.join(codexPluginCache(codexHome), "<version>"));
+
 /** The agent files the Workit plugin copies into `<codexHome>/agents/`. */
 export const CODEX_AGENT_FILES = [
   "workit-babysitter.toml",
