@@ -36,6 +36,7 @@ import {
   type VerificationMode,
 } from "../autonomy";
 import { branchKindOf, flowRoute, gitFlowOf, isProtectedTarget } from "../core/branch";
+import type { ForgeChangelog } from "../core/changelog-merge";
 import { forgeTarget } from "../core/remotes";
 import { vcsConfig } from "../core/vcs-config";
 import { unreportedChecksMode } from "../core/grant-seal";
@@ -76,7 +77,12 @@ import {
   uncoveredBaseRed,
   type BaseRedCause,
 } from "./merge-gate-base-red";
-import { rebaseChangelogConflict, type ChangelogRebased } from "./merge-rebase";
+import {
+  misplacedByForge,
+  misplacedLine,
+  rebaseChangelogConflict,
+  type ChangelogRebased,
+} from "./merge-rebase";
 import {
   blockersOf,
   buildStatusDoc,
@@ -668,6 +674,8 @@ export type MergeRefusal = {
     | "intent_unrecorded"
     | "head_unfetched"
     | "rebased_pushed"
+    | "changelog_misplaced"
+    | "changelog_unchecked"
     | "title_too_long";
   next?: string;
   blockers?: string[];
@@ -1147,6 +1155,46 @@ export async function mergePullRequest(
     const long = input.squashHeader(checkedTitle, doc.number);
     if (long) return refuse(long.error, long.unblock, { reason: "title_too_long" });
   }
+  /** Rebase the branch with the changelog driver and push it; never merges. */
+  const settleChangelog = (
+    why: string,
+    refusal: MergeRefusal,
+    misplaced?: readonly ForgeChangelog[],
+  ): MergeResult => {
+    const foreign = otherAuthor(resolved, doc.number);
+    const settled = rebaseChangelogConflict(cwd, resolved, {
+      doc,
+      label,
+      again,
+      ciWait: `workit ci wait${input.pr ? ` --pr ${doc.number}` : ""}`,
+      actor: input.actor,
+      ...(misplaced ? { misplaced } : {}),
+      notYours:
+        foreign === null
+          ? null
+          : foreign.ok
+            ? `${label} is by ${foreign.author}, not ${foreign.login} (the forge login)`
+            : `${foreign.error}, so ${label} cannot be shown to be yours`,
+    });
+    if (settled.ok)
+      return refuse(settled.message, settled.unblock, {
+        reason: "rebased_pushed",
+        rebased: settled.data,
+      });
+    const conflicts = settled.conflicts ? { conflicts: settled.conflicts } : {};
+    if (settled.code === "failed")
+      return {
+        ok: false,
+        code: "failed",
+        error: `${why}; ${settled.why}`,
+        unblock: settled.unblock,
+        refusal: { ...refusal, ...conflicts },
+      };
+    return refuse(`${why}; ${settled.why}`, settled.unblock, { ...refusal, ...conflicts });
+  };
+  const again =
+    input.again ??
+    `workit pr merge${input.pr ? ` --pr ${doc.number}` : ""} --method ${input.method}`;
   // READY implies a ready reading (the blockers came from the same reducer);
   // the second test narrows `ready` to the head the merge call sends.
   let ready = prReadiness(doc);
@@ -1178,39 +1226,8 @@ export async function mergePullRequest(
     const notReady = `not_ready: ${label} is ${doc.next} (${doc.blockers.join(", ") || doc.next.toLowerCase()})`;
     const refusal: MergeRefusal = { reason: "not_ready", next: doc.next, blockers: doc.blockers };
     // A stack land (`expect`) syncs its own branches; only a plain merge rebases.
-    if ((doc.next === "RESOLVE_CONFLICTS" || doc.next === "REBASE") && !input.expect) {
-      const foreign = otherAuthor(resolved, doc.number);
-      const settled = rebaseChangelogConflict(cwd, resolved, {
-        doc,
-        label,
-        again:
-          input.again ??
-          `workit pr merge${input.pr ? ` --pr ${doc.number}` : ""} --method ${input.method}`,
-        ciWait: `workit ci wait${input.pr ? ` --pr ${doc.number}` : ""}`,
-        actor: input.actor,
-        notYours:
-          foreign === null
-            ? null
-            : foreign.ok
-              ? `${label} is by ${foreign.author}, not ${foreign.login} (the forge login)`
-              : `${foreign.error}, so ${label} cannot be shown to be yours`,
-      });
-      if (settled.ok)
-        return refuse(settled.message, settled.unblock, {
-          reason: "rebased_pushed",
-          rebased: settled.data,
-        });
-      const conflicts = settled.conflicts ? { conflicts: settled.conflicts } : {};
-      if (settled.code === "failed")
-        return {
-          ok: false,
-          code: "failed",
-          error: `${notReady}; ${settled.why}`,
-          unblock: settled.unblock,
-          refusal: { ...refusal, ...conflicts },
-        };
-      return refuse(`${notReady}; ${settled.why}`, settled.unblock, { ...refusal, ...conflicts });
-    }
+    if ((doc.next === "RESOLVE_CONFLICTS" || doc.next === "REBASE") && !input.expect)
+      return settleChangelog(notReady, refusal);
     const hint =
       nextHint(doc.next, doc.number, `${resolved.baseRemote}/${doc.base}`) ?? "workit pr status";
     return refuse(
@@ -1292,6 +1309,31 @@ export async function mergePullRequest(
   let check: ReturnType<typeof checkVerdictsCovered>;
   let gate: ReturnType<typeof prLaneGate>;
   try {
+    // The forge merges the changelog without the driver, and can put a new entry
+    // under a version a roll made without any conflict (#1398).
+    const misplaced = misplacedByForge(cwd, resolved, {
+      base: doc.base,
+      baseSha: status.data.baseSha,
+      head,
+    });
+    if (!misplaced.ok)
+      return refuse(
+        `changelog_unchecked: ${misplaced.why}`,
+        `${misplaced.unblock}  # then: ${again}`,
+        { reason: "changelog_unchecked" },
+      );
+    if (misplaced.files.length) {
+      const why = `changelog_misplaced: ${misplacedLine(misplaced.files, doc.base)}`;
+      const refusal: MergeRefusal = { reason: "changelog_misplaced" };
+      // A stack land syncs its own branches, as with a conflict.
+      if (input.expect)
+        return refuse(
+          why,
+          `workit git rebase --onto ${resolved.baseRemote}/${doc.base}  # on ${doc.head.branch}, then: workit git push --force-with-lease, workit stack sync, and land again`,
+          refusal,
+        );
+      return settleChangelog(why, refusal, misplaced.files);
+    }
     // A lower PR of a stack may be covered by the verdict at its top (#334).
     check = checkVerdictsCovered(cwd, branch, ledger.value, { ci: doc.checks.state });
     gate = prLaneGate(cwd, check, { branch, base: doc.base, head, ci: doc.checks.state });
