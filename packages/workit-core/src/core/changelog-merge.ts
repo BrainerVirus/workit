@@ -402,7 +402,10 @@ export const forgeMisplaced = (cwd: string, base: string, head: string): ForgeCh
       base,
       head,
     ],
-    { env: { ...process.env, GIT_ATTR_SOURCE: empty }, timeoutMs: GIT_TIMEOUTS.worktree },
+    {
+      env: { ...process.env, PATH: process.env.PATH ?? "", GIT_ATTR_SOURCE: empty },
+      timeoutMs: GIT_TIMEOUTS.worktree,
+    },
   );
   // A conflict: the forge does not merge it either.
   if (tree.status === 1) return [];

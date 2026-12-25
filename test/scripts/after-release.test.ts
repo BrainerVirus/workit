@@ -17,7 +17,12 @@ afterEach(() => {
 });
 
 const git = (cwd: string, ...args: string[]): string => {
-  const run = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const run = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
   return run.stdout.trim();
 };
@@ -97,10 +102,11 @@ test("Given the release's own commands and scripts, Then its last step names the
   expect(success).toEqual(["bun scripts/after-release.ts --summary"]);
   const summary = path.join(mkdtempSync(path.join(os.tmpdir(), "wk-summary-")), "summary.md");
   roots.push(path.dirname(summary));
-  const run = spawnSync("bun", ["scripts/after-release.ts", "--summary"], {
-    cwd: REPO_ROOT,
+  const run = spawnSync("bun", [path.join(REPO_ROOT, "scripts/after-release.ts"), "--summary"], {
+    timeout: 60_000,
+    stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
-    env: { ...process.env, GITHUB_STEP_SUMMARY: summary },
+    env: { ...process.env, PATH: process.env.PATH ?? "", GITHUB_STEP_SUMMARY: summary },
   });
   expect(run.status).toBe(0);
   expect(readFileSync(summary, "utf8")).toContain("Run: `bun run after-release`");

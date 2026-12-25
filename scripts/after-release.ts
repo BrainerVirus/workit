@@ -35,6 +35,9 @@ const run = (cwd: string, cmd: string, args: string[], input?: string): string =
     encoding: "utf8",
     input,
     maxBuffer: 64 * 1024 * 1024,
+    // The push runs the repository's hooks.
+    timeout: 600_000,
+    killSignal: "SIGKILL",
     stdio: ["pipe", "pipe", "pipe"],
   });
   if (done.status !== 0)

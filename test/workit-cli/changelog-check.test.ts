@@ -26,7 +26,12 @@ afterEach(() => {
 });
 
 const git = (...args: string[]) => {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const result = spawnSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
 };
 const write = (text: string) => writeFileSync(path.join(root, "CHANGELOG.md"), text);

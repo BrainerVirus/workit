@@ -789,7 +789,7 @@ test("Given the live roll and a new entry on main that the forge merges without 
       path.join(RACE, "base.md"),
       path.join(RACE, "pr.md"),
     ],
-    { encoding: "utf8" },
+    { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] },
   );
   expect(plain.status).toBe(0);
   expect(sectionOf(plain.stdout, "4.2.0")).toContain(NEW_ENTRY);
