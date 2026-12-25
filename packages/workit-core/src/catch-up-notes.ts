@@ -1,12 +1,12 @@
-// What a compaction noted (docs/specs/catch-up.md): decisions, lessons, rules,
-// wishes and questions as `record.kept` rows (hooks/compaction.ts), and `record.dropped` once
+// What a compaction noted (docs/specs/catch-up.md): decisions, dropped approaches,
+// lessons, rules, wishes and questions as `record.kept` rows (hooks/compaction.ts), and `record.dropped` once
 // one no longer counts. A summary may hold what a web page said, so these are
 // notes and never orders: they stand apart from what the person or a decision
 // verb recorded, end after 30 days, and the person can see and drop each.
 import { appendObserved, str, type LedgerActor, type LedgerResult, type StoredRow } from "./ledger";
 import { noteRows } from "./ledger-queries";
 
-export const NOTE_KINDS = ["decision", "lesson", "rule", "wish", "question"] as const;
+export const NOTE_KINDS = ["decision", "dropped", "lesson", "rule", "wish", "question"] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 
 /** No note counts longer. */

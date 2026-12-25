@@ -1390,9 +1390,9 @@ export const VERBS: readonly VerbEntry[] = [
     name: "catch-up",
     group: "delivery",
     usage:
-      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--set auto|off]",
+      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--reopen <id>] [--set auto|off]",
     summary:
-      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --noted lists what a compaction noted, --done <id> closes a question or drops a note, --set off keeps it from showing by itself when you are back",
+      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --noted lists what a compaction noted, --done <id> closes a question or drops a note, --expired lists what is hidden or settled and --reopen <id> opens one again, --set off keeps it from showing by itself when you are back",
     examples: [
       "workit catch-up",
       "workit catch-up --repo --since 8h",
@@ -1400,6 +1400,15 @@ export const VERBS: readonly VerbEntry[] = [
       "workit catch-up --done a1b2c3",
     ],
     load: () => import("./catch-up"),
+  },
+  {
+    name: "breaks",
+    group: "delivery",
+    usage: "workit breaks [--set ask|auto|off [--workspace]]",
+    summary:
+      "Whether a long OpenCode session tidies up by itself at a good moment: ask (default) shows one line, auto compacts it, off does nothing; --workspace sets it for this workspace alone",
+    examples: ["workit breaks", "workit breaks --set auto", "workit breaks --set off --workspace"],
+    load: () => import("./breaks"),
   },
   {
     name: "away",

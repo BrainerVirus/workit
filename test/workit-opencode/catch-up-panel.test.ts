@@ -29,6 +29,7 @@ const FULL = {
     { item: "b1b2c3d4e5f6", text: "Change the lab password", via: "text", piece: "storage" },
   ],
   expired: [],
+  settled: [],
   done: {
     since: ago(100),
     cut: false,
@@ -106,7 +107,11 @@ test("Given more than a screen holds, Then the panel has each question whole, at
   const long = "a sentence that goes on about many things ".repeat(7).trim();
   const many = (count: number, text: string) => ({
     ...FULL,
-    needsYou: Array.from({ length: count }, (_, at) => ({ item: `${at}`, text, via: "list" })),
+    needsYou: Array.from({ length: count }, (_, at) => ({
+      ...FULL.needsYou[0],
+      item: `${at}`,
+      text: `${at} ${text}`,
+    })),
     noted: Array.from({ length: count }, (_, at) => ({ ...FULL.noted[0], item: `n${at}` })),
   });
   const itemsOf = (state: unknown, name = "Needs you") => {
@@ -114,7 +119,9 @@ test("Given more than a screen holds, Then the panel has each question whole, at
     expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(16_384);
     return data.workitCatchUp.sections.find((section) => section.name === name)!.items;
   };
-  expect(itemsOf(many(12, long)).map(({ text }) => text)).toEqual(Array(12).fill(long));
+  expect(itemsOf(many(12, long)).map(({ text }) => text)).toEqual(
+    Array.from({ length: 12 }, (_, at) => `${at} ${long}`),
+  );
   for (const name of ["Needs you", "Noted"]) {
     const items = itemsOf(many(45, "short"), name);
     expect(items).toHaveLength(30);
@@ -914,6 +921,19 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     expect(left.title).toBe(now.title);
     expect(left.waiting).toBe(1);
     expect(left.sections[0].items.map(({ text }) => text)).toEqual(["Pick a color"]);
+    // Said once, an item stays while later lists have only what is new, until an answer settles it.
+    const once = { once: true, via: "list", by: "list" };
+    row("needs.asked", 40, { ...once, item: "c1b2c3d4e5f6", text: "Which name?" });
+    for (const age of [39, 38, 37]) row("person.seen", age, {});
+    row("needs.asked", 36, { ...once, item: "d1b2c3d4e5f6", text: "Which license?" });
+    for (const own of [true, false])
+      expect(ask(own).sections[0].items.map(({ text }) => text)).toContain("Which name?");
+    row("needs.settled", 0, { item: "c1b2c3d4e5f6", how: "said" });
+    for (const own of [true, false]) {
+      const items = ask(own).sections[0].items.map(({ text }) => text);
+      expect(items).toContain("Which license?");
+      expect(items).not.toContain("Which name?");
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -289,13 +289,23 @@ const HOOK_ENTRIES = [
 // languages (hooks/needs-likeness.ts) and an item's place in the next list take core run from
 // 760,014 B to 764,444 B (+4,430 B). The ceiling is that plus 2 KiB; a stricter likeness and the
 // merge gate's rule for what ends a failed review stayed under it.
+// What waits is said once (2026-12-24, Bun 1.4.5): the mark of a session, both texts of the rule, the
+// `Settled:` line and the note that names an item once take core run to 776,419 B. The ceiling is core
+// run plus 2 KiB.
+// After a compaction (#1365, 2026-12-24, Bun 1.4.5): what is open whatever its age, what the host has at
+// work, and a count of what does not fit (catch-up-agent.ts), and the free slices in a module of their
+// own take core run from 764,444 B to 767,687 B (+3,243 B). The ceiling is that plus 2 KiB.
+// #1369 and #1371 (2026-12-24, Bun 1.4.5) together take core run to 781,013 B. The ceiling is
+// core run plus 2 KiB.
 // A usage limit ends when it is over (2026-12-24, Bun 1.4.5): what a limit covers, read from its text,
 // the answers that end a mark, read from the transcripts, and the spawn that tries a marked model take
 // core run from 763,830 B to 768,104 B (+4,274 B). The ceiling is that plus 2 KiB.
 // More plans' limits are read (2026-12-24, Bun 1.4.5): Claude Code past its plan, ChatGPT's plan, resets
 // by day and by ISO time, the free or paid models of a provider and the next model of a failed try take
 // core run to 770,687 B (+2,583 B). The ceiling is that plus 2 KiB.
-const BUDGET = 772_735;
+// #1369, #1371 and #1373 (2026-12-24, Bun 1.4.5) together take core run to 788,480 B. The ceiling is
+// core run plus 2 KiB.
+const BUDGET = 790_528;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

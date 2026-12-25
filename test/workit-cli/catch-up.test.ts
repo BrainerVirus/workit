@@ -1,10 +1,11 @@
 // `workit catch-up`: the session's view inside a host and the repository's in a
 // terminal, both outputs, their flags, and `--done <id>`.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { terminalDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { main } from "@/packages/workit-cli/src/main";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
 
@@ -185,7 +186,7 @@ test("Given a guess that expired, When catch-up runs, Then one line counts it, -
     "Needs you  nothing\n  1 older guess hidden: workit catch-up --expired\nDone       nothing\nRunning    nothing\n",
   );
   expect((await run(root, "s-b", ["--expired"])).out).toBe(
-    "Needs you  nothing\nDone       nothing\nRunning    nothing\nHidden: a line in the agent's next list opens one again, --done <id> closes it\n  b1b2c3  ? Post it?  (expired guess)\n",
+    "Needs you  nothing\nDone       nothing\nRunning    nothing\nHidden: a line in the agent's next list or --reopen <id> opens one again, --done <id> closes it\n  b1b2c3  ? Post it?  (expired guess)\n",
   );
   expect(JSON.parse((await run(root, null, ["--json"])).out).data).toMatchObject({ expired: 1 });
   expect((await run(root, null, ["--done", "b1b2c3"])).out).toBe("closed: Post it?\n");
@@ -215,6 +216,123 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   expect(data).toMatchObject({ expired: 1, expiredGuesses: [{ id: "a1b2c3", answered: true }] });
   expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
   expect((await run(root, "s-a", [])).out).not.toContain("hidden");
+});
+
+test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  appendHookObserved(root, { type: "person.seen", actor });
+  appendHookObserved(root, {
+    type: "needs.settled",
+    actor,
+    session: "s-a",
+    item: "a1b2c3d4e5f6",
+    how: "said",
+    answer: "none, all still open",
+  });
+  expect((await run(root, "s-a", [])).out).toContain(
+    "1 probably answered hidden: workit catch-up --expired",
+  );
+  expect((await run(root, "s-a", ["--expired"])).out).toContain(
+    "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
+  );
+  const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
+  expect(data).toMatchObject({
+    settled: 1,
+    settledAsks: [{ id: "a1b2c3", settled: "none, all still open" }],
+  });
+  expect((await run(root, "s-a", ["--reopen", "ffffff"])).err).toContain("--reopen takes the id");
+  expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
+  expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
+});
+
+test("Given two questions under one title, When catch-up runs, Then they stand in one row with every id and wording; the person's --done closes the row, an agent's one id", async () => {
+  const root = repo();
+  ask(root, "s-a", "c1b2c3d4e5f6", { text: "License: for the CLI?", recommend: "MIT" });
+  ask(root, "s-a", "d1b2c3d4e5f6", { text: "License: for the server?" });
+  const { out } = await run(root, "s-a", []);
+  expect(out).toContain(
+    "  3. License: for the server?\n     [d1b2c3] · [c1b2c3] License: for the CLI? I recommend: MIT\n",
+  );
+  expect(out).not.toContain("4. ");
+  const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
+  expect(data.needsYou).toHaveLength(4);
+  expect(data.needsYouRows).toEqual([["a1b2c3"], ["a2b2c3"], ["d1b2c3", "c1b2c3"]]);
+  expect((await run(root, "s-a", ["--done", "d1b2c3"])).out).toBe(
+    "closed: License: for the server?\n",
+  );
+  expect((await run(root, "s-a", [])).out).toContain("3. License: for the CLI?");
+  expect((await run(root, "s-a", ["--reopen", "d1b2c3"])).out).toBe(
+    "open again: License: for the server?\n",
+  );
+  const typed = spyOn(terminalDeps, "interactive").mockReturnValue(true);
+  try {
+    expect((await run(root, null, ["--done", "c1b2c3"])).out).toBe(
+      "closed: [c1b2c3] License: for the CLI?\nclosed: [d1b2c3] License: for the server?\n" +
+        "Does one still wait? Open it again:\n  workit catch-up --reopen c1b2c3\n  workit catch-up --reopen d1b2c3\n",
+    );
+  } finally {
+    typed.mockRestore();
+  }
+  expect((await run(root, "s-a", [])).out).not.toContain("License");
+  // The line that it printed does what it says.
+  await run(root, null, ["--reopen", "c1b2c3"]);
+  const after = (await run(root, "s-a", [])).out;
+  expect(after).toContain("License: for the CLI?");
+  expect(after).not.toContain("server");
+});
+
+test("Given items that an agent's answers settled, When catch-up runs, Then it counts those of its own time and an older one whose words say that it is open, and --expired has all", async () => {
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  const at = (days: number) => setSystemTime(new Date(Date.now() - days * 86_400_000));
+  const root = (() => {
+    at(8);
+    const made = repo();
+    for (const [item, text] of [
+      ["c1b2c3d4e5f6", "Which license?"],
+      ["d1b2c3d4e5f6", "Which name?"],
+    ])
+      ask(made, "s-a", item, { text });
+    return made;
+  })();
+  const settle = (item: string, answer: string) =>
+    appendHookObserved(root, {
+      type: "needs.settled",
+      actor,
+      session: "s-a",
+      item,
+      how: "said",
+      answer,
+    });
+  const seen = () => appendHookObserved(root, { type: "person.seen", actor });
+  const count = async () => /(\d+) probably answered/.exec((await run(root, "s-a", [])).out)?.[1];
+  try {
+    seen();
+    settle("a1b2c3d4e5f6", "it is blue, in an open source font");
+    setSystemTime();
+    at(1);
+    seen();
+    setSystemTime();
+    seen();
+    expect(await count()).toBeUndefined();
+    settle("c1b2c3d4e5f6", "license is MIT");
+    expect(await count()).toBe("1");
+    at(8);
+    settle("d1b2c3d4e5f6", "none, all open");
+    setSystemTime();
+    expect(await count()).toBe("2");
+    const { out } = await run(root, "s-a", ["--expired"]);
+    for (const text of ["Blue or green?", "Which license?", "Which name?"])
+      expect(out).toContain(text);
+    await run(root, "s-a", ["--done", "d1b2c3"]);
+    expect(await count()).toBe("1");
+    await run(root, "s-a", ["--reopen", "c1b2c3"]);
+    expect(await count()).toBeUndefined();
+    // Neither is anything else hidden by it, also not an item of an earlier version.
+    expect((await run(root, "s-a", [])).out).toContain("Change the lab password");
+  } finally {
+    setSystemTime();
+  }
 });
 
 test("Given items that changed their words, When --expired lists them, Then each has its earlier words under it, an open one too", async () => {

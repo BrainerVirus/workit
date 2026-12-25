@@ -3,6 +3,7 @@
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
 import {
   forgetNote,
+  markSaidOnce,
   openAsksNote,
   overviewOnReturn,
   promptNudge,
@@ -10,7 +11,9 @@ import {
   recordPersonSeen,
   recordQuestions,
   recordSkillLoad,
+  reopenSince,
   type HookInput,
+  type Recapped,
   type Overview,
 } from "@workit-dev/core/hooks";
 
@@ -38,6 +41,10 @@ export const observeSkillLoad = (
     recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
 
+/** A session's first prompt, before anything is noted of it: the rule it starts with. Never throws. */
+export const observeStart = (root: string, session: { id: string; parentID?: string }): void =>
+  markSaidOnce(hookInput(root, session.id, session.parentID !== undefined));
+
 /**
  * The person typed a message, a command or a `!` line (never in a child
  * session); what to show them when they were away. Never throws.
@@ -54,17 +61,30 @@ export const observePerson = (
   });
 };
 
-/** What is open for the person, for the agent that gets their message; null when nothing is. Never throws. */
+/** What is open for the person, for the agent that gets their message, but for what a recap tells (`recapped`); null when nothing is. Never throws. */
 export const openForPerson = (
   root: string,
   session: { id: string; parentID?: string },
   prompt: { text: string; messageID?: string },
+  recapped: Recapped | null = null,
 ): string | null =>
   openAsksNote(
     hookInput(root, session.id, session.parentID !== undefined),
     prompt.text,
     prompt.messageID,
+    recapped,
   );
+
+/** The person took back their message of `since` and what followed: it closed nothing, and the agent lost what it was told. Never throws. */
+export const observeUndo = (
+  root: string,
+  session: { id: string; parentID?: string },
+  since: number | null,
+): void => {
+  const input = hookInput(root, session.id, session.parentID !== undefined);
+  reopenSince(input, since);
+  forgetNote(input);
+};
 
 /** That note did not arrive, or a compaction or an undo took it. Never throws. */
 export const notTold = (root: string, session: { id: string }): void =>
