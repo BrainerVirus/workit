@@ -383,6 +383,14 @@ const changelogsChanged = (cwd: string, paths: readonly string[], fork: string, 
   return run.stdout.split("\0").filter((file) => file && isChangelogPath(paths, file));
 };
 
+/** Whether `rev` has any configured changelog. */
+export const holdsChangelog = (cwd: string, rev: string): boolean => {
+  const root = git(cwd, ["rev-parse", "--show-toplevel"]).stdout.trim() || cwd;
+  const { paths } = workspaceChangelog(root);
+  const listed = git(cwd, ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev]);
+  return !listed.ok || listed.stdout.split("\0").some((file) => isChangelogPath(paths, file));
+};
+
 /** Whether `head` changed a changelog since it left `base` (any older `base` will do). */
 export const headChangesChangelog = (cwd: string, base: string, head: string): boolean => {
   const fork = git(cwd, ["merge-base", base, head]);

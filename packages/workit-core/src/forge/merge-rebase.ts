@@ -15,6 +15,7 @@ import {
   CHANGELOG_DRIVER,
   forgeMisplaced,
   headChangesChangelog,
+  holdsChangelog,
   mergeChangelogText,
   type ForgeChangelog,
 } from "../core/changelog-merge";
@@ -139,12 +140,18 @@ export function misplacedByForge(
 ): { ok: true; files: ForgeChangelog[] } | { ok: false; why: string; unblock: string } {
   const { base, baseSha, head } = pr;
   const ref = `refs/remotes/${resolved.baseRemote}/${base}`;
-  // A head that is not here is fetched, or refused, by the verdict gate's own reading.
+  const older = resolveRef(cwd, ref);
   if (!hasCommit(cwd, head)) fetchRefs(cwd, resolved.remote, [head]);
-  if (!hasCommit(cwd, head)) return { ok: true, files: [] };
+  if (!hasCommit(cwd, head))
+    return older && !holdsChangelog(cwd, older)
+      ? { ok: true, files: [] }
+      : {
+          ok: false,
+          why: `the PR head ${short(head)} could not be fetched from ${resolved.remote} to see where the forge would put its changelog entries`,
+          unblock: `git fetch ${resolved.remote} ${head}`,
+        };
   if (baseSha && hasCommit(cwd, baseSha))
     return { ok: true, files: forgeMisplaced(cwd, baseSha, head) };
-  const older = resolveRef(cwd, ref);
   if (older && !headChangesChangelog(cwd, older, head)) return { ok: true, files: [] };
   const fetched = fetchRefs(cwd, resolved.baseRemote, [`+refs/heads/${base}:${ref}`]);
   const tip = fetched.ok ? resolveRef(cwd, ref) : null;

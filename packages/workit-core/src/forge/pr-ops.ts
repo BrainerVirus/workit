@@ -1239,32 +1239,6 @@ export async function mergePullRequest(
     );
   }
 
-  // The forge merges the changelog without the driver, and can put a new entry
-  // under a version a roll made without any conflict (#1398).
-  const misplaced = misplacedByForge(cwd, resolved, {
-    base: doc.base,
-    baseSha: status.data.baseSha,
-    head: ready.head,
-  });
-  if (!misplaced.ok)
-    return refuse(
-      `changelog_unchecked: ${misplaced.why}`,
-      `${misplaced.unblock}  # then: ${again}`,
-      { reason: "changelog_unchecked" },
-    );
-  if (misplaced.files.length) {
-    const why = `changelog_misplaced: ${misplacedLine(misplaced.files, doc.base)}`;
-    const refusal: MergeRefusal = { reason: "changelog_misplaced" };
-    // A stack land syncs its own branches, as with a conflict.
-    if (input.expect)
-      return refuse(
-        why,
-        `workit git rebase --onto ${resolved.baseRemote}/${doc.base}  # on ${doc.head.branch}, then: workit git push --force-with-lease, workit stack sync, and land again`,
-        refusal,
-      );
-    return settleChangelog(why, refusal, misplaced.files);
-  }
-
   if (input.expect && (doc.base !== input.expect.base || doc.head.branch !== input.expect.branch))
     return refuse(
       `base_mismatch: ${label} is ${doc.head.branch} -> ${doc.base}, expected ${input.expect.branch} -> ${input.expect.base}`,
@@ -1335,6 +1309,31 @@ export async function mergePullRequest(
   let check: ReturnType<typeof checkVerdictsCovered>;
   let gate: ReturnType<typeof prLaneGate>;
   try {
+    // The forge merges the changelog without the driver, and can put a new entry
+    // under a version a roll made without any conflict (#1398).
+    const misplaced = misplacedByForge(cwd, resolved, {
+      base: doc.base,
+      baseSha: status.data.baseSha,
+      head,
+    });
+    if (!misplaced.ok)
+      return refuse(
+        `changelog_unchecked: ${misplaced.why}`,
+        `${misplaced.unblock}  # then: ${again}`,
+        { reason: "changelog_unchecked" },
+      );
+    if (misplaced.files.length) {
+      const why = `changelog_misplaced: ${misplacedLine(misplaced.files, doc.base)}`;
+      const refusal: MergeRefusal = { reason: "changelog_misplaced" };
+      // A stack land syncs its own branches, as with a conflict.
+      if (input.expect)
+        return refuse(
+          why,
+          `workit git rebase --onto ${resolved.baseRemote}/${doc.base}  # on ${doc.head.branch}, then: workit git push --force-with-lease, workit stack sync, and land again`,
+          refusal,
+        );
+      return settleChangelog(why, refusal, misplaced.files);
+    }
     // A lower PR of a stack may be covered by the verdict at its top (#334).
     check = checkVerdictsCovered(cwd, branch, ledger.value, { ci: doc.checks.state });
     gate = prLaneGate(cwd, check, { branch, base: doc.base, head, ci: doc.checks.state });
