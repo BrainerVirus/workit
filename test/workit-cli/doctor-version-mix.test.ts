@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import os from "node:os";
 import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
+import { writeLaunchers } from "@/packages/workit-cli/src/install/owned";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -37,6 +38,7 @@ const mixOf = (
       version: options.owned,
     });
     symlinkSync(path.join("versions", options.owned), path.join(root, "current"));
+    writeLaunchers({ env: { HOME: home }, installNode: process.execPath });
   }
   const plugin = path.join(home, ".claude/plugins/cache/workit/workit", versions.claude);
   write(path.join(plugin, ".claude-plugin/plugin.json"), {

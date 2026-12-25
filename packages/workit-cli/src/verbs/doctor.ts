@@ -5,6 +5,7 @@
 // Workit-Session trailer to plain git commits, in a Workit workspace only, moves a
 // root workit.checks.json into .workit/, and moves untracked notes out of .workit/
 // into `workit dir notes`.
+import { loginPath } from "../install/login-path";
 import pkg from "../../package.json" with { type: "json" };
 import {
   fixChecksConfig,
@@ -129,6 +130,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
         workspaceRoot: root,
         cliVersion: pkg.version,
         env,
+        loginPath: () => loginPath(env),
       }),
     (done) => (done.ok ? "done" : "failed"),
   );

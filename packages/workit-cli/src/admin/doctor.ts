@@ -159,8 +159,10 @@ import {
 import {
   describeInstall,
   hostLauncherOf,
+  isForeignFile,
   listInstalls,
   pathWorkits,
+  persistentPath,
   type FoundInstall,
 } from "../install/discover";
 import {
@@ -171,6 +173,8 @@ import {
   legacyScopeInstalls,
 } from "../install/legacy-scope";
 import { removalCommand, type MigrationCopy } from "../install/migrate";
+import { isOwnedLauncher } from "../install/owned";
+import { CLI_FIX, planPath } from "../install/path-plan";
 import { ownedPaths, ownedVersion, realpathOr } from "../install/paths";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
 import {
@@ -314,6 +318,8 @@ export type DoctorOptions = {
   claudeProcesses?: () => ClaudeProcess[] | null;
   /** Running Codex app-server and CLI processes (test seam; default reads `ps`; null = unreadable). */
   codexProcesses?: () => ClaudeProcess[] | null;
+  /** The directories on PATH in a new terminal, null when unknown (default: this one's). */
+  loginPath?: () => string[] | null;
   /** `upgrade`: only the version, asset, agent and permission checks `workit upgrade` can fix. */
   only?: "upgrade";
   /** The platform the location rows resolve for (test seam; default process.platform). */
@@ -347,6 +353,7 @@ type Resolved = {
   pressureProbe: () => PressureReading;
   claudeProcesses: () => ClaudeProcess[] | null;
   codexProcesses: () => ClaudeProcess[] | null;
+  loginPath?: () => string[] | null;
 };
 
 const findDevFromCwd = (cwd: string): string | null => {
@@ -430,6 +437,7 @@ const resolve = (options: DoctorOptions): Resolved => {
     pressureProbe: options.pressureProbe ?? (() => readPressure()),
     claudeProcesses: options.claudeProcesses ?? listClaudeProcesses,
     codexProcesses: options.codexProcesses ?? listCodexProcesses,
+    loginPath: options.loginPath,
   };
 };
 
@@ -3697,19 +3705,15 @@ const ago = (ms: number): string => {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
 };
 
-const OWNED_FIX = "npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes";
-
 /** The command that backs up and removes one other install (a link is only removed). */
-const removalFor = (res: Resolved, install: FoundInstall, index: number): string => {
-  const env = { ...res.env, HOME: res.home };
-  const { launcher, linked } = ownedPaths(env);
+const removalFor = (
+  install: FoundInstall,
+  index: number,
+  where: Parameters<typeof removalCommand>[2],
+): string => {
   return install.kind === "link"
     ? posixLine(`rm ${shellQuote(install.path)} && command -v workit`)
-    : removalCommand(install as MigrationCopy, index, {
-        backup: path.join(res.stateDir, "upgrades", "manual"),
-        launcher,
-        linked,
-      });
+    : removalCommand(install as MigrationCopy, index, where);
 };
 
 /**
@@ -3734,7 +3738,7 @@ const checkCliInstalls = (res: Resolved): DoctorCheck => {
       id: "cli_installs",
       status: "info",
       detail: `no Workit-owned CLI install under ${paths.root}${installs.length ? `; found: ${installs.map(describeInstall).join("; ")}` : ""}`,
-      ...(installs.some((install) => install.kind !== "owned") ? { fix: OWNED_FIX } : {}),
+      ...(installs.some((install) => install.kind !== "owned") ? { fix: CLI_FIX } : {}),
     };
   const launcher = `${paths.linked} -> ${realpathOr(paths.linked)} (workit ${owned})`;
   const first = installs
@@ -3743,7 +3747,28 @@ const checkCliInstalls = (res: Resolved): DoctorCheck => {
   const shadow = first && first.kind !== "owned" ? first : null;
   const others = installs.filter((install) => install.kind !== "owned");
   const differing = others.filter((install) => install !== shadow && install.version !== owned);
-  const fix = others.map((install, index) => removalFor(res, install, index)).join("; ");
+  const fixes = (): string => {
+    const backup = path.join(res.stateDir, "upgrades", "manual");
+    // What stands in the launcher's place is moved, never removed.
+    const copies = others.filter(
+      (one) => one.path !== paths.linked || (one.kind !== "link" && !isForeignFile(one)),
+    );
+    const where = { backup, ...paths, copies: copies as MigrationCopy[] };
+    const wrappers = (one: FoundInstall) => Number(one.kind === "wrapper");
+    const left = copies
+      .map((copy, index) => ({ copy, command: removalFor(copy, index, where) }))
+      .toSorted((a, b) => wrappers(b.copy) - wrappers(a.copy));
+    const plan = planPath({
+      env,
+      loginDirs: (res.loginPath ?? (() => persistentPath(env)))(),
+      launchers: paths,
+      runs: isOwnedLauncher(paths.launcher),
+      left,
+      backup,
+      ...(shadow ? { seen: shadow.path } : {}),
+    });
+    return [plan.fix, ...plan.removals.map(({ command }) => command)].filter(Boolean).join("; ");
+  };
   if (!first)
     return {
       id: "cli_installs",
@@ -3765,14 +3790,14 @@ const checkCliInstalls = (res: Resolved): DoctorCheck => {
       ]
         .filter(Boolean)
         .join("; "),
-      fix: fix || `put ${path.dirname(paths.linked)} first on PATH`,
+      fix: fixes() || `put ${path.dirname(paths.linked)} first on PATH`,
     };
   if (others.length)
     return {
       id: "cli_installs",
       status: "warn",
       detail: `launcher ${launcher}; other copies of the same version a version switch could put first: ${others.map(describeInstall).join("; ")}${hostNote}`,
-      fix,
+      fix: fixes() || undefined,
     };
   return {
     id: "cli_installs",

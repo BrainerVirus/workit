@@ -30,10 +30,9 @@ import {
   ownText,
   requestFailure,
   requestModel,
-  standsIn,
   takeRequests,
   undoRequests,
-  waitsUnread,
+  waitingRequests,
 } from "@/packages/workit-core/src/hooks/requests";
 import { listedRows } from "@/packages/workit-core/src/ledger-queries";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
@@ -47,8 +46,10 @@ import {
 import { endOld, eraseAll, wordsIn, wordsKept } from "@/packages/workit-core/src/requests-texts";
 import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { mayNotAsk } from "@/packages/workit-core/src/hooks/requests-ask";
+import { saidIn } from "@/packages/workit-core/src/hooks/requests-proof";
 import { expectMod } from "@/packages/workit-core/src/hooks/requests-mod";
 
+const standsIn = (text: string, quote: string) => saidIn(text, quote)?.quoted ?? null;
 const dirs: string[] = [];
 const heals: Array<() => void> = [];
 const saved = {
@@ -143,8 +144,18 @@ test("Given two requests in one message, Then both are kept in the person's own 
     'Asked: "add a dark mode"\nAsked: "the export button does nothing, fix that"',
   );
   expect(requests(cwd)).toMatchObject([
-    { words: "add a Dark mode", state: "asked", host: "opencode", session: "ses_a" },
-    { words: "the export button does nothing, fix that", state: "asked" },
+    {
+      words: "can you add a Dark mode?",
+      part: "add a Dark mode",
+      state: "asked",
+      host: "opencode",
+      session: "ses_a",
+    },
+    {
+      words: "also the export button does nothing, fix that",
+      part: "the export button does nothing, fix that",
+      state: "asked",
+    },
   ]);
 });
 
@@ -186,9 +197,35 @@ test("Given the same request again, Then it stays one; words that say nothing al
   says(cwd, "the build is red, fix it", 'Asked: "fix it"');
   expect(requests(cwd).map(({ words }) => words)).toEqual([
     "please add a dark mode toggle",
-    "fix it",
-    "fix it",
+    "the list is empty, fix it",
+    "the build is red, fix it",
   ]);
+});
+
+test("Given two requests in one sentence, Then both are open, each lit, and the small model can tell them apart", () => {
+  const cwd = repo();
+  const text = "never show the banner, hide the menu";
+  says(cwd, text, 'Asked: "show the banner"\nAsked: "hide the menu"');
+  expect(requests(cwd)).toMatchObject([
+    { words: text, part: "show the banner" },
+    { words: text, part: "hide the menu" },
+  ]);
+  noteRequestMessage(at(cwd), "thanks");
+  expect(nextRequestReading(at(cwd))!.prompt).toContain(`hide the menu (in: ${text})`);
+});
+
+test("Given an open request, Then the same part of a sentence that says the opposite does not join it", () => {
+  const cwd = repo();
+  const line = 'Asked: "delete the old table"';
+  says(cwd, "don't delete the old table", line);
+  says(cwd, "delete the old table", line);
+  expect(requests(cwd).map(({ words }) => words)).toEqual([
+    "don't delete the old table",
+    "delete the old table",
+  ]);
+  // Said again in the same way it does.
+  says(cwd, "delete the old table", line);
+  expect(requests(cwd)).toHaveLength(2);
 });
 
 test("Given pasted, quoted or fenced text, Then the small model never sees it and nothing in it counts", () => {
@@ -211,7 +248,7 @@ test("Given a secret in the message or the answer, Then neither the rows nor the
   takeRequests(input, reading.message, { text: `Asked: "rotate ${token}"\nAsked: "rotate"` });
   for (const place of [reading.prompt, ledger(cwd), ...kept(cwd)])
     expect(place).not.toMatch(/ghp_|ana@example/u);
-  expect(requests(cwd).map(({ words }) => words)).toEqual(["rotate"]);
+  expect(requests(cwd).map(({ part }) => part)).toEqual(["rotate"]);
   const next = noteRequestMessage(input, "add a menu")!;
   const answer = "I set the password to gatito.";
   expect(nextRequestReading(input, new Map([[next, answer]]))!.prompt).not.toContain("gatito");
@@ -570,8 +607,18 @@ test("Given leave to go on or a correction with something new, Then only what is
     ),
   ).toEqual({
     lines: [
-      { kind: "changed", id: "d4e5f6", words: "no, the title in bold, and mail the list to Ana" },
-      { kind: "asked", id: undefined, words: "mail the list to Ana" },
+      {
+        kind: "changed",
+        id: "d4e5f6",
+        words: "no, the title in bold, and mail the list to Ana",
+        part: "no, the title in bold, and mail the list to Ana",
+      },
+      {
+        kind: "asked",
+        id: undefined,
+        words: "no, the title in bold, and mail the list to Ana",
+        part: "mail the list to Ana",
+      },
     ],
     refused: 2,
   });
@@ -600,8 +647,8 @@ test("Given the same words in two lines, Then one stays, and a dropped item is n
     ),
   ).toEqual({
     lines: [
-      { kind: "dropped", id: "d4e5f6", words: "forget the pdf export" },
-      { kind: "asked", id: undefined, words: "run the linter" },
+      { kind: "dropped", id: "d4e5f6", words: text, part: "forget the pdf export" },
+      { kind: "asked", id: undefined, words: text, part: "run the linter" },
     ],
     refused: 3,
   });
@@ -763,7 +810,7 @@ test("Given words with a hyphen or any other sign, Then their quote is found and
   expect(standsIn(text, "re-read docs/a-b.md")).toBe("re-read docs/a-b.md");
   expect(standsIn(text, text)).toBe(text);
   expect(says(cwd, "please re-sort the to-do list", 'Asked: "re-sort the to-do list"')).toBe(true);
-  expect(requests(cwd).map(({ words }) => words)).toEqual(["re-sort the to-do list"]);
+  expect(requests(cwd).map(({ words }) => words)).toEqual(["please re-sort the to-do list"]);
 });
 
 test("Given an answer that Workit cannot take, Then the reading ends with a row that says so", () => {
@@ -774,7 +821,7 @@ test("Given an answer that Workit cannot take, Then the reading ends with a row 
   // A host that breaks its own contract.
   expect(takeRequests(input, message, { text: undefined as never })).toBe(false);
   expect(whyNotRead(cwd)).toEqual([
-    "the last reading failed (broken): Workit could not take the small model's answer; a message is tried again at the next one, 3 times at most",
+    "the last reading failed (broken): Workit could not take the small model's answer; the message is tried again by itself within a few minutes while OpenCode runs, 3 times at most",
   ]);
   expect(ledger(cwd)).not.toContain("menu");
   const again = nextRequestReading(input)!;
@@ -798,7 +845,7 @@ test("Given a ledger that takes no row or cannot be read, Then the reason stands
   expect(whyNotRead(cwd).join()).toContain("the ledger cannot be read");
   rmSync(file, { recursive: true });
   writeFileSync(file, rows);
-  expect(waitsUnread(input)).toBe(true);
+  expect(waitingRequests(input)).toBe(1);
   expect(nextRequestReading(input)?.message).toBe(message);
 });
 
@@ -813,7 +860,7 @@ test("Given a reading that never ended, Then after a minute the reason is said, 
   const { message } = nextRequestReading(input)!;
   takeRequests(input, message, { text: "NONE" });
   expect(whyNotRead(cwd)).toEqual([]);
-  expect(waitsUnread(input)).toBe(false);
+  expect(waitingRequests(input)).toBe(0);
 });
 
 /** The ledger as on a full disk: it can be read, and takes no row until the function that comes back runs. */
@@ -848,7 +895,7 @@ test.if(canLock)(
       takeRequests(input, next.message, { text: 'Asked: "add a menu"' });
     }
     expect(calls).toBe(3);
-    expect(waitsUnread(input)).toBe(false);
+    expect(waitingRequests(input)).toBe(0);
     expect(whyNotRead(cwd).join()).toContain("the ledger cannot be written");
     // The whole store, so that no reader can take its turn either.
     const hooks = path.join(cwd, ".git", "workit", "hooks");
@@ -943,7 +990,7 @@ test("Given a slow small model, Then a message is being read or waits, and its r
   noteRequestMessage(input, "add a footer");
   setSystemTime();
   expect(whyNotRead(cwd).join()).toMatch(
-    /a message waits since \d\d:\d\d; it is read at the next/u,
+    /a message waits since \d\d:\d\d; it is read by itself within a few minutes/u,
   );
   const first = nextRequestReading(input)!;
   expect(whyNotRead(cwd).join()).toMatch(/the message of \d\d:\d\d is being read now/u);

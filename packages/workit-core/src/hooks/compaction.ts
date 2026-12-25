@@ -13,7 +13,7 @@ import { workedElsewhere } from "../catch-up-elsewhere";
 import { redactProse } from "../forge/redact";
 import { appendHookObserved, str } from "../ledger";
 import { noteRows, sessionAskRows } from "../ledger-queries";
-import { askedIn, quoted, shortId, lastAskedFirst } from "../needs-you";
+import { askedIn, asksIn, quoted, shortId, lastAskedFirst } from "../needs-you";
 import { currentBranch } from "../git/rev";
 import { askKey, askOf } from "./needs-reader";
 import { freeSlices } from "./free-pieces";
@@ -65,7 +65,9 @@ const savedLines = (state: CatchUp): string[] => {
   const kinds = [
     lastAskedFirst(state.needsYou).map((ask) => line("question", ask)),
     state.theirs.map((ask) => line("the user does", ask)),
-    state.noted.flatMap((note) => (note.forPerson ? [] : [line(`noted ${note.kind}`, note)])),
+    state.noted.flatMap((note) =>
+      note.forPerson || note.ofHelpers ? [] : [line(`noted ${note.kind}`, note)],
+    ),
     state.rules.map((rule) => line("rule", rule)),
     state.decisions.map((decision) => line("decision", decision)),
   ];
@@ -239,6 +241,26 @@ const elsewhere = (cwd: string, session: string, until: number) => {
   }
 };
 
+/**
+ * Without the noted questions that were asked in the same words since: the ask says
+ * whether it is open. A hidden guess says nothing, so there the note stays.
+ */
+const withoutAsked = (state: CatchUp, cwd: string, session: string): CatchUp => {
+  if (!state.noted.some(({ kind }) => kind === "question")) return state;
+  const rows = sessionAskRows(cwd, session);
+  if (!rows.ok) return state;
+  const { expired: _expired, ...known } = asksIn(rows.value);
+  const asked = new Set(
+    Object.values(known)
+      .flat()
+      .map(({ text }) => text),
+  );
+  return {
+    ...state,
+    noted: state.noted.filter(({ kind, text }) => kind !== "question" || !asked.has(text)),
+  };
+};
+
 /** Their words are an agent's: a command may hold a secret. */
 const masked = ({ helpers, shells }: HostWork): HostWork => ({
   helpers: helpers.map((each) => ({ ...each, what: redactProse(each.what) })),
@@ -283,7 +305,7 @@ export function recapAfterCompaction(
     // What is open is open whatever its age.
     const state = read(input, at, RECAP_MS, 0);
     if (state) {
-      const lines = recapLines(state, "compacted", null, {
+      const lines = recapLines(withoutAsked(state, input.cwd, at.session), "compacted", null, {
         since: readAsked(askedFile(input, at)).at,
         summary,
         slices: slicesOf(input.cwd, at.session, [...state.needsYou, ...state.theirs]),

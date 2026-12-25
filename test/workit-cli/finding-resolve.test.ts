@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { subcommandHelp } from "@/packages/workit-cli/src/help";
+import { findSubcommand, findVerb } from "@/packages/workit-cli/src/verbs/registry";
 import { runTaskCommand } from "@/packages/workit-cli/src/task";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { worktreeTree } from "@/packages/workit-core/src/git/rev";
@@ -103,6 +105,25 @@ test.each(["dismissed", "deferred"])(
     });
   },
 );
+
+test("Given the example of `workit help finding resolve`, When it runs with the start of a finding's id, also from another branch, Then it resolves that finding", async () => {
+  const entry = findVerb("finding")!;
+  const help = subcommandHelp(entry, findSubcommand(entry, "resolve")!);
+  const root = checkout();
+  const id = await recordFinding(root);
+  git(root, ["switch", "-q", "-c", "feature/y"]);
+  const example = JSON.parse(/--payload '(.+)'$/u.exec(help.examples[0])![1]);
+  expect(Object.keys(example)).toEqual(["findingId", "disposition", "reason"]);
+  for (const key of Object.keys(example)) expect(help.summary).toContain(key);
+  const short = id.slice(0, example.findingId.length);
+  const resolved = await cli(root, [
+    "finding",
+    "resolve",
+    ...payload({ ...example, findingId: short }),
+  ]);
+  expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
+  expect(resolved.json().data).toMatchObject({ id, data: { disposition: "dismissed" } });
+});
 
 test("Given no check since the finding, When it is resolved as fixed, Then it is refused naming the command; after a passing check it closes citing it", async () => {
   const root = checkout();

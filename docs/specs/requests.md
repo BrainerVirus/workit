@@ -8,18 +8,30 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 
 1. **Beside the session.** At each message the person types in a lead session, a small model of the same provider reads it. No turn, no session,
    no title, no notice, no word in the main context. The prompt never waits for it.
-2. **Code decides, not the model.** It answers `Asked: "…"`, `Changed [id]: "…"` or `Dropped [id]: "…"`, one line each, or `NONE`. A line counts only
+2. **Code decides, not the model.** It answers `Asked: "…" | title`, `Changed [id]: "…" | title` or `Dropped [id]: "…" | title`, one line each, or `NONE`. A line counts only
    when its quote stands in the person's own words, in one piece and whole words, and its id was given to it. What is stored is the person's
    spelling, never the model's. Other lines are left out and counted (`refused`).
+   The model corrects typing while it copies, so a quote may differ from the message by a slip in a word (`hooks/requests-proof.ts`): one letter from 4 letters on, two from 8 on, two swapped ones in a shorter word, a space lost or
+   put in, an article more or less for every four words; the start of a word and the order stay. A word that turns the sense (not, never, no, only, nunca, sin, …) and everything with a digit must be there exactly, and one word alone is never matched
+   loosely. Limit: two real words a letter apart with the same start ("form" and "from") pass for one, and what is kept is what the person typed.
+   **What is kept is the whole sentence**, with the quote as its marked part (bold on a terminal, else between »«), so that no word that turns or limits it is lost, however it is written ("avoid", "instead of", "dnt", "…, never for guests"). No list of words
+   decides that. A sentence ends at `!`, `?`, `;`, `…`, a full stop before a space, or a line break; never at a comma, a colon or an "and". A quote over two sentences keeps both. The nearest line above that ends with a colon, with no blank line between, is put
+   before it (80 letters at most): "never do these:" over a list. Of a sentence over 300 letters a window of 300 is kept, on whole words, two thirds of the room before the quote, with `…` where it is cut. A request joins an open one only when the sentence and the part are both alike.
+   Limits: a "not" or a condition in another sentence, or in a run without punctuation outside the window, and a heading without a colon or behind a blank line, are not kept with it; `--review` shows the whole message. Lines are longer than the request alone.
+   Looking for a quote with slips ends after 50 ms for a whole answer; words of more than 40 letters and quotes of more than 80 words count only as they stand.
+   **The title** (60 letters at most) names the thing that the line is about, also when the words only say "it", and never what to do with it. It is the model's, is marked so in `workit requests`, stands in the same file as the person's words and goes with them.
+   It is left out when it begins with an action ("remove …"), repeats the words, or has a word that stands neither in the message nor in the open requests, small ones like "of" aside. So a thing that only the agent's answer names gets no title.
 3. **Nothing from a paste.** Pasted blocks that the host marks, fenced code and lines that start with `>` are cut out before the call; `[pasted text]`
    stands in their place. So the model cannot take a request from them. A message that is only a paste is not read.
 4. **Each message once, in order.** It waits as a ledger row until it is read. One reader per session, over all processes and plugin instances.
 5. **A failure is silent in the session, never in `workit requests`.** No answer in 30 s, an error, an answer in no known form or one that Workit cannot take stores no request, and
-   leaves a row that says why. The message is tried again at the next one, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
-   tried for 15 minutes, and that try does not count. Where a reading ends without a row (the host does not answer, a reader died with its claim), OpenCode begins it again by itself after 15 and
-   after 65 seconds, then at the next message. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
+   leaves a row that says why. The message is tried again, three times at most and within a day; `--review` then shows it as not read. After a used-up limit nothing is
+   tried for 15 minutes, and that try does not count. **On OpenCode all that waits is read by itself**, without the next message: after a failure 65 seconds
+   later and then every 5 minutes; where a reading ends without a row (the host does not answer, a reader died with its claim) or 10 were read in one run, after 15 seconds first. The same goes on until a limit or a bound
+   ends. A message given up after its three tries no longer holds up those behind it, and what waits from before a restart is read 15 seconds after the start. Only a session that the host does not tell of is left after three looks.
+   On Claude Code nothing begins it by itself: there a message that waits is read at the person's next one. The host has 5 seconds for each of its own answers, and the prompt waits one second at most for the agent's last answer.
    When the plugin is unloaded, nothing is read or tried again: no call to the model and no new try. An answer under way is still taken down. What was typed is kept in the ledger, also while the host has not told yet
-   whose session it is (asked when the message is typed) and also when it is typed during the unload; the next message in that session, after the next start, reads it.
+   whose session it is (asked when the message is typed) and also when it is typed during the unload; the next start reads it.
    The unload ends once that is written, after one second at most (a normal answer of the host took 300 ms), and does not wait for the small model. While something is not kept yet the reason says that it is lost, from before that
    wait on, so an unload that is cut off names it too; once nothing is open the earlier reason stands again.
 6. **In doubt two.** A request that says the same as an open one joins it (`hooks/needs-likeness.ts`). Words that say nothing alone ("fix it") never do;
@@ -64,7 +76,7 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
 ## What is sent and what is kept
 
 - **Sent**, to the session's own provider with the session's own login: the person's own words (3,000 characters at most, the start and the end of a longer
-  one), the open requests (20 at most, 120 characters each, also those of other sessions in the repository) and the last 600 characters of the agent's last answer.
+  one), the open requests (20 at most, 120 characters each and as many of the sentence around it, also those of other sessions in the repository) and the last 600 characters of the agent's last answer.
 - **It is no new exposure**: the session sends the same message to the same provider. What is new is what Workit keeps.
 - **Kept in the ledger**, for good: that there was a message or a request, its id, state, time and session. No word, and no id made from the words.
 - **Kept in files**, `<state>/requests/<repository>/`, on this machine, readable by the user alone (0700, 0600): a message for 14 days; the words of a request for as long as it is
@@ -78,7 +90,7 @@ A model that Workit has marked as out of its usage limit (`core/model-fallback.t
   or a word that looks like a secret is masked anywhere; a plain word behind "password" or "pin" only where the sentence hands it over ("the password is hunter"); behind "token" or "key" a plain word stays,
   since a machine makes those. The password beside a login ("user ana, password hunter") is handed over too. So "the password hunter works" shows its word. Of 112 neutral sentences written after
   the rule it changes none (39 before), of 1,203 commit titles 2 (7 before).
-- **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
+- **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); since 2026-12-25 the instruction is about 170 tokens longer, by its letters, and each line has a title (not measured); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits. A reading that the ledger takes no row for (a full disk) counts for these and for the three tries too, in the
   memory of the process that made it; once the ledger takes rows again the message may be tried anew, and the calls still count.
 
@@ -125,6 +137,26 @@ turn was answered by a script. Two requests in one line count as one found and o
 - Undo live on OpenCode 2.6.7 with a scripted provider: 8 of 8 over its API, 5 of 5 with `/undo` in the terminal, and a redo kept the request.
 - Live with a scripted provider: OpenCode 2.6.7 (headless, quick messages, a command), Claude Code (quick messages, a marked paste, `claude -p`, `/rewind`); one real
   message through `claude-agent`.
+
+### Second instruction (2026-12-25)
+
+The first day of real use: 18 of 22 wishes, none invented. Missed were questions, rules for the work and two quotes with corrected typing. For the second instruction somebody who had not seen it wrote 56 messages with their truth, in English and
+Spanish: many typos, several wishes in one, replies to a quote, pictures, praise, questions, rules, changes and drops. Real Haiku through OpenCode's own call and the real code, one run each; a script matched the lines with the truth.
+
+| Set | Found | Too many |
+| --- | --- | --- |
+| Tuning half, first instruction with the new proof | 26 of 28 (93%) | 0 |
+| Tuning half, second instruction | 28 of 28 (100%) | 0 |
+| Unseen half, run once | 27 of 28 (96%) | 1 of 28 lines (4%) |
+| Tuning half and 6 messages that only show somebody else's text, after the review | 29 of 29 (100%) | 0 |
+
+- Missed: a complaint about a password reset mail. The filter for secrets held it back, so the model never saw it. Too many: the yes itself, in "yes, turn it on, but only if ...".
+- Nothing was invented, no line lacked its proof, and 27 of the 28 lines had a title.
+- After that run a review changed the instruction (titles name a thing; text that the person only shows is not theirs) and the code (the whole sentence is kept). The unseen half was not run again, so its numbers are of the version before. The six
+  messages were written by the one who wrote the instruction. 20 of the 29 lines had a title: the stricter rule leaves out more.
+- Known fault: a colleague's chat pasted without a mark ("Carla wrote in the chat: ...", in Spanish) still gave three requests that are not the person's: with it and one more such message the tuning half stands at 29 of 29 found and 3 of 32 lines too many (9%). One more example in the instruction did not change it and was left out again.
+- With 28 wishes one miss is 3.6 points, and one run says little about the next.
+- The first instruction found more here than in real use, so this set is easier than the person's own messages. Expect less there.
 
 ## Limits
 

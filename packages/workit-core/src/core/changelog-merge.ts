@@ -11,7 +11,8 @@ import { GIT_TIMEOUTS } from "../git/rev";
 import { DEFAULT_CHANGELOG_PATH, workspaceChangelog } from "./workspaces";
 import { isChangelogGlob, isChangelogPath } from "./changelog-gate";
 import { enteredReleases, movedEntries } from "./changelog-roll";
-import { hasUnreleasedHeading, splitSections, splitUnreleased } from "./changelog";
+import { splitSections } from "./changelog";
+import { changelogLayout, type ChangelogLayout } from "./changelog-layout";
 
 /** A `###` group, or one labelled part of it (`#### core`, or `**core**` alone on a line). */
 type Section = {
@@ -105,7 +106,7 @@ const parseBody = (body: string): Section[] => {
 };
 
 /** How often each side has something, and how often the merge has to. */
-const mergedCount = (base: number, ours: number, theirs: number): number => {
+export const mergedCount = (base: number, ours: number, theirs: number): number => {
   if (ours === theirs || theirs === base) return ours;
   if (ours === base) return theirs;
   if (ours > base && theirs > base) return Math.max(ours, theirs);
@@ -213,7 +214,7 @@ const settleEntries = (base: string[], ours: string[], theirs: string[]) => {
   return { text: out.join("\n"), conflict: shown.size > 0 };
 };
 
-const VERSION_HEADING = /^##\s+(?:\[([^\]]+)\]|(\d+\.\d+\.\d+))/u;
+const VERSION_HEADING = /^##\s+(?:\[([^\]]+)\]|(?:(?:version|release)\s+)?v?(\d+\.\d+\.\d+))/iu;
 
 /** The version each entry in `after` (the file below Unreleased) stands under, by its whole text. */
 const releasedEntries = (after: string): Map<string, string> => {
@@ -310,7 +311,7 @@ const mergeUnreleasedBody = (
 };
 
 /** The lines of a file that a merge has to account for: headings a merge folds are left out. */
-const countedLines = (text: string): Map<string, number> =>
+export const countedLines = (text: string): Map<string, number> =>
   tally(
     text
       .split("\n")
@@ -347,25 +348,27 @@ export const lineAstray = (
 
 /**
  * Replace each file's Unreleased body with the merged body, so only text
- * outside Unreleased can still differ. null when a file has no Unreleased
- * heading (the caller falls back to a plain three-way merge).
+ * outside Unreleased can still differ.
  */
 const withMergedUnreleased = (
-  base: string,
-  ours: string,
-  theirs: string,
-): { base: string; ours: string; theirs: string; dropped: string[]; conflict: boolean } | null => {
-  if (![base, ours, theirs].every(hasUnreleasedHeading)) return null;
-  const [bBefore, bBody, bAfter] = splitUnreleased(base);
-  const [oBefore, oBody, oAfter] = splitUnreleased(ours);
-  const [tBefore, tBody, tAfter] = splitUnreleased(theirs);
+  base: ChangelogLayout,
+  ours: ChangelogLayout,
+  theirs: ChangelogLayout,
+): { base: string; ours: string; theirs: string; dropped: string[]; conflict: boolean } => {
+  const { before: bBefore, body: bBody, after: bAfter } = base;
+  const { before: oBefore, body: oBody, after: oAfter } = ours;
+  const { before: tBefore, body: tBody, after: tAfter } = theirs;
   // Only entries released since the merge base: an old release can have the
   // same words ("Dependencies bumped.") as a genuinely new entry.
   const old = releasedEntries(bAfter);
   const released = new Map(
     [...releasedEntries(tAfter), ...releasedEntries(oAfter)].filter(([entry]) => !old.has(entry)),
   );
-  const { body, dropped, conflict } = mergeUnreleasedBody(bBody, oBody, tBody, released);
+  const merged = mergeUnreleasedBody(bBody, oBody, tBody, released);
+  const { dropped, conflict } = merged;
+  // At the end of the file no blank line follows, as none did.
+  const body =
+    bAfter || oAfter || tAfter ? merged.body : merged.body.replace(/(\r?\n)(?:\r?\n)+$/u, "$1");
   return {
     dropped,
     conflict,
@@ -389,7 +392,27 @@ export const CHANGELOG_DRIVER_COMMAND =
 /** The `.gitattributes` file `driver install` edits: the one at the work tree root. */
 export const gitattributesPath = (root: string): string => path.join(root, ".gitattributes");
 
-/** `git merge-file` over the three texts: git's own three-way merge, no driver. */
+/** `git merge-file` over three files, the result in `ours`, with the algorithm of `git merge`. */
+const mergeFiles = (dir: string, ours: string, base: string, theirs: string) => {
+  const args = (...algorithm: string[]) => [
+    "merge-file",
+    ...algorithm,
+    "-L",
+    "ours",
+    "-L",
+    "base",
+    "-L",
+    "theirs",
+    ours,
+    base,
+    theirs,
+  ];
+  const run = git(dir, args("--diff-algorithm=histogram"), { timeoutMs: 30_000 });
+  // Git before 2.44 does not know the option.
+  return run.status === 129 ? git(dir, args(), { timeoutMs: 30_000 }) : run;
+};
+
+/** The three texts through `mergeFiles`: git's own three-way merge, no driver. */
 export const plainMerge = (
   base: string,
   ours: string,
@@ -403,22 +426,7 @@ export const plainMerge = (
       return file;
     };
     const o = one("ours", ours);
-    const run = git(
-      dir,
-      [
-        "merge-file",
-        "-L",
-        "ours",
-        "-L",
-        "base",
-        "-L",
-        "theirs",
-        o,
-        one("base", base),
-        one("theirs", theirs),
-      ],
-      { timeoutMs: 30_000 },
-    );
+    const run = mergeFiles(dir, o, one("base", base), one("theirs", theirs));
     if (run.status === null || run.status > 127) return { error: gitError(run) };
     return { clean: run.status === 0, text: fs.readFileSync(o, "utf8") };
   } finally {
@@ -435,13 +443,76 @@ export type ChangelogMerge = {
   entered?: string[];
 };
 
+/** Conflict markers git writes, at the start of a line. */
+export const CONFLICT_MARKERS = /^(?:<{7}|>{7})(?: |$)|^={7}$/mu;
+
 /** Why a changelog is left to a person: the driver, `git rebase`, `git merge` and `stack sync` say the same. */
 export const unsureLine = (lost: string, entered: readonly string[]): string =>
-  `changelog conflict: Workit's merge would lose or repeat the line "${lost}", so the file holds git's own merge; ${
+  `changelog conflict: Workit's merge would lose or repeat the line "${lost}", and git's own merge ${
     entered.length
-      ? `there ${entered.map((title) => `"${title}"`).join(", ")} went under a release that did not ship it`
-      : "look whether each new entry is under [Unreleased]"
-  }. Fix: workit changelog check --fix, and look at the rest`;
+      ? `puts ${entered.map((title) => `"${title}"`).join(", ")} under a release that did not ship it`
+      : "may put a new entry elsewhere than under [Unreleased]"
+  }`;
+
+/**
+ * The heading of the first released section whose bytes are not those that git
+ * makes of that section, or null: the driver writes under [Unreleased] only. A
+ * section that one side made or changed is as that side has it.
+ */
+const historyAstray = (
+  base: ChangelogLayout,
+  ours: ChangelogLayout,
+  theirs: ChangelogLayout,
+  merged: string,
+): string | null => {
+  const now = changelogLayout(merged);
+  if (!now) return firstHeading(merged);
+  const whole = (text: string | undefined) => text?.trimEnd() ?? "";
+  const names = [base, ours, theirs, now].flatMap(({ releases }) => [...releases.keys()]);
+  for (const name of new Set(names)) {
+    const [b, o, t, n] = [base, ours, theirs, now].map(({ releases }) => releases.get(name));
+    // Where nobody changed it, to the last byte; else a blank line at its end is the neighbour's.
+    if (o === t ? n === o : o === b ? whole(n) === whole(t) : t === b && whole(n) === whole(o))
+      continue;
+    if (o !== t && o !== b && t !== b) {
+      const run = plainMerge(b ?? "", o ?? "", t ?? "");
+      if (!("error" in run) && (!run.clean || whole(run.text) === whole(n))) continue;
+    }
+    return name;
+  }
+  return null;
+};
+
+const firstHeading = (text: string): string => /^##.*$/mu.exec(text)?.[0].trimEnd() ?? "";
+
+/** Whether Workit reads all three versions for certain; else git merges the file, as without Workit. */
+export const isReadable = (...texts: string[]): boolean =>
+  texts.every((text) => changelogLayout(text) !== null);
+
+/**
+ * The driver's own result, also when it is not used: `lost` is then the line
+ * that failed the count.
+ */
+export const driverMerge = (
+  base: string,
+  ours: string,
+  theirs: string,
+): { clean: boolean; text: string; dropped: string[]; lost: string | null } | { error: string } => {
+  const [b, o, t] = [base, ours, theirs].map(changelogLayout);
+  if (!b || !o || !t) {
+    const run = plainMerge(base, ours, theirs);
+    return "error" in run ? run : { ...run, dropped: [], lost: null };
+  }
+  const merged = withMergedUnreleased(b, o, t);
+  const { dropped, conflict } = merged;
+  const run = plainMerge(merged.base, merged.ours, merged.theirs);
+  if ("error" in run) return run;
+  const clean = run.clean && !conflict;
+  const lost =
+    lineAstray(base, ours, theirs, run.text, clean) ??
+    (clean ? historyAstray(b, o, t, run.text) : null);
+  return { clean, text: run.text, dropped, lost };
+};
 
 /**
  * Three-way merge of changelog text: the Unreleased bodies merge entry by entry
@@ -454,21 +525,32 @@ export const mergeChangelogText = (
   ours: string,
   theirs: string,
 ): ChangelogMerge | { error: string } => {
-  const merged = withMergedUnreleased(base, ours, theirs);
-  if (!merged) {
-    const run = plainMerge(base, ours, theirs);
-    return "error" in run ? run : { ...run, dropped: [] };
-  }
-  const { dropped, conflict } = merged;
-  const run = plainMerge(merged.base, merged.ours, merged.theirs);
-  if ("error" in run) return run;
-  const clean = run.clean && !conflict;
-  const lost = lineAstray(base, ours, theirs, run.text, clean);
-  if (lost === null) return { clean, text: run.text, dropped };
+  const merged = driverMerge(base, ours, theirs);
+  if ("error" in merged) return merged;
+  const { lost, ...result } = merged;
+  if (lost === null) return result;
   const own = plainMerge(base, ours, theirs);
   return "error" in own
     ? own
     : { ...own, dropped: [], lost, entered: enteredReleases(own.text, [ours, theirs]) };
+};
+
+/** Read as text, such a file would lose bytes: git merges it on disk. */
+const notUtf8 = (...texts: string[]): boolean => texts.some((text) => text.includes("\uFFFD"));
+
+/** `file`'s index stages merged on disk, bytes and all; false when it conflicts or a stage is missing. */
+const mergeStages = (root: string, file: string): boolean => {
+  const out = git(root, ["checkout-index", "--stage=all", "--temp", "-z", "--", file]);
+  const [base, ours, theirs] = (out.stdout.split("\t")[0] ?? "").split(" ");
+  const temps = [base, ours, theirs].filter((one) => one && one !== ".");
+  try {
+    if (!out.ok || temps.length < 3) return false;
+    const run = mergeFiles(root, ours, base, theirs);
+    fs.copyFileSync(path.join(root, ours), path.join(root, file));
+    return run.status === 0;
+  } finally {
+    for (const one of temps) fs.rmSync(path.join(root, one), { force: true });
+  }
 };
 
 /**
@@ -483,16 +565,28 @@ export const mergeChangelogFiles = (files: {
   theirs: string;
 }): { code: 0 | 1; error?: string; dropped?: string[]; unsure?: string } => {
   const read = (file: string) => fs.readFileSync(file, "utf8");
-  const result = mergeChangelogText(read(files.base), read(files.ours), read(files.theirs));
+  const texts = [files.base, files.ours, files.theirs].map(read);
+  if (notUtf8(...texts)) {
+    const run = mergeFiles(path.dirname(files.ours), files.ours, files.base, files.theirs);
+    return { code: run.status === 0 ? 0 : 1 };
+  }
+  const result = mergeChangelogText(texts[0], texts[1], texts[2]);
   if ("error" in result) return { code: 1, error: result.error };
   fs.writeFileSync(files.ours, result.text, "utf8");
   const { clean, dropped, lost, entered = [] } = result;
   return {
     code: clean && lost === undefined ? 0 : 1,
     dropped,
-    ...(lost === undefined ? {} : { unsure: unsureLine(lost, entered) }),
+    ...(lost === undefined
+      ? {}
+      : {
+          unsure: `${unsureLine(lost, entered)}; the file holds git's own merge. Fix: workit changelog check --fix`,
+        }),
   };
 };
+
+/** A changelog left unmerged because the driver's result was not safe, and why. */
+export type UnsureChangelog = { file: string; why: string };
 
 /**
  * Settle a conflicted changelog path during a rebase or merge: merge its index
@@ -504,16 +598,18 @@ export const mergeChangelogFiles = (files: {
 const resolveChangelogConflict = (
   root: string,
   file: string,
-  unsure: (why: string) => void,
+  unsure: (one: UnsureChangelog) => void,
 ): boolean => {
   const stage = (n: number) => git(root, ["show", `:${n}:${file}`]);
   const [base, ours, theirs] = [stage(1), stage(2), stage(3)];
   if (!ours.ok || !theirs.ok) return false;
+  if (notUtf8(base.stdout, ours.stdout, theirs.stdout))
+    return mergeStages(root, file) && git(root, ["add", "--", file]).ok;
   const result = mergeChangelogText(base.ok ? base.stdout : "", ours.stdout, theirs.stdout);
   if ("error" in result) return false;
   fs.writeFileSync(path.join(root, file), result.text, "utf8");
   if (result.lost !== undefined) {
-    unsure(`${file}: ${unsureLine(result.lost, result.entered ?? [])}`);
+    unsure({ file, why: `${file}: ${unsureLine(result.lost, result.entered ?? [])}` });
     return false;
   }
   return result.clean && git(root, ["add", "--", file]).ok;
@@ -534,7 +630,7 @@ const userAttributes = (root: string): string => {
 };
 
 /** Whether the driver merges `file`: a configured changelog, or one .gitattributes gives it. */
-const isDriverPath = (root: string, paths: readonly string[], file: string): boolean =>
+export const isDriverPath = (root: string, paths: readonly string[], file: string): boolean =>
   isChangelogPath(paths, file) ||
   git(root, ["check-attr", "-z", "merge", "--", file]).stdout.split("\0")[2] === CHANGELOG_DRIVER;
 
@@ -552,7 +648,7 @@ export const gitKeepingChangelog = <T extends { ok: boolean }>(
   cwd: string,
   run: (config: string[]) => T,
   resume?: (config: string[]) => T,
-): { run: T; merged: string[]; unsure: string[] } => {
+): { run: T; merged: string[]; unsure: UnsureChangelog[] } => {
   const top = git(cwd, ["rev-parse", "--show-toplevel"]);
   if (!top.ok) return { run: run([]), merged: [], unsure: [] };
   const root = top.stdout.trim();
@@ -576,7 +672,7 @@ export const gitKeepingChangelog = <T extends { ok: boolean }>(
       `merge.${CHANGELOG_DRIVER}.driver=exit 1`,
     ];
     const merged = new Set<string>();
-    const unsure: string[] = [];
+    const unsure: UnsureChangelog[] = [];
     let last = run(config);
     while (!last.ok && operationInProgress(cwd)) {
       const conflicts = git(root, ["diff", "--name-only", "-z", "--diff-filter=U"])
@@ -585,7 +681,7 @@ export const gitKeepingChangelog = <T extends { ok: boolean }>(
       const settled = conflicts.filter(
         (file) =>
           isDriverPath(root, paths, file) &&
-          resolveChangelogConflict(root, file, (why) => unsure.push(why)),
+          resolveChangelogConflict(root, file, (one) => unsure.push(one)),
       );
       for (const file of settled) merged.add(file);
       if (!resume || !conflicts.length || settled.length < conflicts.length) break;

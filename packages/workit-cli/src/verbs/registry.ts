@@ -80,7 +80,8 @@ export const FAMILY_ACTIONS: Record<Family, Record<string, string>> = {
   },
   finding: {
     record: "Record a finding; --queue files it as a tracker issue (or a comment on <issue>)",
-    resolve: "Resolve a finding",
+    resolve:
+      "Resolve a finding. Payload keys: findingId (its id, or a unique start of it), disposition (fixed, dismissed, deferred or open) and reason",
     list: "List findings with their ids [--branch <b>] [--status open|resolved]",
   },
   decision: {
@@ -193,6 +194,13 @@ const family = (name: Family): VerbEntry => {
           examples: [
             'workit task note "parser done; wiring the router" --next "add the router test"',
             "workit task close --outcome verified",
+          ],
+        }
+      : {}),
+    ...(name === "finding"
+      ? {
+          examples: [
+            `workit finding resolve --payload '{"findingId":"3f2a91c0","disposition":"dismissed","reason":"the loop already rethrows"}'`,
           ],
         }
       : {}),
@@ -1415,8 +1423,8 @@ export const VERBS: readonly VerbEntry[] = [
     group: "delivery",
     usage: "workit breaks [--set ask|auto|off [--workspace]]",
     summary:
-      "Whether a long OpenCode session tidies up by itself at a good moment: ask (default) shows one line, auto compacts it, off does nothing; --workspace sets it for this workspace alone",
-    examples: ["workit breaks", "workit breaks --set auto", "workit breaks --set off --workspace"],
+      "Whether a long OpenCode session tidies up by itself at a good moment: auto (default) compacts it, ask shows one line, off does nothing; --workspace sets it for this workspace alone",
+    examples: ["workit breaks", "workit breaks --set ask", "workit breaks --set off --workspace"],
     load: () => import("./breaks"),
   },
   {

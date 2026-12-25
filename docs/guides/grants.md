@@ -2,7 +2,8 @@
 
 Grants decide how far an agent may deliver without asking. They live only in
 your workspace entry in `~/.config/workit/workspaces.json`, never in a
-repository.
+repository. `merge` and `release` are off until you grant them, because they
+publish and are hard to take back.
 
 ```json
 {

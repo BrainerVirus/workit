@@ -11,7 +11,11 @@ import { checkpoint, fakeHost, textOf, user } from "./fake-host";
 
 const MODEL = { id: "opus", providerID: "claude-agent" };
 const stops: (() => void)[] = [];
-const before = { config: process.env.WORKIT_CONFIG_DIR, legacy: process.env.WORKIT_CONFIG };
+const before = {
+  config: process.env.WORKIT_CONFIG_DIR,
+  legacy: process.env.WORKIT_CONFIG,
+  state: process.env.WORKIT_STATE_DIR,
+};
 /** No test waits: a long timer is held here until the clock is moved past it. */
 type Held = { at: number; run: () => void };
 let held: Held[] = [];
@@ -46,6 +50,8 @@ beforeEach(() => {
   ];
   delete process.env.WORKIT_CONFIG;
   process.env.WORKIT_CONFIG_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-breaks-"));
+  // A setup of its own, where no session was ever tidied up.
+  process.env.WORKIT_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-breaks-state-"));
 });
 afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
@@ -54,6 +60,8 @@ afterEach(() => {
   cleanup();
   if (before.config === undefined) delete process.env.WORKIT_CONFIG_DIR;
   else process.env.WORKIT_CONFIG_DIR = before.config;
+  if (before.state === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = before.state;
   if (before.legacy !== undefined) process.env.WORKIT_CONFIG = before.legacy;
 });
 
@@ -122,7 +130,7 @@ const compacted = async (host: Host, id = "msg_c"): Promise<void> => {
   await settle();
 };
 
-test("Given `auto` and a large session, Then it is compacted once, the person sees three lines after it, and in the next 20 requests nothing further is taken away: also over a restart, a long idle time and a message in the middle of a run", async () => {
+test("Given `auto` and a large session, Then it is compacted once, the person sees four lines after it, and in the next 20 requests nothing further is taken away: also over a restart, a long idle time and a message in the middle of a run", async () => {
   const { root } = standingRepo();
   let host = await boot(root);
   await run(host, 410_000, 600_000);
@@ -130,7 +138,7 @@ test("Given `auto` and a large session, Then it is compacted once, the person se
   // A notice that waits beside a compaction would start a model turn.
   expect(host.state.sent).toEqual([]);
   await compacted(host);
-  expect(host.state.sent).toHaveLength(3);
+  expect(host.state.sent).toHaveLength(4);
   for (const each of host.state.sent)
     expect(each).toMatchObject({ sessionID: LEAD, resume: false });
   expect(host.state.sent[1].description).toBe(
@@ -159,7 +167,7 @@ test("Given `auto` and a large session, Then it is compacted once, the person se
     await run(host, 80_000 + nth * 5_000, 600_000);
   }
   expect(calls).toHaveLength(1);
-  expect(sent).toHaveLength(3);
+  expect(sent).toHaveLength(4);
 });
 
 test("Given a large session that was idle for hours when OpenCode started again, Then neither the start nor the runs after it take it away twice", async () => {
@@ -234,9 +242,25 @@ test("Given OpenCode starts again before the moment, Then the timer is set again
   expect(host.state.compacted).toHaveLength(1);
 });
 
-test("Given `ask`, which is the default, Then one notice per moment and no compaction; given `off`, Then nothing", async () => {
+test("Given no setting, When a good moment comes, Then the session is tidied up; the first time in this setup one line more says what it was, and later not, also in another session or after a restart", async () => {
+  const lines = (host: Host) => host.state.sent.map(({ description }) => description);
+  const what =
+    "Workit did this so that answers come quicker and cheaper. Never again: workit breaks --set off";
+  for (const first of [true, false]) {
+    const host = await boot(standingRepo().root, null);
+    await run(host, 410_000, 600_000);
+    expect(host.state.compacted).toEqual([{ sessionID: LEAD, delivery: "queue" }]);
+    await compacted(host);
+    expect(lines(host)).toHaveLength(first ? 4 : 3);
+    expect(lines(host).includes(what)).toBe(first);
+    expect(lines(host).at(-1)).toBe("Not by itself: workit breaks --set ask");
+    stops.splice(0).forEach((stop) => stop());
+  }
+});
+
+test("Given `ask`, Then one notice per moment and no compaction; given `off`, Then nothing", async () => {
   const { root } = standingRepo();
-  const host = await boot(root, null);
+  const host = await boot(root, "ask");
   await run(host, 410_000, 600_000);
   await run(host, 420_000, 600_000);
   expect(host.state.sent.map(({ description }) => description)).toEqual([
@@ -424,7 +448,7 @@ test.each([
   "Given a line on the screen and then %s, Then the model reads nothing of the line",
   async (_name, after) => {
     const { root } = standingRepo();
-    const host = await boot(root, null);
+    const host = await boot(root, "ask");
     await run(host, 410_000, 10 * MINUTE);
     const { text, metadata } = host.state.sent[0];
     expect(text).not.toMatch(/turn|word|answer|nothing to do/iu);
@@ -443,7 +467,7 @@ test.each([
 
 test("Given a `/compact` that finds the line waiting, Then the turn it starts is told to end; the next message is not", async () => {
   const { root } = standingRepo();
-  const host = await boot(root, null);
+  const host = await boot(root, "ask");
   await run(host, 410_000, 10 * MINUTE);
   const { text, metadata } = host.state.sent[0];
   const history = [checkpoint("msg_c", "x"), { ...user(text, "msg_line"), metadata }];
