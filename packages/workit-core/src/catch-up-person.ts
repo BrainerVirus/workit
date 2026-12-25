@@ -50,7 +50,7 @@ const cut = (text: string, max: number): string => {
 };
 
 /** An agent's words in one line, without commit ids, tags, Markdown marks or control characters. */
-const plain = (text: string, max: number): string =>
+export const plain = (text: string, max: number): string =>
   cut(
     // A commit id alone in backticks is one too.
     readable(text.replace(/`([0-9a-f]{7,40})`/g, "$1"), (rest) =>
@@ -70,7 +70,7 @@ const plain = (text: string, max: number): string =>
 const daysAgo = (at: string, now: string): number =>
   Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / DAY_MS);
 
-const headLine = (state: CatchUp, words: Words): string | null => {
+export const headLine = (state: CatchUp, words: Words): string | null => {
   const { away, now } = state;
   if (!away) return null;
   const length = Date.parse(away.to) - Date.parse(away.from);
@@ -107,7 +107,7 @@ export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, 
  * have none. It says only that they stand together, which is
  * all that is known.
  */
-export const underRow = (
+const underRow = (
   [ask, ...others]: readonly OpenAsk[],
   words: Words,
   wordings: ReadonlyMap<OpenAsk, string>,
@@ -145,14 +145,19 @@ export const returnLine = (state: CatchUp, words: Words): string => {
   return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
 };
 
-/** How many asks are not shown, and how to see them. */
-const hiddenLine = (
+/** How many asks are not shown; empty for none. */
+export const unseenLine = (
   { expired, settled }: Pick<CatchUp, "expired" | "settled">,
   words: Words,
-): string[] => {
+): string => {
   const guesses = expired.filter((ask) => !ask.answered).length;
-  const answered = expired.length - guesses + settled.length;
-  return answered || guesses ? [words.hidden(answered, guesses)] : [];
+  return words.unseen(expired.length - guesses + settled.length, guesses);
+};
+
+/** The same, and how to see them. */
+const hiddenLine = (state: Pick<CatchUp, "expired" | "settled">, words: Words): string[] => {
+  const unseen = unseenLine(state, words);
+  return unseen ? [words.hidden(unseen)] : [];
 };
 
 /** What a check looks at, never its name. */
@@ -163,17 +168,17 @@ const checkWord = (name: string, words: Words): string =>
       ? words.build
       : words.checks;
 
-const versionOf = (tag: string): string => /\d+\.\d+\S*$/u.exec(tag)?.[0] ?? tag;
+export const versionOf = (tag: string): string => /\d+\.\d+\S*$/u.exec(tag)?.[0] ?? tag;
 
 const listed = (names: readonly string[], max: number, words: Words): string =>
   [...names.slice(0, max), ...(names.length > max ? [words.more(names.length - max)] : [])].join(
     ", ",
   );
 
-const groupLine = (group: Group, areas: number, words: Words, letters: number): string => {
+const groupLine = (group: Group, areas: number, words: Words): string => {
   if (areas === 0) return "";
   const texts = (max: number): string[] =>
-    group.texts.slice(0, max).map((text) => plain(text, letters));
+    group.texts.slice(0, max).map((text) => plain(text, MAX_NAME));
   if (group.count <= (group.kind === "other" ? 3 : 2)) return texts(3).join("; ");
   const shown = group.areas.slice(0, areas);
   // No area at all: a number alone says nothing.
@@ -193,7 +198,6 @@ const doneRows = (
   state: CatchUp,
   room: Pick<Room, "areas" | "done">,
   words: Words,
-  { title = 90, name = MAX_NAME } = {},
 ): { count: string | null; rows: DoneRow[] } => {
   const { merged, released, commits, since, cut: late } = state.done;
   const marked = state.away !== null;
@@ -221,13 +225,13 @@ const doneRows = (
     rows.push(
       ...fresh
         .toReversed()
-        .map((each) => ({ text: plain(readTitle(each).text, title), isNew: true as const })),
+        .map((each) => ({ text: plain(readTitle(each).text, 90), isNew: true as const })),
     );
   else if (room.done !== "count")
     rows.push(
       ...groupMerges(fresh).map((group) => ({
         name: `${String(group.count).padStart(2)} ${words.kinds[group.kind][group.count === 1 ? 0 : 1]}`,
-        text: groupLine(group, room.areas, words, name),
+        text: groupLine(group, room.areas, words),
         isNew: true as const,
       })),
     );
@@ -254,7 +258,7 @@ const doneLines = (state: CatchUp, room: Room, words: Words): string[] => {
  * One line for each piece: what runs in it says more than that somebody is at
  * work there, or that a command stands beside it. The trunk is no piece.
  */
-const piecesOf = (running: CatchUp["running"]): CatchUp["running"] => {
+export const piecesOf = (running: CatchUp["running"]): CatchUp["running"] => {
   const lines = new Map<string | null, CatchUp["running"][number]>();
   for (const kind of ["check", "work"])
     for (const item of running)
@@ -263,35 +267,44 @@ const piecesOf = (running: CatchUp["running"]): CatchUp["running"] => {
   return running.filter((item) => item.title === null || (lines.get(item.branch) ?? item) === item);
 };
 
-const runningLine = (
+type InWords = { what: string; time: string };
+/** What runs, and since when. */
+export const runningWords = (
   item: CatchUp["running"][number],
   now: string,
   words: Words,
-  max = MAX_NAME,
-): string => {
-  const name = item.title && plain(item.title, max);
+): InWords => {
+  const name = item.title && plain(item.title, MAX_NAME);
   const what =
     item.kind === "process"
-      ? words.command(plain(item.name, max))
+      ? words.command(plain(item.name, MAX_NAME))
       : item.kind === "check"
         ? [name, checkWord(item.name, words)].filter(Boolean).join(": ")
-        : (name ?? plain(item.name, max));
-  const time = Date.parse(now) - Date.parse(item.since);
-  return `${what} · ${timeOf(time, words)}`;
+        : (name ?? plain(item.name, MAX_NAME));
+  return { what, time: timeOf(Date.parse(now) - Date.parse(item.since), words) };
 };
 
-const troubleLine = (item: Trouble, now: string, words: Words, max = MAX_NAME): string => {
+const runningLine = (item: CatchUp["running"][number], now: string, words: Words): string => {
+  const { what, time } = runningWords(item, now, words);
+  return `${what} · ${time}`;
+};
+
+/** What failed, for how long, and whether somebody is on it. */
+export const troubleWords = (item: Trouble, now: string, words: Words): string => {
   const what =
     item.kind === "check"
       ? words.failed.check(checkWord(item.name, words))
       : words.failed[item.kind];
   const time = Date.parse(now) - Date.parse(item.since);
   return [
-    `${plain(item.title, max)}: ${what}`,
+    what,
     ...(time > HOUR_MS ? [words.failingFor(timeOf(time, words))] : []),
     item.inHand ? words.inHand : words.untouched,
   ].join(" · ");
 };
+
+const troubleLine = (item: Trouble, now: string, words: Words): string =>
+  `${plain(item.title, MAX_NAME)}: ${troubleWords(item, now, words)}`;
 
 const MAX_NEXT = 3;
 
@@ -442,128 +455,4 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
     if (lines.length <= MAX_LINES && size <= MAX_CHARS) break;
   }
   return lines;
-};
-
-/** `mark` stands before the text (a number, a `+`); `note` is what the agent recommends, or how to undo it. */
-type PanelItem = { text: string; mark?: string; note?: string };
-export type PersonPanel = { title: string; sections: { name: string; items: PanelItem[] }[] };
-
-const MAX_PANEL_BYTES = 16_000;
-/** Lines in a section and letters in a text; the next step when all of it is over the bytes. */
-const PANEL_ROOMS = [
-  [30, 1000],
-  [15, 500],
-  [8, 300],
-  [4, 160],
-  [2, 80],
-] as const;
-
-/** At most `max` items, the last of them the count of what is left out. */
-const upTo = (items: readonly PanelItem[], max: number, words: Words): PanelItem[] =>
-  items.length > max
-    ? [...items.slice(0, max - 1), { text: words.more(items.length - max + 1) }]
-    : [...items];
-
-/** The sections of `personLines` in the same order and words, not shortened to a screen's 25 lines. */
-const panelSections = (
-  state: CatchUp,
-  words: Words,
-  max: number,
-  letters: number,
-): PersonPanel["sections"] => {
-  const { labels } = words;
-  const texts = (lines: readonly string[]): PanelItem[] =>
-    upTo(
-      [...new Set(lines)].map((text) => ({ text })),
-      max,
-      words,
-    );
-  const wordings = wordingsOf(state.needsYou, letters);
-  const asks = twinsOf(state.needsYou).map((row, at) => {
-    const [ask] = row;
-    const { via, piece, recommend } = ask;
-    const note = [
-      recommend && words.recommend(plain(recommend, letters)),
-      underRow(row, words, wordings, letters),
-    ].filter(Boolean);
-    return {
-      mark: `${at + 1}.`,
-      text: `${via === "text" ? "? " : ""}${wordings.get(ask)}${piece ? ` · ${words.blocks(plain(piece, letters))}` : ""}`,
-      ...(note.length ? { note: note.join(" · ") } : {}),
-    };
-  });
-  const hidden = hiddenLine(state, words).map((text) => ({ text }));
-  const done = doneRows(state, { areas: 3, done: "all" }, words, { title: letters, name: letters });
-  const running = piecesOf(state.running).map((item) =>
-    runningLine(item, state.now, words, letters),
-  );
-  const decided = state.decided.filter(({ isNew }) => isNew);
-  const noted = state.noted.filter(({ isNew }) => isNew);
-  return [
-    {
-      name: labels.needs,
-      items: [
-        ...(asks.length ? upTo(asks, max - hidden.length, words) : [{ text: words.nothing }]),
-        ...hidden,
-      ],
-    },
-    {
-      name: labels.done,
-      items: [
-        ...(done.count === null ? [] : [{ text: done.count }]),
-        ...done.rows.map(({ name, text, isNew }) => ({
-          ...(isNew ? { mark: "+" } : {}),
-          text: [name?.trim(), text].filter(Boolean).join(": "),
-        })),
-      ],
-    },
-    { name: labels.running, items: texts(running.length ? running : [words.nothing]) },
-    {
-      name: labels.trouble,
-      items: texts(state.trouble.map((item) => troubleLine(item, state.now, words, letters))),
-    },
-    {
-      name: labels.next,
-      items: texts(
-        state.next
-          ? [plain(state.next.text, letters)]
-          : state.ready.map(({ pr, title }) => words.ready(plain(title, letters), pr)),
-      ),
-    },
-    {
-      name: words.decided,
-      items: upTo(
-        decided.map(({ text, undo }, at) => ({
-          mark: `${at + 1}.`,
-          text: plain(text, letters),
-          note: words.undo(undo),
-        })),
-        max,
-        words,
-      ),
-    },
-    {
-      name: labels.noted,
-      items: state.noted.length
-        ? [
-            { text: words.noted(state.noted.length, noted.length) },
-            ...upTo(
-              noted.map((note) => ({ text: notedLine(note, words, letters) })),
-              max - 1,
-              words,
-            ),
-          ]
-        : [],
-    },
-  ].filter(({ items }) => items.length > 0);
-};
-
-/** The catch-up as data, for a host that draws it itself; null when it cannot be made small enough. */
-export const personPanel = (state: CatchUp, words: Words): PersonPanel | null => {
-  const title = headLine(state, words) ?? "";
-  for (const [max, letters] of PANEL_ROOMS) {
-    const panel = { title, sections: panelSections(state, words, max, letters) };
-    if (Buffer.byteLength(JSON.stringify(panel)) <= MAX_PANEL_BYTES) return panel;
-  }
-  return null;
 };

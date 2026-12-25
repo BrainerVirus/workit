@@ -1,6 +1,7 @@
 // What a lead can go on with (docs/specs/catch-up.md): the slices of its plans
 // that nobody began, else its recorded next step. Facts of the plans and the
 // ledger alone.
+import { redactProse } from "../forge/redact";
 import { lastStep, pieceRows } from "../ledger-queries";
 import { passes, str, type StoredRow } from "../ledger";
 import { quoted, type OpenAsk } from "../needs-you";
@@ -58,6 +59,6 @@ export const freePieces = (cwd: string, session: string, parked: readonly OpenAs
   const step = lastStep(cwd, session);
   const next = step.ok ? step.value : null;
   return next && !blocks(next.branch ?? "")
-    ? [`the recorded next step "${cut(quoted(str(next.next) ?? ""), 120)}"`]
+    ? [`the recorded next step "${cut(quoted(redactProse(str(next.next) ?? "")), 120)}"`]
     : [];
 };

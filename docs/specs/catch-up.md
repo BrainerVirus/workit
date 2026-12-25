@@ -169,14 +169,14 @@ nothing to show costs 0 to 4 ms.
 ### The panel in OpenCode Desktop
 
 All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin that the app asks the person to enable, and again after each change of its files.
-How it looks, closes and comes back, its small form and its quotes, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
+How it looks, its tabs, its small bar, its quotes and links, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
 
-- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the `title`, the words of its buttons and `sections` with `items` (`text`, `mark`, `note`). They are built from the state of the text, by the same functions (`personPanel`), but not shortened to 25 lines: at most 30 lines a section and 16 KB, the rest counted.
+- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 16 KB, the rest counted.
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
 - **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone.
 - **The line in the conversation stays** beside the panel: a part cannot hide a notice, and the server cannot know whether the part is on.
 - **Who can send one.** Of the messages only a synthetic one brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
-- **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). All text has the app's strong text color: 9.6:1 or more in OpenCode's own theme, light and dark, measured; another theme has its own.
+- **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). Words have the app's strong text color, notes and states its weaker ones, as in its own todo list.
 
 ## I am away
 

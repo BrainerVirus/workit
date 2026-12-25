@@ -131,22 +131,26 @@ test("Given a docs commit after the judged one, When the judge names what it rea
   expect(await accepted(root)).toBe(true);
 });
 
-test("Given a rebase, an amended message, an empty commit or a squash with the same patch, When the judge names the commit it read, Then the tip is bound and the output says so", async () => {
-  const rewrites: Array<(root: string) => void> = [
-    (root) => {
-      git(root, "checkout", "-q", "main");
-      commit(root, "c.ts", "export const c = 1;\n");
-      git(root, "checkout", "-q", "feature/x");
-      git(root, "rebase", "-q", "main");
-    },
-    (root) => void git(root, "commit", "-q", "--amend", "-m", "another message"),
-    (root) => void git(root, "commit", "-q", "--allow-empty", "-m", "retrigger CI"),
-    (root) => {
-      git(root, "reset", "-q", "--soft", "main");
-      git(root, "commit", "-qm", "squashed");
-    },
-  ];
-  for (const rewrite of rewrites) {
+// A test for each: all four in one make four repositories and some 200 git calls,
+// more than 15 s on a loaded runner.
+const REWRITES: Record<string, (root: string) => void> = {
+  "a rebase": (root) => {
+    git(root, "checkout", "-q", "main");
+    commit(root, "c.ts", "export const c = 1;\n");
+    git(root, "checkout", "-q", "feature/x");
+    git(root, "rebase", "-q", "main");
+  },
+  "an amended message": (root) =>
+    void git(root, "commit", "-q", "--amend", "-m", "another message"),
+  "an empty commit": (root) =>
+    void git(root, "commit", "-q", "--allow-empty", "-m", "retrigger CI"),
+  "a squash": (root) => {
+    git(root, "reset", "-q", "--soft", "main");
+    git(root, "commit", "-qm", "squashed");
+  },
+};
+for (const [name, rewrite] of Object.entries(REWRITES))
+  test(`Given ${name} with the same patch, When the judge names the commit it read, Then the tip is bound and the output says so`, async () => {
     const { root } = authored();
     const read = commit(root, "d.ts", "export const d = 1;\n");
     rewrite(root);
@@ -156,8 +160,7 @@ test("Given a rebase, an amended message, an empty commit or a squash with the s
     expect(recorded.json.data.head).toBe(tip);
     expect(recorded.stderr).toContain(`recorded for the tip ${tip.slice(0, 12)}`);
     expect(await accepted(root)).toBe(true);
-  }
-});
+  });
 
 test("Given an amend that changed the code, When the judge names the commit it read, Then a pass is refused and a failure is recorded for the tip", async () => {
   const { root, s1 } = authored();

@@ -7,8 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
+import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
+import { redactDeep, redactProse, redactText } from "./forge/redact";
 import { GIT_TIMEOUTS } from "./git/rev";
 import {
   STRONG_RESULTS,
@@ -100,7 +102,7 @@ export type CatchUp = {
     cut: boolean;
     /** Oldest first. */
     merged: Merged[];
-    released: { tag: string; at: string; isNew: boolean }[];
+    released: { tag: string; at: string; head: string | null; isNew: boolean }[];
     commits: number;
   };
   /** Newest first. `title`: what the piece is about, in words; null on the trunk. */
@@ -121,10 +123,20 @@ export type CatchUp = {
   decided: (Note & { undo: string; isNew: boolean })[];
   /** What a compaction noted and nobody confirmed, newest first; of the last 30 days and of pieces that have not landed. */
   noted: (KeptNote & { isNew: boolean })[];
+  /** What the ledger says of the PRs of that time, whichever session's; for links. */
+  prs: PrFact[];
 };
 
 const ms = (at: string): number => Date.parse(at);
 const iso = (at: number): string => new Date(at).toISOString();
+/**
+ * No secret gets out of the state, also none of an old row: the person's text,
+ * the panel, the notices, the recap and `--json` are all made from it. An
+ * agent's sentences lose more than a title or a name, in which "token refresh"
+ * is no secret: those, branches and addresses go through `redactDeep` at the end.
+ */
+const prose = (text: string | null): string | null => text && redactProse(text);
+
 const byCli = (row: StoredRow): boolean => row.observer === "workit_cli";
 
 /** The start of the local day of `at`. */
@@ -447,8 +459,10 @@ const openIn = (
 };
 
 const noteOf = (row: StoredRow, text: unknown, why: unknown): Note[] => {
-  const words = str(text)?.trim();
-  return words ? [{ id: row.id, at: row.at, branch: row.branch, text: words, why: str(why) }] : [];
+  const words = prose(str(text))?.trim();
+  return words
+    ? [{ id: row.id, at: row.at, branch: row.branch, text: words, why: prose(str(why)) }]
+    : [];
 };
 
 /** What is left of the orders: not cleared, and of a fanout with a piece that is not over. */
@@ -567,8 +581,8 @@ const build = (
   /** A piece in words; the branch's name is the last way. */
   const nameOf = (branch: string): string => {
     const of = byBranch.get(branch) ?? [];
-    const title = str(of.findLast((row) => str(row.title))?.title);
-    if (title) return readTitle({ title, branch, pr: 0 }).text;
+    const named = redactText(str(of.findLast((row) => str(row.title))?.title) ?? "");
+    if (named) return readTitle({ title: named, branch, pr: 0 }).text;
     return pieceName(branch) ?? branch;
   };
 
@@ -602,7 +616,7 @@ const build = (
     ...live.flatMap((each) => (each.kind === "check" ? [{ from: ms(each.since), to: now }] : [])),
   ];
   const work = absence && workIn(ends, absence, busy, stops);
-  return {
+  return redactDeep<CatchUp>({
     view: session ? "session" : "repository",
     session,
     now: iso(now),
@@ -624,10 +638,20 @@ const build = (
       cut: start > wanted,
       merged: mergesIn(rows, read.rows)
         .filter(({ at }) => counted(at))
-        .map((each) => ({ ...each, isNew: isNew(each.at) })),
+        .map((each) => ({
+          ...each,
+          isNew: isNew(each.at),
+        })),
       released: rows.flatMap((row) =>
         row.type === "released" && counted(row.at) && str(row.tag)
-          ? [{ tag: String(row.tag), at: row.at, isNew: isNew(row.at) }]
+          ? [
+              {
+                tag: String(row.tag),
+                at: row.at,
+                head: str(row.head),
+                isNew: isNew(row.at),
+              },
+            ]
           : [],
       ),
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
@@ -668,7 +692,12 @@ const build = (
       .filter(
         ({ session: of, branch, at }) => own(of) && !over(branch, at) && now - ms(at) <= NOTE_MS,
       )
-      .map((note) => ({ ...note, isNew: here === null ? counted(note.at) : isNew(note.at) }))
+      .map((note) => ({
+        ...note,
+        text: redactProse(note.text),
+        why: prose(note.why),
+        isNew: here === null ? counted(note.at) : isNew(note.at),
+      }))
       .toReversed(),
     decisions: rows
       .filter(
@@ -679,18 +708,32 @@ const build = (
       )
       .toReversed()
       .flatMap((row) => noteOf(row, row.what, row.why)),
-  };
+    prs: prFactsIn(read.rows),
+  });
 };
 
 /** What waits for the person, of `session` or of all. */
 const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
   const { open, expired, settled } = asksIn(rows);
   const own = (asks: OpenAsk[]) =>
-    session === null ? asks : asks.filter((ask) => ask.session === session);
+    asks.flatMap((ask): OpenAsk[] =>
+      session !== null && ask.session !== session
+        ? []
+        : [
+            {
+              ...ask,
+              text: redactProse(ask.text),
+              ...(ask.before ? { before: ask.before.map(redactProse) } : {}),
+              ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
+              ...(ask.piece ? { piece: redactProse(ask.piece) } : {}),
+              ...(ask.settled ? { settled: redactProse(ask.settled) } : {}),
+            },
+          ],
+    );
   return {
     needsYou: own(open),
     expired: own(expired),
-    settled: own(settled).filter((ask) => worthALook(ask, since)),
+    settled: own(settled.filter((ask) => worthALook(ask, since))),
   };
 };
 
