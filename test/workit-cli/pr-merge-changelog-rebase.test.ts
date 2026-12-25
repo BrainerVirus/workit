@@ -286,7 +286,7 @@ test("Given the rebased PR's CI passes and a verdict covers the new head, When p
   expect(merges()).toBe(1);
 });
 
-test("Given a PR that also conflicts on a source file, When pr merge runs, Then it refuses naming both paths with an exact workit git rebase unblock and pushes nothing", async () => {
+test("Given a PR that also conflicts on a source file, When pr merge runs, Then it refuses naming both paths with the merge that settles it and pushes nothing", async () => {
   const { repo, head, remoteTip, merges } = setup({
     mainFiles: { "feature.txt": "main side\n" },
     featureFiles: { "feature.txt": "x side\n" },
@@ -299,7 +299,7 @@ test("Given a PR that also conflicts on a source file, When pr merge runs, Then 
   expect(envelope.data.conflicts.toSorted()).toEqual(["CHANGELOG.md", "feature.txt"]);
   expect(envelope.error).toContain("feature.txt is outside the changelog");
   expect(envelope.unblock).toStartWith(
-    "workit git rebase --onto origin/main  # it stops on feature.txt",
+    "workit git merge origin/main  # where it stops: resolve feature.txt, then workit git merge --continue",
   );
   expect(envelope.unblock).toContain("workit pr merge");
   expect(remoteTip()).toBe(head);
@@ -453,7 +453,7 @@ test("Given a CHANGELOG.md conflict outside the Unreleased entries, When pr merg
     "CHANGELOG.md conflicts with origin/main outside its Unreleased entries, which the changelog merge driver does not resolve",
   );
   expect(envelope.unblock).toStartWith(
-    "workit git rebase --onto origin/main  # it stops on CHANGELOG.md",
+    "workit git merge origin/main  # where it stops: resolve CHANGELOG.md, then workit git merge --continue",
   );
   unchanged(made);
 });
@@ -883,5 +883,19 @@ test("Given a changelog whose merge by the driver fails its own test, When pr me
     data: { reason: "changelog_misplaced", conflicts: ["CHANGELOG.md"] },
   });
   expect(envelope.error).toContain("a person resolves it");
+  // The way on that git rebase names too, step by step (#1404).
+  expect(envelope.unblock).toStartWith(
+    "workit git merge origin/main  # where it stops: workit changelog check --fix, then workit git merge --continue",
+  );
+  const { cwd } = made.repo;
+  expect((await run(["git", "merge", made.baseTip], cwd)).stderr).toContain(
+    "unblock: workit changelog check --fix  # then: workit git merge --continue",
+  );
+  expect((await run(["changelog", "check", "--fix"], cwd)).code).toBe(0);
+  const done = await run(["git", "merge", "--continue"], cwd);
+  expect(done.code, done.stderr).toBe(0);
+  const text = readFileSync(path.join(cwd, "CHANGELOG.md"), "utf8");
+  expect(text.match(/^- moved$/gmu)).toHaveLength(1);
+  made.repo.git("reset", "-q", "--hard", made.head);
   unchanged(made);
 });

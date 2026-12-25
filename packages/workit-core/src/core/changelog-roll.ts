@@ -104,6 +104,23 @@ export function parseChangelog(text: string): ChangelogDoc {
   return { preamble, sections, links };
 }
 
+/** `## Version 1.0.0`, `## Release 1.0.0` and `## v1.0.0`, which `SECTION` does not read. */
+const WORDED = /^##\s+(?:(?:version|release)\s+)?\[?v?(\d+\.\d+\.\d+)\]?(?=\s|$)/iu;
+
+/**
+ * `parseChangelog` that also reads those headings, and leaves them as written:
+ * a merge has to see where a release starts, however its heading is worded.
+ */
+export function parseAnyChangelog(text: string): ChangelogDoc {
+  const lines = text.replace(/\r\n/gu, "\n").split("\n");
+  const doc = parseChangelog(lines.map((line) => line.replace(WORDED, "## [$1]")).join("\n"));
+  for (const section of doc.sections) {
+    section.heading = lines[section.start] ?? section.heading;
+    section.raw[0] = section.heading;
+  }
+  return doc;
+}
+
 /** The groups of a section's body; `start` is the 0-based index of the heading line. */
 export const sectionGroups = (section: Section): Group[] =>
   parseGroups(section.raw.slice(1), section.start + 2);
@@ -194,7 +211,7 @@ export const entryTitle = (entry: Entry): string => {
 
 /** Every entry of a changelog under its section and group, in file order. */
 const placedEntries = (text: string) =>
-  parseChangelog(text).sections.flatMap((section) =>
+  parseAnyChangelog(text).sections.flatMap((section) =>
     sectionGroups(section).flatMap((group) =>
       group.entries.map((entry) => ({
         section: section.name.toLowerCase(),

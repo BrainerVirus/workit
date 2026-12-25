@@ -8,6 +8,7 @@ import {
   lineAstray,
   mergeChangelogFiles,
 } from "@/packages/workit-core/src/core/changelog-merge";
+import { mendBySides, sideFindings } from "@/packages/workit-core/src/core/changelog-sides";
 import {
   enteredReleases,
   movedEntries,
@@ -577,4 +578,32 @@ test("Given random rolls beside reworded, deleted and new entries, When git merg
   // Both ways out were taken: settled, and left to a person.
   expect(merged.length).toBeGreaterThan(0);
   expect(unsure.length).toBeGreaterThan(0);
+  // Each one left to a person is mended by the command the stop names (#1404):
+  // the rolled release as it was shipped, and the new entry under Unreleased.
+  const stopped = new Set(unsure.map(({ file: one }) => one));
+  for (const one of all.filter(({ file: name }) => stopped.has(name)).slice(0, 60)) {
+    const mended = mendBySides(one, readFileSync(path.join(root, one.file), "utf8")) ?? "";
+    const release = (text: string) => text.split(/^(?=## \[)/mu)[2];
+    const shipped = [one.ours, one.theirs].find((side) => side.includes("## [1.1.0]")) ?? "";
+    expect([one.file, release(mended)]).toEqual([one.file, release(shipped)]);
+    expect([one.file, unreleasedOf(mended).split("## [1.1.0]")[0]]).toEqual([
+      one.file,
+      expect.stringContaining("- brand new "),
+    ]);
+  }
 }, 300_000);
+
+test("Given releases headed ## Version 1.1.0, When a new entry stands in one that neither side has there, Then it is named, and mending keeps the heading", () => {
+  const at = (now: string, released: string) =>
+    `# C\n\n## [Unreleased]\n\n${now}## Version 1.1.0\n\n### Fixed\n\n- a\n${released}`;
+  const sides = {
+    base: at("", ""),
+    ours: at("### Fixed\n\n- mine\n\n", ""),
+    theirs: at("### Fixed\n\n- other\n\n", ""),
+  };
+  const wrong = at("### Fixed\n\n- other\n\n", "- mine\n");
+  expect(sideFindings(sides, wrong)).toMatchObject([
+    { kind: "entered", title: "mine", section: "1.1.0", line: 14 },
+  ]);
+  expect(mendBySides(sides, wrong)).toBe(at("### Fixed\n\n- other\n- mine\n\n", ""));
+});

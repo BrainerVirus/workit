@@ -20,6 +20,7 @@ import {
   type ForgeChangelog,
 } from "../core/changelog-merge";
 import { enteredReleases } from "../core/changelog-roll";
+import { personStepsIn } from "../core/person-command";
 import { pushTarget } from "../core/remotes";
 import { workspaceChangelog } from "../core/workspaces";
 import { executePush, git, gitError, pushPreflight, operationInProgress } from "../git/ops";
@@ -33,7 +34,7 @@ import {
   resolveRef,
 } from "../git/rev";
 import type { LedgerActor } from "../ledger";
-import { rebaseOnto } from "./merge-rebase-onto";
+import { mergeInstead, rebaseOnto } from "./merge-rebase-onto";
 import type { PrStatusDoc } from "./report";
 import type { ResolvedForge } from "./resolve";
 import type { ForgeResult } from "./types";
@@ -104,16 +105,25 @@ function conflictedPaths(
   return { ok: true, paths: [...new Set(paths)] };
 }
 
-/** Whether the changelog merge driver merges `file` cleanly (base side as ours, like a rebase). */
-function driverMerges(cwd: string, base: string, head: string, file: string): boolean {
+/** What the changelog merge driver makes of `file` (base side as ours, like a rebase). */
+function driverMerge(cwd: string, base: string, head: string, file: string) {
   const fork = git(cwd, ["merge-base", base, head]);
-  if (!fork.ok) return false;
+  if (!fork.ok) return null;
   const show = (rev: string) => git(cwd, ["show", `${rev}:${file}`]);
   const [ancestor, ours, theirs] = [show(fork.stdout.trim()), show(base), show(head)];
-  if (!ancestor.ok || !ours.ok || !theirs.ok) return false;
+  if (!ancestor.ok || !ours.ok || !theirs.ok) return null;
   const merged = mergeChangelogText(ancestor.stdout, ours.stdout, theirs.stdout);
-  return !("error" in merged) && merged.clean && merged.lost === undefined;
+  return "error" in merged ? null : merged;
 }
+
+function driverMerges(cwd: string, base: string, head: string, file: string): boolean {
+  const merged = driverMerge(cwd, base, head, file);
+  return merged !== null && merged.clean && merged.lost === undefined;
+}
+
+/** Whether every one of `files` is left because the driver is not sure, so `changelog check --fix` mends it. */
+const driverUnsure = (cwd: string, base: string, head: string, files: string[]): boolean =>
+  files.every((file) => driverMerge(cwd, base, head, file)?.lost !== undefined);
 
 /** The other worktree of this repository that has `branch` checked out, or null. */
 function worktreeOf(cwd: string, branch: string): string | null {
@@ -204,6 +214,18 @@ export function rebaseChangelogConflict(
   const onto = `${resolved.baseRemote}/${doc.base}`;
   const steps = `workit git rebase --onto ${onto}, workit git push --force-with-lease, ${ciWait}, and ${again}`;
   const byHand = `workit git rebase --onto ${onto}  # then: workit git push --force-with-lease, ${ciWait}, and ${again}`;
+  /** A merge of the base, for what no rebase settles: `workit git merge` says what to do where it stops. */
+  const byMerge = (files: readonly string[] | null): string => {
+    const here = currentBranch(cwd);
+    const elsewhere = here === branch ? null : worktreeOf(cwd, branch);
+    const [merge, note] = mergeInstead(onto, files).split("  # ");
+    const first = elsewhere
+      ? `${personStepsIn(elsewhere, [["workit", "git", "merge", onto]])}  # `
+      : here === branch
+        ? `${merge}  # `
+        : `git switch ${branch}  # then: ${merge}; `;
+    return `${first}${note}, workit git push, ${ciWait}, and ${again}`;
+  };
   const refuse = (why: string, unblock: string, conflicts: string[] | null): ChangelogRebase => ({
     ok: false,
     code: "blocked",
@@ -255,14 +277,15 @@ export function rebaseChangelogConflict(
     ? []
     : conflicts.filter((file) => !driverMerges(cwd, baseSha, head, file));
   if (outside.length || unmerged.length) {
-    const stuck = outside.length ? outside : unmerged;
     return refuse(
       outside.length
         ? `it conflicts with ${onto} in ${conflicts.join(", ")}; ${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the changelog, so Workit does not resolve the conflict`
         : misplaced
           ? `Workit's changelog merge driver is not sure of ${unmerged.join(", ")} either, so a person resolves it`
           : `${unmerged.join(", ")} conflicts with ${onto} outside its Unreleased entries, which the changelog merge driver does not resolve`,
-      `workit git rebase --onto ${onto}  # it stops on ${stuck.join(", ")}: then merge ${onto} into ${branch}, resolve and commit, workit git push, ${ciWait}, and ${again}`,
+      byMerge(
+        outside.length ? outside : driverUnsure(cwd, baseSha, head, unmerged) ? null : unmerged,
+      ),
       conflicts,
     );
   }
@@ -344,7 +367,7 @@ export function rebaseChangelogConflict(
       ok: false,
       code: "conflicts" in rebased ? "blocked" : "failed",
       why: `${branch} was not rebased: ${rebased.error}`,
-      unblock: "conflicts" in rebased ? byHand : (rebased.unblock ?? byHand),
+      unblock: "conflicts" in rebased ? byMerge(rebased.conflicts) : (rebased.unblock ?? byHand),
       conflicts,
     };
   const after = rebased.data;

@@ -249,4 +249,13 @@ test("Given headings without brackets, When checked, Then they are read; and one
   const odd = await check("--tag-prefix", "v");
   expect(odd.code).toBe(1);
   expect(odd.stderr).toContain("CHANGELOG.md:5: not checked: this release heading cannot be read");
+  for (const heading of [
+    "## Version 1.1.0",
+    "## Release v1.1.0",
+    "# pkg@1.1.0",
+    "## [Version 1.1.0]",
+  ]) {
+    write(file("", ["- beta"]).replace("## [1.1.0]", heading));
+    expect((await check("--tag-prefix", "v")).stderr).toContain("CHANGELOG.md:5: not checked");
+  }
 });

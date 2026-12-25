@@ -220,6 +220,21 @@ const collapsedText = (text: string): string =>
     .replace(/\s+/gu, " ")
     .toLowerCase();
 
+/** Adds `entry` to the group of `section` with that `###` heading, made when it is not there. */
+export function putEntry(
+  section: ChangelogDoc["sections"][number],
+  heading: string | null,
+  entry: Entry,
+): void {
+  section.groups ??= sectionGroups(section);
+  const name = groupName({ heading, entries: [] });
+  const into = section.groups.find((one) => groupName(one) === name);
+  if (into) into.entries.push(entry);
+  // Entries without a heading stand above the groups.
+  else if (heading === null) section.groups.unshift({ heading, entries: [entry] });
+  else section.groups.push({ heading, entries: [entry] });
+}
+
 /**
  * `text` with every certain finding mended: a new entry goes to the same group
  * of [Unreleased], one of an older release to that release.
@@ -251,16 +266,17 @@ export function mendChangelog(text: string, findings: readonly ChangelogFinding[
   for (const { to, group, entry } of moves) {
     const section = doc.sections.find((one) => (to ? one.name === to : isUnreleased(one)));
     if (!section) continue;
-    section.groups ??= sectionGroups(section);
-    const into = section.groups.find((one) => groupName(one) === groupName(group));
-    if (into) into.entries.push(entry);
-    // Entries without a heading stand above the groups.
-    else if (group.heading === null) section.groups.unshift({ heading: null, entries: [entry] });
-    else section.groups.push({ heading: group.heading, entries: [entry] });
+    putEntry(section, group.heading, entry);
   }
   const mended = renderChangelog(doc);
   return text.includes("\r\n") ? mended.replaceAll("\n", "\r\n") : mended;
 }
+
+/**
+ * A heading that names a version: `## v1.0.0`, `## Version 1.0.0`, `## pkg@1.0.0`,
+ * and `### 1.0.0`. One that `parseChangelog` does not read would hide its release.
+ */
+const UNREAD_RELEASE = /^(?:#{1,2}\s+(?:\[?[^\s\d]\S*\s+)?\[?(?:\S+@)?|###\s+\[?)v?\d+\.\d+\.\d+/iu;
 
 export type ChangelogCheck =
   | {
@@ -319,8 +335,7 @@ export function runChangelogCheck(input: {
     .split(/\r?\n/u)
     .findIndex(
       (line) =>
-        /^#{1,3}\s+(?:\[)?v?\d+\.\d+\.\d+/iu.test(line) &&
-        !parseChangelog(line).sections[0]?.name.match(RELEASE_VERSION),
+        UNREAD_RELEASE.test(line) && !parseChangelog(line).sections[0]?.name.match(RELEASE_VERSION),
     );
   if (unread >= 0)
     return {

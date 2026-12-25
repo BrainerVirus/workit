@@ -47,13 +47,8 @@ again changes nothing.
 
 Before a result is used, its lines are counted against the three versions, without looking at
 entries or groups. If a line would be lost or repeated, the driver's result is thrown away: the file
-gets git's own merge, and the driver exits 1 and names the line and each entry that went under a
-release. That is a conflict for a person: `workit git rebase`, `workit git merge` and `workit stack
-sync` stop with it in progress and the file unmerged, and `workit pr merge` refuses
-(`changelog_misplaced`) before it asks the forge. `workit changelog check --fix` moves what is surely
-misplaced; look at the rest, `git add` the file and go on. The file may have no conflict markers at
-this stop, so a `git add` without a look goes through, and `git rebase --continue` merges the later
-commits by git's rules. Then only [the check](#checking-the-releases) finds a misplaced entry.
+gets git's own merge, and the driver exits 1 and names the line and each entry that git would put
+under a release. That is a [stop](#when-a-changelog-stops-a-merge).
 
 `workit` must be on the `PATH` of the process that runs git.
 
@@ -63,11 +58,11 @@ commits by git's rules. Then only [the check](#checking-the-releases) finds a mi
 each configured changelog that both sides changed, so they need neither the installed driver nor
 `workit` on the `PATH`. That holds also where git sees no conflict: after a roll, git alone puts an
 entry written meanwhile under the version the roll made. Any other conflict stops them as before
-(a rebase is aborted and leaves the branch where it was).
+(a rebase is aborted, leaves the branch where it was and names `workit git merge <base>`).
 
 `workit pr merge` on a PR that conflicts with its base only in the changelog rebases it the same
 way, pushes it with `--force-with-lease` and stops, printing `workit ci wait` and the same merge as
-the next commands; any other conflict is refused with an exact `workit git rebase` command.
+the next commands; any other conflict is refused with the `workit git merge <base>` that settles it.
 
 A forge never runs the driver, so before it merges, `pr merge` also works out what the forge would
 make of a changelog that both sides changed (`git merge-tree` without attributes). When an entry
@@ -76,6 +71,31 @@ as for a conflict and says so in one line (`rebased_pushed`, or `changelog_mispl
 not rebase the branch itself). This needs no tags and no setting. A PR that does not touch a
 changelog costs a few local git reads, and one that alone touches it no fetch while the base tip is
 here. When the base cannot be fetched to compare, it refuses with `changelog_unchecked`.
+
+### When a changelog stops a merge
+
+Do what the stop prints; no step needs an editor or a terminal:
+
+```bash
+workit git merge origin/main      # `workit git rebase` aborted and `pr merge` refused: both name this
+workit changelog check --fix      # mends the changelog and stages it
+workit git merge --continue       # checks it, and commits the merge
+```
+
+- While a merge or a rebase is stopped, `workit changelog check` compares a changelog that both sides
+  changed with those two sides, not with the release tags. `--fix` keeps each release as the side that
+  made it has it, and puts everything new under `## [Unreleased]`, a new wording of an entry that was
+  released meanwhile included. To correct the released entry itself, do it in a commit after the merge.
+- `workit git merge --continue` refuses while an entry stands in a release in which neither side has
+  it, while something a side has is missing, or while an entry is there more often than on either
+  side. It names the entry and the command. A changelog you mended by hand goes through when it is
+  right. Where both sides rewrote the same text, conflict markers stay for you to choose: keep one
+  side's words or write new ones.
+- `workit stack sync` stops with its rebase in progress. After `workit changelog check --fix --cwd
+  <worktree>`, as printed, run `workit stack sync` again: it goes on with the rebase, and refuses
+  while the changelog is not right, also when you ended the rebase with plain git.
+
+A changelog that only one side changed, or that merged without a stop, is not checked again.
 
 `workit fanout check` never reports a configured changelog path as out of a slice's scope: the
 lead writes that entry on each slice branch.
@@ -155,7 +175,7 @@ where it belongs and what mends it:
   say it in other words: a roll would refuse it too.
 - A version newer than the oldest release tag that has no tag, or whose tag has no changelog. It
   never passes unchecked: without tags, or with a release heading it cannot read (`## [1.0.0]` and
-  `## 1.0.0` are read), it fails and says so.
+  `## 1.0.0` are read, `## Version 1.0.0` is not), it fails and says so.
 
 A corrected entry passes: in one group, as many unknown entries as shipped ones that are gone. What
 follows an entry's first 100 characters is not compared, and an entry may move to another group or

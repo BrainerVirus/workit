@@ -86,7 +86,7 @@ const conflictedPaths = (cwd: string): string[] =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-/** A conflict: `conflicts` names the paths. The rebase was aborted, unless the caller asked for `stay`. */
+/** A conflict: `conflicts` names the paths. The rebase was aborted. */
 export type RebaseConflict = {
   ok: false;
   code: "failed";
@@ -95,14 +95,22 @@ export type RebaseConflict = {
   conflicts: string[];
 };
 
+/**
+ * The way on from a conflict that works in a shell without an editor: a merge,
+ * whose stop says what to do. `files` need a person; null when Workit mends
+ * what is left, a changelog.
+ */
+export const mergeInstead = (base: string, files: readonly string[] | null): string =>
+  `workit git merge ${base}  # where it stops: ${
+    files ? `resolve ${files.join(", ")}` : "workit changelog check --fix"
+  }, then workit git merge --continue`;
+
 /** Rebase the checked-out branch of `cwd` onto `onto` (default: the repo's default base). */
 export function rebaseOnto(
   cwd: string,
   env: NodeJS.ProcessEnv,
   onto: string | null,
   actor: LedgerActor = actorFromEnv(env),
-  /** Leave the rebase in progress where the changelog needs a person: its text is there to be mended. */
-  stay = false,
 ): ForgeResult<RebaseOutcome> | RebaseConflict {
   const progress = operationInProgress(cwd);
   if (progress) return inProgressFailure(progress.operation, "rebase");
@@ -159,14 +167,6 @@ export function rebaseOnto(
   if (!run.ok) {
     const conflicts = conflictedPaths(cwd);
     const stopped = operationInProgress(cwd) !== null;
-    if (stay && stopped && unsure.length && conflicts.length)
-      return {
-        ok: false,
-        code: "failed",
-        error: `rebase_conflict: ${branch} conflicts with ${base} (${short(baseSha)}) in ${conflicts.join(", ")}; the rebase is in progress\n${unsure.join("\n")}`,
-        unblock: `mend ${conflicts.join(", ")}, git add ${conflicts.join(" ")}, then git rebase --continue  # or git rebase --abort`,
-        conflicts,
-      };
     const aborted = stopped ? git(cwd, ["rebase", "--abort"]).ok : true;
     const restored = resolveRef(cwd, "HEAD") === previous && currentBranch(cwd) === branch;
     if (!aborted || !restored)
@@ -179,8 +179,8 @@ export function rebaseOnto(
       return {
         ok: false,
         code: "failed",
-        error: `rebase_conflict: ${branch} conflicts with ${base} (${short(baseSha)}) in ${conflicts.join(", ")}; the rebase was aborted and ${branch} is unchanged at ${short(previous)}${unsure.map((why) => `\n${why}`).join("")}`,
-        unblock: `merge ${base} into ${branch}, resolve ${conflicts.join(", ")} and push with workit git push; or rebase by hand and push with workit git push --force-with-lease`,
+        error: `rebase_conflict: ${branch} conflicts with ${base} (${short(baseSha)}) in ${conflicts.join(", ")}; the rebase was aborted and ${branch} is unchanged at ${short(previous)}${unsure.map(({ why }) => `\n${why}`).join("")}`,
+        unblock: mergeInstead(base, unsure.length === conflicts.length ? null : conflicts),
         conflicts,
       };
     return failure(
