@@ -24,7 +24,7 @@ only `workit requests` shows. A week of real use decides whether the rest (state
 9. **A filter for secrets, as a help.** A message that may hold one is neither read nor kept, only the fact that there was one (`talksOfSecret`): words for a password, a key or
    a pin in English, Spanish and Portuguese and near spellings of them, a number of 4 to 8 digits beside "code" or "pin", "user / value", twelve or more plain words in a
    row. So is a reply to an answer that asks for one (`asksForSecret`), and the message after one that was held back. The small model is told to answer nothing for
-   a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 11.
+   a message with a secret. **This is no guarantee**: no list knows every way to write a password. On this repository's 1,187 commit titles it holds back 10.
 10. **Undone is undone.** When the person takes a message back, what it asked goes, and what it changed or dropped is as it was. By the message's id, or on Claude Code, which tells none, by its words; never by its time.
 
 ## Not read
@@ -47,7 +47,8 @@ when, a bound, or that the last three readings failed.
 | `claude-agent` (OpenCode) | `haiku` |
 | any other | none: off, until `requestsModels` names one |
 
-On OpenCode the host must list the model for that provider. On Claude Code a session on a model that is not Anthropic's (a gateway) is not read.
+On OpenCode the host must list the model for that provider. A session on the default model names none: there the model of its last answer counts, and before one the host's default.
+A model that Workit has marked as out of its usage limit (`core/model-fallback.ts`) is not asked before its reset (`hooks/requests-ask.ts`); the messages wait, a day at most. On Claude Code a session on a model that is not Anthropic's (a gateway) is not read.
 
 ```json
 { "requests": "silent", "requestsModels": { "openai": "<a small model of that provider>" } }
@@ -63,8 +64,11 @@ On OpenCode the host must list the model for that provider. On Claude Code a ses
   open and 14 days after it is closed. A file has its end from the start and loses it only once the ledger has the open request, so a crash leaves none without one. The end is
   carried out in all repositories when a session starts, at each kept message, and by `workit gc`, `workit requests` and `workit doctor`; until then nothing shows it. When a repository is gone, its words go too.
 - **Erased**: `workit requests --forget` at once, in all repositories of this machine; `--forget <id>` the words of one request and of the messages it stood in; `requests: off` all
-  of it, at the next message or `workit requests`. Only a `config.json` that says `off` erases: with a damaged or missing one nothing is read and nothing is erased. A row whose words are gone reads "(erased)".
-- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds the usual forms and no more.
+  of it, at the next message or `workit requests`. Only a `config.json` that says `off` erases: with a damaged one nothing is read and nothing is erased.
+- **Without the key** nothing is read either, and what was kept stays until its end: messages and closed requests 14 days, open requests then too, 90 days after their last change. `workit requests`
+  says so. Where `<state>/requests` is a link, all is erased at its target, and `--forget` says when it could not. A row whose words are gone reads "(erased)".
+- Sent and kept are masked first, as needs you is (`redactProse`): tokens, passwords, keys, e-mail addresses, codes in links. That finds what looks like a secret and no more: the rule "in doubt hold back" is the filter's alone, since the mask is all of Workit's. On 40 neutral questions about keys, pins,
+  passwords and tokens the mask hides nothing (23 before) and on the 1,187 titles 6 (14 before); the filter holds back 32 and 10.
 - **Cost**: about 560 tokens in and 150 out per message, $0.00013 at the list price of Haiku 5.5 (36 readings, 2026-12-24); the person's plan or key pays it.
 - Bounds: 40 readings in an hour per session, 300 in a day per repository; the rest waits.
 

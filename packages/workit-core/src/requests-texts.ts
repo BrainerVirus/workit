@@ -2,7 +2,8 @@
 // has no erase, so it gets ids alone; the words are files for the user alone,
 // in one place for all repositories: `<state>/requests/<repository>/`. There
 //   <message>.txt    a message, for 14 days
-//   <item>.open      the words of an open request, for as long as it is open
+//   <item>.open      the words of an open request, for as long as it is open; once
+//                    config.json has no `requests` any more, 90 days without a change
 //   <item>.closed    of a closed one, for 14 days more
 //   <host>.unread    why the last session on a host is not read
 //   store            the repository's store: when that is gone, so are the words
@@ -10,10 +11,12 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { requestsSaid } from "./core/config";
 import { folderSlug, stateDir } from "./core/workit-paths.mjs";
 import { resolveStore } from "./store/paths";
 
 const KEEP_MS = 14 * 86_400_000;
+const UNSET_MS = 90 * 86_400_000;
 const [TEXT, OPEN, CLOSED, UNREAD] = [".txt", ".open", ".closed", ".unread"] as const;
 const STORE = "store";
 
@@ -52,11 +55,16 @@ const read = (file: string): string | null => {
   }
 };
 const remove = (file: string): void => fs.rmSync(file, { recursive: true, force: true });
+/** Removes a folder and what is in it, also where it is a link to one. */
+const removeDir = (dir: string): void => {
+  for (const name of names(dir)) remove(path.join(dir, name));
+  remove(dir);
+};
 /** Its 14 days begin now, by the clock of the ledger's rows. */
 const begin = (file: string): void => fs.utimesSync(file, new Date(), new Date());
-const isOver = (file: string): boolean => {
+const isOver = (file: string, after = KEEP_MS): boolean => {
   const stat = fs.statSync(file, { throwIfNoEntry: false });
-  return !stat || Date.now() - stat.mtimeMs > KEEP_MS;
+  return !stat || Date.now() - stat.mtimeMs > after;
 };
 
 const writeOwn = (file: string, text: string): void => {
@@ -74,9 +82,10 @@ const writeOwn = (file: string, text: string): void => {
  */
 export const endOld = (env: Env = process.env, { dryRun = false } = {}): number => {
   let ended = 0;
+  const unset = requestsSaid() === "unset";
   const end = (file: string, count = 1): void => {
     try {
-      if (!dryRun) remove(file);
+      if (!dryRun) removeDir(file);
       ended += count;
     } catch {
       // The next one tries again.
@@ -91,13 +100,13 @@ export const endOld = (env: Env = process.env, { dryRun = false } = {}): number 
     if (store && path.isAbsolute(store) ? !fs.existsSync(store) : isOver(dir))
       end(dir, files.length);
     else
-      for (const name of files)
+      for (const name of files) {
+        const file = path.join(dir, name);
+        const open = name.endsWith(OPEN);
+        if (name === STORE || name.endsWith(UNREAD) || (open && !unset)) continue;
         // Also what a crash left of a write.
-        if (
-          ![STORE, OPEN, UNREAD].some((ending) => name.endsWith(ending)) &&
-          isOver(path.join(dir, name))
-        )
-          end(path.join(dir, name));
+        if (isOver(file, open ? UNSET_MS : KEEP_MS)) end(file);
+      }
   }
   return ended;
 };
@@ -179,13 +188,33 @@ export const eraseRequest = (dir: string, item: string): void => {
   writeWords(dir, item, []);
 };
 
-/** Erases everything, of every repository on this machine; how many files with words there were. */
+/** A repository's folder, by its name: only those are Workit's behind a link. */
+const OWN = /-[0-9a-f]{12}$/u;
+const wordFiles = (root: string): string[] =>
+  names(root).flatMap((each) =>
+    names(path.join(root, each)).filter((name) =>
+      [TEXT, OPEN, CLOSED].some((ending) => name.endsWith(ending)),
+    ),
+  );
+
+/** How many files with words there are, of every repository on this machine. */
+export const wordsKept = (env: Env = process.env): number => wordFiles(rootOf(env)).length;
+
+/**
+ * Erases everything, of every repository on this machine; how many files with
+ * words there were. Also where the folder is a link: then at its target, and the
+ * link stays. Throws when something is left, or cannot be looked at.
+ */
 export const eraseAll = (env: Env = process.env): number => {
   const root = rootOf(env);
-  const count = names(root)
-    .flatMap((each) => names(path.join(root, each)))
-    .filter((name) => [TEXT, OPEN, CLOSED].some((ending) => name.endsWith(ending))).length;
-  remove(root);
+  const isLink = fs.lstatSync(root, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+  if (isLink && !fs.existsSync(root))
+    throw new Error(`not erased: ${root} is a link whose target cannot be reached`);
+  const count = wordsKept(env);
+  for (const each of names(root)) if (OWN.test(each)) removeDir(path.join(root, each));
+  if (!isLink) remove(root);
+  const left = wordsKept(env);
+  if (left) throw new Error(`not erased: ${left} files with words are left in ${root}`);
   return count;
 };
 

@@ -308,11 +308,11 @@ const HOOK_ENTRIES = [
 // #1369, #1371, #1373 and #1372 (2026-12-24, Bun 1.4.5) together take core run to 788,389 B. The ceiling is
 // core run plus 2 KiB.
 // What the person asks for is taken down (2026-12-24, Bun 1.4.5): only Claude Code's bundle has it
-// (hooks/requests.ts, for its mod), which takes that from 760,162 B to 779,287 B (+19,125 B). The ceiling is that
+// (hooks/requests.ts, for its mod), which takes that from 760,162 B to 781,504 B (+21,342 B). The ceiling is that
 // plus 2 KiB.
 // All five of 2026-12-24 (#1369, #1371, #1373, #1372, #1375; Bun 1.4.5) together take Claude Code's bundle,
-// now the largest, to 804,386 B and core run to 791,243 B. The ceiling is the largest plus 2 KiB.
-const BUDGET = 806_434;
+// now the largest, to 806,906 B and core run to 793,332 B. The ceiling is the largest plus 2 KiB.
+const BUDGET = 808_954;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

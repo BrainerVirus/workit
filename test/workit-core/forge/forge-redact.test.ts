@@ -574,6 +574,34 @@ describe("asksForSecret", () => {
 });
 
 describe("redactProse", () => {
+  test("Given a question or a sentence about keys, pins, passwords and tokens, Then no word of it is masked", () => {
+    for (const text of [
+      "API key: per user or per team?",
+      "Token: per user or per team?",
+      "Password: per user or per team?",
+      "Which API key format do you want?",
+      "Password hashing: bcrypt or argon2?",
+      "Pin the version of React?",
+      "Secret scanning: on for all repositories?",
+      "¿Contraseña obligatoria u opcional?",
+      "The API key page needs a title",
+      "The key handler ignores repeats",
+      "The password strength meter is wrong",
+    ])
+      expect(redactProse(text)).toBe(text);
+  });
+
+  test("Given what looks like a value behind the same words, Then it is masked, in a question too", () => {
+    for (const text of [
+      "API key: ab12cd34ef",
+      "Is the token ab12cd34ef still valid?",
+      "Should I use the password Hunter2x?",
+      "the pin is 4821",
+      "api_key: gatito",
+    ])
+      expect(redactProse(text), text).toContain("[REDACTED]");
+  });
+
   test("Given a colon after 'is', or another word for a password, Then the value is masked", () => {
     for (const text of [
       "the password is: gatito azul",

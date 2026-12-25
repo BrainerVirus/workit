@@ -1,12 +1,13 @@
 // Taking down what the person asks for on OpenCode V2 (docs/specs/requests.md):
 // one request beside the session, to the session's own provider, and no wait.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { createRequests, smallModelFor } from "@/packages/workit-opencode/src/v2/requests";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { readRequests, reviewRequests, whyNotRead } from "@/packages/workit-core/src/requests";
 
 const dirs: string[] = [];
@@ -26,6 +27,7 @@ beforeEach(() => {
   configure({ requests: "silent" });
 });
 afterEach(() => {
+  setSystemTime();
   for (const stop of stops.splice(0)) stop();
   if (saved === undefined) delete process.env.WORKIT_CONFIG;
   else process.env.WORKIT_CONFIG = saved;
@@ -253,6 +255,8 @@ const host = async (root: string, generate: Generate) => {
     time: {} as { viewed?: number },
     revert: undefined as { messageID: string } | undefined,
     messages: [] as unknown[],
+    model: OPUS as typeof OPUS | undefined,
+    standard: null as typeof OPUS | null,
   };
   let deliver: (event: unknown) => void = () => {};
   const on = (domain: string) => async (name: string, fn: (event: unknown) => void) => {
@@ -269,7 +273,7 @@ const host = async (root: string, generate: Generate) => {
     session: {
       get: async ({ sessionID }: { sessionID: string }) => ({
         id: sessionID,
-        model: OPUS,
+        model: session.model,
         time: session.time,
         revert: session.revert,
         location: { directory: root },
@@ -278,7 +282,10 @@ const host = async (root: string, generate: Generate) => {
       context: async () => session.messages,
       synthetic: async (message: unknown) => void sent.push(message),
     },
-    model: { list: async () => ({ data: MODELS }) },
+    model: {
+      list: async () => ({ data: MODELS }),
+      default: async () => ({ data: session.standard }),
+    },
     experimental: {
       generate: {
         text: async (input: { prompt: string; model: unknown }) => {
@@ -410,4 +417,43 @@ test("Given an undo that the host commits before the next message, Then its requ
   await until(() => words(root).length === 0);
   await prompt("add a footer", "msg_3");
   expect(words(root)).toEqual([]);
+});
+
+test("Given a session that names no model, Then the model of its last answer counts, and before one the host's default", async () => {
+  const root = repo();
+  const { asked, session, prompt } = await host(root, async () => 'Asked: "add a menu"');
+  session.time = { viewed: 1 };
+  session.model = undefined;
+  session.standard = OPUS;
+  await prompt("add a menu", "msg_1");
+  await until(() => asked.length === 1);
+  expect(asked[0].model).toEqual({ id: "claude-haiku-5-5", providerID: "anthropic" });
+  // Another provider answered since: its session is not read with Anthropic's model.
+  session.messages = [
+    {
+      ...said("msg_2", 2, "Done."),
+      model: { id: "gpt", providerID: "openai", variant: "default" },
+    },
+  ];
+  await prompt("add a footer", "msg_3");
+  await until(() => whyNotRead(root).length > 0);
+  expect(whyNotRead(root).join()).toContain("no small model is known for openai");
+  expect(asked).toHaveLength(1);
+});
+
+test("Given a small model out of its limit, Then it is not asked, the reason is said and the message is read after the reset", async () => {
+  const root = repo();
+  const { calls, typed } = boot(root, async () => "NONE");
+  const now = Date.now();
+  markExhausted("anthropic", new Date(now + 3_600_000), "5-hour limit");
+  await typed("ses_a", "add a menu", "msg_1");
+  expect(calls).toEqual([]);
+  expect(whyNotRead(root).join()).toContain("usage limit until");
+  setSystemTime(now + 2 * 3_600_000);
+  await typed("ses_a", "add a footer", "msg_2");
+  expect(calls.map(({ prompt }) => /<<<\n(.*)\n/u.exec(prompt)?.[1])).toEqual([
+    "add a menu",
+    "add a footer",
+  ]);
+  expect(whyNotRead(root)).toEqual([]);
 });

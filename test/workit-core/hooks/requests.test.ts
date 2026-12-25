@@ -42,7 +42,9 @@ import {
   reviewRequests,
   whyNotRead,
 } from "@/packages/workit-core/src/requests";
-import { endOld, eraseAll, wordsIn } from "@/packages/workit-core/src/requests-texts";
+import { endOld, eraseAll, wordsIn, wordsKept } from "@/packages/workit-core/src/requests-texts";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
+import { mayNotAsk } from "@/packages/workit-core/src/hooks/requests-ask";
 import { expectMod } from "@/packages/workit-core/src/hooks/requests-mod";
 
 const dirs: string[] = [];
@@ -694,3 +696,58 @@ test.skipIf(process.platform === "win32")(
     expect(requests(cwd).map(({ words }) => words)).toEqual(["add a menu"]);
   },
 );
+
+test("Given no key in the config, Then what was kept stays and says so, and an open request ends 90 days after its last change", () => {
+  const cwd = repo();
+  const start = Date.now();
+  setSystemTime(start);
+  says(cwd, "add a menu", 'Asked: "add a menu"');
+  configure({ requests: "silent" });
+  setSystemTime(start + 100 * DAY);
+  endOld();
+  // While it is on, an open request has no end.
+  expect(requests(cwd)[0].words).toBe("add a menu");
+  setSystemTime(start + 80 * DAY);
+  configure({});
+  endRequests();
+  endOld();
+  expect(requests(cwd)[0].words).toBe("add a menu");
+  expect(whyNotRead(cwd).join()).toMatch(
+    /off: .*what was kept stays until its end.*--forget erases it now/u,
+  );
+  setSystemTime(start + 91 * DAY);
+  // A config that cannot be read is not one without the key.
+  writeFileSync(path.join(process.env.WORKIT_CONFIG!, "config.json"), "{");
+  endOld();
+  expect(requests(cwd)[0].words).toBe("add a menu");
+  configure({});
+  endOld();
+  expect(requests(cwd)[0].words).toBe("(erased)");
+  expect(whyNotRead(cwd).join()).not.toContain("--forget");
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given the folder of the words is a link, Then all is erased at its target and nothing else there; a target out of reach is said",
+  () => {
+    const cwd = repo();
+    const [root, target] = [path.join(process.env.WORKIT_STATE_DIR!, "requests"), temp()];
+    writeFileSync(path.join(target, "notes.txt"), "not Workit's");
+    symlinkSync(target, root);
+    says(cwd, "add a menu", 'Asked: "add a menu"');
+    expect(wordsKept()).toBeGreaterThan(0);
+    expect(eraseAll()).toBeGreaterThan(0);
+    expect(readdirSync(target)).toEqual(["notes.txt"]);
+    rmSync(target, { recursive: true });
+    expect(() => eraseAll()).toThrow(/not erased: .* is a link whose target cannot be reached/u);
+  },
+);
+
+test("Given a model that Workit has marked as out of its limit, Then it may not be asked until the reset", () => {
+  expect(mayNotAsk("anthropic/claude-haiku-5-5", "opencode")).toBeNull();
+  markExhausted("anthropic", new Date(Date.now() + 3_600_000), "5-hour limit");
+  expect(mayNotAsk("anthropic/claude-haiku-5-5", "opencode")).toContain("usage limit until");
+  expect(mayNotAsk("claude-haiku-5-5", "claude_code")).toContain("usage limit until");
+  expect(mayNotAsk("openai/small", "opencode")).toBeNull();
+  setSystemTime(Date.now() + 2 * 3_600_000);
+  expect(mayNotAsk("claude-haiku-5-5", "claude_code")).toBeNull();
+});

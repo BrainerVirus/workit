@@ -129,7 +129,11 @@ const decodesToSecret = (blob: string): boolean => {
 };
 
 /** Mask secrets and strip terminal escapes. Works on whole (multi-line) text. */
-export function redactText(value: string): string {
+export function redactText(
+  value: string,
+  /** Leaves an assignment as it is: prose has ones that assign nothing ("Token: per user or per team?"). */
+  keeps: (lead: string, given: string, at: number, whole: string) => boolean = () => false,
+): string {
   let out = stripAnsi(value).replace(PRIVATE_KEY, "[REDACTED PRIVATE KEY]");
   out = out.replace(WEBHOOK, `$1/${R}`);
   out = out.replace(URL_USERINFO, `$1${R}@`);
@@ -151,8 +155,12 @@ export function redactText(value: string): string {
     return `${flag}${kept}${quote}${R}${closed ? quote : ""}`;
   });
   out = out.replace(QUERY_SECRET, `$1${R}`);
-  out = out.replace(ASSIGNMENT, (match, lead: string, scheme: string | undefined, secret: string) =>
-    secret.startsWith(R) ? match : `${lead}${scheme ?? ""}${R}`,
+  out = out.replace(
+    ASSIGNMENT,
+    (match, lead: string, scheme: string | undefined, secret: string, at: number, whole: string) =>
+      secret.startsWith(R) || (!scheme && keeps(lead, secret, at, whole))
+        ? match
+        : `${lead}${scheme ?? ""}${R}`,
   );
   return out
     .split("\n")
@@ -275,7 +283,7 @@ const SECRET_WORD =
   "(?:passwords?|passwd|passphrase|passcode|pwd|pw|contraseñas?|contrasenas?|clave|senhas?|tokens?|secrets?|(?:api|access|private|license|licence)[ _-]?keys?|key|otp|pin)";
 /** Words that follow "password" in a sentence about one. */
 const ABOUT =
-  "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em)";
+  "(?:for|of|on|in|at|to|from|with|by|and|or|if|so|as|is|are|was|be|has|have|will|can|should|must|the|a|an|this|that|it|its|you|we|i|now|today|again|before|after|when|until|once|first|here|there|too|only|not|expires?|expired|rotation|reset|change|changes|file|files|field|page|manager|policy|store|prompt|budget|limit|count|decision|question|point|name|names|value|values|pair|part|scope|de|del|para|en|y|o|es|está|que|se|con|hoy|ahora|antes|após|do|da|em|per|or|each|every|format|type|kind|length|size|strength|hash|hashing|hashes|rules?|form|input|hint|screen|login|generator|recovery|storage|owner|users?|teams?|ids?|usage|refresh|auth|bindings?|presses|entry|entries|required|optional|missing|invalid|valid|por|cada|ou|u)";
 const SECRET_SAID = new RegExp(
   String.raw`(?<![\p{L}\w-])(${SECRET_WORD}(?:[^\S\n]+(?:is|es|é|to|a|now))?(?:[^\S\n]*[:=][^\S\n]*|[^\S\n]+)["'\x60]?)(?!${ABOUT}(?![\p{L}\w!@$%^&*]))(?!\[REDACTED)([\p{L}\w!@$%^&*+/=-][^\s"'\x60,;)]*)`,
   "giu",
@@ -306,13 +314,56 @@ export const redactDeep = <Value>(value: Value): Value => {
   ) as Value;
 };
 
-/** redactText for an agent's sentences: also addresses, codes in links and the word after "password". */
+const FAMILY = new RegExp(String.raw`(?<![\p{L}\w])(?:${PASSPHRASE}|pass)(?![\p{L}\w])`, "iu");
+/** A word of a sentence: no digit, no sign and no capital inside, and not long. */
+const PLAIN = /^["'\x60]?\p{L}\p{Ll}{0,18}["'\x60]?[?.!:]*$/u;
+/** Whether the sentence that goes on at `at` asks something. */
+const isAsked = (whole: string, at: number): boolean =>
+  /^[^\n]*?(?:\?|[.!](?=\s|$)|$)/mu.exec(whole.slice(at))?.[0].endsWith("?") === true;
+/** "use token abcdef": the word is what to use. */
+const HANDED =
+  /(?<!\p{L})(?:use|using|enter|type|paste|with|usa|con|ingresa)[^\S\n]+(?:the[^\S\n]+|my[^\S\n]+|el[^\S\n]+|la[^\S\n]+)?$/iu;
+
+/**
+ * Whether `given`, after `lead`, is only the next word of a sentence. What looks
+ * like a secret never is. A plain word is one after "password", unless that is
+ * in a question; after "key", "token", "pin" it is none, unless it is handed over.
+ */
+const isNextWord = (lead: string, given: string, at: number, whole: string): boolean => {
+  if (!PLAIN.test(given)) return false;
+  if (isAsked(whole, at)) return true;
+  // `api_key: abc` is a line of a file, "API key: per user" is not.
+  return (
+    !FAMILY.test(lead) &&
+    !/[_.-]/u.test(lead) &&
+    !HANDED.test(whole.slice(Math.max(0, at - 40), at))
+  );
+};
+
+/**
+ * redactText for an agent's sentences: also addresses, codes in links and what
+ * looks like the value after "password" or "key". What must not be kept in doubt
+ * asks `talksOfSecret` instead.
+ */
 export const redactProse = (value: string): string =>
-  redactText(value.replace(PASSPHRASE_LINE, `$1${R}`))
+  redactText(
+    value.replace(PASSPHRASE_LINE, (all, lead: string, at: number, whole: string) =>
+      isAsked(whole, at) &&
+      all
+        .slice(lead.length)
+        .split(/\s+/u)
+        .every((word) => PLAIN.test(word.replace(/[,;]$/u, "")))
+        ? all
+        : `${lead}${R}`,
+    ),
+    isNextWord,
+  )
     .replace(USER_SECRET, `$1${R}`)
     .replace(EMAIL, "[e-mail]")
     .replace(LINK, maskLink)
-    .replace(SECRET_SAID, (_all, lead: string) => `${lead}${R}`)
+    .replace(SECRET_SAID, (all, lead: string, given: string, at: number, whole: string) =>
+      isNextWord(lead, given, at, whole) ? all : `${lead}${R}`,
+    )
     .replace(PASSWORD_LIKE, R);
 
 /** What only a secret is called, in three languages. */

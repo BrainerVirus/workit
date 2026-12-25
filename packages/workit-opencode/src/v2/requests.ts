@@ -4,6 +4,7 @@
 import {
   endRequests,
   markUnread,
+  mayNotAsk,
   nextRequestReading,
   noteRequestMessage,
   REQUEST_TIMEOUT_MS,
@@ -126,6 +127,9 @@ export const createRequests = (
       if (noted) answers.set(noted, answer);
     }
     for (let nth = 0; answers.size && nth < MAX_READINGS; nth++) {
+      const { providerID, id } = small.model;
+      const out = mayNotAsk(`${providerID}/${id}`, "opencode");
+      if (out) return markUnread(input, out);
       const next = nextRequestReading(input, answers);
       if (!next) return;
       const result = await ask(`${next.system}\n\n${next.prompt}`, small.model);
