@@ -18,6 +18,19 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 
 ![The panel in OpenCode Desktop, with made-up work: two questions, each with a recommendation and the buttons Agree and Reply](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel.webp)
 
+### Fixed
+
+- `workit requests` reads a message also when the words it takes down have a hyphen ("re-sort the to-do list"): until now such a reading ended without a trace, and the message waited. Whatever stops a reading now leaves its reason in `workit requests` and `workit doctor` within a minute, and on OpenCode one that ended without a result is tried again by itself (#1393)
+- `workit doctor` no longer fails in a folder outside git, such as your home folder right after an upgrade: that it matches no workspace is an `info` line there. Workspaces inside one another, where the narrower one wins on purpose, are listed only inside a workspace; two that tie are still named everywhere (#1390)
+- With `models.whenUsedUp: off` Workit advises no other model, on any host: the notes to the agent, `workit models show` and `workit doctor` say in Workit's own words which limit is reached, until when, and `workit models clear`, without the host's sentence. `/workit-next-model` says that it is switched off when you named no second model. One that you named for a role is still used (#1390)
+- When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
+
+## [4.2.0] - 2026-12-25
+
+Leave your agent alone for an hour, and see in one look what needs you, what goes on and what is new. OpenCode Desktop shows it in a panel with tabs above the message box, Claude Code in a band above the prompt. A question is listed once, and Workit keeps it until it is settled. After this update OpenCode asks once more to enable the panel.
+
+![The panel in OpenCode Desktop, with made-up work: two questions, each with a recommendation and the buttons Agree and Reply](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel.webp)
+
 ### Added
 
 - The catch-up panel in OpenCode Desktop has tabs right above the message box: **Needs you**, **Now** and **What's new**. **Agree** puts a question with its recommended answer into your message, **Reply** opens any point for your own words, and nothing is sent before you send it. A point links to its pull request, or to the release that brought it
@@ -41,7 +54,6 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 
 ### Fixed
 
-- `workit requests` reads a message also when the words it takes down have a hyphen ("re-sort the to-do list"): until now such a reading ended without a trace, and the message waited. Whatever stops a reading now leaves its reason in `workit requests` and `workit doctor` within a minute, and on OpenCode one that ended without a result is tried again by itself (#1393)
 - **Windows:** `init`, `install`, `upgrade`, `doctor` and `uninstall` work with Claude Code, Codex and OpenCode from npm. The `workit upgrade` of 4.1.0 and older cannot start npm there: run `npx -y @workit-dev/cli@latest upgrade --yes` once, then see [the old npm copy](docs/guides/install.md#on-windows-from-410-or-older)
 - `init` and `workit install` set up a Codex that was never started, on every system
 - `workit upgrade` removes an older npm copy of the command, after your yes, only when the new one runs and its folder is on PATH
@@ -60,9 +72,6 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 - The agent hears less twice: each open question once after a compaction, a usage limit once and not with each spawn, and on OpenCode the note about a spawn's model once in `claude-agent` sessions
 - `workit uninstall` shows all its choices at once: the last one, the CLI itself, was hidden
 - A heavy check on a machine with one core, or pinned to one, gets that core instead of 1% of it, and one whose systemd scope name is taken starts under another name
-- `workit doctor` no longer fails in a folder outside git, such as your home folder right after an upgrade: that it matches no workspace is an `info` line there. Workspaces inside one another, where the narrower one wins on purpose, are listed only inside a workspace; two that tie are still named everywhere (#1390)
-- With `models.whenUsedUp: off` Workit advises no other model, on any host: the notes to the agent, `workit models show` and `workit doctor` say in Workit's own words which limit is reached, until when, and `workit models clear`, without the host's sentence. `/workit-next-model` says that it is switched off when you named no second model. One that you named for a role is still used (#1390)
-- When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
 
 ## [4.1.0] - 2026-12-24
 
@@ -2542,7 +2551,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...HEAD
+[4.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...workit-dev-v4.2.0
 [4.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...workit-dev-v4.1.0
 [4.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...workit-dev-v4.0.0
 [3.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.2.1...workit-dev-v3.3.0
