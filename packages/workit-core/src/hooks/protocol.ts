@@ -73,6 +73,8 @@ export type HookEvent =
       agentType: string | null;
       lastMessage: string | null;
       stopHookActive: boolean;
+      /** The host says that an error ended the run, and that `lastMessage` is that error. */
+      isFailure?: boolean;
     }
   | { kind: "prompt.submit"; prompt: string; source: string | null }
   /** `isAsked`: the request has our lines already. */

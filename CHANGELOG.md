@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A helper that died no longer goes unnoticed: the catch-up and the panel's **Now** show its title and why it stopped, until it is started again, another helper takes its branch, or the branch has landed. One that you or the agent stopped does not show, nor one that a usage limit ended, which is told already. On OpenCode and Claude Code; Codex does not say how a helper ended (#1387)
+
 ### Fixed
 
 - `workit requests` and `workit doctor` name only a reason that still holds: a message that expired, was read or was taken back is no longer said to be tried again, one that a slow small model is reading is "being read", and a used-up limit is named only until it ends. With a ledger that can be read but not written (a full disk) the small model is asked no more often than the bounds allow, and the reason says so; once OpenCode unloads the plugin nothing more is read, what you typed until then is kept, and where that is not possible the reason says so (#1397)

@@ -431,9 +431,10 @@ const sections = (
       full,
     ),
     section("failed", "failed", () =>
-      state.trouble.map(
-        (item) =>
-          `${item.kind === "ci" ? `ci of #${item.pr}` : `${item.kind} ${item.name}`}${on(item.branch)}${sha(item.head)} ${age(item.at, now)} ago (row ${item.id})`,
+      state.trouble.map((item) =>
+        item.kind === "helper"
+          ? `helper ${item.name} "${cut(item.title)}"${on(item.branch)} ${age(item.at, now)} ago: ${cut(item.reason ?? "")} (nobody took it up yet)`
+          : `${item.kind === "ci" ? `ci of #${item.pr}` : `${item.kind} ${item.name}`}${on(item.branch)}${sha(item.head)} ${age(item.at, now)} ago (row ${item.id})`,
       ),
     ),
     section(

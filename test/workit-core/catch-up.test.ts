@@ -515,6 +515,99 @@ test("Given trouble of a branch, When it is merged, closed or gone, or the same 
   expect(stateOf(gone).trouble).toEqual([]);
 });
 
+const helperFailed = (ago: number, helper: string, extra: Partial<Row> = {}): Row => ({
+  type: "helper.failed",
+  ago,
+  helper,
+  title: "Fix the sail",
+  reason: "Provider returned 500",
+  head: null,
+  ...extra,
+});
+const takenUp = (ago: number, ...helpers: string[]): Row => ({
+  type: "helper.taken_up",
+  ago,
+  helpers,
+});
+
+test("Given a helper whose run failed, Then the person and the agent read its title and why, until it is taken up", () => {
+  const place = repo([helperFailed(20 * MINUTE, "ses_a")]);
+  for (const view of [{ session: LEAD }, {}]) {
+    const state = stateOf(place, view);
+    expect(person(state)).toContain(
+      "Trouble    Fix the sail: the helper stopped with an error: Provider returned 500 · nothing is running on it",
+    );
+    expect(person(state, undefined, "es")).toContain(
+      "Fix the sail: el agente de apoyo se detuvo por un error: Provider returned 500",
+    );
+    expect(recapLines(state).join("\n")).toContain(
+      'helper ses_a "Fix the sail" 20m ago: Provider returned 500 (nobody took it up yet)',
+    );
+    const now = personTabs(place.root, state, { locale: "en" })?.tabs.find(
+      ({ id }) => id === "now",
+    );
+    expect(now?.items).toMatchObject([
+      {
+        sign: "bad",
+        text: "Fix the sail",
+        note: "The helper stopped with an error: Provider returned 500 · nothing is running on it",
+      },
+    ]);
+  }
+  const names = (...rows: Row[]) =>
+    stateOf(repo(rows)).trouble.map(({ kind, name }) => `${kind} ${name}`);
+  const failed = helperFailed(HOUR, "ses_a");
+  // One row for each helper, however often it fails.
+  expect(names(failed, helperFailed(MINUTE, "ses_a"), helperFailed(30 * MINUTE, "ses_b"))).toEqual([
+    "helper ses_a",
+    "helper ses_b",
+  ]);
+  expect(names(failed, takenUp(MINUTE, "ses_a"))).toEqual([]);
+  expect(names(failed, takenUp(MINUTE, "ses_b"))).toEqual(["helper ses_a"]);
+  expect(names(failed, takenUp(30 * MINUTE, "ses_a"), helperFailed(MINUTE, "ses_a"))).toEqual([
+    "helper ses_a",
+  ]);
+  // Another lead's helper is not this one's.
+  const other = repo([helperFailed(HOUR, "ses_a", { session: "s-other" })]);
+  expect(stateOf(other, { session: LEAD }).trouble).toEqual([]);
+});
+
+test("Given a failed helper with a branch, When the branch lands, is closed or gone, Then it is over; and never red for more than three days", () => {
+  const branch = "fix/a";
+  // The verdict makes the branch in the repository.
+  const failed = [verdict(2 * HOUR, "verified", branch), helperFailed(HOUR, "ses_a", { branch })];
+  const kinds = (...rows: Row[]) =>
+    stateOf(repo([...failed, ...rows])).trouble.map((one) => one.kind);
+  expect(kinds()).toEqual(["helper"]);
+  expect(kinds({ ...merge(MINUTE, 5, "fix: a"), branch })).toEqual([]);
+  expect(kinds({ type: "pr.status", ago: MINUTE, branch, pr: 5, state: "closed" })).toEqual([]);
+  expect(kinds({ type: "fanout.worktree.released", ago: MINUTE, branch })).toEqual([]);
+  expect(stateOf(repo([helperFailed(HOUR, "ses_a", { branch: "fix/gone" })])).trouble).toEqual([]);
+  const old = (days: number) =>
+    stateOf(repo([seen(6 * 24 * HOUR), helperFailed(days * 24 * HOUR, "ses_a")])).trouble.length;
+  expect([old(2.9), old(3.1)]).toEqual([1, 0]);
+});
+
+test("Given a helper that failed in its worktree, Then its piece no longer runs, until somebody has a step there again", () => {
+  const branch = "fix/a";
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-catch-up-tree-"));
+  dirs.push(dir);
+  const rows: Row[] = [
+    verdict(3 * HOUR, "verified", branch),
+    { type: "fanout.worktree.created", ago: 20 * MINUTE, branch, slice: "a", path: dir },
+    { type: "commit.recorded", ago: 10 * MINUTE, branch, subject: "a" },
+  ];
+  const look = (...more: Row[]) => {
+    const { running, trouble } = stateOf(repo([...rows, ...more]));
+    return { running: running.length, inHand: trouble.map((one) => one.inHand) };
+  };
+  const failed = helperFailed(5 * MINUTE, "ses_a", { branch });
+  expect(look()).toEqual({ running: 1, inHand: [] });
+  expect(look(failed)).toEqual({ running: 0, inHand: [false] });
+  const commit = { type: "commit.recorded", ago: MINUTE, branch, subject: "b" };
+  expect(look(failed, commit)).toEqual({ running: 1, inHand: [true] });
+});
+
 test("Given a helper's piece with a check that runs, Then the person reads one line for it, the one that says what runs; the agent has all", () => {
   const place = repo([]);
   const state = stateOf(place);

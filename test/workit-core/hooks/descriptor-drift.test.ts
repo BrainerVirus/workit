@@ -66,6 +66,9 @@ const HOSTS: Array<{
   },
 ];
 
+/** A second hook of an event: a subagent that an API error ends sends `StopFailure` in place of `SubagentStop`. */
+const ALSO = new Map([["SubagentStop", "StopFailure"]]);
+
 /** The registered hook a native name refers to: OpenCode qualifies subagent uses with a suffix. */
 const hookOf = (native: string) => native.replace(/ subagent$/, "");
 
@@ -81,6 +84,7 @@ test("every host descriptor marks native exactly the events workit registers on 
       );
       if (!usable || event.native === null) continue;
       mapped.add(hookOf(event.native));
+      mapped.add(ALSO.get(event.native) ?? event.native);
       expect(
         registered.has(hookOf(event.native)),
         `${descriptor.host} ${kind} → ${event.native} is not registered`,

@@ -46,6 +46,7 @@ type ClaudeHookEvent =
   | "PostToolUse"
   | "SubagentStart"
   | "SubagentStop"
+  | "StopFailure"
   | "PreCompact"
   | "PostCompact"
   | "Stop";
@@ -71,7 +72,8 @@ export const CLAUDE_CODE_DESCRIPTOR: HostDescriptor = {
     // SubagentStart output is additionalContext only: it cannot block or bind.
     "subagent.start": { support: "native", native: "SubagentStart" },
     "prompt.submit": { support: "native", native: "UserPromptSubmit" },
-    // SubagentStop is never blocked: the launcher answers it itself.
+    // SubagentStop is never blocked: the launcher answers it itself. A subagent
+    // that an API error ends sends StopFailure in its place (live on 2.1.358).
     "subagent.stop": { support: "native", native: "SubagentStop" },
     // Its stdout goes into the compaction request as it is, JSON included;
     // SessionStart source=compact runs before PostCompact (claude 2.1.357).
@@ -173,6 +175,7 @@ const EVENTS: Record<ClaudeHookEvent, HookEventKind> = {
   PostToolUse: "shell.post",
   SubagentStart: "subagent.start",
   SubagentStop: "subagent.stop",
+  StopFailure: "subagent.stop",
   PreCompact: "compact.pre",
   PostCompact: "compact.post",
   Stop: "stop",
@@ -327,6 +330,20 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
           stopHookActive: value.stop_hook_active === true,
         },
       };
+    case "StopFailure":
+      return nonEmpty(value.agent_id)
+        ? {
+            ok: true,
+            event: {
+              kind: "subagent.stop",
+              agentId: value.agent_id,
+              agentType: optionalText(value.agent_type),
+              lastMessage: optionalText(value.last_assistant_message) ?? optionalText(value.error),
+              stopHookActive: false,
+              isFailure: true,
+            },
+          }
+        : { ok: false, error: "only a subagent's StopFailure is mapped" };
     case "PreCompact":
       return {
         ok: true,

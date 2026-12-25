@@ -91,6 +91,7 @@ test("hooks.json registers the designed events through the exec-form launcher, n
     // PreCompact asks the summary for the lines worth keeping, PostCompact saves them.
     // PostToolUse records raw git commits for the session; Stop continues a
     // turn once on an unmet obligation; SubagentStop is never blocked.
+    // StopFailure says that an API error ended a subagent.
     // SessionEnd stops the ended session's background processes (#328).
     [
       "PostCompact",
@@ -100,6 +101,7 @@ test("hooks.json registers the designed events through the exec-form launcher, n
       "SessionEnd",
       "SessionStart",
       "Stop",
+      "StopFailure",
       "SubagentStart",
       "SubagentStop",
       "UserPromptSubmit",
