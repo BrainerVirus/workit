@@ -3,15 +3,15 @@
 // goes on now and what is new. From the same state as the text, in whole
 // sentences of the person's language, so that the panel's files hold no words.
 import type { CatchUp } from "./catch-up";
-import { readTitle } from "./catch-up-done";
+import { pieceName, readTitle } from "./catch-up-done";
 import { readLinks, type Links, type PrFact } from "./catch-up-links";
 import {
   headLine,
-  hiddenLine,
   piecesOf,
   plain,
   runningWords,
   troubleWords,
+  unseenLine,
   underRow,
   versionOf,
   wordingsOf,
@@ -251,6 +251,10 @@ const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.s
 const prState = ({ state, checks }: PrFact, own: TabWords): string =>
   own.prState[state === "open" && checks ? checks : state] ?? own.prState[state];
 
+/** A branch in words; a slice or an issue as it is. */
+const pieceWords = (piece: string): string =>
+  piece.includes("/") ? (pieceName(piece) ?? piece) : piece;
+
 const prLink = (pr: number | null, { links, own }: Context): { link?: PanelLink } => {
   const found = pr === null ? null : links.pr(pr);
   if (!found) return {};
@@ -286,7 +290,7 @@ const needsItems = ({ state, words, own, letters }: Context): PanelItem[] => {
     const same = row.every((each) => adviceOf(each) === advice) ? row.slice(1) : [];
     const note = [
       advice,
-      piece && words.blocks(plain(piece, letters)),
+      piece && words.blocks(plain(pieceWords(piece), letters)),
       via === "text" && own.guess,
       under,
     ].filter(Boolean);
@@ -527,11 +531,9 @@ export const personTabs = (
       items: [...upTo(all, max, words), ...after],
       roll: rolled(all, MAX_ROLL[id]),
     });
-    const hidden = hiddenLine(state, words).map((text): PanelItem => ({
-      id: "hidden",
-      sign: "none",
-      text,
-    }));
+    // No command and no id in what the person reads here: those are for the agent.
+    const unseen = unseenLine(state, words);
+    const hidden: PanelItem[] = unseen ? [{ id: "hidden", sign: "none", text: unseen }] : [];
     const { away } = state;
     const data: PersonTabs = {
       title: headLine(state, words) ?? own.asOf(clockOf(state.now)),

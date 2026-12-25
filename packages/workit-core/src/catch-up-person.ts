@@ -144,14 +144,19 @@ export const returnLine = (state: CatchUp, words: Words): string => {
   return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
 };
 
-/** How many asks are not shown, and how to see them. */
-export const hiddenLine = (
+/** How many asks are not shown; empty for none. */
+export const unseenLine = (
   { expired, settled }: Pick<CatchUp, "expired" | "settled">,
   words: Words,
-): string[] => {
+): string => {
   const guesses = expired.filter((ask) => !ask.answered).length;
-  const answered = expired.length - guesses + settled.length;
-  return answered || guesses ? [words.hidden(answered, guesses)] : [];
+  return words.unseen(expired.length - guesses + settled.length, guesses);
+};
+
+/** The same, and how to see them. */
+const hiddenLine = (state: Pick<CatchUp, "expired" | "settled">, words: Words): string[] => {
+  const unseen = unseenLine(state, words);
+  return unseen ? [words.hidden(unseen)] : [];
 };
 
 /** What a check looks at, never its name. */

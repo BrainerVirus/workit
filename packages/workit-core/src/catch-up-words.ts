@@ -54,11 +54,13 @@ const en = {
   nothing: "nothing",
   nothingNew: "nothing new",
   recommend: (text: string) => `I recommend: ${text}`,
-  hidden: (answered: number, guesses: number) =>
-    `${[
+  /** What is not shown; `hidden` adds how to see it, where a command can be typed. */
+  unseen: (answered: number, guesses: number) =>
+    [
       ...(answered ? [`${answered} probably answered`] : []),
       ...(guesses ? [`${guesses} older ${guesses === 1 ? "guess" : "guesses"}`] : []),
-    ].join(" and ")} hidden: workit catch-up --expired`,
+    ].join(" and "),
+  hidden: (unseen: string) => `${unseen} hidden: workit catch-up --expired`,
   more: (count: number) => `${count} more`,
   allNew: "all new (+)",
   someNew: (count: number) => `${count} new (+)`,
@@ -131,13 +133,14 @@ const es: Words = {
   nothing: "nada",
   nothingNew: "nada nuevo",
   recommend: (text) => `Recomiendo: ${text}`,
-  hidden: (answered, guesses) =>
-    `Sin mostrar: ${[
+  unseen: (answered, guesses) =>
+    [
       ...(answered
         ? [`${answered} ya ${answered === 1 ? "respondida" : "respondidas"}, al parecer`]
         : []),
       ...(guesses ? [`${guesses} ${guesses === 1 ? "duda anterior" : "dudas anteriores"}`] : []),
-    ].join("; ")}: workit catch-up --expired`,
+    ].join("; "),
+  hidden: (unseen) => `Sin mostrar: ${unseen}: workit catch-up --expired`,
   more: (count) => `${count} más`,
   allNew: "todo nuevo (+)",
   someNew: (count) => `${count} ${count === 1 ? "nuevo" : "nuevos"} (+)`,
@@ -212,15 +215,16 @@ const pt: Words = {
   nothing: "nada",
   nothingNew: "nada novo",
   recommend: (text) => `Recomendo: ${text}`,
-  hidden: (answered, guesses) =>
-    `Sem mostrar: ${[
+  unseen: (answered, guesses) =>
+    [
       ...(answered
         ? [`${answered} já ${answered === 1 ? "respondida" : "respondidas"}, ao que parece`]
         : []),
       ...(guesses
         ? [`${guesses} ${guesses === 1 ? "dúvida anterior" : "dúvidas anteriores"}`]
         : []),
-    ].join("; ")}: workit catch-up --expired`,
+    ].join("; "),
+  hidden: (unseen) => `Sem mostrar: ${unseen}: workit catch-up --expired`,
   more: (count) => `mais ${count}`,
   allNew: "tudo novo (+)",
   someNew: (count) => `${count} ${count === 1 ? "novo" : "novos"} (+)`,

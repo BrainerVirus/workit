@@ -352,6 +352,38 @@ test("Given two questions in one row, Then Agree names the one whose recommendat
   );
 });
 
+test("Given hidden questions, one that blocks a branch, and what can be undone or dropped, Then nothing that the person reads has an id, a command or a path", () => {
+  const ask = { ...FULL.needsYou[0], piece: "feature/the-new-panel" };
+  const expired = [{ ...ask, answered: true }, ask];
+  const lines = {
+    en: "1 probably answered and 1 older guess",
+    es: "1 ya respondida, al parecer; 1 duda anterior",
+    pt: "1 já respondida, ao que parece; 1 dúvida anterior",
+  };
+  for (const [locale, line] of Object.entries(lines)) {
+    const options = { locale, requests: REQUESTS };
+    const { tabs, title, away } = tabsOf({ needsYou: [ask], expired }, options);
+    expect(tabs[0].items.at(-1)!.text).toBe(line);
+    expect(tabs[0].items[0].note).toContain(" the new panel");
+    const read = tabs.flatMap(({ items, roll, name, none, more = "" }) => [
+      name,
+      none,
+      more,
+      ...roll.map(({ text }) => text),
+      ...items.flatMap(({ text, note = "", meta = "", link, acts = [] }) => [
+        text,
+        note,
+        meta,
+        link?.label ?? "",
+        link?.help ?? "",
+        ...acts.map(({ label, card = "" }) => `${label} ${card}`),
+      ]),
+    ]);
+    for (const text of [title, away, ...read])
+      expect(text, locale).not.toMatch(/workit|--\w|git |ledger|[0-9a-f]{6}|\w\/\w/iu);
+  }
+});
+
 test("Given Spanish or Portuguese, Then no word of the panel is English", () => {
   const english = JSON.stringify(tabsOf({}, { requests: REQUESTS })).match(
     /Needs you|Your requests|Now|What’s new|Agree\b|Undo\b|Drop\b|Opens|In review|Not started/gu,

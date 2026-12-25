@@ -1011,12 +1011,13 @@ test("Given an answered item that a list left out, When the state is shown, Then
     { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
   ]);
   const state = stateOf(place, { session: LEAD });
-  const line = "1 probably answered and 1 older guess hidden: workit catch-up --expired";
+  const unseen = "1 probably answered and 1 older guess";
+  const line = `${unseen} hidden: workit catch-up --expired`;
   const [needs] = personTabs(place.root, state, { locale: "en" })!.tabs;
   expect(needs.count).toBe("1");
   expect(needs.items.map(({ text }) => text)).toEqual([
     "Run git add . and approve git show abc1234",
-    line,
+    unseen,
   ]);
   const text = person(state);
   expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
