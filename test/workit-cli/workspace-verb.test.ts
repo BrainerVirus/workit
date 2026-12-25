@@ -14,6 +14,7 @@ import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { resolveAutonomy } from "@/packages/workit-core/src/autonomy";
 import { sealDigest, sealProjection } from "@/packages/workit-core/src/core/grant-seal";
+import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { run as runModels } from "@/packages/workit-cli/src/verbs/models";
@@ -240,17 +241,33 @@ test("add refuses a duplicate name and an unknown parent", async () => {
 test("doctor reports overlapping globs and which entry wins", async () => {
   await run(["add", "kit", "--glob", `${root}/work/libs/kit/**`]);
   await run(["add", "twin", "--glob", `${root}/work/*`]);
-  const check = runDoctor({
-    cwd: root,
-    home: configHome.home,
-    configDir: configHome.configDir,
-    stateDir: path.join(root, "state"),
-    env: { ...process.env, WORKIT_CONFIG: configHome.configDir },
-  }).checks.find((item) => item.id === "workspace_mismatch");
-  expect(check?.detail).toContain(`overlap: kit inside work, kit wins at ${root}/work/libs/kit`);
+  const checkAt = (cwd: string) =>
+    runDoctor({
+      cwd,
+      home: configHome.home,
+      configDir: configHome.configDir,
+      stateDir: path.join(root, "state"),
+      env: { ...process.env, WORKIT_CONFIG: configHome.configDir },
+    }).checks.find((item) => item.id === "workspace_mismatch");
+  const wins = `overlap: kit inside work, kit wins at ${root}/work/libs/kit`;
   // `work/**` and `work/*` share one literal segment count: a tie.
-  expect(check?.detail).toContain(`overlap: twin and work tie at ${root}/work (ambiguous)`);
-  expect(check?.status).toBe("fail");
+  const tie = `overlap: twin and work tie at ${root}/work (ambiguous)`;
+  const inside = checkAt(path.join(root, "work", "libs", "kit"));
+  expect(inside?.status).toBe("warn");
+  expect(inside?.detail).toContain(wins);
+  expect(inside?.detail).toContain(tie);
+  // In a repository of no workspace: the entry that wins is no part of the failure.
+  expect(
+    spawnSync("git", ["init", "-q", root], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 20_000,
+    }).status,
+  ).toBe(0);
+  forgetGitDirs();
+  const outside = checkAt(root);
+  expect(outside?.status).toBe("fail");
+  expect(outside?.detail).toContain(tie);
+  expect(outside?.detail).not.toContain(wins);
 });
 
 const grantsAt = (...parts: string[]) => {

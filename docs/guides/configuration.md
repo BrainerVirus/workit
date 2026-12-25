@@ -839,7 +839,9 @@ its limit:
   limit it goes on with the next model of `models.lead` that has room, without a
   failed run, and in a pause after the reset it comes back. One line tells you of
   each step. When you change the model yourself, it stays until the next limit.
-- `off`: nothing.
+- `off`: nothing. On every host, no note, `workit models show` or `workit doctor`
+  then advises another model: they name the limit, its reset and
+  `workit models clear`. A second model that you named for a role is still used.
 
 ```bash
 workit workspace set --global models.whenUsedUp=auto
@@ -856,7 +858,7 @@ itself ([smart-breaks.md](../specs/smart-breaks.md#before-a-usage-limit)).
 
 On the other hosts Workit cannot switch a running session's own model: a lead
 whose provider is exhausted gets a one-line notice naming the next `models.lead`
-model to switch to. On OpenCode with `ask` or `off`, a
+model to switch to, and none with `off`. On OpenCode with `ask`, a
 lead that hit the limit itself gets it only when the limit is hit again: its next
 turn may show that it was lifted. `workit models show`
 lists the exhausted providers and their resets. The note on a spawn names the

@@ -39,6 +39,7 @@ import {
   promptKey,
   providerOf,
   untilText,
+  withoutAdvice,
   type Mark,
 } from "./model-fallback";
 import { hostFamily, modelSources } from "./workspaces";
@@ -250,15 +251,19 @@ export const resolveAvailableRoleModel = (
 ): AvailableRoleModel | null =>
   firstAvailable(resolveRoleModels(cwd, selector, host, dir), host, now);
 
-/** Why a role runs on a fallback (or on an exhausted primary), for notes; null when it does not. */
-export const fallbackText = (chosen: AvailableRoleModel): string | null => {
+/**
+ * Why a role runs on a fallback (or on an exhausted primary), for notes; null
+ * when it does not. With `mode` "off" it advises no other model.
+ */
+export const fallbackText = (chosen: AvailableRoleModel, mode: WhenUsedUp): string | null => {
   if (!chosen.skipped.length) return null;
+  const off = mode === "off";
   const clear = `Is a limit over already? \`workit models clear ${chosen.skipped[0].provider}\``;
-  const passed = chosen.skipped
+  const passed = (off ? chosen.skipped.map(withoutAdvice) : chosen.skipped)
     .map((one) => `${one.model} (${one.provider} ${untilText(one)})`)
     .join(", ");
   return chosen.allExhausted
-    ? `every model configured for it is exhausted: ${passed}; it runs on ${chosen.model} anyway. Add a model of another provider to the list in workspaces.json, then run \`workit models show\`. ${clear}`
+    ? `every model configured for it is exhausted: ${passed}; it runs on ${chosen.model} anyway.${off ? "" : " Add a model of another provider to the list in workspaces.json, then run `workit models show`."} ${clear}`
     : `fell back past ${passed}. ${clear}`;
 };
 
@@ -293,7 +298,8 @@ const SWITCH_HOW: Record<string, string> = {
  * One line telling the lead to switch its own model, where Workit does not:
  * when `current` (the session's model, or
  * else the primary `models.lead`) runs on an exhausted provider. Names the
- * first available `models.lead` fallback; null when nothing is exhausted.
+ * first available `models.lead` fallback; null when nothing is exhausted, and
+ * with `models.whenUsedUp: "off"`: the lead is to stay where it is.
  */
 export const leadSwitchNotice = (
   cwd: string,
@@ -306,7 +312,7 @@ export const leadSwitchNotice = (
   const model = current ?? leads[0]?.model ?? null;
   if (!model) return null;
   const blocked = exhaustionFor(model, host, now);
-  if (!blocked) return null;
+  if (!blocked || whenUsedUp(cwd, dir) === "off") return null;
   const next = leads.find((one) => !exhaustionFor(one.model, host, now));
   const how = SWITCH_HOW[hostFamily(host) ?? ""] ?? "the host's model switch";
   const opening =
@@ -335,7 +341,11 @@ export const enforceMode = (cwd: string, dir?: string): "advise" | "strict" =>
 
 export const WHEN_USED_UP = ["ask", "auto", "off"] as const;
 export type WhenUsedUp = (typeof WHEN_USED_UP)[number];
-/** `models.whenUsedUp`: what a session of OpenCode does at a usage limit; `ask` when it is missing or no such word. */
+/**
+ * `models.whenUsedUp`: what a session of OpenCode does at a usage limit; `ask`
+ * when it is missing or no such word. With `off` no text on any host advises
+ * another model.
+ */
 export const whenUsedUp = (cwd: string, dir?: string): WhenUsedUp =>
   WHEN_USED_UP.find((mode) => mode === modelsKey(cwd, "whenUsedUp", dir)) ?? "ask";
 
@@ -520,7 +530,7 @@ export const chooseSpawnModel = (
   if (givenModel && (!configured || yields)) return none;
   const model = accept(resolved.model);
   const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
-  const limits = fallbackText(resolved);
+  const limits = fallbackText(resolved, whenUsedUp(cwd, dir));
   const fallback =
     limits && !quiet && limitUnsaid(`${session ?? ""}\n${cwd}`, label, resolved) ? limits : null;
   const why = fallback ? ` Role ${label} ${fallback}` : "";

@@ -36,6 +36,7 @@ import {
   clearExhausted,
   exhaustedProviders,
   shortTime,
+  withoutAdvice,
 } from "@workit-dev/core/src/core/model-fallback";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
@@ -180,6 +181,9 @@ const AT_LIMIT: Readonly<Record<WhenUsedUp, string>> = {
 };
 
 type Marks = ReturnType<typeof exhaustedProviders>;
+/** As the person wants to read them: `models.whenUsedUp: "off"` leaves out what a limit advises. */
+const asWanted = (marks: Marks, cwd: string): Marks =>
+  whenUsedUp(cwd) === "off" ? marks.map(withoutAdvice) : marks;
 const markLines = (marks: Marks): string[] =>
   marks.map(
     (one) =>
@@ -196,8 +200,9 @@ const clear = (args: string[], io: Io): number => {
         unblock: "workit models show  # lists the exhausted providers",
       }),
     );
-  const cleared = clearExhausted(name);
-  return emit(io, ok({ cleared, exhausted: exhaustedProviders() }), (data) => [
+  const cleared = asWanted(clearExhausted(name), io.cwd);
+  const exhausted = asWanted(exhaustedProviders(), io.cwd);
+  return emit(io, ok({ cleared, exhausted }), (data) => [
     ...(data.cleared.length
       ? ["cleared (usage limit):", ...markLines(data.cleared)]
       : [`nothing to clear: no usage limit is marked for ${name}`]),
@@ -247,7 +252,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const row = (selector: { role: ModelRole; tier?: ModelTier }): Row => {
     const chosen = resolveAvailableRoleModel(io.cwd, selector, host);
     if (!chosen) return { model: null, effort: null, source: "none" };
-    const fallback = fallbackText(chosen);
+    const fallback = fallbackText(chosen, whenUsedUp(io.cwd));
     return {
       model: chosen.model,
       effort: chosen.effort,
@@ -278,7 +283,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     : (resolveLeadModel(io.cwd, host) ?? { model: null, effort: null, source: "none" });
   if (lead) enforcement.lead = hostsFor("lead");
   const issues = roleModelIssues(io.cwd);
-  const exhausted = exhaustedProviders();
+  const exhausted = asWanted(exhaustedProviders(), io.cwd);
   const leadSwitch = lead ? leadSwitchNotice(io.cwd, host, null) : null;
   const enforce = enforceMode(io.cwd);
   const data = {

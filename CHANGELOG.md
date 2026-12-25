@@ -60,6 +60,8 @@ Leave your agent alone for an hour, and see in one look what needs you, what goe
 - The agent hears less twice: each open question once after a compaction, a usage limit once and not with each spawn, and on OpenCode the note about a spawn's model once in `claude-agent` sessions
 - `workit uninstall` shows all its choices at once: the last one, the CLI itself, was hidden
 - A heavy check on a machine with one core, or pinned to one, gets that core instead of 1% of it, and one whose systemd scope name is taken starts under another name
+- `workit doctor` no longer fails in a folder outside git, such as your home folder right after an upgrade: that it matches no workspace is an `info` line there. Workspaces inside one another, where the narrower one wins on purpose, are no longer listed in a failure (#1390)
+- With `models.whenUsedUp: off` nothing advises another model any more, on any host: notes, `workit models show` and `workit doctor` name the limit, its reset and `workit models clear`. A second model that you named for a role is still used (#1390)
 
 ## [4.1.0] - 2026-12-24
 

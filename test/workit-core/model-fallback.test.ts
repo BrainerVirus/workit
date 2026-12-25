@@ -26,6 +26,7 @@ import {
   LIMITS_FILE,
   markExhausted,
   providerOf,
+  shortTime,
 } from "@/packages/workit-core/src/core/model-fallback";
 import {
   chooseSpawnModel,
@@ -281,6 +282,104 @@ test("G a lead list and the lead's provider exhausted, W the switch notice is bu
     "Switch the lead to openai/gpt-5.5 with /models",
   );
   expect(leadSwitchNotice(cwd, "claude_code", "opus")).toContain("Add one to models.lead");
+});
+
+/** Any word that sends the reader to another provider. */
+const ELSEWHERE = /another provider|another host|models\.lead|openai|OpenCode Go model/iu;
+
+test("G a spent provider, W whenUsedUp is unset, ask or auto, T the texts are those of before; W it is off, T they name the limit, its reset and the command that ends it", () => {
+  const cwd = temp("wk-model-fallback-cwd-");
+  const mark = markExhausted("anthropic", new Date(Date.now() + HOUR), "limit");
+  const until = `exhausted until ${shortTime(mark.until)}`;
+  const texts = (whenUsedUp?: string, lead = ["anthropic/claude-opus-5"]) => {
+    const roles = { verifier: { opencode: "anthropic/claude-sonnet-5" } };
+    config({ models: { lead: { opencode: lead }, roles, whenUsedUp } });
+    const choice = chooseSpawnModel(
+      cwd,
+      { role: "verifier" },
+      "opencode",
+      {},
+      opencodeSubagentModel,
+      { session: `${whenUsedUp} ${lead.length}` },
+    );
+    return [leadSwitchNotice(cwd, "opencode", null), choice.note];
+  };
+  const spawned =
+    "Workit set anthropic/claude-sonnet-5 on this spawn: role verifier, models.roles in the global default. Role verifier every model configured for it is exhausted: " +
+    `anthropic/claude-sonnet-5 (anthropic ${until}); it runs on anthropic/claude-sonnet-5 anyway.`;
+  const clear = "Is a limit over already? `workit models clear anthropic`";
+  for (const mode of [undefined, "ask", "auto"])
+    expect(texts(mode), mode).toEqual([
+      `This session's model is past its usage limit: anthropic is ${until}, and models.lead names no model of another provider. Add one to models.lead in workspaces.json, then run \`workit models show\`.`,
+      `${spawned} Add a model of another provider to the list in workspaces.json, then run \`workit models show\`. ${clear}`,
+    ]);
+  expect(texts("off")).toEqual([null, `${spawned} ${clear}`]);
+  expect(texts("off", ["anthropic/claude-opus-5", "openai/gpt-5.5"])[0]).toBeNull();
+});
+
+test("G off and a second model that the person named for a role, W its first is spent, T the helper runs on the second as with ask", () => {
+  const cwd = temp("wk-model-fallback-cwd-");
+  markExhausted("anthropic", new Date(Date.now() + HOUR), "limit");
+  const [ask, off] = ["ask", "off"].map((whenUsedUp) => {
+    config({ models: { ...VERIFIER_LIST.models, whenUsedUp } });
+    return chooseSpawnModel(cwd, { role: "verifier" }, "opencode", {}, opencodeSubagentModel, {
+      session: whenUsedUp,
+    });
+  });
+  expect(off.model).toBe("openai/gpt-5.5");
+  expect(off).toEqual(ask);
+});
+
+test("G off, W a worker dies of a limit twice, or as the one try, T the note says to wait for the reset and how to end the mark", () => {
+  config({ models: { whenUsedUp: "off" } });
+  const cwd = temp("wk-model-fallback-cwd-");
+  const seen = recordUsageLimit("You've hit your weekly limit · resets 7pm (UTC)", {
+    cwd,
+    host: "claude_code",
+  })!;
+  const worker = { label: "worker w1", prompt: "GOAL: x" };
+  const notes = [seen, seen, { ...seen, tried: true }].map((one) => redispatchNote(one, worker));
+  for (const note of notes) expect(note).not.toMatch(ELSEWHERE);
+  for (const note of notes.slice(1)) {
+    expect(note).toContain("the reset");
+    expect(note).toContain("`workit models clear anthropic`");
+  }
+});
+
+test("G off and limits whose words advise another model, W models show runs, T each limit and its command stay and the advice is gone", async () => {
+  const cwd = temp("wk-model-fallback-cwd-");
+  const until = new Date(Date.now() + HOUR);
+  markExhausted("anthropic", until, "You've hit your weekly limit");
+  markExhausted(
+    "opencode/free",
+    until,
+    "Go is active here: use an OpenCode Go model",
+    undefined,
+    undefined,
+    { lasting: true },
+  );
+  markExhausted(
+    "opencode/nova",
+    until,
+    "Free usage limit reached. Switch to an OpenCode Go model to keep going",
+  );
+  const show = async (whenUsedUp: string) => {
+    const roles = { verifier: { opencode: "opencode/muse-free" } };
+    config({ models: { lead: { opencode: "anthropic/claude-opus-5" }, roles, whenUsedUp } });
+    let stdout = "";
+    const env = { ...process.env, WORKIT_HOST: "", WORKIT_SESSION_ID: "" };
+    const io = { cwd, env, stdout: (text: string) => void (stdout += text), stderr: () => {} };
+    expect(await main(["models", "show", "--host", "opencode"], io)).toBe(0);
+    // Where the lead's own model is set is no advice.
+    return stdout.replace("[models.lead in the global default]", "");
+  };
+  expect(await show("ask")).toMatch(ELSEWHERE);
+  const off = await show("off");
+  expect(off).not.toMatch(ELSEWHERE);
+  expect(off).toContain("[You've hit your weekly limit]");
+  expect(off).toContain("[Go is active here]");
+  expect(off).toContain("[Free usage limit reached]");
+  expect(off).toContain("workit models clear anthropic");
 });
 
 test("G lists in models.roles and a bad limitWindow, W issues are read, T lists are accepted and the window is reported", () => {

@@ -439,6 +439,15 @@ export const clearExhausted = (name: string, now: Date = new Date(), stateDir?: 
 export const untilText = (mark: Pick<Mark, "until" | "reason" | "lasting">): string =>
   mark.lasting ? `out for now: ${mark.reason}` : `exhausted until ${shortTime(mark.until)}`;
 
+/** Where a limit's words, the host's own too, end by telling to take another model. */
+const ADVICE = /[\s.:;,]*\b(?:use|switch to) an? [\w ]+ model\b.*$/iu;
+
+/** For `models.whenUsedUp: "off"`: the limit without the advice in its reason. */
+export const withoutAdvice = <T extends { reason: string }>(mark: T): T => ({
+  ...mark,
+  reason: mark.reason.replace(ADVICE, ""),
+});
+
 /** The limits that hold at `now`, soonest reset first. */
 export const exhaustedProviders = (now: Date = new Date(), stateDir?: string): Mark[] =>
   heldMarks(now, stateDir).map(shown);

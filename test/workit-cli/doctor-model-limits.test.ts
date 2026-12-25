@@ -1,7 +1,7 @@
 // `workit doctor` (`model_limits`): a usage-limit mark that holds for more than
 // a day gets a line with the command that ends it.
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
@@ -21,14 +21,22 @@ const bench = () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wk-doctor-model-limits-"));
   dirs.push(dir);
   const [home, stateDir] = [path.join(dir, "home"), path.join(dir, "state")];
+  const configDir = path.join(dir, "config");
   mkdirSync(home);
+  mkdirSync(configDir);
   return {
-    mark: (key: string, hours: number, lasting = false) =>
-      markExhausted(key, ago(-100), "limit", ago(hours), stateDir, { lasting }),
+    mark: (key: string, hours: number, lasting = false, reason = "limit") =>
+      markExhausted(key, ago(-100), reason, ago(hours), stateDir, { lasting }),
+    set: (whenUsedUp: string) =>
+      writeFileSync(
+        path.join(configDir, "workspaces.json"),
+        JSON.stringify({ models: { whenUsedUp } }),
+      ),
     row: () =>
       runDoctor({
         cwd: dir,
         home,
+        configDir,
         stateDir,
         env: { PATH: "", HOME: home, WORKIT_STATE_DIR: stateDir },
       }).checks.find((check) => check.id === "model_limits"),
@@ -51,4 +59,14 @@ test("Given marks older than a day, When doctor runs, Then it warns with each an
   expect(found?.status).toBe("warn");
   expect(found?.detail).toContain("claude-agent since");
   expect(found?.fix).toContain("workit models clear claude-agent");
+});
+
+test("Given a mark whose reason advises another model, When whenUsedUp is off, Then doctor names the limit and the command that ends it, without the advice", () => {
+  const { mark, row, set } = bench();
+  mark("opencode/free", 40, true, "Go is active: use an OpenCode Go model");
+  set("ask");
+  expect(row()?.detail).toContain("Go is active: use an OpenCode Go model");
+  set("off");
+  expect(row()?.detail).toEndWith("out for now: Go is active");
+  expect(row()?.fix).toContain("workit models clear opencode/free");
 });

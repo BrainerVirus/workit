@@ -114,6 +114,26 @@ test("G a Claude Code worker whose transcript ends on the weekly-limit API error
   ).not.toContain("died on a usage limit");
 });
 
+test("G a Claude Code lead whose own session hit the limit, W it spawns, T it is told to go on elsewhere; with whenUsedUp off it hears nothing and the limit is marked all the same", () => {
+  const told = (whenUsedUp: string) => {
+    reset();
+    writeFileSync(
+      path.join(configHome.configDir, "workspaces.json"),
+      JSON.stringify({ models: { whenUsedUp } }),
+    );
+    const dir = path.join(claudeDir, "projects", claudeProjectSlug(cwd));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "lead-1.jsonl"), JSON.stringify(apiError(LIMIT)));
+    const out = spawn({ subagent_type: "workit:verifier" });
+    expect(exhaustedProviders().map((one) => one.provider)).toEqual(["anthropic"]);
+    return out.hookSpecificOutput?.additionalContext ?? "";
+  };
+  expect(told("ask")).toContain("continue on another host or after the reset");
+  const off = told("off");
+  expect(off).not.toContain("this session hit a usage limit");
+  expect(off).not.toMatch(/another (?:host|provider)|models\.lead/u);
+});
+
 test("G a worker whose own final report discusses a usage limit, W the next spawn runs, T nothing is marked exhausted", () => {
   transcript("GOAL: x", {
     type: "assistant",

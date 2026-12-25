@@ -7,6 +7,7 @@ maps common symptoms to those ids.
 | --- | --- | --- |
 | Something is off after install or upgrade | `versions`, `stale_install`, `stale_pin` | `workit upgrade`; each finding names its repair |
 | On Windows `workit upgrade` of 4.1.0 or older says "CLI registry version unavailable" | none | It cannot start npm there. Once: `npx -y @workit-dev/cli@latest upgrade --yes`; see [Windows, from 4.1.0 or older](install.md#on-windows-from-410-or-older) |
+| Doctor says that the current directory does not match any configured workspace | `workspace_mismatch` | In a git repository: add a glob for it to `workspaces.json`, or run `workit init` in your own terminal. In a folder outside git, such as your home folder, it is only an `info` line |
 | Hook says "workit migration pending" | none | Run `workit task status` once in that checkout; hooks never migrate |
 | A command returns `busy` (exit 4) | `workspace_lock` | Another workit process holds the store or stack lock; retry. A dead holder is reclaimed automatically; `workit doctor --fix-lock` clears a stale one. For the heavy-check lease, `workit lock status` names the holder |
 | `blocked` (exit 3) on push/PR/merge | `grant_endpoint`, `grant_seal`, `github_identity`, `gitlab_identity` | Read `unblock` in the output: usually a missing grant (`workit grant show`), an unsealed change (`workit workspace seal` in your own terminal) or a `gh`/`glab` login that is not the workspace account |

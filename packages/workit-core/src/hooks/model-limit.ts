@@ -26,9 +26,10 @@ import {
   providerOf,
   tryRuns,
   untilText,
+  withoutAdvice,
   type Scope,
 } from "../core/model-fallback";
-import { nextSpawnModel, roleForAgentType } from "../core/role-models";
+import { nextSpawnModel, roleForAgentType, whenUsedUp } from "../core/role-models";
 import { redactProse } from "../forge/redact";
 
 export type UsageLimit = {
@@ -339,6 +340,11 @@ type DeadWorker = {
   accept?: (model: string) => string | null;
 };
 
+/** Whether the person wants no advice about another model (`models.whenUsedUp: "off"`). */
+const noAdvice = ({ cwd }: LimitSeen): boolean => whenUsedUp(cwd) === "off";
+const clearHint = ({ key }: LimitSeen): string =>
+  `Is the limit over already? \`workit models clear ${key}\``;
+
 /**
  * After a try that hit the limit again: the spawn to send now, on the next
  * model of the role with room. Such a worker was sent only to look, so it is
@@ -352,7 +358,7 @@ const resendNote = (seen: LimitSeen, worker: DeadWorker, now: Date): string => {
   const which = worker.prompt ? ` (it begins "${quoted(worker.prompt).slice(0, 120)}")` : "";
   return next
     ? `It was the one try whether that limit is over. Send it again now: subagent with agent: "${agent}", model: "${next}" and the same description and prompt${which}.`
-    : `It was the one try whether that limit is over, and no other model of its role has room. Send it again after the reset with the same prompt${which}, or name a model of another provider on the spawn.`;
+    : `It was the one try whether that limit is over, and no other model of its role has room. Send it again after the reset with the same prompt${which}${noAdvice(seen) ? `. ${clearHint(seen)}` : ", or name a model of another provider on the spawn."}`;
 };
 
 /**
@@ -361,15 +367,17 @@ const resendNote = (seen: LimitSeen, worker: DeadWorker, now: Date): string => {
  * that prompt was already re-dispatched, not again.
  */
 export const redispatchNote = (
-  seen: LimitSeen,
+  limit: LimitSeen,
   worker: DeadWorker,
   now: Date = new Date(),
 ): string => {
+  const off = noAdvice(limit);
+  const seen = off ? withoutAdvice(limit) : limit;
   const held = stillHeld(seen, now);
   const opening = `Workit: ${worker.label} died on a usage limit (${seen.reason || seen.provider}); ${held ? `${seen.key} is ${seen.lasting ? "out for now" : `marked ${untilText(seen)}`}` : `the limit of ${seen.key} is over by now`}.`;
   if (held && seen.tried) return `${opening} ${resendNote(seen, worker, now)}`;
   if (worker.prompt && !claimRedispatch(promptKey(worker.prompt), now))
-    return `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; check \`workit models show\` and wait for the reset or add a model of another provider to its role.`;
+    return `${opening} It was already re-dispatched once after a limit: do not re-dispatch it again; ${off ? `wait for the reset. ${clearHint(seen)}` : "check `workit models show` and wait for the reset or add a model of another provider to its role."}`;
   if (!held) return `${opening} Re-dispatch it once with the same prompt.`;
   return `${opening} Re-dispatch it once with the same prompt: its role now runs on the next model in its list (\`workit models show\` names it).`;
 };
@@ -530,7 +538,8 @@ const SCAN_MS = 30 * 60_000;
  * minutes; each whose last assistant entry is a usage limit marks Anthropic
  * (or the model family) exhausted, once per transcript state, and each later
  * answer ends such a mark. Returns a note
- * per worker that died on it and a switch notice when the lead itself did.
+ * per worker that died on it and a switch notice when the lead itself did (none
+ * with `models.whenUsedUp: "off"`: nothing is left to do).
  */
 export const scanClaudeTranscripts = (
   cwd: string,
@@ -586,7 +595,7 @@ export const scanClaudeTranscripts = (
         { label: `worker ${path.basename(file, ".jsonl")}`, prompt: firstPrompt(file) },
         now,
       );
-    return stillHeld(seen, now)
+    return stillHeld(seen, now) && !noAdvice(seen)
       ? `Workit: this session hit a usage limit (${seen.reason}); ${seen.key} is marked ${untilText(seen)}. Claude Code runs only Anthropic models: Workit cannot switch this session, so continue on another host or after the reset.`
       : [];
   });
