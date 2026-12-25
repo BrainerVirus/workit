@@ -755,7 +755,8 @@ const applyCli = async (
   const folder = path.dirname(launchers.linked);
   const loginDirs = newTerminalPath(deps, env)();
   const copies = migrationCopies(env);
-  const runs = launcherRuns(launchers.launcher, cli.latest, env);
+  // A test that answers for PATH's `workit` has no Node that could start the launcher.
+  const runs = deps.pathWorkit !== undefined || launcherRuns(launchers.launcher, cli.latest, env);
   const plan = (left: readonly Removal[], seen?: string | null) =>
     planPath({ env, loginDirs, launchers, runs, left, backup, seen });
   // A copy goes only when a new terminal's `workit` is then the new command, and this one's

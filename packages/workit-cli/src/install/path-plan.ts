@@ -80,14 +80,19 @@ export const planPath = (context: {
       ? `mkdir -p ${shellQuote(save)} && mv -n ${shellQuote(linked)} ${shellQuote(save)}/ && ln -s ${shellQuote(launcher)} ${shellQuote(linked)} && ls -l ${shellQuote(linked)}`
       : null;
   /** The removals of `some`, each after that of a wrapper that runs it. */
-  const chain = (some: readonly Removal[]): Removal[] =>
-    left.filter(
+  const chain = (some: readonly Removal[]): Removal[] => {
+    const wanted = new Set(some);
+    return left.filter(
       (one) =>
-        some.includes(one) ||
+        wanted.has(one) ||
         (one.copy.kind === "wrapper" &&
           some.some(({ copy }) => npmPackageHolds(copy, one.copy.runs))),
     );
-  const without = (some: readonly Removal[]) => left.filter((one) => !some.includes(one));
+  };
+  const without = (some: readonly Removal[]) => {
+    const taken = new Set(some);
+    return left.filter((one) => !taken.has(one));
+  };
   const same = (one: string, other: string) =>
     one === other || realpathOr(one) === realpathOr(other);
   const missing = loginDirs !== null && !loginDirs.some((dir) => same(dir, folder));
