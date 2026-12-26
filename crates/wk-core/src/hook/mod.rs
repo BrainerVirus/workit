@@ -1,0 +1,7 @@
+//! Pure hook input guards and pre-filter rules (#1254).
+//!
+//! No I/O and no external dependencies: every function operates on values so
+//! the same tests hold on Linux, macOS, Windows and (later) WebAssembly.
+
+pub mod limits;
+pub mod prefilter;

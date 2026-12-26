@@ -2,10 +2,9 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slice 0 of #1254, and the store without a caller. One binary, `workit-native`, is built and run on six
-systems. Nothing ships it and no product path calls it. It exists to find what
-stands between a Rust binary and users before the per-user store is written in
-Rust.
+Status: slice 0 of #1254, the store without a caller, and the pure input-capped
+hook pre-filter foundation (slice 1/2a). One binary, `workit-native`, is built
+and run on six systems. Nothing ships it and no product path calls it yet.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -30,7 +29,7 @@ The static Linux binary needs a C compiler for musl. Without one, build in a
 container:
 
 ```bash
-docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
+docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.101.0-alpine \
   cargo build --locked --release -p workit-native
 ```
 
@@ -53,7 +52,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store is, which SQLite may write it, which file systems cannot hold it. `unsafe` is forbidden |
+| `crates/wk-core` | Rules without I/O: where the store is, which SQLite may write it, which file systems cannot hold it, and the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`). `unsafe` is forbidden |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates and inspects the database, and tells which repository a checkout is |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
@@ -63,6 +62,12 @@ native PR red, without a change of ours.
 [`workit-paths.mjs`](file-locations.md). Change both together, and the cases in
 `test/fixtures/store-dir.json`: `cargo test` runs both sides against them, for
 Linux, macOS and Windows on any system.
+
+`hook/prefilter.rs` mirrors the pure hook pre-filter predicates
+(`ytrack-word.ts`, `delivery-verbs.ts`, `heavy-words.ts`, `deadline-class.ts`)
+and `hook/limits.rs` bounds stdin byte length and JSON nesting depth before
+parsing. `test/fixtures/hook-prefilter.json` holds both Rust (`cargo test`) and
+TypeScript (`bun test` and Node 24+ in `rust.yml`) to the same answers.
 
 | Dependency | Why |
 | --- | --- |
@@ -79,6 +84,14 @@ Linux, macOS and Windows on any system.
   and removes one small file in the nearest directory that exists. Exit 1 when
   the store could not work there: not writable, a network file system, or an old
   SQLite.
+- `workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
+  reads a hook payload from stdin bounded by byte length and JSON nesting depth
+  before parsing, then classifies it with `wk-core::hook::prefilter`. Exit 0
+  for fast-allow (`{}` on Claude Code and Antigravity, `hookSpecificOutput`
+  envelope on Codex), 4 when the full runtime is needed (including oversized,
+  deeply nested or malformed payloads), 5 when `--late` triggers an unjudged
+  sole-gate deny (`{"decision":"deny",...}` on Antigravity,
+  `hookSpecificOutput` deny on Claude Code and Codex), and 2 on bad arguments.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).
