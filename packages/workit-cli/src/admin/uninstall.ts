@@ -928,10 +928,16 @@ const canonicalRemoveDirAllowed = (
   ) {
     try {
       const parentReal = realpathSync(path.dirname(actionPath));
-      if (parentReal !== realpathSync(path.dirname(agyMatch))) return false;
+      if (
+        path.basename(parentReal) !== "plugins" ||
+        path.basename(path.dirname(parentReal)) !== "config"
+      ) {
+        return false;
+      }
       const stat = lstatSync(actionPath);
       if (stat.isSymbolicLink()) return true;
-      return realpathSync(actionPath) === realpathSync(agyMatch);
+      const targetReal = realpathSync(actionPath);
+      return path.basename(targetReal) === "workit" && path.dirname(targetReal) === parentReal;
     } catch {
       return true;
     }

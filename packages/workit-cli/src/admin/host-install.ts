@@ -663,7 +663,7 @@ export function planHostInstall(
       "npx",
       [
         "-y",
-        "--package=@workit-dev/antigravity@latest",
+        `--package=@workit-dev/antigravity@${version}`,
         "workit-antigravity-install",
         "--target",
         target,
