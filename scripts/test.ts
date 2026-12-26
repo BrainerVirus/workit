@@ -45,6 +45,7 @@ export const DOCS_TESTS = [
   "test/workit-cli/docs-cli-table.test.ts",
   "test/workit-cli/dir.test.ts",
   "test/workit-core/no-legacy-name.test.ts",
+  "test/workit-core/workit-paths.test.ts",
 ];
 
 // Every run gets LOADED_TIMEOUT_MS per test instead of bun's 5 s default, which
@@ -118,6 +119,25 @@ export function ciShardArgs(leg: string | undefined, spec: string | undefined): 
     ...(config.parallel ? ["--parallel"] : ["--isolate"]),
     `--timeout=${LOADED_TIMEOUT_MS}`,
     ...config.select,
+  ];
+}
+
+const SAFE_TEST_FILE = /^test\/[A-Za-z0-9_./-]+\.test\.tsx?$/;
+
+/** The `bun test` arguments for a PR's affected test files on one CI leg; null if invalid. */
+export function ciAffectedArgs(leg: string | undefined, files: readonly string[]): string[] | null {
+  const config = LEGS[leg as keyof typeof LEGS];
+  if (!config || files.length === 0) return null;
+  const clean: string[] = [];
+  for (const file of files) {
+    const normalized = file.replace(/^\.\//, "");
+    if (!SAFE_TEST_FILE.test(normalized) || normalized.includes("..")) return null;
+    clean.push(`./${normalized}`);
+  }
+  return [
+    ...(config.parallel ? ["--parallel"] : ["--isolate"]),
+    `--timeout=${LOADED_TIMEOUT_MS}`,
+    ...clean,
   ];
 }
 
@@ -229,6 +249,34 @@ if (import.meta.main) {
       console.error(`usage: bun scripts/test.ts ci <${CI_LEGS.join("|")}> <i>/<n>`);
       process.exit(2);
     }
+    process.exit(bunTest(args));
+  }
+  if (tier === "ci-affected") {
+    const leg = rest[0];
+    const raw = process.env.AFFECTED_TESTS;
+    let parsed: unknown;
+    try {
+      parsed = raw ? JSON.parse(raw) : rest.slice(1);
+    } catch {
+      console.error("AFFECTED_TESTS must be a JSON array of test file paths");
+      process.exit(2);
+    }
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+      console.error(
+        `usage: AFFECTED_TESTS='[...]' bun scripts/test.ts ci-affected <${CI_LEGS.join("|")}>`,
+      );
+      process.exit(2);
+    }
+    if (parsed.length === 0) {
+      console.log(`ci-affected (${leg ?? "unknown"}): no tests to run`);
+      process.exit(0);
+    }
+    const args = ciAffectedArgs(leg, parsed);
+    if (!args) {
+      console.error(`invalid ci-affected leg or file list for ${leg ?? "unknown"}`);
+      process.exit(2);
+    }
+    console.log(`ci-affected (${leg}): running ${parsed.length} test file(s)`);
     process.exit(bunTest(args));
   }
   if (tier === "docs") {

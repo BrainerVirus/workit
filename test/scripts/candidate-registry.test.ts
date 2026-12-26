@@ -92,3 +92,48 @@ test("Given npm stops answering later, Then the other package's request is named
   ]);
   expect(registry.silent()).toEqual([]);
 });
+
+test("Given a package introduced after previous (only newer versions plus placeholders on npm), Then it is served only after release", async () => {
+  const registry = await start(async (url) => {
+    if (url.endsWith("/@workit-dev%2fcli"))
+      return Response.json({
+        "dist-tags": { latest: "4.4.1" },
+        time: {
+          "0.0.0-stage": "2026-01-01T00:00:00.000Z",
+          "0.0.1": "2026-01-02T00:00:00.000Z",
+          "4.4.1": "2026-12-26T00:00:00.000Z",
+        },
+        versions: {
+          "0.0.0-stage": { name: CLI, version: "0.0.0-stage" },
+          "0.0.1": { name: CLI, version: "0.0.1" },
+          "4.4.1": { name: CLI, version: "4.4.1", dist: { tarball: "https://npm.test/441.tgz" } },
+        },
+      });
+    return new Response("", { status: 503 });
+  });
+  const read = async () => (await fetch(`${registry.url}@workit-dev%2fcli`)).json() as any;
+  const before = await read();
+  expect(before["dist-tags"]).toEqual({});
+  expect(before.versions).toEqual({});
+  registry.release();
+  const after = await read();
+  expect(after["dist-tags"].latest).toBe("9.0.0");
+  expect(Object.keys(after.versions)).toEqual(["9.0.0"]);
+});
+
+test("Given an older package missing previous, Then starting the registry still rejects", async () => {
+  await expect(
+    start(async (url) => {
+      if (url.endsWith("/@workit-dev%2fcli"))
+        return Response.json({
+          "dist-tags": { latest: "2.0.0" },
+          time: { "0.9.0": "2026-01-01T00:00:00.000Z", "2.0.0": "2026-02-01T00:00:00.000Z" },
+          versions: {
+            "0.9.0": { name: CLI, version: "0.9.0" },
+            "2.0.0": { name: CLI, version: "2.0.0" },
+          },
+        });
+      return new Response("", { status: 503 });
+    }),
+  ).rejects.toThrow("npm has no @workit-dev/cli@1.0.0");
+});

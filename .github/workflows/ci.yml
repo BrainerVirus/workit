@@ -47,10 +47,11 @@ env:
 # the test legs and still satisfies every required check.
 jobs:
   # Docs-only PRs (docs/** outside docs/qualification/, which acceptance tests
-  # read, or a root or .github/ *.md) skip the test legs; the tests that read
-  # other docs run in "fast checks" (docs-tests). A push to main always
-  # runs everything: the release gates on it. Fails open: a missing output
-  # runs the tests.
+  # read, root/.github/ *.md, or packages/*/README.md) skip the test legs; the
+  # tests that read other docs run in "fast checks" (docs-tests). Bounded PRs
+  # run only affected tests (scripts/test-affected.ts); pushes to main,
+  # schedules, dispatches, and unmapped/wide PRs run the full sharded suite.
+  # Fails open: a missing output runs the full suite.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -61,6 +62,10 @@ jobs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
       models: ${{ steps.diff.outputs.models }}
       install: ${{ steps.diff.outputs.install }}
+      test_mode: ${{ steps.plan.outputs.test_mode || 'full' }}
+      ubuntu_tests: ${{ steps.plan.outputs.ubuntu_tests || '[]' }}
+      ported_tests: ${{ steps.plan.outputs.ported_tests || '[]' }}
+      packaging: ${{ steps.plan.outputs.packaging || 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'pull_request'
@@ -88,7 +93,7 @@ jobs:
           # docs/ is never classified docs-only.
           files=$(git diff --no-renames --name-only HEAD^1 HEAD)
           printf '%s\n' "$files"
-          code=$(printf '%s\n' "$files" | grep -vE '^(docs/|[^/]+\.md$|\.github/[^/]+\.md$)' || true)
+          code=$(printf '%s\n' "$files" | grep -vE '^(docs/|[^/]+\.md$|\.github/[^/]+\.md$|packages/[^/]+/README\.md$)' || true)
           qualification=$(printf '%s\n' "$files" | grep -E '^docs/qualification/' || true)
           if [[ -n "$files" && -z "$code" && -z "$qualification" ]]; then
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
@@ -114,6 +119,16 @@ jobs:
           else
             echo "install=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - uses: oven-sh/setup-bun@v2
+        if: github.event_name == 'pull_request' && steps.diff.outputs.docs_only != 'true'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Plan PR affected tests
+        id: plan
+        if: github.event_name == 'pull_request' && steps.diff.outputs.docs_only != 'true'
+        run: bun scripts/test-affected.ts --ci-plan HEAD^1 HEAD
 
   # Static gates that need no build: one install, all checks in parallel.
   fast:
@@ -146,17 +161,29 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
+      - name: Restore CI tools cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/workit-ci-tools
+          key: ci-tools-${{ runner.os }}-actionlint${{ env.ACTIONLINT_VERSION }}-zizmor${{ env.ZIZMOR_VERSION }}
+
       - name: Install actionlint and zizmor
         run: |
           set -euo pipefail
-          bin="$RUNNER_TEMP/bin"
+          bin="$HOME/.cache/workit-ci-tools/bin"
           mkdir -p "$bin"
-          archive="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -fsSL -o "$archive" \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" -C "$bin" actionlint
-          pipx install --quiet "zizmor==${ZIZMOR_VERSION}"
+          if ! "$bin/actionlint" -version >/dev/null 2>&1; then
+            archive="$RUNNER_TEMP/actionlint.tar.gz"
+            curl -fsSL -o "$archive" \
+              "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+            echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+            tar -xzf "$archive" -C "$bin" actionlint
+          fi
+          if ! "$bin/zizmor" --version >/dev/null 2>&1; then
+            rm -rf "$HOME/.cache/workit-ci-tools/pipx" "$bin/zizmor"
+            PIPX_HOME="$HOME/.cache/workit-ci-tools/pipx" PIPX_BIN_DIR="$bin" \
+              pipx install --quiet "zizmor==${ZIZMOR_VERSION}"
+          fi
           echo "$bin" >> "$GITHUB_PATH"
 
       # The changelog gate compares every release's entries with the changelog at
@@ -212,15 +239,24 @@ jobs:
           exit "$failed"
 
   # Every order of the steps of Workit's own concurrent protocols
-  # (docs/agents/testing.md#model-checks). "test (ubuntu-latest)" requires it.
+  # (docs/agents/testing.md#model-checks), one parallel job per model file.
+  # "test (ubuntu-latest)" requires it; test/models/models.test.ts checks that
+  # this matrix lists every model in scripts/models.ts.
   models:
-    name: model checks
+    name: model checks (${{ matrix.model }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.models != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - test/models/worktree-trash.tla.ts
+          - test/models/opencode-launch.tla.ts
+          - test/models/opencode-continue.tla.ts
     steps:
       - uses: actions/checkout@v7
         with:
@@ -240,16 +276,19 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
-      - name: Check the models
-        run: bun run models
+      - name: Check the model
+        env:
+          MODEL: ${{ matrix.model }}
+        run: bun run models "$MODEL"
 
   # Every test directory on Linux (unit + packaging tiers), so a new suite
-  # cannot silently escape CI. The unit tier runs as four shards balanced by
-  # test/timings/ubuntu.json; the packaging tier is its own job.
+  # cannot silently escape CI. Full runs split the unit tier into six shards
+  # balanced by test/timings/ubuntu.json; bounded PRs run only affected tests
+  # in `unit-affected`.
   unit:
-    name: ubuntu shard ${{ matrix.shard }}/4
+    name: ubuntu shard ${{ matrix.shard }}/6
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.test_mode != 'affected' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -257,7 +296,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       # Shell/context tests resolve real revision ranges (HEAD~1, ranges), so
       # the checkout needs full history rather than the default shallow clone.
@@ -300,10 +339,10 @@ jobs:
             exit 1
           fi
 
-      - name: Test (unit tier, shard ${{ matrix.shard }}/4)
+      - name: Test (unit tier, shard ${{ matrix.shard }}/6)
         env:
           SHARD: ${{ matrix.shard }}
-        run: bun scripts/test.ts ci ubuntu "$SHARD/4"
+        run: bun scripts/test.ts ci ubuntu "$SHARD/6"
 
       - name: Upload measured timings
         if: ${{ !cancelled() }}
@@ -313,10 +352,57 @@ jobs:
           path: test/timings/ubuntu.json
           retention-days: 14
 
+  unit-affected:
+    name: ubuntu affected
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.test_mode == 'affected' && needs.changes.outputs.ubuntu_tests != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_CURRENT }}
+
+      - name: Restore bun cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Build packages
+        run: bun run build
+
+      - name: Committed build products are current
+        run: |
+          if ! git diff --exit-code --stat; then
+            echo "::error::bun run build changed committed files: run it and commit them"
+            exit 1
+          fi
+
+      - name: Test (affected unit tests)
+        env:
+          AFFECTED_TESTS: ${{ needs.changes.outputs.ubuntu_tests }}
+        run: bun scripts/test.ts ci-affected ubuntu
+
   packaging:
     name: ubuntu packaging
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.test_mode != 'affected' || needs.changes.outputs.packaging == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -379,7 +465,7 @@ jobs:
 
   test:
     name: test (ubuntu-latest)
-    needs: [changes, unit, packaging, models]
+    needs: [changes, unit, unit-affected, packaging, models]
     # Always runs, so a failed, timed-out or cancelled leg fails this required
     # check instead of skipping it (a skipped check counts as passing).
     if: ${{ always() }}
@@ -389,25 +475,41 @@ jobs:
     steps:
       - name: Require every Ubuntu leg
         env:
-          LEGS: ${{ needs.unit.result }} ${{ needs.packaging.result }}
+          CHANGES: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          MODE: ${{ needs.changes.outputs.test_mode }}
+          UBUNTU_TESTS: ${{ needs.changes.outputs.ubuntu_tests }}
+          PACKAGING_NEEDED: ${{ needs.changes.outputs.packaging }}
+          UNIT: ${{ needs.unit.result }}
+          AFFECTED: ${{ needs.unit-affected.result }}
+          PACKAGING: ${{ needs.packaging.result }}
           MODELS: ${{ needs.models.result }}
           MODELS_CHANGED: ${{ needs.changes.outputs.models }}
         run: |
-          echo "ubuntu legs: $LEGS (docs_only=$DOCS_ONLY), models: $MODELS (changed=$MODELS_CHANGED)"
+          set -euo pipefail
+          echo "changes=$CHANGES mode=$MODE docs_only=$DOCS_ONLY unit=$UNIT affected=$AFFECTED packaging=$PACKAGING (needed=$PACKAGING_NEEDED) models=$MODELS (changed=$MODELS_CHANGED)"
+          if [[ "$CHANGES" != success ]]; then exit 1; fi
           if [[ "$MODELS" != success && ! ("$MODELS" == skipped && "$MODELS_CHANGED" == false) ]]; then exit 1; fi
-          if [[ "$LEGS" == "success success" ]]; then exit 0; fi
-          if [[ "$LEGS" == "skipped skipped" && "$DOCS_ONLY" == true ]]; then exit 0; fi
-          exit 1
+          if [[ "$DOCS_ONLY" == true ]]; then
+            [[ "$UNIT" == skipped && "$AFFECTED" == skipped && "$PACKAGING" == skipped ]]
+            exit $?
+          fi
+          if [[ "$MODE" == affected ]]; then
+            [[ "$UNIT" == skipped ]] || exit 1
+            if [[ "$AFFECTED" != success && ! ("$AFFECTED" == skipped && "$UBUNTU_TESTS" == "[]") ]]; then exit 1; fi
+            if [[ "$PACKAGING" != success && ! ("$PACKAGING" == skipped && "$PACKAGING_NEEDED" == false) ]]; then exit 1; fi
+            exit 0
+          fi
+          [[ "$UNIT" == success && "$PACKAGING" == success && "$AFFECTED" == skipped ]]
 
   # workit-core owns the bash script/portability tests and the packed-artifact
   # gates (CA-26); both also run on macOS and Windows with the declared Node,
-  # in shards balanced by test/timings/<os>.json. "test (macos-latest)" and "test (windows-latest)"
-  # aggregate the shards under the required check names.
+  # in shards balanced by test/timings/<os>.json (or affected-only on bounded PRs).
+  # "test (macos-latest)" and "test (windows-latest)" aggregate under the required check names.
   macos-shard:
-    name: macos shard ${{ matrix.shard }}/3
+    name: macos shard ${{ matrix.shard }}/6
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.test_mode != 'affected' }}
     runs-on: macos-latest
     timeout-minutes: 15
     permissions:
@@ -415,7 +517,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -447,10 +549,10 @@ jobs:
       - name: Build packages
         run: bun run build
 
-      - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/3)
+      - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/6)
         env:
           SHARD: ${{ matrix.shard }}
-        run: bun scripts/test.ts ci macos "$SHARD/3"
+        run: bun scripts/test.ts ci macos "$SHARD/6"
 
       - name: Upload measured timings
         if: ${{ !cancelled() }}
@@ -460,28 +562,84 @@ jobs:
           path: test/timings/macos.json
           retention-days: 14
 
+  macos-affected:
+    name: macos affected
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.test_mode == 'affected' && needs.changes.outputs.ported_tests != '[]' }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_CURRENT }}
+          cache: npm
+          cache-dependency-path: bun.lock
+
+      - name: Restore bun cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Build packages
+        run: bun run build
+
+      - name: Test workit-core and artifacts (affected)
+        env:
+          AFFECTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
+        run: bun scripts/test.ts ci-affected macos
+
   portability:
     name: test (macos-latest)
-    needs: [changes, macos-shard]
+    needs: [changes, macos-shard, macos-affected]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require every macOS shard
+      - name: Require every macOS leg
         env:
-          SHARDS: ${{ needs.macos-shard.result }}
+          CHANGES: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          MODE: ${{ needs.changes.outputs.test_mode }}
+          PORTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
+          SHARDS: ${{ needs.macos-shard.result }}
+          AFFECTED: ${{ needs.macos-affected.result }}
         run: |
-          echo "macos shards: $SHARDS (docs_only=$DOCS_ONLY)"
-          if [[ "$SHARDS" == success ]]; then exit 0; fi
-          if [[ "$SHARDS" == skipped && "$DOCS_ONLY" == true ]]; then exit 0; fi
-          exit 1
+          set -euo pipefail
+          echo "changes=$CHANGES mode=$MODE docs_only=$DOCS_ONLY shards=$SHARDS affected=$AFFECTED"
+          if [[ "$CHANGES" != success ]]; then exit 1; fi
+          if [[ "$DOCS_ONLY" == true ]]; then
+            [[ "$SHARDS" == skipped && "$AFFECTED" == skipped ]]
+            exit $?
+          fi
+          if [[ "$MODE" == affected ]]; then
+            [[ "$SHARDS" == skipped ]] || exit 1
+            if [[ "$AFFECTED" == success ]]; then exit 0; fi
+            [[ "$AFFECTED" == skipped && "$PORTED_TESTS" == "[]" ]]
+            exit $?
+          fi
+          [[ "$SHARDS" == success && "$AFFECTED" == skipped ]]
 
   windows-shard:
-    name: windows shard ${{ matrix.shard }}/12
+    name: windows shard ${{ matrix.shard }}/16
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.test_mode != 'affected' }}
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -489,7 +647,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -528,10 +686,10 @@ jobs:
       - name: Build packages
         run: bun run build
 
-      - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/12)
+      - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/16)
         env:
           SHARD: ${{ matrix.shard }}
-        run: bun scripts/test.ts ci windows "$env:SHARD/12"
+        run: bun scripts/test.ts ci windows "$env:SHARD/16"
 
       - name: Upload measured timings
         if: ${{ !cancelled() }}
@@ -541,23 +699,80 @@ jobs:
           path: test/timings/windows.json
           retention-days: 14
 
+  windows-affected:
+    name: windows affected
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.test_mode == 'affected' && needs.changes.outputs.ported_tests != '[]' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_CURRENT }}
+          cache: npm
+          cache-dependency-path: bun.lock
+
+      - name: Restore node_modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: node-modules-${{ runner.os }}-bun${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Build packages
+        run: bun run build
+
+      - name: Test workit-core and artifacts (affected)
+        env:
+          AFFECTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
+        run: bun scripts/test.ts ci-affected windows
+
   windows:
     name: test (windows-latest)
-    needs: [changes, windows-shard]
+    needs: [changes, windows-shard, windows-affected]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require every Windows shard
+      - name: Require every Windows leg
         env:
-          SHARDS: ${{ needs.windows-shard.result }}
+          CHANGES: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          MODE: ${{ needs.changes.outputs.test_mode }}
+          PORTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
+          SHARDS: ${{ needs.windows-shard.result }}
+          AFFECTED: ${{ needs.windows-affected.result }}
         run: |
-          echo "windows shards: $SHARDS (docs_only=$DOCS_ONLY)"
-          if [[ "$SHARDS" == success ]]; then exit 0; fi
-          if [[ "$SHARDS" == skipped && "$DOCS_ONLY" == true ]]; then exit 0; fi
-          exit 1
+          set -euo pipefail
+          echo "changes=$CHANGES mode=$MODE docs_only=$DOCS_ONLY shards=$SHARDS affected=$AFFECTED"
+          if [[ "$CHANGES" != success ]]; then exit 1; fi
+          if [[ "$DOCS_ONLY" == true ]]; then
+            [[ "$SHARDS" == skipped && "$AFFECTED" == skipped ]]
+            exit $?
+          fi
+          if [[ "$MODE" == affected ]]; then
+            [[ "$SHARDS" == skipped ]] || exit 1
+            if [[ "$AFFECTED" == success ]]; then exit 0; fi
+            [[ "$AFFECTED" == skipped && "$PORTED_TESTS" == "[]" ]]
+            exit $?
+          fi
+          [[ "$SHARDS" == success && "$AFFECTED" == skipped ]]
 
   # Install, upgrade, doctor, hooks and uninstall as a person does them, with the
   # real hosts from npm (docs/agents/testing.md#install-on-every-system).
