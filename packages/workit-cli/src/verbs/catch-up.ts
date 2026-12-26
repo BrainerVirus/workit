@@ -340,7 +340,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (values.noted) return notedList(state);
     const closed = settled.length
       ? [
-          "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",
+          "Settled, says the agent, a quote or a decision: --reopen <id> if one still waits, --done <id> if it does not",
           ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
         ]
       : [];

@@ -86,6 +86,9 @@ them, per session, in the ledger:
 
 - you answer it in the question tool;
 - you agreed to it with **Agree** in the panel of OpenCode Desktop and sent the message;
+- you quoted it in the chat, or a line of one of its choices, and wrote a clear answer below, such as "yes", "no" or "B": it goes when
+  that turn ends, unless the agent asks it again. "Why B?" or "later" closes nothing. `--expired` lists it, `--reopen <id>` opens it;
+- the agent recorded your decision on it in nearly the same words;
 - your answer in the chat settled it: the agent ends its next answer with a line such as
   `- Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
   wrong: `workit catch-up` counts what was closed so while you were away, or today, `--expired` lists all of it with the agent's words, and

@@ -38,6 +38,7 @@ import {
 import { isRecord } from "./hosts/fields";
 import { sharedExact } from "./needs-code";
 import { cutApart, sameQuestion } from "./needs-likeness";
+import { quotedAsks, quotesIn, sameLetters, type Quoted } from "./needs-quoted";
 import {
   askKey,
   continued,
@@ -354,7 +355,9 @@ type Over = "theirs" | "answered" | "named";
  * the session had when a list last repeated an open item, which writes none.
  * `theirs`: the items it was told that the person does; `back`: when the next of
  * them comes back (epoch ms). `repeats`: listed items that may repeat what is
- * over, of which the agent has yet to hear.
+ * over, of which the agent has yet to hear. `quoted`: items that the person
+ * answered with a quote, when (epoch ms) and in which message: the end of that
+ * turn settles them.
  */
 type Shown = {
   due?: boolean;
@@ -368,6 +371,7 @@ type Shown = {
   theirs?: string;
   back?: number | null;
   repeats?: Record<string, Over>;
+  quoted?: Record<string, { at: number; message?: string }>;
 };
 
 const shownFile = (input: HookInput, { session, store }: PersonSession): string =>
@@ -385,6 +389,7 @@ const readShown = (file: string): Shown | null => {
       said: isRecord(shown.said) ? shown.said : {},
       pasted: count(shown.pasted),
       repeats: isRecord(shown.repeats) ? shown.repeats : {},
+      quoted: isRecord(shown.quoted) ? shown.quoted : {},
     };
   } catch {
     return { due: true };
@@ -507,6 +512,131 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   forgetPersonSeen(input, person);
 };
 
+/** What a quoted item is settled with; the person's own words are kept nowhere. */
+const BY_QUOTE = "answered with a quote in the chat";
+
+/**
+ * The person's message `message` arrived. What it answers with a quote is noted,
+ * for the end of the turn; what it quotes without a sure answer changes nothing.
+ * Both are given back, with the person's words, for who shows them. `answers`:
+ * what the agent wrote, newest first, where the host can tell. Never throws.
+ */
+export function noteQuoted(
+  input: HookInput,
+  prompt: string | null | undefined,
+  more: { metadata?: unknown; message?: string; answers?: readonly string[] } = {},
+): Quoted<OpenAsk>[] {
+  try {
+    const quotes = prompt ? quotesIn(prompt, more.metadata) : [];
+    const at = quotes.length ? typedByPerson(input, prompt) : null;
+    const file = at && shownFile(input, at);
+    const last = file && readShown(file);
+    // Without that file the session never asked anything.
+    const read = last ? sessionAskRows(input.cwd, at.session) : null;
+    if (!file || !last || !read?.ok) return [];
+    const open = asksIn(read.value).open.filter((ask) => ask.session === at.session);
+    const found = quotedAsks(quotes, open, more.answers);
+    if (!found.length) return [];
+    const marks = { ...last.quoted };
+    for (const { ask, isAnswer } of found) {
+      delete marks[ask.item];
+      if (isAnswer)
+        marks[ask.item] = { at: Date.now(), ...(more.message ? { message: more.message } : {}) };
+    }
+    writeShown(file, { ...last, quoted: marks });
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+/** The person took back the messages `ids`, or some that nobody can name: what they quoted is not answered. */
+export function forgetQuoted(input: HookInput, ids: readonly string[]): void {
+  try {
+    const at = personSession(input);
+    const file = at && shownFile(input, at);
+    const last = file && readShown(file);
+    if (!file || !last || !Object.keys(last.quoted ?? {}).length) return;
+    const kept = Object.entries(last.quoted ?? {}).filter(
+      ([, { message }]) => ids.length > 0 && message !== undefined && !ids.includes(message),
+    );
+    writeShown(file, { ...last, quoted: Object.fromEntries(kept) });
+  } catch {
+    // Fail open: `workit catch-up --reopen <id>` opens one.
+  }
+}
+
+/** Whether a sentence that asks may be about `ask`: it only waits, offers the same choices, or has half of its words. */
+const mayAskAgain = (sentence: string, ask: OpenAsk): boolean => {
+  if (isVague(sentence) || onlyWaits(sentence, [ask]) || sameLetters(sentence, ask.text))
+    return true;
+  const own = [...new Set(wordsIn(ask.text).filter((word) => word.length > 3))];
+  const said = wordsIn(sentence);
+  const shared = own.filter((word) => said.some((each) => alike(word, each)));
+  return own.length > 0 && shared.length * 2 >= own.length;
+};
+
+/**
+ * The end of a turn settles what the person answered with a quote in it, unless
+ * the agent asks it again, names its id, or asks something that may be it. A run
+ * that did not end by itself (`answers` is empty) settles nothing: it waits as
+ * before. `ended`: when the run was over; what was quoted after that is for the next one.
+ */
+const settleQuoted = (input: HookInput, answers: readonly Answer[], ended: number): void => {
+  const at = personSession(input);
+  const file = at && shownFile(input, at);
+  const last = file ? readShown(file) : null;
+  const marks = Object.entries(last?.quoted ?? {});
+  if (!file || !last || !marks.length) return;
+  const since = (from: number): readonly Answer[] =>
+    answers.filter(({ at: written }) => written === undefined || written >= from);
+  const isOver = ([, mark]: (typeof marks)[number]): boolean =>
+    answers.length ? since(mark.at).length > 0 : mark.at <= ended;
+  const over = new Map(marks.filter(isOver));
+  if (!over.size) return;
+  const read = sessionAskRows(input.cwd, at.session);
+  if (!read.ok) return;
+  const rows = asksIn(read.value).open.flatMap((ask): Row[] => {
+    const mark = over.get(ask.item);
+    if (!mark || Date.parse(ask.saidAt ?? ask.at) > mark.at) return [];
+    const said = since(mark.at);
+    const isWhole = said.length > 0 && !said.at(-1)?.cut;
+    if (!isWhole || said.some(({ text }) => asksAgain(text, ask))) return [];
+    return [
+      {
+        ...settledRow(ask, "said"),
+        answer: BY_QUOTE,
+        ...(mark.message ? { message: mark.message } : {}),
+      },
+    ];
+  });
+  write(input, at, rows);
+  writeShown(file, {
+    ...last,
+    quoted: Object.fromEntries(marks.filter(([item]) => !over.has(item))),
+  });
+};
+
+/** Whether `text` leaves `ask` open: by its id, in a list, or in a sentence that may be about it. */
+const asksAgain = (text: string, ask: OpenAsk): boolean => {
+  if (text.includes(`[${shortId(ask)}]`) || text.includes(`\`${shortId(ask)}\``)) return true;
+  const list = readList(text, redactProse);
+  const items = list?.asks ?? [];
+  const isSame = (words: string): boolean =>
+    askKey(short(words)) === askKey(ask.text) || sameQuestion(ask.text, short(words));
+  return (
+    items.some(
+      (each) =>
+        isSame(each.text) ||
+        isSame(each.text.replace(ID, "")) ||
+        ID.exec(each.text)?.[1] === shortId(ask),
+    ) ||
+    (list ? (list.unsure ?? []) : readSentences(text, redactProse)).some((each) =>
+      mayAskAgain(each.text, ask),
+    )
+  );
+};
+
 /**
  * One text of the agent, and when it was done with it (epoch ms). `cut`: the host
  * says that it is not whole (the token limit, an error, an abort); `goesOn`: the
@@ -538,7 +668,12 @@ const whole = (answers: readonly Answer[]): Answer[] => {
  * The answers of one run, oldest first: the list of each, and of the last also
  * the sentences that ask (marked `?` where they are shown).
  */
-export function recordRunAsks(input: HookInput, answers: readonly Answer[]): void {
+export function recordRunAsks(
+  input: HookInput,
+  answers: readonly Answer[],
+  /** When the run was over (epoch ms). */
+  ended = Date.now(),
+): void {
   try {
     keep(
       input,
@@ -561,6 +696,7 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
         ];
       }),
     );
+    settleQuoted(input, whole(answers), ended);
   } catch {
     // Fail open: the answer itself still says it.
   }

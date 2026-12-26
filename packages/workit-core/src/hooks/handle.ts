@@ -62,6 +62,7 @@ import { expectMod } from "./requests-mod";
 import { endOld as endOldWords } from "../requests-texts";
 import {
   forgetNote,
+  noteQuoted,
   openAsksNote,
   toldByRecap,
   recordAnswerAsks,
@@ -434,6 +435,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (!usable(descriptor.context.perTurn)) return NONE;
       const overview = overviewOnReturn(input, back);
       const asks = openAsksNote(input, typed);
+      noteQuoted(input, typed);
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;
       // A model switch (#435): the compact contract again, once.

@@ -260,7 +260,7 @@ test("Given an item that an agent's answer settled, When --expired runs, Then it
     "1 probably answered hidden: workit catch-up --expired",
   );
   expect((await run(root, "s-a", ["--expired"])).out).toContain(
-    "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
+    "Settled, says the agent, a quote or a decision: --reopen <id> if one still waits, --done <id> if it does not\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
   );
   const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
   expect(data).toMatchObject({

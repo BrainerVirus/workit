@@ -35,6 +35,8 @@ export { markSaidOnce, saidOnce } from "./said-once";
 export {
   forgetNote,
   noteMayCome,
+  forgetQuoted,
+  noteQuoted,
   openAsksNote,
   type Recapped,
   recordAnswerAsks,

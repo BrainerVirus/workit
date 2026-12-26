@@ -3,7 +3,9 @@
 // gets one system line naming the skill (core hooks/skill-nudge.ts).
 import {
   forgetNote,
+  forgetQuoted,
   markSaidOnce,
+  noteQuoted,
   openAsksNote,
   overviewOnReturn,
   promptNudge,
@@ -62,6 +64,19 @@ export const observeAgreed = (
 ): void =>
   closeAgreed(hookInput(root, session.id, session.parentID !== undefined), metadata, messageID);
 
+/** What a quote in the person's message is about, once it arrived; `answers`: what the agent wrote, newest first. Never throws. */
+export const observeQuoted = (
+  root: string,
+  session: { id: string; parentID?: string },
+  { metadata, messageID, text }: { metadata?: unknown; messageID: string; text: string },
+  answers: readonly string[],
+): ReturnType<typeof noteQuoted> =>
+  noteQuoted(hookInput(root, session.id, session.parentID !== undefined), text, {
+    metadata,
+    message: messageID,
+    answers,
+  });
+
 /**
  * The person typed a message, a command or a `!` line (never in a child
  * session); what to show them when they were away. Never throws.
@@ -105,6 +120,7 @@ export const observeUndo = (
   const input = hookInput(root, session.id, session.parentID !== undefined);
   reopenSince(input, since);
   reopenAgreed(input, ids);
+  forgetQuoted(input, ids);
   forgetNote(input);
 };
 

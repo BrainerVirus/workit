@@ -438,6 +438,7 @@ line in the conversation and the app asks again at its next start; to switch the
 - **Agree, Reply.** Agree puts the question and that you agree with the recommendation into your next message; Reply opens a box for your own
   words, and the row then shows them, with Edit. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),
   and open again when you undo the message. A question with your reply waits, half full, until the agent's turn ends: then it is gone when the agent settled it, else open again.
+- **A quote in the chat** works as Reply does: quote the question, or the line of a choice, and write "yes" or "B" below it. The row shows your words at once, and is gone when the turn ends, unless the agent asks again. When you ask back, it stays with its buttons.
 - **Always the newest.** A new question shows a second or two after the agent's turn ends, also while its subagents still work, and in each window.
 - **Long texts** are one line; Show more under it opens the whole text in place, Show less closes it.
 - **A helper's chat.** In Now a click on a row with an arrow opens the chat of the helper at work on it; Escape leads back. A helper has an arrow from its first recorded step on, a commit or a check.

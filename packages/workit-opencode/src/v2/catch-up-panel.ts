@@ -16,6 +16,7 @@ import {
   type PanelDeed,
   type PersonRequest,
   type PersonTabs,
+  type QuotedWords,
 } from "@workit-dev/core/src/catch-up-tabs";
 import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { forgetNote, type Overview } from "@workit-dev/core/hooks";
@@ -122,6 +123,8 @@ type Shown = Pick<Overview, "state" | "locale"> & {
   gone?: Gone;
   /** What this session's small bar was sent last. */
   memory?: BarMemory;
+  /** What the person quoted in the turn that goes on, by item. */
+  quoted?: ReadonlyMap<string, QuotedWords>;
 };
 /** What `workit away` says; the caller reads it. */
 type Gone = { since: string; until: string | null } | null;
@@ -129,9 +132,9 @@ type Gone = { since: string; until: string | null } | null;
 /** What the message carries for the panel; undefined when that would be too much. */
 export const panelData = (
   root: string,
-  { state, locale, requests, here, gone, memory }: Shown,
+  { state, locale, requests, here, gone, memory, quoted }: Shown,
 ): PanelData | undefined => {
-  const tabs = personTabs(root, state, { locale, requests, here, gone, memory });
+  const tabs = personTabs(root, state, { locale, requests, here, gone, memory, quoted });
   if (!tabs) return undefined;
   const words = { ...(WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN), ...ORIGIN };
   return { workitCatchUp: { version: PANEL_VERSION, words, ...tabs } };
@@ -248,6 +251,8 @@ export const createPanels = (root: string, gone: () => Gone = () => null) => {
   /** The absence that each session's panel tells of; null: it was asked for without one. */
   const shown = new Map<string, { away: Away | null; view: Overview["state"]["view"] }>();
   const bars = new Map<string, BarMemory>();
+  /** The person's words under what they quoted, by session and item: here alone, until the turn is over. */
+  const quotes = new Map<string, Map<string, QuotedWords>>();
   /** `isFresh`: a new panel, whose bar begins again, but for what is new. */
   const bar = (sessionID: string, isFresh: boolean): BarMemory => {
     const last = bars.get(sessionID);
@@ -266,6 +271,20 @@ export const createPanels = (root: string, gone: () => Gone = () => null) => {
   return {
     sessions: () => shown.keys(),
     bar,
+    /** A message with these quotes arrived; whether there is something to show. */
+    quoted: (
+      sessionID: string,
+      found: readonly { ask: OpenAsk; words: string; isAnswer: boolean }[],
+    ) => {
+      if (!found.length) return false;
+      const own = quotes.get(sessionID) ?? new Map<string, QuotedWords>();
+      for (const { ask, words, isAnswer } of found) own.set(ask.item, { words, isAnswer });
+      quotes.set(sessionID, own);
+      return true;
+    },
+    quotes: (sessionID: string) => quotes.get(sessionID),
+    /** The turn that read them ended, or they were taken back; whether there were some. */
+    turnOver: (sessionID: string): boolean => quotes.delete(sessionID),
     /** The message with it was sent. */
     sent: (sessionID: string, { state: { away, view } }: Pick<Overview, "state">): void =>
       void shown.set(sessionID, { away, view }),
@@ -287,6 +306,7 @@ export const createPanels = (root: string, gone: () => Gone = () => null) => {
           here: sessionID,
           gone: gone(),
           memory: bar(sessionID, !last),
+          quoted: quotes.get(sessionID),
         }) ?? {}
       );
     },

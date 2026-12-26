@@ -119,6 +119,7 @@ import {
   setSessionError,
 } from "@workit-dev/core/src/core/verdict-set";
 import { planLeads, readFanout, selectFanout, type FanoutFile } from "@workit-dev/core/src/fanout";
+import { settleDecided } from "@workit-dev/core/src/catch-up-decided";
 import { confirmNotes } from "@workit-dev/core/src/catch-up-notes";
 import { isCheckName, loadCheckConfig } from "@workit-dev/core/src/check-config";
 import {
@@ -1037,6 +1038,9 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         [text, values.why, ...(values.ref ?? [])],
         /^\s*\[user\]/i.test(text) ? "user" : "agent",
       );
+      // A decider's call is never the user's answer, nor is a helper's.
+      if (values.by === undefined && !context.actor.agentId)
+        settleDecided(io.cwd, context.actor.session, [text], text);
       markKept(io, procs, decision.value.id);
       lifted.push(...liftSuperseded(io, decision.value.supersedes, procs));
     }

@@ -85,6 +85,12 @@ export type PersonTabs = {
   tabs: PanelTab[];
 };
 
+/**
+ * What the person wrote under a quote of a question, while the turn that reads it goes
+ * on; `isAnswer`: it is one beyond doubt, so nothing else is offered for it.
+ */
+export type QuotedWords = { words: string; isAnswer: boolean };
+
 /** Something the person asked for (issue #1367), and how far it is by what Workit recorded. */
 export type PersonRequest = {
   id: string;
@@ -117,6 +123,7 @@ const EN = {
   nothingNew: "Nothing new since you were last here",
   guess: "Maybe not a question for you",
   alsoAsked: (texts: string) => `also asked: ${texts}`,
+  replied: (words: string) => `Your reply: ${words}`,
   agree: "Agree",
   agreed: "Agreed",
   agreedTo: (advice: string) => `Agreed with the recommendation: ${advice}`,
@@ -180,6 +187,7 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     nothingNew: "Nada nuevo desde tu última visita",
     guess: "Quizás no es una pregunta para ti",
     alsoAsked: (texts) => `también preguntó: ${texts}`,
+    replied: (said) => `Tu respuesta: ${said}`,
     agree: "De acuerdo",
     agreed: "Aceptado",
     agreedTo: (advice) => `Acepto la recomendación: ${advice}`,
@@ -239,6 +247,7 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     nothingNew: "Nada de novo desde a sua última visita",
     guess: "Talvez não seja uma pergunta para você",
     alsoAsked: (texts) => `também perguntou: ${texts}`,
+    replied: (said) => `Sua resposta: ${said}`,
     agree: "De acordo",
     agreed: "Aceito",
     agreedTo: (advice) => `Aceito a recomendação: ${advice}`,
@@ -315,6 +324,7 @@ type Context = {
   locale: string;
   /** The session whose panel it is: only what that one asked gets a button that writes. */
   here?: string;
+  quoted?: ReadonlyMap<string, QuotedWords>;
 };
 
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -460,13 +470,19 @@ const earlierRow = (context: Context, max: number): PanelItem[] => {
  * and recommendation: Agree and a quote name each of its questions with its id.
  */
 const needsItems = (context: Context): PanelItem[] => {
-  const { state, words, own, letters } = context;
+  const { state, words, own, letters, quoted } = context;
   const wordings = wordingsOf(state.needsYou, letters);
   const adviceOf = ({ recommend }: OpenAsk) => recommend && plain(recommend, letters);
   return twinsOf(state.needsYou).map((row) => {
     const [ask, ...others] = row;
     const { item, via, piece } = ask;
     const advice = adviceOf(ask);
+    /** The person's own words under a quote of it; one row has one answer, so of any of its questions. */
+    const replies = row.flatMap((each) => quoted?.get(each.item) ?? []);
+    const reply = replies.length
+      ? own.replied(plain(redactProse(replies.map((each) => each.words).join(" ")), letters))
+      : null;
+    const isAnswered = replies.length === row.length && replies.every((each) => each.isAnswer);
     /** An older recommendation counts only while the newest words have none. */
     const olderOf = (each: OpenAsk) => (advice || !each.recommend ? null : adviceOf(each)!);
     const asked = wordings.get(ask) ?? "";
@@ -479,7 +495,8 @@ const needsItems = (context: Context): PanelItem[] => {
         .join(", "),
     );
     const note = [
-      advice,
+      reply,
+      !isAnswered && advice,
       piece && words.blocks(plain(pieceWords(piece), letters)),
       via === "text" && own.guess,
       others.length > 0 && (advice ? also : sentence(also)),
@@ -494,6 +511,8 @@ const needsItems = (context: Context): PanelItem[] => {
       // For the agent, in the order of the questions.
       ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
     ];
+    // As a sent reply: no button, until the turn that reads it is over.
+    if (isAnswered) return { id: item, sign: "work", text: asked, note: note.join(" · ") };
     return {
       id: item,
       sign: "open",
@@ -777,13 +796,15 @@ type Options = {
   gone?: { since: string; until: string | null } | null;
   /** Of this session's last send; what is sent now is written into it. */
   memory?: BarMemory;
+  /** What the person quoted in the turn that goes on, by item. */
+  quoted?: ReadonlyMap<string, QuotedWords>;
 };
 
 /** The catch-up in tabs; null when it cannot be made small enough. */
 export const personTabs = (
   cwd: string,
   state: CatchUp,
-  { locale, requests, here, gone, memory }: Options,
+  { locale, requests, here, gone, memory, quoted }: Options,
 ): PersonTabs | null => {
   const words = wordsFor(locale);
   const own = WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN;
@@ -796,8 +817,10 @@ export const personTabs = (
     [max, DONE_AT_FIRST].map((old) => [max, letters, Math.min(max, old)] as const),
   );
   for (const [max, letters, old] of rooms) {
-    const context: Context = { state, words, own, links, letters, locale, here };
+    const context: Context = { state, words, own, links, letters, locale, here, quoted };
     const needs = needsItems(context);
+    /** An answered one is not counted and does not roll. */
+    const waiting = needs.filter(({ sign }) => sign === "open");
     const now = nowItems(context);
     const news = newsItems(context);
     const tab = (
@@ -842,7 +865,7 @@ export const personTabs = (
         last: [own.done, own.later, own.undo, own.drop],
       },
       tabs: [
-        tab("needs", words.labels.needs, needs, [
+        tab("needs", words.labels.needs, waiting, [
           ...orNothing(needs, beside, own.none.needs),
           ...upTo(needs, max, words),
           ...beside,
@@ -856,7 +879,7 @@ export const personTabs = (
     };
     if (Buffer.byteLength(JSON.stringify(data)) > MAX_PANEL_BYTES) continue;
     if (memory) {
-      const all = { needs, now, news };
+      const all = { needs: waiting, now, news };
       memory.seen = new Set(
         Object.entries(all).flatMap(([id, items]) => items.map((item) => `${id}:${item.id}`)),
       );
