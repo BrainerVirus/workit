@@ -250,7 +250,7 @@ Publisher, GitHub Actions):
 | Environment name     | (empty)              |
 | Allowed actions      | publish and dist-tag |
 
-Add it to each of the six packages:
+Add it to each of the seven packages:
 
 - `@workit-dev/core`
 - `@workit-dev/mcp`
@@ -258,6 +258,7 @@ Add it to each of the six packages:
 - `@workit-dev/opencode`
 - `@workit-dev/codex`
 - `@workit-dev/claude-code`
+- `@workit-dev/antigravity`
 
 Then set each package's Publishing access to require 2FA and disallow
 tokens, and delete the `NPMJS` repository secret and its npm token. npm also
