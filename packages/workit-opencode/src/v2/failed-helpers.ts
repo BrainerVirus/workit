@@ -54,6 +54,8 @@ export const createFailedHelpers = (
    * were made for. With what is known of a helper, since one that is removed cannot be asked any more.
    */
   const looked = new Map<string, { lead: string; branch: string | null } | null>();
+  /** Helpers whose start did not name a worktree yet: their first step is looked at. */
+  const early = new Set<string>();
   let last: Promise<boolean> = Promise.resolve(false);
 
   const childAt = async (sessionID: string) => {
@@ -111,13 +113,18 @@ export const createFailedHelpers = (
    */
   const onRun = async (id: string, isStep: boolean): Promise<boolean> => {
     if (looked.has(id)) return false;
+    // Any other step asks the host nothing.
+    if (isStep && !early.delete(id) && !helperWaits(root)) return false;
     const child = await childAt(id);
     if (!child?.isChild) {
       looked.set(id, null);
       return false;
     }
     const known = { lead: await leadOf(id), branch: await branchOf(ctx, root, id) };
-    if (!isStep && known.branch === null) return false;
+    if (!isStep && known.branch === null) {
+      early.add(id);
+      return false;
+    }
     looked.set(id, known);
     const run = { host: "opencode" as const, helper: id, ...known };
     if (helperWaits(root))
@@ -142,6 +149,7 @@ export const createFailedHelpers = (
         return onRun(sessionID, true);
       default:
         looked.delete(sessionID);
+        early.delete(sessionID);
         return false;
     }
   };
