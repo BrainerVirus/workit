@@ -28,6 +28,9 @@ const WATCHED: ReadonlySet<string> = new Set([
 ]);
 type Data = { sessionID?: unknown; error?: { type?: unknown; message?: unknown } };
 
+/** The lead at the top of a helper, and the branch of the worktree that its host names. */
+type Known = { lead: string; branch: string | null };
+
 /** The worktree of a child: its worker's, else the one its first prompt names. */
 const branchOf = async (ctx: Context, root: string, id: string): Promise<string | null> => {
   const listed = new TaskStore(root).listTasks();
@@ -53,9 +56,11 @@ export const createFailedHelpers = (
    * Sessions that were looked at since they last began: a failure that comes later is none that they
    * were made for. With what is known of a helper, since one that is removed cannot be asked any more.
    */
-  const looked = new Map<string, { lead: string; branch: string | null } | null>();
+  const looked = new Map<string, Known | null>();
   /** Runs whose start did not tell the worktree, or where git hung: their next step is looked at. */
-  const early = new Set<string>();
+  const early = new Map<string, Known | null>();
+  /** Helpers that were stopped: their next start is told, whether their worktree is known or not. */
+  const stopped = new Set<string>();
   let last: Promise<boolean> = Promise.resolve(false);
 
   const childAt = async (sessionID: string) => {
@@ -72,8 +77,10 @@ export const createFailedHelpers = (
     typeof created === "number" ? created : Date.now();
   /** The next run is looked at anew: then the helper goes on. Whether a row was written. */
   const onStopped = async (id: string, event: HostEvent): Promise<boolean> => {
-    let known = looked.get(id);
+    let known: Known | null | undefined = looked.get(id) ?? early.get(id) ?? undefined;
+    if (looked.get(id) === null) return false;
     looked.delete(id);
+    early.delete(id);
     if (known === undefined) {
       const child = await childAt(id);
       known = child?.isChild
@@ -82,6 +89,7 @@ export const createFailedHelpers = (
         : null;
     }
     if (!known) return false;
+    stopped.add(id);
     return recordHelperStopped(root, {
       host: "opencode",
       helper: id,
@@ -116,7 +124,7 @@ export const createFailedHelpers = (
     if (looked.has(id)) return false;
     // Any other step asks the host nothing.
     if (isStep && !early.has(id) && !helperWaits(root)) return false;
-    early.add(id);
+    if (!early.has(id)) early.set(id, null);
     const child = await childAt(id);
     if (!child?.isChild) {
       early.delete(id);
@@ -124,12 +132,16 @@ export const createFailedHelpers = (
       return false;
     }
     const known = { lead: await leadOf(id), branch: await branchOf(ctx, root, id) };
-    if (!isStep && known.branch === null) return false;
+    early.set(id, known);
+    const isAgain = stopped.delete(id);
+    if (!isStep && !isAgain && known.branch === null) return false;
     early.delete(id);
     looked.set(id, known);
     const run = { host: "opencode" as const, helper: id, ...known };
     if (helperWaits(root))
       takeUpHelper(root, { ...run, title: child.title, createdAt: child.created });
+    // Without a worktree of its own its steps say where it works; the panel looks at them anew.
+    if (known.branch === null && !isAgain) return true;
     return recordHelperStarted(root, { ...run, once: child.busy });
   };
   const handle = async (event: HostEvent, wasLimit: Promise<boolean>): Promise<boolean> => {
@@ -151,6 +163,7 @@ export const createFailedHelpers = (
       default:
         looked.delete(sessionID);
         early.delete(sessionID);
+        stopped.delete(sessionID);
         return false;
     }
   };

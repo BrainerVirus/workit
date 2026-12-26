@@ -411,7 +411,9 @@ test("Given two helpers at work, When one is stopped or removed, Then only the o
   await plugin.emit("session.deleted", { sessionID: "ses_b" });
   await until("the other is left", () => now().join() === "sail ses_a");
   // Its server was killed. The next one goes on with it before a plugin is there to hear it.
-  const server = spawn("sleep", ["60"], { stdio: "ignore" });
+  const server = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+    stdio: "ignore",
+  });
   const cutOff = { session: LEAD, agent: "ses_a", busy: true };
   stampActivity(process.env, { ...cutOff, pid: server.pid! });
   server.kill("SIGKILL");
@@ -423,6 +425,44 @@ test("Given two helpers at work, When one is stopped or removed, Then only the o
   expect(now()).toEqual([]);
   await boot(root, { ses_a: { ...old, time: { created: 1, busy: Date.now() } } });
   await until("it is at work again", () => now().join() === "sail ses_a");
+});
+
+test("Given a helper launched without a WORKTREE line, When it is stopped, goes on or is removed, Then the catch-up follows it by its steps", async () => {
+  const { root } = standingRepo();
+  const write = (type: string, session: string, more = {}) =>
+    appendHookObserved(root, {
+      type,
+      branch: "fix/sail",
+      actor: { host: "opencode", session, agentId: null },
+      ...more,
+    });
+  write("fanout.worktree.created", LEAD, { slice: "sail", path: root });
+  write("commit.recorded", `${LEAD}:ses_a`, { subject: "a" });
+  const plugin = await boot(root, { ses_a: { parentID: LEAD, title: "Sail", prompt: "Go." } });
+  const runs = () => {
+    const options = { session: LEAD, env: process.env, running: () => [], stops: [] };
+    const read = readCatchUp(root, options);
+    if (!read.ok) throw new Error(read.error);
+    return read.value.running.length;
+  };
+  const start = () => plugin.emit("session.execution.started", { sessionID: "ses_a" });
+  const stop = () =>
+    plugin.emit("session.execution.interrupted", { sessionID: "ses_a", reason: "user" });
+  await start();
+  await stop();
+  await until("it is stopped", () => runs() === 0);
+  await start();
+  await until("it goes on", () => runs() === 1);
+  await stop();
+  await until("it is stopped again", () => runs() === 0);
+  // Another instance knows it only from its start, before the first step.
+  const next = await boot(root, { ses_a: { parentID: LEAD, title: "Sail", prompt: "Go." } });
+  await next.emit("session.execution.started", { sessionID: "ses_a" });
+  await until("its host says busy", () => runs() === 1);
+  await Bun.sleep(20);
+  delete next.sessions.ses_a;
+  await next.emit("session.execution.interrupted", { sessionID: "ses_a", reason: "user" });
+  await until("it is removed", () => runs() === 0);
 });
 
 test("Given a stop on purpose, a usage limit, or the lead's own failure, Then no helper shows as failed", async () => {

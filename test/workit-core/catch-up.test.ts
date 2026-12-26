@@ -604,7 +604,7 @@ test("Given a helper that failed in its worktree, Then its piece no longer runs,
   const rows: Row[] = [
     verdict(3 * HOUR, "verified", branch),
     { type: "fanout.worktree.created", ago: 20 * MINUTE, branch, slice: "a", path: dir },
-    { type: "commit.recorded", ago: 10 * MINUTE, branch, subject: "a" },
+    { type: "commit.recorded", ago: 10 * MINUTE, branch, subject: "a", session: `${LEAD}:ses_a` },
   ];
   const look = (...more: Row[]) => {
     const { running, trouble } = stateOf(repo([...rows, ...more]));
@@ -666,8 +666,19 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
   expect(look(stopped)).toEqual(["b ses_b"]);
   // Removed before anybody could ask where it worked.
   expect(look(by("helper.stopped", 5 * MINUTE, "ses_a", null))).toEqual(["b ses_b"]);
-  // The check that the stop cut off writes its row last.
-  expect(look(stopped, step(4 * MINUTE, "ses_a", "a"))).toEqual(["b ses_b"]);
+  // What the stop cut off writes its row last.
+  sign("ses_a", false);
+  const cut = { ...step(4 * MINUTE, "ses_a", "a"), type: "check", configured: true, name: "test" };
+  expect(look(stopped, { ...cut, result: "interrupted" })).toEqual(["b ses_b"]);
+  expect(look(stopped, step(5 * MINUTE - 2000, "ses_a", "a"))).toEqual(["b ses_b"]);
+  // A later step of its own says that it goes on, whoever forgot to tell.
+  expect(look(stopped, step(3 * MINUTE, "ses_a", "a"))).toEqual(["a ses_a", "b ses_b"]);
+  // The lead's own work, and a helper of which nothing is known, stay.
+  expect(look({ ...step(6 * MINUTE, "x", "a"), session: LEAD }, stopped)).toEqual([
+    "a undefined",
+    "b ses_b",
+  ]);
+  expect(look(step(6 * MINUTE, "ses_unknown", "a"), stopped)).toEqual(["a ses_unknown", "b ses_b"]);
   // One that reviewed there and is done is nobody at work, one that still reviews is.
   const reviewed = step(6 * MINUTE, "ses_r", "a");
   sign("ses_r", false);
@@ -677,7 +688,9 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
   const again = by("helper.started", 2 * MINUTE, "ses_a", "a");
   expect(look(stopped, again)).toEqual(["a ses_a", "b ses_b"]);
   // The server was killed: no event, but its process is gone. One that a new server resumed is at work.
-  const server = spawn("sleep", ["60"], { stdio: "ignore" });
+  const server = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+    stdio: "ignore",
+  });
   children.push(server);
   sign("ses_b", true, server.pid);
   expect(look(step(3 * MINUTE, "ses_b", "b"))).toEqual(["a ses_a", "b ses_b"]);

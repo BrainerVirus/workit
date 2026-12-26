@@ -7,6 +7,8 @@ import path from "node:path";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
+import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import { shortReason } from "@/packages/workit-core/src/hooks/helper-failed";
 import { appendHookObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
@@ -171,12 +173,39 @@ test("Given a helper that the person stopped, of which no hook tells, When the l
   forgetGitDirs();
   expect(running()).toEqual(["fix/sail"]);
   turnEnds();
-  expect([running(), trouble()]).toEqual([[], []]);
+  // Elsewhere the host process is not known, and in doubt it shows.
+  const isKnown = process.platform === "linux";
+  expect([running(), trouble()]).toEqual([isKnown ? [] : ["fix/sail"], []]);
   // One that ended by itself had its own hook, and its piece stays in hand.
   send(payload("subagent-start", { agent_id: id }));
   send(payload("subagent-stop", { agent_id: id }));
   turnEnds();
   expect(running()).toEqual(["fix/sail"]);
+});
+
+test("Given a helper at work in one terminal, When a second one resumes the session and ends a turn without it, Then it still runs; When its host is gone, Then it does not", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  // This test's own process stands for the first terminal's host.
+  const stamp = (pid: number, start: string) => {
+    const file = activityFile(process.env, LEAD, id);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `busy ${pid} ${start} ${Date.now()}\n`);
+  };
+  const resume = () => send(payload("session-start-compact", { source: "resume" }));
+  const turnEnds = () =>
+    send(payload("stop", { last_assistant_message: "Done.", background_tasks: [] }));
+  const alive = processStartOf(process.pid) ?? "-";
+  stamp(process.pid, alive);
+  turnEnds();
+  expect(running()).toEqual(["fix/sail"]);
+  resume();
+  turnEnds();
+  expect(running()).toEqual(["fix/sail"]);
+  stamp(2 ** 31 - 2, "1");
+  resume();
+  expect([running(), trouble()]).toEqual([[], []]);
 });
 
 test("Given the launcher, Then a subagent's failure and the launch that takes it up reach the runtime, the lead's own failure does not", () => {

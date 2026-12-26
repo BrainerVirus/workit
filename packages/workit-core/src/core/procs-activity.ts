@@ -49,7 +49,9 @@ export function stampActivity(env: NodeJS.ProcessEnv, at: Activity): void {
     if (at.busy && typeof at.pid === "function" && freshlyBusy(file)) return;
     const pid = !at.busy ? null : typeof at.pid === "function" ? at.pid() : at.pid;
     const start = pid === null ? null : startOf(pid);
-    const host = start === null ? "- -" : `${pid} ${start}`;
+    // Windows has no start time. The idle rule, which needs one for proof, is on Linux only.
+    const isBare = start === null && pid !== null && process.platform !== "linux";
+    const host = start !== null ? `${pid} ${start}` : isBare ? `${pid} -` : "- -";
     const line = `${at.busy ? "busy" : "idle"} ${host} ${Date.now()}\n`;
     try {
       fs.writeFileSync(file, line, { mode: 0o600 });

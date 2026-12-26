@@ -36,9 +36,9 @@ const record = (
   }
 };
 
-/** A helper is at work in its worktree. Whether a row was written; never throws. */
+/** A helper is at work; without a branch, where it was before. Whether a row was written; never throws. */
 export const recordHelperStarted = (cwd: string, run: HelperRun): boolean =>
-  run.branch !== null && record(HELPER_STARTED, cwd, run);
+  record(HELPER_STARTED, cwd, run);
 
 /** A helper was stopped. Whether a row was written; never throws. */
 export const recordHelperStopped = (cwd: string, run: HelperRun): boolean =>

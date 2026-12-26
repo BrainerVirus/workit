@@ -373,8 +373,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
       reapAtStart(input.cwd);
-      // No agent outlives its host process, and their stamps go below (noteActivity).
-      if (event.source !== "compact") agentsLeft(input, []);
+      // No agent outlives its host process, and the stamps go below (noteActivity).
+      if (event.source !== "compact") agentsLeft(input, null);
       endOldWords();
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);

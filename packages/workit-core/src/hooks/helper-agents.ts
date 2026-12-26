@@ -5,6 +5,8 @@
 // One that is stopped sends nothing: the lead's `TaskStop` names it, and after
 // any other stop it is missing in what the lead's next `Stop` says is at work.
 import fs from "node:fs";
+import { signOf } from "../catch-up-helpers";
+import { hostPid } from "../core/live-session";
 import { stampActivity } from "../core/procs-activity";
 import { activityDir } from "../core/procs-stamp";
 import { parseWorktreeLine } from "../core/worker-binding";
@@ -55,8 +57,12 @@ export const agentStopped = (input: HookInput, helper: string): void => {
   if (agent) recordHelperStopped(input.cwd, agent);
 };
 
-/** The lead's turn is over and only `working` go on: whoever still says busy was stopped without a word. */
-export const agentsLeft = (input: HookInput, working: readonly string[]): void => {
+/**
+ * Whoever still says busy was stopped without a word when its host process is
+ * gone, or when this one does not name it in `working` at the end of the lead's
+ * turn. What another process runs of the same session this one cannot know.
+ */
+export const agentsLeft = (input: HookInput, working: readonly string[] | null): void => {
   const session = input.session.id;
   if (!session) return;
   const dir = activityDir(process.env, session);
@@ -68,12 +74,10 @@ export const agentsLeft = (input: HookInput, working: readonly string[]): void =
   }
   for (const name of names) {
     const agent = name.startsWith("a-") ? name.slice(2) : null;
-    if (agent === null || working.includes(agent)) continue;
-    try {
-      if (!fs.readFileSync(`${dir}/${name}`, "utf8").startsWith("busy")) continue;
-    } catch {
-      continue;
-    }
+    const sign = agent === null ? null : signOf(process.env, session, agent);
+    if (agent === null || !sign || sign.state === "idle") continue;
+    const isOurs = (): boolean => sign.pid !== null && sign.pid === hostPid("hook-process");
+    if (sign.state === "busy" && !(working && !working.includes(agent) && isOurs())) continue;
     // Where git hangs it still says busy, so the next turn's end tries again.
     whenAnswered(() => {
       agentStopped(input, agent);

@@ -30,6 +30,7 @@ import {
   panelData,
   type PanelData,
 } from "./catch-up-panel";
+import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
@@ -912,7 +913,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     for (const { id, parentID, location, time } of data) {
       if (!parentID || !runInProgress(time) || (time.busy ?? 0) < serverStart) continue;
       if (!sameWorkspace(root, location.directory)) continue;
-      await stampSession(id, true);
+      // Another server on the same sessions may run it, and says so itself.
+      const { id: lead } = await rootOf(id);
+      if (signOf(process.env, lead, id)?.state !== "busy") await stampSession(id, true);
       const type = "session.execution.started";
       if (await failedHelpers.onEvent({ type, data: { sessionID: id } }, Promise.resolve(false)))
         await tellPanel(id);

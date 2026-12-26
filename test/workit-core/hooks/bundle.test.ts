@@ -338,8 +338,8 @@ const HOOK_ENTRIES = [
 // 830,747 B (+1,965 B). The ceiling is that plus 2 KiB.
 // A helper that was stopped (2026-12-25, Bun 1.4.5): its rows, who is at work on a branch by the host's stamps, and
 // Claude Code's agents that end without a hook (hooks/helper-runs.ts, catch-up-helpers.ts) take core run from
-// 831,544 B to 834,251 B (+2,707 B). The ceiling is that plus 2 KiB.
-const BUDGET = 836_299;
+// 831,544 B to 835,090 B (+3,546 B). The ceiling is that plus 2 KiB.
+const BUDGET = 837_138;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

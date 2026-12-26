@@ -40,15 +40,18 @@ export const failedHelpers = (rows: readonly StoredRow[], now: number): StoredRo
 };
 
 /** `lead:helper`, as a helper's own rows name it; null for a row of the lead. */
-const helperIn = ({ actor: { session, agentId } }: StoredRow): string | null => {
+const helperIn = ({ actor: { session, agentId }, helper }: StoredRow): string | null => {
   if (!session) return null;
   if (session.includes(":")) return session;
-  return agentId ? `${session}:${agentId}` : null;
+  const agent = str(helper) ?? agentId;
+  return agent ? `${session}:${agent}` : null;
 };
 
 type Sign = {
   /** `lost`: its host process ended in the middle of the run, so no event told of it. */
   state: "busy" | "idle" | "lost";
+  /** The host process that runs it; null when it is not known. */
+  pid: number | null;
   /** When its host last said so (epoch ms). */
   at: number;
 };
@@ -59,80 +62,141 @@ const isAlive = (pid: number, start: string): boolean => {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
-  // Off Linux the start time costs a `ps`: there a live pid is enough.
+  // Off Linux the start time costs a `ps`, or there is none: there a live pid is enough.
   return process.platform !== "linux" || processStartOf(pid) === start;
 };
 
 /** What the host last said of a helper (core/procs-activity.ts); null when it left no word. */
-const signOf = (env: NodeJS.ProcessEnv, helper: string): Sign | null => {
-  const [lead, agent] = helper.split(":");
+export const signOf = (env: NodeJS.ProcessEnv, lead: string, agent: string): Sign | null => {
   try {
     const stamp = fs.readFileSync(activityFile(env, lead, agent), "utf8");
-    const [, state, pid, start, at] = /^(busy|idle) (\S+) (.+) (\d+)\n$/u.exec(stamp) ?? [];
+    const [, state, host, start, at] = /^(busy|idle) (\d+|-) (.+) (\d+)\n$/u.exec(stamp) ?? [];
     if (!state) return null;
-    const isLost = state === "busy" && pid !== "-" && !isAlive(Number(pid), start);
-    return { state: isLost ? "lost" : (state as "busy" | "idle"), at: Number(at) };
+    const pid = host === "-" ? null : Number(host);
+    const isLost = state === "busy" && pid !== null && !isAlive(pid, start);
+    return { state: isLost ? "lost" : (state as "busy" | "idle"), pid, at: Number(at) };
   } catch {
     return null;
   }
 };
 
-/** The steps on a branch: each helper's newest, the lead's under null, and when a helper there was last stopped. */
-type Hands = { steps: Map<string | null, number>; over: number };
+/** What a stopped command still writes comes within this time. */
+const TAIL_MS = 5_000;
+
+type Step = {
+  branch: string;
+  at: number;
+  /** It came after the last stop of its helper; `isCut`: from a command that was cut off. */
+  isLate: boolean;
+  isCut: boolean;
+};
+type Helper = {
+  steps: Step[];
+  /** The branch of its worktree, where its host named one. */
+  home: string | null;
+  /** When it was last stopped or failed; null once it is at work again. */
+  stopped: number | null;
+};
 
 /**
- * When somebody at work last had a step on each branch, and which helper made
- * the newest. A stop ends what came before it on its branch, but for the steps
- * of a helper that its host still shows at work there.
+ * When somebody last was at work on each branch, and which helper was the
+ * newest. Work that still runs never vanishes: a stop ends the steps of the
+ * helper that was stopped, what the lead noted for it on the branch it was on,
+ * and those of a helper that its host says was done there by then. Never a
+ * lead's own work, nor a helper of which nothing is known. In doubt it shows.
  */
 export const handsOn = (
   rows: readonly StoredRow[],
   env: NodeJS.ProcessEnv,
 ): ((branch: string) => { last: number; helper: string | null }) => {
-  const branches = new Map<string, Hands>();
-  const stopped = new Set<string>();
-  const handsOf = (branch: string): Hands => {
-    const hands = branches.get(branch) ?? { steps: new Map(), over: 0 };
-    branches.set(branch, hands);
-    return hands;
+  const helpers = new Map<string, Helper>();
+  /** The lead's own work, and what it noted for a helper. */
+  const work = new Map<string, number>();
+  const notes = new Map<string, number>();
+  const ended = new Map<string, number>();
+  const placeOf = ({ home, steps }: Helper): string | null => home ?? steps.at(-1)?.branch ?? null;
+  const end = (branch: string | null, at: number): void => {
+    if (branch) ended.set(branch, Math.max(at, ended.get(branch) ?? 0));
   };
   for (const row of rows) {
-    const helper = helperIn(row);
+    const { type, branch } = row;
     const at = Date.parse(row.at);
-    if (row.type === HELPER_FAILED || row.type === HELPER_STOPPED) {
-      if (helper) stopped.add(helper);
-      if (row.branch) handsOf(row.branch);
-      for (const [branch, hands] of branches)
-        if (branch === row.branch || (helper && hands.steps.has(helper))) hands.over = at;
+    if (branch && type === "fanout.worktree.created") {
+      // A piece that begins anew has nobody from before.
+      notes.set(branch, at);
+      work.delete(branch);
+      ended.delete(branch);
+      for (const helper of helpers.values())
+        helper.steps = helper.steps.filter((step) => step.branch !== branch);
       continue;
     }
-    if (helper && (row.type === HELPER_STARTED || row.type === HELPER_TAKEN_UP))
-      stopped.delete(helper);
-    if (!row.branch) continue;
-    // A piece that begins anew has nobody from before.
-    if (row.type === "fanout.worktree.created") branches.delete(row.branch);
-    // What a stopped one's last command still writes is no work.
-    if (helper === null || !stopped.has(helper)) handsOf(row.branch).steps.set(helper, at);
+    const id = helperIn(row);
+    if (id === null) {
+      if (branch) work.set(branch, at);
+      continue;
+    }
+    const helper = helpers.get(id) ?? { steps: [], home: null, stopped: null };
+    helpers.set(id, helper);
+    if (type === HELPER_FAILED || type === HELPER_STOPPED) {
+      helper.home = branch ?? helper.home;
+      helper.stopped = at;
+      for (const step of helper.steps) step.isLate = false;
+      end(placeOf(helper), at);
+      continue;
+    }
+    const by = row.by as { agentId?: unknown } | undefined;
+    if (type === HELPER_TAKEN_UP && by?.agentId !== row.actor.agentId) {
+      // Another one is there now.
+      if (branch) notes.set(branch, at);
+      continue;
+    }
+    if (type === HELPER_STARTED || type === HELPER_TAKEN_UP) {
+      helper.stopped = null;
+      helper.home = branch ?? helper.home;
+    }
+    const there = branch ?? (type === HELPER_STARTED ? placeOf(helper) : null);
+    if (there)
+      helper.steps.push({
+        branch: there,
+        at,
+        isLate: helper.stopped !== null,
+        isCut: row.result === "interrupted",
+      });
+  }
+  const signs = new Map<string, Sign | null>();
+  for (const [id, helper] of helpers) {
+    const [lead, agent] = id.split(":");
+    const sign = helper.steps.length ? signOf(env, lead, agent) : null;
+    signs.set(id, sign);
+    if (sign?.state === "lost") end(placeOf(helper), Math.max(sign.at, helper.steps.at(-1)!.at));
   }
   return (branch) => {
-    const { steps, over } = branches.get(branch) ?? {
-      steps: new Map<string | null, number>(),
-      over: 0,
-    };
-    let end = over;
-    const there = [...steps].flatMap(([helper, at]) => {
-      if (helper !== null && stopped.has(helper)) return [];
-      const sign = helper === null ? null : signOf(env, helper);
-      if (sign?.state !== "lost") return [{ helper, at, isBusy: sign?.state === "busy" }];
-      end = Math.max(end, sign.at, at);
-      return [];
-    });
-    const counted = there
-      .filter(({ at, isBusy }) => isBusy || at > end)
-      .toSorted((a, b) => a.at - b.at);
+    const over = ended.get(branch) ?? 0;
+    const found: { helper: string | null; at: number }[] = [];
+    const note = notes.get(branch) ?? 0;
+    if (note > over) found.push({ helper: null, at: note });
+    found.push({ helper: null, at: work.get(branch) ?? 0 });
+    for (const [id, { steps, stopped }] of helpers) {
+      const sign = signs.get(id);
+      const own = steps.filter((step) => step.branch === branch);
+      if (!own.length || sign?.state === "lost") continue;
+      const isBusy = sign?.state === "busy" && sign.at > (stopped ?? 0);
+      if (isBusy) {
+        found.push({ helper: id, at: Math.max(sign.at, own.at(-1)!.at) });
+        continue;
+      }
+      const isDone = sign?.state === "idle";
+      const counted = own.findLast(({ at, isLate, isCut }) =>
+        stopped === null
+          ? !isDone || at > over
+          : isLate && !isCut && !(isDone && at <= stopped + TAIL_MS),
+      );
+      if (counted) found.push({ helper: id, at: counted.at });
+    }
+    found.sort((a, b) => a.at - b.at);
     return {
-      last: counted.at(-1)?.at ?? 0,
-      helper: counted.findLast(({ helper }) => helper !== null)?.helper ?? null,
+      last: found.at(-1)?.at ?? 0,
+      helper: found.findLast(({ helper }) => helper !== null)?.helper ?? null,
     };
   };
 };
