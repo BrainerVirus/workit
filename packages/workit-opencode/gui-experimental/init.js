@@ -1775,19 +1775,23 @@ module.exports = plugin.defineWindow((ctx) => {
   /**
    * Every name that can stand in the column of the raised button, in that of the link beside it, and
    * every time of this tab: each column is as wide as its widest, so that they line up from row to row.
+   * The rows inside another have a raised button of their own width (`inner`), or the longer names there
+   * would take room from the questions while nobody sees them; its right edge is the same.
    */
   const columnsOf = (data, tab) => {
     const { words } = data;
     const all = allOf(tab);
     const ends = tab.items.filter((item) => !hasColumns(item));
-    const of = { main: [], last: [] };
+    const of = { main: [], inner: [], last: [] };
     for (const item of all.filter(hasMain)) {
       const buttons = item.does ?? item.acts ?? [];
-      for (const [nth, each] of buttons.entries()) of[isRaised(each, nth) ? "main" : "last"].push(each.label);
-      if (isAsk(item) && !item.does) of[buttons.length > 0 || item.guess ? "last" : "main"].push(words.reply);
+      const raised = tab.items.includes(item) ? of.main : of.inner;
+      for (const [nth, each] of buttons.entries()) (isRaised(each, nth) ? raised : of.last).push(each.label);
+      if (isAsk(item) && !item.does) (buttons.length > 0 || item.guess ? of.last : raised).push(words.reply);
     }
     return {
       main: [...new Set(of.main)],
+      inner: [...new Set(of.inner)],
       last: [...new Set(of.last)],
       time: [...new Set(all.flatMap((item) => (hasColumns(item) && item.meta) || []))],
       // Of the rows without buttons: a column that no row of the tab needs is not there.
@@ -2043,7 +2047,8 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   };
 
-  const itemRow = (view, given, data, sessionId, columns, placed) => {
+  const itemRow = (view, given, data, sessionId, shared, placed) => {
+    const columns = given.under ? { ...shared, main: shared.inner } : shared;
     const goes = leaving.has(given.id);
     const { id } = given;
     const last = faces.get(id);
@@ -2402,8 +2407,8 @@ module.exports = plugin.defineWindow((ctx) => {
                     }),
                   ])
                 : null,
-              // One key for each list: the app tells nothing a second time of one with the same key and size.
-              ruler(view, `long-${of}`, "y", (size) => {
+              // Another key each time that the list is drawn anew, as the texts have it (`askAnew`).
+              ruler(view, `long-${asking.nth}`, "y", (size) => {
                 sizes.set("list", size);
                 looksBelow();
               }),
