@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { configDir } from "@/packages/workit-core/src/core/config";
 import {
   claudeCodeAdapter,
   codexAdapter,
@@ -29,6 +30,8 @@ git("commit", "-q", "--allow-empty", "-m", "init");
 // A Workit workspace, where the raw-git gates hold.
 mkdirSync(path.join(repo, ".git", "workit"), { recursive: true });
 
+/** With forward slashes, as a POSIX shell takes it on Windows too. */
+const GRANTS = path.join(configDir(), "workspaces.json").replaceAll("\\", "/");
 const ASK = 'workit secret run --name "a code" --why "it asks"';
 const hook = (adapter: typeof claudeCodeAdapter, command: string, extra: object = {}): string => {
   const event = {
@@ -57,7 +60,7 @@ describe.each(HOSTS)("on %s", (_host, adapter) => {
     ["the same in a nested shell", `${ASK} -- sh -c 'git push --no-verify origin main'`],
     ["a commit on main", `${ASK} -- git commit -m x`],
     ["a pipe whose end merges", `${ASK} -- 'echo y | gh pr merge 12'`],
-    ["a redirect into the user's grants", `${ASK} -- 'echo x > ~/.config/workit/workspaces.json'`],
+    ["a redirect into the user's grants", `${ASK} -- 'echo x > ${GRANTS}'`],
     ["a chain around it", `${ASK} -- true && echo done`],
     ["a folder change before it", `cd /tmp && ${ASK} -- true`],
     ["a wrapper around it", `bash -c '${ASK} -- true'`],

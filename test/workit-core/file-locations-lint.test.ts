@@ -37,7 +37,7 @@ const SANDBOX = "a throwaway sandbox env handed to a child probe";
 
 const ALLOW: Allow[] = [
   {
-    file: "packages/workit-opencode/src/v2/secret.ts",
+    file: "packages/workit-core/src/secret/words.ts",
     match: "homedir()",
     why: "shortens the checkout's path to ~ on the screen",
   },
