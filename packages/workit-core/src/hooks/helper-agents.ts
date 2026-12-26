@@ -8,8 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { signOf } from "../catch-up-helpers";
 import { hostPid } from "../core/live-session";
-import { stampActivity } from "../core/procs-activity";
-import { activityDir, leftDir } from "../core/procs-stamp";
+import { dropStamp, stampActivity } from "../core/procs-activity";
+import { activityDir, activityFile, besideOf, leftDir, MAYBE, PLACED } from "../core/procs-stamp";
 import { parseWorktreeLine } from "../core/worker-binding";
 import { currentBranch } from "../git/rev";
 import { whenAnswered } from "../git/run";
@@ -50,7 +50,32 @@ export const agentGoesOn = (input: HookInput, helper: string): void => {
   takeUpHelper(cwd, { host, lead: session.id, helper, title: null, branch: null });
   // A git that hangs must not cost the helper what its start tells it.
   const agent = whenAnswered(() => agentAt(input, helper));
-  if (agent) recordHelperStarted(cwd, agent);
+  if (!agent) return;
+  recordHelperStarted(cwd, agent);
+  notePlaced(session.id, helper);
+};
+
+const notePlaced = (session: string, helper: string): void =>
+  stampActivity(process.env, {
+    session,
+    agent: besideOf(helper, PLACED),
+    busy: false,
+    pid: 0,
+  });
+
+/**
+ * A new agent has no file at its start, and several may start at once: so its
+ * first tool call that a hook sees records where it works. Until then, and for
+ * one without a worktree, nobody knows (catch-up-helpers.ts).
+ */
+export const agentPlaced = (input: HookInput): void => {
+  const { id, agentId } = input.session;
+  if (input.host !== "claude_code" || !id || !agentId) return;
+  if (fs.existsSync(activityFile(process.env, id, besideOf(agentId, PLACED)))) return;
+  const agent = whenAnswered(() => agentAt(input, agentId));
+  if (!agent) return;
+  if (agent.branch) recordHelperStarted(input.cwd, agent);
+  notePlaced(id, agentId);
 };
 
 export const agentStopped = (input: HookInput, helper: string): void => {
@@ -58,20 +83,23 @@ export const agentStopped = (input: HookInput, helper: string): void => {
   if (agent) recordHelperStopped(input.cwd, agent);
 };
 
-/** The agents of `session` that a host process at work, or one that is gone, left without a last word. */
-const unsettled = (session: string) => {
-  let names: string[] = [];
+const agentsIn = (session: string): string[] => {
   try {
-    names = fs.readdirSync(activityDir(process.env, session));
+    return fs
+      .readdirSync(activityDir(process.env, session))
+      .flatMap((name) => (name.startsWith("a-") ? [name.slice(2)] : []));
   } catch {
     // It has no agents.
+    return [];
   }
-  return names.flatMap((name) => {
-    const agent = name.startsWith("a-") ? name.slice(2) : null;
-    const sign = agent === null ? null : signOf(process.env, session, agent);
-    return agent === null || !sign || sign.state === "idle" ? [] : [{ agent, sign }];
-  });
 };
+
+/** The agents of `session` that a host process at work, or one that is gone, left without a last word. */
+const unsettled = (session: string) =>
+  agentsIn(session).flatMap((agent) => {
+    const sign = signOf(process.env, session, agent);
+    return !sign || sign.state === "idle" ? [] : [{ agent, sign }];
+  });
 
 /** Those that a live process says it runs. */
 export const agentsAtWork = (session: string): string[] =>
@@ -87,6 +115,10 @@ export const agentsAtWork = (session: string): string[] =>
 const settle = (input: HookInput, working: readonly string[] | null): void => {
   const session = input.session.id;
   if (!session) return;
+  // Nothing at all is at work: no agent that is done has left anything.
+  if (working?.length === 0)
+    for (const agent of agentsIn(session))
+      if (agent.endsWith(besideOf("", MAYBE))) dropStamp(process.env, session, agent);
   for (const { agent, sign } of unsettled(session)) {
     if (sign.state === "busy") {
       if (!working || sign.pid === null || sign.pid !== hostPid("hook-process")) continue;

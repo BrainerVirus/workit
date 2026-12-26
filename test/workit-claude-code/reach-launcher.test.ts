@@ -133,6 +133,12 @@ test("G a subagent's `workit` call (#883), W the launcher reads it, T it goes to
       env,
     ).stderr.includes("hook unavailable");
   const verifier = { agent_id: "a1", agent_type: "general-purpose" };
+  // Its first call loads the runtime, which writes down where it works.
+  expect(call("ls", verifier)).toBe(true);
+  const dir = path.join(env.WORKIT_STATE_DIR, "procs", "idle", "sessions");
+  const own = path.join(dir, "11111111-2222-3333-4444-555555555555");
+  mkdirSync(own, { recursive: true });
+  writeFileSync(path.join(own, "a-a1+place"), "idle - whole 1\n");
   for (const command of [
     "workit check lint",
     "cd x && /usr/bin/workit check test",

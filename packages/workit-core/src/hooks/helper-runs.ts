@@ -16,12 +16,14 @@ type HelperRun = {
   branch: string | null;
   /** What tells this start or stop from the next one, where several plugin instances see it. */
   once?: string | number;
+  /** When the run began (epoch ms), where the host says it. */
+  began?: number;
 };
 
 const record = (
   type: string,
   cwd: string,
-  { host, lead, helper, branch, once }: HelperRun,
+  { host, lead, helper, branch, once, began }: HelperRun,
 ): boolean => {
   try {
     const place = placeOf(cwd);
@@ -29,7 +31,7 @@ const record = (
     if (once !== undefined && !firstSighting(`${type}:${host}:${helper}:${once}`)) return false;
     const actor = { host, session: lead, agentId: helper };
     const store = { root: place.store, shared: true };
-    return appendHookObserved(cwd, { type, helper, branch, actor }, { store }).ok;
+    return appendHookObserved(cwd, { type, helper, branch, actor, began }, { store }).ok;
   } catch {
     // Fail open: what is not recorded shows for half an hour after its last step.
     return false;

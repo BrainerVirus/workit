@@ -30,7 +30,7 @@ import {
   panelData,
   type PanelData,
 } from "./catch-up-panel";
-import { signOf } from "@workit-dev/core/src/catch-up-helpers";
+import { signOf, wholeSignOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
@@ -50,7 +50,8 @@ import {
   settleShellApproval,
   type ApprovalAsks,
 } from "./approvals";
-import { dropStamp, stampActivity } from "@workit-dev/core/src/core/procs-activity";
+import { dropBeside, dropStamp, stampActivity } from "@workit-dev/core/src/core/procs-activity";
+import { besideOf } from "@workit-dev/core/src/core/procs-stamp";
 import { childSessionId } from "@workit-dev/core/src/host-session";
 import { childDenial, childMayInspect, childMayRecord, childTaskMissing } from "./child-identity";
 import { observeShellBefore, observeShellResult, type ShellWorkdirs } from "./shell";
@@ -185,6 +186,9 @@ const childrenOf = async (ctx: Context, parentID: string): Promise<ChildFacts[]>
 /** The pause before the event stream is opened again, doubled per try without an event. */
 const RECONNECT_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
+
+/** A command or a helper that ends wakes the helper that waits for it: so long that one still counts as at work. */
+const WAKE_MS = 500;
 
 const pause = (ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -566,22 +570,30 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     away.lost(sessionID);
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */
-  const rootOf = async (sessionID: string): Promise<{ id: string; found: boolean }> => {
+  const rootOf = async (
+    sessionID: string,
+  ): Promise<{ id: string; found: boolean; helpers: string[] }> => {
     let id = sessionID;
+    /** It and those above it, without the one at the top. */
+    const helpers: string[] = [];
     for (;;) {
       const session = await sessionFacts(ctx, id);
-      if (!session?.parentID) return { id, found: session !== null };
+      if (!session?.parentID) return { id, found: session !== null, helpers };
+      helpers.push(id);
       id = session.parentID;
     }
   };
-  /** The lead of a session, and which of its subagents it is; the host is asked once for each. */
-  const families = new Map<string, Promise<{ session: string; agent: string | null } | null>>();
+  /** The lead of a session, which of its subagents it is, and those that wait for it; the host is asked once for each. */
+  type Family = { session: string; agent: string | null; above: string[] };
+  const families = new Map<string, Promise<Family | null>>();
   const familyOf = (sessionID: string) => {
     let family = families.get(sessionID);
     if (!family) {
-      family = rootOf(sessionID).then(({ id, found }) => {
+      family = rootOf(sessionID).then(({ id, found, helpers }) => {
         if (!found) families.delete(sessionID);
-        return found ? { session: id, agent: id === sessionID ? null : sessionID } : null;
+        return found
+          ? { session: id, agent: id === sessionID ? null : sessionID, above: helpers.slice(1) }
+          : null;
       });
       families.set(sessionID, family);
     }
@@ -593,7 +605,41 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
    */
   const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
     const at = await familyOf(sessionID);
-    if (at) stampActivity(process.env, { ...at, agent: by ?? at.agent, busy, pid: process.pid });
+    if (!at) return;
+    const { session, agent, above } = at;
+    stampActivity(process.env, { session, agent: by ?? agent, busy, pid: process.pid });
+    if (by || above.length === 0) return;
+    if (busy) stampBeside(session, above, sessionID);
+    else
+      void endBeside(session, above, sessionID, () => {
+        // It may be at work again.
+        return signOf(process.env, session, sessionID)?.state === "busy";
+      });
+  };
+  /** `work` runs, a command or a helper: whoever of `helpers` is idle meanwhile waits for it. */
+  const stampBeside = (session: string, helpers: readonly string[], work: string): void => {
+    for (const helper of helpers) {
+      const agent = besideOf(helper, work);
+      stampActivity(process.env, { session, agent, busy: true, pid: process.pid });
+    }
+  };
+  const endBeside = async (
+    session: string,
+    helpers: readonly string[],
+    work: string,
+    isBack = () => false,
+  ): Promise<void> => {
+    await pause(WAKE_MS);
+    if (isBack()) return;
+    for (const helper of helpers) {
+      dropStamp(process.env, session, besideOf(helper, work));
+      // Its last sign of life is now: what the command wrote came before it.
+      if (signOf(process.env, session, helper)?.state === "idle")
+        stampActivity(process.env, { session, agent: helper, busy: false, pid: process.pid });
+    }
+    // While it works itself, or has more that goes on, the panel shows the same.
+    if (helpers.some((helper) => wholeSignOf(process.env, session, helper)?.state === "idle"))
+      await tellPanel(helpers[0]);
   };
   const RUNS: Readonly<Record<string, boolean>> = {
     "session.execution.started": true,
@@ -612,15 +658,19 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const [id, sessionID] = [info?.id, info?.metadata?.sessionID];
       if (typeof id !== "string" || typeof sessionID !== "string") return;
       shells.set(id, sessionID);
-      const { id: session, found } = await rootOf(sessionID);
+      const { id: session, found, helpers } = await rootOf(sessionID);
       // It may have ended meanwhile.
-      if (found && shells.has(id))
-        stampActivity(process.env, { session, agent: id, busy: true, pid: process.pid });
+      if (!found || !shells.has(id)) return;
+      if (helpers.length) stampBeside(session, helpers, id);
+      else stampActivity(process.env, { session, agent: id, busy: true, pid: process.pid });
     } else if (event.type === "shell.exited" || event.type === "shell.deleted") {
       const { id } = event.data as { id: string };
       const sessionID = shells.get(id);
       shells.delete(id);
-      if (sessionID) dropStamp(process.env, (await rootOf(sessionID)).id, id);
+      if (!sessionID) return dropBeside(process.env, id);
+      const { id: session, helpers } = await rootOf(sessionID);
+      if (helpers.length) await endBeside(session, helpers, id);
+      else dropStamp(process.env, session, id);
     }
   };
   /** Whether the session is a child; null when it is not this checkout's. */
@@ -913,9 +963,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     for (const { id, parentID, location, time } of data) {
       if (!parentID || !runInProgress(time) || (time.busy ?? 0) < serverStart) continue;
       if (!sameWorkspace(root, location.directory)) continue;
+      // Behind the stamps of the events so far, which wait for the same.
+      const lead = (await familyOf(id))?.session;
+      if (!lead) continue;
+      const sign = signOf(process.env, lead, id);
+      // It is over already.
+      if (sign?.state === "idle" && sign.at >= time.busy!) continue;
       // Another server on the same sessions may run it, and says so itself.
-      const { id: lead } = await rootOf(id);
-      if (signOf(process.env, lead, id)?.state !== "busy") await stampSession(id, true);
+      if (sign?.state !== "busy") await stampSession(id, true);
       const type = "session.execution.started";
       if (await failedHelpers.onEvent({ type, data: { sessionID: id } }, Promise.resolve(false)))
         await tellPanel(id);
@@ -930,8 +985,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         for await (const event of ctx.event.subscribe({ signal })) {
           wait = RECONNECT_MS;
           const data = event.data as { sessionID?: unknown } | undefined;
-          if (event.type in RUNS && typeof data?.sessionID === "string")
-            void stampSession(data.sessionID, RUNS[event.type]);
+          const stamped =
+            event.type in RUNS && typeof data?.sessionID === "string"
+              ? stampSession(data.sessionID, RUNS[event.type])
+              : null;
           void stampShell(event);
           hostWork.onEvent(event);
           breaks.onEvent(event);
@@ -948,13 +1005,17 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           const judged = stopControl.onEvent(event);
           if (RUNS[event.type] === false && typeof data?.sessionID === "string") {
             const { sessionID } = data;
-            void Promise.all([judged, helped])
+            void Promise.all([judged, helped, stamped])
               .then(() => tellPanel(sessionID))
               .catch(() => undefined);
           } else if (RUNS[event.type] && typeof data?.sessionID === "string") {
             const { sessionID } = data;
-            void helped
-              .then((isNew) => (isNew ? tellPanel(sessionID) : undefined))
+            // One that was done goes on: no row tells it, only its stamp.
+            const isRun = event.type === "session.execution.started";
+            void Promise.all([helped, stamped, isRun && familyOf(sessionID)])
+              .then(([isNew, , at]) =>
+                isNew || (at && at.agent !== null) ? tellPanel(sessionID) : undefined,
+              )
               .catch(() => undefined);
           }
           undo.onEvent(event);

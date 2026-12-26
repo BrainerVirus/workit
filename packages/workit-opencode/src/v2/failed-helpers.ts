@@ -142,7 +142,7 @@ export const createFailedHelpers = (
       takeUpHelper(root, { ...run, title: child.title, createdAt: child.created });
     // Without a worktree of its own its steps say where it works; the panel looks at them anew.
     if (known.branch === null && !isAgain) return true;
-    return recordHelperStarted(root, { ...run, once: child.busy });
+    return recordHelperStarted(root, { ...run, once: child.busy, began: child.busy });
   };
   const handle = async (event: HostEvent, wasLimit: Promise<boolean>): Promise<boolean> => {
     const { sessionID, error } = (event.data ?? {}) as Data;

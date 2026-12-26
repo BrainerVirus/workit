@@ -2,7 +2,8 @@
 // failed and that nobody took up since, and on which branches one is at work.
 // hooks/helper-failed.ts and hooks/helper-runs.ts write the rows.
 import fs from "node:fs";
-import { activityFile } from "./core/procs-stamp";
+import path from "node:path";
+import { activityDir, activityFile, besideOf, MAYBE, WHOLE } from "./core/procs-stamp";
 import { processStartOf } from "./core/store-lock";
 import { str, type StoredRow } from "./ledger";
 
@@ -54,6 +55,8 @@ type Sign = {
   pid: number | null;
   /** When its host last said so (epoch ms). */
   at: number;
+  /** It is idle, and its host told of nothing else that may still run for it. */
+  isWhole?: boolean;
 };
 
 const isAlive = (pid: number, start: string): boolean => {
@@ -74,10 +77,53 @@ export const signOf = (env: NodeJS.ProcessEnv, lead: string, agent: string): Sig
     if (!state) return null;
     const pid = host === "-" ? null : Number(host);
     const isLost = state === "busy" && pid !== null && !isAlive(pid, start);
-    return { state: isLost ? "lost" : (state as "busy" | "idle"), pid, at: Number(at) };
+    return {
+      state: isLost ? "lost" : (state as "busy" | "idle"),
+      pid,
+      at: Number(at),
+      isWhole: state === "idle" && start === WHOLE,
+    };
   } catch {
     return null;
   }
+};
+
+/** Whom and what the family of a lead has stamps of, but for the lead. */
+const stampsIn = (env: NodeJS.ProcessEnv, lead: string): string[] => {
+  try {
+    return fs
+      .readdirSync(activityDir(env, lead))
+      .flatMap((name) => (name.startsWith("a-") ? [name.slice("a-".length)] : []));
+  } catch {
+    return [];
+  }
+};
+const nameIn = (env: NodeJS.ProcessEnv, lead: string, agent: string): string =>
+  path.basename(activityFile(env, lead, agent)).slice("a-".length);
+
+/**
+ * What the host says of a helper with all that it has at work: one that is idle
+ * itself, and waits for a command or a helper of its own, is busy. Null where
+ * it left no word.
+ */
+export const wholeSignOf = (
+  env: NodeJS.ProcessEnv,
+  lead: string,
+  agent: string,
+  stamps = stampsIn(env, lead),
+): Sign | null => {
+  const own = signOf(env, lead, agent);
+  const prefix = besideOf(nameIn(env, lead, agent), "");
+  const signs = stamps.flatMap((name) => {
+    const sign = name.startsWith(prefix) ? signOf(env, lead, name) : null;
+    return sign ? [{ ...sign, isMaybe: name === `${prefix}${MAYBE}` }] : [];
+  });
+  const newest = [...(own ? [own] : []), ...signs]
+    .filter(({ state }) => state === "busy")
+    .toSorted((a, b) => a.at - b.at)
+    .at(-1);
+  if (newest) return newest;
+  return own && { ...own, isWhole: own.isWhole && !signs.some(({ isMaybe }) => isMaybe) };
 };
 
 /** What a stopped command still writes comes within this time. */
@@ -88,10 +134,11 @@ const TAIL_MS = 5_000;
  * no hook may have told that it was stopped, or its pid is another process by now.
  */
 const BUSY_MS = 12 * 60 * 60_000;
-
 type Step = {
   branch: string;
   at: number;
+  /** Its host told that it begins: the stamp may come a moment later. */
+  isStart: boolean;
   /** It came after the last stop of its helper; `isCut`: from a command that was cut off. */
   isLate: boolean;
   isCut: boolean;
@@ -107,10 +154,12 @@ type Helper = {
 /**
  * When somebody last was at work on each branch, and which helper was the
  * newest. One that is busy in a live host is at work `now`, also in a command of
- * hours. Work that still runs never vanishes: a stop ends the steps of the
- * helper that was stopped, what the lead noted for it on the branch it was on,
- * and those of a helper that its host says was done there by then. Never a
- * lead's own work, nor a helper of which nothing is known. In doubt it shows.
+ * hours. Work that still runs never vanishes: a stop, or the host's word that
+ * the run is over, ends the steps of that helper and what the lead noted for it
+ * on the branch it was on. Never a lead's own work, nor a helper of which
+ * nothing is known. While somebody of the family is at work and nobody knows
+ * where, it may be in the place of one that is done: that one shows for its
+ * last half hour. In doubt it shows.
  */
 export const handsOn = (
   rows: readonly StoredRow[],
@@ -122,7 +171,9 @@ export const handsOn = (
   /** The lead's own work, and what it noted for a helper. */
   const work = new Map<string, number>();
   const notes = new Map<string, number>();
+  /** The last stop there, and the last end of a run. */
   const ended = new Map<string, number>();
+  const finished = new Map<string, number>();
   const placeOf = ({ home, steps }: Helper): string | null => home ?? steps.at(-1)?.branch ?? null;
   const end = (branch: string | null, at: number): void => {
     if (branch) ended.set(branch, Math.max(at, ended.get(branch) ?? 0));
@@ -167,26 +218,57 @@ export const handsOn = (
     if (there)
       helper.steps.push({
         branch: there,
-        at,
+        // A short run may be over before its row is written.
+        at: type === HELPER_STARTED && typeof row.began === "number" ? row.began : at,
+        isStart: type === HELPER_STARTED,
         isLate: helper.stopped !== null,
         isCut: row.result === "interrupted",
       });
   }
   const signs = new Map<string, Sign | null>();
+  const stamps = new Map<string, string[]>();
+  /** The leads that have somebody at work of whom no start named the place. */
+  const unsure = new Set<string>();
   for (const [id, helper] of helpers) {
     const [lead, agent] = id.split(":");
-    const sign = helper.steps.length ? signOf(env, lead, agent) : null;
+    if (!stamps.has(lead)) stamps.set(lead, stampsIn(env, lead));
+    const sign = helper.steps.length ? wholeSignOf(env, lead, agent, stamps.get(lead)) : null;
     signs.set(id, sign);
     if (sign?.state === "lost") end(placeOf(helper), Math.max(sign.at, helper.steps.at(-1)!.at));
   }
+  for (const [lead, names] of stamps) {
+    const placed = new Set<string>();
+    for (const [id, { home }] of helpers)
+      if (home && id.startsWith(`${lead}:`)) placed.add(nameIn(env, lead, id.split(":")[1]));
+    // A command of the lead's own (OpenCode) is nobody at work in a worktree.
+    const isHidden = names.some((name) => {
+      if (name.includes("+") || name.startsWith("sh_") || placed.has(name)) return false;
+      const sign = wholeSignOf(env, lead, name, names);
+      // However old: all it does is to let the last half hour of the others show.
+      return !sign || (sign.state === "busy" && sign.at > booted);
+    });
+    if (isHidden) unsure.add(lead);
+  }
+  /** That its run is over is all there is to know of it. */
+  const isDone = (id: string): boolean =>
+    signs.get(id)?.isWhole === true && !unsure.has(id.split(":")[0]);
+  for (const [id, helper] of helpers) {
+    const place = isDone(id) ? placeOf(helper) : null;
+    if (place) finished.set(place, Math.max(signs.get(id)!.at, finished.get(place) ?? 0));
+  }
+  /** Its host said after this step that the run is over. */
+  const isOver = (id: string, { at, isStart }: Step): boolean =>
+    isDone(id) && at <= signs.get(id)!.at + (isStart ? 0 : TAIL_MS);
   const isInHost = (sign: Sign, step: number): boolean =>
     sign.pid !== null && sign.at > booted && now - Math.max(sign.at, step) <= BUSY_MS;
   return (branch) => {
     const over = ended.get(branch) ?? 0;
     /** `isNow`: whatever its newest sign, it is at work. */
     const found: { helper: string | null; at: number; isNow?: boolean }[] = [];
+    /** Whose chat a check of theirs, or the lead's work after them, still opens. */
+    const done: { helper: string; at: number }[] = [];
     const note = notes.get(branch) ?? 0;
-    if (note > over) found.push({ helper: null, at: note });
+    if (note > Math.max(over, finished.get(branch) ?? 0)) found.push({ helper: null, at: note });
     found.push({ helper: null, at: work.get(branch) ?? 0 });
     for (const [id, { steps, stopped }] of helpers) {
       const sign = signs.get(id);
@@ -201,19 +283,25 @@ export const handsOn = (
         });
         continue;
       }
-      const isDone = sign?.state === "idle";
-      const counted = own.findLast(({ at, isLate, isCut }) =>
-        stopped === null
-          ? !isDone || at > over
-          : isLate && !isCut && !(isDone && at <= stopped + TAIL_MS),
+      const isIdle = sign?.state === "idle";
+      const counted = own.findLast(
+        (step) =>
+          !isOver(id, step) &&
+          (stopped === null
+            ? !isIdle || isDone(id) || step.at > over
+            : step.isLate && !step.isCut && !(isIdle && step.at <= stopped + TAIL_MS)),
       );
       if (counted) found.push({ helper: id, at: counted.at });
+      else if (stopped === null) done.push({ helper: id, at: own.at(-1)!.at });
     }
     found.sort((a, b) => Number(a.isNow ?? false) - Number(b.isNow ?? false) || a.at - b.at);
     const newest = found.at(-1);
     return {
       last: newest?.isNow ? now : (newest?.at ?? 0),
-      helper: found.findLast(({ helper }) => helper !== null)?.helper ?? null,
+      helper:
+        found.findLast(({ helper }) => helper !== null)?.helper ??
+        done.toSorted((a, b) => a.at - b.at).at(-1)?.helper ??
+        null,
     };
   };
 };
