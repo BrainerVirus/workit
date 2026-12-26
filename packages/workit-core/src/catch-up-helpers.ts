@@ -2,7 +2,8 @@
 // failed and that nobody took up since, and on which branches one is at work.
 // hooks/helper-failed.ts and hooks/helper-runs.ts write the rows.
 import fs from "node:fs";
-import { activityFile } from "./core/procs-stamp";
+import path from "node:path";
+import { activityDir, activityFile, besideOf, MAYBE } from "./core/procs-stamp";
 import { processStartOf } from "./core/store-lock";
 import { str, type StoredRow } from "./ledger";
 
@@ -54,6 +55,8 @@ type Sign = {
   pid: number | null;
   /** When its host last said so (epoch ms). */
   at: number;
+  /** It is idle itself, but its host cannot tell whether something of it still runs. */
+  isMaybe?: boolean;
 };
 
 const isAlive = (pid: number, start: string): boolean => {
@@ -80,6 +83,42 @@ export const signOf = (env: NodeJS.ProcessEnv, lead: string, agent: string): Sig
   }
 };
 
+/** What the family of a lead has at work beside the runs of its helpers. */
+const besidesIn = (env: NodeJS.ProcessEnv, lead: string): string[] => {
+  try {
+    return fs
+      .readdirSync(activityDir(env, lead))
+      .flatMap((name) => (name.includes("+") ? [name.slice("a-".length)] : []));
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * What the host says of a helper with all that it has at work: one that is idle
+ * itself, and waits for a command or a helper of its own, is busy. Null where
+ * it left no word.
+ */
+const wholeSignOf = (
+  env: NodeJS.ProcessEnv,
+  lead: string,
+  agent: string,
+  besides: readonly string[],
+): Sign | null => {
+  const own = signOf(env, lead, agent);
+  const prefix = besideOf(path.basename(activityFile(env, lead, agent)).slice("a-".length), "");
+  const signs = besides.flatMap((name) => {
+    const sign = name.startsWith(prefix) ? signOf(env, lead, name) : null;
+    return sign ? [{ ...sign, isMaybe: name === `${prefix}${MAYBE}` }] : [];
+  });
+  const newest = [...(own ? [own] : []), ...signs]
+    .filter(({ state }) => state === "busy")
+    .toSorted((a, b) => a.at - b.at)
+    .at(-1);
+  if (newest) return newest;
+  return own && { ...own, isMaybe: signs.some(({ isMaybe }) => isMaybe) };
+};
+
 /** What a stopped command still writes comes within this time. */
 const TAIL_MS = 5_000;
 
@@ -92,6 +131,8 @@ const BUSY_MS = 12 * 60 * 60_000;
 type Step = {
   branch: string;
   at: number;
+  /** Its host told that it begins: the stamp may come a moment later. */
+  isStart: boolean;
   /** It came after the last stop of its helper; `isCut`: from a command that was cut off. */
   isLate: boolean;
   isCut: boolean;
@@ -107,10 +148,10 @@ type Helper = {
 /**
  * When somebody last was at work on each branch, and which helper was the
  * newest. One that is busy in a live host is at work `now`, also in a command of
- * hours. Work that still runs never vanishes: a stop ends the steps of the
- * helper that was stopped, what the lead noted for it on the branch it was on,
- * and those of a helper that its host says was done there by then. Never a
- * lead's own work, nor a helper of which nothing is known. In doubt it shows.
+ * hours. Work that still runs never vanishes: a stop, or the host's word that
+ * the run is over, ends the steps of that helper and what the lead noted for it
+ * on the branch it was on. Never a lead's own work, nor a helper of which
+ * nothing is known. In doubt it shows.
  */
 export const handsOn = (
   rows: readonly StoredRow[],
@@ -167,24 +208,34 @@ export const handsOn = (
     if (there)
       helper.steps.push({
         branch: there,
-        at,
+        // A short run may be over before its row is written.
+        at: type === HELPER_STARTED && typeof row.began === "number" ? row.began : at,
+        isStart: type === HELPER_STARTED,
         isLate: helper.stopped !== null,
         isCut: row.result === "interrupted",
       });
   }
   const signs = new Map<string, Sign | null>();
+  const besides = new Map<string, string[]>();
   for (const [id, helper] of helpers) {
     const [lead, agent] = id.split(":");
-    const sign = helper.steps.length ? signOf(env, lead, agent) : null;
+    if (!besides.has(lead)) besides.set(lead, besidesIn(env, lead));
+    const sign = helper.steps.length ? wholeSignOf(env, lead, agent, besides.get(lead)!) : null;
     signs.set(id, sign);
     if (sign?.state === "lost") end(placeOf(helper), Math.max(sign.at, helper.steps.at(-1)!.at));
+    if (sign?.state === "idle" && !sign.isMaybe) end(placeOf(helper), sign.at);
   }
+  /** Its host said after this step that the run is over. */
+  const isOver = (sign: Sign | null | undefined, { at, isStart }: Step): boolean =>
+    sign?.state === "idle" && at <= sign.at + (isStart ? 0 : TAIL_MS);
   const isInHost = (sign: Sign, step: number): boolean =>
     sign.pid !== null && sign.at > booted && now - Math.max(sign.at, step) <= BUSY_MS;
   return (branch) => {
     const over = ended.get(branch) ?? 0;
     /** `isNow`: whatever its newest sign, it is at work. */
     const found: { helper: string | null; at: number; isNow?: boolean }[] = [];
+    /** Whose chat a check of theirs, or the lead's work after them, still opens. */
+    const done: { helper: string; at: number }[] = [];
     const note = notes.get(branch) ?? 0;
     if (note > over) found.push({ helper: null, at: note });
     found.push({ helper: null, at: work.get(branch) ?? 0 });
@@ -201,19 +252,25 @@ export const handsOn = (
         });
         continue;
       }
-      const isDone = sign?.state === "idle";
-      const counted = own.findLast(({ at, isLate, isCut }) =>
-        stopped === null
-          ? !isDone || at > over
-          : isLate && !isCut && !(isDone && at <= stopped + TAIL_MS),
+      const isIdle = sign?.state === "idle";
+      const counted = own.findLast(
+        (step) =>
+          (stopped === null && sign?.isMaybe) ||
+          (!isOver(sign, step) &&
+            (stopped === null ||
+              (step.isLate && !step.isCut && !(isIdle && step.at <= stopped + TAIL_MS)))),
       );
       if (counted) found.push({ helper: id, at: counted.at });
+      else if (stopped === null) done.push({ helper: id, at: own.at(-1)!.at });
     }
     found.sort((a, b) => Number(a.isNow ?? false) - Number(b.isNow ?? false) || a.at - b.at);
     const newest = found.at(-1);
     return {
       last: newest?.isNow ? now : (newest?.at ?? 0),
-      helper: found.findLast(({ helper }) => helper !== null)?.helper ?? null,
+      helper:
+        found.findLast(({ helper }) => helper !== null)?.helper ??
+        done.toSorted((a, b) => a.at - b.at).at(-1)?.helper ??
+        null,
     };
   };
 };

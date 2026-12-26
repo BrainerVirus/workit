@@ -1,12 +1,12 @@
 // Who is at work, against a plain model, over random histories: what runs must
-// show, and what was stopped and has nobody else there must not
+// show, and what was stopped or is done and has nobody else there must not
 // (docs/specs/catch-up.md). WORKIT_FUZZ_SEEDS runs more of them.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { handsOn } from "@/packages/workit-core/src/catch-up-helpers";
-import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
+import { activityFile, besideOf, MAYBE } from "@/packages/workit-core/src/core/procs-stamp";
 import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import type { StoredRow } from "@/packages/workit-core/src/ledger";
 
@@ -54,6 +54,12 @@ type Model = {
   isTold: boolean;
   /** Its newest step or end. */
   at: number;
+  /** Its commands, or helpers, that go on while it is idle itself; each says when it was stamped. */
+  besides: Map<string, { at: number; isAlive: boolean }>;
+  /** In a second server on the same checkout, which nobody kills. */
+  isElsewhere: boolean;
+  /** Its host cannot tell whether something of it goes on. */
+  isMaybe: boolean;
 };
 
 const history = (seed: number) => {
@@ -92,13 +98,18 @@ const history = (seed: number) => {
     hasTail: false,
     isTold: false,
     at: 0,
+    besides: new Map(),
+    isMaybe: false,
+    isElsewhere: random() < 0.2,
   }));
-  const leads = new Map<string, number>();
-  const endedAt = new Map<string, number>();
-  const end = (helper: Model) => {
-    const place = helper.home ?? helper.last;
-    if (place) endedAt.set(place, now);
+  const besideFile = ({ id }: Model, work: string) => activityFile(env, LEAD, besideOf(id, work));
+  const runsBeside = ({ besides }: Model): boolean =>
+    [...besides.values()].some(({ isAlive }) => isAlive);
+  const beside = (helper: Model, work: string) => {
+    writeFileSync(besideFile(helper, work), `busy ${ALIVE} ${now}\n`);
+    helper.besides.set(work, { at: now, isAlive: true });
   };
+  const leads = new Map<string, number>();
   for (const branch of BRANCHES) row("fanout.worktree.created", branch, LEAD);
 
   const starts = (helper: Model) => {
@@ -150,7 +161,6 @@ const history = (seed: number) => {
       for (const helper of helpers)
         if (helper.state === "silent" && helper.hasSign) {
           helper.state = "stopped";
-          end(helper);
           life("helper.stopped", helper);
           stamp(helper, "idle - -");
         } else if (helper.state === "works" && helper.hasSign) stamp(helper, `busy ${ALIVE}`);
@@ -159,7 +169,6 @@ const history = (seed: number) => {
     stop: (helper) => {
       if (helper.state !== "works") return false;
       helper.state = "stopped";
-      end(helper);
       life("helper.stopped", helper);
       const isMute = !helper.hasSign;
       if (!isMute) stamp(helper, "idle - -");
@@ -175,8 +184,52 @@ const history = (seed: number) => {
     done: (helper) => {
       if (helper.state !== "works") return false;
       helper.state = "done";
+      if (random() < 0.3) row("commit.recorded", helper.last, `${LEAD}:${helper.id}`);
+      if (random() < 0.2) {
+        writeFileSync(besideFile(helper, MAYBE), `idle - - ${now}\n`);
+        helper.isMaybe = true;
+      }
       stamp(helper, "idle - -");
       helper.at = now;
+      return true;
+    },
+    // Over before the row of its start was written.
+    short: (helper) => {
+      if (helper.state === "works" || !helper.home || helper.besides.size) return false;
+      const began = now;
+      now += 300;
+      stamp(helper, "idle - -");
+      now += 300;
+      const actor = { host: "opencode", session: LEAD, agentId: helper.id };
+      row("helper.started", helper.home, LEAD, { helper: helper.id, actor, began });
+      helper.state = "done";
+      helper.touched.set(helper.home, now);
+      helper.last = helper.home;
+      helper.at = now;
+      return true;
+    },
+    command: (helper) => {
+      if (helper.state !== "works") return false;
+      beside(helper, "sh_1");
+      return true;
+    },
+    nested: (helper) => {
+      if (helper.state !== "works") return false;
+      beside(helper, "ses_9");
+      return true;
+    },
+    ends: (helper) => {
+      const [work] = helper.besides.keys();
+      if (!work) return false;
+      // What a command wrote as its last word, long after the helper's own run.
+      if (work === "sh_1" && helper.besides.get(work)!.isAlive && helper.last) {
+        row("check", helper.last, `${LEAD}:${helper.id}`, { result: "passed" });
+        helper.touched.set(helper.last, now);
+        helper.hasTail ||= helper.state === "stopped";
+      }
+      rmSync(besideFile(helper, work));
+      helper.besides.delete(work);
+      if (["done", "stopped"].includes(helper.state) && helper.hasSign) stamp(helper, "idle - -");
       return true;
     },
     lead: () => {
@@ -186,13 +239,24 @@ const history = (seed: number) => {
       return true;
     },
     kill: () => {
-      for (const helper of helpers)
+      const hit = helpers.filter(({ isElsewhere }) => !isElsewhere);
+      for (const helper of hit)
         if (helper.state === "works") {
           helper.state = "killed";
           if (helper.hasSign) stamp(helper, `busy ${GONE} 1`);
-          end(helper);
+        }
+      for (const helper of hit)
+        for (const [work, { at }] of helper.besides) {
+          writeFileSync(besideFile(helper, work), `busy ${GONE} 1 ${at}\n`);
+          helper.besides.set(work, { at, isAlive: false });
         }
       return true;
+    },
+    // The next server goes on with some of those that were cut off, and says so.
+    resume: () => {
+      const cut = helpers.filter(({ state }) => state === "killed");
+      for (const helper of cut) if (random() < 0.5) starts(helper);
+      return cut.length > 0;
     },
     mute: (helper) => {
       if (!helper.hasSign) return false;
@@ -226,8 +290,14 @@ const history = (seed: number) => {
       "stop",
       "stop",
       "done",
+      "done",
+      "short",
+      "command",
+      "nested",
+      "ends",
       "lead",
       "kill",
+      "resume",
       "mute",
     ]);
     const helper = pick(helpers);
@@ -235,15 +305,24 @@ const history = (seed: number) => {
     if (!ops[name](helper)) continue;
     if (name === "start") startsAt.set(helper.id, at);
     log.push(
-      `${name} ${["lead", "kill", "turn"].includes(name) ? "" : `${helper.id} (${helper.home})`}`,
+      `${name} ${["lead", "kill", "resume", "turn"].includes(name) ? "" : `${helper.id} (${helper.home})`}`,
     );
     const atWork = handsOn(rows, env, { now, booted: 0 });
     const isRecent = (time = 0): boolean => now - time <= QUIET_MS;
     /** Half a day after its last sign of life nobody believes a busy stamp. */
     const isBelieved = ({ signAt, touched }: Model): boolean =>
       now - Math.max(signAt, ...touched.values()) <= 12 * HOUR;
+    const waits = (each: Model): boolean =>
+      ["works", "silent", "done"].includes(each.state) &&
+      runsBeside(each) &&
+      now -
+        Math.max(
+          ...[...each.besides.values()].map(({ at: since }) => since),
+          ...each.touched.values(),
+        ) <=
+        12 * HOUR;
     const isBusy = (each: Model): boolean =>
-      each.state === "works" && each.hasSign && isBelieved(each);
+      waits(each) || (each.state === "works" && each.hasSign && isBelieved(each));
     for (const branch of BRANCHES) {
       const shows = isRecent(atWork(branch).last);
       const there = helpers.filter(({ touched }) => touched.has(branch));
@@ -254,17 +333,23 @@ const history = (seed: number) => {
           (each.state === "works" && each.isTold && isRecent(each.touched.get(branch))),
       );
       if (isRecent(leads.get(branch)) || isAtWork) expect(shows, `must show: ${where}`).toBe(true);
-      if (!isRecent(leads.get(branch)) && !isRecent(BEGAN) && !there.some(isBelieved))
+      if (
+        !isRecent(leads.get(branch)) &&
+        !isRecent(BEGAN) &&
+        !there.some((each) => isBelieved(each) || waits(each))
+      )
         expect(shows, `must not show for ever: ${where}`).toBe(false);
       const isOver = there.every(
-        ({ state, hasSign, hasTail, at: last }) =>
-          (state === "stopped" && (hasSign || !hasTail)) ||
-          (state === "killed" && hasSign) ||
-          (state === "done" && hasSign && last < (endedAt.get(branch) ?? 0)),
+        (each) =>
+          !runsBeside(each) &&
+          !(each.isMaybe && each.state !== "stopped") &&
+          ((each.state === "stopped" && (each.hasSign || !each.hasTail)) ||
+            (each.state === "killed" && each.hasSign) ||
+            (each.state === "done" && each.hasSign)),
       );
       const wasThere = there.some(
         ({ state, home, last }) =>
-          (state === "stopped" || state === "killed") && (home ?? last) === branch,
+          ["stopped", "killed", "done"].includes(state) && (home ?? last) === branch,
       );
       if (!leads.has(branch) && wasThere && isOver)
         expect(shows, `must not show: ${where}`).toBe(false);
@@ -272,7 +357,7 @@ const history = (seed: number) => {
   }
 };
 
-test(`Given ${SEEDS} random histories of helpers and their lead, Then what runs shows, and what was stopped with nobody else there does not`, () => {
+test(`Given ${SEEDS} random histories of helpers and their lead, Then what runs shows, and what was stopped or is done with nobody else there does not`, () => {
   for (let seed = 1; seed <= SEEDS; seed += 1) history(seed);
 });
 

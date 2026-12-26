@@ -178,11 +178,42 @@ test("Given a helper that the person stopped, of which no hook tells, When the l
   // Elsewhere the host process is not known, and in doubt it shows.
   const isKnown = process.platform === "linux";
   expect([running(), trouble()]).toEqual([isKnown ? [] : ["fix/sail"], []]);
-  // One that ended by itself had its own hook, and its piece stays in hand.
-  send(payload("subagent-start", { agent_id: id }));
-  send(payload("subagent-stop", { agent_id: id }));
-  turnEnds();
+});
+
+test("Given a helper that ends by itself, Then it no longer runs and did not fail, whatever helpers go on; When the host lists a command, or it launched a helper, Then it shows until nothing is at work", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  const env = { WORKIT_STATE_DIR: process.env.WORKIT_STATE_DIR };
+  const hook = (value: object) => expect(runHook(PLUGIN_DIR, value, env).status).toBe(0);
+  const starts = () => {
+    send(payload("subagent-start", { agent_id: id }));
+    expect(running()).toEqual(["fix/sail"]);
+  };
+  const ends = (...background_tasks: unknown[]) =>
+    hook(
+      payload("subagent-stop", {
+        agent_id: id,
+        background_tasks: [{ id, type: "subagent" }, ...background_tasks],
+      }),
+    );
+  const other = { id: "a2", type: "subagent", status: "running" };
+  starts();
+  ends(other);
+  expect([running(), trouble()]).toEqual([[], []]);
+  // The host does not say whose command it is.
+  starts();
+  ends({ id: "b1", type: "shell", status: "running" });
   expect(running()).toEqual(["fix/sail"]);
+  send(payload("stop", { last_assistant_message: "Done.", background_tasks: [] }));
+  expect(running()).toEqual([]);
+  starts();
+  hook({ ...spawn({ description: "Look", prompt: "Look.", model: "sonnet" }), agent_id: id });
+  ends(other);
+  expect(running()).toEqual(["fix/sail"]);
+  starts();
+  ends();
+  expect(running()).toEqual([]);
 });
 
 test("Given a helper at work in one terminal, When a second one resumes the session and ends a turn without it, Then it still runs; When its host is gone, Then it does not", () => {

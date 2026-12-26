@@ -869,11 +869,34 @@ settleJudge();
 
 // It is idle too: without this stamp, a write as small as the one above, the
 // session would look at work until its host exits.
+// What the host lists as still at work it lists without its owner: where it may be
+// this agent's, a second stamp (workit-core core/procs-stamp.ts besideOf, MAYBE)
+// says so, and the catch-up does not take the agent for done.
+const maybeStamp = () => activityFile(parsed.session_id, `${parsed.agent_id}+maybe`);
 if (parsed?.hook_event_name === "SubagentStop" && parsed.agent_id)
   try {
-    writeFileSync(activityFile(parsed.session_id, parsed.agent_id), `idle - - ${Date.now()}\n`);
+    const idle = `idle - - ${Date.now()}\n`;
+    const others = (parsed.background_tasks ?? []).filter((task) => task?.id !== parsed.agent_id);
+    // Subagents are the lead's, but for one that launched its own.
+    if (
+      others.some(({ type }) => type !== "subagent") ||
+      (others.length && existsSync(maybeStamp()))
+    )
+      writeFileSync(maybeStamp(), idle);
+    else rmSync(maybeStamp(), { force: true });
+    writeFileSync(activityFile(parsed.session_id, parsed.agent_id), idle);
   } catch {
     // No stamps: none says busy.
+  }
+else if (
+  parsed?.hook_event_name === "PreToolUse" &&
+  parsed.agent_id &&
+  (parsed.tool_name === "Agent" || parsed.tool_name === "Task")
+)
+  try {
+    writeFileSync(maybeStamp(), `idle - - ${Date.now()}\n`);
+  } catch {
+    // As above.
   }
 
 // A finished `workit` call's unclaimed agent stamps go (copy of src/agent-stamp.ts

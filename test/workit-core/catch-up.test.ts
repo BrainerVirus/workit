@@ -15,6 +15,7 @@ import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
+import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
@@ -33,6 +34,8 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** Today at 07:45, local time: the clock times in the texts below stay the same. */
 const NOW = new Date().setHours(7, 45, 0, 0);
+const idleSince = (env: NodeJS.ProcessEnv, agent: string, at: number): void =>
+  writeFileSync(activityFile(env, LEAD, agent), `idle - - ${at}\n`);
 const LEAD = "s-lead";
 
 /** `clock`: the time (epoch ms) the row says instead of its own. */
@@ -624,8 +627,11 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
   };
   dirs.push(env.WORKIT_STATE_DIR);
   /** What the host last said of a helper; a pid that is gone is a server that was killed. */
-  const sign = (agent: string, busy: boolean, pid = process.pid) =>
+  const sign = (agent: string, busy: boolean, pid = process.pid) => {
     stampActivity(env, { session: LEAD, agent, busy, pid });
+    // The clock of these rows is not the one of the stamp.
+    if (!busy) idleSince(env, agent, NOW - 5 * MINUTE);
+  };
   const by = (type: string, ago: number, agentId: string, slice: string | null): Row => ({
     type,
     ago,
@@ -687,6 +693,7 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
   expect(look(reviewed, stopped)).toEqual(["a ses_r", "b ses_b"]);
   const again = by("helper.started", 2 * MINUTE, "ses_a", "a");
   expect(look(stopped, again)).toEqual(["a ses_a", "b ses_b"]);
+  sign("ses_a", true);
   // The server was killed: no event, but its process is gone. One that a new server resumed is at work.
   const server = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
     stdio: "ignore",
@@ -722,6 +729,35 @@ test("Given a helper hours in one command, Then its piece stays in Now under its
   };
   expect(look(true)).toEqual(["a ses_a"]);
   expect(look(false)).toEqual([]);
+});
+
+test("Given a helper that ended by itself a minute ago, Then it is not in Now, and what it left is still open, also after a compaction", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-piece-"));
+  dirs.push(dir);
+  const branch = "fix/sail";
+  const place = repo([
+    { type: "fanout.worktree.created", ago: 9 * MINUTE, branch, slice: "sail", path: dir },
+    {
+      type: "commit.recorded",
+      ago: MINUTE,
+      branch,
+      subject: "x",
+      session: `${LEAD}:ses_a`,
+    },
+  ]);
+  const look = (busy: boolean) => {
+    stampActivity(place.env, { session: LEAD, agent: "ses_a", busy, pid: process.pid });
+    if (!busy) idleSince(place.env, "ses_a", NOW - MINUTE);
+    return stateOf(place);
+  };
+  const nowOf = (state: CatchUp) =>
+    personTabs(place.root, state, { locale: "en" })?.tabs.find(({ id }) => id === "now")?.count;
+  expect([look(true).running.length, nowOf(look(true))]).toEqual([1, "1"]);
+  const done = look(false);
+  expect([done.running, done.trouble]).toEqual([[], []]);
+  expect(nowOf(done)).toBe("");
+  expect(done.open.map(({ branch: of, worktree }) => [of, worktree])).toEqual([[branch, dir]]);
+  expect(recapLines(done, "compacted").join("\n")).toContain(`${branch} "sail" in ${dir}`);
 });
 
 test("Given a helper's piece with a check that runs, Then the person reads one line for it, the one that says what runs; the agent has all", () => {

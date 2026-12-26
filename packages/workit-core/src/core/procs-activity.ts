@@ -7,7 +7,7 @@
 // A hook writes it on every event, so this module stays free of SQLite.
 import fs from "node:fs";
 import path from "node:path";
-import { activityDir, activityFile } from "./procs-stamp";
+import { activityDir, activityFile, besideOf, idleDir } from "./procs-stamp";
 import { processStartOf } from "./store-lock";
 
 export type Activity = {
@@ -68,6 +68,19 @@ export function stampActivity(env: NodeJS.ProcessEnv, at: Activity): void {
 export function dropStamp(env: NodeJS.ProcessEnv, session: string, agent: string): void {
   try {
     fs.rmSync(activityFile(env, session, agent), { force: true });
+  } catch {
+    // It stays busy until the host process ends.
+  }
+}
+
+/** `work` is over, and it is not known whose it was: whoever saw it begin is gone. */
+export function dropBeside(env: NodeJS.ProcessEnv, work: string): void {
+  try {
+    const root = path.join(idleDir(env), "sessions");
+    for (const session of fs.readdirSync(root))
+      for (const name of fs.readdirSync(path.join(root, session)))
+        if (name.endsWith(besideOf("", work)))
+          fs.rmSync(path.join(root, session, name), { force: true });
   } catch {
     // It stays busy until the host process ends.
   }

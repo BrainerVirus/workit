@@ -29,6 +29,12 @@ export const activityFile = (
   agent: string | null,
 ): string => path.join(activityDir(env, session), agent ? `a-${safeName(agent)}` : "lead");
 
+/** The stamp of what a helper has at work beside its own run: a command in the background, or a helper of its own. */
+export const besideOf = (helper: string, work: string): string => `${helper}+${work}`;
+
+/** In place of that work, with an idle stamp: the host names such work, but not whose it is. */
+export const MAYBE = "maybe";
+
 /** Whether the stamp says idle, so the next tool call begins a run nobody announced (a lead that woke by itself). */
 export function stampedIdle(
   env: NodeJS.ProcessEnv,
