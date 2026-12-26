@@ -237,3 +237,124 @@ fn given_invalid_json_or_unknown_flag_when_prefiltered_then_it_handles_each_clea
     let bad = run_prefilter(&["--unknown"], b"{}");
     assert_eq!(bad.status.code(), Some(2));
 }
+
+#[test]
+fn given_antigravity_payloads_when_prefiltered_then_protojson_events_and_tools_match_launcher() {
+    let light_cmd = json!({
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": "rg -n foo src" }
+        }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "antigravity"], light_cmd.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+
+    let read_tool = json!({
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "read_file",
+            "args": { "Path": "README.md" }
+        }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "antigravity_t3"], read_tool.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+
+    let follow_up = json!({
+        "hookEventName": "PreInvocation",
+        "invocationNum": 2
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "antigravity"], follow_up.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+
+    let initial_turn = json!({
+        "hookEventName": "PreInvocation",
+        "invocationNum": 0
+    })
+    .to_string();
+    let out = run_prefilter(
+        &["--host", "antigravity", "--json"],
+        initial_turn.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["host"], "antigravity");
+    assert_eq!(body["reason"], "pre_invocation");
+
+    for (tool_name, args, expected_reason) in [
+        ("edit_file", json!({ "Path": "src/a.ts" }), "write_tool"),
+        (
+            "invoke_subagent",
+            json!({ "Role": "workit-reviewer" }),
+            "runtime_tool",
+        ),
+        (
+            "mcp_t3-code_delegate_task",
+            json!({ "role": "review" }),
+            "runtime_tool",
+        ),
+        (
+            "run_command",
+            json!({ "CommandLine": "workit check lint" }),
+            "workit_call",
+        ),
+    ] {
+        let payload = json!({
+            "hookEventName": "PreToolUse",
+            "toolCall": { "name": tool_name, "args": args }
+        })
+        .to_string();
+        let out = run_prefilter(&["--host", "antigravity", "--json"], payload.as_bytes());
+        assert_eq!(out.status.code(), Some(4), "{tool_name}");
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["reason"], expected_reason, "{tool_name}");
+    }
+
+    let post_commit = json!({
+        "hookEventName": "PostToolUse",
+        "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": "git commit -m fix" }
+        }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "antigravity", "--json"], post_commit.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "post_commit");
+
+    let post_read = json!({
+        "hookEventName": "PostToolUse",
+        "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": "ls -la" }
+        }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "antigravity"], post_read.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+}
+
+#[test]
+fn given_late_antigravity_sole_gate_call_when_prefiltered_then_it_emits_antigravity_deny_json() {
+    let payload = json!({
+        "hookEventName": "PreToolUse",
+        "toolCall": {
+            "name": "run_command",
+            "args": { "CommandLine": "gh pr merge 12 --squash" }
+        }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "antigravity", "--late"], payload.as_bytes());
+    assert_eq!(out.status.code(), Some(5));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["decision"], "deny");
+    assert_eq!(body["reason"], LATE_DENY_REASON);
+}

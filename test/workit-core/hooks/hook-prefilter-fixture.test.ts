@@ -8,9 +8,12 @@ import path from "node:path";
 import { HEAVY_WORDS, maybeHeavy } from "@/packages/workit-core/src/core/heavy-words";
 import {
   deniedUnjudged,
+  LATE_DENY_REASON,
   type DeadlineCallKind,
 } from "@/packages/workit-core/src/hooks/deadline-class";
 import { mayRunUserOnly } from "@/packages/workit-core/src/hooks/delivery-verbs";
+import { antigravityAdapter } from "@/packages/workit-core/src/hooks/hosts/antigravity";
+import { isWriteTool } from "@/packages/workit-core/src/hooks/hosts/fields";
 import { namesYtrack } from "@/packages/workit-core/src/hooks/ytrack-word";
 
 const ROOT = path.resolve(import.meta.dir, "../../..");
@@ -76,4 +79,27 @@ test("Given wk-core's HEAVY_WORDS constant, When compared with core/heavy-words.
   const rustWords = [...block.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
   expect(rustWords.length).toBeGreaterThan(0);
   expect(rustWords.toSorted()).toEqual([...HEAVY_WORDS].toSorted());
+});
+
+test("Given workit-native's Antigravity write tool list and envelopes, When compared with TypeScript Antigravity adapter, Then both agree", () => {
+  const hookRs = readFileSync(path.join(ROOT, "crates/workit-native/src/hook.rs"), "utf8");
+  const block =
+    /fn is_antigravity_write[\s\S]*?matches!\(\s*normalized\.as_str\(\),([\s\S]*?)\)/u.exec(
+      hookRs,
+    )?.[1];
+  const rustWriteTools = [...(block ?? "").matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+  expect(rustWriteTools.length).toBeGreaterThan(0);
+  for (const name of rustWriteTools) expect(isWriteTool(name), name).toBe(true);
+  expect(isWriteTool("edit_file")).toBe(true);
+  expect(isWriteTool("write_file")).toBe(true);
+  expect(isWriteTool("read_file")).toBe(false);
+
+  // Antigravity protojson envelopes must stay aligned with emit_fast_allow / emit_late_deny.
+  expect(antigravityAdapter.render({ kind: "none" }, "PreToolUse").json).toEqual({});
+  expect(
+    antigravityAdapter.render(
+      { kind: "deny", reason: LATE_DENY_REASON, unblock: null },
+      "PreToolUse",
+    ).json,
+  ).toEqual({ decision: "deny", reason: LATE_DENY_REASON });
 });

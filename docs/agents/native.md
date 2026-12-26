@@ -29,7 +29,7 @@ The static Linux binary needs a C compiler for musl. Without one, build in a
 container:
 
 ```bash
-docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
+docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.101.0-alpine \
   cargo build --locked --release -p workit-native
 ```
 
@@ -84,13 +84,14 @@ TypeScript (`bun test` and Node 24+ in `rust.yml`) to the same answers.
   and removes one small file in the nearest directory that exists. Exit 1 when
   the store could not work there: not writable, a network file system, or an old
   SQLite.
-- `workit-native hook prefilter [--host claude-code|codex] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
+- `workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
   reads a hook payload from stdin bounded by byte length and JSON nesting depth
   before parsing, then classifies it with `wk-core::hook::prefilter`. Exit 0
-  for fast-allow (`{}` on Claude Code, `hookSpecificOutput` envelope on Codex),
-  4 when the full runtime is needed (including oversized, deeply nested or
-  malformed payloads), 5 when `--late` triggers an unjudged sole-gate deny, and
-  2 on bad arguments.
+  for fast-allow (`{}` on Claude Code and Antigravity, `hookSpecificOutput`
+  envelope on Codex), 4 when the full runtime is needed (including oversized,
+  deeply nested or malformed payloads), 5 when `--late` triggers an unjudged
+  sole-gate deny (`{"decision":"deny",...}` on Antigravity,
+  `hookSpecificOutput` deny on Claude Code and Codex), and 2 on bad arguments.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).

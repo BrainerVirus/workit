@@ -476,6 +476,27 @@
       "text": "mcp__x__write",
       "agentType": null,
       "expected": false
+    },
+    {
+      "name": "antigravity verifier write confined",
+      "kind": "write",
+      "text": "src/a.ts",
+      "agentType": "workit-verifier",
+      "expected": true
+    },
+    {
+      "name": "antigravity verifier shell redirect confined",
+      "kind": "shell",
+      "text": "echo x > out.txt",
+      "agentType": "workit-verifier",
+      "expected": true
+    },
+    {
+      "name": "antigravity invoke_subagent tool never in class",
+      "kind": "tool",
+      "text": "invoke_subagent",
+      "agentType": "workit-implementer",
+      "expected": false
     }
   ]
 }

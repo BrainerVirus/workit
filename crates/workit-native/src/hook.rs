@@ -22,7 +22,7 @@ pub const NEEDS_RUNTIME: u8 = 4;
 pub const LATE_DENY: u8 = 5;
 const BAD_USAGE: u8 = 2;
 
-const USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
+const USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
 
 #[derive(Debug, Clone, Copy)]
 struct Options {
@@ -71,14 +71,53 @@ pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
         return Ok(emit_needs_runtime(opts, None, "invalid_json"));
     }
 
-    let event = payload.get("hook_event_name").and_then(Value::as_str);
-    let tool_name = payload.get("tool_name").and_then(Value::as_str);
-    let agent_type = payload.get("agent_type").and_then(Value::as_str);
-    let agent_id_present = payload
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
-    let tool_input = payload.get("tool_input");
+    let (event, tool_name, tool_input, agent_type, agent_id_present, invocation_num) =
+        match opts.host {
+            HostKind::Antigravity => {
+                let tool_call = payload.get("toolCall");
+                let event = payload.get("hookEventName").and_then(Value::as_str);
+                let tool_name = tool_call
+                    .and_then(|tc| tc.get("name"))
+                    .and_then(Value::as_str);
+                let tool_input = tool_call.and_then(|tc| tc.get("args"));
+                let agent_type = payload
+                    .get("agent_type")
+                    .or_else(|| payload.get("agentType"))
+                    .and_then(Value::as_str);
+                let agent_id_present = payload
+                    .get("agent_id")
+                    .or_else(|| payload.get("agentId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty());
+                let invocation_num = payload.get("invocationNum").and_then(Value::as_f64);
+                (
+                    event,
+                    tool_name,
+                    tool_input,
+                    agent_type,
+                    agent_id_present,
+                    invocation_num,
+                )
+            }
+            HostKind::ClaudeCode | HostKind::Codex => {
+                let event = payload.get("hook_event_name").and_then(Value::as_str);
+                let tool_name = payload.get("tool_name").and_then(Value::as_str);
+                let tool_input = payload.get("tool_input");
+                let agent_type = payload.get("agent_type").and_then(Value::as_str);
+                let agent_id_present = payload
+                    .get("agent_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty());
+                (
+                    event,
+                    tool_name,
+                    tool_input,
+                    agent_type,
+                    agent_id_present,
+                    None,
+                )
+            }
+        };
 
     if opts.late
         && event == Some("PreToolUse")
@@ -98,6 +137,7 @@ pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
         payload.get("tool_response"),
         agent_id_present,
         agent_type,
+        invocation_num,
     );
 
     Ok(match decision {
@@ -106,6 +146,7 @@ pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate(
     opts: Options,
     event: Option<&str>,
@@ -114,8 +155,16 @@ fn evaluate(
     tool_response: Option<&Value>,
     agent_id_present: bool,
     agent_type: Option<&str>,
+    invocation_num: Option<f64>,
 ) -> PreFilterDecision {
     match event {
+        Some("PreInvocation") if opts.host == HostKind::Antigravity => {
+            if !agent_id_present && invocation_num.is_some_and(|n| n.is_finite() && n > 0.0) {
+                PreFilterDecision::FastAllow
+            } else {
+                PreFilterDecision::NeedsRuntime("pre_invocation")
+            }
+        }
         Some("PostToolUse") => {
             if opts.host == HostKind::ClaudeCode && tool_name == Some("TaskStop") {
                 let task_type = tool_response
@@ -126,6 +175,21 @@ fn evaluate(
                 } else {
                     PreFilterDecision::FastAllow
                 };
+            }
+            if opts.host == HostKind::Antigravity {
+                let Some(tool) = tool_name else {
+                    return PreFilterDecision::NeedsRuntime("no_tool_name");
+                };
+                if is_antigravity_always_runtime(tool) {
+                    return PreFilterDecision::NeedsRuntime("runtime_tool");
+                }
+                if !is_antigravity_shell(Some(tool)) {
+                    return PreFilterDecision::FastAllow;
+                }
+                let Some(command) = extract_command(opts.host, tool_input) else {
+                    return PreFilterDecision::NeedsRuntime("no_command");
+                };
+                return classify_post_tool_shell(opts.host, &command);
             }
             let Some(command) = extract_command(opts.host, tool_input) else {
                 return if opts.host == HostKind::Codex && !is_codex_shell(tool_name) {
@@ -191,6 +255,30 @@ fn evaluate(
                         extra_heavy_patterns: &[],
                     })
                 }
+                HostKind::Antigravity => {
+                    if is_antigravity_always_runtime(tool) {
+                        return PreFilterDecision::NeedsRuntime("runtime_tool");
+                    }
+                    if is_antigravity_write(tool) {
+                        return PreFilterDecision::NeedsRuntime("write_tool");
+                    }
+                    if !is_antigravity_shell(Some(tool)) {
+                        return PreFilterDecision::FastAllow;
+                    }
+                    let Some(command) = extract_command(opts.host, tool_input) else {
+                        return PreFilterDecision::NeedsRuntime("no_command");
+                    };
+                    classify_pre_tool_shell(&ShellContext {
+                        host: opts.host,
+                        command: &command,
+                        agent_id_present,
+                        agent_type,
+                        has_task_store: opts.has_task_store,
+                        is_windows: cfg!(windows),
+                        is_powershell: false,
+                        extra_heavy_patterns: &[],
+                    })
+                }
             }
         }
         _ => PreFilterDecision::NeedsRuntime("other_event"),
@@ -204,12 +292,62 @@ fn is_codex_shell(tool_name: Option<&str>) -> bool {
     })
 }
 
+fn is_antigravity_shell(tool_name: Option<&str>) -> bool {
+    tool_name.is_some_and(|name| {
+        let lower = name.to_ascii_lowercase();
+        matches!(lower.as_str(), "run_command" | "bash" | "shell")
+    })
+}
+
+fn is_antigravity_always_runtime(tool_name: &str) -> bool {
+    let lower = tool_name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "ask_question" | "invoke_subagent" | "mcp_t3-code_delegate_task" | "delegate_task"
+    )
+}
+
+fn is_antigravity_write(tool_name: &str) -> bool {
+    let normalized: String = tool_name
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-'))
+        .collect();
+    matches!(
+        normalized.as_str(),
+        "write"
+            | "edit"
+            | "multiedit"
+            | "notebookedit"
+            | "applypatch"
+            | "patch"
+            | "delete"
+            | "remove"
+            | "rename"
+            | "mkdir"
+            | "mv"
+            | "cp"
+            | "touch"
+            | "strreplace"
+            | "searchreplace"
+            | "editfile"
+            | "writefile"
+    )
+}
+
 fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String> {
-    let command = tool_input?.get("command")?;
+    let input = tool_input?;
+    let command = match host {
+        HostKind::Antigravity => input
+            .get("CommandLine")
+            .or_else(|| input.get("commandLine"))
+            .or_else(|| input.get("command"))?,
+        HostKind::ClaudeCode | HostKind::Codex => input.get("command")?,
+    };
     if let Some(text) = command.as_str() {
         return Some(text.to_owned());
     }
-    if host == HostKind::Codex
+    if matches!(host, HostKind::Codex | HostKind::Antigravity)
         && let Some(items) = command.as_array()
     {
         let joined: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
@@ -222,6 +360,7 @@ fn late_subject(host: HostKind, tool: &str, tool_input: Option<&Value>) -> (Call
     let is_shell = match host {
         HostKind::ClaudeCode => matches!(tool, "Bash" | "PowerShell"),
         HostKind::Codex => is_codex_shell(Some(tool)),
+        HostKind::Antigravity => is_antigravity_shell(Some(tool)),
     };
     if is_shell && let Some(command) = extract_command(host, tool_input) {
         return (CallKind::Shell, command);
@@ -236,6 +375,7 @@ fn late_subject(host: HostKind, tool: &str, tool_input: Option<&Value>) -> (Call
                 .collect();
             matches!(normalized.as_str(), "applypatch" | "edit" | "write")
         }
+        HostKind::Antigravity => is_antigravity_write(tool),
     };
     if is_write {
         let serialized = tool_input.map_or_else(|| "{}".to_owned(), Value::to_string);
@@ -248,12 +388,13 @@ fn host_name(host: HostKind) -> &'static str {
     match host {
         HostKind::ClaudeCode => "claude-code",
         HostKind::Codex => "codex",
+        HostKind::Antigravity => "antigravity",
     }
 }
 
 fn emit_fast_allow(opts: Options, event: Option<&str>) -> ExitCode {
     let output = match opts.host {
-        HostKind::ClaudeCode => json!({}),
+        HostKind::ClaudeCode | HostKind::Antigravity => json!({}),
         HostKind::Codex => json!({
             "hookSpecificOutput": {
                 "hookEventName": event.unwrap_or("PreToolUse"),
@@ -288,13 +429,19 @@ fn emit_needs_runtime(opts: Options, event: Option<&str>, reason: &str) -> ExitC
 }
 
 fn emit_late_deny(opts: Options, event: Option<&str>) -> ExitCode {
-    let output = json!({
-        "hookSpecificOutput": {
-            "hookEventName": event.unwrap_or("PreToolUse"),
-            "permissionDecision": "deny",
-            "permissionDecisionReason": LATE_DENY_REASON,
-        }
-    });
+    let output = match opts.host {
+        HostKind::Antigravity => json!({
+            "decision": "deny",
+            "reason": LATE_DENY_REASON,
+        }),
+        HostKind::ClaudeCode | HostKind::Codex => json!({
+            "hookSpecificOutput": {
+                "hookEventName": event.unwrap_or("PreToolUse"),
+                "permissionDecision": "deny",
+                "permissionDecisionReason": LATE_DENY_REASON,
+            }
+        }),
+    };
     if opts.as_json {
         let report = json!({
             "decision": "late-deny",
@@ -349,6 +496,8 @@ fn parse_host(name: &str) -> Option<HostKind> {
     match name {
         "claude-code" | "claude_code" => Some(HostKind::ClaudeCode),
         "codex" | "codex_cli" | "codex_desktop" => Some(HostKind::Codex),
+        "antigravity" | "antigravity-cli" | "antigravity_cli" | "antigravity-t3"
+        | "antigravity_t3" => Some(HostKind::Antigravity),
         _ => None,
     }
 }
