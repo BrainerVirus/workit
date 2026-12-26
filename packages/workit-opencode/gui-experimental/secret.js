@@ -1,20 +1,19 @@
-// The hidden field in OpenCode Desktop (docs/specs/secret-field.md). It is a
-// plugin of its own beside the panel: a change of the panel's files must not
-// ask the person again for this one, nor the other way round. It holds no words:
-// they come with the question, for the same reason.
+// The hidden field for a password or a login code that one command needs
+// (docs/specs/secret-field.md). It is a part of the panel's own, since a package
+// brings one part and the app asks the person once for each: two would be two
+// questions. It holds no words: they come with the question from the server part.
 //
 // The app's own `Dialog.PromptAsync` can hide the text too, but it draws the
 // command as one text with the rest: a long one pushes the field and both
 // buttons out of the window, and what the agent wrote looks like Workit's words.
-const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const RPC = "workit-secret";
-const DIALOG = "field";
+const DIALOG = "secret";
 /** The command scrolls in a box of this height, so the field and the buttons are always in view. */
 const COMMAND = 160;
 
-module.exports = plugin.defineWindow((ctx) => {
+module.exports = (ctx) => {
   const Server = ctx.GetService("Server");
   const Dialog = ctx.GetService("Dialog");
   const Sessions = ctx.GetService("Sessions");
@@ -143,4 +142,4 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
     Dialog.Close();
   });
-});
+};
