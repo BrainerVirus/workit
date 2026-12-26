@@ -155,6 +155,7 @@ import {
   type ParsedFlags,
 } from "./forge-common";
 import { gateRows, linkRows, mergeRows, verdictRows } from "@workit-dev/core/src/ledger-queries";
+import { unlessStopped } from "@workit-dev/core/src/git/run";
 
 const CONVENTIONAL_TYPES = [
   "build",
@@ -301,7 +302,8 @@ function titleRules(cwd: string): TitleRead {
   let root: string;
   try {
     root = checkRoot(cwd);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { rules: null, note: null };
   }
   let text: string | null = null;
@@ -1645,7 +1647,8 @@ function endpointNote(cwd: string): string {
   try {
     const line = endpointMismatch(resolveAutonomy(cwd));
     return line ? `; ${line}` : "";
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return "";
   }
 }

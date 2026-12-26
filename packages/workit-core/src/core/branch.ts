@@ -1,5 +1,4 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { branchNames, productionBranchOf, repoBranchPreset } from "./branch-policy";
@@ -23,6 +22,7 @@ import {
   trackBranches,
   workspaceReleaseTracks,
 } from "./release-tracks";
+import { answered, askGit, callGit, GIT_TIMEOUTS, unlessStopped } from "../git/run";
 
 /**
  * Release tracks extend the branch policy: every track's long-lived branches
@@ -343,6 +343,7 @@ export const validateBranchNameFor = (
     const resolved = branchPolicySnapshotFor(workspaceRoot);
     return validateBranchNamePolicy(name, resolved.namePolicy, resolved.source);
   } catch (error) {
+    unlessStopped(error);
     rethrowRuntimeBug(error);
     const correction = "repair or select a valid workspace policy before creating a branch";
     return {
@@ -440,7 +441,8 @@ export const gitFlowOf = (root: string, integration?: string | null): GitFlow | 
       selected?.developBranch?.trim() ||
       (integration && integration.toLowerCase() !== production ? integration : "develop");
     return { develop, production, developExists: names.has(develop) };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
 };
@@ -473,7 +475,8 @@ export const releaseBranchesOf = (
       branches: flow ? [flow.production, flow.develop] : [],
       production: flow ? flow.production : resolved.defaultTargetBranch,
     };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { preset: "unknown", branches: [], production: null };
   }
 };
@@ -546,7 +549,8 @@ export const branchGuidance = (cwd: string): string | null => {
           ? `Branch from origin/${trunk}${configured ? ` (the default target ${configured} does not exist here)` : ""}.`
           : "No base branch exists here yet; pass the base explicitly.";
     return `${allowed} ${base}`;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
 };
@@ -784,31 +788,33 @@ export const docsBranch = ({
   return { error: `cannot resolve docs branch from HEAD ${JSON.stringify(current)}` };
 };
 
+/** What git prints; a failed call throws git's own words, a stopped one GitStopped. */
+const gitOutput = (cwd: string, args: string[]): string => {
+  const done = answered(callGit(cwd, args, { timeoutMs: GIT_TIMEOUTS.worktree }));
+  if (!done.ok) throw new Error(`git ${args[0]} failed: ${(done.error ?? done.stderr).trim()}`);
+  return done.stdout;
+};
+
 // Read-only half of ensureBaseBranch (fetch --prune + show-ref origin/base):
 // safe to run before any mutation so a missing origin/<base> fails before a
 // stash push empties the tree.
 const originBaseReady = (cwd: string, base: string): { ok: boolean; error?: string } => {
-  const run = (args: string[]) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  const run = (args: string[]) => gitOutput(cwd, args);
   try {
     try {
       run(["fetch", "origin", base, "--prune"]);
-    } catch {
+    } catch (error) {
+      unlessStopped(error);
       run(["fetch", "origin", "--prune"]);
     }
-    try {
-      execFileSync("git", ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${base}`], {
-        cwd,
-        stdio: "pipe",
-      });
-    } catch {
+    if (!askGit(cwd, ["show-ref", "--verify", "--quiet", `refs/remotes/origin/${base}`]).ok)
       return {
         ok: false,
         error: `origin/${base} missing — push ${base} before creating feature/* or bugfix/* branches`,
       };
-    }
     return { ok: true };
   } catch (error) {
+    unlessStopped(error);
     return {
       ok: false,
       error: error instanceof Error ? error.message : "ensure-base-branch failed",
@@ -824,23 +830,12 @@ const fastForwardBase = (
   expectedRemoteBase?: string,
   expectedLocalBase?: string | null,
 ): { ok: boolean; error?: string } => {
-  const run = (args: string[]) =>
-    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  const run = (args: string[]) => gitOutput(cwd, args);
   try {
-    let hasLocalBase = true;
-    try {
-      execFileSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${base}`], {
-        cwd,
-        stdio: "pipe",
-      });
-    } catch {
-      hasLocalBase = false;
-    }
+    const hasLocalBase = askGit(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${base}`]).ok;
     if (expectedLocalBase !== undefined) {
-      let localBase: string | null = null;
-      try {
-        localBase = run(["rev-parse", "--verify", `refs/heads/${base}`]).trim();
-      } catch {}
+      const tip = askGit(cwd, ["rev-parse", "--verify", `refs/heads/${base}`]);
+      const localBase = tip.ok ? tip.stdout.trim() : null;
       if (localBase !== expectedLocalBase)
         return { ok: false, error: "approved local base changed before branch setup" };
     }
@@ -850,7 +845,8 @@ const fastForwardBase = (
         return { ok: false, error: "approved local base changed before branch setup" };
       try {
         run(["merge", "--ff-only", expectedRemoteBase ?? `origin/${base}`]);
-      } catch {
+      } catch (error) {
+        unlessStopped(error);
         /* non-fast-forward: keep local */
       }
     } else if (expectedRemoteBase) {
@@ -861,6 +857,7 @@ const fastForwardBase = (
     }
     return { ok: true };
   } catch (error) {
+    unlessStopped(error);
     return {
       ok: false,
       error: error instanceof Error ? error.message : "ensure-base-branch failed",
@@ -897,23 +894,15 @@ export type BranchDirt = "clean" | "carry" | "stash-required";
  * (`git switch -c` never touches them), and tracked modifications confined
  * to `docs/` are branch-owned by construction in this workflow — both
  * auto-carry with no stash question. Anything else keeps the stash-bound
- * proposal, since the base-checkout sequence could disturb it. Any
- * inspection failure reads as clean so a broken git surfaces at its own
+ * proposal, since the base-checkout sequence could disturb it. A git that
+ * did not answer throws; any other inspection failure reads as clean so a broken git surfaces at its own
  * error instead of inventing a stash demand.
  */
 export const classifyBranchDirt = (workspaceRoot: string): BranchDirt => {
-  let raw: string;
-  try {
-    raw = execFileSync("git", ["status", "--porcelain=v1"], {
-      cwd: path.resolve(workspaceRoot),
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-  } catch {
-    return "clean";
-  }
+  const status = askGit(path.resolve(workspaceRoot), ["status", "--porcelain=v1"]);
+  if (!status.ok) return "clean";
   let dirty = false;
-  for (const line of raw.split("\n")) {
+  for (const line of status.stdout.split("\n")) {
     if (!line.trim()) continue;
     dirty = true;
     const code = line.slice(0, 2);
@@ -929,16 +918,8 @@ export const classifyBranchDirt = (workspaceRoot: string): BranchDirt => {
 
 /** The tracked changes outside docs/ that block `workit git branch`, at most 8, as one line. */
 export const dirtyPaths = (workspaceRoot: string): string => {
-  let raw = "";
-  try {
-    raw = execFileSync("git", ["status", "--porcelain=v1"], {
-      cwd: path.resolve(workspaceRoot),
-      encoding: "utf8",
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-  } catch {}
-  const paths = raw
-    .split("\n")
+  const paths = askGit(path.resolve(workspaceRoot), ["status", "--porcelain=v1"])
+    .stdout.split("\n")
     .filter((line) => line.trim() && !line.startsWith("??"))
     .map((line) => line.slice(3).split(" -> ").pop() ?? "")
     .filter((entry) => entry !== "docs" && !entry.startsWith("docs/"));
@@ -966,8 +947,7 @@ export const branchSetup = ({
   expected_local_base?: string | null;
 }): BranchSetupResult => {
   const cwd = path.resolve(workspace_root);
-  const exec = (args: string[]): string =>
-    execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  const exec = (args: string[]): string => gitOutput(cwd, args);
   const current = gitContext(cwd).branch;
   if (!current || current === "unknown")
     return { error: "not in a git repository", phase: "preflight" };

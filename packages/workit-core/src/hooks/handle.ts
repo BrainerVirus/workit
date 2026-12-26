@@ -78,6 +78,8 @@ import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
 import { workitAt } from "../core/person-command";
+import { HOOK_GIT_MS, judgeWithGit } from "./git-stopped";
+import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
 import { hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
@@ -225,7 +227,9 @@ const subagentStartText = (
   descriptor: HostDescriptor,
   event: SubagentStart,
 ): string => {
-  const text = roleStartText(input, descriptor, event);
+  const text =
+    whenAnswered(() => roleStartText(input, descriptor, event)) ??
+    "[workit diagnostic: git did not answer, so what this worker may do here and its session are not told]";
   return workitRole(descriptor, event.agentType) ? `${WORKER_ORDERS}\n${text}` : text;
 };
 
@@ -291,6 +295,13 @@ const PRE_TOOL = new Set<HookEventKind>(["shell.pre", "write.pre", "tool.pre"]);
  * for them.
  */
 export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
+  if (PRE_TOOL.has(input.event.kind))
+    return judgeWithGit(input, HOOK_GIT_MS, () => handled(input, deps));
+  // What needs git is left out: a hook that gates nothing ends with what it has.
+  return withGitBudget(HOOK_GIT_MS, () => whenAnswered(() => handled(input, deps)) ?? NONE).value;
+}
+
+function handled(input: HookInput, deps: HookDeps): HookDecision {
   const decision = decide(input, deps);
   if (deps.descriptor.transport === "hook-process") noteActivity(input, decision);
   if (
@@ -301,7 +312,11 @@ export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
   )
     return decision;
   const delta =
-    [standingDelta(input), takeProcNotice(input.session.id), awayNote(input)]
+    [
+      whenAnswered(() => standingDelta(input)),
+      takeProcNotice(input.session.id),
+      whenAnswered(() => awayNote(input)),
+    ]
       .filter(Boolean)
       .join("\n") || null;
   if (!delta) return decision;
@@ -417,11 +432,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           : turn;
       const decision = [
         promptNudge(input, event.prompt),
-        ruleHere(input),
+        whenAnswered(() => ruleHere(input)),
         asks,
         overview?.note ?? null,
-        awayNote(input),
-        leavingNote(input, typed),
+        whenAnswered(() => awayNote(input)),
+        whenAnswered(() => leavingNote(input, typed)),
       ].reduce(withContextLine, text ? { kind: "context", text } : NONE);
       const shown = overview?.text ?? (typed ? awayShown(input) : null);
       if (!shown) return decision;

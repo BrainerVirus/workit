@@ -11,6 +11,8 @@ import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
+import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
+import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { pendingApproval, type ApprovalAsks } from "./approvals";
 
@@ -51,6 +53,37 @@ export const evaluateShellPermission = (
   event: PermissionEvaluationEvent,
   workdirs: ReadonlyMap<string, string> = new Map(),
   asks: ApprovalAsks = new Map(),
+): void => {
+  const { stop } = withGitBudget(PLUGIN_GIT_MS, () =>
+    whenAnswered(() => judgePermission(root, event, workdirs, asks)),
+  );
+  if (!stop || event.effect === "deny") return;
+  // L: the event has no place for a line beside an allowed call, so only the deny is said.
+  const reason = event.resources
+    .filter((resource) => typeof resource === "string")
+    .map((resource) =>
+      stoppedDenial(
+        {
+          event: WRITE_ACTIONS.has(event.action)
+            ? { kind: "write.pre", tool: event.action, paths: [resource], toolUseId: null }
+            : { kind: "shell.pre", command: resource, toolUseId: null },
+          session: { id: event.sessionID ?? "", agentId: null, agentType: null, parentId: null },
+        },
+        stop,
+      ),
+    )
+    .find((found) => found !== null);
+  if (!reason || !(WRITE_ACTIONS.has(event.action) || event.action === "shell")) return;
+  event.effect = "deny";
+  event.message = reason;
+  spoolDenial("opencode", reason);
+};
+
+const judgePermission = (
+  root: string,
+  event: PermissionEvaluationEvent,
+  workdirs: ReadonlyMap<string, string>,
+  asks: ApprovalAsks,
 ): void => {
   if (event.effect === "deny") return;
   // Each deny also leaves its numeric line in the hook-denial spool (docs/specs/events-db.md).

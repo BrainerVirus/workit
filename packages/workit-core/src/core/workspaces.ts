@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -21,6 +20,7 @@ import { checkoutRemotes, remoteMatches, remotePattern } from "./remotes";
 import { canonical as canonicalJson, checkSeal, SEAL_COMMAND } from "./grant-seal";
 import { parseDuration } from "../duration";
 import { LOCALE_RE } from "./config";
+import { askGit } from "../git/run";
 
 export type VcsProvider = "gitlab" | "github";
 
@@ -561,14 +561,8 @@ const probeCheckout = (cwd: string): Probe | null | Error => {
   for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"])
     delete env[name];
   const git = (args: string[]): string | null => {
-    const run = spawnSync("git", args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 5000,
-      windowsHide: true,
-    });
-    return run.status === 0 ? run.stdout : null;
+    const run = askGit(cwd, args, { env });
+    return run.ok ? run.stdout : null;
   };
   const failed = Error(`git could not tell what checkout ${cwd} is`);
   const [gitDir, common, superproject] = (

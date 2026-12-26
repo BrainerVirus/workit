@@ -33,11 +33,10 @@
 // fast-forwards it.
 //
 // The CLI never spawns, waits or wakes anything: it only records and checks.
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { GIT_TIMEOUTS, gitCommonDir, pushRemoteName, resolveRef } from "./git/rev";
+import { gitCommonDir, pushRemoteName, resolveRef } from "./git/rev";
 import {
   activeStanding,
   appendObserved,
@@ -55,6 +54,7 @@ import { worktreesDir } from "./core/workit-paths.mjs";
 import { resolveWorkspace, workspaceDelegation, type DelegationMode } from "./core/workspaces";
 import { stackFileName, withRecordLockSync } from "./stack";
 import { fanoutRows, standingRows } from "./ledger-queries";
+import { gitStep, type GitStepRun } from "./git/run";
 
 export const FANOUT_VERSION = 1;
 export const TIERS = ["mundane", "standard", "hard"] as const;
@@ -794,28 +794,13 @@ export function caseClash(
 // ---------------------------------------------------------------------------
 // git
 
-type GitRun = { ok: boolean; status: number | null; stdout: string; stderr: string };
-
-export const gitRun = (
-  cwd: string,
-  args: string[],
-  timeoutMs: number = GIT_TIMEOUTS.local,
-): GitRun => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    windowsHide: true,
+export const gitRun = (cwd: string, args: string[], timeoutMs?: number): GitStepRun => {
+  const run = gitStep(cwd, args, {
+    timeoutMs,
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" },
   });
-  return {
-    ok: run.status === 0,
-    status: run.status,
-    stdout: run.stdout ?? "",
-    stderr: run.error ? String(run.error.message) : (run.stderr ?? ""),
-  };
+  return { ...run, stderr: run.error ?? run.stderr };
 };
 
 export const nulList = (text: string): string[] => text.split("\0").filter(Boolean);

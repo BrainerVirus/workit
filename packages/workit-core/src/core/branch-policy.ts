@@ -1,6 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { PRESETS, type BranchPreset } from "./config";
 import type { IntegrationMode } from "./workspaces";
+import { askGit } from "../git/run";
 
 const PREFIXES = {
   feature: "feature/*",
@@ -14,14 +14,15 @@ const PREFIXES = {
  * counts as `develop`; a fork or mirror remote's branches do not).
  */
 export const branchNames = (workspaceRoot: string): Set<string> => {
-  const r = spawnSync(
-    "git",
-    ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"],
-    { cwd: workspaceRoot, encoding: "utf8" },
-  );
-  if (r.status !== 0) return new Set();
+  const r = askGit(workspaceRoot, [
+    "for-each-ref",
+    "--format=%(refname)",
+    "refs/heads",
+    "refs/remotes/origin",
+  ]);
+  if (!r.ok) return new Set();
   return new Set(
-    (r.stdout ?? "")
+    r.stdout
       .split("\n")
       .filter(Boolean)
       .map((ref) =>
@@ -107,15 +108,10 @@ const RELEASE_SHAPED = /^(v?)(\d+)\.(\d+)\.(\d+)(?:[-+.][0-9A-Za-z._+-]*)?$/u;
  * tag has that shape.
  */
 export const detectedTagPrefix = (workspaceRoot: string): string | null => {
-  const r = spawnSync("git", ["for-each-ref", "--format=%(refname)", "refs/tags"], {
-    cwd: workspaceRoot,
-    encoding: "utf8",
-    timeout: 5_000,
-    killSignal: "SIGKILL",
-  });
-  if (r.status !== 0) return null;
+  const r = askGit(workspaceRoot, ["for-each-ref", "--format=%(refname)", "refs/tags"]);
+  if (!r.ok) return null;
   let best: { prefix: string; version: number[] } | null = null;
-  for (const ref of (r.stdout ?? "").split("\n")) {
+  for (const ref of r.stdout.split("\n")) {
     const match = RELEASE_SHAPED.exec(ref.trim().replace(/^refs\/tags\//u, ""));
     if (!match) continue;
     const [, prefix = "", ...parts] = match;
@@ -140,10 +136,7 @@ const compareTriples = (a: number[], b: number[]): number => {
  */
 export const releaseTagPrefixOf = (workspaceRoot: string, policyPrefix?: unknown): string => {
   if (typeof policyPrefix === "string") return policyPrefix.trim();
-  const r = spawnSync("git", ["config", "--get", "gitflow.prefix.versiontag"], {
-    cwd: workspaceRoot,
-    encoding: "utf8",
-  });
-  if (r.status === 0) return (r.stdout ?? "").trim();
+  const r = askGit(workspaceRoot, ["config", "--get", "gitflow.prefix.versiontag"]);
+  if (r.ok) return r.stdout.trim();
   return detectedTagPrefix(workspaceRoot) ?? "v";
 };

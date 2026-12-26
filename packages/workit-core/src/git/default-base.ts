@@ -1,9 +1,9 @@
 // The default base for patch-ids, author trailers and review lanes. Its own
 // module so the lane (core/policy/lane.ts) and the ledger can both read it
 // without importing each other.
-import { spawnSync } from "node:child_process";
 import { vcsConfig } from "../core/vcs-config";
 import { originHeadRef, resolveRef } from "./rev";
+import { askGit, unlessStopped } from "./run";
 
 const safeRef = (value: string): boolean => value.length > 0 && !value.startsWith("-");
 
@@ -19,7 +19,8 @@ const trackTrunk = (cwd: string): string | null => {
       return null;
     const target = String(resolved.defaultTargetBranch ?? "").trim();
     return target && safeRef(target) ? target : null;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
 };
@@ -76,18 +77,18 @@ const shorten = (table: RefTable, full: string): string => {
  * Every ref and origin's HEAD target from one `git for-each-ref` (the
  * candidates were probed one spawn each: #284 N6). Read fresh on every call:
  * refs move during a workit call. Null when git refuses (a ref naming a
- * missing object makes for-each-ref fatal), so the caller probes instead.
+ * missing object makes for-each-ref fatal, or crash), so the caller probes instead.
  */
 function refTable(cwd: string): RefTable | null {
-  const run = spawnSync(
-    "git",
+  const run = askGit(
+    cwd,
     ["for-each-ref", "--format=%(refname)%00%(objecttype)%00%(*objecttype)%00%(symref)"],
-    { cwd, encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", windowsHide: true },
+    { mayCrash: true },
   );
-  if (run.status !== 0) return null;
+  if (!run.ok) return null;
   const refs = new Map<string, boolean>();
   let target: string | null = null;
-  for (const row of (run.stdout ?? "").split(/\r?\n/u)) {
+  for (const row of run.stdout.split(/\r?\n/u)) {
     const [name, type, peeled, symref] = row.split("\0");
     if (!name) continue;
     refs.set(name, type === "commit" || peeled === "commit");

@@ -43,7 +43,6 @@ import { unreportedChecksMode } from "../core/grant-seal";
 import { workspaceTrailers } from "../core/workspaces";
 import { workspaceReleaseTracks } from "../core/release-tracks";
 import { deleteRemoteBranch, stripSessionTrailers } from "../git/ops";
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   currentBranch,
@@ -106,6 +105,7 @@ import {
   type PrRef,
 } from "./types";
 import { prStatusesAt, verdictRows } from "../ledger-queries";
+import { askGit, gitStep, unlessStopped } from "../git/run";
 
 export type Sleep = (ms: number) => Promise<void>;
 
@@ -189,17 +189,14 @@ export function fillFromCommits(
       `base ${base} is not available locally`,
       `git fetch ${resolved.baseRemote} ${base}`,
     );
-  const log = spawnSync(
-    "git",
-    ["log", "--reverse", "--no-merges", "--format=%h%x1f%s%x1f%b%x1e", `${from}..HEAD`],
-    {
-      cwd,
-      encoding: "utf8",
-      timeout: GIT_TIMEOUTS.local,
-      killSignal: "SIGKILL",
-    },
-  );
-  const commits = (log.status === 0 ? log.stdout : "")
+  const log = askGit(cwd, [
+    "log",
+    "--reverse",
+    "--no-merges",
+    "--format=%h%x1f%s%x1f%b%x1e",
+    `${from}..HEAD`,
+  ]);
+  const commits = (log.ok ? log.stdout : "")
     .split("\x1e")
     .map((entry) => entry.trim())
     .filter(Boolean)
@@ -647,7 +644,8 @@ const mergeBackFor = (
       track: owners[0].name,
       branches: owners[0].mergeBackBranches.filter((branch) => branch !== base),
     };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { track: null, branches: [] };
   }
 };
@@ -718,14 +716,7 @@ function borrowForgeHead(
   if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u.test(pr.head))
     return { ok: false, error: "the forge head is not a commit id" };
   const ref = `refs/remotes/origin/${pr.branch}`;
-  const gitAt = (args: string[]) =>
-    spawnSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      timeout: GIT_TIMEOUTS.local,
-      killSignal: "SIGKILL",
-      windowsHide: true,
-    }).status === 0;
+  const gitAt = (args: string[]) => gitStep(cwd, args).ok;
   if (!gitAt(["check-ref-format", ref]))
     return { ok: false, error: `${pr.branch} is not a valid branch name` };
   // Only our ref goes: a ref the user fetched meanwhile points elsewhere or is kept.
@@ -918,18 +909,14 @@ function squashCommitList(
     resolveRef(cwd, `refs/remotes/${resolved.baseRemote}/${base}`) ??
     resolveRef(cwd, `refs/heads/${base}`);
   if (!from) return "";
-  const log = spawnSync(
-    "git",
-    ["log", "--reverse", "--no-merges", "--format=%B%x1e", `${from}..${head}`],
-    {
-      cwd,
-      encoding: "utf8",
-      timeout: GIT_TIMEOUTS.local,
-      killSignal: "SIGKILL",
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  );
-  if (log.status !== 0) return "";
+  const log = askGit(cwd, [
+    "log",
+    "--reverse",
+    "--no-merges",
+    "--format=%B%x1e",
+    `${from}..${head}`,
+  ]);
+  if (!log.ok) return "";
   const entries = log.stdout
     .split("\x1e")
     .map((message) => stripSessionTrailers(message.replace(/^\n+/u, ""), { subject: true }))

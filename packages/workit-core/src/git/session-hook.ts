@@ -42,7 +42,6 @@
 //   timeout.exe, which pauses instead; elsewhere the ask is unbounded.
 // - `--if-exists addIfDifferent`: the same session's trailer is never repeated;
 //   another session that amends adds its own, as `workit git commit --amend` does.
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -55,7 +54,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { GIT_TIMEOUTS } from "./rev";
+import { gitStep } from "./run";
 
 export const SESSION_HOOK_NAME = "prepare-commit-msg";
 export const SESSION_HOOK_MARKER = "# workit-session-trailer-hook";
@@ -199,15 +198,8 @@ export type SessionHookStatus = {
 };
 
 const run = (cwd: string, args: string[], env: NodeJS.ProcessEnv) => {
-  const r = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...env, GIT_TERMINAL_PROMPT: "0" },
-  });
-  return { ok: r.status === 0, out: (r.stdout ?? "").trim() };
+  const r = gitStep(cwd, args, { env: { ...env, GIT_TERMINAL_PROMPT: "0" } });
+  return { ok: r.ok, out: r.stdout.trim() };
 };
 
 const inside = (child: string, parent: string): boolean => {

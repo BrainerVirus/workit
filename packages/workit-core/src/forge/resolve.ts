@@ -35,6 +35,7 @@ import { createGitHubForge } from "./github";
 import { createGitLabForge } from "./gitlab";
 import { redactText } from "./redact";
 import { failure, success, type Forge, type ForgeResult, type Identity } from "./types";
+import { unlessStopped } from "../git/run";
 
 export type CredentialSource = "workspace_token_file" | "gh_account_token" | "cli_login";
 
@@ -331,6 +332,7 @@ export function resolveForge(
   try {
     workspace = resolveRuntimeWorkspaceVcs(cwd);
   } catch (error) {
+    unlessStopped(error);
     return failure(
       "blocked",
       error instanceof Error ? error.message : String(error),
@@ -506,6 +508,7 @@ export function checkPushIdentity(
   try {
     workspace = resolveRuntimeWorkspaceVcs(cwd);
   } catch (error) {
+    unlessStopped(error);
     return failure(
       "blocked",
       error instanceof Error ? error.message : String(error),

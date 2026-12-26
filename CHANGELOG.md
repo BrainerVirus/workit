@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- When git does not answer, on a very busy computer or with a disk that hangs, Workit says so instead of taking it for an empty repository. A command ends at the first git call that was stopped, with what to do, where `workit git branch`, `workit git commit` and `workit pr status` waited for minutes and then gave wrong advice ("not inside a git repository", "add a remote"); `workit doctor` still shows its other rows. All git calls of one hook together get 5 seconds (3 in OpenCode, which waited with it), where a stop could take a minute. A push, a merge or a git alias that Workit could not check is refused with a retry, no longer let through (#1412)
+
 ## [4.3.0] - 2026-12-25
 
 The panel in OpenCode Desktop now moves like the app, keeps up while helpers work, and shows what you replied. Long texts open on a click, and so does the chat of a helper. A helper that died shows, with the reason. On OpenCode a long session now tidies up by itself at a good moment (`workit breaks --set off` ends that), and what you said you will do yourself is not asked again. After this update OpenCode asks once more to enable the panel; if it stays empty, start the app again.

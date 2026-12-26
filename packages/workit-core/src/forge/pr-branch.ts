@@ -3,7 +3,6 @@
 // alone, so it needs no forge login. Nothing here moves a ref on its own: only
 // `fileUnder`, which a verdict being recorded calls, points one at the commit
 // that was judged.
-import { spawnSync } from "node:child_process";
 import {
   ghDefaultRemote,
   gitNetwork,
@@ -13,6 +12,7 @@ import {
   remoteNames,
   resolveRef,
 } from "../git/rev";
+import { gitStep } from "../git/run";
 
 export type PrHead = {
   remote: string;
@@ -35,14 +35,7 @@ const prRemote = (cwd: string): string | null => {
   return names.includes("upstream") ? "upstream" : pushRemoteName(cwd);
 };
 
-const local = (cwd: string, args: string[]) =>
-  spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  });
+const local = (cwd: string, args: string[]) => gitStep(cwd, args);
 
 /** The local branches whose tip is `sha`. */
 export const localBranchesAt = (cwd: string, sha: string): string[] =>

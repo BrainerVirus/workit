@@ -1,6 +1,5 @@
 // File discovery and aggregation for `workit test-audit`: which files are
 // tests, which changed on the branch, and the per-rule summary.
-import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseSource } from "./ast";
@@ -13,6 +12,7 @@ import {
   type RuleId,
   type TestCase,
 } from "./rules";
+import { GIT_TIMEOUTS, gitStep } from "@workit-dev/core/src/git/run";
 
 export const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)__tests__\/.+\.[cm]?[jt]sx?)$/;
 export const CODE_FILE = /\.[cm]?[jt]sx?$/;
@@ -21,12 +21,10 @@ const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage", ".git", 
 export const toPosix = (file: string): string => file.split(path.sep).join("/");
 
 export function git(cwd: string, args: string[]): { ok: boolean; stdout: string } {
-  const run = spawnSync("git", ["-c", "core.quotepath=off", ...args], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+  const run = gitStep(cwd, ["-c", "core.quotepath=off", ...args], {
+    timeoutMs: GIT_TIMEOUTS.worktree,
   });
-  return { ok: run.status === 0, stdout: run.stdout ?? "" };
+  return { ok: run.ok, stdout: run.stdout };
 }
 
 function walkTests(dir: string, out: string[]) {

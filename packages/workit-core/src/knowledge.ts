@@ -13,9 +13,9 @@
 //   appears in a steering file and in CODING_STANDARDS.md. A rule lives once.
 //
 // Read-only; plain TS over node built-ins (git only to list tracked paths).
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { askGit } from "./git/run";
 
 export const AGENTS_BYTE_BUDGET = 8 * 1024;
 
@@ -139,14 +139,8 @@ const read = (root: string, file: string): (Doc & { real: string }) | null | "un
  * CI; null outside a git repository (then the file system decides).
  */
 const trackedTopLevel = (root: string): Set<string> | null => {
-  const run = spawnSync("git", ["ls-files", "-z", "--cached"], {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    timeout: 20_000,
-    windowsHide: true,
-  });
-  if (run.status !== 0) return null;
+  const run = askGit(root, ["ls-files", "-z", "--cached"]);
+  if (!run.ok) return null;
   return new Set(
     run.stdout
       .split("\0")

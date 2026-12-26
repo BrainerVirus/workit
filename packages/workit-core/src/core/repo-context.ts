@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { gitDirs } from "../git/facts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { vcsConfig, mergedPrStyle } from "./vcs-config";
 import { gitRevisionParts, resolveGitRevision } from "../core";
+import { askGit } from "../git/run";
 
 // Ports of scripts/_shared/common.sh + the four maintained context generators
 // (pr-ready-context.sh, changelog-context.sh, docs-refresh-context.sh,
@@ -52,10 +52,10 @@ const runGit = (
   cwd: string,
   args: string[],
 ): { stdout: string; stderr: string; exitCode: number } => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = askGit(cwd, args);
   return {
-    stdout: (result.stdout ?? "").trimEnd(),
-    stderr: (result.stderr ?? "").trimEnd(),
+    stdout: result.stdout.trimEnd(),
+    stderr: result.stderr.trimEnd(),
     exitCode: result.status ?? 1,
   };
 };

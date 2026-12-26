@@ -36,7 +36,6 @@
 // Optional adapters (`gh stack`, git-spice) can later implement `StackAdapter`
 // and replace the built-in restack/retarget; nothing else depends on how the
 // chain is rewritten.
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -103,6 +102,7 @@ import type { LaneNeed, ReviewLane } from "./core/policy/lane";
 import { prLaneGate } from "./core/policy/pr-lane";
 import { checkVerdictsCovered, type StackCover } from "./verdict-cover";
 import { verdictRows } from "./ledger-queries";
+import { askGit, gitStep, type GitStepRun } from "./git/run";
 
 export const STACK_VERSION = 1;
 
@@ -198,20 +198,9 @@ export const stackDeps: {
 // ---------------------------------------------------------------------------
 // git plumbing
 
-type GitRun = {
-  ok: boolean;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-};
-
-const gitRun = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUTS.local): GitRun => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    windowsHide: true,
+const gitRun = (cwd: string, args: string[], timeoutMs?: number): GitStepRun => {
+  const run = gitStep(cwd, args, {
+    timeoutMs,
     maxBuffer: 64 * 1024 * 1024,
     env: {
       ...process.env,
@@ -222,13 +211,7 @@ const gitRun = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUTS.lo
       LANGUAGE: "C",
     },
   });
-  const failure: NodeJS.ErrnoException | undefined = run.error;
-  return {
-    ok: run.status === 0,
-    stdout: run.stdout ?? "",
-    stderr: run.error ? String(run.error.message) : (run.stderr ?? ""),
-    timedOut: failure?.code === "ETIMEDOUT",
-  };
+  return { ...run, stderr: run.error ?? run.stderr };
 };
 
 const safeRef = (value: string): boolean => value.length > 0 && !value.startsWith("-");
@@ -460,7 +443,7 @@ function pruneScratch(cwd: string): void {
   pruneStale(cwd);
 }
 
-const firstLine = (run: GitRun): string =>
+const firstLine = (run: GitStepRun): string =>
   (`${run.stderr}\n${run.stdout}`.split("\n").find((line) => line.trim()) ?? "git failed")
     .trim()
     .slice(0, 300);
@@ -1600,13 +1583,8 @@ function commitKeys(cwd: string, range: string): CommitKey[] {
   const patches = new Map<string, string>();
   const diff = gitRun(cwd, ["log", "--no-merges", "-p", "--format=commit %H", range]);
   if (diff.ok && diff.stdout.trim()) {
-    const ids = spawnSync("git", ["patch-id", "--stable"], {
-      cwd,
-      input: diff.stdout,
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    for (const line of (ids.stdout ?? "").split("\n")) {
+    const ids = askGit(cwd, ["patch-id", "--stable"], { input: diff.stdout });
+    for (const line of ids.stdout.split("\n")) {
       const [patch, sha] = line.trim().split(/\s+/u);
       if (patch && sha) patches.set(sha, patch);
     }
@@ -2241,14 +2219,8 @@ function squashedOnTrunk(cwd: string, base: string, tip: string, trunkSha: strin
     "--",
   ]);
   if (!log.ok || !log.stdout.trim()) return false;
-  const ids = spawnSync("git", ["patch-id", "--stable"], {
-    cwd,
-    input: log.stdout,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    windowsHide: true,
-  });
-  if (ids.status !== 0) return false;
+  const ids = askGit(cwd, ["patch-id", "--stable"], { input: log.stdout });
+  if (!ids.ok) return false;
   return ids.stdout.split("\n").some((line) => line.split(" ")[0] === own);
 }
 

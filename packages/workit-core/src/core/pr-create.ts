@@ -6,6 +6,7 @@ import { hostingApiHostMatches, vcsCliIdentity, vcsConfig } from "./vcs-config";
 export { hostingApiHostMatches } from "./vcs-config";
 import { resolveBranchPolicyFor } from "./branch";
 import { buildBody, parseGhIssue, parseGhRepo } from "../forge/pr-body";
+import { askGit } from "../git/run";
 
 // Port of scripts/pr-create.sh — build MR/PR body issue linking + create via glab/gh.
 // Hosted creation is enabled (decision ae03c569): every create path pre-binds
@@ -22,7 +23,6 @@ const bounded = (timeout: number) => ({
   stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
   windowsHide: true,
 });
-const LOCAL = bounded(20_000);
 const NETWORK = bounded(60_000);
 const NO_PROMPT = {
   GIT_TERMINAL_PROMPT: "0",
@@ -101,17 +101,14 @@ export const hostingCliAvailable = (provider: string): boolean =>
   whichOnPath(provider === "gitlab" ? "glab" : "gh") !== null;
 
 function repoRoot(cwd: string): string {
-  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd, ...LOCAL });
-  return result.status === 0 ? (result.stdout ?? "").trim() : cwd;
+  const result = askGit(cwd, ["rev-parse", "--show-toplevel"]);
+  return result.ok ? result.stdout.trim() : cwd;
 }
 
 /** Git pushes to every configured push URL; authorization binds only one target. */
 export const pushRemote = (cwd: string): string | null => {
-  const result = spawnSync("git", ["remote", "get-url", "--push", "--all", "origin"], {
-    cwd,
-    ...LOCAL,
-  });
-  if (result.status !== 0) return null;
+  const result = askGit(cwd, ["remote", "get-url", "--push", "--all", "origin"]);
+  if (!result.ok) return null;
   const urls = (result.stdout ?? "")
     .split(/\r?\n/u)
     .map((url) => url.trim())
@@ -165,11 +162,7 @@ export const pushRemoteIdentity = (remote: string): string | null => {
 export const pushTargetIsStable = (cwd: string, remote: string): boolean => {
   const target = safePushUrl(remote);
   if (!target) return false;
-  const result = spawnSync(
-    "git",
-    ["config", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"],
-    { cwd, ...LOCAL },
-  );
+  const result = askGit(cwd, ["config", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"]);
   if (result.status !== 0 && result.status !== 1) return false;
   const prefixes = (result.stdout ?? "")
     .split(/\r?\n/u)
@@ -185,8 +178,8 @@ export function prBuildBody(env: NodeJS.ProcessEnv, cwd?: string): string {
   const ghLinkOnPr = truthy(env.GH_LINK_ON_PR);
   let ghRepo = env.GH_REPO || null;
   if (!ghRepo && ghLinkOnPr) {
-    const result = spawnSync("git", ["remote", "get-url", "origin"], { cwd, ...LOCAL });
-    if (result.status === 0) ghRepo = parseGhRepo(result.stdout ?? "");
+    const result = askGit(cwd, ["remote", "get-url", "origin"]);
+    if (result.ok) ghRepo = parseGhRepo(result.stdout ?? "");
   }
   return buildBody(
     env.BODY ?? "",
@@ -261,16 +254,10 @@ export function prCreate(env: NodeJS.ProcessEnv, cwd: string): Record<string, an
   }
   const target = targetOverride || resolvedDefault;
   const title = String(env.WF_PR_TITLE ?? "");
-  const br = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-    cwd: root,
-    ...LOCAL,
-  });
-  const branch = br.status === 0 ? (br.stdout ?? "").trim() : "";
+  const br = askGit(root, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const branch = br.ok ? br.stdout.trim() : "";
   const sourceResult = branch
-    ? spawnSync("git", ["rev-parse", "--verify", `refs/heads/${branch}`], {
-        cwd: root,
-        ...LOCAL,
-      })
+    ? askGit(root, ["rev-parse", "--verify", `refs/heads/${branch}`])
     : null;
   const sourceCommit = sourceResult?.status === 0 ? (sourceResult.stdout ?? "").trim() : "";
   if (
