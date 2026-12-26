@@ -54,9 +54,10 @@ export const agentSteering = (
   agent: { type: string | null; id: string | null },
 ): RoleSteering => {
   const role = agent.type ? workitRole(descriptor, agent.type) : null;
-  // An implementer is host-isolated only when the host put it in its own
-  // worktree (`.claude/worktrees/agent-<id>`); by default the lead makes one.
+  // Claude Code's host isolation refuses wrapped git (`git: "plain"`); on T3
+  // Code worktrees, `workit git` works normally so `isolated` stays false there.
   const isolated =
+    descriptor.host === "claude_code" &&
     descriptor.subagents.worktreeIsolation === "native" &&
     (role === "implementer" ? hostIsolated(cwd, agent.id) : CLAUDE_WORKTREE.test(cwd));
   return roleSteering(role, isolated);

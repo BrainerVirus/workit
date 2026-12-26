@@ -42,6 +42,11 @@ import {
   type PermissionHost,
 } from "./host-permissions";
 import {
+  antigravityWorkitPluginDir,
+  installedAntigravityPaths,
+  t3AntigravityPluginDirs,
+} from "./antigravity-install";
+import {
   claudeConfigDir,
   claudeMarketplacesFile,
   claudeWorkitInstalls,
@@ -62,7 +67,14 @@ import { serializeLike } from "./json-layout";
 import { codexHomeDir } from "../upgrade/codex-marketplace";
 
 /** A host, or `cli`: the Workit-owned CLI install (versions/, current, bin/, the PATH link). */
-export type UninstallHost = "opencode" | "cursor" | "codex" | "pi" | "claude-code" | "cli";
+export type UninstallHost =
+  | "opencode"
+  | "cursor"
+  | "codex"
+  | "pi"
+  | "claude-code"
+  | "antigravity"
+  | "cli";
 
 export type UninstallAction =
   | { kind: "edit-json-remove"; path: string; detail: string }
@@ -874,17 +886,45 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
     actions: cliActions,
   };
 
-  return { hosts: [opencode, cursor, codex, pi, claude, cli] };
+  const agyPaths = installedAntigravityPaths(home, paths.env ?? process.env);
+  const antigravity: UninstallHostPlan = {
+    host: "antigravity",
+    installed: agyPaths.length > 0,
+    actions: agyPaths.map((pluginPath) => ({
+      kind: "remove-dir" as const,
+      path: pluginPath,
+      detail:
+        pluginPath === antigravityWorkitPluginDir(home, paths.env ?? process.env)
+          ? "remove Workit's Antigravity plugin directory"
+          : "remove Workit's T3 Code Antigravity plugin link",
+    })),
+  };
+
+  return { hosts: [opencode, cursor, codex, pi, claude, antigravity, cli] };
 }
 
-// CA-14 traversal guard: rm -rf is permitted ONLY on the exact resolved
-// canonical <home>/.cursor/plugins/local/workit directory. Any other resolved
-// path (symlinked alias, sibling, traversal) fails closed without touching disk.
-// Belt-and-braces (Task 8 advisory): when both sides resolve, their real paths
-// must agree too — an ancestor symlink swapped in between plan and apply cannot
-// widen the rm target. An unresolvable path falls through to the lexical
-// verdict (apply then reports skipped/failed downstream).
-const canonicalRemoveDirAllowed = (actionPath: string, res: ResolvedUninstall): boolean => {
+// CA-14 traversal guard: rm -rf is permitted ONLY on exact resolved Workit
+// plugin directories (Cursor's local plugin dir, or Antigravity's canonical
+// plugin dir and its T3 Code provider links). Any other path fails closed.
+const canonicalRemoveDirAllowed = (
+  actionPath: string,
+  res: ResolvedUninstall,
+  paths?: UninstallPaths,
+): boolean => {
+  const env = paths?.env ?? process.env;
+  const home = paths?.home ?? env.HOME ?? os.homedir();
+  const agyAllowed = [
+    path.resolve(antigravityWorkitPluginDir(home, env)),
+    ...t3AntigravityPluginDirs(home, env).map((dir) => path.resolve(dir, "workit")),
+  ];
+  if (
+    agyAllowed.includes(actionPath) &&
+    path.basename(actionPath) === "workit" &&
+    path.basename(path.dirname(actionPath)) === "plugins" &&
+    path.basename(path.dirname(path.dirname(actionPath))) === "config"
+  ) {
+    return true;
+  }
   const expected = path.resolve(res.cursorPluginDir);
   if (!(
     actionPath === expected &&
@@ -1115,7 +1155,7 @@ function applyAction(
     // Resolve before comparing so ".."/symlink tricks can never widen the rm.
     const resolved = path.resolve(action.path);
     const allowed =
-      canonicalRemoveDirAllowed(resolved, res) ||
+      canonicalRemoveDirAllowed(resolved, res, paths) ||
       (resolved === path.resolve(res.codexPluginDir) &&
         path.basename(resolved) === "workit" &&
         path.basename(path.dirname(resolved)) === "plugins") ||

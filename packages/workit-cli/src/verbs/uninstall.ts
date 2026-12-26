@@ -16,8 +16,9 @@ import { emit, fail, ok, type Io } from "../output";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { createStyle } from "../style";
 
-const ALL_HOSTS = ["claude-code", "codex", "cursor", "opencode", "pi"];
-const USAGE = "workit uninstall [--hosts=claude-code,codex,cursor,opencode,pi [--preview | --yes]]";
+const ALL_HOSTS = ["claude-code", "codex", "cursor", "opencode", "pi", "antigravity"];
+const USAGE =
+  "workit uninstall [--hosts=claude-code,codex,cursor,opencode,pi,antigravity [--preview | --yes]]";
 
 type Args = { hosts: string[]; preview: boolean; yes: boolean };
 

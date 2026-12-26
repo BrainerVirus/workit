@@ -35,6 +35,9 @@ const rulesFor = (host: HostId, cwd: string, env: NodeJS.ProcessEnv): RuleRead |
     case "codex_cli":
     case "codex_desktop":
       return codexRules(cwd, env);
+    case "antigravity_cli":
+    case "antigravity_t3":
+      return null;
   }
 };
 

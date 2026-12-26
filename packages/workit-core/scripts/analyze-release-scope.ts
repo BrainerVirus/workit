@@ -14,6 +14,7 @@ export const RELEASE_PACKAGES = [
   "workit-cli",
   "workit-opencode",
   "workit-codex",
+  "workit-antigravity",
   "workit-claude-code",
 ] as const;
 
@@ -40,6 +41,7 @@ export const BUNDLED_SOURCES: Partial<Record<ReleasePackage, readonly string[]>>
   // The plugin inlines the canonical Claude Code agent bodies (src/v2/agents.ts).
   "workit-opencode": [CORE, "packages/workit-claude-code/agents/"],
   "workit-codex": [CORE, ...MCP],
+  "workit-antigravity": [CORE, ...MCP],
   "workit-claude-code": [CORE, ...CLI],
 };
 

@@ -1374,6 +1374,8 @@ const SHELL_VOUCHED_HOSTS: ReadonlySet<string> = new Set([
   "pi",
   "codex_cli",
   "codex_desktop",
+  "antigravity_cli",
+  "antigravity_t3",
 ]);
 
 /**

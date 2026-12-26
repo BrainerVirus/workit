@@ -23,6 +23,8 @@ export const DENY_HOSTS = [
   "codex_desktop",
   "cursor",
   "pi",
+  "antigravity_cli",
+  "antigravity_t3",
 ] as const satisfies readonly ("other" | "cursor" | "pi" | HostId)[];
 
 /**

@@ -2,6 +2,7 @@
 // runs it (process.ts). Host bundles import process.ts with their own adapter,
 // so they carry none of the others.
 import { PROCESS_START, type HookDeadline } from "./deadline";
+import { antigravityAdapter } from "./hosts/antigravity";
 import { claudeCodeAdapter } from "./hosts/claude-code";
 import { codexAdapter } from "./hosts/codex";
 import { runAdapterHook } from "./process";
@@ -13,6 +14,8 @@ export const HOOK_ADAPTERS: Record<ProcessHost, HostAdapter> = {
   claude_code: claudeCodeAdapter,
   codex_cli: codexAdapter,
   codex_desktop: codexAdapter,
+  antigravity_cli: antigravityAdapter,
+  antigravity_t3: antigravityAdapter,
 };
 
 type Sink = { write(chunk: string): unknown };

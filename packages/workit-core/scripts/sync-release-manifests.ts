@@ -18,6 +18,7 @@ export const SYNC_MANIFEST_PATHS = [
   "packages/workit-cli/package.json",
   "packages/workit-opencode/package.json",
   "packages/workit-codex/package.json",
+  "packages/workit-antigravity/package.json",
   "packages/workit-claude-code/package.json",
   "packages/workit-codex/.codex-plugin/plugin.json",
   // Claude Code reads the plugin version from here (the marketplace entry

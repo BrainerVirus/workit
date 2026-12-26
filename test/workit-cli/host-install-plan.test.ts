@@ -283,7 +283,7 @@ test("Given a host id the planner does not know, Then it refuses with an error n
     expect(error, id).toBeInstanceOf(Error);
     expect((error as Error).name).toBe("UnknownHostError");
     expect((error as Error).message).toBe(
-      `unknown host "${id}"; valid hosts: claude-code, opencode, codex`,
+      `unknown host "${id}"; valid hosts: claude-code, opencode, codex, antigravity`,
     );
   }
 });

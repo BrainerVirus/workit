@@ -94,6 +94,7 @@ test("ci changes: the CLI, a plugin's packaging and the marketplaces run the ins
   const installs = (file: string) => classify("install", (root) => write(root, file, "changed\n"));
   expect(installs("packages/workit-cli/src/upgrade/plan.ts")).toBe("true");
   expect(installs("packages/workit-codex/.codex-plugin/plugin.json")).toBe("true");
+  expect(installs("packages/workit-antigravity/plugin.json")).toBe("true");
   expect(installs(".claude-plugin/marketplace.json")).toBe("true");
   expect(installs("packages/workit-opencode/src/index.ts")).toBe("false");
   expect(installs("docs/guide.md")).toBe("false");

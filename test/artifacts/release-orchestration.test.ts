@@ -19,6 +19,7 @@ const ADAPTERS = [
   "workit-mcp",
   "workit-opencode",
   "workit-codex",
+  "workit-antigravity",
   "workit-cli",
   "workit-claude-code",
 ] as const;
@@ -267,7 +268,7 @@ test(
     }
     // bumpers only: one @semantic-release/npm entry per release package, none publishing.
     const npmEntries = cfg.plugins.filter(isNpm);
-    expect(npmEntries).toHaveLength(6);
+    expect(npmEntries).toHaveLength(7);
     for (const entry of npmEntries) expect(opts(entry).npmPublish).toBe(false);
     // selective publish lands after the bumpers (AR-16). The GitHub release
     // plugin is listed before it: a partial npm failure must still leave a

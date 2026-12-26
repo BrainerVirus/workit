@@ -14,6 +14,7 @@
     "packages/workit-cli/scripts/build.ts",
     "packages/workit-opencode/scripts/build.ts",
     "packages/workit-codex/scripts/build.ts",
+    "packages/workit-antigravity/scripts/build.ts",
     "packages/workit-mcp/scripts/build.ts",
     "packages/workit-claude-code/scripts/build.ts"
   ],
@@ -44,6 +45,15 @@
       "ignoreUnresolved": ["scripts/build.ts"]
     },
     "packages/workit-codex": {
+      "entry": [
+        "hooks/launcher.ts!",
+        "hooks/workit-hook.ts!",
+        "scripts/launch-mcp.ts!",
+        "scripts/build.ts!"
+      ],
+      "project": ["hooks/**/*.ts!", "scripts/**/*.ts!"]
+    },
+    "packages/workit-antigravity": {
       "entry": [
         "hooks/launcher.ts!",
         "hooks/workit-hook.ts!",

@@ -144,10 +144,10 @@ test("Given --hosts with an unknown name or no value, Then uninstall is refused 
     expect(await uninstall(argv, run.io)).not.toBe(0);
     const envelope = lastJson(run.text());
     expect(envelope.code).toBe("invalid_input");
-    expect(envelope.unblock).toContain("--hosts=claude-code,codex,cursor,opencode,pi");
+    expect(envelope.unblock).toContain("--hosts=claude-code,codex,cursor,opencode,pi,antigravity");
     if (argv[0] === "--hosts=cursr")
       expect(envelope.error).toBe(
-        "unknown host cursr; hosts: claude-code, codex, cursor, opencode, pi",
+        "unknown host cursr; hosts: claude-code, codex, cursor, opencode, pi, antigravity",
       );
   }
   expect(snapshot(home)).toEqual(before);

@@ -157,8 +157,13 @@ const deepest = <T>(read: () => T): T | { tooDeep: HookDecision } => {
  * CODEX_THREAD_ID, measured on codex-cli 0.171), so each subagent acts as its
  * own Workit session rather than `<lead>:<agent id>` (#994).
  */
+const isAntigravityHost = (host: string): boolean =>
+  host === "antigravity_cli" || host === "antigravity_t3";
+
 const subagentShellIsOwnSession = (descriptor: HostDescriptor): boolean =>
-  descriptor.host === "codex_cli" || descriptor.host === "codex_desktop";
+  descriptor.host === "codex_cli" ||
+  descriptor.host === "codex_desktop" ||
+  isAntigravityHost(descriptor.host);
 
 /**
  * Where a call's agent stamp is filed: on an own-shell host, under the calling
@@ -316,11 +321,16 @@ function handled(input: HookInput, deps: HookDeps): HookDecision {
   if (deps.descriptor.transport === "hook-process") noteActivity(input, decision);
   if (
     deps.descriptor.transport !== "hook-process" ||
-    !PRE_TOOL.has(input.event.kind) ||
     decision.kind === "deny" ||
     decision.kind === "ask"
   )
     return decision;
+  // Antigravity PreToolUse has no model-context output field; deliver pending
+  // standing deltas and RSS notices on PreInvocation (`context.turn` / `prompt.submit`) instead.
+  const canAttachDelta = isAntigravityHost(input.host)
+    ? input.event.kind === "context.turn" || input.event.kind === "prompt.submit"
+    : PRE_TOOL.has(input.event.kind);
+  if (!canAttachDelta) return decision;
   const delta =
     [
       whenAnswered(() => standingDelta(input)),
@@ -518,7 +528,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // option before the verb, so the words are read here.
       const userOnly = userOnlyWorkitCall(event.command, event.dialect);
       if (userOnly) {
-        if (input.host === "claude_code")
+        if (input.host === "claude_code" || isAntigravityHost(input.host))
           return {
             kind: "ask",
             reason: `Only the user runs \`workit ${userOnly.join(" ")}\`: the user decides this call (its help: \`workit help ${userOnly.join(" ")}\`).`,
@@ -535,7 +545,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const askedRead = deepest(() => askedWorkitCall(event.command, event.dialect));
       if (askedRead && "tooDeep" in askedRead && canDeny) return askedRead.tooDeep;
       const asked = askedRead && "tooDeep" in askedRead ? null : askedRead;
-      if (asked && input.host === "claude_code")
+      if (asked && (input.host === "claude_code" || isAntigravityHost(input.host)))
         return {
           kind: "ask",
           reason: `\`workit ${asked.verb}\` reports to the Workit tracker: the user decides this call.`,
@@ -718,7 +728,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         if (parked) return { kind: "deny", reason: parked, unblock: null };
         recordQuestions(input, event.questions);
       }
-      if (event.agentInput && input.host === "claude_code") {
+      if (event.agentInput && (input.host === "claude_code" || isAntigravityHost(input.host))) {
         const decision = spawnDecision(
           descriptor,
           input.cwd,
@@ -775,7 +785,7 @@ export const failureDecision = (
 
 /** The files a host runs as Workit's hook: each launcher, bundle and npm bin, and the source runners. */
 const HOST_ENTRY =
-  /(?:^|[\\/])(?:workit-(?:codex-)?hook(?:\.(?:m?js|ts))?|workit-(?:claude-code|codex|core)[\\/](?:src|hooks)[\\/](?:hooks[\\/])?(?:run|hook|launcher)\.ts)$/;
+  /(?:^|[\\/])(?:workit-(?:(?:codex|antigravity)-)?hook(?:\.(?:m?js|ts))?|workit-(?:claude-code|codex|antigravity|core)[\\/](?:src|hooks)[\\/](?:hooks[\\/])?(?:run|hook|launcher)\.ts)$/;
 
 /** Whether a host launched this process as a hook, not a probe or a test that calls dispatchHook. */
 const inHostEntry = (): boolean => HOST_ENTRY.test(process.argv[1] ?? "");

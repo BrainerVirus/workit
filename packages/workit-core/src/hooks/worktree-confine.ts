@@ -248,11 +248,16 @@ const bind = (input: HookInput, worktree: string): void => {
 };
 
 /**
- * Claude Code's own isolation: the agent runs in a linked worktree (its `.git`
- * is a file) whose root is exactly `<repo>/.claude/worktrees/agent-<its id>`.
- * A directory that only looks like one is not.
+ * Host-managed worktree isolation: either Claude Code's linked worktree at
+ * `<repo>/.claude/worktrees/agent-<id>`, or a host-provisioned linked git
+ * worktree root (e.g. T3 Code `isolation: "worktree"`) verified against
+ * `hostWorktreePath`.
  */
-export const hostIsolated = (cwd: string, agentId: string | null): boolean => {
+export const hostIsolated = (
+  cwd: string,
+  agentId: string | null,
+  hostWorktreePath: string | null = null,
+): boolean => {
   try {
     if (agentId === null) return false;
     const checkout = checkoutOf(cwd);
@@ -266,7 +271,10 @@ export const hostIsolated = (cwd: string, agentId: string | null): boolean => {
     if (path.relative(canonical(path.resolve(adminDir, back)), canonical(dotGit)) !== "")
       return false;
     const expected = path.join(path.dirname(gitDir), ".claude", "worktrees", `agent-${agentId}`);
-    return path.relative(canonical(expected), checkout.root) === "";
+    if (path.relative(canonical(expected), checkout.root) === "") return true;
+    const wt = hostWorktreePath?.trim();
+    if (wt && path.relative(canonical(wt), checkout.root) === "") return true;
+    return false;
   } catch (error) {
     unlessStopped(error);
     return false;
@@ -308,7 +316,11 @@ const outsideDeny = (input: HookInput, worktree: string, target: string): HookDe
  */
 export function confineImplementer(input: HookInput, targets: readonly string[]): HookDecision {
   try {
-    if (!input.session.agentId || hostIsolated(input.cwd, input.session.agentId)) return NONE;
+    if (
+      !input.session.agentId ||
+      hostIsolated(input.cwd, input.session.agentId, input.session.worktreePath ?? null)
+    )
+      return NONE;
     const bindings = canonical(bindingDir());
     const judged = targets
       .map((named) => ({ named, real: canonical(named) }))
@@ -420,7 +432,11 @@ export function confineImplementerShell(
   dialect: ShellDialect = "posix",
 ): HookDecision {
   try {
-    if (!input.session.agentId || hostIsolated(input.cwd, input.session.agentId)) return NONE;
+    if (
+      !input.session.agentId ||
+      hostIsolated(input.cwd, input.session.agentId, input.session.worktreePath ?? null)
+    )
+      return NONE;
     if (
       rawInvocations(command, dialect).some(
         (invocation) => invocation.tool === "git" && leadOwnedGit(invocation.args),

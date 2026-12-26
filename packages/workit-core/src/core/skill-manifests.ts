@@ -75,7 +75,7 @@ export const skillDescription = (skillMd: string): string => {
 };
 
 /** The hosts whose build writes a copy of the skills. */
-export type SkillHost = "claude-code" | "codex" | "opencode";
+export type SkillHost = "claude-code" | "codex" | "opencode" | "antigravity";
 
 /**
  * How an agent on `host` loads another Workit skill. A skill named only in

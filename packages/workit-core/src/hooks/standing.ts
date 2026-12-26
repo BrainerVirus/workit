@@ -20,6 +20,7 @@ import {
   writeStandingSeen,
 } from "./standing-signal";
 import type { HostDescriptor } from "./descriptor";
+import { antigravityDescriptor } from "./hosts/antigravity-descriptor";
 import { CLAUDE_CODE_DESCRIPTOR } from "./hosts/claude-code";
 import { codexDescriptor } from "./hosts/codex";
 import { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
@@ -90,6 +91,8 @@ const DESCRIPTORS: Readonly<Record<HostId, HostDescriptor>> = {
   opencode: OPENCODE_DESCRIPTOR,
   codex_cli: codexDescriptor("codex_cli"),
   codex_desktop: codexDescriptor("codex_desktop"),
+  antigravity_cli: antigravityDescriptor("antigravity_cli"),
+  antigravity_t3: antigravityDescriptor("antigravity_t3"),
 };
 
 /**

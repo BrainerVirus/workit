@@ -77,7 +77,7 @@ const WRITE_TOOLS = new Set([
 export const isWriteTool = (name: unknown): boolean =>
   typeof name === "string" && WRITE_TOOLS.has(name.toLowerCase().replace(/[_-]/g, ""));
 
-const PATH_KEYS = ["file_path", "filePath", "notebook_path", "path", "target_file", "file"];
+const PATH_KEYS = ["file_path", "filePath", "notebook_path", "path", "Path", "target_file", "file"];
 /** apply_patch file headers. Codex trims patch lines, so an indented header still applies. */
 const PATCH_HEADER = /^[ \t]*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm;
 

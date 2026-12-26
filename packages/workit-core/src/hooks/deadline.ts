@@ -25,6 +25,8 @@ export const HOST_DEADLINES: Readonly<Record<string, Readonly<Record<string, num
   claude_code: { "": 8_000, SessionStart: 16_000, Stop: 16_000 },
   codex_cli: { "": 45_000, Stop: 16_000 },
   codex_desktop: { "": 45_000, Stop: 16_000 },
+  antigravity_cli: { "": 20_000, Stop: 16_000 },
+  antigravity_t3: { "": 20_000, Stop: 16_000 },
   cursor: { "": 45_000 },
 };
 
@@ -40,6 +42,8 @@ export const HOST_HARD_LIMITS: Readonly<Record<string, number>> = {
   claude_code: 12_000,
   codex_cli: 45_000,
   codex_desktop: 45_000,
+  antigravity_cli: 24_000,
+  antigravity_t3: 24_000,
   cursor: 45_000,
 };
 
@@ -313,7 +317,8 @@ export const dispatchWithin = async (
   budget: Budget,
   dispatch: NonNullable<HookDeadline["dispatch"]> = dispatchHook,
 ): Promise<DeadlineResult> => {
-  const native = (raw as { hook_event_name?: unknown } | null)?.hook_event_name;
+  const rawObj = raw as { hook_event_name?: unknown; hookEventName?: unknown } | null;
+  const native = rawObj?.hook_event_name ?? rawObj?.hookEventName;
   const hardMs =
     budget.host !== null && typeof native === "string"
       ? hookHardLimitMs(env, budget.host, native)

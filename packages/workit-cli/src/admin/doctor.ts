@@ -6,6 +6,14 @@
 // identity probes. Credentials are handled by gh/glab; token values never enter
 // the report, any fix text, or any log event.
 import {
+  antigravityWorkitPluginDir,
+  antigravityWorkitVersion,
+  isWorkitAntigravityPluginDir,
+  missingT3AntigravityLinks,
+  t3AntigravityPluginDirs,
+} from "./antigravity-install";
+import { findHostExecutable } from "./host-install";
+import {
   personSteps,
   personStepsIn,
   posixLine,
@@ -208,6 +216,7 @@ type DoctorCheckId =
   | "codex_agents"
   | "opencode_version"
   | "claude_plugin"
+  | "antigravity_plugin"
   | "claude_session_plugin"
   | "codex_session_plugin"
   | "hook_issued_sessions"
@@ -3949,6 +3958,43 @@ const checkHookRuns = (res: Resolved): DoctorCheck => {
   return { id: "hook_runs", status: "pass", detail: parts.join("; ") };
 };
 
+const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
+  const canonical = antigravityWorkitPluginDir(res.home, res.env);
+  const installed = isWorkitAntigravityPluginDir(canonical);
+  const t3Dirs = t3AntigravityPluginDirs(res.home, res.env);
+  const agyBin = findHostExecutable("agy", { home: res.home, env: res.env });
+  if (!installed && !agyBin && t3Dirs.length === 0) {
+    return {
+      id: "antigravity_plugin",
+      status: "info",
+      detail: "Antigravity CLI / T3 Code Antigravity provider not detected",
+    };
+  }
+  if (!installed) {
+    return {
+      id: "antigravity_plugin",
+      status: "warn",
+      detail: `Antigravity plugin not installed at ${canonical}`,
+      fix: "workit install --hosts=antigravity --yes",
+    };
+  }
+  const missingLinks = missingT3AntigravityLinks(res.home, res.env);
+  const ver = antigravityWorkitVersion(res.home, res.env);
+  if (missingLinks.length > 0) {
+    return {
+      id: "antigravity_plugin",
+      status: "warn",
+      detail: `Antigravity plugin ${ver ?? "(unknown)"} is installed, but ${missingLinks.length} T3 Code provider plugin link(s) are missing (${missingLinks[0]})`,
+      fix: "workit install --hosts=antigravity --yes",
+    };
+  }
+  return {
+    id: "antigravity_plugin",
+    status: "pass",
+    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}`,
+  };
+};
+
 const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkRuntime,
   checkHookNode,
@@ -3959,6 +4005,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkCodexAgents,
   checkOpencodeVersion,
   checkClaudePlugin,
+  checkAntigravityPlugin,
   checkClaudeSessionPlugin,
   checkCodexSessionPlugin,
   checkHookIssuedSessions,

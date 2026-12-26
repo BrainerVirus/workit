@@ -30,7 +30,10 @@ import { readExternalContext } from "@workit-dev/core/src/core/context-read";
 import { isSessionTool, runSessionTool, SESSION_TOOLS } from "./sessions";
 import { GitStopped } from "@workit-dev/core/src/git/run";
 
-export type McpHost = Extract<Host, "codex_cli" | "codex_desktop">;
+export type McpHost = Extract<
+  Host,
+  "codex_cli" | "codex_desktop" | "antigravity_cli" | "antigravity_t3"
+>;
 export type NativeContextProvider = { current(): Promise<OperationContext> };
 
 export class McpCapabilityUnavailableError extends Error {
@@ -45,7 +48,12 @@ export class McpCapabilityUnavailableError extends Error {
 
 class McpResourceInputError extends Error {}
 
-const MCP_HOSTS = new Set<McpHost>(["codex_cli", "codex_desktop"]);
+const MCP_HOSTS = new Set<McpHost>([
+  "codex_cli",
+  "codex_desktop",
+  "antigravity_cli",
+  "antigravity_t3",
+]);
 const CONTEXT_KINDS = [
   "git",
   "pr",
@@ -110,7 +118,9 @@ const reportError = (tool: string, error: unknown, workspaceRoot?: string): void
 
 export function assertMcpHost(host: unknown): asserts host is McpHost {
   if (typeof host !== "string" || !MCP_HOSTS.has(host as McpHost)) {
-    throw new Error("MCP host must be codex_cli or codex_desktop");
+    throw new Error(
+      "MCP host must be codex_cli, codex_desktop, antigravity_cli, or antigravity_t3",
+    );
   }
 }
 

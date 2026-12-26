@@ -66,7 +66,15 @@ type Gate =
 const gate = (descriptor: HostDescriptor, tool: Record<string, unknown>): Gate => {
   const type = typeof tool.subagent_type === "string" ? tool.subagent_type : "";
   const implementer = workitRole(descriptor, type) === "implementer";
-  if (implementer && (typeof tool.prompt !== "string" || !namesWorktree(tool.prompt))) {
+  const isAntigravity =
+    descriptor.host === "antigravity_cli" || descriptor.host === "antigravity_t3";
+  // On Antigravity/T3 Code, `delegate_task` with `isolation: "worktree"` creates its own prepared worktree.
+  const hostWorktreeOk = isAntigravity && tool.isolation === "worktree";
+  if (
+    implementer &&
+    !hostWorktreeOk &&
+    (typeof tool.prompt !== "string" || !namesWorktree(tool.prompt))
+  ) {
     const slice = sliceWord(tool);
     const unblock = `workit fanout worktree create ${slice}`;
     return {
@@ -78,7 +86,7 @@ const gate = (descriptor: HostDescriptor, tool: Record<string, unknown>): Gate =
       },
     };
   }
-  if (tool.isolation === undefined)
+  if (isAntigravity || tool.isolation === undefined)
     return { kind: "run", input: tool, change: { dropped: [], reasons: [], notes: [] } };
   const { isolation: _dropped, ...input } = tool;
   const why = `${
@@ -110,6 +118,9 @@ export const spawnDecision = (
 ): HookDecision => {
   const checked = gate(descriptor, tool);
   if (checked.kind === "deny") return checked.decision;
+  // agentModelDecision rewrites Claude Code's `model` field; skip it for Antigravity/T3 spawns.
+  if (descriptor.host === "antigravity_cli" || descriptor.host === "antigravity_t3")
+    return { kind: "none" };
   return agentModelDecision(cwd, checked.input, {
     change: checked.change,
     permissionMode,

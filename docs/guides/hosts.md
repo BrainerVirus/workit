@@ -547,6 +547,32 @@ already wrote breaks `config.toml`. `workit doctor` checks both:
   `workit ledger verdict --session <lead>:<agent id>` is refused. The fix is
   to update the plugin, then relaunch the verifier.
 
+## Antigravity & T3 Code
+
+```bash
+workit install --hosts=antigravity --yes
+```
+
+Installs the native `@workit-dev/antigravity` plugin bundle into
+`~/.gemini/config/plugins/workit` (`plugin.json`, root `hooks.json`,
+`mcp_config.json`, `rules/AGENTS.md`, and the bundled `workit-*` skills) and
+symlinks it into every discovered T3 Code Antigravity provider directory under
+`~/.t3/userdata/providers/antigravity/*/config/plugins/workit` (copy fallback
+on Windows). `workit doctor` checks both the canonical install and any missing
+T3 Code provider links; `workit uninstall --hosts=antigravity --yes` removes
+both.
+
+Every `workit` shell call acts as its own derived session via
+`ANTIGRAVITY_CONVERSATION_ID` (`antigravity_t3` when `T3CODE_THREAD_ID` is set,
+else `antigravity_cli`). Lifecycle hooks run `SessionStart`, `PreInvocation`,
+`PreToolUse` (`run_command`, `edit_file`, `write_file`, `ask_question`,
+`invoke_subagent`, `mcp_t3-code_delegate_task`), `PostToolUse`, and `Stop`,
+while the bundled `workit` MCP server exposes read-only tools and context
+resources (`workit://context/{kind}`). Inside T3 Code, the hooks read T3's
+local `statev2.sqlite` read-only (fail-open) so `Stop` waits while delegated
+children are active and `PreToolUse` gates `role: "implementation"` spawns and
+recognizes T3 `isolation: "worktree"` checkouts.
+
 ## Read-only context
 
 Every host can read `git`, `pr`, `youtrack`, `github_issue`, `gitlab_issue`,

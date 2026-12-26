@@ -20,7 +20,7 @@ const textOf = (name: string): Texts =>
   packages.find((each) => each.name === `@workit-dev/${name}`)!;
 
 test("each package names Workit in one plain sentence that npm shows whole", () => {
-  expect(packages).toHaveLength(6);
+  expect(packages).toHaveLength(7);
   for (const { name, description, keywords } of packages) {
     expect(description, name).toMatch(/\bworkit\b/iu);
     expect(description, name).not.toMatch(/[\u2013\u2014]/u);

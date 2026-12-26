@@ -78,6 +78,8 @@ export const hostSchema = z.enum([
   "cursor",
   "codex_cli",
   "codex_desktop",
+  "antigravity_cli",
+  "antigravity_t3",
   "pi",
   "workit_cli",
   "claude_code",

@@ -2,13 +2,21 @@
 // into a HookInput and renders a HookDecision back. No I/O.
 import type { HostDescriptor } from "./descriptor";
 
-export type HostId = "claude_code" | "opencode" | "codex_cli" | "codex_desktop";
+export type HostId =
+  | "claude_code"
+  | "opencode"
+  | "codex_cli"
+  | "codex_desktop"
+  | "antigravity_cli"
+  | "antigravity_t3";
 
 export type Session = {
   id: string;
   agentId: string | null;
   agentType: string | null;
   parentId: string | null;
+  /** Host-provisioned linked worktree path (e.g. T3 Code isolation:"worktree"), when known. */
+  worktreePath?: string | null;
 };
 
 export type SessionSource = "startup" | "resume" | "clear" | "compact" | "fork";

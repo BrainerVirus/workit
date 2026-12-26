@@ -26,9 +26,10 @@ const CORE = "@workit-dev/core";
 const MCP = "@workit-dev/mcp";
 const OPENCODE = "@workit-dev/opencode";
 const CODEX = "@workit-dev/codex";
+const ANTIGRAVITY = "@workit-dev/antigravity";
 const CLI = "@workit-dev/cli";
 const CLAUDE_CODE = "@workit-dev/claude-code";
-const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CODEX, CLAUDE_CODE];
+const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CODEX, ANTIGRAVITY, CLAUDE_CODE];
 
 // The isolated npm-install gate fetches third-party runtime deps (ink/react/
 // @inkjs/ui) from the public registry, so an offline/registry-outage CI run
