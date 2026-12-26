@@ -135,7 +135,7 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
       id: "a1b2c3d4e5f6",
       sign: "open",
       text: "Release 2.4.0?",
-      note: "yes, today",
+      advice: "yes, today",
       acts: [
         {
           label: "Agree",
@@ -150,7 +150,8 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
       id: "b1b2c3d4e5f6",
       sign: "open",
       text: "Change the lab password",
-      note: "blocks storage · Maybe not a question for you",
+      note: "Blocks storage · Maybe not a question for you",
+      guess: true,
       quote: "Change the lab password",
     },
   ]);
@@ -347,7 +348,7 @@ test("Given one question in two wordings, or two of one title, Then a row has th
   for (const advice of ["MIT", undefined]) {
     const [row, ...more] = rows([cli, advice], [server, "MIT"]);
     expect(more).toEqual([]);
-    expect(row.note).toBe(`MIT · also asked: “${cli}”`);
+    expect([row.advice, row.note]).toEqual(["MIT", `Also asked: “${cli}”`]);
     expect(row.acts![0].say).toBe(`Agreed with the recommendation: MIT [b1b2c3]\n${cli} [a1b2c3]`);
     expect(row.quote).toBe(`${server}\nI recommend: MIT\n${cli}\n[b1b2c3] [a1b2c3]`);
   }
@@ -363,7 +364,7 @@ test("Given one question in two wordings, or two of one title, Then a row has th
     ["Boat name: what should it be called?", "Kestrel"],
   );
   expect(none).toEqual([]);
-  expect(again.note).toBe("Kestrel · also asked: “Boat name: what name do you want?”");
+  expect(again.note).toBe("Also asked: “Boat name: what name do you want?”");
   // The newest words have no recommendation: the older one is only shown.
   const [open] = rows([cli, "MIT"], [server]);
   expect(open.acts).toBeUndefined();
@@ -782,17 +783,22 @@ const goes = ({ props }: Node): boolean =>
   (props.key?.startsWith("item-") && props.role === "none");
 const readable = (node: Node | null): Node[] =>
   node && !goes(node) ? [node, ...node.children.flatMap(readable)] : [];
-/** What the person can read: not the unseen words that make the light's row as wide as the tabs. */
+/** What the person can read: not the unseen words that keep a column free, nor the spaces that fill a last line. */
 const texts = (node: Node | null): string[] =>
   !node || (node.props.opacity === 0 && !node.props.offset) || goes(node)
     ? []
-    : [node.text ?? (node.props.text || []), ...node.children.map(texts)].flat();
+    : [node.text?.trimEnd() ?? (node.props.text || []), ...node.children.map(texts)].flat();
 const press = (node: Node | null, label: string): void =>
   all(node)
     .find(({ props }) => (props.text || props.label) === label && props.onPress)!
     .props.onPress();
 const dataOf = (more: State = {}, requests?: PersonRequest[]) =>
   panelData(root, { state: { ...FULL, ...more } as CatchUp, locale: "en", requests })!;
+/** What is struck through. */
+const struckIn = (host: Host): string[] =>
+  all(host.draw("ses_a")).flatMap(({ parts = [] }) =>
+    parts.flatMap(({ text, strike }) => (strike ? text : [])),
+  );
 const keyed = (node: Node | null, key: string): Node =>
   all(node).find(({ props }) => props.key === key)!;
 const NONE = {
@@ -807,6 +813,23 @@ const NONE = {
 type Host = ReturnType<typeof app>;
 const big = (data: unknown = dataOf(), saved: Saved = {}): Host => {
   const host = app(saved);
+  host.message("ses_a", data);
+  host.draw("ses_a");
+  return host;
+};
+/** As `big`, with a theme whose strong, quiet and faint text differ. */
+const themed = (data: unknown): Host => {
+  const colors: Record<string, string> = {
+    "text-chrome": "#161616ff",
+    "text-muted": "#5c5c5cff",
+    "text-faint": "#808080ff",
+  };
+  const host = app();
+  host.services.Theme = {
+    Current: () => ({ id: "plain" }),
+    IsDark: () => false,
+    Resolve: (name: string) => colors[name] ?? "#ffffffff",
+  };
   host.message("ses_a", data);
   host.draw("ses_a");
   return host;
@@ -836,7 +859,9 @@ test("Given a message with a catch-up, Then its session shows the tab that matte
   expect(host.draw("ses_b")).toBeNull();
   expect(host.draw()).toBeNull();
   const text = shown(host);
-  expect(text).toStartWith("Release 2.4.0? | yes, today | Agree | Reply | Change the lab password");
+  expect(text).toStartWith(
+    "Release 2.4.0? | Recommended: yes, today | Agree | Reply | Change the lab password",
+  );
   expect(text).toEndWith("Needs you | 2 | Now | 4 | What’s new | 5 | Back after 1 h 40 min");
   host.message("ses_a", dataOf({ needsYou: [] }), "msg_x");
   expect(shown(host)).toBe(text);
@@ -858,8 +883,7 @@ test("Given a tab of a kind that comes later, Then this part draws it from the d
   go(host, "tab-requests");
   expect(shown(host)).toStartWith("A quote with a comment | In review | A table | Not started");
   expect(shown(host)).not.toContain("A list");
-  const over = all(host.draw("ses_a")).find(({ props }) => props.strike)!;
-  expect(over.text).toBe("A small form");
+  expect(struckIn(host)).toEqual(["A small form", "Colors"]);
   press(host.draw("ses_a"), "Show 1 more");
   expect(shown(host)).toContain("A list");
 });
@@ -884,7 +908,7 @@ test("Given the big panel, When its button is pressed or Escape in it, Then the 
     const later = big(dataOf(), saved);
     expect(shown(later)).toBe(shown(host));
     go(later, "size");
-    expect(shown(later)).toStartWith("Release 2.4.0? | yes, today");
+    expect(shown(later)).toStartWith("Release 2.4.0? | Recommended: yes, today");
     expect(saved).toEqual({ small: false });
   }
 });
@@ -1044,11 +1068,11 @@ test("Given an open panel, When the app's theme or its light and dark change, Th
   }
 });
 
-test("Given windows of any size, Then the content takes at most 264 points and the panel 40% of the height, it scrolls, and a narrow one has only the tabs in its bar", () => {
+test("Given windows of any size, Then the content takes at most 344 points and the panel 40% of the height, it scrolls, and a narrow one has only the tabs in its bar", () => {
   const host = big();
   for (const [height, most] of [
     [500, 160],
-    [1200, 264],
+    [1200, 344],
   ]) {
     host.size({ height });
     expect(keyed(host.draw("ses_a"), "scroll").props).toMatchObject({
@@ -1072,7 +1096,7 @@ test("Given markup, a link or a placeholder in an item, Then it is drawn as the 
   const data = structuredClone(dataOf());
   data.workitCatchUp.tabs[0].items[0].text = text;
   const nodes = all(big(data).draw("ses_a"));
-  expect(nodes.find((node) => node.text === text)!.kind).toBe("text");
+  expect(nodes.find((node) => node.text?.trimEnd() === text)!.kind).toBe("text");
   expect(nodes.some(({ props }) => "onLink" in props)).toBe(false);
 });
 
@@ -1090,8 +1114,7 @@ test("Given a question with a recommendation, When the person agrees, Then both 
     ],
     ["focus the message box"],
   ]);
-  const struck = () =>
-    all(host.draw("ses_a")).flatMap((node) => (node.props.strike ? node.text : []));
+  const struck = () => struckIn(host);
   await settle(host);
   expect(struck()).toEqual(["Release 2.4.0?"]);
   // It counts no more, and the small bar leaves it out.
@@ -1118,11 +1141,11 @@ test("Given a question with a recommendation, When the person agrees, Then both 
   expect(shown(host)).toContain("Needs you | 1 |");
   // The server part knows better: what is still open when the turn that read it is over comes back.
   await turn(host, dataOf());
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Change");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Change");
   void enqueue(host, ["Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]"]);
   void inbox(host, "delivered");
   await turn(host, dataOf());
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree");
 });
 
 /** The pointer comes to the panel: then the part looks what became of its cards. */
@@ -1154,7 +1177,7 @@ test("Given an agreed question, When the person takes its card out of the messag
       host.is.filled = false;
       host.pass(1);
     }
-    expect(shown(host), by).toStartWith("Release 2.4.0? | yes, today | Agree");
+    expect(shown(host), by).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree");
     expect(shown(host), by).toContain("Needs you | 2 |");
   }
 });
@@ -1233,7 +1256,7 @@ test("Given two windows on one session, When only one has the card, Then the oth
       expect(shown(two)).toStartWith("Change the lab password");
     } else {
       await one.fire("disposing", "window-close");
-      expect(shown(two)).toStartWith("Release 2.4.0? | yes, today | Agree");
+      expect(shown(two)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree");
       expect(shown(two)).toContain("Needs you | 2 |");
     }
   }
@@ -1408,8 +1431,8 @@ test("Given a word longer than the row, an address say, Then it has places to br
   const host = big(
     dataOf({ needsYou: [{ item: "a", text: address, recommend: address, via: "list" }] }),
   );
-  const [text, note] = texts(host.draw("ses_a"));
-  for (const part of [text, note]) {
+  const [text, advice] = texts(host.draw("ses_a"));
+  for (const part of [text, advice.replace("Recommended: ", "")]) {
     expect(part.replaceAll("\u200B", "")).toBe(address);
     expect(Math.max(...part.split("\u200B").map((piece) => piece.length))).toBeLessThanOrEqual(8);
   }
@@ -1425,7 +1448,7 @@ test("Given a word longer than the row, an address say, Then it has places to br
   expect(JSON.stringify(host.did)).not.toContain("\u200B");
   expect(shown(big())).not.toContain("\u200B");
   const usual = all(big().draw("ses_a"));
-  const words = usual.find((node) => node.text === "Release 2.4.0?" && node.props.key === "text")!;
+  const words = usual.find(({ props }) => props.key === "text")!;
   expect(words.props).toMatchObject({ w: "full", selectable: true });
   expect(usual.some(({ props }) => props.label === "Copy")).toBe(false);
 });
@@ -1434,7 +1457,7 @@ test("Given no message box that takes a card, When the person agrees, Then the q
   const host = big();
   host.is.composer = false;
   press(host.draw("ses_a"), "Agree");
-  expect(shown(host)).toContain("Release 2.4.0? | yes, today | Agree");
+  expect(shown(host)).toContain("Release 2.4.0? | Recommended: yes, today | Agree");
   host.is.quotable = false;
   expect(shown(host)).not.toContain("Agree");
 });
@@ -1499,7 +1522,7 @@ test("Given any item, When the person replies, Then its quote opens with an empt
   expect(keyed(host.draw("ses_a"), "reply-r1").props.label).toBe("Reply");
 });
 
-test("Given a question, When the person opens its field, Then its row stays lit, its button is held and its sign is half full until the field closes", async () => {
+test("Given a question, When the person opens its field, Then its row stays lit, its word stays underlined and its sign is half full until the field closes", async () => {
   const host = big();
   expect(signIn(host)).toBe(OPEN);
   const row = () => keyed(host.draw("ses_a"), `item-${ASK}`);
@@ -1509,7 +1532,12 @@ test("Given a question, When the person opens its field, Then its row stays lit,
   host.draw("ses_a");
   await settle();
   expect([row().props.fill, signIn(host)]).toEqual(["surface-hover", HALF]);
-  expect(keyed(row(), "cell-last").props.fill).toBe("surface-press");
+  // The word stays as it is under the pointer, without a ground.
+  const held = keyed(row(), `reply-${ASK}`);
+  expect([held.props.fill, keyed(held, "underline").props.revealOnHover]).toEqual([
+    undefined,
+    undefined,
+  ]);
   expect(shown(host)).toContain("Needs you | 2 |");
   // Escape or a press beside it: the app tells nothing, it is only closed.
   host.field.open = false;
@@ -1546,7 +1574,7 @@ test("Given a reply in the message, Then the row has the person's words and no A
   press(host.draw("ses_a"), "Take back");
   await settle();
   expect(host.is.cards).toEqual([]);
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree | Reply");
   expect(signIn(host)).toBe(OPEN);
   press(host.draw("ses_a"), "Agree");
   await settle(host);
@@ -1595,7 +1623,7 @@ test("Given a reply that was sent, Then its row waits without buttons until the 
   expect(shown(queued)).toStartWith(waits);
   const [ask, ...others] = FULL.needsYou;
   await turn(queued, dataOf({ needsYou: [{ ...ask, text: "Release 2.4.1?" }, ...others] }));
-  expect(shown(queued)).toStartWith("Release 2.4.1? | yes, today | Agree | Reply");
+  expect(shown(queued)).toStartWith("Release 2.4.1? | Recommended: yes, today | Agree | Reply");
   expect(shown(queued)).toContain("Needs you | 2 |");
 
   const settled = await sent();
@@ -1616,7 +1644,7 @@ test("Given a reply that was sent, Then its row waits without buttons until the 
     host.server.answer = dataOf();
     void undo(host);
     await settle();
-    expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+    expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree | Reply");
   }
 });
 
@@ -1647,7 +1675,7 @@ test("Given a reply in the message, When the person goes to another page, starts
   later.message("ses_a", dataOf());
   later.draw("ses_a");
   await settle();
-  expect(shown(later)).toStartWith("Release 2.4.0? | yes, today | Agree");
+  expect(shown(later)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree");
   expect(JSON.stringify(saved)).not.toContain("not yet");
 
   const memory: Saved = {};
@@ -1745,7 +1773,9 @@ test("Given an answer that was sent and is undone, Then the question has it in t
       now.is.cards = [];
       now.pass(2);
       await turn(now, dataOf());
-      expect(shown(now), by).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+      expect(shown(now), by).toStartWith(
+        "Release 2.4.0? | Recommended: yes, today | Agree | Reply",
+      );
     }
   // Another box, or one with other words, did not get it.
   const other = big();
@@ -1760,7 +1790,7 @@ test("Given an answer that was sent and is undone, Then the question has it in t
     data: { sessionID: "ses_a", revert: { messageID: "m1" } },
   });
   other.pass(2);
-  expect(shown(other)).toStartWith("Release 2.4.0? | yes, today | Agree");
+  expect(shown(other)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree");
 });
 
 test("Given an answer that waits in the queue, When a refresh comes or the person changes the message there, Then the question keeps it", async () => {
@@ -1770,7 +1800,7 @@ test("Given an answer that waits in the queue, When a refresh comes or the perso
   sendIn(host);
   void enqueue(host, [agreed]);
   await turn(host, dataOf());
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Change");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Change");
   expect(shown(host)).toContain("Needs you | 1 |");
   // The new message comes before the old one is cancelled.
   void enqueue(host, [agreed], "m2");
@@ -1779,7 +1809,7 @@ test("Given an answer that waits in the queue, When a refresh comes or the perso
   expect(buttonsIn(host, ASK)).toEqual([]);
   void inbox(host, "cancelled", "m2");
   await settle();
-  expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
+  expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "link Reply"]);
 });
 
 /** A reply waits in the queue, and is taken out there; `box`: what is in the message box then. */
@@ -1797,7 +1827,7 @@ const takenOut = async (box: object, saved: Saved = {}): Promise<Host> => {
   return host;
 };
 const hasWords = (host: Host): void => {
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree | Reply");
   go(host, `reply-${ASK}`);
   expect(host.editor.text).toBe("not yet");
   void host.fire("comment-key", "Escape");
@@ -1840,7 +1870,7 @@ test("Given a message out of the queue whose cards nobody can see, Then the mess
   expect(shown(withIt)).toStartWith("Release 2.4.0? | Your reply: not yet | Change");
   void inbox(withIt, "delivered", "m2");
   await turn(withIt, dataOf());
-  expect(buttonsIn(withIt, ASK)).toEqual(["raised Agree", "plain Reply"]);
+  expect(buttonsIn(withIt, ASK)).toEqual(["raised Agree", "link Reply"]);
 });
 
 test("Given a reply in the queue of a session that was stopped, When the person goes to another session and back, starts the app again or opens a second window, Then it is not offered again until the agent has read it and rests", async () => {
@@ -1885,7 +1915,7 @@ test("Given a reply in the queue of a session that was stopped, When the person 
   await later.fire("connected", true);
   isWaiting(later);
   await turn(later, dataOf());
-  expect(buttonsIn(later, ASK)).toEqual(["raised Agree", "plain Reply"]);
+  expect(buttonsIn(later, ASK)).toEqual(["raised Agree", "link Reply"]);
   // Without a sent answer nothing is read from the server.
   later.server.read.length = 0;
   await turn(later, dataOf());
@@ -1925,7 +1955,7 @@ test("Given a sent reply, When its message was taken out, changed, read long ago
     happens(saved, "session.inbox.delivered", event);
     for (let nth = 0; nth < 40; nth += 1) rests(saved);
   });
-  expect(buttonsIn(read, ASK)).toEqual(["raised Agree", "plain Reply"]);
+  expect(buttonsIn(read, ASK)).toEqual(["raised Agree", "link Reply"]);
   go(read, `reply-${ASK}`);
   expect(read.editor.text).toBe("");
   // Its sending may still come, but not for ever.
@@ -2138,7 +2168,7 @@ test("Given an app that stays open while 4.2.0 becomes this version, Then its da
     void enqueue(host, ["Release 2.4.0?\nAgreed with the recommendation: yes, today [a1b2c3]"]);
     void inbox(host, "delivered");
     await turn(host, dataOf());
-    expect(buttonsIn(host, ASK), name).toEqual(["raised Agree", "plain Reply"]);
+    expect(buttonsIn(host, ASK), name).toEqual(["raised Agree", "link Reply"]);
   }
 });
 
@@ -2178,7 +2208,9 @@ test("Given stores with broken values or a newer form, Then the panel shows as i
     host.draw("ses_a");
     await settle();
     host.pass(2);
-    expect(shown(host), why).toStartWith("Release 2.4.0? | yes, today | Agree | Reply");
+    expect(shown(host), why).toStartWith(
+      "Release 2.4.0? | Recommended: yes, today | Agree | Reply",
+    );
     reply(host, "no");
     sendIn(host);
     void enqueue(host, [`${QUOTE}\n\nMy reply: no`]);
@@ -2468,7 +2500,7 @@ const world = async (seed: number, first: number[] = []) => {
     async (host, item) => {
       // Show more, or Show less.
       if (!keyed(host.draw("ses_a"), `item-${item}`)) return;
-      cutIn(host, item, 300);
+      cutIn(host, item, 2);
       await free(host);
       keyed(host.draw("ses_a"), `more-${item}`)?.props.onPress();
     },
@@ -2699,54 +2731,84 @@ test("Given a server that comes back, Then what was closed meanwhile goes withou
 });
 
 /**
- * The buttons of a row: the main one is raised (`quiet`: only while the pointer or the keyboard
- * is in the row), the second plain; and the names that its place keeps free.
+ * The buttons of a row, as they stand: `raised` (`quiet`: only while the pointer or the keyboard is
+ * in the row), or a `link`, a word without a ground.
  */
-const buttonsIn = (host: Host, item: string): string[] =>
-  ["main", "last"].flatMap((place) => {
-    const cells = all(keyed(host.draw("ses_a"), `item-${item}`));
-    const inside = all(cells.find(({ props }) => props.key === `cell-${place}`) ?? null);
-    const button = inside.find(({ props }) => props.onPress);
-    if (!button) return [];
-    const isHidden = inside.some(({ props }) => props.revealOnHover === true);
-    const isRaised = button.kind === "button" && button.props.variant !== "ghost";
-    const look = isHidden ? "quiet" : isRaised ? "raised" : "plain";
-    return [`${look} ${button.props.text || button.props.label}`];
+const buttonsIn = (host: Host, item: string): string[] => {
+  const row = keyed(host.draw("ses_a"), `item-${item}`);
+  const stand = all(row).find(({ props }) => props.key === "are") ?? null;
+  return all(stand).flatMap(({ kind, props }) => {
+    if (!props.onPress) return [];
+    if (kind !== "button") return [`link ${props.label}`];
+    const isHidden = all(stand).some((node) => node.props.key === "quiet");
+    return [`${isHidden ? "quiet" : "raised"} ${props.text}`];
   });
-const placesIn = (host: Host, item: string): string[] =>
-  all(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ props, children }) =>
-    props.key?.startsWith("cell-") ? [children[0].children.map(({ text }) => text).join("/")] : [],
+};
+/** For which names the buttons of a row have room, whichever of them stand there now. */
+const roomIn = (host: Host, item: string): string[] =>
+  keyed(keyed(host.draw("ses_a"), `item-${item}`), "room").children.map((row) =>
+    all(row)
+      .flatMap(({ text }) => text ?? [])
+      .join("/"),
   );
 
-test("Given the buttons of any row, Then the main one is raised, the next one and what takes something back are plain, and each keeps its place when others come", async () => {
-  const host = big();
-  expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "plain Reply"]);
-  // The app draws the ring of the keyboard only on its own buttons.
-  expect(keyed(host.draw("ses_a"), `reply-${ASK}`)).toMatchObject({
-    kind: "button",
-    props: { variant: "ghost", text: "", label: "Reply" },
-  });
-  // Without a recommendation the reply is the main one.
-  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
-  const places = placesIn(host, ASK);
-  // Each has room for every name that can come, in any tab.
-  expect(places).toEqual([
-    "Edit/Reply/Agree/Still open/Done/Keep as rule",
-    "Take back/Reply/Done/Later/Undo/Drop",
-  ]);
-  expect(placesIn(host, "b1b2c3d4e5f6")).toEqual(places);
+test("Given the buttons of any row, Then the main one is raised, every other one is a link, and what comes in their place has its room already", async () => {
+  const sure = { ...FULL.needsYou[1], item: "e9b2c3d4e5f6", text: "Which name?", via: "list" };
+  const host = big(dataOf({ needsYou: [...FULL.needsYou, sure] }));
+  expect(buttonsIn(host, ASK)).toEqual(["raised Agree", "link Reply"]);
+  // Without a recommendation the reply is the main one, but not of what may be no question.
+  expect(buttonsIn(host, "e9b2c3d4e5f6")).toEqual(["raised Reply"]);
+  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["link Reply"]);
+  const room = ["Agree/Reply/Reply", "Edit/Take back"];
+  for (const id of [ASK, "e9b2c3d4e5f6", "b1b2c3d4e5f6"])
+    expect(roomIn(host, id).slice(0, 2)).toEqual(room);
   reply(host, "no");
   await settle();
-  expect(buttonsIn(host, ASK)).toEqual(["raised Edit", "plain Take back"]);
-  expect(placesIn(host, ASK)).toEqual(places);
+  expect(buttonsIn(host, ASK)).toEqual(["link Edit", "link Take back"]);
+  expect(roomIn(host, ASK).slice(0, 2)).toEqual(room);
   press(host.draw("ses_a"), "Take back");
   press(host.draw("ses_a"), "Agree");
   await settle();
-  expect(buttonsIn(host, ASK)).toEqual(["plain Take back"]);
-  expect(placesIn(host, ASK)).toEqual(places);
+  expect(buttonsIn(host, ASK)).toEqual(["link Take back"]);
+  expect(roomIn(host, ASK).slice(0, 2)).toEqual(room);
   go(host, "tab-news");
-  expect(buttonsIn(host, "d")).toEqual(["plain Undo"]);
-  expect(buttonsIn(host, "c1b2c3d4e5f6")).toEqual(["raised Keep as rule", "plain Drop"]);
+  expect(buttonsIn(host, "d")).toEqual(["link Undo"]);
+  expect(roomIn(host, "d")).toContain("Take back");
+  expect(buttonsIn(host, "c1b2c3d4e5f6")).toEqual(["raised Keep as rule", "link Drop"]);
+});
+
+test("Given a link in a row, Then it has no ground, ever, and under the pointer or the keyboard its word is strong and underlined", async () => {
+  const host = themed(panelOf({ expired: EARLIER }));
+  go(host, "item-hidden");
+  reply(host, "no");
+  await settle(host);
+  let seen = 0;
+  for (const tab of ["needs", "news"]) {
+    go(host, `tab-${tab}`);
+    for (const link of all(host.draw("ses_a"))) {
+      if (link.kind === "button" || !link.children.some(({ props }) => props.key === "word"))
+        continue;
+      if (link.props.key?.startsWith("more-")) continue;
+      seen += 1;
+      const { fill, hover, press: down, focusable, role, px, mx } = link.props;
+      expect([fill, hover, down, focusable, role]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        true,
+        "button",
+      ]);
+      // What can be pressed around the word takes no room, so each word ends at the same edge.
+      expect(px + mx).toBe(0);
+      const [word, line] = link.children[0].children;
+      expect(word.props).toMatchObject({ hoverGroupColor: "text-chrome" });
+      expect(word.props.color).not.toBe("text-chrome");
+      expect(line.props).toMatchObject({ h: 1, revealOnHover: true, pin: { left: 0, right: 0 } });
+      expect(keyed(link, link.props.key).props.hoverGroup).toBe(true);
+    }
+  }
+  // Edit, Take back, Reply, twice Done, Undo and Drop.
+  expect(seen).toBe(7);
 });
 
 test("Given nothing new since the person was here, Then What's new says so above the newest things done today, uncounted, with the others behind its button", () => {
@@ -3079,7 +3141,7 @@ test("Given a question, When the person agrees and takes it back, Then the ring,
       ? words.parts!.reduce((sum, { text, strike }) => sum + (strike ? text.length : 0), 0)
       : 0;
   };
-  const cell = () => all(row()).find(({ props }) => props.key === "cell-last")!.props;
+  const cell = () => all(row()).find(({ props }) => props.key === "back")!.props;
   press(host.draw("ses_a"), "Agree");
   const agreed = await film(host, () => ({ line: struck(), button: cell().opacity ?? 1 }));
   expect(isRising(agreed.map(({ line }) => line))).toBe(true);
@@ -3144,60 +3206,128 @@ test("Given reduced motion, Then no frame is asked for, whatever changes", async
   }
 });
 
-/** The app says that the texts of `item` do not fit on their line, or do again. */
+/** The app says that the texts of `item` have `over` more lines than are shown, or 0: they fit. */
 const cutIn = (host: Host, item: string, over: number): void => {
-  for (const node of all(keyed(host.draw("ses_a"), `item-${item}`)))
-    if (node.props.key?.startsWith("fits-")) node.props.onScroll({ maxX: 4000 + (over || -50) });
+  for (const { props } of all(keyed(host.draw("ses_a"), `item-${item}`)))
+    if (props.key?.startsWith("fits-"))
+      props.onScroll({ maxY: 4000 - 1 + 18 * (Number(props.key.split("-")[1]) + over) });
 };
+/** Up to how many lines each text under the row's sign shows; "whole": all it has. */
 const linesIn = (host: Host, item: string) =>
   readable(keyed(host.draw("ses_a"), `item-${item}`)).flatMap(({ text, props }) =>
-    text && ["text", "over", undefined].includes(props.key) && props.w === "full"
-      ? [props.truncate === true ? "one line" : "whole"]
+    text && ["text", "over", "advice", "note"].includes(props.key)
+      ? [props.maxLines ?? "whole"]
       : [],
   );
 
-test("Given texts longer than their line, in any tab, Then each is one line with Show more only where something is cut; it opens in place, stays open over a refresh, and is closed after a restart", async () => {
+test("Given a question, Then it has up to three lines and its recommendation up to two, after a quiet word that says so, and an opened text looks as before", () => {
+  const text = "Which color for the chart, ".repeat(12).trim();
+  const host = themed(dataOf({ needsYou: [{ ...FULL.needsYou[0], text }, FULL.needsYou[1]] }));
+  const row = () => keyed(host.draw("ses_a"), `item-${ASK}`);
+  const looks = () =>
+    ["text", "advice"].map((key) => {
+      const { props, parts = [] } = keyed(row(), key);
+      const { maxLines: _lines, ...look } = props;
+      return [look, parts.map((part) => (part as { color?: string }).color)];
+    });
+  expect(["text", "advice"].map((key) => keyed(row(), key).props.maxLines)).toEqual([3, 2]);
+  const { parts, props } = keyed(row(), "advice");
+  expect(parts!.map((part) => part.text.trimEnd())).toEqual(["Recommended:", "yes, today"]);
+  expect((parts![0] as { color?: string }).color).not.toBe(props.color);
+  expect(keyed(row(), "text").props).toMatchObject({ weight: "medium", color: "text-chrome" });
+  const closed = looks();
+  cutIn(host, ASK, 1);
+  go(host, `more-${ASK}`);
+  expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
+  expect(looks()).toEqual(closed);
+  // What may be no question does not stand out.
+  const guess = keyed(host.draw("ses_a"), "item-b1b2c3d4e5f6");
+  expect(keyed(guess, "text").props.weight).toBeUndefined();
+  expect(shown(host)).toContain("Maybe not a question for you");
+});
+
+test("Given any text of a row, Then spaces after it keep the app from moving words to the next line, and nobody gets them", async () => {
+  const host = big();
+  const drawn = () =>
+    all(keyed(host.draw("ses_a"), `item-${ASK}`)).filter(
+      ({ props }) => props.wrap === true && props.w === "full",
+    );
+  // The two that are seen, and an unseen copy of each that tells how long it is.
+  expect(drawn()).toHaveLength(4);
+  for (const { text } of drawn()) expect(text).toMatch(/\S {160}$/u);
+  press(host.draw("ses_a"), "Agree");
+  await settle(host);
+  expect(struckIn(host)).toEqual(["Release 2.4.0?"]);
+  expect(JSON.stringify(host.did)).not.toContain("  ");
+});
+
+test("Given a list longer than its room, Then its lower edge fades as long as there is more below", () => {
+  const host = big();
+  const fades = () => all(host.draw("ses_a")).some(({ props }) => props.key === "bottom");
+  /** The app tells how high the list is. */
+  const isHigh = (high: number) =>
+    all(host.draw("ses_a"))
+      .find(({ props }) => props.key?.startsWith("long-"))!
+      .props.onScroll({ maxY: 4000 - high });
+  const scroll = (y: number) => keyed(host.draw("ses_a"), "scroll").props.onScroll({ y });
+  host.size({ height: 1200 });
+  isHigh(300);
+  expect(fades()).toBe(false);
+  isHigh(500);
+  expect(fades()).toBe(true);
+  scroll(100);
+  expect(fades()).toBe(true);
+  scroll(166);
+  expect(fades()).toBe(false);
+  scroll(0);
+  expect(fades()).toBe(true);
+  // Another tab begins at its top.
+  go(host, "tab-now");
+  isHigh(100);
+  expect(fades()).toBe(false);
+});
+
+test("Given texts longer than their lines, in any tab, Then Show more is there only where something is cut; it opens in place, stays open over a refresh, and is closed after a restart", async () => {
   const text = "Which color for the chart, ".repeat(9).trim();
   const long = { needsYou: [{ ...FULL.needsYou[0], text, recommend: text.slice(0, 150) }] };
   const saved = {};
   const host = big(dataOf(long), saved);
-  expect([shown(host).includes("Show more"), linesIn(host, ASK)]).toEqual([
-    false,
-    ["one line", "one line"],
-  ]);
-  cutIn(host, ASK, 300);
+  expect([shown(host).includes("Show more"), linesIn(host, ASK)]).toEqual([false, [3, 2]]);
+  cutIn(host, ASK, 2);
   expect(shown(host)).toContain("Show more");
   go(host, `more-${ASK}`);
   // The whole text is in the data.
-  expect(shown(host)).toStartWith(`${text} | ${text.slice(0, 150)} | Show less | Agree`);
+  expect(shown(host)).toStartWith(
+    `${text} | Recommended: ${text.slice(0, 150)} | Show less | Agree`,
+  );
   expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
   await turn(host, dataOf({ ...long, running: [] }));
   await settle(host);
   expect(linesIn(host, ASK)).toEqual(["whole", "whole"]);
   go(host, `more-${ASK}`);
-  expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
+  expect(linesIn(host, ASK)).toEqual([3, 2]);
   // A window that is wide enough needs no button.
   cutIn(host, ASK, 0);
   expect(shown(host)).not.toContain("Show more");
   go(host, `size`);
   go(host, `size`);
-  cutIn(host, ASK, 300);
+  cutIn(host, ASK, 2);
   go(host, `more-${ASK}`);
   const again = big(dataOf(long), saved);
-  expect(linesIn(again, ASK)).toEqual(["one line", "one line"]);
+  expect(linesIn(again, ASK)).toEqual([3, 2]);
   // In another tab too.
   const { workitCatchUp: more } = dataOf(long);
   more.tabs[1].items[0].text = text;
   const other = big({ workitCatchUp: more });
   go(other, "tab-now");
-  cutIn(other, "r1", 9);
+  cutIn(other, "r1", 1);
   go(other, "more-r1");
   expect(linesIn(other, "r1")).toEqual(["whole"]);
 });
 
 test("Given any order of windows, side panels, tabs, sessions, folding and opened texts, Then exactly what is cut has its Show more", () => {
   const long = "Which color for the chart, ".repeat(9).trim();
-  /** Cut at 600, not at 900. */
+  /** Cut only in a narrow window with a side panel. */
   const middle = "Which name for the report, ".repeat(5).trim();
   const [one, two] = FULL.needsYou;
   const needsYou = [
@@ -3210,7 +3340,7 @@ test("Given any order of windows, side panels, tabs, sessions, folding and opene
   /** What the app's side panel takes: the window is as wide as before. */
   let side = 0;
   const rows = () => all(host.draw(session)).filter(({ props }) => props.role === "listitem");
-  /** A line that stays is told each change; one that is drawn anew with a key it had is told nothing. */
+  /** A text that stays is told each change; one that is drawn anew with a key it had is told nothing. */
   const told = new Map<string, number>();
   let there = new Set<string>();
   const tell = (): void => {
@@ -3222,15 +3352,13 @@ test("Given any order of windows, side panels, tabs, sessions, folding and opene
           .filter((node) => node.props.key?.startsWith("fits-"))
           .entries()) {
           const line = `${session}/${row.props.key}/${nth}/${props.key}`;
-          const wide = children.reduce(
-            (sum, { text, props: own }) => sum + (text ? text.length * 6 : own.w),
-            0,
-          );
+          const lines = Math.ceil((children[0].text!.trimEnd().length * 12) / (width - side));
+          const maxY = lines * 18 + children[1].props.h - props.h;
           now.add(line);
           const isBack = told.has(line) && !there.has(line);
-          const isSame = told.get(line) === wide - (width - side);
-          told.set(line, wide - (width - side));
-          if (!isBack && !isSame) props.onScroll({ maxX: wide - (width - side) });
+          const isSame = told.get(line) === maxY;
+          told.set(line, maxY);
+          if (!isBack && !isSame) props.onScroll({ maxY });
         }
       there = now;
     }
@@ -3275,7 +3403,7 @@ test("Given any order of windows, side panels, tabs, sessions, folding and opene
     if (!has(`item-${ASK}`)) continue;
     seen += 1;
     const found = [has(`more-${ASK}`), has(`more-${two.item}`)];
-    expect(found, `${width}: ${past.slice(-8).join(", ")}`).toEqual([true, width - side < 780]);
+    expect(found, `${width}: ${past.slice(-8).join(", ")}`).toEqual([true, width - side < 520]);
   }
   expect(seen).toBeGreaterThan(500);
   // As large to press as it was at the end of the line, and in no more room than its word.
@@ -3288,11 +3416,11 @@ test("Given a row that gets longer, Then nothing at its right moves, and its new
   const host = await stepped();
   const row = () => keyed(host.draw("ses_a"), `item-${ASK}`);
   const fold = () => keyed(row(), "fold").props;
-  const right = () => ["clear", "time", "does"].map((key) => keyed(row(), key).props);
+  const right = () => ["clear", "does"].map((key) => keyed(row(), key).props);
   const before = right();
   // All of it is on the first line, whatever is under that.
-  expect(before[2]).toMatchObject({ h: 24, my: -4 });
-  cutIn(host, ASK, 300);
+  expect(before[1]).toMatchObject({ h: 24, my: -3 });
+  cutIn(host, ASK, 2);
   go(host, `more-${ASK}`);
   const frames: (number | undefined)[] = [];
   host.draw("ses_a");
@@ -3324,44 +3452,41 @@ test("Given a row that gets longer, Then nothing at its right moves, and its new
   expect(back[0]).toEqual([97, ["whole", "whole"]]);
   expect(isRising(back.map(([high]) => -(high ?? 49)))).toBe(true);
   expect(back.filter(([high]) => high! > 50).every(([, lines]) => lines[0] === "whole")).toBe(true);
-  expect(linesIn(host, ASK)).toEqual(["one line", "one line"]);
+  expect(linesIn(host, ASK)).toEqual([3, 2]);
 });
 
-test("Given rows of any tab in any state, Then what stands at the right has the same columns in each, and the text ends well before it", async () => {
-  const own = { ...FULL.needsYou[1], item: "e9b2c3d4e5f6", session: "ses_a", due: ago(-60) };
-  const host = big(panelOf({ needsYou: [...FULL.needsYou, own], expired: EARLIER }));
-  /** By row: the names and the least widths of its columns, and how far the text is from them. */
-  const columns = (): string[] =>
-    all(host.draw("ses_a")).flatMap((row) => {
-      if (row.props.role !== "listitem") return [];
-      const cells = all(row).filter(({ props }) => props.key?.startsWith("cell-"));
-      if (cells.length === 0) return [];
-      const place = ({ props, children }: Node) =>
-        [props.minW, props.ml, props.mr, ...children[0].children.map(({ text }) => text)].join(" ");
-      const time = keyed(row, "time").props;
-      expect(keyed(row, "clear").props.w).toBeGreaterThanOrEqual(28);
-      return [[time.minW, time.pr, ...cells.map(place)].join(" | ")];
-    });
+test("Given rows of any tab, Then a row has room only for what is its own, lined up from the right edge", async () => {
+  const host = big(panelOf({ expired: EARLIER }));
   go(host, "item-hidden");
   await settle(host);
-  const [first, ...others] = columns();
-  expect(first).toStartWith("56 | 16 | 84 ");
-  expect(others).toHaveLength(4);
-  press(host.draw("ses_a"), "Agree");
-  await settle(host);
-  others.push(...columns());
-  go(host, "tab-news");
-  others.push(...columns());
-  expect(others).toHaveLength(11);
-  expect(new Set(others)).toEqual(new Set([first]));
-  // Narrow, the text has the room of the time, and only the names of its own tab keep theirs free.
+  const parts = (id: string): string[] =>
+    keyed(host.draw("ses_a"), `item-${id}`).children.flatMap(({ props }) =>
+      ["clear", "time", "does", "ends"].includes(props.key) ? [props.key] : [],
+    );
+  const earlier = "earlier-e1b2c3d4e5f6";
+  // No question gives room for a time that only the earlier ones have.
+  expect([parts(ASK), parts(earlier)]).toEqual([
+    ["clear", "does"],
+    ["clear", "time", "does"],
+  ]);
+  // The longer names of the rows inside another take nothing from the questions.
+  const [own, inner] = [roomIn(host, ASK)[0], roomIn(host, earlier)[0]];
+  expect(own).toBe("Agree/Reply/Done");
+  expect(inner).toBe("Still open/Reply/Done");
+  const main = keyed(keyed(host.draw("ses_a"), `item-${ASK}`), "cell-main").props;
+  expect(main.minW).toBe(76);
+  for (const width of [420, 560, 740, 1000]) {
+    host.size({ width });
+    const row = keyed(host.draw("ses_a"), `item-${ASK}`);
+    expect(keyed(row, "clear").props.w).toBeLessThanOrEqual(18);
+    expect(keyed(row, "says").props).toMatchObject({ grow: 1, shrink: true, minW: 0 });
+  }
+  // Narrow, the text has the room of the time too.
   host.size({ width: 420 });
-  go(host, "tab-needs");
-  expect(keyed(host.draw("ses_a"), "time")).toBeUndefined();
-  expect(placesIn(host, ASK)[0]).toBe("Edit/Reply/Agree/Done/Still open");
+  expect(parts(earlier)).toEqual(["clear", "does"]);
 });
 
-test("Given rows without buttons, Then times, numbers and arrows have a column each, free where a row has none, and a column that no row of the tab needs is not there", () => {
+test("Given rows without buttons, Then times, numbers and arrows have a column each, kept free only behind something of the row's own", () => {
   const [one, two] = FULL.running as unknown as Record<string, unknown>[];
   const endsIn = (host: Host, id: string) =>
     all(keyed(host.draw("ses_a"), `item-${id}`)).flatMap(({ props, children }) => {
@@ -3378,7 +3503,7 @@ test("Given rows without buttons, Then times, numbers and arrows have a column e
   const [time, link] = ["end-time 40 min/4 min", "end-link #12/#11"];
   expect(endsIn(host, "r1")).toEqual([`${time}: 40 min`, `${link}: -`, "arrow 1"]);
   expect(endsIn(host, "r2")).toEqual([`${time}: 4 min`, `${link}: #12`, "arrow 0"]);
-  expect(endsIn(host, "t")).toEqual([`${time}: -`, `${link}: #11`, "arrow 0"]);
+  expect(endsIn(host, "t")).toEqual([`${link}: #11`, "arrow 0"]);
   // No row of these has a link or an arrow.
   go(host, "tab-requests");
   expect(endsIn(host, "w2")).toEqual(["end-time In review/Not started/Released/Merged: In review"]);
@@ -3391,13 +3516,19 @@ test("Given a question that was asked before, Then it is quiet until the pointer
   go(host, "item-hidden");
   await settle(host);
   const row = keyed(host.draw("ses_a"), "item-earlier-e1b2c3d4e5f6");
-  const lit = all(row).filter(({ props }) => props.revealOnHover === true);
+  const lit = all(row).filter(
+    ({ props }) => props.revealOnHover === true && props.key !== "underline",
+  );
   // Only what lies in the place of something else shows then.
   expect(lit).toHaveLength(2);
   for (const { props } of lit) expect(props.pin).toEqual({ left: 0, right: 0, top: 0, bottom: 0 });
   expect(keyed(row, "text").props.hoverGroupColor).toBe("text-chrome");
   const open = keyed(host.draw("ses_a"), `item-${ASK}`);
-  expect(all(open).some(({ props }) => props.revealOnHover === true)).toBe(false);
+  expect(
+    all(open)
+      .filter(({ props }) => props.revealOnHover === true)
+      .map(({ props }) => props.key),
+  ).toEqual(["underline"]);
   expect(keyed(open, "text").props).toMatchObject({ color: "text-chrome" });
 });
 
@@ -3490,28 +3621,23 @@ const EARLIER = [
 const panelOf = (more: State) =>
   panelData(root, { state: { ...FULL, ...more } as CatchUp, locale: "en", here: "ses_a" })!;
 
-test("Given any language, Then the data name every button that a row can get, and a time of another day is a short date", () => {
+test("Given any language, Then a time of another day is a short date, and the recommendation has its label", () => {
   const due = { ...FULL.needsYou[1], session: "ses_a", due: ago(-60) };
   const old = { ...EARLIER[0], at: ago(3 * 24 * 60) };
-  for (const [locale, day] of [
-    ["en", "Mar 1"],
-    ["es", "1 mar"],
-    ["pt", "1 mar"],
+  for (const [locale, day, label] of [
+    ["en", "Mar 1", "Recommended"],
+    ["es", "1 mar", "Recomendación"],
+    ["pt", "1 mar", "Recomendação"],
   ]) {
     const { workitCatchUp: data } = panelData(root, {
       state: { ...FULL, needsYou: [FULL.needsYou[0], due], expired: [old] } as unknown as CatchUp,
       locale,
       here: "ses_a",
     })!;
+    expect(data.words.recommended).toBe(label);
     const rows = data.tabs.flatMap(({ items }) =>
       items.flatMap((item) => [item, ...(item.inside ?? [])]),
     );
-    const buttons = rows.flatMap(({ acts = [], does = [] }) =>
-      [...acts, ...does].map(({ label }) => label),
-    );
-    expect(new Set(buttons).size).toBeGreaterThan(6);
-    const named = new Set([...data.names.main, ...data.names.last]);
-    expect(buttons.filter((label) => !named.has(label))).toEqual([]);
     expect(rows.find(({ id }) => id === `earlier-${old.item}`)!.meta).toBe(day);
   }
 });
@@ -3527,9 +3653,9 @@ test("Given questions that the agent did not ask again, Then a press unfolds onl
   hidden().onPress();
   await settle(host);
   expect(shown(host)).toMatch(
-    /^Nothing needs you \| 2 earlier questions, not asked again \| Which port\? \| [\w: ]+ \| Still open \| Done \| Which font\? \| Inter \| [\w: ]+ \| Still open \| Done \| Needs you \| Now/u,
+    /^Nothing needs you \| 2 earlier questions, not asked again \| Which port\? \| [\w: ]+ \| Still open \| Done \| Which font\? \| Recommended: Inter \| [\w: ]+ \| Still open \| Done \| Needs you \| Now/u,
   );
-  expect(buttonsIn(host, "earlier-e3b2c3d4e5f6")).toEqual(["quiet Still open", "plain Done"]);
+  expect(buttonsIn(host, "earlier-e3b2c3d4e5f6")).toEqual(["quiet Still open", "link Done"]);
   // It stays unfolded over a refresh, and is not lit.
   await turn(host, panelOf({ needsYou: [], expired: EARLIER, running: [] }));
   expect(shown(host)).toContain("Which font?");
@@ -3611,7 +3737,7 @@ test("Given a wrong Done, or Later, Then the row stays in its place, struck thro
     await settle(host);
     await settle(host);
     expect(order(host)).toEqual(places);
-    expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["plain Take back"]);
+    expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["link Take back"]);
     expect(signIn(host, `earlier-${port.item}`)).toBe(FULL_SIGN);
     expect(shown(host)).toContain("1 earlier question, not asked again");
     return host;
@@ -3619,7 +3745,7 @@ test("Given a wrong Done, or Later, Then the row stays in its place, struck thro
   const host = await unfolded();
   // Over a refresh too.
   await turn(host, panelOf({ needsYou: [], expired: [font], running: [] }));
-  expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["plain Take back"]);
+  expect(buttonsIn(host, `earlier-${port.item}`)).toEqual(["link Take back"]);
   host.server.answer = panelOf({ needsYou: [{ ...port, answered: undefined }], expired: [font] });
   press(keyed(host.draw("ses_a"), `item-earlier-${port.item}`), "Take back");
   await settle(host);
@@ -3649,20 +3775,10 @@ test("Given a wrong Done, or Later, Then the row stays in its place, struck thro
   press(last.draw("ses_a"), "Later");
   await settle(last);
   await settle(last);
-  expect(shown(last)).toStartWith("Release 2.4.0? | yes, today | Take back | Needs you | Now");
-  expect(marks(last)).toEqual([`later ${ASK}`]);
-});
-
-test("Given the buttons that write, Then they are as far from each other as Agree and Reply", () => {
-  const host = big(
-    panelOf({
-      needsYou: [FULL.needsYou[0], { ...FULL.needsYou[1], session: "ses_a", due: ago(-60) }],
-    }),
+  expect(shown(last)).toStartWith(
+    "Release 2.4.0? | Recommended: yes, today | Take back | Needs you | Now",
   );
-  const names = placesIn(host, "b1b2c3d4e5f6").map((each) => each.split("/"));
-  // Both second ones stand in a place as wide as "Take back".
-  expect(names[1]).toContain("Take back");
-  expect(placesIn(host, ASK)[1]).toContain("Take back");
+  expect(marks(last)).toEqual([`later ${ASK}`]);
 });
 
 test("Given what another session asked, or no session at all, Then nothing of it can be written from here", () => {
@@ -3676,8 +3792,8 @@ test("Given what another session asked, or no session at all, Then nothing of it
 test("Given something that the person said they do themselves, and that came back for its day, Then it has Done and Later in place of Agree and Reply; every other question keeps those", () => {
   const own = { ...FULL.needsYou[0], session: "ses_a", due: ago(-60) };
   const host = big(panelOf({ needsYou: [own, FULL.needsYou[1]] }));
-  expect(buttonsIn(host, ASK)).toEqual(["raised Done", "plain Later"]);
-  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["raised Reply"]);
+  expect(buttonsIn(host, ASK)).toEqual(["raised Done", "link Later"]);
+  expect(buttonsIn(host, "b1b2c3d4e5f6")).toEqual(["link Reply"]);
 });
 
 test("Given what a tidy-up noted, Then the notes are one closed row at the end, neither counted nor told, and a rule that waits for the person's word is a row of its own", async () => {
@@ -4242,7 +4358,7 @@ test("Given no panel, When the person asks for it, Then the server part says wha
     { sessionID: "ses_a", left: false },
     { directory: "/work" },
   ]);
-  expect(shown(host)).toStartWith("Release 2.4.0? | yes, today | Agree");
+  expect(shown(host)).toStartWith("Release 2.4.0? | Recommended: yes, today | Agree");
 });
 
 test("Given a repository, When the window part asks, Then it gets what is open now, and of a panel that is there the newest, with what is new since the same absence", () => {
@@ -4348,7 +4464,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "4275bc5051db02e8df02609b1416b53c3cfd1dc9c7e3e034681ba1bba66fc63a";
+const HASH = "5e305d6c059c805fdec28efa794455e9b675ce2ff09717da4c489658fb888d47";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();

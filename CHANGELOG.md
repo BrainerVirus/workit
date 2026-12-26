@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The rows of the panel in OpenCode Desktop can be read at once: the text uses the whole width up to the buttons, a question has up to three lines and its recommendation up to two, after "Recommended:", and "Show more" is only under a text that is longer. **Reply**, Edit, Take back and Undo are links, without a box; Agree is narrower. "Maybe not a question for you" stands out less. The panel may be a little higher, and its lower edge fades while there is more below. After this update OpenCode asks once more to enable the panel
+
 ### Fixed
 
 - A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed, on Windows too. In Claude Code, a helper that you stop yourself leaves when the agent's next turn ends, on macOS and Windows after up to 30 minutes (#1425)
