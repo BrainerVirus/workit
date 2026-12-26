@@ -310,6 +310,13 @@
       "expected": false
     },
     {
+      "name": "gh api -format flag is not -f write",
+      "kind": "shell",
+      "text": "gh api repos/o/r -format json",
+      "agentType": null,
+      "expected": false
+    },
+    {
       "name": "gh pr view",
       "kind": "shell",
       "text": "gh pr view 12",

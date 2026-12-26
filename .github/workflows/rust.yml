@@ -169,6 +169,7 @@ jobs:
           {
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
+            # shellcheck disable=SC2016
             report "hook prefilter" bash -c 'printf '\''{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}'\'' | "$BINARY" hook prefilter --json'
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016

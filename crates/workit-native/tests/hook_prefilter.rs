@@ -358,3 +358,68 @@ fn given_late_antigravity_sole_gate_call_when_prefiltered_then_it_emits_antigrav
     assert_eq!(body["decision"], "deny");
     assert_eq!(body["reason"], LATE_DENY_REASON);
 }
+
+#[test]
+fn given_codex_and_antigravity_edge_cases_when_prefiltered_then_launcher_parity_holds() {
+    // Codex PostToolUse: missing tool_name -> no_tool_name.
+    let codex_no_tool = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_input": { "command": "ls" }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "codex", "--json"], codex_no_tool.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "no_tool_name");
+
+    // Codex PostToolUse: non-shell tool fast-allows even if tool_input has a command key.
+    let codex_non_shell_post = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "mcp_helper",
+        "tool_input": { "command": "git commit -m x" }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "codex"], codex_non_shell_post.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+
+    // Codex & Antigravity PostToolUse: empty/whitespace shell command -> empty_command.
+    let codex_empty_post = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_name": "bash",
+        "tool_input": { "command": "   " }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "codex", "--json"], codex_empty_post.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "empty_command");
+
+    let ag_empty_post = json!({
+        "hookEventName": "PostToolUse",
+        "toolCall": { "name": "run_command", "args": { "CommandLine": "  " } }
+    })
+    .to_string();
+    let out = run_prefilter(
+        &["--host", "antigravity", "--json"],
+        ag_empty_post.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "empty_command");
+
+    // Codex PreToolUse: confined agent escalates even non-shell tools to runtime.
+    let codex_confined_tool = json!({
+        "hook_event_name": "PreToolUse",
+        "agent_type": "workit-implementer",
+        "tool_name": "mcp_helper",
+        "tool_input": { "arg": "x" }
+    })
+    .to_string();
+    let out = run_prefilter(
+        &["--host", "codex", "--json"],
+        codex_confined_tool.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "confined");
+}

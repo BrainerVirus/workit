@@ -362,6 +362,9 @@ pub fn mentions_guarded_text(text: &str) -> bool {
 
 #[must_use]
 pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecision {
+    if host != HostKind::ClaudeCode && command.trim().is_empty() {
+        return PreFilterDecision::NeedsRuntime("empty_command");
+    }
     if has_ascii_word(command, "commit", false) {
         return PreFilterDecision::NeedsRuntime("post_commit");
     }
@@ -816,14 +819,12 @@ fn has_api_write_flag(call: &str) -> bool {
             }
         } else if bytes.get(next) == Some(&b'-') {
             let mut k = next + 1;
-            let mut saw_f = false;
+            let mut last_alpha: Option<u8> = None;
             while let Some(&b) = bytes.get(k) {
                 if !b.is_ascii_alphabetic() {
                     break;
                 }
-                if b == b'f' || b == b'F' {
-                    saw_f = true;
-                }
+                last_alpha = Some(b);
                 k += 1;
             }
             let end_ok = match call.get(k..).and_then(|s| s.chars().next()) {
@@ -831,7 +832,7 @@ fn has_api_write_flag(call: &str) -> bool {
                 Some(c) if c.is_whitespace() => true,
                 _ => false,
             };
-            if saw_f && end_ok {
+            if matches!(last_alpha, Some(b'f' | b'F')) && end_ok {
                 return true;
             }
         }
@@ -1074,14 +1075,38 @@ fn is_workit_call(command: &str) -> bool {
     find_workit_calls(command).next().is_some()
 }
 
+fn strip_ascii_word<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let after = text.strip_prefix(word)?;
+    (!is_ascii_word_byte(after.as_bytes().first())).then_some(after)
+}
+
 fn is_workit_delivery(command: &str) -> bool {
     for rest in find_workit_calls(command) {
-        let mut words = rest.split_whitespace();
-        match (words.next(), words.next()) {
-            (Some("pr"), Some("create" | "merge"))
-            | (Some("ci"), Some("wait"))
-            | (Some("git"), Some("push")) => return true,
-            _ => {}
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let rest = rest.trim_start();
+        if let Some(after) = strip_ascii_word(rest, "pr")
+            && after.chars().next().is_some_and(char::is_whitespace)
+        {
+            let verb = after.trim_start();
+            if strip_ascii_word(verb, "create").is_some()
+                || strip_ascii_word(verb, "merge").is_some()
+            {
+                return true;
+            }
+        }
+        if let Some(after) = strip_ascii_word(rest, "ci")
+            && after.chars().next().is_some_and(char::is_whitespace)
+            && strip_ascii_word(after.trim_start(), "wait").is_some()
+        {
+            return true;
+        }
+        if let Some(after) = strip_ascii_word(rest, "git")
+            && after.chars().next().is_some_and(char::is_whitespace)
+            && strip_ascii_word(after.trim_start(), "push").is_some()
+        {
+            return true;
         }
     }
     false
@@ -1126,12 +1151,11 @@ fn is_workit_reorder(command: &str) -> bool {
 
 fn is_workit_approve(command: &str) -> bool {
     for rest in find_workit_calls_loose(command) {
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
         let after_globals = skip_workit_global_flags(rest, true);
-        if after_globals
-            .split_whitespace()
-            .next()
-            .is_some_and(|w| w == "approve")
-        {
+        if strip_ascii_word(after_globals, "approve").is_some() {
             return true;
         }
     }
@@ -1140,15 +1164,20 @@ fn is_workit_approve(command: &str) -> bool {
 
 fn is_workit_inline_ask(command: &str) -> bool {
     for rest in find_workit_calls_loose(command) {
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
         let after_globals = skip_workit_global_flags(rest, false);
-        let mut words = after_globals.split_whitespace();
-        if words.next() == Some("youtrack")
-            && matches!(
-                words.next(),
-                Some("note" | "time" | "meeting" | "update" | "create")
-            )
+        if let Some(after_yt) = strip_ascii_word(after_globals, "youtrack")
+            && after_yt.chars().next().is_some_and(char::is_whitespace)
         {
-            return true;
+            let verb = after_yt.trim_start();
+            if ["note", "time", "meeting", "update", "create"]
+                .iter()
+                .any(|w| strip_ascii_word(verb, w).is_some())
+            {
+                return true;
+            }
         }
     }
     false
@@ -1367,6 +1396,54 @@ mod tests {
                 ..base
             }),
             PreFilterDecision::NeedsRuntime("workit_call")
+        );
+    }
+
+    #[test]
+    fn given_punctuation_delimited_workit_verbs_when_prefiltered_then_word_boundaries_escalate() {
+        let run = |command| {
+            classify_pre_tool_shell(&ShellContext {
+                host: HostKind::ClaudeCode,
+                command,
+                agent_id_present: false,
+                agent_type: None,
+                has_task_store: false,
+                is_windows: false,
+                is_powershell: false,
+                extra_heavy_patterns: &[],
+            })
+        };
+        assert_eq!(
+            run("workit pr merge; true"),
+            PreFilterDecision::NeedsRuntime("workit_delivery")
+        );
+        assert_eq!(
+            run("workit youtrack note; true"),
+            PreFilterDecision::NeedsRuntime("workit_inline_ask")
+        );
+        assert_eq!(
+            run(r#"bash -c "workit youtrack create""#),
+            PreFilterDecision::NeedsRuntime("workit_inline_ask")
+        );
+        assert_eq!(
+            run("workit approve; echo ok"),
+            PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::ClaudeCode, "workit approve; echo ok"),
+            PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::Codex, "   "),
+            PreFilterDecision::NeedsRuntime("empty_command")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::Antigravity, ""),
+            PreFilterDecision::NeedsRuntime("empty_command")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::ClaudeCode, ""),
+            PreFilterDecision::FastAllow
         );
     }
 }

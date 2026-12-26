@@ -191,12 +191,20 @@ fn evaluate(
                 };
                 return classify_post_tool_shell(opts.host, &command);
             }
-            let Some(command) = extract_command(opts.host, tool_input) else {
-                return if opts.host == HostKind::Codex && !is_codex_shell(tool_name) {
-                    PreFilterDecision::FastAllow
-                } else {
-                    PreFilterDecision::NeedsRuntime("no_command")
+            if opts.host == HostKind::Codex {
+                let Some(tool) = tool_name else {
+                    return PreFilterDecision::NeedsRuntime("no_tool_name");
                 };
+                if !is_codex_shell(Some(tool)) {
+                    return PreFilterDecision::FastAllow;
+                }
+                let Some(command) = extract_command(opts.host, tool_input) else {
+                    return PreFilterDecision::NeedsRuntime("no_command");
+                };
+                return classify_post_tool_shell(opts.host, &command);
+            }
+            let Some(command) = extract_command(opts.host, tool_input) else {
+                return PreFilterDecision::NeedsRuntime("no_command");
             };
             classify_post_tool_shell(opts.host, &command)
         }
@@ -237,6 +245,14 @@ fn evaluate(
                         .collect();
                     if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
                         return PreFilterDecision::NeedsRuntime("write_tool");
+                    }
+                    if agent_type.is_some_and(|t| {
+                        matches!(
+                            t,
+                            "workit-implementer" | "workit-verifier" | "workit-reviewer"
+                        )
+                    }) {
+                        return PreFilterDecision::NeedsRuntime("confined");
                     }
                     if !is_codex_shell(Some(tool)) {
                         return PreFilterDecision::FastAllow;
