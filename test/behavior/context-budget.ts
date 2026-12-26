@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -76,7 +77,7 @@ const hookText = (
 const withWorld = async <T>(
   run: (repo: string, agentWorktree: string) => Promise<T>,
 ): Promise<T> => {
-  const world = mkdtempSync(path.join(tmpdir(), "workit-budget-"));
+  const world = realpathSync(mkdtempSync(path.join(tmpdir(), "workit-budget-")));
   const keys = [
     "PATH",
     "HOME",
@@ -87,6 +88,12 @@ const withWorld = async <T>(
     "CLAUDE_PROJECT_DIR",
     "CODEX_HOME",
     "XDG_CONFIG_HOME",
+    "WORKIT_HOST",
+    "WORKIT_SESSION_ID",
+    "OPENCODE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "T3CODE_THREAD_ID",
   ] as const;
   const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   try {
@@ -107,6 +114,12 @@ const withWorld = async <T>(
     );
     delete process.env.CLAUDE_PROJECT_DIR;
     delete process.env.WORKIT_CONFIG;
+    delete process.env.WORKIT_HOST;
+    delete process.env.WORKIT_SESSION_ID;
+    delete process.env.OPENCODE_SESSION_ID;
+    delete process.env.CODEX_THREAD_ID;
+    delete process.env.ANTIGRAVITY_CONVERSATION_ID;
+    delete process.env.T3CODE_THREAD_ID;
     Object.assign(process.env, {
       PATH: `${bin}${path.delimiter}${saved.PATH ?? ""}`,
       HOME: home,
@@ -169,8 +182,9 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
     // Lines a verb prints (stdout and stderr, as the agent's shell tool reads
     // them): a 5000-line check and a fresh branch's handoff brief (#426).
     // Measured as a hook-stamped agent call sees it: the caller's own host
-    // session (WORKIT_HOST, WORKIT_SESSION_ID) would add the unbound-run note.
-    const env = { ...process.env, WORKIT_HOST: undefined, WORKIT_SESSION_ID: undefined };
+    // session (WORKIT_HOST, WORKIT_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID, etc.)
+    // is cleared in withWorld so it never adds the unbound-run note.
+    const env = { ...process.env };
     const lines = async (argv: string[]): Promise<number> => {
       let out = "";
       await main(argv, {

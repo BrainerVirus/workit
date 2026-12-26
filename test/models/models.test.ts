@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { MODELS, runModel, withConstants, type Model } from "@/scripts/models";
+import { MODELS, runModel, selectModels, withConstants, type Model } from "@/scripts/models";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 import { modelTimeout } from "@/test/shared/timeouts";
 
@@ -109,6 +109,22 @@ test("CI finds every source file of the models in scripts/models.ts", () => {
   expect(found.stdout.trim().split("\n").toSorted()).toEqual(
     MODELS.flatMap(({ sources }) => sources).toSorted(),
   );
+});
+
+test("CI model checks matrix lists every model in scripts/models.ts", () => {
+  const wf = Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+    jobs: { models: { strategy?: { matrix?: { model?: string[] } } } };
+  };
+  expect((wf.jobs.models.strategy?.matrix?.model ?? []).toSorted()).toEqual(
+    MODELS.map(({ file }) => file).toSorted(),
+  );
+});
+
+test("selectModels preserves registered model parts, invariants and bugs when given a single file", () => {
+  const selected = selectModels(["test/models/worktree-trash.tla.ts"]);
+  expect(selected).toHaveLength(1);
+  expect(selected[0]).toBe(MODELS[0]);
+  expect(selectModels([])).toBe(MODELS);
 });
 
 test("a renamed function is reported", () => {
