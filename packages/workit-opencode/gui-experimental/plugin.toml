@@ -3,7 +3,7 @@ name = "Workit"
 version = "2.0.0"
 contract = "1.22"
 entry = "init.js"
-description = "Shows what happened while you were away, above the message box"
+description = "Shows what happened while you were away, above the message box, and opens a hidden field when an agent needs a password for a command"
 capabilities = ["server-rpc"]
 
 [[stores]]

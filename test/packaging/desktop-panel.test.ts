@@ -27,6 +27,7 @@ test(
       "gui-experimental/icons/go.svg",
       "gui-experimental/init.js",
       "gui-experimental/plugin.toml",
+      "gui-experimental/secret.js",
     ]);
     for (const file of part)
       expect(readTarballFile(tarball, file).trim(), file).toBe(

@@ -242,7 +242,7 @@ describe("the page", () => {
 
 test("the window part in OpenCode Desktop holds no words of its own", () => {
   const part = readFileSync(
-    path.join(import.meta.dir, "../../../packages/workit-opencode/gui-secret/init.js"),
+    path.join(import.meta.dir, "../../../packages/workit-opencode/gui-experimental/secret.js"),
     "utf8",
   );
   // A change of the file asks the person again to enable it.

@@ -680,7 +680,13 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     "Date",
   ]);
   load(
-    (name: string) => (name === "@opencode/ui" ? ui : { defineWindow: (setup: unknown) => setup }),
+    (name: string) =>
+      name === "@opencode/ui"
+        ? ui
+        : name === "./secret.js"
+          ? // The hidden field: secret-window.test.ts.
+            () => {}
+          : { defineWindow: (setup: unknown) => setup },
     module,
     task,
     { now: () => time * 1000 },
@@ -998,6 +1004,9 @@ test("Given a link, When it is pressed, Then the browser opens it; one that is n
 test("Given the part's files, Then no color in them is fixed: all are names of the app's theme, and what is drawn has one", () => {
   const code = readFileSync(path.join(PART, "init.js"), "utf8");
   expect(code.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/giu)).toBeNull();
+  expect(readFileSync(path.join(PART, "secret.js"), "utf8")).not.toMatch(
+    /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|ui\.hex/iu,
+  );
   // The one color made here is the theme's own, cut to clear for a fade.
   // Another is between two of the theme's, on the way from the one to the other.
   expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual(["ui.hex(`#${mixed.ma", "ui.hex(color), ui.h"]);
@@ -4348,11 +4357,11 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "4275bc5051db02e8df02609b1416b53c3cfd1dc9c7e3e034681ba1bba66fc63a";
+const HASH = "8c86f96288430bd807bc59f4e85ae648975b9f7f1db732f31d4c7a63882abbb9";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
-  expect(files).toEqual(["icons", "icons/go.svg", "init.js", "plugin.toml"]);
+  expect(files).toEqual(["icons", "icons/go.svg", "init.js", "plugin.toml", "secret.js"]);
   const hash = createHash("sha256");
   for (const file of files.slice(1)) hash.update(readFileSync(path.join(PART, file), "utf8"));
   expect(hash.digest("hex")).toBe(HASH);

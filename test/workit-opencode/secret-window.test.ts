@@ -1,0 +1,157 @@
+// The hidden field's part of the window in OpenCode Desktop (gui-experimental/secret.js).
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { compileFunction } from "node:vm";
+
+const FILE = path.join(
+  import.meta.dir,
+  "../../packages/workit-opencode/gui-experimental/secret.js",
+);
+type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
+const WORDS = {
+  name: "npm login code",
+  asker: "who",
+  why: "why",
+  only: "only",
+  command: ["npm publish", "echo done"],
+  place: "place",
+  placeholder: "type",
+  promise: "promise",
+  decline: "No",
+  run: "Yes",
+};
+
+/** A window that shows `routed`, on a server here or elsewhere. */
+const open = ({ routed = "ses_a", local = true } = {}) => {
+  const listeners: Record<string, (event: object) => unknown> = {};
+  const calls: [string, Record<string, unknown>][] = [];
+  const editors: { text: string }[] = [];
+  let spec: { render: (view: object) => Node | null; onDismiss: () => void };
+  let shown = false;
+  const services: Record<string, object> = {
+    Server: {
+      IsLocal: () => local,
+      OnEvent: (type: string) => ({
+        Connect: (fn: (event: object) => unknown) => void (listeners[type] = fn),
+      }),
+      RpcAsync: async (_id: string, method: string, input: Record<string, unknown>) => {
+        calls.push([method, input]);
+        const output = method === "take" ? (input.local ? { key: "k", words: WORDS } : {}) : {};
+        return { ok: true, json: { output } };
+      },
+    },
+    Dialog: { Open: () => void (shown = true), Close: () => void (shown = false) },
+    Sessions: { Routed: () => ({ id: routed }) },
+  };
+  const node =
+    (kind: string) =>
+    (props = {}, children: Node[] = []): Node => ({ kind, props, children });
+  const ui = {
+    ...Object.fromEntries(
+      ["row", "col", "box", "field", "button"].map((kind) => [kind, node(kind)]),
+    ),
+    text: (text: string, props = {}): Node => ({ kind: "text", props, children: [], text }),
+  };
+  const module = { exports: {} as (ctx: object) => void };
+  compileFunction(readFileSync(FILE, "utf8"), ["require", "module", "task"])(() => ui, module, {
+    defer: (fn: () => void) => fn(),
+  });
+  module.exports({
+    GetService: (name: string) => services[name],
+    CreateSignal: () => ({ Fire: () => {}, Version: () => 0 }),
+    CreateEditor: () => {
+      const editor = { text: "" };
+      editors.push(editor);
+      return {
+        Text: () => editor.text,
+        SetText: (text: string) => void (editor.text = text),
+        Version: () => 0,
+        Focus: () => {},
+      };
+    },
+    AddDialog: (given: typeof spec) => void (spec = given),
+  });
+  const view = {
+    Memo: (_k: string, _v: string, build: () => Node) => build(),
+    Handler: (fn: unknown) => fn,
+  };
+  const all = (at: Node | null): Node[] => (at ? [at, ...at.children.flatMap(all)] : []);
+  return {
+    calls,
+    editors,
+    dismiss: () => spec.onDismiss(),
+    nodes: () => (shown ? all(spec.render(view)) : []),
+    asked: (id: string, anywhere = false) =>
+      listeners["rpc.workit-secret.asked"]({ data: { id, sessions: ["ses_a"], anywhere } }),
+    over: (id: string) => listeners["rpc.workit-secret.over"]({ data: { id } }),
+  };
+};
+const press = (host: ReturnType<typeof open>, key: string) =>
+  host
+    .nodes()
+    .find(({ props }) => props.key === key)!
+    .props.onPress();
+const answers = (host: ReturnType<typeof open>) =>
+  host.calls.filter(([method]) => method === "answer").map(([, input]) => input);
+
+test("Given a question of the session on the screen, Then the field is hidden, and Run it sends what was typed once and forgets it", async () => {
+  const host = open();
+  await host.asked("q1");
+  const field = host.nodes().find(({ kind }) => kind === "field")!;
+  expect(field.props.secure).toBe(true);
+  expect(host.nodes().flatMap(({ text }) => text ?? [])).toEqual(
+    expect.arrayContaining(["npm publish", "echo done", "who", "why"]),
+  );
+  press(host, "run");
+  expect(answers(host)).toEqual([]);
+  host.editors[0].text = "made-up";
+  press(host, "run");
+  expect(answers(host)).toEqual([{ id: "q1", key: "k", value: "made-up" }]);
+  expect(host.editors[0].text).toBe("");
+  expect(host.nodes()).toEqual([]);
+});
+
+test("Given Decline or Escape, Then an answer without a value goes, also when something was typed", async () => {
+  const host = open();
+  for (const [id, act] of [
+    ["q1", () => press(host, "decline")],
+    ["q2", () => host.dismiss()],
+  ] as const) {
+    await host.asked(id);
+    host.editors.at(-1)!.text = "made-up";
+    act();
+  }
+  expect(answers(host)).toEqual([
+    { id: "q1", key: "k" },
+    { id: "q2", key: "k" },
+  ]);
+});
+
+test("Given a question of another session, or a second one, Then this window leaves it, until any window may take it", async () => {
+  const host = open({ routed: "ses_b" });
+  await host.asked("q1");
+  expect(host.calls).toEqual([]);
+  await host.asked("q1", true);
+  await host.asked("q2", true);
+  expect(host.calls).toEqual([["take", { id: "q1", local: true }]]);
+});
+
+test("Given a question that is over, Then the field closes and what was typed is gone; another one's end changes nothing", async () => {
+  const host = open();
+  await host.asked("q1");
+  host.editors[0].text = "made-up";
+  host.over("q0");
+  expect(host.nodes()).not.toEqual([]);
+  host.over("q1");
+  expect(host.nodes()).toEqual([]);
+  expect(host.editors[0].text).toBe("");
+  expect(answers(host)).toEqual([]);
+});
+
+test("Given a server on another machine, Then no field opens", async () => {
+  const host = open({ local: false });
+  await host.asked("q1");
+  expect(host.calls).toEqual([["take", { id: "q1", local: false }]]);
+  expect(host.nodes()).toEqual([]);
+});

@@ -85,16 +85,20 @@ On by default: it opens only when an agent asks, and what it replaces is a passw
 
 A conversation is not in the browser, so the page needs no plugin and no approval. The browser is a second program that sees the value: where the host has a field, that one is used.
 
-### Two approvals in OpenCode Desktop, or one
+### One approval in OpenCode Desktop
 
-The app asks the person to enable a window part, and asks again after any change of its files. Seen: the field as a **part of its own** (`gui-secret/`, id `workit-secret`) has its own approval. After a change in it the app asked for the field alone, and the panel stayed enabled. So neither change disturbs the other. It asks for `server-rpc`, as the panel does.
+The app asks the person to enable a window part, and again after any change of its files. The field is a file of the panel's part (`gui-experimental/secret.js`), so one yes covers both.
 
-One npm package can name only one window part (`./gui-experimental`). The prototype is loaded by its folder. To ship it there are two ways:
+Tried in OpenCode Desktop 2.6.7 with made-up packages: a package brings one window part. A list in `./gui-experimental` loads its first entry only; a second `plugin.toml` in a folder below it, and other export names, are ignored. A second part would need a package of its own or a second entry in the person's configuration, and has its own approval: after a change in it the app asked for it alone.
 
-- **A package of its own**, `@workit-dev/opencode-secret`, that holds the window part and nothing else. `workit upgrade` adds it to the host's plugins. Recommended.
-- In the panel's folder. One card less at the first start, but every change of one asks for both.
+So for a person who already has the panel:
 
-The part holds no words and no rules, as the panel does, so that it changes seldom. Without it, or when the person does not enable it, the page comes after 3 s.
+| | First time | Later, for each release that changes |
+| --- | --- | --- |
+| A file of the panel's part | 1 question (0 when the panel changes in that release anyway) | the panel, the field or both: 1 |
+| A part of its own | 1 question more | the panel or the field: 1, both: 2 |
+
+The one part never asks more often. Its cost: who says "Not now" to the panel has no field either, and gets the page in the browser after 3 s. The field holds no words and no rules, so that it changes seldom.
 
 ## The prototype
 
@@ -104,7 +108,7 @@ The part holds no words and no rules, as the panel does, so that it changes seld
 | Refusals, the run, the mask | `packages/workit-core/src/secret/run.ts` |
 | The page, the browser | `packages/workit-core/src/secret/page.ts`, `browser.ts` |
 | The tool and its RPC | `packages/workit-opencode/src/v2/secret.ts`, `src/secret-rpc.ts` |
-| The field in Desktop, in the terminal | `packages/workit-opencode/gui-secret/`, `src/tui/secret.ts` |
+| The field in Desktop, in the terminal | `packages/workit-opencode/gui-experimental/secret.js`, `src/tui/secret.ts` |
 | The verb | `packages/workit-cli/src/verbs/secret.ts` |
 
 Tried in an isolated profile with a scripted provider and a random value that only the test's own process knew, typed as key events. The command read it from stdin, printed it as it is and in Base64, and printed its hash to prove that it was the right one:
@@ -147,7 +151,6 @@ Read at commit `865f3e1fb` of [pingdotgg/t3code](https://github.com/pingdotgg/t3
 
 | Choice | Recommendation |
 | --- | --- |
-| How the field ships in Desktop | A package of its own: one more card once, and never again because of the panel |
 | MCP URL mode in Claude Code in place of opening the browser ourselves | Later: it adds a question, but it also works where the browser is not on the machine of the agent |
 | A prompt without echo in a second terminal of the person (`workit secret answer`) for SSH | Later, when somebody needs it |
 

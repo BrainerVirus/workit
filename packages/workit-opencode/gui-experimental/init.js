@@ -6,6 +6,7 @@
 // formatter touches this file.
 const plugin = require("@opencode/plugin");
 const kit = require("@opencode/ui");
+const secretField = require("./secret.js");
 
 // What has a key gets a fade of the app's own when it comes, with reduced motion too,
 // so a new tab was unreadable at first: here nothing moves unless it says so.
@@ -313,6 +314,7 @@ const COMMAND = {
 };
 
 module.exports = plugin.defineWindow((ctx) => {
+  secretField(ctx);
   const Server = ctx.GetService("Server");
   const Composer = ctx.GetService("Composer");
   const Store = ctx.GetService("Store");
