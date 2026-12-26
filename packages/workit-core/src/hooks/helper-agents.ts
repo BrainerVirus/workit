@@ -2,9 +2,15 @@
 // helper-failed.ts. The host's `StopFailure` names the agent and the error;
 // what it was called stands in the file beside its transcript. A new agent has
 // neither at its `SubagentStart`, so it is known by the Agent call before it.
+// One that is stopped sends nothing: the lead's `TaskStop` names it, and after
+// any other stop it is missing in what the lead's next `Stop` says is at work.
+import fs from "node:fs";
+import { stampActivity } from "../core/procs-activity";
+import { activityDir } from "../core/procs-stamp";
 import { parseWorktreeLine } from "../core/worker-binding";
 import { currentBranch } from "../git/rev";
 import { helperWaits, recordHelperFailed, takeUpHelper } from "./helper-failed";
+import { recordHelperStarted, recordHelperStopped } from "./helper-runs";
 import { agentMeta, firstPrompt, parseUsageLimit } from "./model-limit";
 import type { HookInput } from "./protocol";
 import { boundWorktree, hostIsolated } from "./worktree-confine";
@@ -15,30 +21,61 @@ const promptBranch = (prompt: unknown): string | null => {
   return worktree && currentBranch(worktree);
 };
 
-export const agentFailed = (input: HookInput, helper: string, error: string): void => {
-  // A usage limit is marked, and told at the next spawn (model-limit.ts).
-  if (!input.transcriptPath || parseUsageLimit(error)) return;
+/** What the host keeps of an agent; null for a new one, and for the host's own (a prompt suggestion, `/btw`), which nobody gave work. */
+const agentAt = (input: HookInput, helper: string) => {
+  if (!input.transcriptPath) return null;
   const file = `${input.transcriptPath.replace(/\.jsonl$/u, "")}/subagents/agent-${helper}.jsonl`;
   const title = agentMeta(file, "description");
-  // The host's own agents (a prompt suggestion, `/btw`) are no helpers: nobody gave them work.
-  if (title === null) return;
+  if (title === null) return null;
   const session = { ...input.session, agentId: helper };
   const own =
     boundWorktree({ ...input, session }) ?? (hostIsolated(input.cwd, helper) ? input.cwd : null);
-  recordHelperFailed(input.cwd, {
-    host: input.host,
-    lead: input.session.id,
-    helper,
-    title,
-    branch: own ? currentBranch(own) : promptBranch(firstPrompt(file)),
-    at: Date.now(),
-    error,
-  });
+  const branch = own ? currentBranch(own) : promptBranch(firstPrompt(file));
+  return { host: input.host, lead: input.session.id, helper, title, branch };
+};
+
+export const agentFailed = (input: HookInput, helper: string, error: string): void => {
+  // A usage limit is marked, and told at the next spawn (model-limit.ts).
+  const agent = parseUsageLimit(error) ? null : agentAt(input, helper);
+  if (agent) recordHelperFailed(input.cwd, { ...agent, at: Date.now(), error });
 };
 
 /** `SubagentStart` comes again with the same id when the lead sends an agent a message. */
-export const agentGoesOn = ({ cwd, host, session }: HookInput, helper: string): void =>
+export const agentGoesOn = (input: HookInput, helper: string): void => {
+  const { cwd, host, session } = input;
   takeUpHelper(cwd, { host, lead: session.id, helper, title: null, branch: null });
+  const agent = agentAt(input, helper);
+  if (agent) recordHelperStarted(cwd, agent);
+};
+
+export const agentStopped = (input: HookInput, helper: string): void => {
+  const agent = agentAt(input, helper);
+  if (agent) recordHelperStopped(input.cwd, agent);
+};
+
+/** The lead's turn is over and only `working` go on: whoever still says busy was stopped without a word. */
+export const agentsLeft = (input: HookInput, working: readonly string[]): void => {
+  const session = input.session.id;
+  if (!session) return;
+  const dir = activityDir(process.env, session);
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    // It has no agents.
+  }
+  for (const name of names) {
+    const agent = name.startsWith("a-") ? name.slice(2) : null;
+    if (agent === null || working.includes(agent)) continue;
+    try {
+      if (!fs.readFileSync(`${dir}/${name}`, "utf8").startsWith("busy")) continue;
+    } catch {
+      continue;
+    }
+    agentStopped(input, agent);
+    stampActivity(process.env, { session, agent, busy: false, pid: 0 });
+  }
+};
 
 /** An Agent call that Workit lets run. */
 export const agentSpawned = (

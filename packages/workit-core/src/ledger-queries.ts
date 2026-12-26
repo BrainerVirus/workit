@@ -604,6 +604,8 @@ const WORK_TYPES: ReadonlySet<string> = new Set([
   "away.ended",
   "helper.failed",
   "helper.taken_up",
+  "helper.started",
+  "helper.stopped",
 ]);
 const ASKED: ReadonlySet<string> = new Set([...ASK_TYPES, ...FACT_TYPES]);
 const NOTED: ReadonlySet<string> = new Set(NOTE_TYPES);

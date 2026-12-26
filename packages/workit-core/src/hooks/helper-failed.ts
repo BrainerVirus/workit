@@ -68,7 +68,7 @@ export const shortReason = (error: string): string => {
 
 type Place = { store: string; dir: string };
 /** Null where Workit keeps no store yet: a hook never creates one. */
-const placeOf = (cwd: string): Place | null => {
+export const placeOf = (cwd: string): Place | null => {
   const store = resolveStore(cwd);
   if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return null;
   return { store: store.dir, dir: path.join(store.dir, "hooks", "helpers-failed") };

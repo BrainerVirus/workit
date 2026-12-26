@@ -882,6 +882,22 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       panelChanges?.runEnded(lead.session, lead.agent === null);
   };
   const failedHelpers = createFailedHelpers(ctx, root, async (id) => (await rootOf(id)).id);
+  /**
+   * A server that runs as a service goes on with the helpers that its last end cut off, before a plugin
+   * hears it. The host then shows a run that began after the server; the others show their old one.
+   */
+  const lookAtResumed = async (): Promise<void> => {
+    const { data } = await ctx.session.list({ limit: 100 });
+    const serverStart = Date.now() - process.uptime() * 1000;
+    for (const { id, parentID, location, time } of data) {
+      if (!parentID || !runInProgress(time) || (time.busy ?? 0) < serverStart) continue;
+      if (!sameWorkspace(root, location.directory)) continue;
+      await stampSession(id, true);
+      const type = "session.execution.started";
+      if (await failedHelpers.onEvent({ type, data: { sessionID: id } }, Promise.resolve(false)))
+        await tellPanel(id);
+    }
+  };
   const subscription = new AbortController();
   const { signal } = subscription;
   void (async () => {
@@ -899,7 +915,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           // First: the lead may launch the next worker as soon as it hears of the death.
           const wasLimit = observeChildLimit(root, event, sessionPort, spawnNotes);
           void wasLimit.then(() => nextModel.onFailed(event));
-          void failedHelpers.onEvent(event, wasLimit);
+          const helped = failedHelpers.onEvent(event, wasLimit);
           nextModel.onEvent(event);
           try {
             await lifecycle.handleEvent(event);
@@ -909,7 +925,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           const judged = stopControl.onEvent(event);
           if (RUNS[event.type] === false && typeof data?.sessionID === "string") {
             const { sessionID } = data;
-            void judged.then(() => tellPanel(sessionID)).catch(() => undefined);
+            void Promise.all([judged, helped])
+              .then(() => tellPanel(sessionID))
+              .catch(() => undefined);
+          } else if (RUNS[event.type] && typeof data?.sessionID === "string") {
+            const { sessionID } = data;
+            void helped
+              .then((isNew) => (isNew ? tellPanel(sessionID) : undefined))
+              .catch(() => undefined);
           }
           undo.onEvent(event);
           void agreed.onEvent(event);
@@ -936,6 +959,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void breaks.resume();
   void nextModel.resume();
   requests.resume();
+  void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
     awayChanges?.close();

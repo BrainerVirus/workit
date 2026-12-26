@@ -4,7 +4,8 @@
 // ends as `session.execution.failed` long after its launch completed.
 import { QUOTA } from "@/test/shared/host-limits";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,10 +14,11 @@ import {
   exhaustionFor,
   LIMITS_FILE,
 } from "@/packages/workit-core/src/core/model-fallback";
+import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
 import { resolveStateDir } from "@/packages/workit-core/src/core/logger";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { FANOUT_TOKEN_FILE } from "@/packages/workit-core/src/hooks/worktree-confine";
-import { readLedger, summarizeRow } from "@/packages/workit-core/src/ledger";
+import { appendHookObserved, readLedger, summarizeRow } from "@/packages/workit-core/src/ledger";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { LEAD, addOrder, cleanup, standingRepo } from "@/test/workit-core/hooks/standing-fixture";
@@ -52,7 +54,7 @@ type Facts = {
   agent?: string;
   model?: typeof SONNET;
   title?: string;
-  time?: { created: number };
+  time?: { created: number; busy?: number; idle?: number };
   /** What it was launched with, where that is not PROMPT. */
   prompt?: string;
 };
@@ -94,6 +96,14 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
         time: { created: 1 },
         ...sessions[sessionID],
         location: { directory: sessions[sessionID]?.directory ?? root },
+      }),
+      list: async () => ({
+        data: Object.entries(sessions).map(([id, { directory = root, ...own }]) => ({
+          id,
+          time: { created: 1 },
+          ...own,
+          location: { directory },
+        })),
       }),
       hook: on("session"),
       context: async ({ sessionID }: { sessionID: string }) => [
@@ -351,6 +361,68 @@ test("Given helpers of one title, Then a new one takes up one failure, once, how
   await second.emit("session.execution.started", { sessionID: CHILD });
   await until("the first goes on", () => troubleIn(root).length < 2);
   expect(troubleIn(root)).toHaveLength(1);
+});
+
+test("Given two helpers at work, When one is stopped or removed, Then only the other runs and nothing failed; When it goes on, or a new server resumes it, Then it is back", async () => {
+  const { root } = standingRepo();
+  const tree = (slice: string) => {
+    const dir = path.join(root, slice);
+    const made = spawnSync("git", ["worktree", "add", "-q", "-b", `fix/${slice}`, dir], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(made.status, made.stderr).toBe(0);
+    writeFileSync(path.join(root, ".git", "worktrees", slice, FANOUT_TOKEN_FILE), "t");
+    appendHookObserved(root, {
+      type: "fanout.worktree.created",
+      branch: `fix/${slice}`,
+      slice,
+      path: dir,
+      actor: { host: "opencode", session: LEAD, agentId: null },
+    });
+    return { parentID: LEAD, title: slice, prompt: `WORKTREE: ${dir}\nGo.` };
+  };
+  const plugin = await boot(root, { ses_a: tree("sail"), ses_b: tree("hull") });
+  const now = () => {
+    const read = readCatchUp(root, {
+      session: LEAD,
+      env: process.env,
+      running: () => [],
+      stops: [],
+    });
+    if (!read.ok) throw new Error(read.error);
+    expect(read.value.trouble).toEqual([]);
+    return read.value.running.map(({ name, helper }) => `${name} ${helper}`).toSorted();
+  };
+  const both = ["hull ses_b", "sail ses_a"];
+  // The first step comes only with the model's first words, so the start alone has to do.
+  const run = (sessionID: string) => plugin.emit("session.execution.started", { sessionID });
+  await run("ses_a");
+  await run("ses_b");
+  await until("both run", () => now().join() === both.join());
+  await plugin.emit("session.execution.interrupted", { sessionID: "ses_a", reason: "user" });
+  await until("one is left", () => now().join() === "hull ses_b");
+  await run("ses_a");
+  await until("it goes on", () => now().join() === both.join());
+  // The host takes a removed session away right after it stopped it.
+  delete plugin.sessions.ses_b;
+  await plugin.emit("session.execution.interrupted", { sessionID: "ses_b", reason: "user" });
+  await plugin.emit("session.deleted", { sessionID: "ses_b" });
+  await until("the other is left", () => now().join() === "sail ses_a");
+  // Its server was killed. The next one goes on with it before a plugin is there to hear it.
+  const server = spawn("sleep", ["60"], { stdio: "ignore" });
+  const cutOff = { session: LEAD, agent: "ses_a", busy: true };
+  stampActivity(process.env, { ...cutOff, pid: server.pid! });
+  server.kill("SIGKILL");
+  await once(server, "exit");
+  expect(now()).toEqual([]);
+  const old = { ...plugin.sessions.ses_a, time: { created: 1, busy: 2 } };
+  await boot(root, { ses_a: old });
+  await Bun.sleep(50);
+  expect(now()).toEqual([]);
+  await boot(root, { ses_a: { ...old, time: { created: 1, busy: Date.now() } } });
+  await until("it is at work again", () => now().join() === "sail ses_a");
 });
 
 test("Given a stop on purpose, a usage limit, or the lead's own failure, Then no helper shows as failed", async () => {

@@ -52,6 +52,7 @@ The panel in OpenCode Desktop now moves like the app, keeps up while helpers wor
 - With `requests: silent` on OpenCode all that waits is read by itself within a few minutes, without your next message: after a failed reading, a used-up limit, a bound or a restart. A message that cannot be read is given up after three tries and no longer holds up those behind it (#1411)
 - `workit requests` takes down more of what you ask for: a wish put as a question, something that does not work, a rule for the work, a condition on a yes, and words whose typing the small model corrected, always kept as you typed them. The whole sentence is kept with the request marked in it, so a "not" or "only" in it stays with it. Most have a short title by the small model, marked as such, that names the thing (#1411)
 - The panel in OpenCode Desktop shows a new question a second or two after the agent's turn ends, also while subagents still work, and in every window; before, it stood still until the last of them was done. The same holds when an open item is closed or opened again from anywhere (#1392)
+- A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed
 
 ## [4.2.0] - 2026-12-25
 
