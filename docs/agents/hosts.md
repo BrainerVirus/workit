@@ -570,6 +570,18 @@ Hook deadline limits:
   (`deadline-class.test.ts`). The payload read is not covered: until it is
   read there is no event to classify, so an overrunning read still skips.
 
+- **Git has a budget of its own (#1412).** All the git calls of one hook
+  together get 5 s (`HOOK_GIT_MS`, `hooks/git-stopped.ts`), less when the hook
+  started late: git ends at the latest 2 s past the hard limit, so before the
+  host ends the hook. In OpenCode's own process it is 3 s for each turn of the
+  event loop (`limitGitPerTurn`), whatever calls git; only a tool call by the
+  agent has git's normal limits. A stopped call is a result of its own
+  (`git/run.ts`), never an empty answer: a guard then denies, with a retry, only
+  the sole-gate calls above and a git subcommand that may be an alias; every
+  other call runs, and one line says that nobody checked it (L: OpenCode's
+  permission event has no place for that line). A stop or session hook leaves
+  out what needs git.
+
 Hook run limits (#433):
 
 - **Runs are counted per host and native event.** The hook process records

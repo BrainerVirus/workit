@@ -2,6 +2,7 @@ import { currentBranch } from "../../git/rev";
 import { branchScope, nameLeftAt } from "../../ledger";
 import { riskRows } from "../../ledger-queries";
 import type { Judgment } from "../task-contract";
+import { unlessStopped } from "../../git/run";
 
 /** What the gates use of a judgment: a high risk raises the lane to full. */
 export type CurrentJudgment = Pick<Judgment, "riskTier">;
@@ -24,7 +25,8 @@ export function currentJudgment(cwd: string): CurrentJudgment | null {
     const row = own.findLast((item) => item.branch !== branch || Date.parse(item.at) >= left);
     if (row?.type !== "policy.judged") return null;
     return { riskTier: (row.judgment as CurrentJudgment).riskTier };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
 }

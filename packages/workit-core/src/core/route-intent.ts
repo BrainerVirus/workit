@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -10,6 +9,7 @@ import {
 } from "../hooks/raw-git";
 import type { ShellDialect } from "../hooks/shell-words";
 import { validateBranchNameFor, type BranchNamePolicyCheck } from "./branch";
+import { askGit } from "../git/run";
 
 /** A name a shell cannot settle before running (`$X`, `` `cmd` ``): never judged. */
 const UNKNOWABLE = /[$`*?[\]{}~]/u;
@@ -259,11 +259,7 @@ export const shellBranchTarget = (command: string): string | null =>
 
 /** The branch already exists in `dir`: resetting or checking it out is not a new name. */
 const localBranchExists = (dir: string, branch: string): boolean =>
-  spawnSync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], {
-    cwd: dir,
-    stdio: "ignore",
-    timeout: 5_000,
-  }).status === 0;
+  askGit(dir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
 
 /** The directory a command judged from `root` runs git in, or null when not this policy's business. */
 const judgedDir = (root: string, dir: string | null | undefined): string | null => {

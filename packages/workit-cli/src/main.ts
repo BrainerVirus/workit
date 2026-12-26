@@ -52,6 +52,7 @@ import {
   type VerbEntry,
   type VerbGroup,
 } from "./verbs/registry";
+import { gitStops, GitStopped, stoppedText, stoppedWay } from "@workit-dev/core/src/git/run";
 
 const GROUP_TITLES: Record<VerbGroup, string> = {
   setup: "Setup",
@@ -392,9 +393,37 @@ export async function main(
   const answer = exitAnswer(entry.name, verbWord);
   // A verb whose exit code is its answer ends on that stderr line under --json
   // too: stdout keeps its one JSON document.
-  if (io.json && !answer) return route(io);
+  const run = (target: Io): Promise<number> => endAtStop(target, route);
+  if (io.json && !answer) return run(io);
   const outcome = answer ?? (verbWord ? OUTCOMES[`${entry.name} ${verbWord}`] : undefined);
-  return withFailureLine(io, command, route, outcome);
+  return withFailureLine(io, command, run, () =>
+    // Stopped after a step that went through: nobody read how far it came.
+    outcome && gitStops.last() && gitStops.changed()
+      ? `${command}${verbWord ? ` ${verbWord}` : ""} was not finished`
+      : outcome,
+  );
+}
+
+/**
+ * End the verb at the first local git call that was stopped at its limit
+ * (#1412): what follows would wait again, and would advise about a repository
+ * that nobody has read.
+ */
+async function endAtStop(io: Io, run: (io: Io) => Promise<number>): Promise<number> {
+  gitStops.clear();
+  gitStops.endAtFirst(true);
+  try {
+    const code = await run(io);
+    const stop = gitStops.last();
+    // A default for "git failed" on the way answered for the stop: say what it rests on.
+    if (code !== 0 && stop) io.stderr(`workit: ${stoppedText(stop)}; ${stoppedWay()}\n`);
+    return code;
+  } catch (error) {
+    if (!(error instanceof GitStopped)) throw error;
+    return emit(io, fail("unavailable", error.message, { unblock: stoppedWay(error.changed) }));
+  } finally {
+    gitStops.endAtFirst(false);
+  }
 }
 
 /** The subcommands that send text out (or write it where it goes out later): outgoing.ts reads it first. */

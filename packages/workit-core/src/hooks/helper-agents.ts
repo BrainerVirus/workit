@@ -9,6 +9,7 @@ import { stampActivity } from "../core/procs-activity";
 import { activityDir } from "../core/procs-stamp";
 import { parseWorktreeLine } from "../core/worker-binding";
 import { currentBranch } from "../git/rev";
+import { whenAnswered } from "../git/run";
 import { helperWaits, recordHelperFailed, takeUpHelper } from "./helper-failed";
 import { recordHelperStarted, recordHelperStopped } from "./helper-runs";
 import { agentMeta, firstPrompt, parseUsageLimit } from "./model-limit";
@@ -44,7 +45,8 @@ export const agentFailed = (input: HookInput, helper: string, error: string): vo
 export const agentGoesOn = (input: HookInput, helper: string): void => {
   const { cwd, host, session } = input;
   takeUpHelper(cwd, { host, lead: session.id, helper, title: null, branch: null });
-  const agent = agentAt(input, helper);
+  // A git that hangs must not cost the helper what its start tells it.
+  const agent = whenAnswered(() => agentAt(input, helper));
   if (agent) recordHelperStarted(cwd, agent);
 };
 
@@ -72,8 +74,11 @@ export const agentsLeft = (input: HookInput, working: readonly string[]): void =
     } catch {
       continue;
     }
-    agentStopped(input, agent);
-    stampActivity(process.env, { session, agent, busy: false, pid: 0 });
+    // Where git hangs it still says busy, so the next turn's end tries again.
+    whenAnswered(() => {
+      agentStopped(input, agent);
+      stampActivity(process.env, { session, agent, busy: false, pid: 0 });
+    });
   }
 };
 

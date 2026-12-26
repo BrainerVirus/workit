@@ -5,6 +5,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { resolveStateDir } from "../core/logger";
+import { withGitBudget } from "../git/run";
 import { deniedUnjudged, LATE_DENY_REASON, type DeadlineCallKind } from "./deadline-class";
 import { dispatchHook } from "./handle";
 import type { HookDecision, HookEventKind, HookInput, HostAdapter, RenderedHook } from "./protocol";
@@ -41,6 +42,9 @@ export const HOST_HARD_LIMITS: Readonly<Record<string, number>> = {
   codex_desktop: 45_000,
   cursor: 45_000,
 };
+
+/** What git may still take past a hook's limit; every host waits at least 3 s longer than that limit. */
+const HOST_KILL_MARGIN_MS = 2_000;
 
 /** The events that judge a tool call; only these run past the soft deadline. */
 const PRE_TOOL: ReadonlySet<HookEventKind | null> = new Set(["shell.pre", "write.pre", "tool.pre"]);
@@ -317,9 +321,11 @@ export const dispatchWithin = async (
   if (budget.host !== null && typeof native === "string")
     budget.deadlineMs = hookDeadlineMs(env, budget.host, native);
   const remaining = () => budget.startedAt + budget.deadlineMs - budget.now();
+  // A hook that starts late has less for git: past the limit, HOST_KILL_MARGIN_MS is left before the host ends it.
+  const gitMs = () => Math.max(0, budget.startedAt + hardMs + HOST_KILL_MARGIN_MS - budget.now());
   const run = () =>
     within(
-      Promise.resolve().then(() => dispatch(adapter, raw, env)),
+      Promise.resolve().then(() => withGitBudget(gitMs(), () => dispatch(adapter, raw, env)).value),
       remaining(),
     );
   if (remaining() > 0) {

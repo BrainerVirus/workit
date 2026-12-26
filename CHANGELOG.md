@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed
+- When git does not answer, on a very busy computer or with a disk that hangs, Workit says so instead of taking it for an empty repository. A command ends at the first git call that was stopped, with what to do, where `workit git branch`, `workit git commit` and `workit pr status` waited for minutes and then gave wrong advice ("not inside a git repository", "add a remote"); `workit doctor` still shows its other rows. All git calls of one hook together get 5 seconds (3 in OpenCode, which waited with it), where a stop could take a minute. A push, a merge or a git alias that Workit could not check is refused with a retry, no longer let through (#1412)
+
+## [4.3.0] - 2026-12-25
+
 The panel in OpenCode Desktop now moves like the app, keeps up while helpers work, and shows what you replied. Long texts open on a click, and so does the chat of a helper. A helper that died shows, with the reason. On OpenCode a long session now tidies up by itself at a good moment (`workit breaks --set off` ends that), and what you said you will do yourself is not asked again. After this update OpenCode asks once more to enable the panel; if it stays empty, start the app again.
 
 ![The panel in OpenCode Desktop, with made-up work: a long question folds to one line with "Show more", earlier questions unfold, and "Still open" puts one back into the list](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel-reading.webp)
@@ -52,7 +59,6 @@ The panel in OpenCode Desktop now moves like the app, keeps up while helpers wor
 - With `requests: silent` on OpenCode all that waits is read by itself within a few minutes, without your next message: after a failed reading, a used-up limit, a bound or a restart. A message that cannot be read is given up after three tries and no longer holds up those behind it (#1411)
 - `workit requests` takes down more of what you ask for: a wish put as a question, something that does not work, a rule for the work, a condition on a yes, and words whose typing the small model corrected, always kept as you typed them. The whole sentence is kept with the request marked in it, so a "not" or "only" in it stays with it. Most have a short title by the small model, marked as such, that names the thing (#1411)
 - The panel in OpenCode Desktop shows a new question a second or two after the agent's turn ends, also while subagents still work, and in every window; before, it stood still until the last of them was done. The same holds when an open item is closed or opened again from anywhere (#1392)
-- A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed
 
 ## [4.2.0] - 2026-12-25
 
@@ -2580,7 +2586,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...HEAD
+[4.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...workit-dev-v4.3.0
 [4.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...workit-dev-v4.2.0
 [4.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...workit-dev-v4.1.0
 [4.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...workit-dev-v4.0.0

@@ -3,10 +3,10 @@
 // only once the PR has been quiet for the settle window. GitLab reads
 // .gitlab-ci.yml in the head and base trees. An answer that cannot be read
 // is unknown, which callers treat as CI to wait for.
-import { spawnSync } from "node:child_process";
-import { GIT_TIMEOUTS, fetchRefs, hasCommit } from "../git/rev";
+import { fetchRefs, hasCommit } from "../git/rev";
 import { apiJson, type ForgeRunner } from "./exec";
 import type { Forge, ForgeResult } from "./types";
+import { askGit } from "../git/run";
 
 /**
  * Checks never appeared: after this grace a PR with no missing required check
@@ -52,13 +52,8 @@ function readable(cwd: string, sha: string, remotes: readonly string[]): boolean
 
 /** `.gitlab-ci.yml` in the tree of the local commit `rev`: present, absent, or null when unreadable. */
 function gitlabCiFile(cwd: string, rev: string): boolean | null {
-  const run = spawnSync("git", ["ls-tree", "--name-only", rev, "--", ".gitlab-ci.yml"], {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-  });
-  return run.status === 0 ? run.stdout.trim().length > 0 : null;
+  const run = askGit(cwd, ["ls-tree", "--name-only", rev, "--", ".gitlab-ci.yml"]);
+  return run.ok ? run.stdout.trim().length > 0 : null;
 }
 
 type ActionsRun = { id: number; name: string | null; status: string | null };

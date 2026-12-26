@@ -4,6 +4,7 @@ import { isProtectedBranch } from "../core/repo-context";
 import { listStacks } from "../stack";
 import type { ResolvedForge } from "./resolve";
 import { failure, success, type Forge, type ForgePrStatus, type ForgeResult } from "./types";
+import { unlessStopped } from "../git/run";
 
 /** A branch that already landed on another branch through its own PR/MR. */
 export type LandedBranch = {
@@ -79,7 +80,8 @@ export function shortLivedBranch(cwd: string, branch: string): boolean {
       stacks.data.some((stack) => stack.branches.some((entry) => entry.branch === branch))
     )
       return true;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return false;
   }
   const slash = branch.indexOf("/");

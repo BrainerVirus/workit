@@ -36,7 +36,7 @@
     },
     "packages/workit-claude-code": {
       "name": "@workit-dev/claude-code",
-      "version": "4.2.0",
+      "version": "4.3.0",
       "devDependencies": {
         "@workit-dev/cli": "workspace:*",
         "@workit-dev/core": "workspace:*",
@@ -44,7 +44,7 @@
     },
     "packages/workit-cli": {
       "name": "@workit-dev/cli",
-      "version": "4.2.0",
+      "version": "4.3.0",
       "bin": {
         "workit": "./dist/index.js",
       },
@@ -60,7 +60,7 @@
     },
     "packages/workit-codex": {
       "name": "@workit-dev/codex",
-      "version": "4.2.0",
+      "version": "4.3.0",
       "bin": {
         "workit-codex-hook": "./dist/workit-hook.js",
         "workit-codex-mcp": "./dist/launch-mcp.js",
@@ -72,7 +72,7 @@
     },
     "packages/workit-core": {
       "name": "@workit-dev/core",
-      "version": "4.2.0",
+      "version": "4.3.0",
       "dependencies": {
         "@openclaw/fs-safe": "0.29.0",
         "zod": "4.6.7",
@@ -80,7 +80,7 @@
     },
     "packages/workit-mcp": {
       "name": "@workit-dev/mcp",
-      "version": "4.2.0",
+      "version": "4.3.0",
       "bin": {
         "workit-mcp": "./dist/index.js",
       },
@@ -92,7 +92,7 @@
     },
     "packages/workit-opencode": {
       "name": "@workit-dev/opencode",
-      "version": "4.2.0",
+      "version": "4.3.0",
       "devDependencies": {
         "@opencode/plugin": "2.5.0",
         "@workit-dev/core": "workspace:*",

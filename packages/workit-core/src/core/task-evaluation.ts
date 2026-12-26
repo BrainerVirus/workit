@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
   candidateDigest,
@@ -22,6 +21,7 @@ import {
   type WorkspaceRecord,
 } from "./task-contract";
 import { worktreeSignal, worktreeTree } from "../git/rev";
+import { askGit } from "../git/run";
 
 export type CandidateEnvironment =
   | readonly (string | { name: string; value?: string | null })[]
@@ -78,16 +78,9 @@ const compareCodeUnits = (left: string, right: string): number => {
 
 type Inventory = { paths: string[]; uncertain: boolean; git: boolean };
 const gitPaths = (root: string): Inventory => {
-  const result = spawnSync(
-    "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    {
-      cwd: root,
-      encoding: "buffer",
-    },
-  );
-  if (result.status !== 0) {
-    const stderr = result.stderr?.toString("utf8") ?? "";
+  const result = askGit(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+  if (!result.ok) {
+    const stderr = result.stderr;
     return {
       paths: [],
       uncertain: !/not a git repository/i.test(stderr),
@@ -96,23 +89,17 @@ const gitPaths = (root: string): Inventory => {
   }
   const paths = result.stdout
     ? result.stdout
-        .toString("utf8")
         .split("\0")
         .filter(Boolean)
         .map((item) => item.split(path.sep).join("/"))
     : [];
-  const stagedDeleted = spawnSync(
-    "git",
-    ["diff", "--cached", "--name-only", "--diff-filter=D", "-z"],
-    { cwd: root, encoding: "buffer" },
-  );
-  if (stagedDeleted.status !== 0) {
-    const stderr = stagedDeleted.stderr?.toString("utf8") ?? "";
+  const stagedDeleted = askGit(root, ["diff", "--cached", "--name-only", "--diff-filter=D", "-z"]);
+  if (!stagedDeleted.ok) {
+    const stderr = stagedDeleted.stderr;
     if (!/not a git repository/i.test(stderr)) return { paths, uncertain: true, git: true };
   } else if (stagedDeleted.stdout) {
     paths.push(
       ...stagedDeleted.stdout
-        .toString("utf8")
         .split("\0")
         .filter(Boolean)
         .map((item) => item.split(path.sep).join("/")),
@@ -264,7 +251,7 @@ export function captureCandidate(
     .toSorted((left, right) => compareCodeUnits(left.name, right.name))
     .map(({ name, value }) => ({ name, value, refs: [] }));
   if (values.some(({ value }) => value === null)) completeness = "uncertain";
-  const headResult = spawnSync("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
+  const headResult = askGit(checkout, ["rev-parse", "HEAD"]);
   if (headResult.status !== 0 && !/not a git repository/i.test(headResult.stderr ?? ""))
     completeness = "uncertain";
   const head = headResult.status === 0 ? headResult.stdout.trim() : null;

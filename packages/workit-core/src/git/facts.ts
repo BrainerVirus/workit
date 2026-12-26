@@ -11,9 +11,9 @@
 // git dir (removed, or re-added as a new worktree) is dropped. HEAD,
 // branches and other refs are never cached here: they move during a call, and
 // a stale HEAD would mis-key a SHA-keyed verdict.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { askGit } from "./run";
 
 /** Absolute paths as git prints them with --path-format=absolute; `top` is null in a bare repository or a git dir. */
 export type GitDirs = { top: string | null; gitDir: string; commonDir: string };
@@ -21,15 +21,9 @@ export type GitDirs = { top: string | null; gitDir: string; commonDir: string };
 const cache = new Map<string, GitDirs>();
 
 const revParse = (cwd: string, args: string[]): string[] | null => {
-  const run = spawnSync("git", ["rev-parse", "--path-format=absolute", ...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: 20_000,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  });
-  if (run.status !== 0) return null;
-  const lines = (run.stdout ?? "").split(/\r?\n/u).filter(Boolean);
+  const run = askGit(cwd, ["rev-parse", "--path-format=absolute", ...args]);
+  if (!run.ok) return null;
+  const lines = run.stdout.split(/\r?\n/u).filter(Boolean);
   return lines.length === args.length ? lines : null;
 };
 
@@ -109,14 +103,8 @@ export function withinCall<T>(fn: () => T): T {
 export function originUrl(cwd: string): string | null {
   const key = path.resolve(cwd);
   if (callReads?.has(key)) return callReads.get(key) ?? null;
-  const run = spawnSync("git", ["remote", "get-url", "origin"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 20_000,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  });
-  const url = run.status === 0 ? (run.stdout ?? "").trim() || null : null;
+  const run = askGit(cwd, ["remote", "get-url", "origin"]);
+  const url = run.ok ? run.stdout.trim() || null : null;
   callReads?.set(key, url);
   return url;
 }

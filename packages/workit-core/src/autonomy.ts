@@ -80,6 +80,7 @@ import {
 } from "./core/workspaces";
 import { youTrackHostAllowed } from "./core/youtrack-ytrack";
 import { pushRemoteName, redactRemote } from "./git/rev";
+import { unlessStopped } from "./git/run";
 
 /**
  * The entry `cwd` resolves to: by glob, or by its origin's `remotes` claim
@@ -1129,7 +1130,8 @@ export function matchedByRemote(
         ? remoteMatchOf(cwd, entry)
         : null;
     return rule && entry ? { ...rule, workspace: entry.name } : null;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
 }
@@ -1215,6 +1217,7 @@ export function requireGrant(
   try {
     autonomy = resolveAutonomy(cwd, options.target);
   } catch (error) {
+    unlessStopped(error);
     return {
       allowed: false,
       kind,
@@ -1286,6 +1289,7 @@ export function rawGrantDenial(
   try {
     autonomy = resolveAutonomy(cwd, lazy);
   } catch (error) {
+    unlessStopped(error);
     return claimed
       ? {
           error: String(error),

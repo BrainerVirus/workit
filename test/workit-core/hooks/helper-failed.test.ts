@@ -5,10 +5,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
+import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { shortReason } from "@/packages/workit-core/src/hooks/helper-failed";
 import { appendHookObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
+import { hangGit, restoreGit } from "@/test/shared/helpers/hung-git";
 import { PLUGIN_DIR, runHook } from "@/test/workit-claude-code/plugin-helpers";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
@@ -24,6 +26,7 @@ beforeEach(() => {
   root = standingRepo().root;
 });
 afterEach(() => {
+  restoreGit();
   home.restore();
   cleanup();
 });
@@ -159,6 +162,13 @@ test("Given a helper that the person stopped, of which no hook tells, When the l
   const turnEnds = (...background_tasks: unknown[]) =>
     send(payload("stop", { last_assistant_message: "Done.", background_tasks }));
   turnEnds({ id, type: "subagent", status: "running" });
+  expect(running()).toEqual(["fix/sail"]);
+  // With a git that hangs nobody can say where it worked: the next turn's end does.
+  forgetGitDirs();
+  hangGit();
+  turnEnds();
+  restoreGit();
+  forgetGitDirs();
   expect(running()).toEqual(["fix/sail"]);
   turnEnds();
   expect([running(), trouble()]).toEqual([[], []]);

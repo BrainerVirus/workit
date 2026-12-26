@@ -35,6 +35,7 @@ import {
 } from "./raw-git";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
+import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -580,7 +581,8 @@ const gitMutationDirs = (cwd: string, command: string, dialect: ShellDialect): s
   let invocations: readonly RawInvocation[];
   try {
     invocations = gitRuns(command, dialect);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return [];
   }
   return invocations.flatMap((invocation) => {

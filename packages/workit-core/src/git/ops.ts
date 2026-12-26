@@ -23,7 +23,6 @@
 //   the tip workit last recorded, and success only when the remote tip
 //   observed afterwards equals the local SHA (`push.verified` row).
 import { messageRefusal } from "../forge/outgoing";
-import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -96,48 +95,28 @@ import {
   type HiddenUnstaged,
 } from "./hide-unstaged";
 import { lastPushedHead, publishedTag } from "../ledger-queries";
+import { askGit, gitStep, type GitStepRun, unlessStopped } from "./run";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
 const PUSH_TIMEOUT_MS = 120_000;
 
-type Run = {
-  ok: boolean;
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  signal?: NodeJS.Signals | null;
-};
+type Run = GitStepRun;
 
 export const git = (
   cwd: string,
   args: string[],
   options: { timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string } = {},
-): Run => {
-  const result = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
+): Run =>
+  gitStep(cwd, args, {
+    ...options,
     env: { ...(options.env ?? process.env), GIT_TERMINAL_PROMPT: "0" },
     maxBuffer: 64 * 1024 * 1024,
-    timeout: options.timeoutMs ?? GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-    ...(options.input === undefined
-      ? { stdio: ["ignore", "pipe", "pipe"] as const }
-      : { input: options.input, stdio: ["pipe", "pipe", "pipe"] as const }),
   });
-  return {
-    ok: result.status === 0,
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-    signal: result.signal,
-  };
-};
 
 /** The last meaningful lines of git's stderr, redacted, for an error message. */
 export const gitError = (
-  run: { stderr: string; stdout?: string; signal?: NodeJS.Signals | null },
+  run: Pick<Run, "stderr"> & Partial<Pick<Run, "stdout" | "signal" | "timedOut" | "error">>,
   max = 3,
 ): string => {
   const lines = redactText(`${run.stderr}\n${run.stdout ?? ""}`)
@@ -146,9 +125,10 @@ export const gitError = (
     .filter((value) => value && !value.startsWith("hint:"));
   // Past a stale lock git prints advice; the line that names the file is what helps.
   const lock = lines.find((line) => /\.lock': File exists/u.test(line));
+  const said = (lock ?? lines.slice(-max).join(" / ")).slice(0, 400);
+  if (run.timedOut && run.error) return said ? `${run.error}; it had printed: ${said}` : run.error;
   return (
-    (lock ?? lines.slice(-max).join(" / ")).slice(0, 400) ||
-    (run.signal ? `git was killed by ${run.signal} (timed out) and printed nothing` : "git failed")
+    said || (run.signal ? `git was killed by ${run.signal} and printed nothing` : "git failed")
   );
 };
 
@@ -161,7 +141,7 @@ export const gitError = (
 export const recoverFailedSwitch = (
   cwd: string,
   name: string,
-  run: Run,
+  run: Pick<Run, "signal">,
   before: { existed: boolean; baseSha: string },
 ): string[] => {
   const notes: string[] = [];
@@ -226,7 +206,7 @@ const OUTPUT_LINE_CHARS = 1000;
  * a failing lint hook's errors reach the agent. Long output keeps the first
  * and last OUTPUT_LINES / 2 lines.
  */
-const gitOutput = (run: { stderr: string; stdout?: string }): string => {
+const gitOutput = (run: { stderr: string; stdout?: string; error?: string | null }): string => {
   const lines = redactText(`${run.stderr}\n${run.stdout ?? ""}`)
     .split(/\r?\n/u)
     .map((value) => value.trimEnd())
@@ -234,7 +214,7 @@ const gitOutput = (run: { stderr: string; stdout?: string }): string => {
     .map((value) =>
       value.length > OUTPUT_LINE_CHARS ? `${value.slice(0, OUTPUT_LINE_CHARS)}…` : value,
     );
-  if (!lines.length) return "git failed";
+  if (!lines.length) return run.error ?? "git failed";
   if (lines.length <= OUTPUT_LINES) return lines.join("\n");
   const half = OUTPUT_LINES / 2;
   return [
@@ -1313,7 +1293,7 @@ function commitInTurn(
     const fix = hookFixCommand(output);
     return failure(
       "failed",
-      `git commit failed (a hook or git refused it):\n${output}${refusal ? `\n${refusal}` : ""}${unrestored ? `\n${unrestored}` : ""}`,
+      `git commit failed (${committed.error ?? "a hook or git refused it"}):\n${output}${refusal ? `\n${refusal}` : ""}${unrestored ? `\n${unrestored}` : ""}`,
       fix ? hookFixRoute(fix) : undefined,
     );
   }
@@ -1654,14 +1634,7 @@ function unsentRefusal(
   tags: readonly string[] = [],
 ): ForgeResult<never> | null {
   const read = (args: readonly string[]) =>
-    spawnSync("git", ["-c", "i18n.logOutputEncoding=UTF-8", ...args], {
-      cwd,
-      encoding: "utf8",
-      maxBuffer: MESSAGES_MAX,
-      timeout: GIT_TIMEOUTS.network,
-      killSignal: "SIGKILL",
-      windowsHide: true,
-    });
+    askGit(cwd, ["-c", "i18n.logOutputEncoding=UTF-8", ...args], { maxBuffer: MESSAGES_MAX });
   const there = known.filter((sha) => sha !== null && resolveRef(cwd, sha) !== null) as string[];
   const log = read([
     "log",
@@ -1934,7 +1907,8 @@ function policyTagPrefix(cwd: string): unknown {
       process.env.WORKIT_PROFILE?.trim() || undefined,
     ).policy as Record<string, unknown> | undefined;
     fromPolicy = selected?.releaseTagPrefix;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     fromPolicy = undefined;
   }
   return typeof fromPolicy === "string" ? fromPolicy : workspaceReleaseTagPrefix(cwd);
@@ -1976,7 +1950,8 @@ export function releaseLinesOf(cwd: string): ReleaseLine[] {
   let raw: unknown;
   try {
     raw = resolveRuntimeReleaseTracks(cwd)?.releaseTracks;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return lines;
   }
   for (const track of readReleaseTracks(raw).tracks) {

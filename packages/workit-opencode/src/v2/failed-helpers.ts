@@ -54,7 +54,7 @@ export const createFailedHelpers = (
    * were made for. With what is known of a helper, since one that is removed cannot be asked any more.
    */
   const looked = new Map<string, { lead: string; branch: string | null } | null>();
-  /** Helpers whose start did not name a worktree yet: their first step is looked at. */
+  /** Runs whose start did not tell the worktree, or where git hung: their next step is looked at. */
   const early = new Set<string>();
   let last: Promise<boolean> = Promise.resolve(false);
 
@@ -77,7 +77,8 @@ export const createFailedHelpers = (
     if (known === undefined) {
       const child = await childAt(id);
       known = child?.isChild
-        ? { lead: await leadOf(id), branch: await branchOf(ctx, root, id) }
+        ? // Without its branch, where git hangs, the steps it had there say it.
+          { lead: await leadOf(id), branch: await branchOf(ctx, root, id).catch(() => null) }
         : null;
     }
     if (!known) return false;
@@ -114,17 +115,17 @@ export const createFailedHelpers = (
   const onRun = async (id: string, isStep: boolean): Promise<boolean> => {
     if (looked.has(id)) return false;
     // Any other step asks the host nothing.
-    if (isStep && !early.delete(id) && !helperWaits(root)) return false;
+    if (isStep && !early.has(id) && !helperWaits(root)) return false;
+    early.add(id);
     const child = await childAt(id);
     if (!child?.isChild) {
+      early.delete(id);
       looked.set(id, null);
       return false;
     }
     const known = { lead: await leadOf(id), branch: await branchOf(ctx, root, id) };
-    if (!isStep && known.branch === null) {
-      early.add(id);
-      return false;
-    }
+    if (!isStep && known.branch === null) return false;
+    early.delete(id);
     looked.set(id, known);
     const run = { host: "opencode" as const, helper: id, ...known };
     if (helperWaits(root))
