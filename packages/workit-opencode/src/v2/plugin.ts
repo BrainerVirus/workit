@@ -69,6 +69,7 @@ import {
   observeAnswer,
   observePerson,
   observeQuestion,
+  observeQuoted,
   observeSkillLoad,
   observeStart,
   observeUndo,
@@ -87,7 +88,13 @@ import {
   type SpawnNotes,
   type SwitchNotices,
 } from "./spawn-model";
-import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
+import {
+  childStillRuns,
+  createStopControl,
+  lastAssistantText,
+  newestAnswers,
+  runInProgress,
+} from "./stop";
 import { NEXT_COMMAND } from "@workit-dev/core/src/breaks-limit";
 import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
@@ -98,6 +105,7 @@ import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { GitStopped, limitGitPerTurn } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS } from "@workit-dev/core/src/hooks/git-stopped";
+import { quotesChoice, quotesIn } from "@workit-dev/core/src/hooks/needs-quoted";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
   modelKey,
@@ -459,6 +467,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const session = await sessionFacts(ctx, sessionID);
       if (!session || !sameWorkspace(root, session.directory)) return;
       observeUndo(root, session, undone);
+      if (shownPanels.turnOver(sessionID)) panelChanges?.all();
       void requests.undone(sessionID, undone.ids);
     },
   );
@@ -466,7 +475,15 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     async (sessionID) => await ctx.session.context({ sessionID }),
     async (sessionID, message) => {
       const session = await sessionFacts(ctx, sessionID);
-      if (session && sameWorkspace(root, session.directory)) observeAgreed(root, session, message);
+      if (!session || !sameWorkspace(root, session.directory)) return;
+      observeAgreed(root, session, message);
+      if (!message.text) return;
+      // Only a line of a choice ("- A: …") needs the answer that it stands in.
+      const answers = quotesChoice(quotesIn(message.text, message.metadata))
+        ? newestAnswers(await ctx.session.context({ sessionID }).catch(() => []))
+        : [];
+      const quoted = observeQuoted(root, session, message, answers);
+      if (shownPanels.quoted(sessionID, quoted)) panelChanges?.all();
     },
   );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
@@ -518,6 +535,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           here: sessionID,
           gone: readAway(),
           memory: shownPanels.bar(sessionID, true),
+          quoted: shownPanels.quotes(sessionID),
         });
       if (overview && panel) shownPanels.sent(sessionID, overview);
       const absent =
@@ -949,8 +967,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     // Without a panel the host is asked nothing.
     const lead = panelChanges && (await familyOf(sessionID));
     const session = lead && (await sessionFacts(ctx, lead.session));
-    if (session && sameWorkspace(root, session.directory))
-      panelChanges?.runEnded(lead.session, lead.agent === null);
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    // What its turn left open waits again as before.
+    if (lead.agent === null && !session.running) shownPanels.turnOver(lead.session);
+    panelChanges?.runEnded(lead.session, lead.agent === null);
   };
   const failedHelpers = createFailedHelpers(ctx, root, async (id) => (await rootOf(id)).id);
   /**

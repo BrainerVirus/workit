@@ -89,6 +89,17 @@ const textsOf = (message: unknown): string[] => {
     .flatMap(({ type, text }) => (type === "text" && typeof text === "string" ? [text] : []));
 };
 
+/** So many of the newest messages with text are looked at for what the person quoted. */
+const QUOTED_FROM = 40;
+
+/** What the agent wrote, newest first. */
+export const newestAnswers = (messages: readonly unknown[]): string[] =>
+  messages
+    .filter((message) => record(message).type === "assistant")
+    .toReversed()
+    .flatMap((message) => textsOf(message).join("\n") || [])
+    .slice(0, QUOTED_FROM);
+
 /** The text of the last assistant message, or null. */
 export const lastAssistantText = (messages: readonly unknown[]): string | null => {
   const last = messages.findLast((message) => record(message).type === "assistant");
@@ -176,7 +187,8 @@ export const createStopControl = (root: string, port: StopPort) => {
           !session.running;
         const messages = finished ? await port.messages(sessionID) : [];
         const lastMessage = lastAssistantText(messages);
-        recordRunAsks(input(lastMessage), answersOf(messages, session.busy));
+        const ended = typeof event.created === "number" ? event.created : Date.now();
+        recordRunAsks(input(lastMessage), answersOf(messages, session.busy), ended);
         // The run a hold started: it ends freely, however it ended. While the user
         // is away it may still go on, within the bounds of `awayStop`.
         if (last.free && !(finished && readAway())) {

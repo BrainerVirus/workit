@@ -50,6 +50,7 @@ import {
   taskView,
   type OperationContext,
 } from "./task-view";
+import { settleDecided } from "../catch-up-decided";
 import { defaultLockTimeout } from "./store-lock";
 import {
   ONLY_OWN_REPORT,
@@ -871,7 +872,20 @@ export class WorkitCore {
 
   decision(request: unknown): Result<Entry<Decision>> {
     const resolved = this.implicitTask("decision", request);
-    return resolved.ok ? this.recordDecision(resolved.data) : resolved;
+    if (!resolved.ok) return resolved;
+    const recorded = this.recordDecision(resolved.data);
+    if (recorded.ok && recorded.data.data.revoked === null) {
+      const { presented, statedChoice } = recorded.data.data.binding;
+      const choice = statedChoice?.text;
+      const { actor } = this.context.caller;
+      settleDecided(
+        this.store.root,
+        actor,
+        [presented, choice],
+        choice ?? recorded.data.data.response,
+      );
+    }
+    return recorded;
   }
 
   /**
