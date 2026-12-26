@@ -58,7 +58,14 @@ export type GitOptions = {
 };
 
 /** The signals of a program that crashed, not of one that somebody ended. */
-const CRASHES: ReadonlySet<string | null> = new Set(["SIGABRT", "SIGSEGV", "SIGBUS"]);
+const CRASHES: ReadonlySet<string | null> = new Set([
+  "SIGABRT",
+  "SIGSEGV",
+  "SIGBUS",
+  "SIGTRAP",
+  "SIGILL",
+  "SIGFPE",
+]);
 
 /** Tests swap these to count time instead of spending it. */
 export const gitSeam = {
