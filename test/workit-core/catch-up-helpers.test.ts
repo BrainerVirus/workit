@@ -16,6 +16,7 @@ afterAll(() => rmSync(STATE, { recursive: true, force: true }));
 const env = { WORKIT_STATE_DIR: STATE };
 const LEAD = "ses_lead";
 const BRANCHES = ["fix/a", "fix/b"];
+const BEGAN = 1_800_000_000_000;
 /** No system has a process with this id. */
 const GONE = 2 ** 31 - 2;
 const ALIVE = `${process.pid} ${processStartOf(process.pid) ?? "-"}`;
@@ -39,7 +40,8 @@ type Model = {
   id: string;
   /** The branch of its WORKTREE line. */
   home: string | null;
-  state: "new" | "works" | "stopped" | "killed" | "done";
+  /** `silent`: stopped, and no hook told of it. */
+  state: "new" | "works" | "stopped" | "killed" | "done" | "silent";
   /** When it last was on each branch. */
   touched: Map<string, number>;
   last: string | null;
@@ -60,7 +62,7 @@ const history = (seed: number) => {
   const stateDir = path.dirname(activityFile(env, LEAD, "x"));
   rmSync(stateDir, { recursive: true, force: true });
   mkdirSync(stateDir, { recursive: true });
-  let now = 1_800_000_000_000;
+  let now = BEGAN;
   const rows: StoredRow[] = [];
   const log: string[] = [];
   const row = (type: string, branch: string | null, session: string, more = {}) =>
@@ -138,6 +140,22 @@ const history = (seed: number) => {
       now += QUIET_MS + Math.floor(random() * 14 * HOUR);
       return true;
     },
+    esc: (helper) => {
+      if (helper.state !== "works" || !helper.hasSign) return false;
+      helper.state = "silent";
+      return true;
+    },
+    // The end of a turn, also in the session after a /clear, names who still works.
+    turn: () => {
+      for (const helper of helpers)
+        if (helper.state === "silent" && helper.hasSign) {
+          helper.state = "stopped";
+          end(helper);
+          life("helper.stopped", helper);
+          stamp(helper, "idle - -");
+        } else if (helper.state === "works" && helper.hasSign) stamp(helper, `busy ${ALIVE}`);
+      return true;
+    },
     stop: (helper) => {
       if (helper.state !== "works") return false;
       helper.state = "stopped";
@@ -203,6 +221,8 @@ const history = (seed: number) => {
       "step",
       "step",
       "long",
+      "esc",
+      "turn",
       "stop",
       "stop",
       "done",
@@ -215,13 +235,15 @@ const history = (seed: number) => {
     if (!ops[name](helper)) continue;
     if (name === "start") startsAt.set(helper.id, at);
     log.push(
-      `${name} ${name === "lead" || name === "kill" ? "" : `${helper.id} (${helper.home})`}`,
+      `${name} ${["lead", "kill", "turn"].includes(name) ? "" : `${helper.id} (${helper.home})`}`,
     );
     const atWork = handsOn(rows, env, { now, booted: 0 });
     const isRecent = (time = 0): boolean => now - time <= QUIET_MS;
-    /** Off Linux a stamp proves its host for half a day only. */
-    const isBusy = ({ state, hasSign, signAt }: Model): boolean =>
-      state === "works" && hasSign && (process.platform === "linux" || now - signAt < 12 * HOUR);
+    /** Half a day after its last sign of life nobody believes a busy stamp. */
+    const isBelieved = ({ signAt, touched }: Model): boolean =>
+      now - Math.max(signAt, ...touched.values()) <= 12 * HOUR;
+    const isBusy = (each: Model): boolean =>
+      each.state === "works" && each.hasSign && isBelieved(each);
     for (const branch of BRANCHES) {
       const shows = isRecent(atWork(branch).last);
       const there = helpers.filter(({ touched }) => touched.has(branch));
@@ -232,6 +254,8 @@ const history = (seed: number) => {
           (each.state === "works" && each.isTold && isRecent(each.touched.get(branch))),
       );
       if (isRecent(leads.get(branch)) || isAtWork) expect(shows, `must show: ${where}`).toBe(true);
+      if (!isRecent(leads.get(branch)) && !isRecent(BEGAN) && !there.some(isBelieved))
+        expect(shows, `must not show for ever: ${where}`).toBe(false);
       const isOver = there.every(
         ({ state, hasSign, hasTail, at: last }) =>
           (state === "stopped" && (hasSign || !hasTail)) ||
@@ -252,15 +276,15 @@ test(`Given ${SEEDS} random histories of helpers and their lead, Then what runs 
   for (let seed = 1; seed <= SEEDS; seed += 1) history(seed);
 });
 
-test("Given a helper 13 hours in one command, Then it is at work while its host lives; where the stamp cannot prove that host, for half a day, not through a restart, and not without a process", () => {
+test("Given a helper hours in one command, Then it is at work while its host lives, until half a day after its last step or stamp, not through a restart, and not without a process", () => {
   const now = 1_800_000_000_000;
   const branch = BRANCHES[0];
   const actor = { host: "opencode", session: LEAD, agentId: "ses_1" };
-  const at = new Date(now - 13 * HOUR).toISOString();
-  const rows = [{ id: "0", at, type: "helper.started", helper: "ses_1", branch, actor }];
   const file = activityFile(env, LEAD, "ses_1");
   mkdirSync(path.dirname(file), { recursive: true });
-  const shows = (host: string, hours: number, booted = 0): boolean => {
+  const shows = (host: string, hours: number, { booted = 0, step = 20 } = {}): boolean => {
+    const at = new Date(now - step * HOUR).toISOString();
+    const rows = [{ id: "0", at, type: "helper.started", helper: "ses_1", branch, actor }];
     writeFileSync(file, `busy ${host} ${now - hours * HOUR}\n`);
     const { last } = handsOn(rows as unknown as StoredRow[], env, { now, booted })(branch);
     return now - last <= QUIET_MS;
@@ -268,7 +292,10 @@ test("Given a helper 13 hours in one command, Then it is at work while its host 
   const { platform } = process;
   try {
     if (platform === "linux") {
-      expect(shows(ALIVE, 13)).toBe(true);
+      expect(shows(ALIVE, 11)).toBe(true);
+      expect(shows(ALIVE, 13)).toBe(false);
+      // It goes on step by step, and its host stamped it once.
+      expect(shows(ALIVE, 13, { step: 2 })).toBe(true);
       expect(shows(`${process.pid} 1`, 1)).toBe(false);
     }
     for (const value of ["darwin", "win32"]) {
@@ -276,7 +303,7 @@ test("Given a helper 13 hours in one command, Then it is at work while its host 
       const bare = `${process.pid} -`;
       expect(shows(bare, 11)).toBe(true);
       expect(shows(bare, 13)).toBe(false);
-      expect(shows(bare, 11, now - 10 * HOUR)).toBe(false);
+      expect(shows(bare, 11, { booted: now - 10 * HOUR })).toBe(false);
       expect(shows(`${GONE} -`, 1)).toBe(false);
       // Claude Code there: no process is named, so nothing says that it lives.
       expect(shows("- -", 1)).toBe(false);

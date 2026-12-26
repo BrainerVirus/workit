@@ -54,8 +54,6 @@ type Sign = {
   pid: number | null;
   /** When its host last said so (epoch ms). */
   at: number;
-  /** That process is alive, and its start time says that it is the same one. */
-  isProven: boolean;
 };
 
 const isAlive = (pid: number, start: string): boolean => {
@@ -76,12 +74,7 @@ export const signOf = (env: NodeJS.ProcessEnv, lead: string, agent: string): Sig
     if (!state) return null;
     const pid = host === "-" ? null : Number(host);
     const isLost = state === "busy" && pid !== null && !isAlive(pid, start);
-    return {
-      state: isLost ? "lost" : (state as "busy" | "idle"),
-      pid,
-      at: Number(at),
-      isProven: !isLost && pid !== null && process.platform === "linux",
-    };
+    return { state: isLost ? "lost" : (state as "busy" | "idle"), pid, at: Number(at) };
   } catch {
     return null;
   }
@@ -90,8 +83,11 @@ export const signOf = (env: NodeJS.ProcessEnv, lead: string, agent: string): Sig
 /** What a stopped command still writes comes within this time. */
 const TAIL_MS = 5_000;
 
-/** A pid without a proof may belong to another process by now: so long, a night's run, it is believed. */
-const UNPROVEN_MS = 12 * 60 * 60_000;
+/**
+ * So long after its last sign of life, a night's run, a busy helper is believed:
+ * no hook may have told that it was stopped, or its pid is another process by now.
+ */
+const BUSY_MS = 12 * 60 * 60_000;
 
 type Step = {
   branch: string;
@@ -110,8 +106,8 @@ type Helper = {
 
 /**
  * When somebody last was at work on each branch, and which helper was the
- * newest. One that is busy in a live host is at work `now`, however long its
- * command takes. Work that still runs never vanishes: a stop ends the steps of the
+ * newest. One that is busy in a live host is at work `now`, also in a command of
+ * hours. Work that still runs never vanishes: a stop ends the steps of the
  * helper that was stopped, what the lead noted for it on the branch it was on,
  * and those of a helper that its host says was done there by then. Never a
  * lead's own work, nor a helper of which nothing is known. In doubt it shows.
@@ -183,8 +179,8 @@ export const handsOn = (
     signs.set(id, sign);
     if (sign?.state === "lost") end(placeOf(helper), Math.max(sign.at, helper.steps.at(-1)!.at));
   }
-  const isInHost = ({ pid, at, isProven }: Sign): boolean =>
-    isProven || (pid !== null && at > booted && now - at <= UNPROVEN_MS);
+  const isInHost = (sign: Sign, step: number): boolean =>
+    sign.pid !== null && sign.at > booted && now - Math.max(sign.at, step) <= BUSY_MS;
   return (branch) => {
     const over = ended.get(branch) ?? 0;
     /** `isNow`: whatever its newest sign, it is at work. */
@@ -201,7 +197,7 @@ export const handsOn = (
         found.push({
           helper: id,
           at: Math.max(sign.at, own.at(-1)!.at),
-          isNow: isInHost(sign),
+          isNow: isInHost(sign, steps.at(-1)!.at),
         });
         continue;
       }
