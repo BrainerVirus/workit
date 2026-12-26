@@ -27,7 +27,12 @@ fn run_prefilter(args: &[&str], stdin_bytes: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin_bytes).unwrap();
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(error) = stdin.write_all(stdin_bytes)
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        panic!("write stdin failed: {error}");
+    }
     child.wait_with_output().unwrap()
 }
 
