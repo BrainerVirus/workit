@@ -366,7 +366,7 @@ const configFileSchema = z
       ])
       .optional()
       .describe(
-        "What happens in a long OpenCode session at a good moment to compact it: ask (default) shows one line, auto compacts it, off does nothing. Set with `workit breaks --set`.",
+        "What happens in a long OpenCode session at a good moment to compact it: auto (default) compacts it, ask shows one line, off does nothing. Set with `workit breaks --set`.",
       ),
     breaksSetAt: z
       .string()

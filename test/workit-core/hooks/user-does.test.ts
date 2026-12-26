@@ -22,7 +22,13 @@ import { exactIn, sharedExact } from "@/packages/workit-core/src/hooks/needs-cod
 import { twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
 import { leaveToPerson } from "@/packages/workit-core/src/hooks/needs-you";
-import { readAsks, reopenAsk, settleAsk, shortId } from "@/packages/workit-core/src/needs-you";
+import {
+  laterRow,
+  readAsks,
+  reopenAsk,
+  settleAsk,
+  shortId,
+} from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -375,6 +381,36 @@ test("Given damaged data in any field that the recap reads, Then what does not c
   expect(recap("compacted", broken, null, compacted)).toMatch(
     /\nrunning:\n {2}left out, Workit could not write it/,
   );
+});
+
+test("Given an item that came back for its day, When the person says Later, Then it comes back the next day, and taken back it has its day still; one without a day stays away", () => {
+  const session = sessionOf("claude-code");
+  const [now, day] = [new Date().setHours(18, 0, 0, 0), 86_400_000];
+  setSystemTime(now);
+  const upload = "Upload the signed form";
+  session.answers(list(LOGIN, upload));
+  session.writes();
+  leaveToPerson(session.cwd, session.actor, session.find(upload), now + 5 * day);
+  setSystemTime(now + 4.1 * day);
+  expect(session.open()).toContain(upload);
+  const later = (text: string) => {
+    const ask = session.find(text);
+    leaveToPerson(session.cwd, session.actor, ask, null, laterRow(ask));
+  };
+  later(upload);
+  later(LOGIN);
+  expect(session.open()).toEqual([]);
+  // The next morning, not a whole day later.
+  setSystemTime(now + 4.8 * day);
+  expect(session.open()).toEqual([upload]);
+  later(upload);
+  const read = readAsks(session.cwd, null);
+  const [ask] = read.ok ? read.value.theirs.filter(({ text }) => text === upload) : [];
+  expect(ask.clicked).toBe(true);
+  reopenAsk(session.cwd, session.actor, ask);
+  expect(session.find(upload)).toMatchObject({ due: expect.any(String) });
+  setSystemTime(now + 60 * day);
+  expect(session.open()).toEqual([upload]);
 });
 
 test("Given an item with a day, When that is near, Then it comes back once and the agent hears of it; without a day it never does", () => {

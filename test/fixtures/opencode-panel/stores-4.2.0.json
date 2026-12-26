@@ -1,0 +1,1120 @@
+{
+  "open": {
+    "memory": {
+      "windows": ["window-1"],
+      "seen": ["msg_1"],
+      "open": {
+        "ses_a": {
+          "version": 2,
+          "words": {
+            "small": "Make small",
+            "open": "Open",
+            "pause": "Stop here",
+            "resume": "Go on",
+            "reply": "Reply",
+            "takeBack": "Take back",
+            "settled": "Already answered elsewhere",
+            "held": "In your message. To take it back, remove its card there",
+            "elsewhere": "In your message in another window",
+            "copy": "Copy",
+            "comment": "Add an optional comment…",
+            "attach": "Add to the message",
+            "mine": "My reply",
+            "from": "Workit",
+            "source": "the Workit catch-up"
+          },
+          "title": "You were away 1 h 40 min. The agent worked the whole time.",
+          "away": "1 h 40 min away",
+          "hosts": ["https://github.com/"],
+          "tabs": [
+            {
+              "id": "needs",
+              "name": "Needs you",
+              "count": "2",
+              "none": "Nothing needs you",
+              "items": [
+                {
+                  "id": "a1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Release 2.4.0?",
+                  "note": "yes, today",
+                  "acts": [
+                    {
+                      "label": "Agree",
+                      "say": "Agreed with the recommendation: yes, today [a1b2c3]",
+                      "card": "Agreed",
+                      "main": true
+                    }
+                  ],
+                  "quote": "Release 2.4.0?\nI recommend: yes, today"
+                },
+                {
+                  "id": "b1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Change the lab password",
+                  "note": "blocks storage · Maybe not a question for you",
+                  "quote": "Change the lab password"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "a1b2c3d4e5f6",
+                  "text": "Release 2.4.0?"
+                },
+                {
+                  "item": "b1b2c3d4e5f6",
+                  "text": "Change the lab password"
+                }
+              ]
+            },
+            {
+              "id": "requests",
+              "name": "Your requests",
+              "count": "3/5",
+              "none": "Nothing you asked for is open",
+              "items": [
+                {
+                  "id": "w2",
+                  "sign": "work",
+                  "text": "A quote with a comment",
+                  "meta": "In review"
+                },
+                {
+                  "id": "w3",
+                  "sign": "open",
+                  "text": "A table",
+                  "meta": "Not started"
+                },
+                {
+                  "id": "w1",
+                  "sign": "done",
+                  "text": "A small form",
+                  "struck": true,
+                  "meta": "Released"
+                },
+                {
+                  "id": "w4",
+                  "sign": "done",
+                  "text": "Colors",
+                  "struck": true,
+                  "meta": "Merged"
+                },
+                {
+                  "id": "w5",
+                  "sign": "done",
+                  "text": "A list",
+                  "struck": true,
+                  "meta": "Released"
+                }
+              ],
+              "first": 4,
+              "more": "Show 1 more",
+              "roll": [
+                {
+                  "text": "1 in review, 1 not started"
+                }
+              ]
+            },
+            {
+              "id": "now",
+              "name": "Now",
+              "count": "4",
+              "none": "Nothing is running",
+              "items": [
+                {
+                  "id": "r1",
+                  "sign": "run",
+                  "text": "installer: tests",
+                  "meta": "40 min"
+                },
+                {
+                  "id": "r2",
+                  "sign": "run",
+                  "text": "the chart",
+                  "meta": "4 min",
+                  "link": {
+                    "label": "#12",
+                    "url": "https://github.com/example/made-up/pull/12",
+                    "help": "Pull request 12: in review, all checks passed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "t",
+                  "sign": "bad",
+                  "text": "import",
+                  "note": "The review found a problem · nothing is running on it",
+                  "link": {
+                    "label": "#11",
+                    "url": "https://github.com/example/made-up/pull/11",
+                    "help": "Pull request 11: in review, checks failed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "n",
+                  "sign": "open",
+                  "text": "Next: 2.4.0, then the storage work"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "r1",
+                  "text": "installer: tests, 40 min"
+                },
+                {
+                  "item": "r2",
+                  "text": "the chart, 4 min"
+                },
+                {
+                  "item": "t",
+                  "text": "import. The review found a problem · nothing is running on it"
+                }
+              ]
+            },
+            {
+              "id": "news",
+              "name": "What’s new",
+              "count": "5",
+              "none": "Nothing new",
+              "items": [
+                {
+                  "id": "tag-v2.3.0",
+                  "sign": "done",
+                  "text": "2.3.0 is released",
+                  "link": {
+                    "label": "2.3.0",
+                    "url": "https://github.com/example/made-up/releases/tag/v2.3.0",
+                    "help": "Release 2.3.0. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "pr-6",
+                  "sign": "done",
+                  "text": "A table"
+                },
+                {
+                  "id": "pr-5",
+                  "sign": "done",
+                  "text": "A chart",
+                  "link": {
+                    "label": "#5",
+                    "url": "https://github.com/example/made-up/pull/5",
+                    "help": "Pull request 5: merged. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "d",
+                  "sign": "done",
+                  "text": "Kept the old name",
+                  "note": "Decided for you",
+                  "acts": [
+                    {
+                      "label": "Undo",
+                      "say": "Undo this: `git revert --no-edit abc`",
+                      "undo": true
+                    }
+                  ],
+                  "quote": "Kept the old name\nundo: git revert --no-edit abc"
+                },
+                {
+                  "id": "c1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "No work on a Friday",
+                  "note": "Noted from the conversation: rule",
+                  "acts": [
+                    {
+                      "label": "Keep as rule",
+                      "say": "Keep this as a rule."
+                    },
+                    {
+                      "label": "Drop",
+                      "say": "Drop this note: `workit catch-up --done c1b2c3`",
+                      "undo": true
+                    }
+                  ]
+                },
+                {
+                  "id": "pr-4",
+                  "sign": "done",
+                  "text": "Before"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "tag-v2.3.0",
+                  "text": "2.3.0 is released"
+                },
+                {
+                  "item": "pr-6",
+                  "text": "A table"
+                },
+                {
+                  "item": "pr-5",
+                  "text": "A chart"
+                }
+              ],
+              "first": 5,
+              "more": "Show 1 more"
+            }
+          ],
+          "id": "msg_1",
+          "since": 0
+        }
+      }
+    },
+    "saved": {}
+  },
+  "agreed": {
+    "memory": {
+      "windows": ["window-1"],
+      "seen": ["msg_1"],
+      "open": {
+        "ses_a": {
+          "version": 2,
+          "words": {
+            "small": "Make small",
+            "open": "Open",
+            "pause": "Stop here",
+            "resume": "Go on",
+            "reply": "Reply",
+            "takeBack": "Take back",
+            "settled": "Already answered elsewhere",
+            "held": "In your message. To take it back, remove its card there",
+            "elsewhere": "In your message in another window",
+            "copy": "Copy",
+            "comment": "Add an optional comment…",
+            "attach": "Add to the message",
+            "mine": "My reply",
+            "from": "Workit",
+            "source": "the Workit catch-up"
+          },
+          "title": "You were away 1 h 40 min. The agent worked the whole time.",
+          "away": "1 h 40 min away",
+          "hosts": ["https://github.com/"],
+          "tabs": [
+            {
+              "id": "needs",
+              "name": "Needs you",
+              "count": "2",
+              "none": "Nothing needs you",
+              "items": [
+                {
+                  "id": "a1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Release 2.4.0?",
+                  "note": "yes, today",
+                  "acts": [
+                    {
+                      "label": "Agree",
+                      "say": "Agreed with the recommendation: yes, today [a1b2c3]",
+                      "card": "Agreed",
+                      "main": true
+                    }
+                  ],
+                  "quote": "Release 2.4.0?\nI recommend: yes, today"
+                },
+                {
+                  "id": "b1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Change the lab password",
+                  "note": "blocks storage · Maybe not a question for you",
+                  "quote": "Change the lab password"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "a1b2c3d4e5f6",
+                  "text": "Release 2.4.0?"
+                },
+                {
+                  "item": "b1b2c3d4e5f6",
+                  "text": "Change the lab password"
+                }
+              ]
+            },
+            {
+              "id": "requests",
+              "name": "Your requests",
+              "count": "3/5",
+              "none": "Nothing you asked for is open",
+              "items": [
+                {
+                  "id": "w2",
+                  "sign": "work",
+                  "text": "A quote with a comment",
+                  "meta": "In review"
+                },
+                {
+                  "id": "w3",
+                  "sign": "open",
+                  "text": "A table",
+                  "meta": "Not started"
+                },
+                {
+                  "id": "w1",
+                  "sign": "done",
+                  "text": "A small form",
+                  "struck": true,
+                  "meta": "Released"
+                },
+                {
+                  "id": "w4",
+                  "sign": "done",
+                  "text": "Colors",
+                  "struck": true,
+                  "meta": "Merged"
+                },
+                {
+                  "id": "w5",
+                  "sign": "done",
+                  "text": "A list",
+                  "struck": true,
+                  "meta": "Released"
+                }
+              ],
+              "first": 4,
+              "more": "Show 1 more",
+              "roll": [
+                {
+                  "text": "1 in review, 1 not started"
+                }
+              ]
+            },
+            {
+              "id": "now",
+              "name": "Now",
+              "count": "4",
+              "none": "Nothing is running",
+              "items": [
+                {
+                  "id": "r1",
+                  "sign": "run",
+                  "text": "installer: tests",
+                  "meta": "40 min"
+                },
+                {
+                  "id": "r2",
+                  "sign": "run",
+                  "text": "the chart",
+                  "meta": "4 min",
+                  "link": {
+                    "label": "#12",
+                    "url": "https://github.com/example/made-up/pull/12",
+                    "help": "Pull request 12: in review, all checks passed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "t",
+                  "sign": "bad",
+                  "text": "import",
+                  "note": "The review found a problem · nothing is running on it",
+                  "link": {
+                    "label": "#11",
+                    "url": "https://github.com/example/made-up/pull/11",
+                    "help": "Pull request 11: in review, checks failed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "n",
+                  "sign": "open",
+                  "text": "Next: 2.4.0, then the storage work"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "r1",
+                  "text": "installer: tests, 40 min"
+                },
+                {
+                  "item": "r2",
+                  "text": "the chart, 4 min"
+                },
+                {
+                  "item": "t",
+                  "text": "import. The review found a problem · nothing is running on it"
+                }
+              ]
+            },
+            {
+              "id": "news",
+              "name": "What’s new",
+              "count": "5",
+              "none": "Nothing new",
+              "items": [
+                {
+                  "id": "tag-v2.3.0",
+                  "sign": "done",
+                  "text": "2.3.0 is released",
+                  "link": {
+                    "label": "2.3.0",
+                    "url": "https://github.com/example/made-up/releases/tag/v2.3.0",
+                    "help": "Release 2.3.0. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "pr-6",
+                  "sign": "done",
+                  "text": "A table"
+                },
+                {
+                  "id": "pr-5",
+                  "sign": "done",
+                  "text": "A chart",
+                  "link": {
+                    "label": "#5",
+                    "url": "https://github.com/example/made-up/pull/5",
+                    "help": "Pull request 5: merged. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "d",
+                  "sign": "done",
+                  "text": "Kept the old name",
+                  "note": "Decided for you",
+                  "acts": [
+                    {
+                      "label": "Undo",
+                      "say": "Undo this: `git revert --no-edit abc`",
+                      "undo": true
+                    }
+                  ],
+                  "quote": "Kept the old name\nundo: git revert --no-edit abc"
+                },
+                {
+                  "id": "c1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "No work on a Friday",
+                  "note": "Noted from the conversation: rule",
+                  "acts": [
+                    {
+                      "label": "Keep as rule",
+                      "say": "Keep this as a rule."
+                    },
+                    {
+                      "label": "Drop",
+                      "say": "Drop this note: `workit catch-up --done c1b2c3`",
+                      "undo": true
+                    }
+                  ]
+                },
+                {
+                  "id": "pr-4",
+                  "sign": "done",
+                  "text": "Before"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "tag-v2.3.0",
+                  "text": "2.3.0 is released"
+                },
+                {
+                  "item": "pr-6",
+                  "text": "A table"
+                },
+                {
+                  "item": "pr-5",
+                  "text": "A chart"
+                }
+              ],
+              "first": 5,
+              "more": "Show 1 more"
+            }
+          ],
+          "id": "msg_1",
+          "since": 0
+        }
+      },
+      "marked": 1
+    },
+    "saved": {
+      "given": {
+        "ses_a": {
+          "a1b2c3d4e5f6": {
+            "main": true,
+            "item": {
+              "id": "a1b2c3d4e5f6",
+              "sign": "open",
+              "text": "Release 2.4.0?",
+              "note": "yes, today",
+              "acts": [
+                {
+                  "label": "Agree",
+                  "say": "Agreed with the recommendation: yes, today [a1b2c3]",
+                  "card": "Agreed",
+                  "main": true
+                }
+              ],
+              "quote": "Release 2.4.0?\nI recommend: yes, today"
+            },
+            "tab": "needs",
+            "by": ["window-1"],
+            "at": 0
+          }
+        }
+      }
+    }
+  },
+  "small": {
+    "memory": {
+      "windows": ["window-1"],
+      "seen": ["msg_1"],
+      "open": {
+        "ses_a": {
+          "version": 2,
+          "words": {
+            "small": "Make small",
+            "open": "Open",
+            "pause": "Stop here",
+            "resume": "Go on",
+            "reply": "Reply",
+            "takeBack": "Take back",
+            "settled": "Already answered elsewhere",
+            "held": "In your message. To take it back, remove its card there",
+            "elsewhere": "In your message in another window",
+            "copy": "Copy",
+            "comment": "Add an optional comment…",
+            "attach": "Add to the message",
+            "mine": "My reply",
+            "from": "Workit",
+            "source": "the Workit catch-up"
+          },
+          "title": "You were away 1 h 40 min. The agent worked the whole time.",
+          "away": "1 h 40 min away",
+          "hosts": ["https://github.com/"],
+          "tabs": [
+            {
+              "id": "needs",
+              "name": "Needs you",
+              "count": "2",
+              "none": "Nothing needs you",
+              "items": [
+                {
+                  "id": "a1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Release 2.4.0?",
+                  "note": "yes, today",
+                  "acts": [
+                    {
+                      "label": "Agree",
+                      "say": "Agreed with the recommendation: yes, today [a1b2c3]",
+                      "card": "Agreed",
+                      "main": true
+                    }
+                  ],
+                  "quote": "Release 2.4.0?\nI recommend: yes, today"
+                },
+                {
+                  "id": "b1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Change the lab password",
+                  "note": "blocks storage · Maybe not a question for you",
+                  "quote": "Change the lab password"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "a1b2c3d4e5f6",
+                  "text": "Release 2.4.0?"
+                },
+                {
+                  "item": "b1b2c3d4e5f6",
+                  "text": "Change the lab password"
+                }
+              ]
+            },
+            {
+              "id": "requests",
+              "name": "Your requests",
+              "count": "3/5",
+              "none": "Nothing you asked for is open",
+              "items": [
+                {
+                  "id": "w2",
+                  "sign": "work",
+                  "text": "A quote with a comment",
+                  "meta": "In review"
+                },
+                {
+                  "id": "w3",
+                  "sign": "open",
+                  "text": "A table",
+                  "meta": "Not started"
+                },
+                {
+                  "id": "w1",
+                  "sign": "done",
+                  "text": "A small form",
+                  "struck": true,
+                  "meta": "Released"
+                },
+                {
+                  "id": "w4",
+                  "sign": "done",
+                  "text": "Colors",
+                  "struck": true,
+                  "meta": "Merged"
+                },
+                {
+                  "id": "w5",
+                  "sign": "done",
+                  "text": "A list",
+                  "struck": true,
+                  "meta": "Released"
+                }
+              ],
+              "first": 4,
+              "more": "Show 1 more",
+              "roll": [
+                {
+                  "text": "1 in review, 1 not started"
+                }
+              ]
+            },
+            {
+              "id": "now",
+              "name": "Now",
+              "count": "4",
+              "none": "Nothing is running",
+              "items": [
+                {
+                  "id": "r1",
+                  "sign": "run",
+                  "text": "installer: tests",
+                  "meta": "40 min"
+                },
+                {
+                  "id": "r2",
+                  "sign": "run",
+                  "text": "the chart",
+                  "meta": "4 min",
+                  "link": {
+                    "label": "#12",
+                    "url": "https://github.com/example/made-up/pull/12",
+                    "help": "Pull request 12: in review, all checks passed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "t",
+                  "sign": "bad",
+                  "text": "import",
+                  "note": "The review found a problem · nothing is running on it",
+                  "link": {
+                    "label": "#11",
+                    "url": "https://github.com/example/made-up/pull/11",
+                    "help": "Pull request 11: in review, checks failed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "n",
+                  "sign": "open",
+                  "text": "Next: 2.4.0, then the storage work"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "r1",
+                  "text": "installer: tests, 40 min"
+                },
+                {
+                  "item": "r2",
+                  "text": "the chart, 4 min"
+                },
+                {
+                  "item": "t",
+                  "text": "import. The review found a problem · nothing is running on it"
+                }
+              ]
+            },
+            {
+              "id": "news",
+              "name": "What’s new",
+              "count": "5",
+              "none": "Nothing new",
+              "items": [
+                {
+                  "id": "tag-v2.3.0",
+                  "sign": "done",
+                  "text": "2.3.0 is released",
+                  "link": {
+                    "label": "2.3.0",
+                    "url": "https://github.com/example/made-up/releases/tag/v2.3.0",
+                    "help": "Release 2.3.0. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "pr-6",
+                  "sign": "done",
+                  "text": "A table"
+                },
+                {
+                  "id": "pr-5",
+                  "sign": "done",
+                  "text": "A chart",
+                  "link": {
+                    "label": "#5",
+                    "url": "https://github.com/example/made-up/pull/5",
+                    "help": "Pull request 5: merged. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "d",
+                  "sign": "done",
+                  "text": "Kept the old name",
+                  "note": "Decided for you",
+                  "acts": [
+                    {
+                      "label": "Undo",
+                      "say": "Undo this: `git revert --no-edit abc`",
+                      "undo": true
+                    }
+                  ],
+                  "quote": "Kept the old name\nundo: git revert --no-edit abc"
+                },
+                {
+                  "id": "c1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "No work on a Friday",
+                  "note": "Noted from the conversation: rule",
+                  "acts": [
+                    {
+                      "label": "Keep as rule",
+                      "say": "Keep this as a rule."
+                    },
+                    {
+                      "label": "Drop",
+                      "say": "Drop this note: `workit catch-up --done c1b2c3`",
+                      "undo": true
+                    }
+                  ]
+                },
+                {
+                  "id": "pr-4",
+                  "sign": "done",
+                  "text": "Before"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "tag-v2.3.0",
+                  "text": "2.3.0 is released"
+                },
+                {
+                  "item": "pr-6",
+                  "text": "A table"
+                },
+                {
+                  "item": "pr-5",
+                  "text": "A chart"
+                }
+              ],
+              "first": 5,
+              "more": "Show 1 more"
+            }
+          ],
+          "id": "msg_1",
+          "since": 0
+        }
+      },
+      "marked": 2
+    },
+    "saved": {
+      "given": {
+        "ses_a": {
+          "a1b2c3d4e5f6": {
+            "main": true,
+            "item": {
+              "id": "a1b2c3d4e5f6",
+              "sign": "open",
+              "text": "Release 2.4.0?",
+              "note": "yes, today",
+              "acts": [
+                {
+                  "label": "Agree",
+                  "say": "Agreed with the recommendation: yes, today [a1b2c3]",
+                  "card": "Agreed",
+                  "main": true
+                }
+              ],
+              "quote": "Release 2.4.0?\nI recommend: yes, today"
+            },
+            "tab": "needs",
+            "by": ["window-1"],
+            "at": 0
+          },
+          "d": {
+            "main": false,
+            "item": {
+              "id": "d",
+              "sign": "done",
+              "text": "Kept the old name",
+              "note": "Decided for you",
+              "acts": [
+                {
+                  "label": "Undo",
+                  "say": "Undo this: `git revert --no-edit abc`",
+                  "undo": true
+                }
+              ],
+              "quote": "Kept the old name\nundo: git revert --no-edit abc"
+            },
+            "tab": "news",
+            "by": ["window-1"],
+            "at": 0
+          }
+        }
+      },
+      "small": true
+    }
+  },
+  "sent": {
+    "memory": {
+      "windows": ["window-1"],
+      "seen": ["msg_1"],
+      "open": {
+        "ses_a": {
+          "version": 2,
+          "words": {
+            "small": "Make small",
+            "open": "Open",
+            "pause": "Stop here",
+            "resume": "Go on",
+            "reply": "Reply",
+            "takeBack": "Take back",
+            "settled": "Already answered elsewhere",
+            "held": "In your message. To take it back, remove its card there",
+            "elsewhere": "In your message in another window",
+            "copy": "Copy",
+            "comment": "Add an optional comment…",
+            "attach": "Add to the message",
+            "mine": "My reply",
+            "from": "Workit",
+            "source": "the Workit catch-up"
+          },
+          "title": "You were away 1 h 40 min. The agent worked the whole time.",
+          "away": "1 h 40 min away",
+          "hosts": ["https://github.com/"],
+          "tabs": [
+            {
+              "id": "needs",
+              "name": "Needs you",
+              "count": "1",
+              "none": "Nothing needs you",
+              "items": [
+                {
+                  "id": "b1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "Change the lab password",
+                  "note": "blocks storage · Maybe not a question for you",
+                  "quote": "Change the lab password"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "b1b2c3d4e5f6",
+                  "text": "Change the lab password"
+                }
+              ]
+            },
+            {
+              "id": "requests",
+              "name": "Your requests",
+              "count": "3/5",
+              "none": "Nothing you asked for is open",
+              "items": [
+                {
+                  "id": "w2",
+                  "sign": "work",
+                  "text": "A quote with a comment",
+                  "meta": "In review"
+                },
+                {
+                  "id": "w3",
+                  "sign": "open",
+                  "text": "A table",
+                  "meta": "Not started"
+                },
+                {
+                  "id": "w1",
+                  "sign": "done",
+                  "text": "A small form",
+                  "struck": true,
+                  "meta": "Released"
+                },
+                {
+                  "id": "w4",
+                  "sign": "done",
+                  "text": "Colors",
+                  "struck": true,
+                  "meta": "Merged"
+                },
+                {
+                  "id": "w5",
+                  "sign": "done",
+                  "text": "A list",
+                  "struck": true,
+                  "meta": "Released"
+                }
+              ],
+              "first": 4,
+              "more": "Show 1 more",
+              "roll": [
+                {
+                  "text": "1 in review, 1 not started"
+                }
+              ]
+            },
+            {
+              "id": "now",
+              "name": "Now",
+              "count": "4",
+              "none": "Nothing is running",
+              "items": [
+                {
+                  "id": "r1",
+                  "sign": "run",
+                  "text": "installer: tests",
+                  "meta": "40 min"
+                },
+                {
+                  "id": "r2",
+                  "sign": "run",
+                  "text": "the chart",
+                  "meta": "4 min",
+                  "link": {
+                    "label": "#12",
+                    "url": "https://github.com/example/made-up/pull/12",
+                    "help": "Pull request 12: in review, all checks passed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "t",
+                  "sign": "bad",
+                  "text": "import",
+                  "note": "The review found a problem · nothing is running on it",
+                  "link": {
+                    "label": "#11",
+                    "url": "https://github.com/example/made-up/pull/11",
+                    "help": "Pull request 11: in review, checks failed. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "n",
+                  "sign": "open",
+                  "text": "Next: 2.4.0, then the storage work"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "r1",
+                  "text": "installer: tests, 40 min"
+                },
+                {
+                  "item": "r2",
+                  "text": "the chart, 4 min"
+                },
+                {
+                  "item": "t",
+                  "text": "import. The review found a problem · nothing is running on it"
+                }
+              ]
+            },
+            {
+              "id": "news",
+              "name": "What’s new",
+              "count": "5",
+              "none": "Nothing new",
+              "items": [
+                {
+                  "id": "tag-v2.3.0",
+                  "sign": "done",
+                  "text": "2.3.0 is released",
+                  "link": {
+                    "label": "2.3.0",
+                    "url": "https://github.com/example/made-up/releases/tag/v2.3.0",
+                    "help": "Release 2.3.0. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "pr-6",
+                  "sign": "done",
+                  "text": "A table"
+                },
+                {
+                  "id": "pr-5",
+                  "sign": "done",
+                  "text": "A chart",
+                  "link": {
+                    "label": "#5",
+                    "url": "https://github.com/example/made-up/pull/5",
+                    "help": "Pull request 5: merged. Opens in the browser"
+                  }
+                },
+                {
+                  "id": "d",
+                  "sign": "done",
+                  "text": "Kept the old name",
+                  "note": "Decided for you",
+                  "acts": [
+                    {
+                      "label": "Undo",
+                      "say": "Undo this: `git revert --no-edit abc`",
+                      "undo": true
+                    }
+                  ],
+                  "quote": "Kept the old name\nundo: git revert --no-edit abc"
+                },
+                {
+                  "id": "c1b2c3d4e5f6",
+                  "sign": "open",
+                  "text": "No work on a Friday",
+                  "note": "Noted from the conversation: rule",
+                  "acts": [
+                    {
+                      "label": "Keep as rule",
+                      "say": "Keep this as a rule."
+                    },
+                    {
+                      "label": "Drop",
+                      "say": "Drop this note: `workit catch-up --done c1b2c3`",
+                      "undo": true
+                    }
+                  ]
+                },
+                {
+                  "id": "pr-4",
+                  "sign": "done",
+                  "text": "Before"
+                }
+              ],
+              "roll": [
+                {
+                  "item": "tag-v2.3.0",
+                  "text": "2.3.0 is released"
+                },
+                {
+                  "item": "pr-6",
+                  "text": "A table"
+                },
+                {
+                  "item": "pr-5",
+                  "text": "A chart"
+                }
+              ],
+              "first": 5,
+              "more": "Show 1 more"
+            }
+          ],
+          "id": "msg_1",
+          "since": 0
+        }
+      },
+      "marked": 3
+    },
+    "saved": {
+      "given": {
+        "ses_a": {}
+      },
+      "small": true
+    }
+  }
+}

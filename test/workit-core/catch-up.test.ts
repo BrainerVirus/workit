@@ -819,7 +819,12 @@ test("Given questions in other sessions, When one session's view is made, Then i
   const { last, needs } = viewOf([...base, ...other]);
   expect(last).toBe("2 more wait in another session: “Which color for the door?”");
   expect(needs.count).toBe("1");
-  expect(needs.items.at(-1)).toEqual({ id: "elsewhere", sign: "none", text: last! });
+  expect(needs.items.at(-1)).toEqual({
+    id: "elsewhere",
+    sign: "open",
+    text: last!,
+    quiet: true,
+  });
   expect(viewOf([...base, ...other], "es").last).toStartWith("Esperan 2 más en otra sesión: “");
   expect(viewOf([...base, ...other], "pt").last).toStartWith("Mais 2 esperam em outra sessão: “");
   // Nothing waits here.
@@ -908,6 +913,52 @@ test("Given two merges and a release while the person was away, Then the convers
   expect(person(state)).toContain("Done       3 today, all new (+)\n");
 });
 
+test("Given helpers at work, Then each has the session that made the newest step on its piece, and one that made none yet, or of another host, has none", () => {
+  const piece = (slice: string): Row => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wk-piece-"));
+    dirs.push(dir);
+    const branch = `feat/${slice}`;
+    return { type: "fanout.worktree.created", ago: 20 * MINUTE, slice, branch, path: dir };
+  };
+  const step = (slice: string, ago: number, session: string): Row => ({
+    type: "commit.recorded",
+    ago,
+    branch: `feat/${slice}`,
+    subject: "x",
+    session,
+  });
+  const place = repo([
+    // Its branch had a helper before the piece began anew.
+    step("silent", 25 * MINUTE, `${LEAD}:ses_old`),
+    ...["chart", "silent", "claude"].map(piece),
+    step("chart", 9 * MINUTE, `${LEAD}:ses_first`),
+    step("chart", 5 * MINUTE, `${LEAD}:ses_second`),
+    step("claude", 5 * MINUTE, `${LEAD}:a1b2c3`),
+  ]);
+  const state = stateOf(place, { session: LEAD });
+  const helpers = Object.fromEntries(state.running.map(({ name, helper }) => [name, helper]));
+  expect(helpers).toEqual({ chart: "ses_second", silent: undefined, claude: undefined });
+});
+
+test("Given notes of a tidy-up, Then the line and the panel count only a rule, which waits for the person's word", () => {
+  const kept = (item: string, kind: string): Row => ({
+    type: "record.kept",
+    ago: 10 * MINUTE,
+    item,
+    kind,
+    what: `a ${kind}`,
+  });
+  const place = repo([
+    seen(3 * HOUR),
+    merge(2 * HOUR, 1, "fix: a"),
+    kept("a1a1a1a1a1a1", "lesson"),
+    kept("b1b1b1b1b1b1", "rule"),
+  ]);
+  const state = stateOf(place);
+  expect(returnLine(state, wordsFor("en"))).toEndWith(" · What’s new: 2");
+  expect(personTabs(place.root, state, { locale: "en" })!.tabs.at(-1)!.count).toBe("2");
+});
+
 test("Given a session begun after the return, Then its view tells of no absence; one from before it, or the one that the person came back to, does", () => {
   const at = (session: string, row: Row): Row => ({ ...row, session });
   const place = repo([
@@ -919,7 +970,7 @@ test("Given a session begun after the return, Then its view tells of no absence;
   for (const session of ["s-new", "s-empty"]) {
     const state = stateOf(place, { session });
     expect(state.away, session).toBeNull();
-    expect(personTabs(place.root, state, { locale: "en" })!.away, session).toBe("As of 07:45");
+    expect(personTabs(place.root, state, { locale: "en" })!.away, session).toBe("");
   }
   for (const session of ["s-old", "s-other"])
     expect(stateOf(place, { session }).away, session).not.toBeNull();
@@ -1264,19 +1315,23 @@ test("Given an answered item that a list left out, When the state is shown, Then
   expect(needs.count).toBe("1");
   expect(needs.items.map(({ text }) => text)).toEqual([
     "Run git add . and approve git show abc1234",
-    unseen,
+    "1 earlier question, not asked again",
   ]);
   const text = person(state);
   expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
   expect(text).toContain(line);
   for (const use of ["full", "compacted", "brief"] as const)
     expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
-  for (const [locale, words] of [
-    ["es", "1 ya respondida, al parecer; 1 duda anterior"],
-    ["pt-BR", "1 já respondida, ao que parece; 1 dúvida anterior"],
+  for (const [locale, words, inPanel] of [
+    ["es", "1 ya respondida, al parecer; 1 duda anterior", "1 pregunta anterior que no se repitió"],
+    [
+      "pt-BR",
+      "1 já respondida, ao que parece; 1 dúvida anterior",
+      "1 pergunta anterior que não se repetiu",
+    ],
   ]) {
     const panel = personTabs(place.root, state, { locale })!.tabs[0].items.at(-1)!;
-    expect(panel.text).toBe(words);
+    expect(panel.text).toBe(inPanel);
     expect(personLines(state, wordsFor(locale)).map(({ text: each }) => each)).toContainEqual(
       expect.stringContaining(`${words}: workit catch-up --expired`),
     );

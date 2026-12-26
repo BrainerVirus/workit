@@ -46,16 +46,23 @@ const beforeOf = ({ before = [] }: OpenAsk): string[] =>
   before.map((words) => `          before: ${readable(words)}`);
 
 /** Every note a compaction made, a `?` before one that only the person may confirm. */
-const notedList = ({ noted }: CatchUp): string[] =>
-  noted.length
+const notedList = ({ noted, orders }: CatchUp): string[] => [
+  ...(noted.length
     ? [
         'Noted at a compaction, not confirmed. Not true or done: --done <id>. True: workit ledger decision "[user] …", with its id.',
         ...noted.map(
           (note) =>
-            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}`,
+            `  ${shortId(note)}  ${note.forPerson ? "? " : ""}${note.kind}: "${quoted(note.text)}"${note.why ? `  (why: "${quoted(note.why)}")` : ""}  ${note.at.slice(0, 10)}${note.ofHelpers ? "  (from a helper's session, not told as your rule)" : ""}`,
         ),
       ]
-    : ["Noted at a compaction: nothing"];
+    : ["Noted at a compaction: nothing"]),
+  ...(orders.length
+    ? [
+        "Orders to helpers at work, not rules of the user: workit ledger standing list",
+        ...orders.map(({ text }) => `  "${quoted(text)}"`),
+      ]
+    : []),
+];
 
 /** What goes with `ask`: the row that the person reads, when it is their own act; an agent closes what it names. */
 const rowOf = (io: Io, actor: LedgerActor, open: OpenAsk[], ask: OpenAsk): OpenAsk[] => {
@@ -301,11 +308,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
   /** What an agent says was settled: it may be wrong, and only here it can be seen. */
   let settled: OpenAsk[] = [];
   let theirs: OpenAsk[] = [];
+  /** What a click of the person in a panel closed. */
+  let clicked: OpenAsk[] = [];
   if (values.expired) {
     const asks = readAsks(io.cwd, session);
     if (!asks.ok) return emit(io, fail(asks.code, asks.error));
     settled = asks.value.settled;
     theirs = asks.value.theirs;
+    clicked = asks.value.done.filter((ask) => ask.clicked);
     const shown = new Set(state.needsYou.map(({ item }) => item));
     hidden = [...asks.value.open.filter(({ item }) => !shown.has(item)), ...asks.value.expired];
   }
@@ -318,7 +328,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
     expired: hidden?.length ?? expired.length,
     settled: closedByAgent.length,
     userDoes: own.map(withId),
-    ...(hidden ? { expiredGuesses: hidden.map(withId), settledAsks: settled.map(withId) } : {}),
+    ...(hidden
+      ? {
+          expiredGuesses: hidden.map(withId),
+          settledAsks: settled.map(withId),
+          clickedDone: clicked.map(withId),
+        }
+      : {}),
   };
   return emit(io, ok(data), () => {
     if (values.noted) return notedList(state);
@@ -328,6 +344,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
           ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
         ]
       : [];
+    if (clicked.length)
+      closed.push(
+        "Closed with a click in the panel: --reopen <id> if one still waits",
+        ...clicked.map(lineOf),
+      );
     if (theirs.length)
       closed.push(
         "The user does these: --done <id> when it is done, --reopen <id> if it waits for them again",

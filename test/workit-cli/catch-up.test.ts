@@ -54,6 +54,18 @@ const run = async (cwd: string, session: string | null, args: string[], terminal
   return { code, out, err };
 };
 
+test("Given a lead's orders to a fanout at work, Then --agent tells no rule of the user, and --noted lists the orders as what they are", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  const at = { fanout: "sail", branch: "feat/sail", slice: "sail", path: root };
+  appendHookObserved(root, { type: "fanout.worktree.created", ...at, actor });
+  appendHookObserved(root, { type: "standing", fanout: "sail", what: "No push.", actor });
+  expect((await run(root, "s-a", ["--agent"])).out).not.toMatch(/^rules|No push/mu);
+  expect((await run(root, "s-a", ["--noted"])).out).toEndWith(
+    'Orders to helpers at work, not rules of the user: workit ledger standing list\n  "No push."\n',
+  );
+});
+
 test("Given a rule that a compaction saved, When --done takes its id, Then the recap has it no longer; another session cannot take it", async () => {
   const root = repo();
   appendHookObserved(root, {
@@ -216,6 +228,20 @@ test("Given an item that a list left out after the person wrote, When catch-up r
   expect(data).toMatchObject({ expired: 1, expiredGuesses: [{ id: "a1b2c3", answered: true }] });
   expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
   expect((await run(root, "s-a", [])).out).not.toContain("hidden");
+});
+
+test("Given an item that a click in the panel closed, When --expired runs, Then it is there with its id, and --reopen opens it again; one that --done closed is not", async () => {
+  const root = repo();
+  const actor = { host: "opencode", session: "s-a", agentId: null };
+  const closed = { type: "needs.settled", actor, session: "s-a", how: "done" };
+  appendHookObserved(root, { ...closed, item: "a1b2c3d4e5f6", by: "click" });
+  const { out } = await run(root, "s-a", ["--expired"]);
+  expect(out).toContain(
+    "Closed with a click in the panel: --reopen <id> if one still waits\n  a1b2c3  Blue or green?",
+  );
+  expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
+  expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
+  expect((await run(root, "s-a", ["--expired"])).out).not.toContain("a click");
 });
 
 test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {

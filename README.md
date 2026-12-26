@@ -27,7 +27,7 @@ You need Node.js 24 or newer:
 npx @workit-dev/cli@latest init   # installs the CLI, and Workit into the coding agents you pick
 ```
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/catch-up-panel-dark.webp"><img alt="OpenCode Desktop after an absence of 1 h 40 min. A panel above the message box lists two questions, each with a recommendation and the buttons Agree and Reply. Its tabs: Needs you, Now, What's new." src="docs/assets/catch-up-panel.webp" width="760"></picture><br><em>Back from lunch, in OpenCode Desktop, with made-up work.</em></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/catch-up-panel-reading-dark.webp"><img alt="The panel above the message box of OpenCode Desktop lists two questions, each with a recommendation and the buttons Agree and Reply. A long question opens under Show more, two earlier questions unfold, Still open puts one back, and a click on Agree adds the answer to the message. Its tabs: Needs you, Now, What's new." src="docs/assets/catch-up-panel-reading.webp" width="740"></picture><br><em>What needs you, in OpenCode Desktop, with made-up work.</em></p>
 
 **See it first:** [how Workit works](https://brainervirus.github.io/workit/),
 an illustrated tour ([source](docs/how-it-works.html)).
@@ -78,8 +78,8 @@ reads the text: with a token, or a real-looking value for a password, it is
 4. **Ship.** `workit pr create`, `workit ci wait` and `workit pr merge`, as far
    as your grant allows.
 
-On OpenCode a long session can [tidy up](docs/guides/concepts.md#a-long-session)
-at a good moment, and [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
+On OpenCode a long session [tidies up by itself](docs/guides/concepts.md#a-long-session)
+at a good moment, and can [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
 you named when a subscription is used up. Independent slices can run in
 parallel, one worktree each ([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
 

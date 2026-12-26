@@ -38,7 +38,8 @@ Rows in the ledger now, tables of the new store later; they import as they are. 
 | decision, with its reason | the question tool's answer; `ledger ruling`; the compaction | replaced by a newer one, or its piece landed |
 | dropped approach, with its reason | the compaction | as a note: 30 days, or its piece landed |
 | lesson: what failed, what works | `ledger ruling`; the compaction | its piece landed, or 30 days |
-| rule of the person | `standing`; the compaction | as a note: 30 days, or its piece landed; confirmed by a decision or `standing` with its id |
+| rule of the person | the compaction | as a note: 30 days, or its piece landed; confirmed by a decision or `standing` with its id |
+| order to helpers | `standing` | cleared, or its fanout is over; never told as a rule of the person |
 | wish, not in an issue | the compaction | 30 days, or its piece landed, or the person drops it |
 | `away.set`, `away.ended`, `decided` | [away](#i-am-away) | the person is back and saw it |
 
@@ -146,6 +147,8 @@ came after the last `person.seen` before the absence and stands first; the older
 
 **After a compaction** the summary is there, and it forgets: of 37 running helpers it named 22, 10 with their id ([smart-breaks.md](smart-breaks.md)). So the recap has, each from the host or the ledger as of then, never retold:
 helpers at work and background commands (OpenCode; ids, agent, what for; secrets masked), all open questions with their ids, the next step and the free slices of the plan, open PRs and worktrees, then rules, decisions and notes word for word, helpers that are done and can go on, and facts newer than the summary.
+**Whose rule** (2026-12-25). `rules` of the recap were the orders that a lead gave its helpers ("no push"), and a summary then stated them as the person's. A rule is now a `standing` row with the id of a noted rule, which they confirmed, or marked `[user]`; it holds until it is cleared. All other `standing` rows are orders, which each brief carries anyway. A noted rule that another session wrote, a helper's, is left out too. One that has the words of an order stays, not confirmed: a lead passes the person's own rules on, and one of theirs that goes missing is worse than an order too many. `workit catch-up --noted` lists all of it.
+L: an order that a summary noted as a rule cannot be told apart; it stands as "noted, not confirmed by the user", and the request says that an order to a helper is no rule.
 **Each section for itself** (2026-12-25). A section has its place in one table by type, and one that cannot be written is left out with a line that says so; the others stay.
 **Facts, no guess** (2026-12-25). `last worked: #31 [fix/sail], open, checks passed, 2h ago` is the newest commit, push, PR, verdict or worktree of the session, here or in another repository. What follows from it only the agent knows.
 A recorded next step stands under "an older note" with its age once its session opened or merged a PR after it, or did other work more than half an hour after it. The person's view still shows it as before.
@@ -220,7 +223,7 @@ What the band can do. Tried in a real terminal with a scripted provider (2.1.358
 All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin that the app asks the person to enable, and again after each change of its files.
 How it looks, its tabs, its small bar, its quotes and links, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
 
-- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 16 KB, the rest counted.
+- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 48 KB, the rest counted.
   The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
 - **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone.
 - **The line in the conversation stays** beside the panel: a part cannot hide a notice, and the server cannot know whether the part is on.

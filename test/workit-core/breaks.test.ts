@@ -99,10 +99,16 @@ test("Given the lines after a break, Then they say when, after what and how much
     "412,000 tokens before, now a summary of 9,000. What runs and what is open stays.",
     "Not by itself: workit breaks --set ask",
   ]);
+  expect(breakLines({ ...own, first: true }, "en")).toEqual([
+    "This session was tidied up at 16:05, after #1364. All of it still stands above.",
+    "412,000 tokens before, now a summary of 9,000. What runs and what is open stays.",
+    "Workit did this so that answers come quicker and cheaper. Never again: workit breaks --set off",
+    "Not by itself: workit breaks --set ask",
+  ]);
   expect(breakLines({ ...own, piece: null }, "es-CL")[0]).toContain("a las 16:05.");
   for (const locale of ["en", "es-CL", "pt"])
     for (const line of [
-      ...breakLines(own, locale),
+      ...breakLines({ ...own, first: true }, locale),
       ...askLines(412_000, locale),
       ...stoppedLines(locale),
     ])
@@ -120,7 +126,7 @@ afterEach(() => {
     else process.env[key] = value;
 });
 
-test("Given one mode for all and one for a workspace, Then each folder has its own, other keys stay, and nonsense reads as ask", () => {
+test("Given one mode for all and one for a workspace, Then each folder has its own, other keys stay, nothing set reads as auto, and what cannot be read as ask", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "workit-breaks-"));
   const [dir, own] = [path.join(root, "config"), path.join(root, "own", "app")];
   for (const each of [dir, own]) mkdirSync(each, { recursive: true });
@@ -131,7 +137,15 @@ test("Given one mode for all and one for a workspace, Then each folder has its o
     path.join(dir, "workspaces.json"),
     JSON.stringify({ workspaces: [{ name: "own", glob: `${path.join(root, "own")}/**` }] }),
   );
-  expect([breakMode(root), breakMode(own)]).toEqual(["ask", "ask"]);
+  expect([breakMode(root), breakMode(own)]).toEqual(["auto", "auto"]);
+  writeFileSync(file, JSON.stringify({ locale: "en", somethingNew: 1 }));
+  expect(breakMode(root)).toBe("auto");
+  for (const mode of ["ask", "off"] as const) {
+    writeFileSync(file, JSON.stringify({ breaks: mode }));
+    expect([breakMode(root), breakMode(own)]).toEqual([mode, mode]);
+    writeFileSync(file, JSON.stringify({ breaks: { workspaces: { own: mode } } }));
+    expect([breakMode(root), breakMode(own)]).toEqual(["auto", mode]);
+  }
   writeFileSync(file, JSON.stringify({ locale: "en", somethingNew: 1 }));
   writeBreakMode("auto", null);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
@@ -146,4 +160,12 @@ test("Given one mode for all and one for a workspace, Then each folder has its o
   expect([breakMode(root), breakMode(own)]).toEqual(["ask", "off"]);
   writeFileSync(file, JSON.stringify({ breaks: "always" }));
   expect(breakMode(root)).toBe("ask");
+  // Somebody set something here, and nobody can tell what.
+  for (const text of ['{"breaks": "off"', '{"breaks": {"workspaces": {"own": "of"}}}']) {
+    writeFileSync(file, text);
+    expect(breakMode(own)).toBe("ask");
+  }
+  writeFileSync(file, JSON.stringify({ breaks: { workspaces: { own: "off" } } }));
+  writeFileSync(path.join(dir, "workspaces.json"), "{");
+  expect(breakMode(own)).toBe("ask");
 });

@@ -30,7 +30,8 @@ one verdict at the top of a stack covers its unchanged lower PRs
 **Autonomy grants.** Per-workspace grants in `~/.config/workit/workspaces.json`
 set the ceiling: `push`, `pr` and `rerun` are allowed by default; `merge` needs
 `true` or `verified`, and merges only with the verdict the PR's review lane
-asks for; `release` (tags and forge releases) is off until you grant it. `defaultEndpoint` is where an unnamed delivery request stops:
+asks for; `release` (tags and forge releases) is off until you grant it.
+Merging and releasing wait for your grant because they publish, and are hard to take back. `defaultEndpoint` is where an unnamed delivery request stops:
 `commit` (default), `pr`, `green` (babysit CI and threads until merge-ready,
 never merging) or `merged`; `workit grant show` reports the effective one.
 Raising a grant or the endpoint needs you at a terminal; agents can only lower
@@ -92,7 +93,7 @@ them, per session, in the ledger:
 - you say that you will do it yourself: the agent ends its next answer with
   `- Yours: the login [a1b2c3]`, or someone runs `workit catch-up --user-does <id>`. It is yours then: not
   counted, and the agent is told once not to list it again. With `--due 2027-01-31` (or `3d`, `friday`) it comes back once,
-  a day before that day ends; without a day nothing reminds you. `--expired` lists these too, `--done` and `--reopen` take their ids;
+  a day before that day ends; without a day nothing reminds you. `--expired` lists these too, and what you closed with a click in the panel; `--done` and `--reopen` take their ids;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it).
@@ -113,7 +114,9 @@ and `git push` do not.
 An answer that does not name an item says nothing about it: it stays open. One that nobody
 settled or repeated during six of your messages is **probably answered**. It is no longer
 shown as waiting, but nothing is lost: `workit catch-up` counts such items, `--expired` lists
-them, `--done` closes one, and the agent hears of each once, so that it can list it again.
+them, `--done` closes one, and the agent hears of each once, so that it can list it again. The
+panel calls them "earlier questions, not asked again", since some may still be open; a click there shows those
+that the agent had listed, and opens one again or ends it.
 
 When you write, the agent gets the items it was not told of yet, with their ids, and only the
 ids of the others: after a new item, when a `?` item is about to expire, or, then all of them,
@@ -146,7 +149,8 @@ which saves these lines", written for the model. There is nothing for you to do.
 what you or a decision recorded, and says that it was noted at a compaction and not confirmed:
 
 - `workit catch-up` shows under **Noted** how many there are, and the newest ones since you
-  were last here with their ids. `workit catch-up --noted` lists all of them.
+  were last here with their ids. `workit catch-up --noted` lists all of them, and the orders to helpers at work,
+  which the agent is not told as rules of yours, unless one is marked `[user]`.
 - `workit catch-up --done <id>` drops one, and the same words do not come back.
 - A decision or a standing order that names its id takes its place:
   `workit ledger decision "<what>" --why "<why>" --ref <id>`. Only one that says it is yours,
@@ -164,8 +168,8 @@ what you or a decision recorded, and says that it was noted at a compaction and 
   too: a compaction adds nothing to **Needs you**.
 
 After the compaction the agent gets a recap of at most 1,500 tokens, whatever the summary says: the helpers and
-background commands at work with their ids (OpenCode), the open questions (the last asked first), the next step, what was worked on last, open PRs (also of the session in other repositories) and worktrees, standing
-orders, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
+background commands at work with their ids (OpenCode), the open questions (the last asked first), the next step, what was worked on last, open PRs (also of the session in other repositories) and worktrees, rules you
+confirmed, decisions and notes word for word, helpers it can go on with, and what merged, came out or failed since the
 summary was asked for. A recorded step from before the last work is told as an older note with its age, not as the next step. In a folder without git the recap has only the helpers and commands.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
@@ -180,10 +184,14 @@ moment to compact it: a PR of the session merged or a release came out and nothi
 turn over 300,000; or a pause of four minutes. Never within three minutes after your last message, and only with a
 model whose window is 275,000 tokens or more.
 
-- `ask`, the default: one line says so, once per moment, and you type `/compact`.
-- `workit breaks --set auto`: Workit does it. Two lines tell you when and how much. What you type meanwhile waits
-  and is answered right after it; what you type before it began goes first, and there is no break.
-- `workit breaks --set off`: nothing. `--workspace` sets any of them for one workspace.
+Workit does it by itself, because a smaller session gives quicker and cheaper answers. It keeps as much as OpenCode's own
+compaction, not more; nothing you see goes away. Short lines tell you when, how much, and how to change it. What you
+type meanwhile waits and is answered right after it; the short lines may then show late, with the message after your
+next one. What you type before it began goes first, and there is no break.
+
+- `workit breaks --set ask`: only one line says that it is a good moment, once per moment, and you type `/compact`.
+- `workit breaks --set off`: nothing. OpenCode still compacts a session that is full.
+- `workit breaks --set auto`: the default again. `--workspace` sets any of them for one workspace. What you set stays.
 
 When a compaction fails, Workit tries once more after half an hour of work, then stops and tells you once; `workit breaks --set auto` lets it try again. It never starts more than one in
 ten minutes in a session, and it cannot see a draft you have not sent.
@@ -295,7 +303,7 @@ usual; only a new session there hears that you are away.
 
 ## What you asked for
 
-Off by default. With `"requests": "silent"` in [`config.json`](configuration.md#config-files) a small model reads each message you
+Off by default, because it sends and stores what you type, and is on trial. With `"requests": "silent"` in [`config.json`](configuration.md#config-files) a small model reads each message you
 type to a main session in Claude Code or OpenCode and takes down what you ask for, in your own words: also a wish put as a question, something that does not work, and a rule for the work. Nothing shows in the chat, and your
 agent does not hear of it. `workit requests` lists it, most of it with a short title that the small model wrote, marked as such, above your own words; `--drop <id>` closes one, and `--review` puts the last 7 days' messages beside what
 was taken down, so that you can count what is missing or too much. When nothing is read, `workit requests` and `workit doctor` say why. A message that could not be read is tried again by itself on OpenCode, and at your next message on Claude Code.
