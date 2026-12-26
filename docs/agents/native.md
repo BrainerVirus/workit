@@ -65,9 +65,13 @@ Linux, macOS and Windows on any system.
 
 `hook/prefilter.rs` mirrors the pure hook pre-filter predicates
 (`ytrack-word.ts`, `delivery-verbs.ts`, `heavy-words.ts`, `deadline-class.ts`)
-and `hook/limits.rs` bounds stdin byte length and JSON nesting depth before
-parsing. `test/fixtures/hook-prefilter.json` holds both Rust (`cargo test`) and
-TypeScript (`bun test` and Node 24+ in `rust.yml`) to the same answers.
+and conservatively routes any `workit_approval` token (after stripping quotes
+and backslashes) to the runtime; `hook/limits.rs` bounds stdin byte length and
+JSON nesting depth before parsing. `test/fixtures/hook-prefilter.json` holds
+Rust (`cargo test`) and TypeScript to the same answers: `cargo test` runs
+`namesYtrack` and `deniedUnjudged` under Node 24+ in `rust.yml`, and `bun test`
+in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`, and
+`HEAVY_WORDS` parity.
 
 | Dependency | Why |
 | --- | --- |

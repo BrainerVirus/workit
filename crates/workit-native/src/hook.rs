@@ -117,7 +117,10 @@ fn evaluate(
 ) -> PreFilterDecision {
     match event {
         Some("PostToolUse") => {
-            if opts.host == HostKind::ClaudeCode && tool_name == Some("TaskStop") {
+            let Some(tool) = tool_name else {
+                return PreFilterDecision::NeedsRuntime("no_tool_name");
+            };
+            if opts.host == HostKind::ClaudeCode && tool == "TaskStop" {
                 let task_type = tool_response
                     .and_then(|resp| resp.get("task_type"))
                     .and_then(Value::as_str);
@@ -127,12 +130,11 @@ fn evaluate(
                     PreFilterDecision::FastAllow
                 };
             }
+            if opts.host == HostKind::Codex && !is_codex_shell(Some(tool)) {
+                return PreFilterDecision::FastAllow;
+            }
             let Some(command) = extract_command(opts.host, tool_input) else {
-                return if opts.host == HostKind::Codex && !is_codex_shell(tool_name) {
-                    PreFilterDecision::FastAllow
-                } else {
-                    PreFilterDecision::NeedsRuntime("no_command")
-                };
+                return PreFilterDecision::NeedsRuntime("no_command");
             };
             classify_post_tool_shell(opts.host, &command)
         }
@@ -174,6 +176,12 @@ fn evaluate(
                     if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
                         return PreFilterDecision::NeedsRuntime("write_tool");
                     }
+                    if matches!(
+                        agent_type,
+                        Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
+                    ) {
+                        return PreFilterDecision::NeedsRuntime("confined");
+                    }
                     if !is_codex_shell(Some(tool)) {
                         return PreFilterDecision::FastAllow;
                     }
@@ -212,7 +220,7 @@ fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String>
     if host == HostKind::Codex
         && let Some(items) = command.as_array()
     {
-        let joined: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+        let joined: Vec<&str> = items.iter().map(Value::as_str).collect::<Option<_>>()?;
         return Some(joined.join(" "));
     }
     None

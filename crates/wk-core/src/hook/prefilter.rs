@@ -356,6 +356,7 @@ pub fn mentions_guarded_text(text: &str) -> bool {
             || all.contains("workspaces.json")
             || all.contains(".config/workit")
             || all.contains("state/workit")
+            || all.contains("workit_approval")
     })
 }
 
@@ -803,22 +804,16 @@ fn has_api_write_flag(call: &str) -> bool {
             }
         } else if bytes.get(next) == Some(&b'-') {
             let mut k = next + 1;
-            let mut saw_f = false;
-            while let Some(&b) = bytes.get(k) {
-                if !b.is_ascii_alphabetic() {
-                    break;
-                }
-                if b == b'f' || b == b'F' {
-                    saw_f = true;
-                }
+            while bytes.get(k).is_some_and(u8::is_ascii_alphabetic) {
                 k += 1;
             }
+            let ends_with_f = k > next + 1 && matches!(bytes.get(k - 1), Some(b'f' | b'F'));
             let end_ok = match call.get(k..).and_then(|s| s.chars().next()) {
                 None | Some('=') => true,
                 Some(c) if c.is_whitespace() => true,
                 _ => false,
             };
-            if saw_f && end_ok {
+            if ends_with_f && end_ok {
                 return true;
             }
         }
@@ -1016,10 +1011,7 @@ fn has_python_token(lower: &str) -> bool {
             continue;
         }
         let mut end = i + 6;
-        while bytes
-            .get(end)
-            .is_some_and(|b| b.is_ascii_digit() || *b == b'.')
-        {
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
             end += 1;
         }
         if !is_ascii_word_byte(bytes.get(end)) {
@@ -1061,14 +1053,33 @@ fn is_workit_call(command: &str) -> bool {
     find_workit_calls(command).next().is_some()
 }
 
+fn match_word_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix(word)?;
+    (!is_ascii_word_byte(rest.as_bytes().first())).then_some(rest)
+}
+
+fn match_spaced_word_pair(text: &str, first: &str, second: &str) -> bool {
+    let Some(after_first) = match_word_prefix(text, first) else {
+        return false;
+    };
+    if !after_first.chars().next().is_some_and(char::is_whitespace) {
+        return false;
+    }
+    match_word_prefix(after_first.trim_start(), second).is_some()
+}
+
 fn is_workit_delivery(command: &str) -> bool {
     for rest in find_workit_calls(command) {
-        let mut words = rest.split_whitespace();
-        match (words.next(), words.next()) {
-            (Some("pr"), Some("create" | "merge"))
-            | (Some("ci"), Some("wait"))
-            | (Some("git"), Some("push")) => return true,
-            _ => {}
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
+        let trimmed = rest.trim_start();
+        if match_spaced_word_pair(trimmed, "pr", "create")
+            || match_spaced_word_pair(trimmed, "pr", "merge")
+            || match_spaced_word_pair(trimmed, "ci", "wait")
+            || match_spaced_word_pair(trimmed, "git", "push")
+        {
+            return true;
         }
     }
     false
@@ -1113,12 +1124,11 @@ fn is_workit_reorder(command: &str) -> bool {
 
 fn is_workit_approve(command: &str) -> bool {
     for rest in find_workit_calls_loose(command) {
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
         let after_globals = skip_workit_global_flags(rest, true);
-        if after_globals
-            .split_whitespace()
-            .next()
-            .is_some_and(|w| w == "approve")
-        {
+        if match_word_prefix(after_globals, "approve").is_some() {
             return true;
         }
     }
@@ -1127,13 +1137,13 @@ fn is_workit_approve(command: &str) -> bool {
 
 fn is_workit_inline_ask(command: &str) -> bool {
     for rest in find_workit_calls_loose(command) {
+        if !rest.chars().next().is_some_and(char::is_whitespace) {
+            continue;
+        }
         let after_globals = skip_workit_global_flags(rest, false);
-        let mut words = after_globals.split_whitespace();
-        if words.next() == Some("youtrack")
-            && matches!(
-                words.next(),
-                Some("note" | "time" | "meeting" | "update" | "create")
-            )
+        if ["note", "time", "meeting", "update", "create"]
+            .into_iter()
+            .any(|sub| match_spaced_word_pair(after_globals, "youtrack", sub))
         {
             return true;
         }

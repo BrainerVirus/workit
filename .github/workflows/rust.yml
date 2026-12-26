@@ -58,8 +58,7 @@ jobs:
         id: diff
         env:
           EVENT: ${{ github.event_name }}
-          # As `paths` of the push trigger. Native tests run workit-paths.mjs,
-          # ytrack-word.ts and deadline-class.ts beside their Rust counterparts.
+          # Keep aligned with push.paths above (#1254).
           RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter)\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class)\.ts)|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
@@ -165,11 +164,15 @@ jobs:
       - name: Run it on this runner
         run: |
           report() { printf '\n%s\n\n```\n' "$1"; "${@:2}" 2>&1; printf '```\n'; }
+          prefilter() {
+            printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}\n' \
+              | "$BINARY" hook prefilter --json
+          }
           mkdir -p "$RUNNER_TEMP/probe"
           {
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
-            report "hook prefilter" bash -c 'printf '\''{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}'\'' | "$BINARY" hook prefilter --json'
+            report "hook prefilter" prefilter
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'

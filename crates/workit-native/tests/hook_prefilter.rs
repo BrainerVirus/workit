@@ -237,3 +237,102 @@ fn given_invalid_json_or_unknown_flag_when_prefiltered_then_it_handles_each_clea
     let bad = run_prefilter(&["--unknown"], b"{}");
     assert_eq!(bad.status.code(), Some(2));
 }
+
+#[test]
+fn given_glued_delimiters_and_quotes_on_workit_subcommands_when_prefiltered_then_they_route_to_runtime()
+ {
+    for (event, command, expected_reason) in [
+        (
+            "PreToolUse",
+            "workit pr create; echo done",
+            "workit_delivery",
+        ),
+        ("PreToolUse", "workit ci wait&&echo ok", "workit_delivery"),
+        (
+            "PreToolUse",
+            "bash -c 'workit youtrack note X-1'",
+            "workit_inline_ask",
+        ),
+        ("PostToolUse", "bash -c 'workit approve'", "workit_approve"),
+        (
+            "PreToolUse",
+            "WORKIT_APPROVAL_X=1 echo hi",
+            "guarded_mention",
+        ),
+        (
+            "PreToolUse",
+            "WORKIT_'APPROVAL'_X=1 echo hi",
+            "guarded_mention",
+        ),
+    ] {
+        let payload = json!({
+            "hook_event_name": event,
+            "tool_name": "Bash",
+            "tool_input": { "command": command }
+        })
+        .to_string();
+        let out = run_prefilter(&["--json"], payload.as_bytes());
+        assert_eq!(out.status.code(), Some(4), "{event}: {command}");
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["reason"], expected_reason, "{event}: {command}");
+    }
+}
+
+#[test]
+fn given_codex_confined_non_shell_or_malformed_payloads_when_prefiltered_then_they_route_to_runtime()
+ {
+    let confined_mcp = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__fs__write_file",
+        "agent_type": "workit-verifier",
+        "tool_input": { "path": "src/a.ts", "content": "x" }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "codex", "--json"], confined_mcp.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "confined");
+
+    let missing_tool = json!({
+        "hook_event_name": "PostToolUse",
+        "tool_input": {}
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "codex", "--json"], missing_tool.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "no_tool_name");
+
+    let mixed_argv = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "bash",
+        "tool_input": { "command": ["ls", 42] }
+    })
+    .to_string();
+    let out = run_prefilter(&["--host", "codex", "--json"], mixed_argv.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "no_command");
+}
+
+#[test]
+fn given_late_python_exe_and_non_f_cluster_when_prefiltered_then_late_deny_matches_typescript() {
+    let py_exe = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "agent_type": "workit:verifier",
+        "tool_input": { "command": "python.exe -c \"open('x','w')\"" }
+    })
+    .to_string();
+    let out = run_prefilter(&["--late", "--json"], py_exe.as_bytes());
+    assert_eq!(out.status.code(), Some(5));
+
+    let non_f = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": "gh api repos/o/r -fn" }
+    })
+    .to_string();
+    let out = run_prefilter(&["--late", "--json"], non_f.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+}

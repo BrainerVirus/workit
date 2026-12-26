@@ -476,6 +476,41 @@
       "text": "mcp__x__write",
       "agentType": null,
       "expected": false
+    },
+    {
+      "name": "confined verifier python.exe",
+      "kind": "shell",
+      "text": "python.exe -c \"open('x','w')\"",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "confined verifier python3.12.exe",
+      "kind": "shell",
+      "text": "python3.12.exe scripts/x.py",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "gh api short flag cluster not ending in f",
+      "kind": "shell",
+      "text": "gh api repos/o/r -fn",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh api short flag cluster fkey=val",
+      "kind": "shell",
+      "text": "gh api repos/o/r -fkey=val",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh api short flag cluster ending in f",
+      "kind": "shell",
+      "text": "gh api repos/o/r -if body=hi",
+      "agentType": null,
+      "expected": true
     }
   ]
 }
