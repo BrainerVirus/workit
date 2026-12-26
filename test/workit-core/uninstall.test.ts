@@ -102,6 +102,7 @@ test("plan reports both hosts installed with exact action paths", () => {
     "codex",
     "pi",
     "claude-code",
+    "antigravity",
     "cli",
   ]);
   const oc = plan.hosts.find((h) => h.host === "opencode")!;

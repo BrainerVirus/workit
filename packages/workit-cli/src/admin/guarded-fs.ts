@@ -28,6 +28,8 @@ const refuseWrite = (file: fs.PathLike | number): void => {
 const HOST_DIR_VARS = [
   "CLAUDE_CONFIG_DIR",
   "CODEX_HOME",
+  "GEMINI_HOME",
+  "T3_USERDATA_DIR",
   WORKIT_DIR_XDG.config,
   WORKIT_DIR_XDG.data,
   "PI_CODING_AGENT_DIR",

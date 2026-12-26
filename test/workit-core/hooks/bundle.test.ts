@@ -342,7 +342,10 @@ const HOOK_ENTRIES = [
 // A helper that has finished (#1429, 2026-12-26, Bun 1.4.5): what it has at work beside its own run, and where a new
 // agent works (catch-up-helpers.ts, hooks/helper-agents.ts), take core run from 836,481 B to 838,309 B (+1,828 B).
 // The ceiling is that plus 2 KiB.
-const BUDGET = 840_357;
+// Native Antigravity & T3 Code adapter (#1436, 2026-12-26, Bun 1.4.5): hosts/antigravity.ts and
+// hosts/antigravity-descriptor.ts take core run from 838,309 B to 850,332 B (+12,023 B; T3 SQLite
+// stays out of core hooks). The ceiling is that plus 2 KiB.
+const BUDGET = 852_400;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

@@ -8,20 +8,11 @@
 // `plugins/` is a separate directory. Installing Workit therefore populates
 // `<geminiHome>/config/plugins/workit` and symlinks (or copies on Windows)
 // into every discovered T3 Code Antigravity provider `config/plugins/workit`.
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cpSync, mkdirSync, rmSync, symlinkSync } from "./guarded-fs";
 
 const PLUGIN_NAME = "workit";
 const PACKAGE_NAME = "@workit-dev/antigravity";

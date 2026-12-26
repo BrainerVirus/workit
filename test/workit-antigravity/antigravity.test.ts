@@ -14,6 +14,7 @@ import { hostSessionFromEnv, realHostSession } from "@workit-dev/core/src/host-s
 import { hostIsolated } from "@workit-dev/core/src/hooks/worktree-confine";
 import { resumeArgv, startArgv } from "@workit-dev/core/src/sessions/launch";
 import { assertMcpHost } from "@workit-dev/mcp/src/server";
+import { resolveAntigravityWorkspaceRoot } from "../../packages/workit-antigravity/scripts/launch-mcp";
 import {
   antigravityWorkitPluginDir,
   installAntigravityPlugin,
@@ -240,9 +241,20 @@ describe("Antigravity & T3 Code adapter", () => {
     expect(allowedT3Worktree.json).toEqual({});
   });
 
-  test("MCP server accepts antigravity_cli and antigravity_t3 hosts", () => {
+  test("MCP server accepts antigravity_cli and antigravity_t3 hosts and resolves workspace root from cwd", () => {
     expect(() => assertMcpHost("antigravity_cli")).not.toThrow();
     expect(() => assertMcpHost("antigravity_t3")).not.toThrow();
+
+    const plugin = makeTemp("workit-agy-plugin-");
+    const project = makeTemp("workit-agy-project-");
+    expect(resolveAntigravityWorkspaceRoot(project, { PWD: project }, plugin)).toBe(
+      fs.realpathSync(project),
+    );
+    expect(resolveAntigravityWorkspaceRoot(project, {}, plugin)).toBe(fs.realpathSync(project));
+    expect(resolveAntigravityWorkspaceRoot(plugin, { PWD: plugin }, plugin)).toBeNull();
+    expect(
+      resolveAntigravityWorkspaceRoot(plugin, { WORKIT_WORKSPACE_ROOT: project }, plugin),
+    ).toBe(fs.realpathSync(project));
   });
 
   test("hostIsolated recognizes a verified T3 Code linked worktree via statev2.sqlite", () => {

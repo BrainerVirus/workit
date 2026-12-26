@@ -631,6 +631,11 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
     stampActivity(env, { session: LEAD, agent, busy, pid });
     // The clock of these rows is not the one of the stamp.
     if (!busy) idleSince(env, agent, NOW - 5 * MINUTE);
+    else {
+      const file = activityFile(env, LEAD, agent);
+      const stamp = fs.readFileSync(file, "utf8").replace(/ \d+\n$/, ` ${NOW - 19 * MINUTE}\n`);
+      writeFileSync(file, stamp);
+    }
   };
   const by = (type: string, ago: number, agentId: string, slice: string | null): Row => ({
     type,
