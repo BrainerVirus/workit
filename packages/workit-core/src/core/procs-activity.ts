@@ -73,10 +73,19 @@ export function dropStamp(env: NodeJS.ProcessEnv, session: string, agent: string
   }
 }
 
-/** A host process started this session (again): what its earlier agents left counts no more. */
-export function forgetActivity(env: NodeJS.ProcessEnv, session: string): void {
+/** A host process started this session (again): what its earlier agents left counts no more, but for those in `atWork`. */
+export function forgetActivity(
+  env: NodeJS.ProcessEnv,
+  session: string,
+  atWork: readonly string[],
+): void {
   try {
-    fs.rmSync(activityDir(env, session), { recursive: true, force: true });
+    const dir = activityDir(env, session);
+    const kept = new Set(atWork.map((agent) => path.basename(activityFile(env, session, agent))));
+    if (!kept.size) fs.rmSync(dir, { recursive: true, force: true });
+    else
+      for (const name of fs.readdirSync(dir))
+        if (!kept.has(name)) fs.rmSync(path.join(dir, name), { force: true });
   } catch {
     // The stamps stay, and with them the servers.
   }

@@ -7,7 +7,7 @@ import path from "node:path";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
-import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
+import { activityDir, activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import { shortReason } from "@/packages/workit-core/src/hooks/helper-failed";
 import { appendHookObserved, readLedger } from "@/packages/workit-core/src/ledger";
@@ -29,6 +29,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   restoreGit();
+  // The tests are one process, which must not know the sessions of the last one.
+  rmSync(path.dirname(activityDir(process.env, LEAD)), { recursive: true, force: true });
   home.restore();
   cleanup();
 });
@@ -206,6 +208,70 @@ test("Given a helper at work in one terminal, When a second one resumes the sess
   stamp(2 ** 31 - 2, "1");
   resume();
   expect([running(), trouble()]).toEqual([[], []]);
+});
+
+/** Claude Code leaves this session for `next`, or ends: what 2.1.358 sends. */
+const leaves = (reason: string, next?: string, from = LEAD) => {
+  const at = { session_id: from, transcript_path: path.join(root, "session.jsonl") };
+  send(payload("session-end", { ...at, reason }));
+  const source = reason;
+  if (next)
+    send(payload("session-start-compact", { source, session_id: next, transcript_path: null }));
+};
+const turnEndsIn = (session: string, ...ids: string[]) =>
+  send(
+    payload("stop", {
+      session_id: session,
+      transcript_path: path.join(root, "next.jsonl"),
+      last_assistant_message: "Done.",
+      background_tasks: ids.map((id) => ({ id, type: "subagent", status: "running" })),
+    }),
+  );
+const isLinux = process.platform === "linux";
+
+test("Given a helper at work, When the person clears, Then it still shows, since it goes on in the next session; stopped with Esc, it leaves at the end of the next turn there", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  send(payload("subagent-start", { agent_id: id }));
+  leaves("clear", "s-next");
+  expect(running()).toEqual(["fix/sail"]);
+  turnEndsIn("s-next", id);
+  expect(running()).toEqual(["fix/sail"]);
+  // A second /clear: the first session is not forgotten.
+  leaves("clear", "s-third", "s-next");
+  turnEndsIn("s-third");
+  expect([running(), trouble()]).toEqual([isLinux ? [] : ["fix/sail"], []]);
+  send(payload("subagent-start", { agent_id: id }));
+  expect(running()).toEqual(["fix/sail"]);
+});
+
+test("Given a helper at work, When the person goes to another session and back with /resume, Then its stamp still says so", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  send(payload("subagent-start", { agent_id: id }));
+  leaves("clear", "s-next");
+  leaves("resume", LEAD, "s-next");
+  const later = readCatchUp(root, {
+    session: LEAD,
+    env: process.env,
+    running: () => [],
+    stops: [],
+    now: Date.now() + 3 * 3_600_000,
+  });
+  expect(later.ok && later.value.running.length).toBe(isLinux ? 1 : 0);
+});
+
+test("Given helpers of two sessions, When the host of one exits, Then its own are at work no more, and the other's are", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  send(payload("subagent-start", { agent_id: id }));
+  leaves("prompt_input_exit", undefined, "s-other");
+  expect(running()).toEqual(["fix/sail"]);
+  leaves("prompt_input_exit");
+  expect([running(), trouble()]).toEqual([isLinux ? [] : ["fix/sail"], []]);
 });
 
 test("Given the launcher, Then a subagent's failure and the launch that takes it up reach the runtime, the lead's own failure does not", () => {

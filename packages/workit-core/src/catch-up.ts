@@ -446,18 +446,19 @@ const readyIn = (
 const helperOf = (session: string | null): string | null =>
   /^[^:]+:(ses_\w+)$/u.exec(session ?? "")?.[1] ?? null;
 
-/** The helpers' pieces that are not over and had a step since `alive`, or a check that runs. */
+/** The helpers' pieces that are not over and had a step in the last half hour, or a helper or a check that is still busy. */
 const piecesIn = (
   rows: readonly StoredRow[],
   ended: ReadonlyMap<string, string>,
   live: readonly RunningItem[],
-  alive: number,
-  env: NodeJS.ProcessEnv,
+  { now, stops, env }: Pick<Scope, "now" | "stops" | "env">,
 ): RunningItem[] => {
   const pieces = new Map<string, StoredRow>();
   for (const row of rows)
     if (row.branch && row.type === "fanout.worktree.created") pieces.set(row.branch, row);
-  const atWork = handsOn(rows, env);
+  const booted = Math.max(0, ...stops);
+  const alive = Math.max(now - QUIET_MS, booted);
+  const atWork = handsOn(rows, env, { now, booted });
   return [...pieces].flatMap(([branch, row]): RunningItem[] => {
     const dir = str(row.path);
     if ((ended.get(branch) ?? "") > row.at || !dir || !fs.existsSync(dir)) return [];
@@ -688,7 +689,7 @@ const build = (
   };
 
   const live = processes.filter((each) => own(each.session));
-  const running = [...piecesIn(rows, ended, live, Math.max(now - QUIET_MS, ...stops), env), ...live]
+  const running = [...piecesIn(rows, ended, live, { now, stops, env }), ...live]
     .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,

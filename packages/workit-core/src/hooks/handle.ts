@@ -69,10 +69,18 @@ import {
   recordQuestions,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
-import { agentFailed, agentGoesOn, agentSpawned, agentsLeft, agentStopped } from "./helper-agents";
+import {
+  agentFailed,
+  agentGoesOn,
+  agentsAtWork,
+  agentsLeft,
+  agentsOnEnd,
+  agentSpawned,
+  agentStopped,
+} from "./helper-agents";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
-import { endSession, reapAtStart } from "./teardown";
+import { endSession, isHostEnd, reapAtStart } from "./teardown";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
@@ -341,7 +349,7 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
   if (!session.id || event.kind === "compact.pre" || event.kind === "compact.post") return;
   if (event.kind === "session.start") {
     if (event.source === "compact") return;
-    forgetActivity(process.env, session.id);
+    forgetActivity(process.env, session.id, agentsAtWork(session.id));
   }
   const busy =
     !RUN_OVER.has(event.kind) ||
@@ -373,7 +381,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
       reapAtStart(input.cwd);
-      // No agent outlives its host process, and the stamps go below (noteActivity).
+      // No agent outlives its host process, and its stamp goes below (noteActivity).
       if (event.source !== "compact") agentsLeft(input, null);
       endOldWords();
       // This checkout's issued sessions are read from the host's state dir (#980).
@@ -408,6 +416,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     }
     // The ended session's registered processes stop, detached (#328); nothing to answer.
     case "session.end":
+      agentsOnEnd(input, isHostEnd(input.host, event.reason));
       endSession({
         host: input.host,
         session: input.session.id,

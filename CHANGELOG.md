@@ -16,14 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed, on Windows too (#1425)
+- A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed, on Windows too. In Claude Code, a helper that you stop yourself leaves when the agent's next turn ends, on macOS and Windows after up to 30 minutes (#1425)
+- A helper that is busy with one command for more than half an hour stays in **Now** until it is done, for up to 12 hours, also after `/clear`; in Claude Code on macOS and Windows it still leaves after 30 minutes (#1427)
 - When git does not answer, on a very busy computer or with a disk that hangs, Workit says so instead of taking it for an empty repository. A command ends at the first git call that was stopped, with what to do, where `workit git branch`, `workit git commit` and `workit pr status` waited for minutes and then gave wrong advice ("not inside a git repository", "add a remote"); `workit doctor` still shows its other rows. All git calls of one hook together get 5 seconds (3 in OpenCode, which waited with it), where a stop could take a minute. A push, a merge or a git alias that Workit could not check is refused with a retry, no longer let through (#1412)
 
 ## [4.3.0] - 2026-12-25
 
 The panel in OpenCode Desktop now moves like the app, keeps up while helpers work, and shows what you replied. Long texts open on a click, and so does the chat of a helper. A helper that died shows, with the reason. On OpenCode a long session now tidies up by itself at a good moment (`workit breaks --set off` ends that), and what you said you will do yourself is not asked again. After this update OpenCode asks once more to enable the panel; if it stays empty, start the app again.
 
-![The panel in OpenCode Desktop, with made-up work: a long question folds to one line with "Show more", earlier questions unfold, and "Still open" puts one back into the list](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel-reading.webp)
+![The panel in OpenCode Desktop, with made-up work: a long question opens under "Show more", earlier questions unfold, "Still open" puts one back, and Agree adds the answer to the message](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel-reading.webp)
 
 ### Added
 

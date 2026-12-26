@@ -83,6 +83,12 @@ export const signOf = (env: NodeJS.ProcessEnv, lead: string, agent: string): Sig
 /** What a stopped command still writes comes within this time. */
 const TAIL_MS = 5_000;
 
+/**
+ * So long after its last sign of life, a night's run, a busy helper is believed:
+ * no hook may have told that it was stopped, or its pid is another process by now.
+ */
+const BUSY_MS = 12 * 60 * 60_000;
+
 type Step = {
   branch: string;
   at: number;
@@ -100,7 +106,8 @@ type Helper = {
 
 /**
  * When somebody last was at work on each branch, and which helper was the
- * newest. Work that still runs never vanishes: a stop ends the steps of the
+ * newest. One that is busy in a live host is at work `now`, also in a command of
+ * hours. Work that still runs never vanishes: a stop ends the steps of the
  * helper that was stopped, what the lead noted for it on the branch it was on,
  * and those of a helper that its host says was done there by then. Never a
  * lead's own work, nor a helper of which nothing is known. In doubt it shows.
@@ -108,6 +115,8 @@ type Helper = {
 export const handsOn = (
   rows: readonly StoredRow[],
   env: NodeJS.ProcessEnv,
+  /** `booted`: no process is older (epoch ms). */
+  { now, booted }: { now: number; booted: number },
 ): ((branch: string) => { last: number; helper: string | null }) => {
   const helpers = new Map<string, Helper>();
   /** The lead's own work, and what it noted for a helper. */
@@ -170,9 +179,12 @@ export const handsOn = (
     signs.set(id, sign);
     if (sign?.state === "lost") end(placeOf(helper), Math.max(sign.at, helper.steps.at(-1)!.at));
   }
+  const isInHost = (sign: Sign, step: number): boolean =>
+    sign.pid !== null && sign.at > booted && now - Math.max(sign.at, step) <= BUSY_MS;
   return (branch) => {
     const over = ended.get(branch) ?? 0;
-    const found: { helper: string | null; at: number }[] = [];
+    /** `isNow`: whatever its newest sign, it is at work. */
+    const found: { helper: string | null; at: number; isNow?: boolean }[] = [];
     const note = notes.get(branch) ?? 0;
     if (note > over) found.push({ helper: null, at: note });
     found.push({ helper: null, at: work.get(branch) ?? 0 });
@@ -182,7 +194,11 @@ export const handsOn = (
       if (!own.length || sign?.state === "lost") continue;
       const isBusy = sign?.state === "busy" && sign.at > (stopped ?? 0);
       if (isBusy) {
-        found.push({ helper: id, at: Math.max(sign.at, own.at(-1)!.at) });
+        found.push({
+          helper: id,
+          at: Math.max(sign.at, own.at(-1)!.at),
+          isNow: isInHost(sign, steps.at(-1)!.at),
+        });
         continue;
       }
       const isDone = sign?.state === "idle";
@@ -193,9 +209,10 @@ export const handsOn = (
       );
       if (counted) found.push({ helper: id, at: counted.at });
     }
-    found.sort((a, b) => a.at - b.at);
+    found.sort((a, b) => Number(a.isNow ?? false) - Number(b.isNow ?? false) || a.at - b.at);
+    const newest = found.at(-1);
     return {
-      last: found.at(-1)?.at ?? 0,
+      last: newest?.isNow ? now : (newest?.at ?? 0),
       helper: found.findLast(({ helper }) => helper !== null)?.helper ?? null,
     };
   };

@@ -701,6 +701,29 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
   expect(look()).toEqual(["a ses_a", "b ses_b"]);
 });
 
+test("Given a helper hours in one command, Then its piece stays in Now under its name while it is busy, whoever was done there later; When its run is over, Then it leaves", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-piece-"));
+  dirs.push(dir);
+  const branch = "fix/a";
+  const place = repo([
+    { type: "fanout.worktree.created", ago: 5 * HOUR, branch, slice: "a", path: dir },
+    ...["ses_a", "ses_r"].map((helper, at) => ({
+      type: "commit.recorded",
+      ago: (4 - at) * HOUR,
+      branch,
+      subject: "x",
+      session: `${LEAD}:${helper}`,
+    })),
+  ]);
+  const look = (busy: boolean) => {
+    stampActivity(place.env, { session: LEAD, agent: "ses_a", busy, pid: process.pid });
+    stampActivity(place.env, { session: LEAD, agent: "ses_r", busy: false, pid: 0 });
+    return stateOf(place).running.map(({ name, helper }) => `${name} ${helper}`);
+  };
+  expect(look(true)).toEqual(["a ses_a"]);
+  expect(look(false)).toEqual([]);
+});
+
 test("Given a helper's piece with a check that runs, Then the person reads one line for it, the one that says what runs; the agent has all", () => {
   const place = repo([]);
   const state = stateOf(place);

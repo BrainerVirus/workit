@@ -36,6 +36,9 @@ const ENDS: Readonly<Record<string, ReadonlySet<string>>> = {
   claude_code: new Set(["logout", "prompt_input_exit", "other"]),
   opencode: new Set(["deleted"]),
 };
+/** Whether the host itself ends with this session; on Claude Code's `clear` and `resume` it goes on, and so do its agents. */
+export const isHostEnd = (host: string, reason: string | null): boolean =>
+  ENDS[host]?.has(reason ?? "") ?? false;
 /** A session id safe as one argv word (never an option), even through cmd.exe on Windows. */
 const SAFE_SESSION = /^[\w.@+][\w.:@/+-]{0,127}$/u;
 const HOST_SESSION_VARS = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID"];
@@ -151,7 +154,7 @@ export type SessionEnd = {
  */
 export function endSession(end: SessionEnd, env: NodeJS.ProcessEnv = process.env): boolean {
   const session = end.session?.trim() ?? "";
-  if (!SAFE_SESSION.test(session) || !ENDS[end.host]?.has(end.reason ?? "")) return false;
+  if (!SAFE_SESSION.test(session) || !isHostEnd(end.host, end.reason)) return false;
   const outer = env.WORKIT_SESSION_ID?.trim();
   if (end.agentId || leadOf(session) !== session || (outer && leadOf(outer) !== outer))
     return false;

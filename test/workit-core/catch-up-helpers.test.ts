@@ -10,15 +10,20 @@ import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import type { StoredRow } from "@/packages/workit-core/src/ledger";
 
-const SEEDS = Number(process.env.WORKIT_FUZZ_SEEDS ?? 300);
+const SEEDS = Number(process.env.WORKIT_FUZZ_SEEDS ?? 2000);
 const STATE = mkdtempSync(path.join(os.tmpdir(), "wk-hands-"));
 afterAll(() => rmSync(STATE, { recursive: true, force: true }));
 const env = { WORKIT_STATE_DIR: STATE };
 const LEAD = "ses_lead";
 const BRANCHES = ["fix/a", "fix/b"];
+const BEGAN = 1_800_000_000_000;
 /** No system has a process with this id. */
 const GONE = 2 ** 31 - 2;
 const ALIVE = `${process.pid} ${processStartOf(process.pid) ?? "-"}`;
+
+const HOUR = 60 * 60_000;
+/** What the catch-up takes for still at work after the last step. */
+const QUIET_MS = HOUR / 2;
 
 /** Numbers from 0 to 1, the same ones for the same seed. */
 const seededRandom = (seed: number) => {
@@ -35,11 +40,14 @@ type Model = {
   id: string;
   /** The branch of its WORKTREE line. */
   home: string | null;
-  state: "new" | "works" | "stopped" | "killed" | "done";
-  touched: Set<string>;
+  /** `silent`: stopped, and no hook told of it. */
+  state: "new" | "works" | "stopped" | "killed" | "done" | "silent";
+  /** When it last was on each branch. */
+  touched: Map<string, number>;
   last: string | null;
   /** Whether its host's word of it can be read. */
   hasSign: boolean;
+  signAt: number;
   /** It committed right after its stop: only its host's word tells that from work. */
   hasTail: boolean;
   /** Its host told that it is at work: a row, or a readable sign. */
@@ -54,7 +62,7 @@ const history = (seed: number) => {
   const stateDir = path.dirname(activityFile(env, LEAD, "x"));
   rmSync(stateDir, { recursive: true, force: true });
   mkdirSync(stateDir, { recursive: true });
-  let now = 1_800_000_000_000;
+  let now = BEGAN;
   const rows: StoredRow[] = [];
   const log: string[] = [];
   const row = (type: string, branch: string | null, session: string, more = {}) =>
@@ -71,19 +79,21 @@ const history = (seed: number) => {
   const stamp = (helper: Model, line: string) => {
     writeFileSync(activityFile(env, LEAD, helper.id), `${line} ${now}\n`);
     helper.hasSign = true;
+    helper.signAt = now;
   };
   const helpers = ["ses_1", "ses_2"].map((id): Model => ({
     id,
     home: random() < 0.5 ? pick(BRANCHES) : null,
     state: "new",
-    touched: new Set(),
+    touched: new Map(),
     last: null,
     hasSign: false,
+    signAt: 0,
     hasTail: false,
     isTold: false,
     at: 0,
   }));
-  const leads = new Set<string>();
+  const leads = new Map<string, number>();
   const endedAt = new Map<string, number>();
   const end = (helper: Model) => {
     const place = helper.home ?? helper.last;
@@ -99,7 +109,7 @@ const history = (seed: number) => {
     stamp(helper, `busy ${ALIVE}`);
     if (isTold) life("helper.started", helper);
     if (helper.home) {
-      helper.touched.add(helper.home);
+      helper.touched.set(helper.home, now);
       helper.last ??= helper.home;
     }
     helper.isTold = true;
@@ -108,7 +118,7 @@ const history = (seed: number) => {
     const branch = helper.home && random() < 0.8 ? helper.home : pick(BRANCHES);
     if (helper.hasSign && random() < 0.5) stamp(helper, `busy ${ALIVE}`);
     row("commit.recorded", branch, `${LEAD}:${helper.id}`);
-    helper.touched.add(branch);
+    helper.touched.set(branch, now);
     helper.last = branch;
     helper.isTold = true;
     helper.at = now;
@@ -122,6 +132,28 @@ const history = (seed: number) => {
     step: (helper) => {
       if (helper.state !== "works") return false;
       step(helper);
+      return true;
+    },
+    // One command, and no word from it: only the stamp of its start tells of the work.
+    long: (helper) => {
+      if (helper.state !== "works") return false;
+      now += QUIET_MS + Math.floor(random() * 14 * HOUR);
+      return true;
+    },
+    esc: (helper) => {
+      if (helper.state !== "works" || !helper.hasSign) return false;
+      helper.state = "silent";
+      return true;
+    },
+    // The end of a turn, also in the session after a /clear, names who still works.
+    turn: () => {
+      for (const helper of helpers)
+        if (helper.state === "silent" && helper.hasSign) {
+          helper.state = "stopped";
+          end(helper);
+          life("helper.stopped", helper);
+          stamp(helper, "idle - -");
+        } else if (helper.state === "works" && helper.hasSign) stamp(helper, `busy ${ALIVE}`);
       return true;
     },
     stop: (helper) => {
@@ -150,7 +182,7 @@ const history = (seed: number) => {
     lead: () => {
       const branch = pick(BRANCHES);
       row("commit.recorded", branch, LEAD);
-      leads.add(branch);
+      leads.set(branch, now);
       return true;
     },
     kill: () => {
@@ -188,6 +220,9 @@ const history = (seed: number) => {
       "step",
       "step",
       "step",
+      "long",
+      "esc",
+      "turn",
       "stop",
       "stop",
       "done",
@@ -200,15 +235,27 @@ const history = (seed: number) => {
     if (!ops[name](helper)) continue;
     if (name === "start") startsAt.set(helper.id, at);
     log.push(
-      `${name} ${name === "lead" || name === "kill" ? "" : `${helper.id} (${helper.home})`}`,
+      `${name} ${["lead", "kill", "turn"].includes(name) ? "" : `${helper.id} (${helper.home})`}`,
     );
-    const atWork = handsOn(rows, env);
+    const atWork = handsOn(rows, env, { now, booted: 0 });
+    const isRecent = (time = 0): boolean => now - time <= QUIET_MS;
+    /** Half a day after its last sign of life nobody believes a busy stamp. */
+    const isBelieved = ({ signAt, touched }: Model): boolean =>
+      now - Math.max(signAt, ...touched.values()) <= 12 * HOUR;
+    const isBusy = (each: Model): boolean =>
+      each.state === "works" && each.hasSign && isBelieved(each);
     for (const branch of BRANCHES) {
-      const shows = atWork(branch).last > 0;
+      const shows = isRecent(atWork(branch).last);
       const there = helpers.filter(({ touched }) => touched.has(branch));
       const where = `seed ${seed}, ${branch}: ${log.join(", ")}`;
-      if (leads.has(branch) || there.some(({ state, isTold }) => state === "works" && isTold))
-        expect(shows, `must show: ${where}`).toBe(true);
+      const isAtWork = there.some(
+        (each) =>
+          isBusy(each) ||
+          (each.state === "works" && each.isTold && isRecent(each.touched.get(branch))),
+      );
+      if (isRecent(leads.get(branch)) || isAtWork) expect(shows, `must show: ${where}`).toBe(true);
+      if (!isRecent(leads.get(branch)) && !isRecent(BEGAN) && !there.some(isBelieved))
+        expect(shows, `must not show for ever: ${where}`).toBe(false);
       const isOver = there.every(
         ({ state, hasSign, hasTail, at: last }) =>
           (state === "stopped" && (hasSign || !hasTail)) ||
@@ -227,4 +274,42 @@ const history = (seed: number) => {
 
 test(`Given ${SEEDS} random histories of helpers and their lead, Then what runs shows, and what was stopped with nobody else there does not`, () => {
   for (let seed = 1; seed <= SEEDS; seed += 1) history(seed);
+});
+
+test("Given a helper hours in one command, Then it is at work while its host lives, until half a day after its last step or stamp, not through a restart, and not without a process", () => {
+  const now = 1_800_000_000_000;
+  const branch = BRANCHES[0];
+  const actor = { host: "opencode", session: LEAD, agentId: "ses_1" };
+  const file = activityFile(env, LEAD, "ses_1");
+  mkdirSync(path.dirname(file), { recursive: true });
+  const shows = (host: string, hours: number, { booted = 0, step = 20 } = {}): boolean => {
+    const at = new Date(now - step * HOUR).toISOString();
+    const rows = [{ id: "0", at, type: "helper.started", helper: "ses_1", branch, actor }];
+    writeFileSync(file, `busy ${host} ${now - hours * HOUR}\n`);
+    const { last } = handsOn(rows as unknown as StoredRow[], env, { now, booted })(branch);
+    return now - last <= QUIET_MS;
+  };
+  const { platform } = process;
+  try {
+    if (platform === "linux") {
+      expect(shows(ALIVE, 11)).toBe(true);
+      expect(shows(ALIVE, 13)).toBe(false);
+      // It goes on step by step, and its host stamped it once.
+      expect(shows(ALIVE, 13, { step: 2 })).toBe(true);
+      expect(shows(`${process.pid} 1`, 1)).toBe(false);
+    }
+    for (const value of ["darwin", "win32"]) {
+      Object.defineProperty(process, "platform", { value });
+      const bare = `${process.pid} -`;
+      expect(shows(bare, 11)).toBe(true);
+      expect(shows(bare, 13)).toBe(false);
+      expect(shows(bare, 11, { booted: now - 10 * HOUR })).toBe(false);
+      expect(shows(`${GONE} -`, 1)).toBe(false);
+      // Claude Code there: no process is named, so nothing says that it lives.
+      expect(shows("- -", 1)).toBe(false);
+      expect(shows("- -", 0.4)).toBe(true);
+    }
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+  }
 });
