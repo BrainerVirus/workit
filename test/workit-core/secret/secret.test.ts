@@ -10,6 +10,7 @@ import {
   type SecretAnswer,
   type SecretQuestion,
 } from "@workit-dev/core/src/secret/questions";
+import { secretWords } from "@workit-dev/core/src/secret/words";
 import { mask, refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
 
 const VALUE = "made-up/value 1";
@@ -17,7 +18,7 @@ const cwd = mkdtempSync(path.join(tmpdir(), "secret-"));
 const QUESTION: SecretQuestion = {
   name: "npm password",
   why: "npm asks for it",
-  asker: "The agent asks",
+  asker: { kind: "agent", session: "Publish" },
   command: "npm publish",
   cwd,
 };
@@ -155,6 +156,50 @@ describe("is not asked", () => {
   test("but it is, when the program reads the variable itself", () => {
     expect(refusal({ ...asked, env: "NPM_CONFIG_OTP" })).toBeNull();
     expect(refusal({ ...asked, command: "x $MY_CODES", env: "MY_CODE" })).toBeNull();
+  });
+});
+
+describe("what the person reads", () => {
+  const FORMS: [string, Partial<SecretQuestion>][] = [
+    ["agent", {}],
+    ["helper", { asker: { kind: "helper", session: "Publish" }, env: "MY_CODE" }],
+    ["host", { asker: { kind: "host", name: "Codex", folder: "app" }, command: "a\n".repeat(20) }],
+  ];
+  test.each(["en", "es-419", "pt_BR"])(
+    "in %s names the asker, the way in and the lines",
+    (locale) => {
+      const [agent, helper, host] = FORMS.map(([, form]) =>
+        secretWords({ ...QUESTION, ...form }, locale),
+      );
+      expect(agent.asker).toContain("Publish");
+      expect(helper.asker).not.toBe(agent.asker);
+      expect(helper.place).toContain("MY_CODE");
+      expect(host.asker).toContain("Codex");
+      expect(host.only).toContain("21");
+      expect(agent.command).toEqual([QUESTION.command]);
+    },
+  );
+
+  test("no language has a text of another one, and an unknown one is English", () => {
+    const texts = (locale: string) => {
+      const { language, only, placeholder, promise, decline, run, ends } = secretWords(
+        QUESTION,
+        locale,
+      );
+      return [language, only, placeholder, promise, decline, run, ...Object.values(ends).flat()];
+    };
+    const [en, es, pt] = ["en", "es", "pt"].map(texts);
+    en.forEach((text, at) => expect(new Set([text, es[at], pt[at]]).size, text).toBeGreaterThan(1));
+    expect(texts("fr")).toEqual(en);
+  });
+
+  test("a title with line breaks stays one short line", () => {
+    const { asker } = secretWords(
+      { ...QUESTION, asker: { kind: "agent", session: `a\n\nb${"c".repeat(200)}` } },
+      "en",
+    );
+    expect(asker).toContain('"a bc');
+    expect(asker.length).toBeLessThan(90);
   });
 });
 

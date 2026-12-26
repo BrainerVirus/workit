@@ -10,8 +10,9 @@ export type SecretQuestion = SecretCommand & {
   /** What is asked for: "sudo password", "npm login code". */
   name: string;
   why: string;
-  /** Who asks: the session's title, and whether a helper does. */
-  asker: string;
+  asker:
+    | { kind: "agent" | "helper"; /** Its title. */ session: string }
+    | { kind: "host"; /** Null: a plain terminal. */ name: string | null; folder: string };
 };
 export type SecretAnswer =
   | { kind: "value"; value: string }

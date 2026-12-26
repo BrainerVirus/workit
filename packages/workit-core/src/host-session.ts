@@ -568,6 +568,13 @@ const HOST_LABELS: Readonly<Record<string, string>> = {
   codex: "Codex",
 };
 
+/** The host that this shell belongs to, as a person knows it; null in a plain terminal. */
+export const hostLabel = (env: NodeJS.ProcessEnv): string | null => {
+  const host =
+    hostSessionFromEnv(env)?.host ?? HOST_MARKS.find(([mark]) => env[mark])?.[1] ?? "none";
+  return HOST_LABELS[host.replace(/^codex_\w+$/u, "codex")] ?? null;
+};
+
 const FOREIGN_UNBLOCK =
   "run workit without that variable: a verifier or reviewer passes the --session and --token its SubagentStart context names; a real OpenCode or Codex session records from a shell no other host started";
 

@@ -3,10 +3,10 @@
 // itself, so the agent never holds a reference that it could use elsewhere.
 // The value comes from the window by RPC and stays in this process's memory.
 // Events carry an id alone: every client and every plugin gets those.
-import { homedir } from "node:os";
 import path from "node:path";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
+import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { openInBrowser } from "@workit-dev/core/src/secret/browser";
 import { isThisMachine, type Machine } from "@workit-dev/core/src/secret/machine";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
@@ -18,6 +18,7 @@ import {
 } from "@workit-dev/core/src/secret/questions";
 import { refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
 import { secretFieldMode } from "@workit-dev/core/src/secret/setting";
+import { secretWords } from "@workit-dev/core/src/secret/words";
 import { object, SECRET_RPC, text } from "../secret-rpc";
 
 export const SECRET_TOOL = {
@@ -44,20 +45,17 @@ const breakable = (words: string): string =>
   words.replace(/\S{25,}/gu, (word) => word.replace(/.{8}/gu, "$&\u200B"));
 
 /** What the window shows, all of it from here: the window part has no words. */
-const wordsOf = ({ name, why, asker, command, cwd, env }: SecretQuestion) => {
-  const lines = command.split("\n");
+const shownOf = (question: SecretQuestion) => {
+  const {
+    language: _language,
+    ends: _ends,
+    command,
+    ...words
+  } = secretWords(question, configuredLocale());
   return {
-    name: breakable(name),
-    asker: breakable(asker),
-    why: breakable(why),
-    only: `Only this command gets it, once${lines.length > 8 ? ` (${lines.length} lines, scroll to read all)` : ""}:`,
+    ...Object.fromEntries(Object.entries(words).map(([key, value]) => [key, breakable(value)])),
     // An empty line has no height.
-    command: lines.map((line) => breakable(line) || " "),
-    place: breakable(`In ${cwd.replace(homedir(), "~")}${env ? `, as ${env}` : ""}`),
-    placeholder: "Type it here",
-    promise: "The agent, the chat and the logs never get what you type.",
-    decline: "Decline",
-    run: "Run it",
+    command: command.map((line) => breakable(line) || " "),
   };
 };
 
@@ -87,7 +85,7 @@ export const createSecret = async (
       }
       const taken = questions.take(id);
       if (!taken) return {};
-      return { key: taken.key, words: wordsOf(taken) };
+      return { key: taken.key, words: shownOf(taken) };
     },
     answer: async (input) => {
       const { id, key, value } = input as { id: string; key: string; value?: string };
@@ -107,8 +105,7 @@ export const createSecret = async (
       command,
       env,
       cwd,
-      // A title is the model's words too: one short line of it.
-      asker: `${parentID ? "A helper" : "The agent"} of "${(title ?? call.sessionID).replace(/\s+/gu, " ").slice(0, 60)}" asks`,
+      asker: { kind: parentID ? "helper" : "agent", session: title ?? call.sessionID },
     };
     workdirs.set(call.sessionID, cwd);
     // The host's rules and Workit's own guards judge the command as they judge the shell tool's.
@@ -134,7 +131,7 @@ export const createSecret = async (
           setTimeout(() => emit(id, true), NEXT_FIELD),
           setTimeout(async () => {
             if (questions.taken(id)) return;
-            page = await openSecretPage(questions, id);
+            page = await openSecretPage(questions, id, configuredLocale());
             if (!(await openInBrowser(page.url, process.env))) questions.noField(id);
           }, 2 * NEXT_FIELD),
         );

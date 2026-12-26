@@ -3,12 +3,18 @@
 // agent that runs this verb reads the command's masked output and nothing else.
 import path from "node:path";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
+import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { workspaceNameOf } from "@workit-dev/core/src/core/workspace-setting";
-import { hostSessionFromEnv } from "@workit-dev/core/src/host-session";
+import { hostLabel } from "@workit-dev/core/src/host-session";
 import { openInBrowser } from "@workit-dev/core/src/secret/browser";
 import { commandOf } from "@workit-dev/core/src/secret/command";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
-import { createSecretQuestions, FIELD_OFF, NOT_RUN } from "@workit-dev/core/src/secret/questions";
+import {
+  createSecretQuestions,
+  FIELD_OFF,
+  NOT_RUN,
+  type SecretQuestion,
+} from "@workit-dev/core/src/secret/questions";
 import { refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
 import {
   isSecretFieldMode,
@@ -88,17 +94,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const stop = (): void => stopped.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const host = hostSessionFromEnv(io.env)?.host ?? "a terminal";
-  const question = {
+  const question: SecretQuestion = {
     ...asked,
     cwd: io.cwd,
-    asker: `Asked from ${host} in ${path.basename(io.cwd)}`,
+    asker: { kind: "host", name: hostLabel(io.env), folder: path.basename(io.cwd) },
   };
   let page: SecretPage | null = null;
   const answer = await questions.ask(
     question,
     async (id) => {
-      page = await openSecretPage(questions, id);
+      page = await openSecretPage(questions, id, configuredLocale());
       if (!(await openInBrowser(page.url, io.env))) questions.noField(id);
     },
     stopped.signal,
