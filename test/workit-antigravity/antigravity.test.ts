@@ -247,13 +247,23 @@ describe("Antigravity & T3 Code adapter", () => {
 
     const plugin = makeTemp("workit-agy-plugin-");
     const project = makeTemp("workit-agy-project-");
-    expect(resolveAntigravityWorkspaceRoot(project, { PWD: project }, plugin)).toBe(
+    expect(resolveAntigravityWorkspaceRoot(project, { PWD: project }, plugin, () => null)).toBe(
       fs.realpathSync(project),
     );
-    expect(resolveAntigravityWorkspaceRoot(project, {}, plugin)).toBe(fs.realpathSync(project));
-    expect(resolveAntigravityWorkspaceRoot(plugin, { PWD: plugin }, plugin)).toBeNull();
+    expect(resolveAntigravityWorkspaceRoot(project, {}, plugin, () => null)).toBe(
+      fs.realpathSync(project),
+    );
+    expect(resolveAntigravityWorkspaceRoot(plugin, { PWD: plugin }, plugin, () => null)).toBeNull();
+    expect(resolveAntigravityWorkspaceRoot(plugin, { PWD: plugin }, plugin, () => project)).toBe(
+      fs.realpathSync(project),
+    );
     expect(
-      resolveAntigravityWorkspaceRoot(plugin, { WORKIT_WORKSPACE_ROOT: project }, plugin),
+      resolveAntigravityWorkspaceRoot(
+        plugin,
+        { WORKIT_WORKSPACE_ROOT: project },
+        plugin,
+        () => null,
+      ),
     ).toBe(fs.realpathSync(project));
   });
 

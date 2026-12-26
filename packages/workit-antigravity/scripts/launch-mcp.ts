@@ -1,4 +1,5 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { TaskStore, type OperationContext } from "@workit-dev/core/src/core";
@@ -17,10 +18,41 @@ const defaultPluginRoot = (env: NodeJS.ProcessEnv = process.env): string => {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 };
 
+/**
+ * Antigravity spawns plugin MCP servers with `cwd` set to the plugin directory,
+ * while its own host process (`agy` / `agy acp`, our `ppid`) runs with `cwd`
+ * set to the user's workspace or worktree. Read that parent `cwd` read-only
+ * when `cwd` is the plugin root so every simultaneous T3 thread resolves its
+ * own workspace cleanly.
+ */
+const parentProcessCwd = (ppid: number): string | null => {
+  if (!Number.isInteger(ppid) || ppid <= 1) return null;
+  try {
+    if (process.platform === "linux") {
+      const target = readlinkSync(`/proc/${ppid}/cwd`);
+      return path.isAbsolute(target) ? target : null;
+    }
+    if (process.platform === "darwin") {
+      const res = spawnSync("lsof", ["-a", "-p", String(ppid), "-d", "cwd", "-Fn"], {
+        encoding: "utf8",
+        timeout: 2_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      if (res.status !== 0) return null;
+      const line = res.stdout.split("\n").find((entry) => entry.startsWith("n/"));
+      return line ? line.slice(1).trim() : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
 export const resolveAntigravityWorkspaceRoot = (
   cwd: string,
   env: NodeJS.ProcessEnv,
   pluginRoot: string = defaultPluginRoot(env),
+  parentCwd: () => string | null = () => parentProcessCwd(process.ppid),
 ): string | null => {
   const explicit = env.WORKIT_WORKSPACE_ROOT?.trim();
   const isPluginDir = (candidate: string): boolean => {
@@ -30,7 +62,13 @@ export const resolveAntigravityWorkspaceRoot = (
       return path.resolve(candidate) === path.resolve(pluginRoot);
     }
   };
-  const candidates = [explicit, cwd, env.PWD?.trim()].filter((v): v is string => Boolean(v));
+  const candidates: string[] = [explicit, cwd, env.PWD?.trim()].filter((v): v is string =>
+    Boolean(v),
+  );
+  if (!explicit && isPluginDir(cwd)) {
+    const fromParent = parentCwd();
+    if (fromParent) candidates.push(fromParent);
+  }
   for (const candidate of candidates) {
     if (!path.isAbsolute(candidate) || !existsSync(candidate)) continue;
     try {

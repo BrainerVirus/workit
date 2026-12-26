@@ -2,6 +2,7 @@ import {
   antigravityDescriptor,
   capabilitiesFor,
   createAntigravityAdapter,
+  detectAntigravitySurface,
   dispatchHook,
   runAdapterHook,
   type AntigravityHost,
@@ -44,6 +45,7 @@ export const runAntigravityHook = async (
     process.stderr,
     process.env,
     { startedAt: PROCESS_START },
+    detectAntigravitySurface(process.env),
   );
 };
 

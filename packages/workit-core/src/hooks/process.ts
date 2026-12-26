@@ -32,7 +32,8 @@ export async function runAdapterHook(
   } catch {
     raw = undefined;
   }
-  const native = (raw as { hook_event_name?: unknown } | null | undefined)?.hook_event_name;
+  const rawObj = raw as { hook_event_name?: unknown; hookEventName?: unknown } | null | undefined;
+  const native = rawObj?.hook_event_name ?? rawObj?.hookEventName;
   recordHookRun(host, typeof native === "string" ? native : null, env);
   const result =
     text === null
