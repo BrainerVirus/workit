@@ -759,6 +759,9 @@ const fastAllow = (() => {
     if (standingPending(String(value.cwd ?? "."), value.session_id, value.agent_id)) return false;
     if (procNoticePending(value.session_id)) return false;
     if (stampedIdle(value.session_id, value.agent_id)) return false;
+    // Where a new subagent works is written down at its first call (hooks/helper-agents.ts agentPlaced).
+    if (value.agent_id && !existsSync(activityFile(value.session_id, `${value.agent_id}+place`)))
+      return false;
     // An implementer's writes are confined to its Workit worktree, a verifier's
     // or reviewer's to its scratch dir (hooks/worktree-confine.ts).
     const confined = /^workit:(?:implementer|verifier|reviewer)$/.test(value.agent_type ?? "");
@@ -875,7 +878,7 @@ settleJudge();
 const maybeStamp = () => activityFile(parsed.session_id, `${parsed.agent_id}+maybe`);
 if (parsed?.hook_event_name === "SubagentStop" && parsed.agent_id)
   try {
-    const idle = `idle - - ${Date.now()}\n`;
+    const idle = `idle - whole ${Date.now()}\n`;
     const others = (parsed.background_tasks ?? []).filter((task) => task?.id !== parsed.agent_id);
     // Subagents are the lead's, but for one that launched its own.
     if (

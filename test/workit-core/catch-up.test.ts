@@ -15,7 +15,7 @@ import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
-import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
+import { activityFile, WHOLE } from "@/packages/workit-core/src/core/procs-stamp";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
@@ -35,7 +35,7 @@ const HOUR = 60 * MINUTE;
 /** Today at 07:45, local time: the clock times in the texts below stay the same. */
 const NOW = new Date().setHours(7, 45, 0, 0);
 const idleSince = (env: NodeJS.ProcessEnv, agent: string, at: number): void =>
-  writeFileSync(activityFile(env, LEAD, agent), `idle - - ${at}\n`);
+  writeFileSync(activityFile(env, LEAD, agent), `idle - ${WHOLE} ${at}\n`);
 const LEAD = "s-lead";
 
 /** `clock`: the time (epoch ms) the row says instead of its own. */

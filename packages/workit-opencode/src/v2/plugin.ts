@@ -30,7 +30,7 @@ import {
   panelData,
   type PanelData,
 } from "./catch-up-panel";
-import { signOf } from "@workit-dev/core/src/catch-up-helpers";
+import { signOf, wholeSignOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
@@ -637,7 +637,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       if (signOf(process.env, session, helper)?.state === "idle")
         stampActivity(process.env, { session, agent: helper, busy: false, pid: process.pid });
     }
-    await tellPanel(helpers[0]);
+    // While it works itself, or has more that goes on, the panel shows the same.
+    if (helpers.some((helper) => wholeSignOf(process.env, session, helper)?.state === "idle"))
+      await tellPanel(helpers[0]);
   };
   const RUNS: Readonly<Record<string, boolean>> = {
     "session.execution.started": true,

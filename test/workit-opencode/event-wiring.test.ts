@@ -32,6 +32,8 @@ const teardowns: Array<() => void> = [];
 const forgetLimits = () => rmSync(path.join(resolveStateDir(), LIMITS_FILE), { force: true });
 beforeEach(() => {
   forgetLimits();
+  // Whom an earlier test left at work is nobody here.
+  rmSync(path.join(resolveStateDir(), "procs"), { recursive: true, force: true });
   home = useConfigHome("workit-oc-events-home-");
   writeFileSync(
     path.join(home.configDir, "workspaces.json"),

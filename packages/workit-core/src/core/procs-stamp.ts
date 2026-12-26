@@ -32,6 +32,16 @@ export const activityFile = (
 /** The stamp of what a helper has at work beside its own run: a command in the background, or a helper of its own. */
 export const besideOf = (helper: string, work: string): string => `${helper}+${work}`;
 
+/**
+ * In an idle stamp, where a busy one has the start of its process: its writer
+ * also tells what goes on beside the run. One without it is of Workit 4.3.0 or
+ * older, whose word of an end the catch-up does not take for the whole.
+ */
+export const WHOLE = "whole";
+
+/** That it was looked up where a helper of Claude Code works, once its host had written it down. */
+export const PLACED = "place";
+
 /** In place of that work, with an idle stamp: the host names such work, but not whose it is. */
 export const MAYBE = "maybe";
 

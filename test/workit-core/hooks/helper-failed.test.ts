@@ -180,6 +180,62 @@ test("Given a helper that the person stopped, of which no hook tells, When the l
   expect([running(), trouble()]).toEqual([isKnown ? [] : ["fix/sail"], []]);
 });
 
+test("Given a helper that is done, When a second agent works in its worktree, or where nobody can say, Then the piece shows; When that one is known to work elsewhere, or is done, Then it does not", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const env = { WORKIT_STATE_DIR: process.env.WORKIT_STATE_DIR };
+  const first = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  const ends = (id: string) =>
+    expect(runHook(PLUGIN_DIR, payload("subagent-stop", { agent_id: id }), env).status).toBe(0);
+  // The host writes an agent down only after its start.
+  const starts = (id: string) => send(payload("subagent-start", { agent_id: id }));
+  /** Through the launcher, which lets such a call pass by itself once the agent is known. */
+  const calls = (id: string) =>
+    expect(
+      runHook(
+        PLUGIN_DIR,
+        payload("pre-tool-use-bash", { agent_id: id, tool_input: { command: "ls" } }),
+        env,
+      ).status,
+    ).toBe(0);
+  const started = (id: string): number => {
+    const ledger = readLedger(root);
+    if (!ledger.ok) throw new Error(ledger.error);
+    return ledger.value.rows.filter(
+      ({ type, helper }) => type === "helper.started" && helper === id,
+    ).length;
+  };
+  starts(first);
+  ends(first);
+  expect(running()).toEqual([]);
+  starts("a2");
+  expect(running()).toEqual(["fix/sail"]);
+  // Nothing says where it works.
+  agent("a2", "Read the docs");
+  calls("a2");
+  expect([running(), started("a2")]).toEqual([["fix/sail"], 0]);
+  ends("a2");
+  expect(running()).toEqual([]);
+  starts("a3");
+  agent("a3", "Sail, second try", `WORKTREE: ${tree}\nGo on.`);
+  calls("a3");
+  calls("a3");
+  expect([running(), started("a3")]).toEqual([["fix/sail"], 1]);
+  ends("a3");
+  expect(running()).toEqual([]);
+  const other = path.join(root, "other");
+  const made = spawnSync("git", ["worktree", "add", "-q", "-b", "fix/hull", other], {
+    cwd: root,
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  expect(made.status).toBe(0);
+  starts("a4");
+  agent("a4", "Paint the hull", `WORKTREE: ${other}\nGo.`);
+  calls("a4");
+  expect(running()).toEqual([]);
+});
+
 test("Given a helper that ends by itself, Then it no longer runs and did not fail, whatever helpers go on; When the host lists a command, or it launched a helper, Then it shows until nothing is at work", () => {
   const tree = worktree("fix/sail");
   piece("fix/sail", tree);

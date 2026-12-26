@@ -2,18 +2,41 @@
 // show, and what was stopped or is done and has nobody else there must not
 // (docs/specs/catch-up.md). WORKIT_FUZZ_SEEDS runs more of them.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { handsOn } from "@/packages/workit-core/src/catch-up-helpers";
-import { activityFile, besideOf, MAYBE } from "@/packages/workit-core/src/core/procs-stamp";
+import {
+  activityFile,
+  besideOf,
+  MAYBE,
+  PLACED,
+  WHOLE,
+} from "@/packages/workit-core/src/core/procs-stamp";
 import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import type { StoredRow } from "@/packages/workit-core/src/ledger";
 
 const SEEDS = Number(process.env.WORKIT_FUZZ_SEEDS ?? 2000);
-const STATE = mkdtempSync(path.join(os.tmpdir(), "wk-hands-"));
-afterAll(() => rmSync(STATE, { recursive: true, force: true }));
-const env = { WORKIT_STATE_DIR: STATE };
+const states: string[] = [];
+/** A state of its own: what one history leaves is nothing to the next. */
+const newState = () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-hands-"));
+  states.push(dir);
+  return { WORKIT_STATE_DIR: dir };
+};
+afterAll(() => {
+  for (const dir of states) rmSync(dir, { recursive: true, force: true });
+});
+/** An end as this version writes it. */
+const DONE = `idle - ${WHOLE}`;
 const LEAD = "ses_lead";
 const BRANCHES = ["fix/a", "fix/b"];
 const BEGAN = 1_800_000_000_000;
@@ -22,6 +45,23 @@ const GONE = 2 ** 31 - 2;
 const ALIVE = `${process.pid} ${processStartOf(process.pid) ?? "-"}`;
 
 const HOUR = 60 * 60_000;
+/**
+ * The rule before a finished helper left: the same stamps with no word that an
+ * end is the whole, as 4.3.0 wrote them, and nothing beside a helper.
+ */
+const asBefore = (env: { WORKIT_STATE_DIR: string }) => {
+  const old = newState();
+  const from = path.dirname(activityFile(env, LEAD, "x"));
+  const to = path.dirname(activityFile(old, LEAD, "x"));
+  cpSync(from, to, { recursive: true });
+  for (const name of readdirSync(to)) {
+    const file = path.join(to, name);
+    if (name.includes("+")) rmSync(file);
+    else writeFileSync(file, readFileSync(file, "utf8").replace(DONE, "idle - -"));
+  }
+  return old;
+};
+
 /** What the catch-up takes for still at work after the last step. */
 const QUIET_MS = HOUR / 2;
 
@@ -58,11 +98,17 @@ type Model = {
   besides: Map<string, { at: number; isAlive: boolean }>;
   /** In a second server on the same checkout, which nobody kills. */
   isElsewhere: boolean;
+  /** At work, and no row says yet where: a new agent of Claude Code, or one without a WORKTREE line. */
+  hidden: string | null;
   /** Its host cannot tell whether something of it goes on. */
   isMaybe: boolean;
+  /** Its stamp is there and cannot be read. */
+  isTorn: boolean;
+  /** A row named its worktree. */
+  isPlaced: boolean;
 };
 
-const history = (seed: number) => {
+const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
   const random = seededRandom(seed);
   const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)];
   const stateDir = path.dirname(activityFile(env, LEAD, "x"));
@@ -80,14 +126,18 @@ const history = (seed: number) => {
       actor: { host: "opencode", session, agentId: null },
       ...more,
     } as unknown as StoredRow);
-  const life = (type: string, { id, home }: Model) =>
+  const life = (type: string, helper: Model) => {
+    const { id, home } = helper;
+    if (home) helper.isPlaced = true;
     row(type, home, LEAD, { helper: id, actor: { host: "opencode", session: LEAD, agentId: id } });
+  };
   const stamp = (helper: Model, line: string) => {
     writeFileSync(activityFile(env, LEAD, helper.id), `${line} ${now}\n`);
     helper.hasSign = true;
+    helper.isTorn = false;
     helper.signAt = now;
   };
-  const helpers = ["ses_1", "ses_2"].map((id): Model => ({
+  const helpers = ["ses_1", "ses_2", "ses_3"].map((id): Model => ({
     id,
     home: random() < 0.5 ? pick(BRANCHES) : null,
     state: "new",
@@ -100,6 +150,9 @@ const history = (seed: number) => {
     at: 0,
     besides: new Map(),
     isMaybe: false,
+    hidden: null,
+    isPlaced: false,
+    isTorn: false,
     isElsewhere: random() < 0.2,
   }));
   const besideFile = ({ id }: Model, work: string) => activityFile(env, LEAD, besideOf(id, work));
@@ -113,6 +166,7 @@ const history = (seed: number) => {
   for (const branch of BRANCHES) row("fanout.worktree.created", branch, LEAD);
 
   const starts = (helper: Model) => {
+    helper.hidden = null;
     // The host that stopped it tells of its next start; a new server only stamps it.
     const isTold = helper.home !== null || helper.state === "stopped";
     helper.state = "works";
@@ -145,6 +199,24 @@ const history = (seed: number) => {
       step(helper);
       return true;
     },
+    // In a place that another one may have used, before anybody can say where.
+    quiet: (helper) => {
+      if (helper.state !== "new") return false;
+      helper.state = "works";
+      helper.hidden = helper.home ?? pick(BRANCHES);
+      stamp(helper, `busy ${ALIVE}`);
+      return true;
+    },
+    // Its first tool call: a WORKTREE line, or none.
+    placed: (helper) => {
+      if (helper.state !== "works" || !helper.hidden || !helper.home) return false;
+      life("helper.started", helper);
+      helper.hidden = null;
+      helper.isTold = true;
+      helper.touched.set(helper.home, now);
+      helper.last = helper.home;
+      return true;
+    },
     // One command, and no word from it: only the stamp of its start tells of the work.
     long: (helper) => {
       if (helper.state !== "works") return false;
@@ -162,7 +234,7 @@ const history = (seed: number) => {
         if (helper.state === "silent" && helper.hasSign) {
           helper.state = "stopped";
           life("helper.stopped", helper);
-          stamp(helper, "idle - -");
+          stamp(helper, DONE);
         } else if (helper.state === "works" && helper.hasSign) stamp(helper, `busy ${ALIVE}`);
       return true;
     },
@@ -171,7 +243,7 @@ const history = (seed: number) => {
       helper.state = "stopped";
       life("helper.stopped", helper);
       const isMute = !helper.hasSign;
-      if (!isMute) stamp(helper, "idle - -");
+      if (!isMute) stamp(helper, DONE);
       if (random() < 0.4 && helper.last) {
         now += 1000;
         const cut = { type: "check", result: "interrupted" };
@@ -186,10 +258,10 @@ const history = (seed: number) => {
       helper.state = "done";
       if (random() < 0.3) row("commit.recorded", helper.last, `${LEAD}:${helper.id}`);
       if (random() < 0.2) {
-        writeFileSync(besideFile(helper, MAYBE), `idle - - ${now}\n`);
+        writeFileSync(besideFile(helper, MAYBE), `${DONE} ${now}\n`);
         helper.isMaybe = true;
       }
-      stamp(helper, "idle - -");
+      stamp(helper, DONE);
       helper.at = now;
       return true;
     },
@@ -198,10 +270,11 @@ const history = (seed: number) => {
       if (helper.state === "works" || !helper.home || helper.besides.size) return false;
       const began = now;
       now += 300;
-      stamp(helper, "idle - -");
+      stamp(helper, DONE);
       now += 300;
       const actor = { host: "opencode", session: LEAD, agentId: helper.id };
       row("helper.started", helper.home, LEAD, { helper: helper.id, actor, began });
+      helper.isPlaced = true;
       helper.state = "done";
       helper.touched.set(helper.home, now);
       helper.last = helper.home;
@@ -229,7 +302,7 @@ const history = (seed: number) => {
       }
       rmSync(besideFile(helper, work));
       helper.besides.delete(work);
-      if (["done", "stopped"].includes(helper.state) && helper.hasSign) stamp(helper, "idle - -");
+      if (["done", "stopped"].includes(helper.state) && helper.hasSign) stamp(helper, DONE);
       return true;
     },
     lead: () => {
@@ -261,7 +334,10 @@ const history = (seed: number) => {
     mute: (helper) => {
       if (!helper.hasSign) return false;
       if (random() < 0.5) rmSync(activityFile(env, LEAD, helper.id));
-      else writeFileSync(activityFile(env, LEAD, helper.id), "bu");
+      else {
+        writeFileSync(activityFile(env, LEAD, helper.id), "bu");
+        helper.isTorn = true;
+      }
       helper.hasSign = false;
       // Only a row can tell of it now: one after its last start, or a step.
       if (helper.state === "works") {
@@ -281,6 +357,9 @@ const history = (seed: number) => {
     const name = pick([
       "start",
       "start",
+      "quiet",
+      "quiet",
+      "placed",
       "step",
       "step",
       "step",
@@ -339,17 +418,30 @@ const history = (seed: number) => {
         !there.some((each) => isBelieved(each) || waits(each))
       )
         expect(shows, `must not show for ever: ${where}`).toBe(false);
+      // Never less work that runs than before.
+      const isThere = ({ state, hidden, hasSign, isTorn }: Model): boolean =>
+        state === "works" && hidden === branch && (hasSign || isTorn);
+      if (!shows && helpers.some(isThere)) {
+        const old = asBefore(env);
+        const was = handsOn(rows, old, { now, booted: 0 })(branch).last;
+        rmSync(states.pop()!, { recursive: true, force: true });
+        expect(isRecent(was), `less than before: ${where}`).toBe(false);
+      }
+      const isUnsure = helpers.some((each) => {
+        const runs = (each.state === "works" || each.state === "silent") && each.hasSign;
+        return !each.isPlaced && (runs || each.isTorn || runsBeside(each));
+      });
       const isOver = there.every(
         (each) =>
           !runsBeside(each) &&
-          !(each.isMaybe && each.state !== "stopped") &&
-          ((each.state === "stopped" && (each.hasSign || !each.hasTail)) ||
+          !(each.isMaybe && (each.state !== "stopped" || each.hasTail)) &&
+          ((each.state === "stopped" && ((each.hasSign && !isUnsure) || !each.hasTail)) ||
             (each.state === "killed" && each.hasSign) ||
-            (each.state === "done" && each.hasSign)),
+            (each.state === "done" && each.hasSign && !isUnsure)),
       );
       const wasThere = there.some(
-        ({ state, home, last }) =>
-          ["stopped", "killed", "done"].includes(state) && (home ?? last) === branch,
+        ({ state, home, last, isPlaced }) =>
+          ["stopped", "killed", "done"].includes(state) && (isPlaced ? home : last) === branch,
       );
       if (!leads.has(branch) && wasThere && isOver)
         expect(shows, `must not show: ${where}`).toBe(false);
@@ -358,10 +450,12 @@ const history = (seed: number) => {
 };
 
 test(`Given ${SEEDS} random histories of helpers and their lead, Then what runs shows, and what was stopped or is done with nobody else there does not`, () => {
-  for (let seed = 1; seed <= SEEDS; seed += 1) history(seed);
+  const env = newState();
+  for (let seed = 1; seed <= SEEDS; seed += 1) history(seed, env);
 });
 
 test("Given a helper hours in one command, Then it is at work while its host lives, until half a day after its last step or stamp, not through a restart, and not without a process", () => {
+  const env = newState();
   const now = 1_800_000_000_000;
   const branch = BRANCHES[0];
   const actor = { host: "opencode", session: LEAD, agentId: "ses_1" };
@@ -397,4 +491,140 @@ test("Given a helper hours in one command, Then it is at work while its host liv
   } finally {
     Object.defineProperty(process, "platform", { value: platform });
   }
+});
+
+type Case = {
+  how: string;
+  /** What the hosts leave of the second helper, `b`, while it works in the place of `a`, which is done. */
+  rows?: (at: { row: Write; now: number }) => void;
+  stamps?: Record<string, string>;
+  /** Whether nobody but `b` is told to be there, so that only doubt keeps the piece. */
+  helper?: string;
+  /** With the piece last touched hours ago, before anybody could show it. */
+  isLong?: boolean;
+};
+type Write = (type: string, helper: string, branch: string | null, more?: object) => void;
+const BUSY = `busy ${ALIVE}`;
+const begins = ({ row }: { row: Write }) => row("helper.started", "ses_b", BRANCHES[0]);
+const STARTS: Case[] = [
+  // Foreground and background differ in who waits for it, not in what is left here.
+  {
+    how: "OpenCode, WORKTREE line",
+    rows: begins,
+    stamps: { ses_b: BUSY },
+    helper: "ses_b",
+    isLong: true,
+  },
+  { how: "OpenCode, WORKTREE line, before its row", stamps: { ses_b: BUSY } },
+  { how: "OpenCode, before its first stamp", rows: begins, helper: "ses_b" },
+  { how: "OpenCode, no WORKTREE line, no step yet", stamps: { ses_b: BUSY } },
+  {
+    how: "OpenCode, no WORKTREE line, a step elsewhere",
+    rows: ({ row }) => row("commit.recorded", "ses_b", BRANCHES[1]),
+    stamps: { ses_b: BUSY },
+  },
+  { how: "Claude Code, before its first tool call", stamps: { b1: BUSY } },
+  {
+    how: "Claude Code, WORKTREE line, from its first tool call on",
+    rows: ({ row }) => row("helper.started", "b1", BRANCHES[0]),
+    stamps: { b1: BUSY, [besideOf("b1", PLACED)]: DONE },
+    helper: "b1",
+    isLong: true,
+  },
+  { how: "Claude Code, no WORKTREE line", stamps: { b1: BUSY, [besideOf("b1", PLACED)]: DONE } },
+  { how: "Claude Code off Linux", stamps: { b1: "busy - -" } },
+  {
+    how: "resumed by a new server",
+    rows: (at) => {
+      begins(at);
+      at.row("helper.started", "ses_b", BRANCHES[0]);
+    },
+    stamps: { ses_b: BUSY },
+    helper: "ses_b",
+    isLong: true,
+  },
+  {
+    how: "sent on after its end: no row, only the stamp",
+    stamps: { ses_a: BUSY },
+    helper: "ses_a",
+    isLong: true,
+  },
+  {
+    how: "two at work in one place, one of them stopped",
+    rows: (at) => {
+      begins(at);
+      at.row("helper.started", "ses_c", BRANCHES[0]);
+      at.row("helper.stopped", "ses_c", BRANCHES[0]);
+    },
+    stamps: { ses_b: BUSY, ses_c: DONE },
+    helper: "ses_b",
+    isLong: true,
+  },
+  {
+    how: "started by a helper, which waits",
+    stamps: { [besideOf("ses_a", "ses_b")]: BUSY, ses_b: BUSY },
+    helper: "ses_a",
+    isLong: true,
+  },
+  {
+    how: "a command in the background of the one that is done",
+    stamps: { [besideOf("ses_a", "sh_1")]: BUSY },
+    helper: "ses_a",
+    isLong: true,
+  },
+  {
+    how: "Claude Code, a command that may be of the one that is done",
+    stamps: { [besideOf("ses_a", MAYBE)]: DONE },
+  },
+  { how: "a command, by the plugin of 4.3.0", stamps: { ses_a: "idle - -", sh_1: BUSY } },
+];
+
+test("Given each way that a helper starts in the place of one that is done, Then the piece shows at least as long as before; When nobody is there, Then it does not", () => {
+  const now = BEGAN + 10 * HOUR;
+  const look = ({ rows, stamps = {} }: Case, ago: number) => {
+    const env = newState();
+    mkdirSync(path.dirname(activityFile(env, LEAD, "x")), { recursive: true });
+    const sign = (name: string, line: string, at: number) =>
+      writeFileSync(activityFile(env, LEAD, name), `${line} ${at}\n`);
+    const all: StoredRow[] = [];
+    let at = now - ago;
+    const row: Write = (type, helper, branch, more) =>
+      all.push({
+        id: String(all.length),
+        at: new Date(at).toISOString(),
+        type,
+        branch,
+        helper,
+        actor: { host: "opencode", session: LEAD, agentId: helper },
+        ...more,
+      } as unknown as StoredRow);
+    row("helper.started", "ses_a", BRANCHES[0]);
+    row("commit.recorded", "ses_a", BRANCHES[0]);
+    sign("ses_a", DONE, now - ago + 1000);
+    at = now - Math.min(ago - 10_000, HOUR);
+    rows?.({ row, now });
+    for (const [name, line] of Object.entries(stamps)) sign(name, line, at);
+    const seen = (of: { WORKIT_STATE_DIR: string }) => {
+      const { last, helper } = handsOn(all, of, { now, booted: 0 })(BRANCHES[0]);
+      return { shows: now - last <= QUIET_MS, helper: helper?.split(":")[1] };
+    };
+    return { is: seen(env), was: seen(asBefore(env)) };
+  };
+  expect(look({ how: "nobody" }, 60_000).is.shows).toBe(false);
+  const other = {
+    how: "elsewhere",
+    rows: ({ row }: { row: Write }) => row("helper.started", "ses_b", BRANCHES[1]),
+  };
+  expect(look({ ...other, stamps: { ses_b: BUSY } }, 60_000).is.shows).toBe(false);
+  // A command of the lead's own, in OpenCode, is nobody at work there.
+  expect(look({ how: "server", stamps: { sh_9: BUSY } }, 60_000).is.shows).toBe(false);
+  const table = STARTS.map((each) => {
+    const [short, long] = [look(each, 60_000), look(each, 5 * HOUR)];
+    if (each.helper) expect(short.is.helper, each.how).toBe(each.helper);
+    expect(long.is.shows || !long.was.shows, each.how).toBe(true);
+    return { how: each.how, minute: short.is.shows, hours: long.is.shows };
+  });
+  expect(table).toEqual(
+    STARTS.map(({ how, isLong = false }) => ({ how, minute: true, hours: isLong })),
+  );
 });

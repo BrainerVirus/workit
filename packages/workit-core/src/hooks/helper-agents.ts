@@ -9,7 +9,7 @@ import path from "node:path";
 import { signOf } from "../catch-up-helpers";
 import { hostPid } from "../core/live-session";
 import { dropStamp, stampActivity } from "../core/procs-activity";
-import { activityDir, besideOf, leftDir, MAYBE } from "../core/procs-stamp";
+import { activityDir, activityFile, besideOf, leftDir, MAYBE, PLACED } from "../core/procs-stamp";
 import { parseWorktreeLine } from "../core/worker-binding";
 import { currentBranch } from "../git/rev";
 import { whenAnswered } from "../git/run";
@@ -50,7 +50,32 @@ export const agentGoesOn = (input: HookInput, helper: string): void => {
   takeUpHelper(cwd, { host, lead: session.id, helper, title: null, branch: null });
   // A git that hangs must not cost the helper what its start tells it.
   const agent = whenAnswered(() => agentAt(input, helper));
-  if (agent) recordHelperStarted(cwd, agent);
+  if (!agent) return;
+  recordHelperStarted(cwd, agent);
+  notePlaced(session.id, helper);
+};
+
+const notePlaced = (session: string, helper: string): void =>
+  stampActivity(process.env, {
+    session,
+    agent: besideOf(helper, PLACED),
+    busy: false,
+    pid: 0,
+  });
+
+/**
+ * A new agent has no file at its start, and several may start at once: so its
+ * first tool call that a hook sees records where it works. Until then, and for
+ * one without a worktree, nobody knows (catch-up-helpers.ts).
+ */
+export const agentPlaced = (input: HookInput): void => {
+  const { id, agentId } = input.session;
+  if (input.host !== "claude_code" || !id || !agentId) return;
+  if (fs.existsSync(activityFile(process.env, id, besideOf(agentId, PLACED)))) return;
+  const agent = whenAnswered(() => agentAt(input, agentId));
+  if (!agent) return;
+  if (agent.branch) recordHelperStarted(input.cwd, agent);
+  notePlaced(id, agentId);
 };
 
 export const agentStopped = (input: HookInput, helper: string): void => {
