@@ -1,0 +1,516 @@
+{
+  "namesYtrack": [
+    {
+      "name": "plain ytrack write",
+      "text": "ytrack issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "path-prefixed ytrack",
+      "text": "/opt/bin/ytrack issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "windows exe suffix",
+      "text": "C:\\bin\\ytrack.exe issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "windows cmd suffix",
+      "text": "ytrack.cmd issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "quoted letters",
+      "text": "y\"t\"rack issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "backslashed letters",
+      "text": "yt\\rack issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "backtick-split powershell escape",
+      "text": "yt`rack issue comment X-1 --body hi",
+      "expected": true
+    },
+    {
+      "name": "versioned suffix",
+      "text": "ytrack@1 issue comment X-1 --body hi",
+      "expected": true
+    },
+    { "name": "upper case", "text": "YTRACK issue list", "expected": true },
+    { "name": "routed bare mention in grep", "text": "grep -rn ytrack docs", "expected": true },
+    {
+      "name": "routed bare mention in echo",
+      "text": "echo see the ytrack skill",
+      "expected": true
+    },
+    { "name": "brace list", "text": "{ytrack,issue,comment,X-1,--body,hi}", "expected": true },
+    {
+      "name": "hyphenated doc name stays fast",
+      "text": "cat docs/ytrack-notes.md",
+      "expected": false
+    },
+    { "name": "directory segment stays fast", "text": "ls /tmp/ytrack/x", "expected": false },
+    {
+      "name": "source file path stays fast",
+      "text": "wc -l packages/workit-core/src/hooks/ytrack-guard.ts",
+      "expected": false
+    },
+    {
+      "name": "skill path stays fast",
+      "text": "cat ~/.claude/skills/ytrack/SKILL.md",
+      "expected": false
+    },
+    {
+      "name": "longer identifier stays fast",
+      "text": "rg -n ytrackRunner packages",
+      "expected": false
+    },
+    { "name": "env var name stays fast", "text": "YTRACK_HOST=acme ls", "expected": false },
+    { "name": "markdown file stays fast", "text": "cat ytrack.md", "expected": false },
+    {
+      "name": "workit youtrack verb names no ytrack",
+      "text": "workit youtrack note X-1 --markdown hi",
+      "expected": false
+    }
+  ],
+  "mayRunUserOnly": [
+    { "name": "workit setup", "text": "workit setup", "expected": true },
+    {
+      "name": "workit grant set",
+      "text": "workit grant set personal merge=true",
+      "expected": true
+    },
+    { "name": "workit ledger void", "text": "workit ledger void abc", "expected": true },
+    {
+      "name": "workit release notes approve",
+      "text": "workit release notes approve",
+      "expected": true
+    },
+    { "name": "workit approve", "text": "workit approve req-1", "expected": true },
+    { "name": "workit uninstall", "text": "workit uninstall", "expected": true },
+    { "name": "workit install", "text": "workit install", "expected": true },
+    { "name": "workit workspace seal", "text": "workit workspace seal", "expected": true },
+    { "name": "workit feedback", "text": "workit feedback --post", "expected": true },
+    { "name": "quoted user-only word", "text": "workit 'set'\"up\"", "expected": true },
+    { "name": "backslash line continuation", "text": "workit set\\\nup", "expected": true },
+    { "name": "crlf line continuation", "text": "workit set\\\r\nup", "expected": true },
+    { "name": "backtick-split letters", "text": "workit set`up", "expected": true },
+    { "name": "ansi-c quote with workit", "text": "workit $'\\x73etup'", "expected": true },
+    { "name": "locale double quote with workit", "text": "workit $\"setup\"", "expected": true },
+    {
+      "name": "ordinary workit pr create",
+      "text": "workit pr create --title x",
+      "expected": false
+    },
+    { "name": "ordinary workit git status", "text": "workit git push", "expected": false },
+    {
+      "name": "user-only word without workit",
+      "text": "echo setup grant release",
+      "expected": false
+    },
+    { "name": "substring of another word", "text": "myworkit setup", "expected": false },
+    { "name": "uppercase word is case-sensitive", "text": "workit SETUP", "expected": false }
+  ],
+  "maybeHeavy": [
+    { "name": "cargo test", "command": "cargo test --locked", "patterns": [], "expected": true },
+    { "name": "bun test", "command": "bun test test/a.test.ts", "patterns": [], "expected": true },
+    { "name": "make test", "command": "make test", "patterns": [], "expected": true },
+    { "name": "npx jest", "command": "npx jest", "patterns": [], "expected": true },
+    {
+      "name": "docker build",
+      "command": "docker build -t app .",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "path-prefixed cargo",
+      "command": "/usr/local/bin/cargo clippy",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "windows exe suffix",
+      "command": "C:\\Tools\\Node\\npm.cmd run build",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "versioned python",
+      "command": "python3.12 -m unittest",
+      "patterns": [],
+      "expected": true
+    },
+    { "name": "plain ls stays light", "command": "ls -la", "patterns": [], "expected": false },
+    {
+      "name": "rg search stays light",
+      "command": "rg -n pattern src/",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "cat readme stays light",
+      "command": "cat README.md",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "echo stays light",
+      "command": "echo hello world",
+      "patterns": [],
+      "expected": false
+    },
+    {
+      "name": "custom machine pattern matches",
+      "command": "./ci/integration.sh --all",
+      "patterns": ["./ci/integration.sh"],
+      "expected": true
+    },
+    {
+      "name": "custom machine pattern does not match other command",
+      "command": "ls -la",
+      "patterns": ["./ci/integration.sh"],
+      "expected": false
+    },
+    {
+      "name": "wildcard pattern conservatively matches",
+      "command": "ls -la",
+      "patterns": ["*"],
+      "expected": true
+    }
+  ],
+  "deniedUnjudged": [
+    {
+      "name": "raw gh pr merge",
+      "kind": "shell",
+      "text": "gh pr merge 12 --squash",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "raw glab mr merge",
+      "kind": "shell",
+      "text": "glab mr merge 7",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "raw git push",
+      "kind": "shell",
+      "text": "git push origin HEAD",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "push behind cd",
+      "kind": "shell",
+      "text": "cd repo && git -C . push --force",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "quoted push",
+      "kind": "shell",
+      "text": "'git' \"push\"",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "gh api POST",
+      "kind": "shell",
+      "text": "gh api -X POST repos/o/r/pulls/1/reviews",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "gh api field write",
+      "kind": "shell",
+      "text": "gh api repos/o/r/issues/1/comments -f body=hi",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "glab api method PUT",
+      "kind": "shell",
+      "text": "glab api --method PUT projects/1/merge_requests/2/merge",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "gh api input file",
+      "kind": "shell",
+      "text": "gh api graphql --input q.json",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "ytrack call",
+      "kind": "shell",
+      "text": "ytrack issue update APP-1 --state Done",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "ytrack call by path",
+      "kind": "shell",
+      "text": "/usr/local/bin/ytrack comment APP-1 hi",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "shell write to repo ledger",
+      "kind": "shell",
+      "text": "echo x > .git/workit/ledger/events.jsonl",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "shell write to verdicts",
+      "kind": "shell",
+      "text": "rm -rf ~/.local/state/workit/verdicts/abc",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "shell write to workspaces.json",
+      "kind": "shell",
+      "text": "cp a ~/.config/workit/workspaces.json",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "plain file write from lead",
+      "kind": "shell",
+      "text": "echo hi > notes.txt",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "read-only command",
+      "kind": "shell",
+      "text": "git status && ls -la",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh api read",
+      "kind": "shell",
+      "text": "gh api repos/o/r/pulls/1 --jq .state",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh api explicit GET",
+      "kind": "shell",
+      "text": "gh api -X GET repos/o/r/pulls",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh pr view",
+      "kind": "shell",
+      "text": "gh pr view 12",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "write inside workit worktree",
+      "kind": "shell",
+      "text": "echo x > ~/.local/state/workit/worktrees/workit/s/a.txt",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "workit pr merge verb exempt",
+      "kind": "shell",
+      "text": "workit pr merge 12",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "workit merge after cd exempt",
+      "kind": "shell",
+      "text": "cd repo && workit pr merge --squash",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "workit git push verb exempt",
+      "kind": "shell",
+      "text": "workit git --cwd /tmp/wt push",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "workit verb with env prefix exempt",
+      "kind": "shell",
+      "text": "FOO=1 workit git push",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "workit youtrack verb exempt",
+      "kind": "shell",
+      "text": "workit youtrack note APP-1 hi",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "workit verb naming registry exempt",
+      "kind": "shell",
+      "text": "workit ledger ruling verdicts",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "write edit normal file from lead",
+      "kind": "write",
+      "text": "src/a.ts\n{}",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "write edit repo ledger",
+      "kind": "write",
+      "text": "/repo/.git/workit/ledger/x.jsonl",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "write edit approvals",
+      "kind": "write",
+      "text": "/home/u/.local/state/workit/approvals/a.json",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "write edit confined implementer",
+      "kind": "write",
+      "text": "src/a.ts",
+      "agentType": "workit:implementer",
+      "expected": true
+    },
+    {
+      "name": "write edit confined verifier",
+      "kind": "write",
+      "text": "src/a.ts",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "write edit confined reviewer",
+      "kind": "write",
+      "text": "src/a.ts",
+      "agentType": "workit-reviewer",
+      "expected": true
+    },
+    {
+      "name": "write edit unconfined agent",
+      "kind": "write",
+      "text": "src/a.ts",
+      "agentType": "general-purpose",
+      "expected": false
+    },
+    {
+      "name": "confined verifier shell redirect",
+      "kind": "shell",
+      "text": "echo x > out.txt",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "confined verifier node script",
+      "kind": "shell",
+      "text": "node scripts/x.mjs",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "confined implementer relative script",
+      "kind": "shell",
+      "text": "./run.sh",
+      "agentType": "workit-implementer",
+      "expected": true
+    },
+    {
+      "name": "confined verifier read with dev null",
+      "kind": "shell",
+      "text": "rg pattern src 2>/dev/null",
+      "agentType": "workit:verifier",
+      "expected": false
+    },
+    {
+      "name": "confined verifier workit check",
+      "kind": "shell",
+      "text": "workit check --cwd /tmp/wt lint",
+      "agentType": "workit:verifier",
+      "expected": false
+    },
+    {
+      "name": "confined implementer workit commit",
+      "kind": "shell",
+      "text": "workit git --cwd /tmp/wt commit -m x -- a",
+      "agentType": "workit-implementer",
+      "expected": false
+    },
+    {
+      "name": "unconfined explore redirect",
+      "kind": "shell",
+      "text": "echo x > out.txt",
+      "agentType": "Explore",
+      "expected": false
+    },
+    {
+      "name": "other tool never in class",
+      "kind": "tool",
+      "text": "Skill",
+      "agentType": "workit:implementer",
+      "expected": false
+    },
+    {
+      "name": "mcp tool never in class",
+      "kind": "tool",
+      "text": "mcp__x__write",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "confined verifier python.exe",
+      "kind": "shell",
+      "text": "python.exe -c \"open('x','w')\"",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "confined verifier python3.12.exe",
+      "kind": "shell",
+      "text": "python3.12.exe scripts/x.py",
+      "agentType": "workit:verifier",
+      "expected": true
+    },
+    {
+      "name": "gh api short flag cluster not ending in f",
+      "kind": "shell",
+      "text": "gh api repos/o/r -fn",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh api short flag cluster fkey=val",
+      "kind": "shell",
+      "text": "gh api repos/o/r -fkey=val",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "gh api short flag cluster ending in f",
+      "kind": "shell",
+      "text": "gh api repos/o/r -if body=hi",
+      "agentType": null,
+      "expected": true
+    }
+  ]
+}

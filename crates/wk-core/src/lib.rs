@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod filesystem;
+pub mod hook;
 pub mod remote;
 pub mod sqlite;
 pub mod store_dir;

@@ -1,0 +1,79 @@
+// Shared Rust + TypeScript parity fixture for the hook pre-filter (#1254):
+// test/fixtures/hook-prefilter.json holds wk-core::hook::prefilter and the
+// TypeScript hook pre-filter helpers to the exact same answers.
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { HEAVY_WORDS, maybeHeavy } from "@/packages/workit-core/src/core/heavy-words";
+import {
+  deniedUnjudged,
+  type DeadlineCallKind,
+} from "@/packages/workit-core/src/hooks/deadline-class";
+import { mayRunUserOnly } from "@/packages/workit-core/src/hooks/delivery-verbs";
+import { namesYtrack } from "@/packages/workit-core/src/hooks/ytrack-word";
+
+const ROOT = path.resolve(import.meta.dir, "../../..");
+const FIXTURE = JSON.parse(
+  readFileSync(path.join(ROOT, "test/fixtures/hook-prefilter.json"), "utf8"),
+) as {
+  namesYtrack: Array<{ name: string; text: string; expected: boolean }>;
+  mayRunUserOnly: Array<{ name: string; text: string; expected: boolean }>;
+  maybeHeavy: Array<{ name: string; command: string; patterns: string[]; expected: boolean }>;
+  deniedUnjudged: Array<{
+    name: string;
+    kind: DeadlineCallKind;
+    text: string;
+    agentType: string | null;
+    expected: boolean;
+  }>;
+};
+
+test("Given the shared hook-prefilter fixture, When TypeScript evaluates namesYtrack, Then every case matches", () => {
+  expect(FIXTURE.namesYtrack.length).toBeGreaterThan(0);
+  for (const item of FIXTURE.namesYtrack)
+    expect(namesYtrack(item.text), item.name).toBe(item.expected);
+});
+
+test("Given the shared hook-prefilter fixture, When TypeScript evaluates mayRunUserOnly, Then every case matches", () => {
+  expect(FIXTURE.mayRunUserOnly.length).toBeGreaterThan(0);
+  for (const item of FIXTURE.mayRunUserOnly)
+    expect(mayRunUserOnly(item.text), item.name).toBe(item.expected);
+});
+
+test("Given the shared hook-prefilter fixture, When TypeScript evaluates maybeHeavy, Then every case matches", () => {
+  expect(FIXTURE.maybeHeavy.length).toBeGreaterThan(0);
+  const base = mkdtempSync(path.join(tmpdir(), "wk-prefilter-fixture-"));
+  try {
+    const cwd = path.join(base, "work");
+    mkdirSync(cwd, { recursive: true });
+    for (const [index, item] of FIXTURE.maybeHeavy.entries()) {
+      const state = path.join(base, `state-${index}`);
+      mkdirSync(state, { recursive: true });
+      if (item.patterns.length > 0)
+        writeFileSync(
+          path.join(state, "heavy-commands.json"),
+          JSON.stringify({ patterns: item.patterns }),
+        );
+      expect(maybeHeavy(item.command, cwd, { WORKIT_STATE_DIR: state }), item.name).toBe(
+        item.expected,
+      );
+    }
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("Given the shared hook-prefilter fixture, When TypeScript evaluates deniedUnjudged, Then every case matches", () => {
+  expect(FIXTURE.deniedUnjudged.length).toBeGreaterThan(0);
+  for (const item of FIXTURE.deniedUnjudged)
+    expect(deniedUnjudged(item.kind, item.text, item.agentType), item.name).toBe(item.expected);
+});
+
+test("Given wk-core's HEAVY_WORDS constant, When compared with core/heavy-words.ts, Then both word sets are equal", () => {
+  const source = readFileSync(path.join(ROOT, "crates/wk-core/src/hook/prefilter.rs"), "utf8");
+  const block = /pub const HEAVY_WORDS: &\[&str\] = &\[([\s\S]*?)\];/u.exec(source)?.[1] ?? "";
+  const rustWords = [...block.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+  expect(rustWords.length).toBeGreaterThan(0);
+  expect(rustWords.toSorted()).toEqual([...HEAVY_WORDS].toSorted());
+});
