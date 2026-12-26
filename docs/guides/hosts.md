@@ -439,7 +439,7 @@ line in the conversation and the app asks again at its next start; to switch the
   words, and the row then shows them, with Edit. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),
   and open again when you undo the message. A question with your reply waits, half full, until the agent's turn ends: then it is gone when the agent settled it, else open again.
 - **Always the newest.** A new question shows a second or two after the agent's turn ends, also while its subagents still work, and in each window.
-- **Long texts** are one line; Show more under it opens the whole text in place, Show less closes it.
+- **Long texts.** A question has up to three lines and its recommendation up to two; Show more under a longer one opens the whole text in place, Show less closes it.
 - **A helper's chat.** In Now a click on a row with an arrow opens the chat of the helper at work on it; Escape leads back. A helper has an arrow from its first recorded step on, a commit or a check.
 - **Not asked again.** "6 earlier questions, not asked again" counts what the agent listed before and nobody settled or repeated. A click shows them: "Still open" brings one back to Needs you, "Done" ends it. Both are saved at once, without a message. After Done the row stays, struck through, with Take back, until your next message or until you open another session; later `workit catch-up --expired` lists it with its id, and `--reopen <id>` opens it.
 - **Yours.** Something you said you do by a day (`--user-does <id> --due <day>`) comes back for it with Done and Later. After Later it comes back the next day.
