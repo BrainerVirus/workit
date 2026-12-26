@@ -26,26 +26,30 @@ const TAB = 28;
 const SIDE = 6;
 const RADIUS = 10;
 /** The content's height at most, and its share of the window's; what is longer scrolls. */
-const TALL = 264;
+const TALL = 344;
 const SHARE = 0.4;
 /** A window less wide than this has closer tabs and nothing beside them. */
 const NARROW = 560;
 /**
- * One grid for all rows of all tabs: the text begins behind the sign and ends this far from what
- * stands at the right (narrow: `CLOSE`); there the time, the main button and the second one have a
- * column each, at least so wide, or as the widest that can stand in it.
+ * One grid for all rows of a tab: the text begins behind the sign and ends this far from what its own
+ * row has at the right (narrow: `CLOSE`); that is lined up from the right edge, so what one row
+ * has not takes no room from its text.
  */
 const SIGN = 26;
-const CLEAR = 28;
+const CLEAR = 18;
 const CLOSE = 8;
-const COLUMNS = { time: 56, main: 84, last: 56 };
-/** The time from the button, and what belongs together. */
+/** The raised button is at least so wide. */
+const MAIN = 76;
+/** The line of all texts of a row, and so many of them are shown before "Show more". */
+const LINE = 18;
+const LINES = { text: 3, advice: 2, note: 2 };
+/** The time from the button and one button from the next, and what belongs together. */
 const APART = 16;
 const NEAR = 8;
 /** So far an arrow's line is from the edge of its picture. */
 const INSET = 4;
-/** What the second button takes beyond the words' right edge, for its press and its ring. */
-const OVER = 6;
+/** So far around its word a link can be pressed. */
+const REACH = 8;
 /** The least contrast of small text that is quiet; what the pointer lights takes a little of it. */
 const CONTRAST = 4.8;
 /** Everything that moves goes so many times slower: only to look at it. */
@@ -122,7 +126,7 @@ const isWrite = (write) => [write?.label, write?.how, write?.item].every(isText)
 const isItem = (item) =>
   isText(item?.id) &&
   isText(item.text) &&
-  [item.sign, item.note, item.meta, item.quote, item.chat].every(isMaybeText) &&
+  [item.sign, item.advice, item.note, item.meta, item.quote, item.chat].every(isMaybeText) &&
   isMaybeList(item.acts, isAct) &&
   isMaybeList(item.does, isWrite) &&
   isMaybeList(item.inside, (each) => each?.inside === undefined && isItem(each));
@@ -1217,6 +1221,12 @@ module.exports = plugin.defineWindow((ctx) => {
     inked.is[name] ??= readableInk(name);
     return inked.is[name];
   };
+  /** What is read right after the words that stand out: nearly as strong. */
+  const softInk = () => {
+    const quiet = ink("text-muted");
+    inked.is.soft ??= quiet === "text-muted" ? between(quiet, "text-chrome", 0.65) : "text-chrome";
+    return inked.is.soft;
+  };
   const readableInk = (name) => {
     try {
       const Theme = ctx.GetService("Theme");
@@ -1347,10 +1357,10 @@ module.exports = plugin.defineWindow((ctx) => {
     showing = true;
     changed.Fire();
   };
-  /** Which texts do not fit on their line, as the app says once they are drawn. */
+  /** Which texts have more lines than are shown, as the app says once they are drawn. */
   const tooLong = new Map();
   /**
-   * A line that is drawn anew with the key it had is told nothing, whatever happened to its room
+   * A text that is drawn anew with the key it had is told nothing, whatever happened to its room
    * meanwhile: each time that may be so (`of`: session, tab and width) all of them get another key.
    */
   let asking = { of: "", nth: 0 };
@@ -1358,27 +1368,28 @@ module.exports = plugin.defineWindow((ctx) => {
     if (asking.of !== of) asking = { of, nth: asking.nth + 1 };
   };
   /**
-   * The words on one line, unseen: how far they scroll tells how much of them is cut. With much
-   * free room behind them, for the app tells nothing of a line that does not scroll: a text that
-   * fits again in a wider window would stay cut.
+   * All of a text, unseen and as wide as what is seen of it: how far it scrolls tells how many lines
+   * it has. In a box one point high, so that it takes no turn of the wheel from the list. With much
+   * free room under it, for the app tells nothing of what does not scroll: a text that fits again in
+   * a wider window would stay cut.
    */
-  const measure = (view, name, text) =>
-    ui.row(
+  const measure = (view, name, lines, node) =>
+    ui.col(
       {
-        key: `fits-${asking.nth}`,
+        key: `fits-${lines}-${asking.nth}`,
         role: "none",
         opacity: 0,
         pin: { left: 0, right: 0, top: 0 },
-        h: 16,
-        scrollX: true,
-        onScroll: view.Handler(({ maxX }) => {
-          const isCut = maxX - RULER > 0.5;
+        h: 1,
+        scrollY: true,
+        onScroll: view.Handler(({ maxY }) => {
+          const isCut = maxY + 1 - RULER > lines * LINE + 0.5;
           if ((tooLong.get(name) ?? false) === isCut) return;
           tooLong.set(name, isCut);
           changed.Fire();
         }),
       },
-      [ui.text(text, { size: 13, lineHeight: 16, noWrap: true, shrink: false, color: "text-muted" }), ui.box({ w: RULER, h: 1, shrink: false })],
+      [node, ui.box({ w: 1, h: RULER, shrink: false })],
     );
 
   // The person's own click, and nothing else, writes about an item: the server part takes only
@@ -1490,7 +1501,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const comment = ctx.CreateEditor("");
   // The person's own word that they do not want them: any other end of the field keeps the words.
   comment.KeyPressed.Connect(() => closeField(true));
-  const quoteText = ({ quote, text, note }) => quote ?? [text, note].filter(Boolean).join("\n");
+  const quoteText = ({ quote, text, advice, note }) => quote ?? [text, advice, note].filter(Boolean).join("\n");
   /** The app's card shows the start of the text, and the title under it. */
   const attach = (text, title) => Composer.AttachNote({ title, text });
   const draftsOf = (sessionId) => (sessionId ? (drafts.Get(sessionId) ?? {}) : {});
@@ -1750,114 +1761,107 @@ module.exports = plugin.defineWindow((ctx) => {
   const allOf = ({ items }) => items.flatMap((item) => [item, ...(item.inside ?? [])]);
   /** It has buttons at some time, so their columns are kept free. */
   const hasColumns = (item, mark) => !item.quiet && (mark !== undefined || isAsk(item) || (item.acts ?? item.does ?? []).length > 0);
+  /** It has a raised button, or gets one, so that column is kept free. */
+  const hasMain = (item) => isAsk(item) || item.does !== undefined || (item.acts ?? []).some(isRaised);
   /**
-   * Every name that can stand in the column of the main button, in that of the second one and in that
-   * of the time: each is as wide as its widest, in all tabs, so nothing moves when one takes the place of another.
-   * In a narrow window the text needs the room more: only the names of this tab.
+   * Every name that can stand in the column of the raised button, in that of the link beside it, and
+   * every time of this tab: each column is as wide as its widest, so that they line up from row to row.
    */
   const columnsOf = (data, tab) => {
-    const { tabs, words, names } = data;
+    const { words } = data;
+    const all = allOf(tab);
     const ends = tab.items.filter((item) => !hasColumns(item));
-    const of = { main: [words.edit, words.reply], last: [words.takeBack, words.reply] };
-    if (!narrow()) for (const each of ["main", "last"]) if (Array.isArray(names?.[each])) of[each].push(...names[each].filter(isText));
-    for (const { acts, does } of (narrow() ? [tab] : tabs).flatMap(allOf))
-      (acts ?? does ?? []).forEach((act, nth) => of[isRaised(act, nth) ? "main" : "last"].push(act.label));
+    const of = { main: [], last: [] };
+    for (const item of all.filter(hasMain)) {
+      const buttons = item.does ?? item.acts ?? [];
+      for (const [nth, each] of buttons.entries()) of[isRaised(each, nth) ? "main" : "last"].push(each.label);
+      if (isAsk(item) && !item.does) of[buttons.length > 0 || item.guess ? "last" : "main"].push(words.reply);
+    }
     return {
       main: [...new Set(of.main)],
       last: [...new Set(of.last)],
-      time: [...new Set(allOf(tab).flatMap((item) => (hasColumns(item) && item.meta) || []))],
+      time: [...new Set(all.flatMap((item) => (hasColumns(item) && item.meta) || []))],
       // Of the rows without buttons: a column that no row of the tab needs is not there.
       ends: {
         time: [...new Set(ends.flatMap(({ meta }) => meta || []))],
-        link: [...new Set(allOf(tab).flatMap((item) => linkOf(item, data)?.label ?? []))],
+        link: [...new Set(all.flatMap((item) => linkOf(item, data)?.label ?? []))],
         arrow: tab.items.some(({ chat, inside }) => chat || inside),
       },
     };
   };
-  const NAME = { size: 13, weight: "medium", noWrap: true, px: 9, color: "text-chrome" };
+  const NAME = { size: 13, weight: "medium", noWrap: true, color: "text-chrome" };
   const FILLS = { left: 0, right: 0, top: 0, bottom: 0 };
-  /** A button in its column, or the free place of one. */
-  const cell = (key, names, button, isHeld, style = {}) => {
-    const isLast = key === "last";
-    const made = button && (isLast ? plainButton : button.isQuiet ? quietButton : mainButton)(button);
-    return ui.box(
-      {
-        key: `cell-${key}`,
-        h: 24,
-        shrink: false,
-        radius: 6,
-        ...(narrow() ? {} : { minW: COLUMNS[isLast ? "last" : "main"] + (isLast ? OVER : 0) }),
-        ...(isLast ? { ml: narrow() ? 0 : NEAR, mr: -OVER } : {}),
-        ...style,
-        ...(isHeld ? { fill: "surface-press" } : {}),
-      },
+  /** The names, unseen: what holds them is as wide as the widest. */
+  const widest = (names, style = NAME) =>
+    ui.col({ key: "widest", h: LINE, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, style)));
+  /** The raised button in its column. */
+  const mainCell = (names, { isHeld, raised: _raised, ...button }, isQuiet, style) =>
+    ui.box(
+      { key: "cell-main", h: 24, minW: MAIN, shrink: false, radius: 6, ...style, ...(isHeld ? { fill: "surface-press" } : {}) },
       [
-        ui.col({ h: 24, clip: true, opacity: 0, role: "none" }, names.map((name) => ui.text(name, NAME))),
-        button && ui.box({ key: "button", pin: FILLS }, [made]),
+        widest(names, { ...NAME, px: 9 }),
+        ui.box({ key: "button", pin: FILLS }, [(isQuiet ? quietButton : mainButton)({ ...button, isHeld })]),
         // The app fades the name in its button in by itself: this one is there from the first frame.
         // It goes as that one comes, or the two would look bold.
-        button && !isLast && !button.isQuiet && motions.has("view") && coming === "side" && reached("view") < NAMED
-          ? ui.row({ key: "name", role: "none", center: true, opacity: 1 - reached("view") / NAMED, pin: FILLS }, [ui.text(button.text, { ...NAME, px: 0 })])
+        !isQuiet && motions.has("view") && coming === "side" && reached("view") < NAMED
+          ? ui.row({ key: "name", role: "none", center: true, opacity: 1 - reached("view") / NAMED, pin: FILLS }, [ui.text(button.text, NAME)])
           : null,
       ].filter(Boolean),
     );
-  };
-  /**
-   * One look for all rows: the main button is raised, and what stands in the second column is plain,
-   * also alone. One that is held shows its ground.
-   */
-  const mainButton = ({ isQuiet: _quiet, isHeld, ...button }) =>
+  /** One that is held shows its ground. */
+  const mainButton = ({ isHeld, ...button }) =>
     ui.button({ size: "small", w: "full", ...(isHeld ? { variant: "ghost" } : {}), pressed: isHeld === true, ...button });
   /** In a row that is quiet the main one is raised only while the pointer or the keyboard is in the row. */
   const quietButton = (button) =>
     ui.box({ key: "quiet", w: "full", h: 24 }, [
-      ui.row({ key: "rests", role: "none", center: true, pin: FILLS }, [ui.text(button.text, { ...NAME, px: 0, color: ink("text-muted") })]),
+      ui.row({ key: "rests", role: "none", center: true, pin: FILLS }, [ui.text(button.text, { ...NAME, color: ink("text-muted") })]),
       ui.box({ key: "lit", pin: FILLS, revealOnHover: true }, [mainButton(button)]),
     ]);
   /**
-   * The app's own button, for its ring, without a word: that would stand in its middle. Ours lies
-   * over it and ends where every row ends.
+   * Every other button is a link: a quiet word that ends at the right edge, strong and underlined
+   * under the pointer, with the keyboard on it and while its field is open. No ground, ever.
    */
-  const plainButton = ({ key, text, isHeld, onPress }) =>
-    ui.box({ key: "plain", w: "full", h: 24, hoverGroup: true }, [
-      ui.button({ key, size: "small", w: "full", variant: "ghost", text: "", label: text, pressed: isHeld === true, onPress }),
-      ui.row({ key: "word", role: "none", justify: "end", align: "center", pin: FILLS, pr: OVER }, [
-        ui.text(text, { ...NAME, px: 0, color: isHeld ? "text-chrome" : ink("text-muted"), hoverGroupColor: "text-chrome" }),
-      ]),
-    ]);
-  /** The two cells of an item's buttons; `sign`: the reply to what is no question. */
-  const actsOf = (view, item, data, sessionId, mark, columns, wayIn, isQuiet) => {
+  const linkButton = ({ key, text, isHeld, onPress }, style = {}) =>
+    ui.row(
+      {
+        key,
+        role: "button",
+        label: text,
+        focusable: true,
+        cursor: "pointer",
+        shrink: false,
+        h: 24,
+        px: REACH,
+        mx: -REACH,
+        align: "center",
+        hoverGroup: true,
+        onPress,
+        ...style,
+      },
+      [
+        ui.box({ key: "word", h: LINE, role: "none" }, [
+          ui.text(text, { ...NAME, lineHeight: LINE, color: isHeld ? "text-chrome" : ink("text-muted"), hoverGroupColor: "text-chrome" }),
+          ui.box({ key: "underline", role: "none", pin: { left: 0, right: 0, bottom: 0 }, h: 1, fill: "text-chrome", ...(isHeld ? {} : { revealOnHover: true }) }),
+        ]),
+      ],
+    );
+  /** What an item can be asked now: `main` is raised, `links` are the words beside it; `sign`: the reply to what is no question. */
+  const buttonsOf = (view, item, data, sessionId, mark) => {
     const { words } = data;
     const key = `reply-${item.id}`;
     const isOpen = isReplying(sessionId, item.id);
     const onPress = view.Handler(() => startReply(sessionId, item, words));
-    const cells = (main, last, more = []) => [
-      ...more,
-      // In a narrow window the text has the place of a button that a row shows only under the pointer and has not.
-      narrow() && !main && !mark && !isAsk(item) && !item.does ? null : cell("main", columns.main, main && { ...main, isQuiet }, main?.isHeld, main ? wayIn(0) : {}),
-      cell("last", columns.last, last, last?.isHeld, last ? wayIn(main ? 1 : 0) : {}),
-    ].filter(Boolean);
-    const none = { cells: hasColumns(item, mark) ? cells() : [], shows: true };
     if (mark) {
       // Without its id only the person can take a card out, and what was sent is sent.
-      if (!cards[keyOf(sessionId, item.id)]) return none;
-      const edit = isReply(mark) && { key, text: words.edit, isHeld: isOpen, onPress };
+      if (!cards[keyOf(sessionId, item.id)]) return { links: [], shows: true };
+      const edit = { key, text: words.edit, isHeld: isOpen, onPress };
       const back = { key: "back", text: words.takeBack, onPress: view.Handler(() => takeBack(sessionId, item)) };
-      return { cells: cells(edit, back), shows: true };
+      return { links: isReply(mark) ? [edit, back] : [back], shows: true };
     }
-    const inPlaces = (buttons) => {
-      // The raised one is in the column of the main one also when it is alone.
-      const isAlone = buttons.length === 1 && buttons[0].raised;
-      const [last, main, ...more] = (isAlone ? [undefined, ...buttons] : buttons.toReversed()).map((button) => {
-        if (!button) return undefined;
-        const { raised: _raised, ...plain } = button;
-        return plain;
-      });
-      return cells(main, last, more.toReversed().map((each) => cell(each.key, [each.text], each, each.isHeld, { mr: NEAR })));
-    };
+    const split = (all) => ({ main: all.find(({ raised }) => raised), links: all.filter(({ raised }) => !raised) });
     if (item.does)
       return {
-        cells: inPlaces(item.does.map((each, nth) => ({
+        ...split(item.does.map((each, nth) => ({
           key: `does-${each.how}-${each.item}`,
           text: each.label,
           raised: isRaised(each, nth),
@@ -1866,7 +1870,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }))),
         shows: true,
       };
-    if (!Composer.Quotable() || item.quiet) return none;
+    if (!Composer.Quotable() || item.quiet) return { links: [], shows: true };
     const buttons = (item.acts ?? []).map((act, nth) => ({
       key: `act-${nth}-${item.id}`,
       text: act.label,
@@ -1875,20 +1879,51 @@ module.exports = plugin.defineWindow((ctx) => {
     }));
     // What waits for the person shows its buttons, the rest under the pointer.
     const always = isAsk(item);
-    if (always) buttons.push({ key, text: words.reply, raised: buttons.length === 0, isHeld: isOpen, onPress });
+    if (always) buttons.push({ key, text: words.reply, raised: buttons.length === 0 && item.guess !== true, isHeld: isOpen, onPress });
     const sign = always
       ? null
       : ui.box({ key: "sign", radius: 6, ...(isOpen ? { fill: "surface-press" } : { revealOnHover: true }) }, [
           ui.iconButton({ key, icon: "comment", size: "small", label: words.reply, help: words.reply, pressed: isOpen, onPress }),
         ]);
-    return { cells: buttons.length > 0 ? inPlaces(buttons) : [], sign, shows: always || isOpen };
+    return { ...split(buttons), sign, shows: always || isOpen };
+  };
+  /**
+   * The buttons of a row, up to its right edge, in room for each state that a press on them brings:
+   * nothing moves when Agree and Reply become Edit and Take back.
+   */
+  const actsNode = (item, { words }, { main, links, shows }, columns, wayIn, isQuiet) => {
+    const inRow = (names) => ui.row({ gap: APART, role: "none" }, names.map((name) => ui.text(name, NAME)));
+    const isWritten = item.does !== undefined;
+    const rooms = [
+      hasMain(item)
+        ? ui.row({ gap: APART, role: "none" }, [ui.box({ minW: MAIN }, [widest(columns.main, { ...NAME, px: 9 })]), widest(columns.last)])
+        : null,
+      inRow(hasMain(item) && !isWritten ? [words.edit, words.takeBack] : [words.takeBack]),
+      isWritten ? null : inRow((item.acts ?? []).map(({ label }) => label)),
+      inRow(links.map(({ text }) => text)),
+    ].filter(Boolean);
+    const [only] = links;
+    const node = (link, nth) => linkButton(link, wayIn(nth + (main ? 1 : 0)));
+    return ui.box({ key: "does", h: 24, my: (LINE - 24) / 2, shrink: false, ...(shows ? {} : { revealOnHover: true }) }, [
+      ui.col({ key: "room", h: 24, clip: true, opacity: 0, role: "none" }, rooms),
+      ui.row({ key: "are", pin: FILLS, justify: "end", align: "center", gap: APART }, [
+        main ? mainCell(columns.main, main, isQuiet, wayIn(0)) : null,
+        main && links.length < 2
+          ? ui.box({ key: "cell-last", h: 24, shrink: false }, [
+              widest(columns.last),
+              only && ui.row({ key: "is", pin: FILLS, justify: "end", align: "center" }, [node(only, 0)]),
+            ].filter(Boolean))
+          : null,
+        ...(main && links.length < 2 ? [] : links.map(node)),
+      ].filter(Boolean)),
+    ]);
   };
 
-  const WORDS_OF = { size: 13, lineHeight: 16, wrap: true, selectable: true };
+  const WORDS_OF = { size: 13, lineHeight: LINE, wrap: true, selectable: true };
   /** What has places to break at is not selected, or they would be copied too: a button copies it clean. */
   const inks = (text) => (breakable(text) === text ? WORDS_OF : { ...WORDS_OF, selectable: false });
   const copyOf = (view, item, words) =>
-    [item.text, item.note].some((text) => text && breakable(text) !== text)
+    [item.text, item.advice, item.note].some((text) => text && breakable(text) !== text)
       ? ui.iconButton({
           key: `copy-${item.id}`,
           icon: "copy",
@@ -1897,7 +1932,7 @@ module.exports = plugin.defineWindow((ctx) => {
           help: words.copy,
           revealOnHover: true,
           onPress: view.Handler(() =>
-            ctx.GetService("System").CopyText([item.text, item.note].filter(Boolean).join("\n"))),
+            ctx.GetService("System").CopyText([item.text, item.advice, item.note].filter(Boolean).join("\n"))),
         })
       : null;
   // The list as it was drawn last: what comes, goes or gets another state since then
@@ -1971,8 +2006,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const openChat = (id) => ctx.GetService("Tabs").Open({ sessionId: id });
   /** "Show more" and "Show less" in one place under the text, as wide as the longer one. */
   const moreButton = (view, { words }, sessionId, id, isWide) => {
-    const SMALL = { size: 12, lineHeight: 16, noWrap: true, color: ink("text-faint") };
-    return ui.row({ key: "foot", mt: 5 }, [
+    const SMALL = { size: 12, lineHeight: 16, noWrap: true, color: ink("text-muted") };
+    return ui.row({ key: "foot", mt: 4 }, [
       ui.box(
         {
           key: `more-${id}`,
@@ -2010,13 +2045,20 @@ module.exports = plugin.defineWindow((ctx) => {
       mark && !mark.sent && !cards[keyOf(sessionId, id)] && (isMine(mark) || holders(mark).length === 0 ? words.held : words.elsewhere);
     const isOpen = isReplying(sessionId, id);
     /** The person's own words, in place of the recommendation. */
-    const own = isReply(mark) && (mark.say ? `${words.yours}: ${mark.say.replace(/\s+/gu, " ")}` : mark.sent ? words.yours : !place && words.quoted);
+    const own = isReply(mark) &&
+      (mark.say ? { label: words.yours, said: mark.say.replace(/\s+/gu, " ") } : mark.sent ? { said: words.yours } : !place && { said: words.quoted });
     const waits = mark && !mark.sent && queued(sessionId, item.id) && words.waiting;
     const note = place || waits
       ? [item.settled && item.note, place, waits].filter(Boolean).join(". ")
       : own && !item.settled
         ? undefined
         : item.note;
+    const advice = item.advice && !place && !waits && !item.settled && { label: words.recommended, said: item.advice };
+    /** What stands under its words. */
+    const under = [
+      own || advice ? { key: "advice", ...(own || advice) } : null,
+      note ? { key: "note", said: note } : null,
+    ].filter(Boolean);
     const over = item.struck === true || mark?.main === true;
     /** A press on the row opens something: only then it lights up under the pointer. */
     const opens =
@@ -2024,7 +2066,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const link = linkOf(item, data);
     const kind = mark?.main ? "full" : isReply(mark) || isOpen ? "half" : "";
     const name = rowName(id);
-    const sub = own || note || "";
+    const sub = under.map(({ label, said }) => `${label ?? ""} ${said}`).join("\n");
     const folding = foldName(id);
     if (closing.has(folding) && !motions.has(folding)) {
       closing.delete(folding);
@@ -2032,8 +2074,8 @@ module.exports = plugin.defineWindow((ctx) => {
     }
     /** All of its words are shown. */
     const isWide = (isOpened(sessionId, id) || closing.has(folding)) && item.inside === undefined;
-    const isCut = !isWide && [`${name}:text`, `${name}:line`].some((each) => tooLong.get(each));
-    const face = { item, mark, kind, over, isWide, line: sub, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}${item.does?.[0].how}`, sign: item.sign, was: last?.was };
+    const isCut = !isWide && ["text", ...under.map(({ key }) => key)].some((each) => tooLong.get(`${name}:${each}`));
+    const face = { item, mark, kind, over, isWide, line: sub, under, isOwn: Boolean(own), has: `${kind === "full" || isReply(mark)}${item.does?.[0].how}`, sign: item.sign, was: last?.was };
     if (last && !goes) {
       if (last.isWide !== isWide && isWide && !awaited.has(folding)) expects(folding, sizeNow(folding) ?? sizes.get(folding));
       if (last.kind !== kind || last.over !== over || last.line !== sub || last.has !== face.has) {
@@ -2083,8 +2125,10 @@ module.exports = plugin.defineWindow((ctx) => {
     /** What was asked before is quiet until the pointer or the keyboard is in its row. */
     const isQuiet = given.under === true && !over && !mark && !isOpen;
     const strong = item.quiet ? "text-muted" : isQuiet ? ink("text-muted") : "text-chrome";
-    const oneLine = isWide ? {} : { wrap: false, truncate: true };
-    const style = { ...inks(item.text), ...oneLine, ...(isQuiet ? { hoverGroupColor: "text-chrome" } : {}), ...(opens ? { selectable: false } : {}), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
+    const upTo = (lines) => (isWide ? {} : { maxLines: lines });
+    // What waits for an answer stands out, what may be no question does not.
+    const weight = isAsk(item) && !item.guess ? { weight: "medium" } : {};
+    const style = { ...inks(item.text), ...weight, ...upTo(LINES.text), ...(isQuiet ? { hoverGroupColor: "text-chrome" } : {}), ...(opens ? { selectable: false } : {}), w: "full", enter: "none", exit: "none", key: struck > 0 ? "over" : "text", color: between(strong, "text-faint", turns && was.over !== over ? (over ? portion(time, 0.3) : 1 - portion(time, 0.3)) : struck) };
     const wordsNode =
       struck > 0
         ? ui.rich(
@@ -2096,10 +2140,15 @@ module.exports = plugin.defineWindow((ctx) => {
           )
         : ui.text(text, style);
 
-    const lineOf = (said, isOwn) =>
-      isOwn
-        ? ui.text(said, { size: 13, lineHeight: 16, color: "text-muted", wrap: isWide, truncate: !isWide, w: "full" })
-        : ui.text(breakable(said), { ...inks(said), ...oneLine, color: over ? "text-faint" : isQuiet ? ink("text-faint") : "text-muted", w: "full" });
+    const saysOf = ({ label, said }, more) => {
+      const shown = breakable(said);
+      const quiet = over ? "text-faint" : isQuiet ? ink("text-faint") : ink("text-muted");
+      const looks = { ...inks(said), w: "full", ...more };
+      if (!label) return ui.text(shown, { ...looks, color: quiet });
+      const color = over ? "text-faint" : isQuiet ? ink("text-faint") : softInk();
+      return ui.rich([{ text: `${label}: `, color: quiet }, { text: shown }], { ...looks, color, ...(isQuiet ? { hoverGroupColor: softInk() } : {}) });
+    };
+    const linesOf = (all) => ui.col({ w: "full", gap: 2 }, all.map((each) => saysOf(each, { key: each.key, ...upTo(LINES[each.key]) })));
     const changes = turns && was.line !== sub;
     const lineIn = changes ? sprung(SNAPPY, time - 0.05) : 1;
     const lines =
@@ -2107,13 +2156,13 @@ module.exports = plugin.defineWindow((ctx) => {
         ? ui.box({ key: "line", w: "full" }, [
             changes && was.line && time < 0.08
               ? ui.box({ key: "was", pin: { left: 0, right: 0, top: 0 }, offset: { x: 0, y: -8 * (time / 0.08) }, opacity: 1 - time / 0.08 }, [
-                  lineOf(was.line, was.isOwn),
+                  linesOf(was.under),
                 ])
               : null,
             sub
               ? ui.box(
                   { key: "is", w: "full", ...(changes && lineIn !== 1 ? { offset: { x: 0, y: 8 * (1 - lineIn) }, opacity: Math.min(1, lineIn) } : {}) },
-                  [lineOf(sub, Boolean(own))],
+                  [linesOf(under)],
                 )
               : null,
           ])
@@ -2150,17 +2199,23 @@ module.exports = plugin.defineWindow((ctx) => {
               ? ui.box({ key: "new", pin: FILLS, radius: 6, fill: "surface-hover", enter: "fade spring:0.3", exit: "fade spring:0.75" })
               : null,
             ruler(view, `high-${rulers.get(name) ?? 0}`, "y", (size) => sized(name, size)),
-            ui.box({ key: "sign", w: 16, h: 16, mr: SIGN - 16, shrink: false }, signs),
+            ui.box({ key: "sign", w: 16, h: 16, mt: (LINE - 16) / 2, mr: SIGN - 16, shrink: false }, signs),
             ui.col({ key: "says", grow: 1, shrink: true, minW: 0 }, [
               // A clean edge goes over the texts, and what stands under them goes with it.
               ui.box({ key: "fold", w: "full", ...(foldHigh === undefined ? {} : { h: foldHigh, clip: true }) }, [
-                isWide || goes ? null : measure(view, `${name}:text`, item.text),
-                isWide || goes || !sub ? null : ui.box({ key: "sub", role: "none", pin: { left: 0, right: 0, top: 19 } }, [measure(view, `${name}:line`, sub)]),
-                ui.col({ key: "all", gap: 3, ...(foldHigh === undefined ? { w: "full" } : { pin: { left: 0, right: 0, top: 0 } }) }, [
+                ...(isWide || goes
+                  ? []
+                  : [
+                      measure(view, `${name}:text`, LINES.text, ui.text(text, { ...WORDS_OF, ...weight, selectable: false, shrink: false, w: "full" })),
+                      ...under.map((each) =>
+                        ui.box({ key: `all-${each.key}`, role: "none", pin: { left: 0, right: 0, top: 0 } }, [
+                          measure(view, `${name}:${each.key}`, LINES[each.key], saysOf(each, { selectable: false, shrink: false })),
+                        ])),
+                    ]),
+                ui.col({ key: "all", gap: 2, ...(foldHigh === undefined ? { w: "full" } : { pin: { left: 0, right: 0, top: 0 } }) }, [
                   ruler(view, `fold-${rulers.get(folding) ?? 0}`, "y", (size) => sized(folding, size, OPENS)),
                   ui.box({ key: "words", w: "full" }, [wordsNode]),
                   lines,
-                  own && note ? ui.text(breakable(note), { ...inks(note), color: "text-muted", w: "full" }) : null,
                 ]),
               ]),
               isWide || isCut ? moreButton(view, data, sessionId, id, isOpened(sessionId, id)) : null,
@@ -2180,8 +2235,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const { words } = data;
     const { id, meta } = item;
     const inColumns = hasColumns(item, mark);
-    const { cells, sign, shows } = fadesOut ? { cells: [] } : actsOf(view, item, data, sessionId, mark, columns, wayIn, isQuiet);
-    const TIME = { size: 13, lineHeight: 16, color: ink("text-faint"), tabular: true };
+    const buttons = fadesOut ? null : buttonsOf(view, item, data, sessionId, mark);
+    const TIME = { size: 13, lineHeight: LINE, color: ink("text-faint"), tabular: true };
     const time = meta && ui.text(meta, { ...TIME, key: "meta", truncate: true, ...(inColumns ? { noWrap: true } : { shrink: true, maxW: WIDEST }) });
     // The keyboard's stop of the row: a row that takes the keyboard would keep it from the buttons inside.
     const arrowNode = opens
@@ -2208,34 +2263,37 @@ module.exports = plugin.defineWindow((ctx) => {
       : null;
     /** A column whose words end at one edge, as wide as the longest in the tab. */
     const column = (key, texts, node) =>
-      ui.box({ key: `end-${key}`, h: 16, shrink: false }, [
-        ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, texts.map((each) => ui.text(each, { ...TIME, truncate: true, maxW: WIDEST }))),
+      ui.box({ key: `end-${key}`, h: LINE, shrink: false }, [
+        ui.col({ h: LINE, clip: true, opacity: 0, role: "none" }, texts.map((each) => ui.text(each, { ...TIME, truncate: true, maxW: WIDEST }))),
         node ? ui.row({ key: "is", justify: "end", align: "center", pin: FILLS }, [node]) : null,
       ].filter(Boolean));
     const { ends } = columns;
     const isFull = !item.quiet && (!inColumns || link);
+    /** Lined up from the right edge: a column that is free is kept only behind something of this row. */
     const inLine = [
-      isFull && !inColumns && ends.time.length > 0 ? column("time", ends.time, time) : null,
-      isFull && ends.link.length > 0 ? column("link", ends.link, link ? linkNode(view, link) : null) : null,
+      isFull && !inColumns && ends.time.length > 0 ? { has: time, node: () => column("time", ends.time, time) } : null,
+      isFull && ends.link.length > 0 ? { has: link, node: () => column("link", ends.link, link ? linkNode(view, link) : null) } : null,
       // As wide as its line, which ends at the edge.
       (isFull && ends.arrow) || arrowNode
-        ? ui.row({ key: "end-arrow", w: 16 - 2 * INSET, h: 16, shrink: false, justify: "end" }, [arrowNode].filter(Boolean))
+        ? { has: arrowNode, node: () => ui.row({ key: "end-arrow", w: 16 - 2 * INSET, h: LINE, shrink: false, justify: "end", align: "center" }, [arrowNode].filter(Boolean)) }
         : null,
     ].filter(Boolean);
-    const signs = [fadesOut ? null : copyOf(view, item, words), sign].filter(Boolean);
-    if (!inColumns && inLine.length + signs.length === 0) return [];
+    const from = inLine.findIndex(({ has }) => has);
+    const atEnd = from < 0 ? [] : inLine.slice(from).map(({ node }) => node());
+    const signs = [fadesOut ? null : copyOf(view, item, words), buttons?.sign].filter(Boolean);
+    if (!inColumns && atEnd.length + signs.length === 0) return [];
     const clear = narrow() ? CLOSE : CLEAR;
     return [
       // What shows only under the pointer stands in the free room before the columns.
-      ui.row({ key: "clear", w: Math.max(clear, 24 * signs.length + (signs.length > 0 ? INSET : 0)), h: 24, my: -4, shrink: false, justify: "end", pr: signs.length > 0 ? INSET : 0 }, signs),
-      inColumns && !narrow()
-        ? ui.box({ key: "time", h: 16, minW: COLUMNS.time, pr: APART, shrink: false }, [
-            ui.col({ h: 16, clip: true, opacity: 0, role: "none" }, [...columns.time, ...(meta ? [meta] : [])].map((each) => ui.text(each, { ...TIME, noWrap: true }))),
-            time && ui.row({ key: "is", justify: "end", pin: { left: 0, right: APART, top: 0 } }, [time]),
-          ].filter(Boolean))
+      ui.row({ key: "clear", w: Math.max(clear, 24 * signs.length + (signs.length > 0 ? INSET : 0)), h: 24, my: (LINE - 24) / 2, shrink: false, justify: "end", pr: signs.length > 0 ? INSET : 0 }, signs),
+      inColumns && time && !narrow()
+        ? ui.box({ key: "time", h: LINE, pr: APART, shrink: false }, [
+            widest(columns.time, { ...TIME, noWrap: true }),
+            ui.row({ key: "is", justify: "end", pin: { left: 0, right: APART, top: 0 } }, [time]),
+          ])
         : null,
-      cells.length > 0 ? ui.row({ key: "does", h: 24, my: -4, shrink: false, align: "center", ...(shows ? {} : { revealOnHover: true }) }, cells) : null,
-      inLine.length > 0 ? ui.row({ key: "ends", h: 16, gap: NEAR, shrink: false, align: "center", ...(cells.length > 0 ? { ml: NEAR } : {}) }, inLine) : null,
+      inColumns && buttons ? actsNode(item, data, buttons, columns, wayIn, isQuiet) : null,
+      atEnd.length > 0 ? ui.row({ key: "ends", h: LINE, gap: NEAR, shrink: false, align: "center", ...(inColumns ? { ml: NEAR } : {}) }, atEnd) : null,
     ].filter(Boolean);
   };
 

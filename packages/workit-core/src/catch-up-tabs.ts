@@ -42,7 +42,11 @@ export type PanelItem = {
   /** OpenCode's own signs of its todo list, `run` for what runs, `bad` for what failed. */
   sign: "open" | "work" | "done" | "bad" | "run";
   text: string;
+  /** What the agent recommends: under the text, after a word that says so. */
+  advice?: string;
   note?: string;
+  /** Read out of the agent's text: maybe it is no question, so it has no button that stands out. */
+  guess?: true;
   /** Beside it: a time or a state. */
   meta?: string;
   /** Over: its words are struck through. */
@@ -57,7 +61,7 @@ export type PanelItem = {
   chat?: string;
   /** Rows that a press on this one shows under it. */
   inside?: PanelItem[];
-  /** What a quote of it has, where that is not its text and note. */
+  /** What a quote of it has, where that is not its text, advice and note. */
   quote?: string;
 };
 export type PanelTab = {
@@ -80,8 +84,6 @@ export type PersonTabs = {
   away: string;
   /** What a link must start with: the forge of the origin, and the issue tracker that the configuration names. */
   hosts: string[];
-  /** Every name that the main button and the second one can have, so that their columns never get wider. */
-  names: { main: string[]; last: string[] };
   tabs: PanelTab[];
 };
 
@@ -446,7 +448,7 @@ const earlierRow = (context: Context, max: number): PanelItem[] => {
             id: `earlier-${ask.item}`,
             sign: "open",
             text: plain(ask.text, letters),
-            ...(ask.recommend ? { note: plain(ask.recommend, letters) } : {}),
+            ...(ask.recommend ? { advice: plain(ask.recommend, letters) } : {}),
             ...(lastAskedAt(ask) ? { meta: when(lastAskedAt(ask)) } : {}),
             ...writesFor(ask.item, context),
           })),
@@ -479,10 +481,9 @@ const needsItems = (context: Context): PanelItem[] => {
         .join(", "),
     );
     const note = [
-      advice,
       piece && words.blocks(plain(pieceWords(piece), letters)),
       via === "text" && own.guess,
-      others.length > 0 && (advice ? also : sentence(also)),
+      others.length > 0 && also,
     ].filter(Boolean);
     const quote = [
       asked,
@@ -498,7 +499,9 @@ const needsItems = (context: Context): PanelItem[] => {
       id: item,
       sign: "open",
       text: asked,
-      ...(note.length ? { note: note.join(" · ") } : {}),
+      ...(advice ? { advice } : {}),
+      ...(note.length ? { note: sentence(note.join(" · ")) } : {}),
+      ...(via === "text" ? { guess: true as const } : {}),
       // What the person does themselves needs no yes.
       ...(ask.due !== undefined && others.length === 0 ? writesFor(item, context) : {}),
       ...(advice && (ask.due === undefined || others.length > 0)
@@ -837,10 +840,6 @@ export const personTabs = (
       title: headLine(state, words) ?? own.stand,
       away: awayWords(state, words, own, gone),
       hosts,
-      names: {
-        main: [own.agree, own.still, own.done, own.keep],
-        last: [own.done, own.later, own.undo, own.drop],
-      },
       tabs: [
         tab("needs", words.labels.needs, needs, [
           ...orNothing(needs, beside, own.none.needs),
