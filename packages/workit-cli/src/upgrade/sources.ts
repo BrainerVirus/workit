@@ -1,5 +1,13 @@
 // Which Workit registrations each host holds, as the hosts themselves record them.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  antigravityWorkitPluginDir,
+  antigravityWorkitVersion,
+  installedAntigravityPaths,
+  isWorkitAntigravityPluginDir,
+  missingT3AntigravityLinks,
+} from "../admin/antigravity-install";
 import { type HostId } from "../admin/detect-hosts";
 import { claudeWorkitInstalls, hostCommand } from "../admin/host-install";
 import { isCurrentWorkitPlugin } from "../admin/registration";
@@ -11,6 +19,7 @@ import {
   codexPluginRegistered,
 } from "./codex-marketplace";
 import {
+  ANTIGRAVITY_PACKAGE,
   CODEX_MARKETPLACE,
   errorText,
   fixFor,
@@ -20,6 +29,27 @@ import {
   type runner,
   type upgradePaths,
 } from "./shared";
+
+const hasBrokenAntigravityManifest = (dir: string): boolean => {
+  const manifest = path.join(dir, "package.json");
+  if (!existsSync(manifest)) return false;
+  try {
+    const pkg = JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown };
+    return pkg.name === ANTIGRAVITY_PACKAGE;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether Antigravity has a Workit plugin install (healthy, missing T3 links, or broken). */
+export const hasAntigravityInstall = (home: string, env: NodeJS.ProcessEnv): boolean => {
+  const canonical = antigravityWorkitPluginDir(home, env);
+  return (
+    isWorkitAntigravityPluginDir(canonical) ||
+    installedAntigravityPaths(home, env).length > 0 ||
+    hasBrokenAntigravityManifest(canonical)
+  );
+};
 
 const classify = (host: HostId, selector: string): Source => ({
   host,
@@ -154,6 +184,27 @@ export const sources = (
           ? undefined
           : (install.version ?? undefined),
       });
+  });
+  guard("antigravity", () => {
+    const canonical = antigravityWorkitPluginDir(home, paths.env);
+    if (isWorkitAntigravityPluginDir(canonical)) {
+      const installedVersion = antigravityWorkitVersion(home, paths.env) ?? undefined;
+      const missingLinks = missingT3AntigravityLinks(home, paths.env);
+      result.push({
+        host: "antigravity",
+        selector: ANTIGRAVITY_PACKAGE,
+        kind: missingLinks.length > 0 ? "repair" : "floating",
+        ...(installedVersion ? { installedVersion } : {}),
+      });
+      return;
+    }
+    if (hasAntigravityInstall(home, paths.env)) {
+      result.push({
+        host: "antigravity",
+        selector: ANTIGRAVITY_PACKAGE,
+        kind: "repair",
+      });
+    }
   });
   return result;
 };

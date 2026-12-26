@@ -19,7 +19,7 @@
     "directory": "packages/workit-mcp"
   },
   "bin": {
-    "workit-mcp": "./dist/index.js"
+    "workit-mcp": "dist/index.js"
   },
   "files": [
     "dist/",

@@ -101,8 +101,29 @@ test(
     expect(entries).toContain("dist/index.js");
     expect(distJs(tarball)).toEqual(["dist/index.js"]);
     const pkg = JSON.parse(readTarballFile(tarball, "package.json"));
-    expect(pkg.bin.workit).toBe("./dist/index.js");
+    expect(pkg.bin.workit).toBe("dist/index.js");
     expect(tsEntries(tarball)).toEqual([]);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
+
+test(
+  "every workspace package bin entry is normalized without leading ./ and resolves inside its tarball",
+  () => {
+    const packs = packWorkspacePackages();
+    for (const pack of packs) {
+      const entries = new Set(listTarball(pack.tarball));
+      const pkg = JSON.parse(readTarballFile(pack.tarball, "package.json")) as {
+        bin?: string | Record<string, string>;
+      };
+      if (!pkg.bin) continue;
+      const bins = typeof pkg.bin === "string" ? { [pack.packageName]: pkg.bin } : pkg.bin;
+      for (const [name, target] of Object.entries(bins)) {
+        expect(target.startsWith("./"), `${pack.packageName} bin[${name}]=${target}`).toBe(false);
+        expect(target.startsWith("/"), `${pack.packageName} bin[${name}]=${target}`).toBe(false);
+        expect(entries.has(target), `${pack.packageName} tarball missing bin ${target}`).toBe(true);
+      }
+    }
   },
   SLOW_TEST_TIMEOUT_MS,
 );

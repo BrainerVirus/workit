@@ -18,15 +18,18 @@ import {
   releaseHistoryArgs,
   releaseTarget,
   type Part,
+  type TarballStatus,
 } from "./release";
 import { withScratch } from "./scratch";
-import { sources } from "./sources";
+import { hasAntigravityInstall, sources } from "./sources";
 import {
+  ANTIGRAVITY_PACKAGE,
   CLAUDE_CODE_PACKAGE,
   HOSTS,
   OPENCODE_PACKAGE,
   asyncRunner,
   objectOrNull,
+  registryVersion,
   runner,
   upgradePaths,
   type CommandResult,
@@ -63,6 +66,54 @@ export const probedRunner = (deps: UpgradeDeps, probes?: ProbeCache): ReturnType
 };
 
 const registry = (name: string): [string, string[]] => ["npm", ["view", name, "version"]];
+const tarballLookup = (name: string): [string, string[]] => ["npm", ["view", name, "dist.tarball"]];
+
+const TARBALL_KEY_PREFIX = "tarball:";
+const tarballProbeKey = (part: Part): string => `${TARBALL_KEY_PREFIX}${part}`;
+
+/** The tarball reachability reading for one part (from `runProbes`). */
+export const tarballStatus = (probes: ProbeCache | undefined, part: Part): TarballStatus => {
+  const result = probes?.get(tarballProbeKey(part));
+  if (!result) return "unknown";
+  if (result.stdout === "ok") return "ok";
+  if (result.stdout === "missing") return "missing";
+  return "unknown";
+};
+
+/** Every probed part's tarball reachability status. */
+export const readTarballs = (
+  parts: Iterable<Part>,
+  probes: ProbeCache | undefined,
+): Partial<Record<Part, TarballStatus>> => {
+  const map: Partial<Record<Part, TarballStatus>> = {};
+  if (!probes) return map;
+  for (const part of parts) {
+    const status = tarballStatus(probes, part);
+    if (status !== "unknown") map[part] = status;
+  }
+  return map;
+};
+
+const parseTarballUrl = (raw: string | undefined): string | null => {
+  const trimmed = raw?.trim() ?? "";
+  return /^https?:\/\/\S+$/.test(trimmed) ? trimmed : null;
+};
+
+const TARBALL_VERSION = /-(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\.tgz(?:[?#].*)?$/;
+
+const defaultCheckTarball =
+  (timeoutMs: number) =>
+  async (url: string): Promise<number | null> => {
+    try {
+      const response = await fetch(url, {
+        method: "HEAD",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return response.status;
+    } catch {
+      return null;
+    }
+  };
 
 /** Marks a plan that covers the CLI too (`runProbes` was asked for it). */
 const CLI_PLANNED_KEY = "cli-planned";
@@ -106,12 +157,48 @@ const PARTS: Part[] = ["cli", ...HOSTS];
 const probedParts = (probes: ProbeCache): Part[] =>
   PARTS.filter((part) => probes.has(probeKey(...registry(packageOf(part)))));
 
-/** When npm gives the parts different versions, every probed part's history, at once. */
+/** Verify each probed package's `dist.tarball` via HTTP HEAD so a 404 tarball counts as still publishing (#1423). */
+const probeTarballs = async (
+  probes: ProbeCache,
+  run: AsyncRun,
+  checkTarball: (url: string) => Promise<number | null>,
+): Promise<void> => {
+  const parts = probedParts(probes);
+  const cached = (command: string, args: string[]): CommandResult =>
+    probes.get(probeKey(command, args)) ?? { status: 1, stdout: "" };
+  await Promise.all(
+    parts.map(async (part) => {
+      const pkg = packageOf(part);
+      const version = registryVersion(cached, pkg);
+      if (!version) return;
+      const lookup = probes.get(probeKey(...tarballLookup(pkg)));
+      let url = lookup?.status === 0 ? parseTarballUrl(lookup.stdout) : null;
+      // If `latest` moved between `version` and `dist.tarball`, ask for the exact version's tarball.
+      const matched = url ? TARBALL_VERSION.exec(url)?.[1] : undefined;
+      if (url && matched && matched !== version) {
+        const exact = await settled(run, "npm", ["view", `${pkg}@${version}`, "dist.tarball"]);
+        url = exact.status === 0 ? parseTarballUrl(exact.stdout) : null;
+      }
+      if (!url) return;
+      const status = await checkTarball(url);
+      if (status !== null && status >= 200 && status < 300) {
+        probes.set(tarballProbeKey(part), { status: 0, stdout: "ok" });
+      } else if (status === 404 || status === 410) {
+        probes.set(tarballProbeKey(part), { status: 1, stdout: "missing" });
+      } else {
+        probes.set(tarballProbeKey(part), { status: 1, stdout: "unknown" });
+      }
+    }),
+  );
+};
+
+/** When npm gives the parts different versions (or any tarball is 404), every probed part's history, at once. */
 const probeHistories = async (probes: ProbeCache, run: AsyncRun): Promise<void> => {
   const parts = probedParts(probes);
   const cached = (command: string, args: string[]): CommandResult =>
     probes.get(probeKey(command, args)) ?? { status: 1, stdout: "" };
-  if (!latestsDiffer(readLatests(parts, cached))) return;
+  const anyMissing = parts.some((part) => tarballStatus(probes, part) === "missing");
+  if (!latestsDiffer(readLatests(parts, cached)) && !anyMissing) return;
   await Promise.all(
     parts.map(async (part) => {
       const args = releaseHistoryArgs(part);
@@ -126,8 +213,9 @@ const WAIT_INTERVAL_MS = 30_000;
 
 /**
  * `workit upgrade --wait`: while a newer version is still being published,
- * read the registry again until every installed part has it, bounded. The
- * plan then reads what the last look found, whole or not.
+ * read the registry again until every installed part has it (and its tarball
+ * is reachable), bounded. The plan then reads what the last look found, whole
+ * or not.
  */
 const waitForRelease = async (
   hosts: HostId[],
@@ -135,6 +223,7 @@ const waitForRelease = async (
   deps: UpgradeDeps,
   probes: ProbeCache,
   run: AsyncRun,
+  checkTarball: (url: string) => Promise<number | null>,
 ): Promise<void> => {
   const { notice, timeoutMs = WAIT_TIMEOUT_MS, intervalMs = WAIT_INTERVAL_MS } = deps.wait!;
   const now = deps.now ?? Date.now;
@@ -150,7 +239,13 @@ const waitForRelease = async (
   ]);
   const deadline = now() + timeoutMs;
   for (let told = false; ; told = true) {
-    const newer = releaseTarget(parts, read, now(), cliInstalled(deps) ?? undefined)?.newer;
+    const newer = releaseTarget(
+      parts,
+      read,
+      now(),
+      cliInstalled(deps) ?? undefined,
+      readTarballs(parts, probes),
+    )?.newer;
     if (!newer || newer.age === "settled" || now() >= deadline) return;
     if (!told)
       notice(
@@ -159,13 +254,16 @@ const waitForRelease = async (
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a bounded poll: each look decides whether to wait for the next one.
     await sleep(Math.min(intervalMs, Math.max(0, deadline - now())));
     await Promise.all(
-      [...parts].map(async (part) => {
-        const [command, args] = registry(packageOf(part));
-        const look = await settled(run, command, args);
-        // One look npm did not answer keeps the last reading.
-        if (look.status === 0) probes.set(probeKey(command, args), look);
+      [...parts].flatMap((part) => {
+        const pkg = packageOf(part);
+        return [registry(pkg), tarballLookup(pkg)].map(async ([command, args]) => {
+          const look = await settled(run, command, args);
+          // One look npm did not answer keeps the last reading.
+          if (look.status === 0) probes.set(probeKey(command, args), look);
+        });
       }),
     );
+    await probeTarballs(probes, run, checkTarball);
     await probeHistories(probes, run);
   }
 };
@@ -190,9 +288,14 @@ export const runProbes = async (
   const paths = upgradePaths(deps);
   const timeoutMs = deps.probeTimeoutMs ?? PROBE_TIMEOUT_MS;
   const run = asyncRunner(deps, timeoutMs);
+  const checkTarball = deps.checkTarball ?? defaultCheckTarball(timeoutMs);
   const probes: [string, string[], ReturnType<typeof asyncRunner>][] = [];
   const add = (command: string, args: string[], runWith = run) =>
     probes.push([command, args, runWith]);
+  const addRegistry = (name: string) => {
+    add(...registry(name));
+    add(...tarballLookup(name));
+  };
   const probed = await withScratch("workit-upgrade-opencode-", async (scratch) => {
     if (hosts.includes("opencode") && existsSync(paths.opencodeConfig)) {
       if (!options.check) {
@@ -203,16 +306,19 @@ export const runProbes = async (
         add("opencode", ["--version"], opencode);
         add("opencode", ["plugin", "--help"], opencode);
       }
-      add(...registry(OPENCODE_PACKAGE));
+      addRegistry(OPENCODE_PACKAGE);
     }
-    if (hosts.includes("claude-code")) add(...registry(CLAUDE_CODE_PACKAGE));
+    if (hosts.includes("claude-code")) addRegistry(CLAUDE_CODE_PACKAGE);
     if (hosts.includes("codex")) {
       // The inventory merges several local commands: one probe, one timeout.
       add("codex", CODEX_INVENTORY_ARGS, () => codexInventory(run));
-      add(...registry("@workit-dev/codex"));
+      addRegistry("@workit-dev/codex");
+    }
+    if (hosts.includes("antigravity") && hasAntigravityInstall(paths.home, paths.env)) {
+      addRegistry(ANTIGRAVITY_PACKAGE);
     }
     // The CLI's version bounds every plugin's (see ./release), planned or not.
-    if (cli || hosts.length) add(...registry(CLI_PACKAGE));
+    if (cli || hosts.length) addRegistry(CLI_PACKAGE);
     // OpenCode's service: the real env (its plugin commands talk to the running
     // service), and its own readiness bound instead of the one-probe timeout.
     const ready =
@@ -254,10 +360,11 @@ export const runProbes = async (
         clearTimeout(timer);
       }
     });
-    // The histories follow npm's answers only, beside the hosts' slower ones.
+    // Tarball checks and histories follow npm's answers only, beside the hosts' slower ones.
     const histories = Promise.all(looks.filter((_look, at) => probes[at][0] === "npm")).then(
       async (results) => {
         const read: ProbeCache = new Map(results);
+        await probeTarballs(read, run, checkTarball);
         await probeHistories(read, run);
         return read;
       },
@@ -268,6 +375,7 @@ export const runProbes = async (
     if (cli) read.set(CLI_PLANNED_KEY, { status: 0, stdout: "" });
     return read;
   });
-  if (deps.wait && !options.check) await waitForRelease(hosts, cli, deps, probed, run);
+  if (deps.wait && !options.check)
+    await waitForRelease(hosts, cli, deps, probed, run, checkTarball);
   return probed;
 };
