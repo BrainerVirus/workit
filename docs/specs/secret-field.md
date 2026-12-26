@@ -42,7 +42,7 @@ As in the [threat model](threat-model.md), the agent errs and is not an adversar
 | A script that the command names changes after the question | The person saw its name, not its text | not guaranteed |
 | The host's rules and Workit's own guards | The command is judged as a shell command of its own before a field opens: branch and raw-git rules, the write gates, a helper's worktree, and what a script, a pipe or a redirect in it does. [Below](#which-commands-are-asked-for) | guaranteed as far as for a shell command |
 | Decline, Escape, no answer | The command does not run. The agent reads that it must not ask in the chat | guaranteed (seen) |
-| The turn is stopped | The field closes (seen). A running command gets a SIGTERM with all it started (in a unit test) | guaranteed, but for a program that ignores the signal; on Windows only the shell itself is ended |
+| The turn is stopped | The field closes (seen). A running command ends with all it started: a SIGTERM, after 2 s a SIGKILL, on Windows `taskkill /T /F` | guaranteed, but for a program that left the process group (unit test, also on CI's Windows and macOS) |
 | `workit away` | No question opens; the agent reads that nobody is there | guaranteed (seen for the verb) |
 | The window is closed, or the app is killed | Nothing runs; the question ends with its time (seen with `kill -9`) | guaranteed |
 | Workit or the host crashes | The question was only in memory. No file and no lock stays | guaranteed |
@@ -81,7 +81,7 @@ On by default: it opens only when an agent asks, and what it replaces is a passw
 | **Codex, terminal** 0.180.0-alpha.5.1 | The page | Works with the CLI verb under `codex exec` without its sandbox. No `/dev/tty`. MCP: the form shows what is typed. It says that it can do URL mode, and declined the loopback address without a word |
 | **Claude Code Desktop, Codex Desktop** | The page, by the same verb | **Not tried**: neither is on this machine |
 | **SSH, headless** | None | Refused, with the words for the agent |
-| **Windows, macOS** | The same | **Not tried** |
+| **Windows, macOS** | The same | By CI on both: stdin, the variable, the mask, ending the command with all it started, the page, and that the system's own browser opens it. On Windows the command runs in `cmd.exe`, whatever shell the agent has. **Not tried:** the fields of OpenCode there, and any of it by hand |
 
 A conversation is not in the browser, so the page needs no plugin and no approval. The browser is a second program that sees the value: where the host has a field, that one is used.
 

@@ -2,7 +2,7 @@
 // (docs/specs/secret-field.md). The value goes in on stdin, or in one
 // environment variable: never as an argument and never in a file. What the
 // command prints is masked as a whole, after it ended, before anyone reads it.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { commandLines, workitCheckTail } from "../hooks/raw-git";
 
 const MASK = "[SECRET]";
@@ -93,6 +93,25 @@ export const mask = (text: string, value: string): string => {
 const tail = (text: string): string =>
   text.length > OUTPUT ? `[…]${text.slice(text.length - OUTPUT)}` : text;
 
+/** So long a command that is stopped has to end by itself. */
+const GRACE_MS = 2_000;
+
+/** Ends the shell and all that it started; Windows has no gentle way for that. */
+const endTree = (pid: number | undefined, how: "SIGTERM" | "SIGKILL"): void => {
+  if (pid === undefined) return;
+  try {
+    if (process.platform === "win32")
+      spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 10_000,
+      });
+    else process.kill(-pid, how);
+  } catch {
+    // It ended by itself.
+  }
+};
+
 export const runWithSecret = (
   { command, cwd, env }: SecretCommand,
   value: string,
@@ -108,13 +127,10 @@ export const runWithSecret = (
       env: env === undefined ? base : { ...base, [env]: value },
       stdio: ["pipe", "pipe", "pipe"],
     });
+    let hard: NodeJS.Timeout | undefined;
     const stop = (): void => {
-      try {
-        if (child.pid && process.platform !== "win32") process.kill(-child.pid, "SIGTERM");
-        else child.kill();
-      } catch {
-        // It ended by itself.
-      }
+      endTree(child.pid, "SIGTERM");
+      hard = setTimeout(() => endTree(child.pid, "SIGKILL"), GRACE_MS);
     };
     signal?.addEventListener("abort", stop, { once: true });
     const chunks: Buffer[] = [];
@@ -122,6 +138,7 @@ export const runWithSecret = (
     child.stderr.on("data", (chunk: Buffer) => chunks.push(chunk));
     const end = (exit: number | null, failed = ""): void => {
       signal?.removeEventListener("abort", stop);
+      clearTimeout(hard);
       resolve({
         exit,
         output: tail(mask(Buffer.concat(chunks).toString("utf8") + failed, value)),

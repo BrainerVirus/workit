@@ -1,9 +1,10 @@
 // The hidden field's core (docs/specs/secret-field.md). Every value is made up.
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isThisMachine, thisMachine } from "@workit-dev/core/src/secret/machine";
+import { openInBrowser } from "@workit-dev/core/src/secret/browser";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
 import {
   createSecretQuestions,
@@ -110,18 +111,37 @@ describe("the command", () => {
     expect(ran).toEqual({ exit: 3, output: "is [SECRET]\n" });
   });
 
-  test.skipIf(process.platform === "win32")(
-    "ends with the turn, and so does what it started",
-    async () => {
-      const turn = new AbortController();
-      const ran = runWithSecret({ command: "sleep 60 & sleep 60", cwd }, VALUE, {
-        signal: turn.signal,
-      });
-      setTimeout(() => turn.abort(), 100);
-      // The output closes only when the last program that holds it is gone.
-      expect((await ran).exit).toBeNull();
-    },
-  );
+  /** Whether a process still runs. */
+  const runs = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test.each([
+    ["", "what it started"],
+    ["process.on('SIGTERM',()=>{});", "one that does not listen to the signal"],
+  ])("ends with the turn, with %s%s", async (deaf) => {
+    const file = path.join(cwd, `pid-${deaf.length}`);
+    const script = path.join(cwd, `start-${deaf.length}.cjs`);
+    writeFileSync(
+      script,
+      `${deaf}if(process.argv[2]){require("fs").writeFileSync(process.argv[2],String(process.pid))}else{require("child_process").spawn(process.execPath,[__filename,${JSON.stringify(file)}],{stdio:"inherit"})}setInterval(()=>{},1000)`,
+    );
+    const turn = new AbortController();
+    const ran = runWithSecret({ command: `"${process.execPath}" "${script}"`, cwd }, VALUE, {
+      signal: turn.signal,
+    });
+    while (!existsSync(file) || !readFileSync(file, "utf8")) await Bun.sleep(50);
+    const started = Number(readFileSync(file, "utf8"));
+    expect(runs(started)).toBe(true);
+    turn.abort();
+    await ran;
+    while (runs(started)) await Bun.sleep(50);
+  });
 
   test("a value at the edge of a cut output leaves no part of it", async () => {
     const command = node("console.log('x'.repeat(50)+process.env.MY_CODE+'y'.repeat(7990))");
@@ -201,6 +221,34 @@ describe("what the person reads", () => {
     expect(asker).toContain('"a bc');
     expect(asker.length).toBeLessThan(90);
   });
+});
+
+describe("the browser", () => {
+  const url = "http://127.0.0.1:9/x";
+
+  test("none over SSH, nor without a display", async () => {
+    expect(await openInBrowser(url, { ...process.env, SSH_CONNECTION: "x" })).toBe(false);
+    if (process.platform === "linux") expect(await openInBrowser(url, { PATH: "" })).toBe(false);
+  });
+
+  // CI's Windows and macOS have a browser of their own: it opens the page as it would for a person.
+  test.skipIf(!process.env.GITHUB_ACTIONS || process.platform === "linux")(
+    "the system's own takes the question",
+    async () => {
+      const questions = createSecretQuestions();
+      let id = "";
+      const answer = questions.ask(QUESTION, (given) => void (id = given));
+      const page = await openSecretPage(questions, id);
+      expect(await openInBrowser(page.url, process.env)).toBe(true);
+      const end = Date.now() + 90_000;
+      while (!questions.taken(id) && Date.now() < end) await Bun.sleep(200);
+      expect(questions.taken(id)).toBe(true);
+      questions.stop();
+      // Taken by the browser; without one it would have ended as `no_field` after 30 s.
+      expect((await answer).kind).toBe("stopped");
+      page.close();
+    },
+  );
 });
 
 describe("the page", () => {
