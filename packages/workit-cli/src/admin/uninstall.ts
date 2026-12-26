@@ -886,7 +886,8 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
     actions: cliActions,
   };
 
-  const agyPaths = installedAntigravityPaths(home, paths.env ?? process.env);
+  const agyEnv = paths.env ?? (paths.home ? {} : process.env);
+  const agyPaths = installedAntigravityPaths(home, agyEnv);
   const antigravity: UninstallHostPlan = {
     host: "antigravity",
     installed: agyPaths.length > 0,
@@ -894,7 +895,7 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
       kind: "remove-dir" as const,
       path: pluginPath,
       detail:
-        pluginPath === antigravityWorkitPluginDir(home, paths.env ?? process.env)
+        pluginPath === antigravityWorkitPluginDir(home, agyEnv)
           ? "remove Workit's Antigravity plugin directory"
           : "remove Workit's T3 Code Antigravity plugin link",
     })),
@@ -911,7 +912,7 @@ const canonicalRemoveDirAllowed = (
   res: ResolvedUninstall,
   paths?: UninstallPaths,
 ): boolean => {
-  const env = paths?.env ?? process.env;
+  const env = paths?.env ?? (paths?.home ? {} : process.env);
   const home = paths?.home ?? env.HOME ?? os.homedir();
   const agyAllowed = [
     path.resolve(antigravityWorkitPluginDir(home, env)),

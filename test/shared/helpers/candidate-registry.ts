@@ -95,7 +95,9 @@ export const startCandidateRegistry = async (
     // once the candidate is released.
     const existingVersions = Object.keys(doc?.versions ?? {});
     const isNewPackage =
-      !old && (answer.status === 404 || existingVersions.every((v) => v === "0.0.1"));
+      !old &&
+      (answer.status === 404 ||
+        existingVersions.every((v) => v === "0.0.1" || v.startsWith("0.0.0-")));
     if (!old && !isNewPackage) throw new Error(`npm has no ${pack.packageName}@${previous}`);
     if (old) {
       files.set(
