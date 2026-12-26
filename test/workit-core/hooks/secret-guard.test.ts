@@ -19,7 +19,11 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const repo = path.join(base, "repo");
 mkdirSync(repo);
 const git = (...args: string[]) =>
-  spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: repo });
+  spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+    cwd: repo,
+    timeout: 20_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 git("init", "-q", "-b", "main");
 git("commit", "-q", "--allow-empty", "-m", "init");
 // A Workit workspace, where the raw-git gates hold.
