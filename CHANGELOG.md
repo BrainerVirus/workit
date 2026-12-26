@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A question that you answer with a quote in the chat closes by itself: the panel in OpenCode Desktop shows your words at once, and the question is gone when that turn ends unless the agent asks it again, while "why B?" or "later" leaves it open; a decision that the agent records in the question's words closes it too (#1433)
 - A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed, on Windows too. In Claude Code, a helper that you stop yourself leaves when the agent's next turn ends, on macOS and Windows after up to 30 minutes (#1425)
 - A helper that has finished leaves **Now** and "Running" within about two seconds, where it stayed for up to 30 minutes, also after a restart of OpenCode; in Claude Code it still stays that long while any command of the session runs in the background, and on both while a helper without a worktree of its own is at work. It shows while a command or a helper of its own still runs, and is back at once when it goes on; what it left stays under "not landed yet" (#1429)
 - A helper that is busy with one command for more than half an hour stays in **Now** until it is done, for up to 12 hours, also after `/clear`; in Claude Code on macOS and Windows it still leaves after 30 minutes (#1427)

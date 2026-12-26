@@ -48,8 +48,8 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 
 ### Questions: in and out
 
-Since 2026-12-24 a session that starts says each item once, and its lists hide nothing: [said once](say-once.md). What is below about repeating all, "nothing needs you" and
-**probably answered** holds for the sessions that began before that, and where Workit keeps nothing.
+**[Said once](say-once.md) holds and goes before this page**: since 2026-12-24 an item is said once and Workit keeps it. A list that leaves it out says nothing about it, nor does "nothing needs you".
+Only a session that began before that, or works where Workit keeps nothing, still has the older rule: its lists repeat all, and what they leave out is **probably answered**, below.
 
 | Way in | On 41 real asks in 180 answers read by hand | Verdict |
 | --- | --- | --- |
@@ -63,11 +63,11 @@ Not: a relative or conditional clause, quoted words, a sentence about the list i
 Measured on 6,110 answers without a list (one machine, read by the author of the change): 1,231 guesses before, 1,270 after. 117 went, of them about 24 real asks, most in a relative clause ("the next step, which needs you to …")
 or a wait in other words ("when you say so, it goes up"); 156 came, nearly all real ("once it's done, tell me"). Wrong among 80 statements drawn at random: 13 before, 6 after.
 
-The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
-`(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
+The rule (about 60 tokens of standing text): when something new waits for the person, end with **Needs you**, one numbered line each with
+`(I recommend: …)`, once. The heading stays English, the items do not. (The older rule: when something waits, and repeat all that is still open.)
 
-Out: the question tool returned an answer; a fact settles it (merged, released); the person does it themselves (`--user-does <id>`, [say-once.md](say-once.md#the-rule)); or `--done <id>`. An id, not a position: another answer may have moved it.
-In between: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
+Out: the person agreed to it in the panel, or [answered it with a quote](#a-quote-that-answers); the agent's `Settled:` line; [a recorded decision](#a-recorded-decision) with its words; the question tool returned an answer; a fact settles it (merged, released); the person does it themselves (`--user-does <id>`, [say-once.md](say-once.md#the-rule)); or `--done <id>`. An id, not a position: another answer may have moved it.
+In between, under the older rule: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
 A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; without it only nearly the same words count, below.
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
@@ -77,7 +77,7 @@ Only when the open set changed since the last note, a `?` item is about to expir
 **Expiry.** A `?` item that no answer repeats during two messages of the person is hidden at the next one, never lost: `workit catch-up` counts those,
 `--expired` lists them, `--done` takes their ids.
 
-**Probably answered.** Agents rarely close what was answered in the chat: in one real panel 8 of 9 items were. The rule asks them to repeat all that is open, so what a list leaves out **after the person wrote** is hidden too (`needs.settled`, `how: "left"`):
+**Probably answered** (sessions of the older rule alone). Agents rarely close what was answered in the chat: in one real panel 8 of 9 items were. That rule asks them to repeat all that is open, so what a list leaves out **after the person wrote** is hidden too (`needs.settled`, `how: "left"`):
 
 - One message, then a list without the item: hidden. "Nothing needs you" is weaker proof and needs two messages: it often came while the person only said "I am busy". An answer with neither changes nothing.
 - Without a message in between nothing changes (in real lists 4 of 6 items vanished so, at least one still open). A background result, a relayed message and a pasted text alone are none; the first message after `workit away` parked an item is none either: it was not read yet.
@@ -94,6 +94,32 @@ Only when the open set changed since the last note, a `?` item is about to expir
 Measured on past sessions of one machine (read by the author of the change), before other headings and cut answers stopped hiding, which can only hide less. Of all hidden items a random 60 were read in full, then in the sessions whose agents know the rule each hidden one that was neither reworded nor quoted by the person (106 of 228).
 5 of the 228 were still open when hidden and 2 are unclear (2 to 3%); 4 of the 5 were listed again an answer or two later. With "nothing needs you" believed after one message there were 3 more.
 For old rows, in 188 moments of those sessions: 0.7% hidden by mistake, 90% of the stale ones gone. In three real ledgers, without what was closed by hand: 83 open before, 9 after, and all 74 hidden ones had later been closed by hand.
+
+<a id="a-quote-that-answers"></a>
+**A quote that answers** (#1433, `hooks/needs-quoted.ts`). The person quotes an open question, or a line of one of its choices ("- A: …"), and writes "yeah" below it. The panel has their words about a second after the message arrived, without Agree. The end of that turn settles the question
+(`needs.settled`, `how: "said"`, with the message's id), unless the agent asks it again, names its id, or ends with a sentence that may be about it: "which one, A or B?", "I'll wait for your answer". What the answer does not say counts for nothing, and the agent is asked for nothing: the note, the contract and the chat stay as they were.
+
+- **Which question.** The quote has the question's own words, four or more of them, or is a line of a lettered choice that only this question offers, in an answer that asked it. Marks, spaces and line breaks do not count. A code block, a pasted text, and what the app says was quoted from a file or a terminal are no quotes.
+- **What is an answer.** The item is a question, and the words below the quote begin with yes or no, name a choice ("b", "op a", "v2"), or say the question's own verb ("remove them"). Not with a question mark in them, nor with a word such as later, wait, why, first, not sure or "I will". "Yeah" to a choice between two needs a recommendation, or the line of one of them. Two questions in one quote take a plain "yes to all".
+  Lists of words cannot be avoided here: "later", "okay I will" and "show it to me" are as short as "yeah". They only make it stricter: a language or a word that they lack leaves the question open.
+- **In doubt** the row has the person's words and keeps its buttons, until the turn is over. Then it waits as before.
+- **Nothing is lost.** The person's words are in no file: the panel has them in memory for that turn. A message in the queue changes nothing until it arrives; one that is taken back, or a run that was stopped or failed, leaves the question open. `--expired` lists what was settled so, `--reopen` opens it, and so does an undo of the message.
+- **Hosts.** Claude Code and Codex settle by the question's own words at the end of the turn. The line of a choice needs the text of the answers, which only OpenCode gives.
+
+Measured on past sessions of one machine (read only, by the author of the change): 69 lead sessions with a quote, 625 such messages, 1,180 quotes, 911 of them from an answer of the agent. 206 quoted an answer that had asked something still open; all of them were read.
+
+| Of the 206, the quote has | Quotes | What stood below it |
+| --- | --- | --- |
+| words of the question or its recommendation | 134 | mostly an answer; about one in four asks back, puts it off or says something else |
+| other words, and that answer asked one thing | 28 | 9 are answers to it, 19 are about something else |
+| other words, and it asked several | 44 | nobody could tell which |
+
+So "it is the only open question of that answer" is no proof and is not used: two of three would be wrong. In a replay of all 625 messages the rule finds 67 answers. Read one by one, 66 are, and one cannot be told from its words; the agent asked none of them again before the next message.
+It is narrow: of the 206 it is sure of 50, and about as many real answers stay open as before. The words were chosen on these same messages, so on others it may do worse.
+
+<a id="a-recorded-decision"></a>
+**A recorded decision** (`catch-up-decided.ts`). `workit_decision` (its `presented` or `choice`), `workit task decision` and `workit ledger decision` settle an open question of the same session that they say in [nearly the same words](#questions-in-and-out) (`sameQuestion`), alone or as one of the questions in them, if the person wrote since it was asked.
+Not a decider's own call (`--by decider`), nor a helper's. Of 55 decisions recorded with the tool on that machine 5 match an item of the two days before, all rightly; of 251 with the CLI none. One that sums up several questions in its own words settles nothing.
 
 ### What only the model knows: the compaction asks
 
