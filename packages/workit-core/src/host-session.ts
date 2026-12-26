@@ -572,6 +572,7 @@ const HOST_LABELS: Readonly<Record<string, string>> = {
   claude_code: "Claude Code",
   opencode: "OpenCode",
   codex: "Codex",
+  antigravity: "Antigravity",
 };
 
 const FOREIGN_UNBLOCK =
@@ -637,4 +638,5 @@ export function foreignHostSessionRefusal(
 const HOST_SET_VARIABLE: Readonly<Record<string, string>> = {
   opencode: "OPENCODE_SESSION_ID",
   codex: "CODEX_THREAD_ID",
+  antigravity: "ANTIGRAVITY_CONVERSATION_ID",
 };

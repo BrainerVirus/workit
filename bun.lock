@@ -40,6 +40,7 @@
       "bin": {
         "workit-antigravity-hook": "./dist/workit-hook.js",
         "workit-antigravity-mcp": "./dist/launch-mcp.js",
+        "workit-antigravity-install": "./bin/install-plugin.mjs",
       },
       "devDependencies": {
         "@workit-dev/core": "workspace:*",

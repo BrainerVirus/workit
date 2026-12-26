@@ -6,7 +6,7 @@
 // (CA-11, CA-12, CA-13, CA-14). Homes are injectable exactly like setup/doctor
 // path options (D-07): tests pass explicit paths and no default ever resolves
 // to a real user directory in tests.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hostCommandRefusal, rmSync, writeRefusal } from "./guarded-fs";
@@ -914,17 +914,27 @@ const canonicalRemoveDirAllowed = (
 ): boolean => {
   const env = paths?.env ?? (paths?.home ? {} : process.env);
   const home = paths?.home ?? env.HOME ?? os.homedir();
+  const agyCanonical = path.resolve(antigravityWorkitPluginDir(home, env));
   const agyAllowed = [
-    path.resolve(antigravityWorkitPluginDir(home, env)),
+    agyCanonical,
     ...t3AntigravityPluginDirs(home, env).map((dir) => path.resolve(dir, "workit")),
   ];
+  const agyMatch = agyAllowed.find((candidate) => candidate === actionPath);
   if (
-    agyAllowed.includes(actionPath) &&
+    agyMatch &&
     path.basename(actionPath) === "workit" &&
     path.basename(path.dirname(actionPath)) === "plugins" &&
     path.basename(path.dirname(path.dirname(actionPath))) === "config"
   ) {
-    return true;
+    try {
+      const parentReal = realpathSync(path.dirname(actionPath));
+      if (parentReal !== realpathSync(path.dirname(agyMatch))) return false;
+      const stat = lstatSync(actionPath);
+      if (stat.isSymbolicLink()) return true;
+      return realpathSync(actionPath) === realpathSync(agyMatch);
+    } catch {
+      return true;
+    }
   }
   const expected = path.resolve(res.cursorPluginDir);
   if (!(

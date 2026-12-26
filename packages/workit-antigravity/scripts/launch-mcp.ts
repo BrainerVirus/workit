@@ -23,7 +23,8 @@ const defaultPluginRoot = (env: NodeJS.ProcessEnv = process.env): string => {
  * while its own host process (`agy` / `agy acp`, our `ppid`) runs with `cwd`
  * set to the user's workspace or worktree. Read that parent `cwd` read-only
  * when `cwd` is the plugin root so every simultaneous T3 thread resolves its
- * own workspace cleanly.
+ * own workspace cleanly. On Windows, parent-cwd inspection is unavailable and
+ * callers can set `WORKIT_WORKSPACE_ROOT` if `cwd` is the plugin directory.
  */
 const parentProcessCwd = (ppid: number): string | null => {
   if (!Number.isInteger(ppid) || ppid <= 1) return null;
@@ -46,6 +47,16 @@ const parentProcessCwd = (ppid: number): string | null => {
     return null;
   }
   return null;
+};
+
+const isWithinRoot = (root: string, candidate: string): boolean => {
+  try {
+    const rel = path.relative(realpathSync(root), realpathSync(candidate));
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  } catch {
+    const rel = path.relative(path.resolve(root), path.resolve(candidate));
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  }
 };
 
 export const resolveAntigravityWorkspaceRoot = (
@@ -77,13 +88,18 @@ export const resolveAntigravityWorkspaceRoot = (
       if (isPluginDir(canonical)) {
         if (candidate !== explicit) continue;
         const workspace = new TaskStore(canonical).readWorkspace();
-        if (!workspace.ok || !workspace.data || workspace.data.root !== canonical) continue;
-        return canonical;
+        if (!workspace.ok || !workspace.data || !isWithinRoot(workspace.data.root, canonical))
+          continue;
+        return realpathSync(workspace.data.root);
       }
-      const workspace = new TaskStore(canonical).readWorkspace();
+      const store = new TaskStore(canonical);
+      const workspace = store.readWorkspace();
       if (!workspace.ok) continue;
-      if (workspace.data && workspace.data.root !== canonical) continue;
-      return canonical;
+      if (workspace.data) {
+        if (!isWithinRoot(workspace.data.root, canonical)) continue;
+        return realpathSync(workspace.data.root);
+      }
+      return store.root;
     } catch {
       continue;
     }

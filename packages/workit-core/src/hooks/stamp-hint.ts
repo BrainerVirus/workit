@@ -41,35 +41,53 @@ export const mayRunWorkit = (text: string): boolean =>
   /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/u.test(text);
 
 /**
- * The Codex launcher's PostToolUse: a finished `workit` call's unclaimed
- * stamps go, filed under the calling thread (agent_id, else session_id); a
- * backgrounded `&` call may still claim its own, so it keeps them.
+ * The Codex and Antigravity launchers' PostToolUse: a finished `workit` call's
+ * unclaimed stamps go, filed under the calling thread (agent_id, else
+ * session_id / conversationId); a backgrounded `&` call may still claim its
+ * own, so it keeps them.
  */
 export const dropPostToolStamps = (env: NodeJS.ProcessEnv, payload: string): void => {
   try {
     const value = JSON.parse(payload) as {
       hook_event_name?: unknown;
+      hookEventName?: unknown;
       session_id?: unknown;
+      conversationId?: unknown;
       agent_id?: unknown;
       tool_use_id?: unknown;
       tool_input?: { command?: unknown };
+      toolCall?: {
+        id?: unknown;
+        args?: { CommandLine?: unknown; commandLine?: unknown; command?: unknown };
+      };
     };
-    const command = value.tool_input?.command;
+    const event = value.hook_event_name ?? value.hookEventName;
+    const command =
+      value.tool_input?.command ??
+      value.toolCall?.args?.CommandLine ??
+      value.toolCall?.args?.commandLine ??
+      value.toolCall?.args?.command;
     const text = Array.isArray(command) ? command.join(" ") : String(command ?? "");
     const thread =
       typeof value.agent_id === "string" && value.agent_id.trim()
         ? value.agent_id
-        : value.session_id;
+        : typeof value.session_id === "string" && value.session_id.trim()
+          ? value.session_id
+          : value.conversationId;
+    const toolUseId =
+      typeof value.tool_use_id === "string" && value.tool_use_id
+        ? value.tool_use_id
+        : value.toolCall?.id;
     if (
-      value.hook_event_name === "PostToolUse" &&
+      event === "PostToolUse" &&
       typeof thread === "string" &&
       thread &&
-      typeof value.tool_use_id === "string" &&
-      value.tool_use_id &&
+      typeof toolUseId === "string" &&
+      toolUseId &&
       mayRunWorkit(text) &&
       !backgrounds(text)
     )
-      dropCallStamps(env, thread, value.tool_use_id);
+      dropCallStamps(env, thread, toolUseId);
   } catch {
     // An unreadable payload drops nothing.
   }

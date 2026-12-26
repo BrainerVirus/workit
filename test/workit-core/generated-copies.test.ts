@@ -36,6 +36,7 @@ test("no host commits a skill copy, and a local build stays ignored", () => {
     "packages/workit-codex/skills",
     "packages/workit-opencode/assets/skills",
     "packages/workit-claude-code/skills",
+    "packages/workit-antigravity/skills",
   ];
   expect(git("ls-files", ...copies).stdout.trim()).toBe("");
   for (const copy of copies)

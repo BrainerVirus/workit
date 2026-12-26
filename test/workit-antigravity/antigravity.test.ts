@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,8 +10,20 @@ import {
   detectAntigravitySurface,
   dispatchHook,
 } from "@workit-dev/core/hooks";
+import { agentIdFromHostOnly } from "@workit-dev/core/src/agent-stamp";
+import { providerOf } from "@workit-dev/core/src/core/model-fallback";
+import {
+  callTag,
+  dropPostToolStamps,
+  stampDir,
+  stampHash,
+} from "@workit-dev/core/src/hooks/stamp-hint";
 import { listT3ActiveSubagents, readT3ThreadLineage } from "@workit-dev/core/src/hooks/t3-state";
-import { hostSessionFromEnv, realHostSession } from "@workit-dev/core/src/host-session";
+import {
+  hostSessionFromEnv,
+  realHostSession,
+  sessionClaimRefusal,
+} from "@workit-dev/core/src/host-session";
 import { hostIsolated } from "@workit-dev/core/src/hooks/worktree-confine";
 import { resumeArgv, startArgv } from "@workit-dev/core/src/sessions/launch";
 import { assertMcpHost } from "@workit-dev/mcp/src/server";
@@ -18,9 +31,11 @@ import { resolveAntigravityWorkspaceRoot } from "../../packages/workit-antigravi
 import {
   antigravityWorkitPluginDir,
   installAntigravityPlugin,
+  installedAntigravityPaths,
   isAntigravityWorkitInstalled,
   missingT3AntigravityLinks,
 } from "../../packages/workit-cli/src/admin/antigravity-install";
+import { planHostInstall } from "../../packages/workit-cli/src/admin/host-install";
 import { applyUninstall, planUninstall } from "../../packages/workit-cli/src/admin/uninstall";
 
 const temps: string[] = [];
@@ -304,7 +319,7 @@ describe("Antigravity & T3 Code adapter", () => {
     expect(hostIsolated(wt, "conv-child", null)).toBe(false);
   });
 
-  test("reads T3 Code statev2.sqlite lineage, active subagents, and closed threads", () => {
+  test("reads T3 Code statev2.sqlite lineage and active subagents", () => {
     const userdata = makeTemp("workit-t3-state-");
     const db = createMockT3Db(userdata);
     db.run("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)", [
@@ -319,12 +334,6 @@ describe("Antigravity & T3 Code adapter", () => {
         },
         worktreePath: "/tmp/wt-1",
       }),
-    ]);
-    db.run("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?)", [
-      "thr-archived",
-      "2026-12-26T00:00:00Z",
-      null,
-      JSON.stringify({}),
     ]);
     db.run("INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?)", [
       "sub-1",
@@ -351,11 +360,8 @@ describe("Antigravity & T3 Code adapter", () => {
       rootThreadId: "thr-lead",
       worktreePath: "/tmp/wt-1",
       role: "review",
-      closed: false,
     });
     expect(listT3ActiveSubagents("thr-lead", env)).toEqual(["thr-child"]);
-    expect(readT3ThreadLineage("thr-archived", env)?.closed).toBe(true);
-    expect(readT3ThreadLineage("thr-child", env)?.closed).toBe(false);
 
     // Stop hook reports background active subagents from T3 state.
     const cwd = makeTemp("workit-agy-stop-");
@@ -412,5 +418,164 @@ describe("Antigravity & T3 Code adapter", () => {
     const applied = applyUninstall({ hosts: agyPlan ? [agyPlan] : [] }, { home, env });
     expect(applied.ok).toBe(true);
     expect(isAntigravityWorkitInstalled(home, env)).toBe(false);
+  });
+
+  test("refuses spoofed WORKIT_HOST=antigravity_* without ANTIGRAVITY_CONVERSATION_ID and detects Antigravity host shells", () => {
+    for (const host of ["antigravity_cli", "antigravity_t3"]) {
+      const refusal = sessionClaimRefusal(
+        { WORKIT_HOST: host, WORKIT_SESSION_ID: "spoofed-session" },
+        "spoofed-session",
+      );
+      expect(refusal).not.toBeNull();
+      expect(refusal?.error).toContain("ANTIGRAVITY_CONVERSATION_ID");
+    }
+    expect(agentIdFromHostOnly({ ANTIGRAVITY_CONVERSATION_ID: "conv-1" })).toBe(true);
+    expect(providerOf("gemini-4-neon")).toBe("google");
+  });
+
+  test("planHostInstall falls back to npx @workit-dev/antigravity when no local build is present", () => {
+    const home = makeTemp("workit-agy-npx-");
+    const env = {
+      ...process.env,
+      HOME: home,
+      GEMINI_HOME: path.join(home, ".gemini"),
+      T3_USERDATA_DIR: path.join(home, ".t3", "userdata"),
+      WORKIT_ANTIGRAVITY_DIR: "",
+    };
+    const steps = planHostInstall("antigravity", { home, cwd: home, env });
+    expect(steps.length).toBe(2);
+    const installStep = steps[1];
+    expect(installStep?.args).toContain("--package=@workit-dev/antigravity@latest");
+    expect(installStep?.args).toContain("workit-antigravity-install");
+    expect(installStep?.args).toContain("--target");
+    expect(installStep?.args).toContain(antigravityWorkitPluginDir(home, env));
+  });
+
+  test("dropPostToolStamps clears unclaimed stamps on Antigravity camelCase PostToolUse payloads", () => {
+    const state = makeTemp("workit-agy-stamps-");
+    const env = { WORKIT_STATE_DIR: state };
+    const dir = stampDir(env, "conv-stamp-1");
+    fs.mkdirSync(dir, { recursive: true });
+    const stampFile = path.join(dir, `${stampHash("check")}.agent-1.${callTag("call-99")}-0`);
+    fs.writeFileSync(stampFile, "");
+
+    // Backgrounded command keeps its stamp.
+    dropPostToolStamps(
+      env,
+      JSON.stringify({
+        hookEventName: "PostToolUse",
+        conversationId: "conv-stamp-1",
+        toolCall: { id: "call-99", name: "run_command", args: { CommandLine: "workit check &" } },
+      }),
+    );
+    expect(fs.existsSync(stampFile)).toBe(true);
+
+    // Foreground command drops its unclaimed stamp.
+    dropPostToolStamps(
+      env,
+      JSON.stringify({
+        hookEventName: "PostToolUse",
+        conversationId: "conv-stamp-1",
+        toolCall: { id: "call-99", name: "run_command", args: { CommandLine: "workit check" } },
+      }),
+    );
+    expect(fs.existsSync(stampFile)).toBe(false);
+  });
+
+  test("install-plugin.mjs refuses non-plugin targets and installedAntigravityPaths ignores foreign symlinks", () => {
+    const tmp = makeTemp("workit-agy-ca14-");
+    const victim = path.join(tmp, "victim");
+    fs.mkdirSync(victim, { recursive: true });
+    fs.writeFileSync(path.join(victim, "keep.txt"), "safe");
+
+    const script = path.resolve(
+      import.meta.dir,
+      "../../packages/workit-antigravity/bin/install-plugin.mjs",
+    );
+    const bad = spawnSync(process.execPath, [script, "--target", victim], {
+      encoding: "utf8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(bad.status).toBe(64);
+    expect(fs.existsSync(path.join(victim, "keep.txt"))).toBe(true);
+
+    // Foreign symlink at T3 config/plugins/workit is never collected for uninstall.
+    const home = makeTemp("workit-agy-foreign-");
+    const foreignTarget = path.join(home, "unrelated-plugin");
+    const t3Plugins = path.join(
+      home,
+      ".t3",
+      "userdata",
+      "providers",
+      "antigravity",
+      "hash-foreign",
+      "config",
+      "plugins",
+    );
+    fs.mkdirSync(foreignTarget, { recursive: true });
+    fs.mkdirSync(t3Plugins, { recursive: true });
+    if (process.platform !== "win32") {
+      fs.symlinkSync(foreignTarget, path.join(t3Plugins, "workit"), "dir");
+      const env = {
+        HOME: home,
+        GEMINI_HOME: path.join(home, ".gemini"),
+        T3_USERDATA_DIR: path.join(home, ".t3", "userdata"),
+      };
+      expect(installedAntigravityPaths(home, env)).toEqual([]);
+    }
+  });
+
+  test("descriptor matches observed capabilities and rewrite preserves original command arg key", () => {
+    expect(antigravityAdapter.descriptor.events["question.post"]).toEqual({
+      support: "none",
+      native: null,
+    });
+    expect(antigravityAdapter.descriptor.interaction.questions).toBe("none");
+    const writeCap = antigravityAdapter.descriptor.capabilities.find(
+      (c) => c.name === "known_product_writes",
+    );
+    expect(writeCap?.assurance).toBe("unavailable");
+
+    const cwd = makeTemp("workit-agy-postq-");
+    const postQ = antigravityAdapter.parse(
+      {
+        hookEventName: "PostToolUse",
+        conversationId: "conv-1",
+        cwd,
+        toolCall: { id: "q1", name: "ask_question", args: { questions: [] } },
+      },
+      {},
+    );
+    expect(postQ.ok).toBe(true);
+    if (postQ.ok) expect(postQ.input.event.kind).toBe("tool.pre");
+
+    const rendered = antigravityAdapter.render(
+      {
+        kind: "rewrite",
+        command: "workit check -- test",
+        input: { commandLine: "bun test" },
+        text: null,
+      },
+      "PreToolUse",
+    );
+    expect(rendered.json).toEqual({ overwrite: { commandLine: "workit check -- test" } });
+  });
+
+  test("resolveAntigravityWorkspaceRoot accepts subdirectories inside an initialized workspace", () => {
+    const base = makeTemp("workit-agy-subdir-");
+    const repo = path.join(base, "repo");
+    const subdir = path.join(repo, "packages", "app");
+    const plugin = path.join(base, "plugin");
+    fs.mkdirSync(subdir, { recursive: true });
+    fs.mkdirSync(plugin, { recursive: true });
+    spawnSync("git", ["init", "-q"], {
+      cwd: repo,
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    expect(resolveAntigravityWorkspaceRoot(subdir, {}, plugin, () => null)).toBe(
+      fs.realpathSync(repo),
+    );
   });
 });

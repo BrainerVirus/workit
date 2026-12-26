@@ -46,6 +46,7 @@
     "packages/workit-core/src/store/paths.ts": 1
   },
   "spawn-timeout": {
+    "packages/workit-antigravity/bin/node-resolve.mjs": 1,
     "packages/workit-claude-code/bin/node-resolve.mjs": 1,
     "packages/workit-claude-code/bin/workit-hook.mjs": 1,
     "packages/workit-claude-code/scripts/build.ts": 1,

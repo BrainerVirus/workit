@@ -209,8 +209,6 @@ export const reexecOnNode = (nodePath, script, args, env) => {
     stdio: "inherit",
     env: child,
     windowsHide: true,
-    timeout: 30_000,
-    killSignal: "SIGTERM",
   });
   if (run.error) return null;
   return run.status === null ? 1 : run.status;

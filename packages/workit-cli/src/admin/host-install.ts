@@ -636,29 +636,46 @@ export function planHostInstall(
   }
   if (host === "antigravity") {
     if (!upgrading && isAntigravityWorkitInstalled(home, env)) return [];
-    const source = resolveAntigravitySourceDir(env);
-    if (!source) {
-      throw new Error(
-        "built @workit-dev/antigravity package was not found; build packages/workit-antigravity or set WORKIT_ANTIGRAVITY_DIR",
-      );
-    }
-    const installer = path.join(source, "bin", "install-plugin.mjs");
     const target = antigravityWorkitPluginDir(home, env);
     const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => [
       "--link",
       path.join(dir, "workit"),
     ]);
-    const node = findHostExecutable("node", { home, env });
-    if (!node) throw new Error("Node.js is required to install the Workit Antigravity plugin");
+    const purpose = upgrading
+      ? "Refresh the Workit Antigravity & T3 Code plugin"
+      : "Install the Workit Antigravity & T3 Code plugin";
+    const source = resolveAntigravitySourceDir(env);
+    if (source) {
+      const installer = path.join(source, "bin", "install-plugin.mjs");
+      const node = findHostExecutable("node", { home, env });
+      if (!node) throw new Error("Node.js is required to install the Workit Antigravity plugin");
+      return [
+        nodePrerequisite({ home, cwd, env }),
+        {
+          command: node,
+          args: [installer, "--target", target, ...links],
+          cwd,
+          purpose,
+        },
+      ];
+    }
+    const npxStep = hostCommand(
+      "npx",
+      [
+        "-y",
+        "--package=@workit-dev/antigravity@latest",
+        "workit-antigravity-install",
+        "--target",
+        target,
+        ...links,
+      ],
+      { home, cwd, env },
+    );
     return [
       nodePrerequisite({ home, cwd, env }),
       {
-        command: node,
-        args: [installer, "--target", target, ...links],
-        cwd,
-        purpose: upgrading
-          ? "Refresh the Workit Antigravity & T3 Code plugin"
-          : "Install the Workit Antigravity & T3 Code plugin",
+        ...npxStep,
+        purpose,
       },
     ];
   }

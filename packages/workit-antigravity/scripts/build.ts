@@ -12,13 +12,12 @@ const dist = path.join(target, "dist");
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 
-// Keep workit-paths.mjs in sync with workit-core; bin/node-resolve.mjs is maintained locally with bounded spawnSync timeout.
+// Keep workit-paths.mjs and node-resolve.mjs byte-identical to workit-core.
 const binDir = path.join(target, "bin");
 mkdirSync(binDir, { recursive: true });
-cpSync(
-  path.join(coreDir, "src", "core", "workit-paths.mjs"),
-  path.join(binDir, "workit-paths.mjs"),
-);
+for (const file of ["workit-paths.mjs", "node-resolve.mjs"]) {
+  cpSync(path.join(coreDir, "src", "core", file), path.join(binDir, file));
+}
 
 for (const [entry, output, split] of [
   ["hooks/launcher.ts", "workit-hook.js", true],

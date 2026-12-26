@@ -39,7 +39,7 @@ export const answerRuntimeFailure = (host: string, payload: string, error: unkno
     `${JSON.stringify(
       failedAnswer(
         event,
-        `Workit hooks are off: the Antigravity hook ${reason}. Branch policy, task context and verifier sessions are off until it runs. Run \`workit upgrade\` and \`workit doctor\`.`,
+        `Workit hooks are off: the Antigravity hook ${reason}. Branch policy, task context and verifier sessions are off until it runs. Run \`workit install --hosts=antigravity --yes\` and \`workit doctor\`.`,
       ),
     )}\n`,
   );

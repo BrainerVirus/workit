@@ -43,6 +43,7 @@ test("the launcher copies of node-resolve.mjs equal the core file, and the floor
   for (const copy of [
     "packages/workit-claude-code/bin/node-resolve.mjs",
     "packages/workit-codex/bin/node-resolve.mjs",
+    "packages/workit-antigravity/bin/node-resolve.mjs",
   ])
     expect(readFileSync(path.join(REPO, copy), "utf8"), copy).toBe(core);
   for (const pkg of ["workit-claude-code", "workit-codex", "workit-antigravity", "workit-cli"]) {

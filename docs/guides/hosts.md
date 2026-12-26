@@ -568,7 +568,10 @@ else `antigravity_cli`). Lifecycle hooks run `SessionStart`, `PreInvocation`,
 `PreToolUse` (`run_command`, `edit_file`, `write_file`, `ask_question`,
 `invoke_subagent`, `mcp_t3-code_delegate_task`), `PostToolUse`, and `Stop`,
 while the bundled `workit` MCP server exposes read-only tools and context
-resources (`workit://context/{kind}`). Inside T3 Code, the hooks read T3's
+resources (`workit://context/{kind}`). On macOS and Linux the MCP server
+inspects the parent `agy` process `cwd` when Antigravity starts it inside the
+plugin directory; on Windows set `WORKIT_WORKSPACE_ROOT` if the host starts
+MCP outside the repository. Inside T3 Code, the hooks read T3's
 local `statev2.sqlite` read-only (fail-open) so `Stop` waits while delegated
 children are active and `PreToolUse` gates `role: "implementation"` spawns and
 recognizes T3 `isolation: "worktree"` checkouts.

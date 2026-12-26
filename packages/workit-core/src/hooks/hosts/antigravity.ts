@@ -246,6 +246,10 @@ const resolveSession = (
   if (t3Thread) {
     const lineage = t3State.readLineage(t3Thread, env);
     if (lineage?.isSubagent) {
+      // T3's SQLite projection stores the parent's T3 thread ID (not its
+      // Antigravity conversation UUID). Key `parentId` to that T3 parent ID
+      // while keeping `agentId` as this child's `convId` so CLI agent-stamps
+      // match `ANTIGRAVITY_CONVERSATION_ID` in the child shell.
       const parent = lineage.parentThreadId ?? lineage.rootThreadId;
       return {
         id: parent ?? convId,
@@ -341,13 +345,6 @@ const protocolEvent = (
           toolUseId: tc.id,
         };
       }
-      if (isQuestionTool(tc.name)) {
-        return {
-          kind: "question.post",
-          questions: tc.args.questions ?? tc.args,
-          answers: {},
-        };
-      }
       return { kind: "tool.pre", tool: tc.name, toolUseId: tc.id };
     }
     case "Stop": {
@@ -406,7 +403,15 @@ const render = (decision: HookDecision, native: string | null): RenderedHook => 
       return { json: { decision: "ask", reason: decision.reason }, exitCode: 0 };
     }
     if (decision.kind === "rewrite") {
-      return { json: { overwrite: { CommandLine: decision.command } }, exitCode: 0 };
+      const key =
+        decision.input && Object.hasOwn(decision.input, "CommandLine")
+          ? "CommandLine"
+          : decision.input && Object.hasOwn(decision.input, "commandLine")
+            ? "commandLine"
+            : decision.input && Object.hasOwn(decision.input, "command")
+              ? "command"
+              : "CommandLine";
+      return { json: { overwrite: { [key]: decision.command } }, exitCode: 0 };
     }
     if (decision.kind === "update-input") {
       return { json: { overwrite: decision.input }, exitCode: 0 };

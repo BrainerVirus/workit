@@ -116,6 +116,11 @@ if (tooOld) {
       const sessionId = typeof value.conversationId === "string" ? value.conversationId : "";
       const rootId = process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID?.trim() || "";
       const agentId = rootId && sessionId && rootId !== sessionId ? sessionId : null;
+      const t3Thread = process.env.T3CODE_THREAD_ID?.trim() || "";
+      // T3 delegated child threads carry `thread:delegated-task:...`; keep the
+      // launcher SQLite-free by always routing their PreInvocation/PreToolUse
+      // checks through the runtime so implementer confinement cannot be bypassed.
+      const isT3Subagent = t3Thread.startsWith("thread:delegated-task:");
       const leadId = agentId ? rootId : sessionId;
 
       // PreInvocation follow-up rounds (invocationNum > 0) only need the runtime
@@ -125,6 +130,7 @@ if (tooOld) {
         typeof value.invocationNum === "number" &&
         value.invocationNum > 0
       ) {
+        if (isT3Subagent) return null;
         if (cwd && leadId && standingPending(cwd, leadId, agentId)) return null;
         if (leadId && existsSync(procNoticeFile(process.env, leadId))) return null;
         return event;
@@ -146,6 +152,7 @@ if (tooOld) {
       const text = Array.isArray(cmd) ? cmd.join(" ") : String(cmd ?? "");
       if (!text.trim()) return null;
       if (event === "PostToolUse") return /\bcommit\b/.test(text) ? null : event;
+      if (agentId !== null || isT3Subagent) return null;
       if (mayRunWorkit(text)) return null;
 
       const writes =

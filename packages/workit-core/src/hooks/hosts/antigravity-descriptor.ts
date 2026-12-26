@@ -18,14 +18,15 @@ export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
   transport: "hook-process",
   events: {
     "session.start": { support: "native", native: "SessionStart" },
-    // Antigravity has no SessionEnd hook; start-time orphan reap (plus T3 closed-thread checks) covers teardown.
+    // Antigravity has no SessionEnd hook; start-time orphan reap covers teardown.
     "session.end": { support: "none", native: null },
     "context.turn": { support: "native", native: "PreInvocation" },
     "shell.pre": { support: "native", native: "PreToolUse" },
     "tool.pre": { support: "native", native: "PreToolUse" },
     "write.pre": { support: "native", native: "PreToolUse" },
     "shell.post": { support: "native", native: "PostToolUse" },
-    "question.post": { support: "native", native: "PostToolUse" },
+    // Antigravity PostToolUse payloads do not include user answers to ask_question.
+    "question.post": { support: "none", native: null },
     // Native subagents carry ANTIGRAVITY_ROOT_CONVERSATION_ID != ANTIGRAVITY_CONVERSATION_ID;
     // T3 delegated children carry lineage.relationshipToParent === "subagent" in statev2.sqlite.
     "subagent.start": { support: "native", native: "SessionStart" },
@@ -62,7 +63,7 @@ export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
     agentIdOnTool: "native",
     postToolObserve: "native",
   },
-  interaction: { questions: "partial", writeBoundary: "partial" },
+  interaction: { questions: "none", writeBoundary: "partial" },
   stopControl: "native",
   shellAvailable: "native",
   perEventCost: "low",
@@ -71,9 +72,9 @@ export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
       name: "known_product_writes",
       surface: "PreToolUse",
       refs: ["PreToolUse"],
-      requires: ["event:write.pre"],
-      assurance: "enforced",
-      reason: "PreToolUse intercepts edit_file and write_file with target Path before execution",
+      requires: [],
+      assurance: "unavailable",
+      reason: "PreToolUse hooks fail open; host file-write permissions remain authoritative",
     },
     {
       name: "fresh-context-review",

@@ -1,8 +1,7 @@
 // Read-only, fail-open projection reader for T3 Code's local SQLite state
 // (`~/.t3/userdata/statev2.sqlite`). Used by the Antigravity/T3 hook adapter
-// and teardown to observe T3-owned thread lineage, active cross-provider
-// delegates (`delegate_task`), and closed/archived threads without ever
-// writing to T3 Code's database.
+// to observe T3-owned thread lineage and active cross-provider delegates
+// (`delegate_task`) without ever writing to T3 Code's database.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +14,6 @@ export type T3ThreadLineage = {
   rootThreadId: string | null;
   worktreePath: string | null;
   role: string | null;
-  closed: boolean;
 };
 
 const TERMINAL_SUBAGENT_STATUSES = new Set([
@@ -66,8 +64,8 @@ const roleFromSubagentPayload = (payload: Record<string, unknown> | null): strin
 };
 
 /**
- * Reads lineage and closed state for `threadId` from T3 Code's projection
- * table. Returns null when T3 state is absent, unreadable, or lacks the row.
+ * Reads lineage for `threadId` from T3 Code's projection table. Returns null
+ * when T3 state is absent, unreadable, or lacks the row.
  */
 export const readT3ThreadLineage = (
   threadId: string | null | undefined,
@@ -83,7 +81,7 @@ export const readT3ThreadLineage = (
       const cols = columnsOf(db, "orchestration_v2_projection_threads");
       if (!cols.has("thread_id") || !cols.has("payload_json")) return null;
       const rows = db.all(
-        "SELECT thread_id, archived_at, deleted_at, payload_json FROM orchestration_v2_projection_threads WHERE thread_id = $id LIMIT 1",
+        "SELECT thread_id, payload_json FROM orchestration_v2_projection_threads WHERE thread_id = $id LIMIT 1",
         { id },
       );
       const row = rows[0];
@@ -121,7 +119,6 @@ export const readT3ThreadLineage = (
         rootThreadId,
         worktreePath: nonEmptyStr(payload?.worktreePath),
         role,
-        closed: row.deleted_at !== null || row.archived_at !== null,
       };
     } finally {
       db.close();

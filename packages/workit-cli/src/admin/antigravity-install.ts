@@ -8,7 +8,14 @@
 // `plugins/` is a separate directory. Installing Workit therefore populates
 // `<geminiHome>/config/plugins/workit` and symlinks (or copies on Windows)
 // into every discovered T3 Code Antigravity provider `config/plugins/workit`.
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -135,11 +142,17 @@ export const isAntigravityWorkitInstalled = (
 export const resolveAntigravitySourceDir = (
   env: NodeJS.ProcessEnv = process.env,
 ): string | null => {
+  // Explicit empty WORKIT_ANTIGRAVITY_DIR disables local discovery so callers
+  // (and tests) can force the npm `npx` install path.
+  if (Object.hasOwn(env, "WORKIT_ANTIGRAVITY_DIR") && env.WORKIT_ANTIGRAVITY_DIR === "") {
+    return null;
+  }
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     env.WORKIT_ANTIGRAVITY_DIR?.trim(),
     path.resolve(here, "..", "..", "..", "workit-antigravity"),
     path.resolve(here, "..", "..", "workit-antigravity"),
+    path.resolve(here, "..", "..", "antigravity"),
     path.resolve(here, "..", "..", "node_modules", "@workit-dev", "antigravity"),
   ].filter((candidate): candidate is string => Boolean(candidate));
 
@@ -200,12 +213,29 @@ export const installedAntigravityPaths = (
 ): string[] => {
   const found: string[] = [];
   const canonical = antigravityWorkitPluginDir(home, env);
+  const canonicalResolved = path.resolve(canonical);
+  let canonicalReal: string | null = null;
+  try {
+    canonicalReal = existsSync(canonical) ? realpathSync(canonical) : null;
+  } catch {
+    canonicalReal = null;
+  }
   if (existsSync(canonical) && isWorkitAntigravityPluginDir(canonical)) found.push(canonical);
   for (const pluginsDir of t3AntigravityPluginDirs(home, env)) {
     const linkPath = path.join(pluginsDir, PLUGIN_NAME);
     try {
       const stat = lstatSync(linkPath);
-      if (stat.isSymbolicLink() || isWorkitAntigravityPluginDir(linkPath)) {
+      if (stat.isSymbolicLink()) {
+        // Only collect a symlink if it points at Workit's canonical plugin dir
+        // (even when dangling) or resolves to a verified Workit plugin bundle.
+        const rawTarget = path.resolve(path.dirname(linkPath), readlinkSync(linkPath));
+        const pointsToCanonical =
+          rawTarget === canonicalResolved ||
+          (canonicalReal !== null && rawTarget === canonicalReal);
+        if (pointsToCanonical || isWorkitAntigravityPluginDir(linkPath)) {
+          found.push(linkPath);
+        }
+      } else if (isWorkitAntigravityPluginDir(linkPath)) {
         found.push(linkPath);
       }
     } catch {
