@@ -1439,8 +1439,10 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "secret",
     group: "delivery",
-    usage: "workit secret run",
-    summary: "Run one command that needs a password or a login code",
+    usage: "workit secret run|set",
+    summary:
+      "Run one command that needs a password or a login code, typed into a hidden field; alone it says whether that field is on",
+    optionalSubcommand: true,
     subcommands: [
       {
         name: "run",
@@ -1448,9 +1450,16 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "The user types the password, token or login code into a hidden field on a page of this machine; only this command gets it, once, on stdin or in the variable; its output comes back masked",
       },
+      {
+        name: "set",
+        usage: "workit secret set on|off [--workspace]",
+        summary:
+          "Whether an agent may ask for a secret in that field: on (default) or off, everywhere or in this workspace alone",
+      },
     ],
     examples: [
       'workit secret run --name "npm login code" --why "npm publish asks for it" --env NPM_CONFIG_OTP -- npm publish',
+      "workit secret set off --workspace",
     ],
     load: () => import("./secret"),
   },

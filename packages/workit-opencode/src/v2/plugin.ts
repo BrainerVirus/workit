@@ -92,6 +92,7 @@ import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
 import { createRequests, generateIn } from "./requests";
+import { secretFieldMode } from "@workit-dev/core/src/secret/setting";
 import { createSecret, SECRET_TOOL } from "./secret";
 import { pluginSourceFiles } from "../stale-sources";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
@@ -300,7 +301,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   // An older host has no RPC, so no window could answer: no tool either.
   const secret = await createSecret(ctx, root, shellWorkdirs).catch(() => null);
   await ctx.tool.transform((editor) => {
-    if (secret)
+    if (secret && secretFieldMode(root) === "on")
       editor.add({
         ...SECRET_TOOL,
         input: SECRET_TOOL.input as never,

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { isThisMachine, thisMachine } from "@workit-dev/core/src/secret/machine";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
 import {
   createSecretQuestions,
@@ -72,6 +73,26 @@ describe("a question", () => {
     turn.abort();
     expect((await answer).kind).toBe("stopped");
   });
+});
+
+test("a server elsewhere ends the question, but not one that a field has already", async () => {
+  const questions = createSecretQuestions();
+  let id = "";
+  const lost = questions.ask(QUESTION, (given) => void (id = given));
+  questions.noField(id, "remote");
+  expect((await lost).kind).toBe("remote");
+  const kept = questions.ask(QUESTION, (given) => void (id = given));
+  const { key } = questions.take(id)!;
+  questions.noField(id, "remote");
+  expect(questions.answer(id, key, VALUE)).toBe(true);
+  expect((await kept).kind).toBe("value");
+});
+
+test("tells this machine from another one, also one of the same name", () => {
+  const here = thisMachine();
+  expect(isThisMachine(here)).toBe(true);
+  expect(isThisMachine({ ...here, host: "elsewhere" })).toBe(false);
+  expect(isThisMachine({ ...here, boot: here.boot - 60_000 })).toBe(false);
 });
 
 describe("the command", () => {

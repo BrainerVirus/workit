@@ -10,6 +10,7 @@ import {
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { secretCommandIn } from "@workit-dev/core/src/hooks/secret-guard";
+import { secretFieldMode } from "@workit-dev/core/src/secret/setting";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
 import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
@@ -113,7 +114,7 @@ const judgePermission = (
     // shell is bash (POSIX), like the other hosts' Bash tools.
     const cwd = (event.sessionID && workdirs.get(event.sessionID)) || root;
     // The tool's command goes by the person's rules in this host; the verb's would not.
-    if (secretCommandIn(cwd, resource))
+    if (secretFieldMode(cwd) === "on" && secretCommandIn(cwd, resource))
       return deny("workit: call the `workit_secret` tool with this command instead of the CLI.");
     const decision = shellPolicy(cwd, resource, "posix");
     if (decision.kind === "deny") return deny(decision.reason);

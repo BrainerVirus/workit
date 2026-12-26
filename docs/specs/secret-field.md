@@ -55,7 +55,7 @@ As in the [threat model](threat-model.md), the agent errs and is not an adversar
 | A second agent or a helper | Asks for itself, and the field says "A helper of …". There is no reference that it could take | guaranteed |
 | Saved by the browser, or read by one of its extensions | The field is `type="password"` with `autocomplete="off"`; browsers may offer to save it all the same, and an extension that reads all pages reads this one | not guaranteed; the reason to prefer the host's own field |
 | SSH, a container, no display | No field: the agent is told so, and to give the person the command for their own terminal (seen) | guaranteed: it never falls back to the chat |
-| A remote OpenCode server | The value goes from the window to that server on the connection that the window has. Without TLS or a tunnel it is readable on the way | **to decide**: refuse when the server is not on this machine |
+| A remote OpenCode server | Refused: the agent is told to give the person the command for their own terminal. The terminal app proves the machine by its name and the start of the system, so a tunnel does not hide a server elsewhere; Desktop goes by what the app says of its server (`Server.IsLocal`) | guaranteed for the terminal; as good as the app's word in Desktop |
 
 ## Which commands are asked for
 
@@ -66,6 +66,10 @@ One that the agent could not run as a shell command opens no field either (`hook
 - **The person's own deny rules** there (`permissions.deny` of Claude Code, `forbidden` of Codex) are read too, since the host sees only `workit secret run`. Settings that cannot be read count as a deny. Limit: a Codex rule with alternatives in its pattern is one that cannot be read.
 - `workit check`, `run` and `lock run` as the command are refused: they write the output into a log before it is masked. A heavy command runs without the lease.
 - The limits of the guards are those of a shell command: a script file is not read, nor is a command that hides its name on purpose.
+
+## The setting
+
+On by default: it opens only when an agent asks, and what it replaces is a password in the chat. `workit secret set off [--workspace]` turns it off (`secretField` in `config.json`: a mode, or a `default` and one per workspace). Then OpenCode has no tool from its next start or reload, a call refuses at once, and the agent gives the person the command. A setting that cannot be read counts as off.
 
 ## Where it is typed
 
@@ -144,8 +148,6 @@ Read at commit `865f3e1fb` of [pingdotgg/t3code](https://github.com/pingdotgg/t3
 | Choice | Recommendation |
 | --- | --- |
 | How the field ships in Desktop | A package of its own: one more card once, and never again because of the panel |
-| `env` although other programs of the user can read it | Keep it: npm, `psql` and many more take a code only so. Stdin stays the default |
-| A remote OpenCode server | Refuse at first |
 | MCP URL mode in Claude Code in place of opening the browser ourselves | Later: it adds a question, but it also works where the browser is not on the machine of the agent |
 | A prompt without echo in a second terminal of the person (`workit secret answer`) for SSH | Later, when somebody needs it |
 

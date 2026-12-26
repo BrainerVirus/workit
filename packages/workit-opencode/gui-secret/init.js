@@ -121,7 +121,9 @@ module.exports = plugin.defineWindow((ctx) => {
     // Set before the first wait: this window takes one question at a time.
     const mine = { id, directory };
     shown = mine;
-    const question = await call(directory, "take", { id }).catch(() => null);
+    const question = await call(directory, "take", { id, local: Server.IsLocal() }).catch(
+      () => null,
+    );
     if (shown !== mine) return;
     if (!question?.key) {
       shown = null;

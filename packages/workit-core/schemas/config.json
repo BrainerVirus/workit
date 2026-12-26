@@ -110,6 +110,38 @@
       "description": "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
       "type": "string"
     },
+    "secretField": {
+      "description": "Whether an agent may ask you to type a password, token or login code for one command into a hidden field: on (default) or off, where it gives you the command to run yourself. Set with `workit secret set`.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": ["on", "off"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "default": {
+              "description": "What holds in every other workspace.",
+              "type": "string",
+              "enum": ["on", "off"]
+            },
+            "workspaces": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "enum": ["on", "off"]
+              },
+              "description": "What holds in a workspace, by its name in workspaces.json."
+            }
+          },
+          "required": ["workspaces"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "requests": {
       "description": "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
       "type": "string",

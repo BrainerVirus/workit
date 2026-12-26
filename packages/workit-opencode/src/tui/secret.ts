@@ -2,6 +2,7 @@
 // The app's prompt dialog cannot hide its text, so this one draws a dot for each
 // character and keeps the text to itself. It takes every key while it is open:
 // what is typed must not reach the message box behind it.
+import { thisMachine } from "@workit-dev/core/src/secret/machine";
 import type { SECRET_RPC } from "../secret-rpc";
 
 type Words = Record<
@@ -54,7 +55,9 @@ export const watchSecrets = (
 
   const open = async (id: string, location: unknown): Promise<void> => {
     shown = { id, close: () => {} };
-    const { key, words } = await rpc.take({ id }, { location }).catch(() => ({}) as never);
+    const { key, words } = await rpc
+      .take({ id, machine: thisMachine() }, { location })
+      .catch(() => ({}) as never);
     if (!key || !words) {
       shown = null;
       return;

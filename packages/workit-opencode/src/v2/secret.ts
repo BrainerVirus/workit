@@ -8,14 +8,16 @@ import path from "node:path";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
 import { openInBrowser } from "@workit-dev/core/src/secret/browser";
+import { isThisMachine, type Machine } from "@workit-dev/core/src/secret/machine";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
 import {
   createSecretQuestions,
+  FIELD_OFF,
   NOT_RUN,
-  SECRET_TIMES,
   type SecretQuestion,
 } from "@workit-dev/core/src/secret/questions";
 import { refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
+import { secretFieldMode } from "@workit-dev/core/src/secret/setting";
 import { object, SECRET_RPC, text } from "../secret-rpc";
 
 export const SECRET_TOOL = {
@@ -75,13 +77,15 @@ export const createSecret = async (
   /** Where the permission hook thinks that a session's command runs. */
   workdirs: Map<string, string>,
 ) => {
-  const seconds = Number(process.env.WORKIT_SECRET_SECONDS);
-  const questions = createSecretQuestions(
-    seconds > 0 ? { ...SECRET_TIMES, answer: seconds * 1000 } : SECRET_TIMES,
-  );
+  const questions = createSecretQuestions();
   const registration = await ctx.rpc.register(SECRET_RPC, {
     take: async (input) => {
-      const taken = questions.take((input as { id: string }).id);
+      const { id, local, machine } = input as { id: string; local?: boolean; machine?: Machine };
+      if (!(machine ? isThisMachine(machine) : local)) {
+        questions.noField(id, "remote");
+        return {};
+      }
+      const taken = questions.take(id);
       if (!taken) return {};
       return { key: taken.key, words: wordsOf(taken) };
     },
@@ -91,6 +95,7 @@ export const createSecret = async (
     },
   });
   const run = async (input: Input, call: Call, { title, parentID }: Asker): Promise<string> => {
+    if (secretFieldMode(root) === "off") return FIELD_OFF;
     const refused = refusal(input);
     if (refused) return `Not run: ${refused}.`;
     if (readAway()) return NOT_RUN.no_answer;
@@ -130,7 +135,7 @@ export const createSecret = async (
           setTimeout(async () => {
             if (questions.taken(id)) return;
             page = await openSecretPage(questions, id);
-            await openInBrowser(page.url, process.env);
+            if (!(await openInBrowser(page.url, process.env))) questions.noField(id);
           }, 2 * NEXT_FIELD),
         );
       },

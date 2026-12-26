@@ -6,7 +6,18 @@ export const object = (properties: Record<string, unknown>, required = Object.ke
 export const SECRET_RPC = {
   id: "workit-secret",
   methods: {
-    take: { input: object({ id: text }), output: { type: "object" } },
+    /** `local` is what Desktop knows of its server, `machine` what a program on the person's machine sees of it. */
+    take: {
+      input: object(
+        {
+          id: text,
+          local: { type: "boolean" },
+          machine: object({ host: text, boot: { type: "number" } }),
+        },
+        ["id"],
+      ),
+      output: { type: "object" },
+    },
     answer: {
       input: object({ id: text, key: text, value: text }, ["id", "key"]),
       output: object({ reached: { type: "boolean" } }),
