@@ -20,6 +20,7 @@ const MCP = "@workit-dev/mcp";
 const OPENCODE = "@workit-dev/opencode";
 const CLI = "@workit-dev/cli";
 const CODEX = "@workit-dev/codex";
+const ANTIGRAVITY = "@workit-dev/antigravity";
 
 const tmp = (prefix: string) => mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -43,6 +44,7 @@ test(
       CLI,
       OPENCODE,
       CODEX,
+      ANTIGRAVITY,
       "@workit-dev/claude-code",
     ]);
     for (const c of report.candidate) {
@@ -72,10 +74,10 @@ test(
     // .workit state outside a repo, #892); requests is info (off, #1367).
     expect(report.doctor).toEqual({
       ok: false,
-      passed: 45,
+      passed: 46,
       warned: 1,
       failed: 1,
-      total: 47,
+      total: 48,
       fixes: 1,
     });
     expect(report.logs).toEqual({ files: 0, events: 0 });
@@ -121,10 +123,10 @@ test(
       // .workit state outside a repo, #892); requests is info (off, #1367).
       expect(report.doctor).toEqual({
         ok: false,
-        passed: 45,
+        passed: 46,
         warned: 1,
         failed: 1,
-        total: 47,
+        total: 48,
         fixes: 1,
       });
     } finally {

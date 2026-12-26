@@ -17,12 +17,14 @@ const RESUME: Record<SessionHost, (id: string) => string[]> = {
   "claude-code": (id) => ["claude", "--resume", id],
   codex: (id) => ["codex", "resume", id],
   opencode: (id) => ["opencode", "--session", id],
+  antigravity: (id) => ["agy", "--resume", id],
 };
 
 const START: Record<SessionHost, (prompt: string) => string[]> = {
   "claude-code": (prompt) => ["claude", prompt],
   codex: (prompt) => ["codex", prompt],
   opencode: (prompt) => ["opencode", "--prompt", prompt],
+  antigravity: (prompt) => ["agy", "-i", prompt],
 };
 
 /** The argv that resumes session `id` in its own host; throws on an id that could be read as an option. */

@@ -1,0 +1,55 @@
+{
+  "name": "@workit-dev/antigravity",
+  "version": "4.3.1",
+  "private": false,
+  "description": "Workit for Google Antigravity and T3 Code: checks and reviews on record, native lifecycle hooks, cross-provider T3 Code orchestration, and skills",
+  "keywords": [
+    "agentic-coding",
+    "ai-agents",
+    "antigravity",
+    "code-review",
+    "hooks",
+    "ledger",
+    "mcp",
+    "plugin",
+    "skills",
+    "t3code",
+    "workflow"
+  ],
+  "homepage": "https://github.com/BrainerVirus/workit#readme",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BrainerVirus/workit.git",
+    "directory": "packages/workit-antigravity"
+  },
+  "bin": {
+    "workit-antigravity-hook": "./dist/workit-hook.js",
+    "workit-antigravity-install": "./bin/install-plugin.mjs",
+    "workit-antigravity-mcp": "./dist/launch-mcp.js"
+  },
+  "files": [
+    "dist/",
+    "plugin.json",
+    "hooks.json",
+    "mcp_config.json",
+    "rules/",
+    "bin/",
+    "skills/"
+  ],
+  "type": "module",
+  "main": "./dist/launch-mcp.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "bun scripts/build.ts"
+  },
+  "devDependencies": {
+    "@workit-dev/core": "workspace:*",
+    "@workit-dev/mcp": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

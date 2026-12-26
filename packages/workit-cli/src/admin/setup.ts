@@ -1,3 +1,4 @@
+import { antigravityWorkitPluginDir, isAntigravityWorkitInstalled } from "./antigravity-install";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { recordHookNode } from "./hook-node";
 import { createRequire } from "node:module";
@@ -399,7 +400,7 @@ const describeMutations = (
 const registered = (registration: Registration): boolean =>
   registration.existing.kind === "record" && registration.merged.changed.length === 0;
 
-const HOST_IDS: readonly HostId[] = ["claude-code", "opencode", "codex"];
+const HOST_IDS: readonly HostId[] = ["claude-code", "opencode", "codex", "antigravity"];
 
 /** A host id the host-only planner does not know: never read as "already healthy". */
 class UnknownHostError extends Error {
@@ -494,7 +495,9 @@ const hostInstallRecord = (platform: HostId, home: string, env: NodeJS.ProcessEn
       )
     : platform === "claude-code"
       ? path.join(claudeConfigDir(home, env), "plugins", "installed_plugins.json")
-      : "";
+      : platform === "antigravity"
+        ? antigravityWorkitPluginDir(home, env)
+        : "";
 
 type PlatformPlan = { packageVersion?: string; repair?: boolean };
 
@@ -507,7 +510,7 @@ function platformMutations(
   const { home, cwd, env } = res;
   if (platform === "opencode")
     return [{ type: "register-platform", platform, path: res.opencodeConfig }];
-  if (platform !== "codex" && platform !== "claude-code") return [];
+  if (platform !== "codex" && platform !== "claude-code" && platform !== "antigravity") return [];
   const commands = planHostInstall(platform, {
     home,
     cwd,
@@ -1166,7 +1169,9 @@ export function applySetupPreview(
           ? isCodexWorkitInstalled(res.home, res.env)
           : mutation.platform === "claude-code"
             ? isClaudeWorkitInstalled(res.home, res.env, null)
-            : true;
+            : mutation.platform === "antigravity"
+              ? isAntigravityWorkitInstalled(res.home, res.env)
+              : true;
       if (!verified) {
         entries.push({
           platform: mutation.platform,

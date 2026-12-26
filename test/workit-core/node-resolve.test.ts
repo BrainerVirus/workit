@@ -43,9 +43,10 @@ test("the launcher copies of node-resolve.mjs equal the core file, and the floor
   for (const copy of [
     "packages/workit-claude-code/bin/node-resolve.mjs",
     "packages/workit-codex/bin/node-resolve.mjs",
+    "packages/workit-antigravity/bin/node-resolve.mjs",
   ])
     expect(readFileSync(path.join(REPO, copy), "utf8"), copy).toBe(core);
-  for (const pkg of ["workit-claude-code", "workit-codex", "workit-cli"]) {
+  for (const pkg of ["workit-claude-code", "workit-codex", "workit-antigravity", "workit-cli"]) {
     const range = JSON.parse(readFileSync(path.join(REPO, "packages", pkg, "package.json"), "utf8"))
       .engines?.node;
     expect(floorOfRange(range), pkg).toEqual(HOOK_NODE_FLOOR);
@@ -155,6 +156,7 @@ const LAUNCHER_FILES = [
   "packages/workit-core/src/core/workit-paths.mjs",
   "packages/workit-claude-code/bin/workit-hook.mjs",
   "packages/workit-codex/bin/launch-mcp.mjs",
+  "packages/workit-antigravity/bin/launch-mcp.mjs",
 ];
 const NEWER_THAN_NODE_16 =
   /\?\?=|\|\|=|&&=|structuredClone|import\.meta\.dirname|import\.meta\.filename|Object\.groupBy|\.toSorted\(|\.findLast\(|\bstatic\s*\{|\bwith\s*\{\s*type/;

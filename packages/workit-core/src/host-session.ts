@@ -28,6 +28,10 @@ const HOST_SESSION_VARS: ReadonlyArray<readonly [string, (env: NodeJS.ProcessEnv
         ? "codex_desktop"
         : "codex_cli",
   ],
+  [
+    "ANTIGRAVITY_CONVERSATION_ID",
+    (env) => (env.T3CODE_THREAD_ID?.trim() ? "antigravity_t3" : "antigravity_cli"),
+  ],
 ];
 
 /**
@@ -40,10 +44,12 @@ export const STAMPING_HOSTS: ReadonlySet<string> = new Set([
   "claude_code",
   "codex_cli",
   "codex_desktop",
+  "antigravity_cli",
+  "antigravity_t3",
 ]);
 
 const family = (host: string | null): string | null =>
-  host?.replace(/_(?:cli|desktop)$/, "") ?? null;
+  host?.replace(/_(?:cli|desktop|t3)$/, "") ?? null;
 
 /**
  * WORKIT_HOST/WORKIT_SESSION_ID, else the host's own shell session variable.
@@ -566,6 +572,7 @@ const HOST_LABELS: Readonly<Record<string, string>> = {
   claude_code: "Claude Code",
   opencode: "OpenCode",
   codex: "Codex",
+  antigravity: "Antigravity",
 };
 
 const FOREIGN_UNBLOCK =
@@ -631,4 +638,5 @@ export function foreignHostSessionRefusal(
 const HOST_SET_VARIABLE: Readonly<Record<string, string>> = {
   opencode: "OPENCODE_SESSION_ID",
   codex: "CODEX_THREAD_ID",
+  antigravity: "ANTIGRAVITY_CONVERSATION_ID",
 };

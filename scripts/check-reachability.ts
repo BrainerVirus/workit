@@ -24,6 +24,9 @@ const ENTRIES = [
   "packages/workit-codex/hooks/workit-hook.ts",
   "packages/workit-codex/hooks/launcher.ts", // Codex dist/workit-hook.js launcher (loads write-reach as its own chunk)
   "packages/workit-codex/scripts/launch-mcp.ts",
+  "packages/workit-antigravity/hooks/workit-hook.ts",
+  "packages/workit-antigravity/hooks/launcher.ts", // Antigravity dist/workit-hook.js launcher
+  "packages/workit-antigravity/scripts/launch-mcp.ts",
   "packages/workit-claude-code/src/hook.ts", // Claude Code dist/workit-hook.js
   "packages/workit-claude-code/src/catch-up.ts", // Claude Code dist/catch-up.js
   "packages/workit-claude-code/src/requests.ts", // Claude Code dist/requests.js

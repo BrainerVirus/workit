@@ -15,6 +15,7 @@ const HEADLESS: Record<SessionHost, (prompt: string) => string[]> = {
   "claude-code": (prompt) => ["claude", "-p", prompt],
   codex: (prompt) => ["codex", "exec", prompt],
   opencode: (prompt) => ["opencode", "run", prompt],
+  antigravity: (prompt) => ["agy", "-p", prompt],
 };
 
 export const ask = (args: SessionsArgs, io: Io): Promise<number> | number => {

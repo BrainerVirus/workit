@@ -28,7 +28,7 @@
     ".": "./packages/workit-opencode/src/plugin.ts"
   },
   "scripts": {
-    "build": "bun packages/workit-mcp/scripts/build.ts && bun packages/workit-opencode/scripts/build.ts && bun packages/workit-codex/scripts/build.ts && bun packages/workit-cli/scripts/build.ts && bun packages/workit-claude-code/scripts/build.ts",
+    "build": "bun packages/workit-mcp/scripts/build.ts && bun packages/workit-opencode/scripts/build.ts && bun packages/workit-codex/scripts/build.ts && bun packages/workit-antigravity/scripts/build.ts && bun packages/workit-cli/scripts/build.ts && bun packages/workit-claude-code/scripts/build.ts",
     "verify:release-candidate": "bun scripts/verify-release-candidate.ts",
     "release": "semantic-release",
     "after-release": "bun scripts/after-release.ts",

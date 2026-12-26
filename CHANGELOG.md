@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Native Google Antigravity (`agy`) and T3 Code plugin (`@workit-dev/antigravity`) with protojson lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), bundled `workit` MCP server, all 13 `workit-*` skills, T3 Code `statev2.sqlite` lineage and active-subagent awareness, automatic linking into isolated T3 Code provider plugin directories via `workit install --hosts=antigravity`, and `workit sessions continue-in --host antigravity`
+
 ## [4.3.1] - 2026-12-26
 
 ### Fixed

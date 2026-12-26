@@ -33,6 +33,8 @@ const SKILL_HOST: Record<HostId, SkillHost> = {
   opencode: "opencode",
   codex_cli: "codex",
   codex_desktop: "codex",
+  antigravity_cli: "antigravity",
+  antigravity_t3: "antigravity",
 };
 
 /**

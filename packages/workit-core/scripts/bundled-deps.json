@@ -74,6 +74,17 @@
     "zod",
     "zod-to-json-schema"
   ],
+  "workit-antigravity": [
+    "@modelcontextprotocol/sdk",
+    "@openclaw/fs-safe",
+    "ajv",
+    "ajv-formats",
+    "fast-deep-equal",
+    "fast-uri",
+    "json-schema-traverse",
+    "zod",
+    "zod-to-json-schema"
+  ],
   "workit-claude-code": [
     "@alcalzone/ansi-tokenize",
     "@alcalzone/ansi-tokenize/ansi-styles",

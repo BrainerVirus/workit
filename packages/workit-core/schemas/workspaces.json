@@ -255,7 +255,7 @@
                   }
                 },
                 "additionalProperties": false,
-                "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, default). The implementer takes one per tier (mundane, standard, hard)."
+                "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, antigravity, antigravity_cli, antigravity_t3, t3code, default). The implementer takes one per tier (mundane, standard, hard)."
               },
               "lead": {
                 "$ref": "#/definitions/roleModel",
@@ -905,7 +905,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, default). The implementer takes one per tier (mundane, standard, hard)."
+          "description": "Per role (decider, implementer, verifier, reviewer, explore, babysit, default for a general-purpose spawn): a model name, `{ model, effort }`, or one of those per host (claude_code, opencode, codex, codex_cli, codex_desktop, antigravity, antigravity_cli, antigravity_t3, t3code, default). The implementer takes one per tier (mundane, standard, hard)."
         },
         "lead": {
           "$ref": "#/definitions/roleModel",
@@ -1015,6 +1015,46 @@
                 }
               ]
             },
+            "antigravity": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/modelLeaf"
+                },
+                {
+                  "$ref": "#/definitions/modelList"
+                }
+              ]
+            },
+            "antigravity_cli": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/modelLeaf"
+                },
+                {
+                  "$ref": "#/definitions/modelList"
+                }
+              ]
+            },
+            "antigravity_t3": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/modelLeaf"
+                },
+                {
+                  "$ref": "#/definitions/modelList"
+                }
+              ]
+            },
+            "t3code": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/modelLeaf"
+                },
+                {
+                  "$ref": "#/definitions/modelList"
+                }
+              ]
+            },
             "cursor": {
               "anyOf": [
                 {
@@ -1074,6 +1114,18 @@
                   "codex_desktop": {
                     "$ref": "#/definitions/modelLeaf"
                   },
+                  "antigravity": {
+                    "$ref": "#/definitions/modelLeaf"
+                  },
+                  "antigravity_cli": {
+                    "$ref": "#/definitions/modelLeaf"
+                  },
+                  "antigravity_t3": {
+                    "$ref": "#/definitions/modelLeaf"
+                  },
+                  "t3code": {
+                    "$ref": "#/definitions/modelLeaf"
+                  },
                   "cursor": {
                     "$ref": "#/definitions/modelLeaf"
                   },
@@ -1118,6 +1170,22 @@
               "pattern": "\\S"
             },
             "codex_desktop": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "antigravity": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "antigravity_cli": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "antigravity_t3": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "t3code": {
               "type": "string",
               "pattern": "\\S"
             },

@@ -34,6 +34,19 @@
         "web-tree-sitter": "0.27.3",
       },
     },
+    "packages/workit-antigravity": {
+      "name": "@workit-dev/antigravity",
+      "version": "4.3.1",
+      "bin": {
+        "workit-antigravity-hook": "./dist/workit-hook.js",
+        "workit-antigravity-mcp": "./dist/launch-mcp.js",
+        "workit-antigravity-install": "./bin/install-plugin.mjs",
+      },
+      "devDependencies": {
+        "@workit-dev/core": "workspace:*",
+        "@workit-dev/mcp": "workspace:*",
+      },
+    },
     "packages/workit-claude-code": {
       "name": "@workit-dev/claude-code",
       "version": "4.3.1",
@@ -727,6 +740,8 @@
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
     "@typescript/typescript6": ["@typescript/typescript6@6.0.2", "", { "dependencies": { "@typescript/old": "npm:typescript@^6" }, "bin": { "tsc6": "bin/tsc6" } }, "sha512-mbCddXd+jm7hfx7w2YU64/Av4/NqqeG3GoRZgxPcgoTxYjhrcfJRw9ULch71SS4G+Q3bOXFhRvPqjguN0Hyp5w=="],
+
+    "@workit-dev/antigravity": ["@workit-dev/antigravity@workspace:packages/workit-antigravity"],
 
     "@workit-dev/claude-code": ["@workit-dev/claude-code@workspace:packages/workit-claude-code"],
 

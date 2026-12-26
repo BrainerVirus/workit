@@ -37,6 +37,7 @@ const WORKSPACE_PACKAGES = [
   "workit-cli",
   "workit-opencode",
   "workit-codex",
+  "workit-antigravity",
   "workit-claude-code",
 ] as const;
 
@@ -110,6 +111,7 @@ export function packWorkspacePackages(options: { force?: boolean } = {}): Packed
       "workit-mcp",
       "workit-opencode",
       "workit-codex",
+      "workit-antigravity",
       "workit-cli",
       "workit-claude-code",
     ]) {

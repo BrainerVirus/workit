@@ -12,7 +12,14 @@ import {
   isWorkitRepository,
 } from "../upgrade/codex-marketplace";
 
-export type HostId = "opencode" | "codex" | "claude-code";
+import {
+  antigravityWorkitPluginDir,
+  isAntigravityWorkitInstalled,
+  resolveAntigravitySourceDir,
+  t3AntigravityPluginDirs,
+} from "./antigravity-install";
+
+export type HostId = "opencode" | "codex" | "claude-code" | "antigravity";
 
 /** A reviewed argv vector. Arguments are never composed into a shell string. */
 export type HostInstallCommand = {
@@ -503,8 +510,21 @@ export function installedHostApp(
   const candidates: string[] = [];
   const pathApi = platform === "win32" ? path.win32 : path;
   if (platform === "darwin") {
-    const app = host === "codex" ? "Codex.app" : host === "opencode" ? "OpenCode.app" : "";
+    const app =
+      host === "codex"
+        ? "Codex.app"
+        : host === "opencode"
+          ? "OpenCode.app"
+          : host === "antigravity"
+            ? "Antigravity.app"
+            : "";
     if (app) candidates.push(`/Applications/${app}`, pathApi.join(home, "Applications", app));
+    if (host === "antigravity") {
+      candidates.push(
+        "/Applications/T3 Code.app",
+        pathApi.join(home, "Applications", "T3 Code.app"),
+      );
+    }
   } else if (platform === "win32") {
     const local = env.LOCALAPPDATA ?? pathApi.join(home, "AppData", "Local");
     if (host === "codex") candidates.push(pathApi.join(local, "Programs", "Codex", "Codex.exe"));
@@ -611,6 +631,51 @@ export function planHostInstall(
         purpose: upgrading
           ? "Update the Workit Claude Code plugin"
           : "Install the Workit Claude Code plugin",
+      },
+    ];
+  }
+  if (host === "antigravity") {
+    if (!upgrading && isAntigravityWorkitInstalled(home, env)) return [];
+    const target = antigravityWorkitPluginDir(home, env);
+    const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => [
+      "--link",
+      path.join(dir, "workit"),
+    ]);
+    const purpose = upgrading
+      ? "Refresh the Workit Antigravity & T3 Code plugin"
+      : "Install the Workit Antigravity & T3 Code plugin";
+    const source = resolveAntigravitySourceDir(env);
+    if (source) {
+      const installer = path.join(source, "bin", "install-plugin.mjs");
+      const node = findHostExecutable("node", { home, env });
+      if (!node) throw new Error("Node.js is required to install the Workit Antigravity plugin");
+      return [
+        nodePrerequisite({ home, cwd, env }),
+        {
+          command: node,
+          args: [installer, "--target", target, ...links],
+          cwd,
+          purpose,
+        },
+      ];
+    }
+    const npxStep = hostCommand(
+      "npx",
+      [
+        "-y",
+        `--package=@workit-dev/antigravity@${version}`,
+        "workit-antigravity-install",
+        "--target",
+        target,
+        ...links,
+      ],
+      { home, cwd, env },
+    );
+    return [
+      nodePrerequisite({ home, cwd, env }),
+      {
+        ...npxStep,
+        purpose,
       },
     ];
   }

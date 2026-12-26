@@ -162,6 +162,7 @@ test("the hook launcher copies of workit-paths.mjs equal the core file", () => {
   for (const copy of [
     "packages/workit-claude-code/bin/workit-paths.mjs",
     "packages/workit-codex/bin/workit-paths.mjs",
+    "packages/workit-antigravity/bin/workit-paths.mjs",
   ])
     expect(read(copy), copy).toBe(core);
 });

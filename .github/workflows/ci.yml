@@ -108,7 +108,7 @@ jobs:
           fi
           # The CLI, what a plugin package holds besides its code, the marketplaces,
           # where the install lives, and the proof itself.
-          install=$(printf '%s\n' "$files" | grep -E '^(packages/workit-cli/|packages/workit-(claude-code|codex|opencode|mcp|core)/(package\.json|scripts/|bin/|hooks/|\.)|packages/workit-core/src/core/(cli-locate|node-resolve|support-matrix|workit-paths)\.|\.claude-plugin/|\.agents/|scripts/prove-install\.ts$|test/shared/helpers/(candidate-registry|packages)\.ts$|\.github/workflows/ci\.yml$)' || true)
+          install=$(printf '%s\n' "$files" | grep -E '^(packages/workit-cli/|packages/workit-(antigravity|claude-code|codex|opencode|mcp|core)/(package\.json|plugin\.json|hooks\.json|mcp_config\.json|scripts/|bin/|hooks/|\.)|packages/workit-core/src/core/(cli-locate|node-resolve|support-matrix|workit-paths)\.|\.claude-plugin/|\.agents/|scripts/prove-install\.ts$|test/shared/helpers/(candidate-registry|packages)\.ts$|\.github/workflows/ci\.yml$)' || true)
           if [[ -n "$install" ]]; then
             echo "install=true" >> "$GITHUB_OUTPUT"
           else

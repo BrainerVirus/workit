@@ -205,6 +205,7 @@ describe("analyzeReleaseScope", () => {
           "workit-cli",
           "workit-opencode",
           "workit-codex",
+          "workit-antigravity",
           "workit-claude-code",
         ],
       });
@@ -251,6 +252,7 @@ describe("analyzeReleaseScope", () => {
           "workit-cli",
           "workit-opencode",
           "workit-codex",
+          "workit-antigravity",
           "workit-claude-code",
         ],
       });
@@ -294,6 +296,7 @@ describe("analyzeReleaseScope", () => {
           "workit-cli",
           "workit-opencode",
           "workit-codex",
+          "workit-antigravity",
           "workit-claude-code",
         ],
       });

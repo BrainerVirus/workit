@@ -1,0 +1,49 @@
+{
+  "workit": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./dist/workit-hook.js",
+        "timeout": 25
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./dist/workit-hook.js",
+        "timeout": 25
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|ask_question|invoke_subagent|mcp_t3-code_delegate_task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/workit-hook.js",
+            "timeout": 25
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./dist/workit-hook.js",
+            "timeout": 25
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./dist/workit-hook.js",
+        "timeout": 20
+      }
+    ]
+  }
+}

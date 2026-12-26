@@ -2142,7 +2142,7 @@ export const modelSources = (
   return out;
 };
 
-export const hostFamily = (host: string): string => host.replace(/_(?:cli|desktop)$/u, "");
+export const hostFamily = (host: string): string => host.replace(/_(?:cli|desktop|t3)$/u, "");
 
 const TIER_KEYS = new Set(["mundane", "standard", "hard"]);
 /**
@@ -2156,6 +2156,10 @@ export const MODEL_HOST_KEYS = [
   "codex",
   "codex_cli",
   "codex_desktop",
+  "antigravity",
+  "antigravity_cli",
+  "antigravity_t3",
+  "t3code",
   "cursor",
   "pi",
   "default",

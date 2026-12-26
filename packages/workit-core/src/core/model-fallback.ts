@@ -83,6 +83,7 @@ export const providerOf = (model: string, host?: string | null): string | null =
   if (slash > 0) return trimmed.slice(0, slash);
   if (/^(?:claude|sonnet|opus|haiku|fable)\b|(?:^|[.-])claude-/u.test(trimmed)) return "anthropic";
   if (/^(?:gpt|o\d|codex|chatgpt)\b/u.test(trimmed)) return "openai";
+  if (/^gemini\b/u.test(trimmed)) return "google";
   const family = host ? hostFamily(host) : null;
   if (family === "claude_code") return "anthropic";
   if (family === "codex") return "openai";

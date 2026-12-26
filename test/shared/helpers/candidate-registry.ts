@@ -87,15 +87,24 @@ export const startCandidateRegistry = async (
   for (const pack of packs) {
     const short = pack.packageName.split("/")[1];
     const file = (version: string) => `/${pack.packageName}/-/${short}-${version}.tgz`;
-    const doc = JSON.parse(
-      await (await askNpm(`${NPM}/${pack.packageName.replace("/", "%2f")}`, options)).text(),
-    ) as Packument;
-    const old = released(doc, previous);
-    if (!old) throw new Error(`npm has no ${pack.packageName}@${previous}`);
-    files.set(
-      file(previous),
-      await bytesOf(await askNpm(String(old.versions[previous].dist?.tarball), options)),
-    );
+    const answer = await askNpm(`${NPM}/${pack.packageName.replace("/", "%2f")}`, options);
+    const doc = answer.status === 404 ? null : (JSON.parse(await answer.text()) as Packument);
+    const old = doc ? released(doc, previous) : null;
+    // Brand-new packages introduced after `previous` (either absent on npm or
+    // holding only the 0.0.1 trusted-publishing placeholder) are served only
+    // once the candidate is released.
+    const existingVersions = Object.keys(doc?.versions ?? {});
+    const isNewPackage =
+      !old &&
+      (answer.status === 404 ||
+        existingVersions.every((v) => v === "0.0.1" || v.startsWith("0.0.0-")));
+    if (!old && !isNewPackage) throw new Error(`npm has no ${pack.packageName}@${previous}`);
+    if (old) {
+      files.set(
+        file(previous),
+        await bytesOf(await askNpm(String(old.versions[previous].dist?.tarball), options)),
+      );
+    }
     const manifest = JSON.parse(readTarballFile(pack.tarball, "package.json")) as Manifest;
     const bytes = readFileSync(pack.tarball);
     files.set(file(manifest.version), bytes);
@@ -108,13 +117,15 @@ export const startCandidateRegistry = async (
     };
     const base = { _id: pack.packageName, name: pack.packageName };
     docs.set(`/${pack.packageName}`, {
-      before: { ...base, ...old, "dist-tags": { latest: previous } },
+      before: old
+        ? { ...base, ...old, "dist-tags": { latest: previous } }
+        : { ...base, "dist-tags": {}, versions: {}, time: {} },
       after: {
         ...base,
         "dist-tags": { latest: manifest.version },
-        versions: { ...old.versions, [manifest.version]: next },
+        versions: { ...old?.versions, [manifest.version]: next },
         time: {
-          ...old.time,
+          ...old?.time,
           [manifest.version]: new Date(Date.now() - PUBLISHED_AGO_MS).toISOString(),
         },
       },

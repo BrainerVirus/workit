@@ -818,7 +818,7 @@ const rawBrief = async (cwd: string, host: string | null, ...args: string[]) => 
   return { code, stderr, data: code === 0 ? JSON.parse(stdout).data : null };
 };
 
-const VALID_HOSTS = "claude_code, codex, opencode";
+const VALID_HOSTS = "claude_code, codex, opencode, antigravity";
 
 test.each([["cli"], ["claud_code"], [null]])(
   "fanout brief: given WORKIT_HOST %s and no --host, when rendered, then stderr warns and names the valid hosts",

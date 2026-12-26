@@ -113,18 +113,20 @@ const REPORT = [
 export type BriefIdentity = "issued" | "derived" | "declared";
 
 /** The hosts a brief renders for, as `--host` spells them. */
-export const BRIEF_HOSTS = ["claude_code", "codex", "opencode"] as const;
+export const BRIEF_HOSTS = ["claude_code", "codex", "opencode", "antigravity"] as const;
 
-const familyOf = (host: string | null): string => host?.replace(/_(?:cli|desktop)$/, "") ?? "";
+const familyOf = (host: string | null): string => host?.replace(/_(?:cli|desktop|t3)$/, "") ?? "";
 
 /**
  * A known worker host for `host` (`codex` names Codex's CLI; `claude-code`
- * and `_cli`/`_desktop` spellings are accepted), else null: unset, `cli` (a
+ * and `_cli`/`_desktop`/`_t3` spellings are accepted), else null: unset, `cli` (a
  * plain terminal) or a typo.
  */
 export const briefHost = (host: string | null): string | null => {
   const spelled = host?.trim().toLowerCase().replaceAll("-", "_") ?? "";
   if (spelled === "codex") return "codex_cli";
+  if (spelled === "antigravity") return "antigravity_cli";
+  if (spelled === "t3code") return "antigravity_t3";
   return (BRIEF_HOSTS as readonly string[]).includes(familyOf(spelled)) ? spelled : null;
 };
 
@@ -146,7 +148,7 @@ export const coAuthorTrailer = (host: string | null, model: string | null): stri
 const identityOf = (host: string | null): BriefIdentity => {
   const family = familyOf(host);
   if (family === "claude_code") return "issued";
-  if (family === "opencode" || family === "codex") return "derived";
+  if (family === "opencode" || family === "codex" || family === "antigravity") return "derived";
   return "declared";
 };
 

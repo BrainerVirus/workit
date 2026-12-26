@@ -23,10 +23,11 @@ const CORE = "@workit-dev/core";
 const MCP = "@workit-dev/mcp";
 const OPENCODE = "@workit-dev/opencode";
 const CODEX = "@workit-dev/codex";
+const ANTIGRAVITY = "@workit-dev/antigravity";
 const CLI = "@workit-dev/cli";
 
 const CLAUDE_CODE = "@workit-dev/claude-code";
-const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CODEX, CLAUDE_CODE];
+const V1_PACKAGES = [CORE, MCP, CLI, OPENCODE, CODEX, ANTIGRAVITY, CLAUDE_CODE];
 
 const packedFiles = () => {
   const files: string[] = [];
@@ -98,6 +99,8 @@ test(
     for (const pkg of RELEASE_PACKAGES) walk(path.join(REPO_ROOT, "packages", pkg, "src"));
     walk(path.join(REPO_ROOT, "packages/workit-codex/hooks"));
     walk(path.join(REPO_ROOT, "packages/workit-codex/scripts"));
+    walk(path.join(REPO_ROOT, "packages/workit-antigravity/hooks"));
+    walk(path.join(REPO_ROOT, "packages/workit-antigravity/scripts"));
     expect(offenders).toEqual([]);
   },
   SLOW_TEST_TIMEOUT_MS,
@@ -110,7 +113,7 @@ test(
     const coreVersion = JSON.parse(
       readTarballFile(byName(packs, CORE).tarball, "package.json"),
     ).version;
-    for (const name of [MCP, OPENCODE, CODEX, CLI]) {
+    for (const name of [MCP, OPENCODE, CODEX, ANTIGRAVITY, CLI]) {
       const pkg = JSON.parse(readTarballFile(byName(packs, name).tarball, "package.json"));
       // N19: only workit-mcp loads core at runtime (it exports src/); the
       // adapters bundle it into dist/ and declare it for the build only.
@@ -153,6 +156,7 @@ test(
       "workit-cli",
       "workit-opencode",
       "workit-codex",
+      "workit-antigravity",
       "workit-claude-code",
     ]);
   },

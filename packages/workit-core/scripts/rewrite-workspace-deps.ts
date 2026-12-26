@@ -23,6 +23,7 @@ for (const pkg of [
   "workit-cli",
   "workit-opencode",
   "workit-codex",
+  "workit-antigravity",
   "workit-claude-code",
 ]) {
   const file = resolve(root, `packages/${pkg}/package.json`);

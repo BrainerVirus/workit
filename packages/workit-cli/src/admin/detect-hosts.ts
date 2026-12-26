@@ -3,6 +3,7 @@
 // Existing registrations reuse uninstall planning so the two paths agree.
 import os from "node:os";
 import { planUninstall, type UninstallPaths } from "./uninstall";
+import { isAntigravityWorkitInstalled } from "./antigravity-install";
 import {
   findHostExecutable,
   installedHostApp,
@@ -21,7 +22,7 @@ export type HostDetection = {
 
 export type DetectHostsOptions = UninstallPaths;
 
-const HOSTS: HostId[] = ["opencode", "codex", "claude-code"];
+const HOSTS: HostId[] = ["opencode", "codex", "claude-code", "antigravity"];
 
 /** Hosts the setup wizard configures through their native install paths. */
 const WIZARD_HOSTS: HostId[] = [...HOSTS];
@@ -36,6 +37,7 @@ export function emptyDetection(): Record<HostId, HostDetection> {
     opencode: { detected: false, configured: false },
     codex: { detected: false, configured: false },
     "claude-code": { detected: false, configured: false },
+    antigravity: { detected: false, configured: false },
   };
 }
 
@@ -48,8 +50,8 @@ export function detectHosts(options: DetectHostsOptions = {}): Record<HostId, Ho
   const configuredByHost = new Map(plan.hosts.map((h) => [h.host, h.installed]));
   const found = emptyDetection();
   for (const host of HOSTS) {
-    // Claude Code ships as the `claude` CLI (the desktop app embeds it).
-    const executable = host === "claude-code" ? "claude" : host;
+    // Claude Code ships as `claude`; Antigravity ships as `agy`.
+    const executable = host === "claude-code" ? "claude" : host === "antigravity" ? "agy" : host;
     const detected =
       findHostExecutable(executable, { home, env }) !== null || installedHostApp(host, home, env);
     found[host] = {
@@ -59,7 +61,9 @@ export function detectHosts(options: DetectHostsOptions = {}): Record<HostId, Ho
           ? isCodexWorkitInstalled(home, env) || (configuredByHost.get(host) ?? false)
           : host === "claude-code"
             ? isClaudeWorkitInstalled(home, env)
-            : (configuredByHost.get(host) ?? false),
+            : host === "antigravity"
+              ? isAntigravityWorkitInstalled(home, env) || (configuredByHost.get(host) ?? false)
+              : (configuredByHost.get(host) ?? false),
     };
   }
   return found;

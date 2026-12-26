@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "workit": {
+      "command": "node",
+      "args": [
+        "-e",
+        "import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT || process.cwd(), 'bin', 'launch-mcp.mjs')).href)"
+      ]
+    }
+  }
+}

@@ -25,6 +25,7 @@ const NODE_RESOLVE_COPIES = [
   "packages/workit-core/src/core/node-resolve.mjs",
   "packages/workit-claude-code/bin/node-resolve.mjs",
   "packages/workit-codex/bin/node-resolve.mjs",
+  "packages/workit-antigravity/bin/node-resolve.mjs",
 ];
 
 type Allow = { file: string | string[]; match: string; why: string };
@@ -48,6 +49,7 @@ const ALLOW: Allow[] = [
   },
   { file: "packages/workit-cli/src/install/launcher.ts", match: "/fnm", why: NODE_SCAN },
   ...[
+    "packages/workit-cli/src/admin/antigravity-install.ts",
     "packages/workit-cli/src/admin/detect-hosts.ts",
     "packages/workit-cli/src/admin/doctor.ts",
     "packages/workit-cli/src/admin/host-install.ts",
@@ -56,6 +58,16 @@ const ALLOW: Allow[] = [
     "packages/workit-cli/src/admin/uninstall.ts",
     "packages/workit-cli/src/upgrade/shared.ts",
   ].map((file) => ({ file, match: "HOME ?? os.homedir()", why: HOST_HOME })),
+  {
+    file: "packages/workit-cli/src/admin/antigravity-install.ts",
+    match: "home: string = os.homedir()",
+    why: HOST_HOME,
+  },
+  {
+    file: "packages/workit-core/src/hooks/t3-state.ts",
+    match: "os.homedir()",
+    why: "T3 Code's own local userdata store (~/.t3/userdata/statev2.sqlite), not a Workit location",
+  },
   {
     file: "packages/workit-cli/src/admin/doctor.ts",
     match: '"opencode"',

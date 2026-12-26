@@ -1,0 +1,12 @@
+{
+  "name": "workit",
+  "author": {
+    "name": "Workit",
+    "url": "https://github.com/BrainerVirus/workit"
+  },
+  "homepage": "https://github.com/BrainerVirus/workit#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BrainerVirus/workit.git"
+  }
+}

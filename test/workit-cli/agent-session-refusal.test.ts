@@ -19,11 +19,13 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 // One marker per host, as each host sets it in the shells its agent runs.
 const MARKERS: Record<string, string> = {
+  antigravity: "ANTIGRAVITY_CONVERSATION_ID",
   "claude-code": "CLAUDECODE",
   codex: "CODEX_THREAD_ID",
   cursor: "CURSOR_AGENT",
   opencode: "OPENCODE_SESSION_ID",
   pi: "PI_SESSION_ID",
+  "t3-code": "T3CODE_THREAD_ID",
   workit: "WORKIT_SESSION_ID",
 };
 

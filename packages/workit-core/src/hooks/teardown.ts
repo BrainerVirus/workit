@@ -41,7 +41,7 @@ export const isHostEnd = (host: string, reason: string | null): boolean =>
   ENDS[host]?.has(reason ?? "") ?? false;
 /** A session id safe as one argv word (never an option), even through cmd.exe on Windows. */
 const SAFE_SESSION = /^[\w.@+][\w.:@/+-]{0,127}$/u;
-const HOST_SESSION_VARS = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID"];
+const HOST_SESSION_VARS = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
 
 const teardownDir = (env: NodeJS.ProcessEnv): string => path.join(stateDir(env), "procs");
 export const teardownLog = (env: NodeJS.ProcessEnv): string =>

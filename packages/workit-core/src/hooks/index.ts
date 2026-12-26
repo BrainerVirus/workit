@@ -61,6 +61,18 @@ export {
   type CodexHookInput,
   type CodexHost,
 } from "./hosts/codex";
+export {
+  ANTIGRAVITY_DESCRIPTOR,
+  antigravityAdapter,
+  antigravityDescriptor,
+  createAntigravityAdapter,
+  detectAntigravitySurface,
+  parseAntigravityHookInput,
+  type AntigravityHookEvent,
+  type AntigravityHookInput,
+  type AntigravityHost,
+  type T3StateReader,
+} from "./hosts/antigravity";
 export { OPENCODE_DESCRIPTOR } from "./hosts/opencode";
 export {
   compactionRequest,
