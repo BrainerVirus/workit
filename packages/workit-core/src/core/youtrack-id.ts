@@ -1,5 +1,5 @@
 // One definition of a YouTrack issue id for every check (#1148). A project's
-// short name may be mixed case (`brCLAROdevops-1362`): a letter, then letters
+// short name may be mixed case (`brACMEdevops-1234`): a letter, then letters
 // in either case, digits or `_`; then a dash and the issue number.
 
 /** An issue id as a regex source, unanchored: compose it into a path or text pattern. */

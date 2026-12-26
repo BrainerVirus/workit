@@ -1,5 +1,5 @@
 // #1148: a YouTrack project short name may be mixed case. Every issue-id
-// check accepts `brCLAROdevops-1362` (the user's real key), and a malformed id
+// check accepts `brACMEdevops-1234` (a mixed-case key), and a malformed id
 // is still refused with its reason shown.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, rmSync } from "node:fs";
@@ -14,7 +14,7 @@ import { deriveYouTrackIssueFromBranch } from "@/packages/workit-core/src/forge/
 import { ytrackGate } from "@/packages/workit-core/src/hooks/ytrack-guard";
 import { tempRoot } from "./hooks/hook-fixtures";
 
-const KEY = "brCLAROdevops-1362";
+const KEY = "brACMEdevops-1234";
 const base = realpathSync(tempRoot("workit-yt-mixed-case-"));
 const root = path.join(base, "repo");
 mkdirSync(root, { recursive: true });
