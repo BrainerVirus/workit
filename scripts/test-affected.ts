@@ -10,7 +10,7 @@
 // a fixture) runs the full unit tier. The full `test` check still runs once
 // before a verdict: this selection is a grep, not a proof.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { DOCS_TESTS, PACKAGING, runArgs, runLocal, tierArgs } from "./test";
 
@@ -19,13 +19,31 @@ type Selection =
   | { kind: "full"; reason: string }
   | { kind: "some"; files: string[] };
 
-/** One test file, the module specifiers it imports, as written, and the repo docs it names. */
-type TestFile = { file: string; specifiers: string[]; docs?: string[] };
+export type CiTestPlan =
+  | { mode: "full"; reason: string }
+  | {
+      mode: "affected";
+      ubuntuTests: string[];
+      portedTests: string[];
+      packaging: boolean;
+      reason: string;
+    };
+
+/** One test file, the module specifiers it imports, as written, and the repo docs/fixtures it names. */
+type TestFile = { file: string; specifiers: string[]; docs?: string[]; fixtures?: string[] };
 
 // Markdown elsewhere (skills, agents, templates, fixtures) is product content
 // that tests read by directory: it stays unmapped and runs the full tier.
 const DOC = /^(docs\/.+|(\.github\/)?[^/]+\.md|packages\/[^/]+\/README\.md|\.gitattributes)$/;
 const CHANGELOG = "CHANGELOG.md";
+// Native Rust files are gated by `.github/workflows/rust.yml` (`cargo test`,
+// clippy, deny), not the TS suite. Shared cross-language files
+// (`test/fixtures/store-dir.json`, `packages/workit-core/src/core/workit-paths.mjs`)
+// stay outside this pattern so their TS tests still run.
+const RUST_ONLY =
+  /^(crates\/.+|\.cargo\/.+|Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|\.github\/workflows\/rust\.yml)$/;
+const PORTED = /^test\/(?:workit-core|artifacts)\//;
+const GITATTRIBUTES_TEST = "test/workit-core/gitattributes.test.ts";
 
 const SOURCE = /\.(ts|tsx|mts|mjs|js)$/;
 const TEST = /\.test\.(ts|tsx)$/;
@@ -40,12 +58,22 @@ const DOC_PATH = /docs\/[\w./-]+\.\w+|\.gitattributes/g;
 // Fixture repos write a README.md or CHANGELOG.md of their own, so a root file
 // counts only where it is joined to this repo's root.
 const ROOT_DOC = /\b(?:REPO_ROOT|repoRoot|ROOT)\s*,\s*["']([^"'/]+\.md)["']/g;
+const FIXTURE_PATH = /(?:test\/|\.\.\/)+fixtures\/([\w./-]+)/g;
+const FIXTURE_JOIN = /["']fixtures["']\s*,\s*["']([\w./-]+)["']/g;
 
 /** The repo docs a source text names: paths under docs/, .gitattributes, and root Markdown it reads. */
 export function namedDocs(text: string): string[] {
   return [
     ...[...text.matchAll(DOC_PATH)].map((match) => match[0]),
     ...[...text.matchAll(ROOT_DOC)].map((match) => match[1]),
+  ];
+}
+
+/** The repo fixture paths (under test/fixtures/) a source text names. */
+export function namedFixtures(text: string): string[] {
+  return [
+    ...[...text.matchAll(FIXTURE_PATH)].map((match) => `test/fixtures/${match[1]}`),
+    ...[...text.matchAll(FIXTURE_JOIN)].map((match) => `test/fixtures/${match[1]}`),
   ];
 }
 
@@ -105,20 +133,30 @@ function unmappable(file: string): string | null {
   return `${file} is outside packages/*/src and test/`;
 }
 
-/**
- * The unit-tier test files a set of changed repo-relative paths can affect.
- * `testFiles` lists every test file with its imports; `packageDirs` maps a
- * workspace package name to its directory.
- */
-export function selectTests(
+type DetailedSelection =
+  | { kind: "full"; reason: string }
+  | { kind: "none"; note: string }
+  | {
+      kind: "selected";
+      unit: string[];
+      packaging: string[];
+      docs: string[];
+      rustOnly: boolean;
+    };
+
+const matchesFixture = (file: string, entry: string): boolean =>
+  file === entry || file.startsWith(`${entry}/`);
+
+function classifyChanged(
   changed: readonly string[],
   testFiles: readonly TestFile[],
   packageDirs: ReadonlyMap<string, string>,
-): Selection {
+): DetailedSelection {
   if (changed.length === 0) return { kind: "none", note: "no changed file" };
   const known = new Set(testFiles.map((test) => test.file));
   const selected = new Set<string>();
   const docs = new Set<string>();
+  let sawRust = false;
   // Nearly every change adds a changelog entry, so next to other files it selects nothing.
   const others = changed.filter((file) => file !== CHANGELOG);
   for (const file of others.length > 0 ? others : changed) {
@@ -126,6 +164,20 @@ export function selectTests(
       for (const test of DOCS_TESTS) if (known.has(test)) docs.add(test);
       for (const test of testFiles) if (test.docs?.includes(file)) selected.add(test.file);
       continue;
+    }
+    if (RUST_ONLY.test(file)) {
+      sawRust = true;
+      continue;
+    }
+    if (file.startsWith("test/fixtures/") && !SOURCE.test(file)) {
+      const hits = testFiles.filter((test) =>
+        test.fixtures?.some((entry) => matchesFixture(file, entry)),
+      );
+      if (hits.length > 0) {
+        for (const test of hits) selected.add(test.file);
+        if (known.has(GITATTRIBUTES_TEST)) selected.add(GITATTRIBUTES_TEST);
+        continue;
+      }
     }
     const reason = unmappable(file);
     if (reason) return { kind: "full", reason };
@@ -148,13 +200,117 @@ export function selectTests(
     for (const test of hits) selected.add(test.file);
   }
   const unit = [...selected].filter((file) => !isPackaging(file));
-  const files = [...new Set([...unit, ...docs])].toSorted();
-  return files.length === 0
-    ? {
-        kind: "none",
-        note: "the changed files map only to packaging tests (`workit check packaging`)",
-      }
-    : { kind: "some", files };
+  const packaging = [...selected].filter((file) => isPackaging(file));
+  return {
+    kind: "selected",
+    unit: unit.toSorted(),
+    packaging: packaging.toSorted(),
+    docs: [...docs].toSorted(),
+    rustOnly: sawRust && unit.length === 0 && packaging.length === 0 && docs.size === 0,
+  };
+}
+
+/**
+ * The unit-tier test files a set of changed repo-relative paths can affect.
+ * `testFiles` lists every test file with its imports; `packageDirs` maps a
+ * workspace package name to its directory.
+ */
+export function selectTests(
+  changed: readonly string[],
+  testFiles: readonly TestFile[],
+  packageDirs: ReadonlyMap<string, string>,
+): Selection {
+  const result = classifyChanged(changed, testFiles, packageDirs);
+  if (result.kind !== "selected") return result;
+  const files = [...new Set([...result.unit, ...result.docs])].toSorted();
+  if (files.length > 0) return { kind: "some", files };
+  if (result.rustOnly) {
+    return {
+      kind: "none",
+      note: "only Rust files changed (tested by cargo test / rust.yml)",
+    };
+  }
+  return {
+    kind: "none",
+    note: "the changed files map only to packaging tests (`workit check packaging`)",
+  };
+}
+
+const MAX_AFFECTED_UBUNTU_FILES = 60;
+const MAX_AFFECTED_PORTED_FILES = 25;
+const MAX_AFFECTED_UBUNTU_MS = 120_000;
+const MAX_AFFECTED_WINDOWS_MS = 120_000;
+const DEFAULT_UBUNTU_MS = 5_000;
+const DEFAULT_WINDOWS_MS = 10_000;
+
+type CiTimings = {
+  ubuntu: Readonly<Record<string, number>>;
+  windows: Readonly<Record<string, number>>;
+};
+
+const sumMs = (
+  files: readonly string[],
+  timings: Readonly<Record<string, number>>,
+  fallbackMs: number,
+): number => files.reduce((sum, file) => sum + (timings[file] ?? fallbackMs), 0);
+
+/**
+ * Plans PR CI execution: runs only affected tests on single runners when the
+ * diff maps cleanly and fits within the fast PR budget, otherwise falls back
+ * to the full sharded suite.
+ */
+export function planCiTests(
+  changed: readonly string[],
+  testFiles: readonly TestFile[],
+  packageDirs: ReadonlyMap<string, string>,
+  timings: CiTimings = { ubuntu: {}, windows: {} },
+): CiTestPlan {
+  const result = classifyChanged(changed, testFiles, packageDirs);
+  if (result.kind === "full") return { mode: "full", reason: result.reason };
+  if (result.kind === "none") {
+    return {
+      mode: "affected",
+      ubuntuTests: [],
+      portedTests: [],
+      packaging: false,
+      reason: result.note,
+    };
+  }
+  const ubuntuTests = [...new Set([...result.unit, ...result.docs])].toSorted();
+  const portedTests = [...new Set([...result.unit, ...result.packaging, ...result.docs])]
+    .filter((file) => PORTED.test(file))
+    .toSorted();
+  const packaging = result.packaging.length > 0;
+  if (ubuntuTests.length > MAX_AFFECTED_UBUNTU_FILES) {
+    return {
+      mode: "full",
+      reason: `${ubuntuTests.length} affected ubuntu tests exceed single-runner cap (${MAX_AFFECTED_UBUNTU_FILES})`,
+    };
+  }
+  if (portedTests.length > MAX_AFFECTED_PORTED_FILES) {
+    return {
+      mode: "full",
+      reason: `${portedTests.length} affected ported tests exceed single-runner cap (${MAX_AFFECTED_PORTED_FILES})`,
+    };
+  }
+  const ubuntuMs = sumMs(ubuntuTests, timings.ubuntu, DEFAULT_UBUNTU_MS);
+  if (ubuntuTests.length > 1 && ubuntuMs > MAX_AFFECTED_UBUNTU_MS) {
+    return {
+      mode: "full",
+      reason: `${Math.round(ubuntuMs / 1000)}s estimated ubuntu tests exceed single-runner cap`,
+    };
+  }
+  const windowsMs = sumMs(portedTests, timings.windows, DEFAULT_WINDOWS_MS);
+  if (portedTests.length > 1 && windowsMs > MAX_AFFECTED_WINDOWS_MS) {
+    return {
+      mode: "full",
+      reason: `${Math.round(windowsMs / 1000)}s estimated windows tests exceed single-runner cap`,
+    };
+  }
+  const reason = result.rustOnly
+    ? "only Rust files changed (tested by rust.yml)"
+    : `${ubuntuTests.length} ubuntu, ${portedTests.length} ported, packaging=${packaging}`;
+  return { mode: "affected", ubuntuTests, portedTests, packaging, reason };
 }
 
 const git = (root: string, args: string[]): string | null => {
@@ -178,14 +334,13 @@ function changedFiles(root: string, against: string): string[] | string {
   return [...new Set([...lines(diff), ...lines(untracked)])].toSorted();
 }
 
-/** The docs a test names, itself or through a helper it imports (a budget file's path lives in one). */
-function docsOf(root: string, file: string, text: string, specifiers: readonly string[]): string[] {
-  const helpers = specifiers.flatMap((specifier) => {
+/** Local helper sources under test/ imported by `file`. */
+function helperTextsOf(root: string, file: string, specifiers: readonly string[]): string[] {
+  return specifiers.flatMap((specifier) => {
     const target = resolveSpecifier(specifier, file, new Map());
     const helper = path.join(root, `${target}.ts`);
     return target?.startsWith("test/") && existsSync(helper) ? [readFileSync(helper, "utf8")] : [];
   });
-  return [...new Set([text, ...helpers].flatMap(namedDocs))];
 }
 
 export function listTests(root: string, dir: string): TestFile[] {
@@ -195,7 +350,15 @@ export function listTests(root: string, dir: string): TestFile[] {
     if (!TEST.test(entry.name)) return [];
     const text = readFileSync(path.join(root, file), "utf8");
     const specifiers = importSpecifiers(text);
-    return [{ file, specifiers, docs: docsOf(root, file, text, specifiers) }];
+    const texts = [text, ...helperTextsOf(root, file, specifiers)];
+    return [
+      {
+        file,
+        specifiers,
+        docs: [...new Set(texts.flatMap(namedDocs))],
+        fixtures: [...new Set(texts.flatMap(namedFixtures))],
+      },
+    ];
   });
 }
 
@@ -210,11 +373,54 @@ export function workspacePackages(root: string): Map<string, string> {
   return dirs;
 }
 
+const loadTimings = (root: string, leg: "ubuntu" | "windows"): Record<string, number> => {
+  const file = path.join(root, `test/timings/${leg}.json`);
+  if (!existsSync(file)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as { files?: Record<string, number> };
+    return parsed.files ?? {};
+  } catch {
+    return {};
+  }
+};
+
 if (import.meta.main) {
   const root = path.resolve(import.meta.dir, "..");
+  const args = process.argv.slice(2);
+  if (args[0] === "--ci-plan") {
+    const base = args[1] ?? "HEAD^1";
+    const head = args[2] ?? "HEAD";
+    const diff = git(root, ["diff", "--no-renames", "--name-only", base, head]);
+    const tests = listTests(root, "test");
+    const plan: CiTestPlan =
+      diff === null
+        ? { mode: "full", reason: `git diff ${base} ${head} failed` }
+        : planCiTests(lines(diff), tests, workspacePackages(root), {
+            ubuntu: loadTimings(root, "ubuntu"),
+            windows: loadTimings(root, "windows"),
+          });
+    const out =
+      plan.mode === "full"
+        ? { test_mode: "full", ubuntu_tests: "[]", ported_tests: "[]", packaging: "true" }
+        : {
+            test_mode: "affected",
+            ubuntu_tests: JSON.stringify(plan.ubuntuTests),
+            ported_tests: JSON.stringify(plan.portedTests),
+            packaging: String(plan.packaging),
+          };
+    console.log(`test-affected ci-plan: mode=${plan.mode}: ${plan.reason}`);
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `${Object.entries(out)
+          .map(([k, v]) => `${k}=${v}`)
+          .join("\n")}\n`,
+      );
+    }
+    process.exit(0);
+  }
   // `--base=<ref>` diffs against another ref (a stacked branch's parent);
   // every other argument passes through to `bun test`.
-  const args = process.argv.slice(2);
   const against = args.find((arg) => arg.startsWith("--base="))?.slice(7) ?? "origin/main";
   const rest = args.filter((arg) => !arg.startsWith("--base="));
   const changed = changedFiles(root, against);

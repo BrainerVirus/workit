@@ -216,11 +216,14 @@ cost: [eval.md](eval.md).
 
 ## CI shards
 
-Each leg runs `bun scripts/test.ts ci <ubuntu|macos|windows> <i>/<n>`: bun
-picks the shard's files (`bun test --shard`), balanced by the per-file
-durations in `test/timings/<leg>.json`. Ubuntu runs the unit tier as four
-shards plus a separate packaging job; macOS (three shards) and Windows (twelve)
-run `test/workit-core` and `test/artifacts`. Ubuntu and macOS shards spread
+Full runs (`push` to `main`, `schedule`, `workflow_dispatch`, and PRs with
+unmapped or wide diffs) run `bun scripts/test.ts ci <ubuntu|macos|windows> <i>/<n>`:
+bun picks each shard's files (`bun test --shard`), balanced by the per-file
+durations in `test/timings/<leg>.json`. Ubuntu runs the unit tier as six
+shards plus a separate packaging job; macOS (six shards) and Windows (sixteen)
+run `test/workit-core` and `test/artifacts`. Bounded PRs run only the affected
+tests (`scripts/test-affected.ts --ci-plan` + `bun scripts/test.ts ci-affected`)
+on a single runner per affected OS leg. Ubuntu and macOS shards spread
 their files across workers (`bun test --parallel`); Windows shards run serially,
 since its spawn-heavy tests timed out under parallel load (#415), with
 `--isolate`: every file gets a fresh `process.env`, cwd and globals, as
@@ -332,13 +335,14 @@ cache) or an unbounded spawn before scaling the budget. Jobs time out after
 
 ### Docs-only PRs
 
-PRs touching only `docs/**` (outside `docs/qualification/`) or root/`.github/`
-Markdown skip the test legs (`changes` job, covered by
+PRs touching only `docs/**` (outside `docs/qualification/`), root/`.github/`
+Markdown, or `packages/*/README.md` skip the test legs (`changes` job, covered by
 `test/artifacts/ci-changes.test.ts`). The test files that read other repo docs
-(`test/artifacts/docs-commands.test.ts`, `docs-links.test.ts` and `diagram-twins.test.ts`,
-`test/workit-cli/docs-cli-table.test.ts` and `dir.test.ts`) run in
+(`DOCS_TESTS` in `scripts/test.ts`, including `test/artifacts/docs-commands.test.ts`,
+`docs-links.test.ts`, `diagram-twins.test.ts`, `test/workit-cli/docs-cli-table.test.ts`,
+`dir.test.ts`, and `test/workit-core/workit-paths.test.ts`) run in
 "fast checks" as `docs-tests`, which every PR runs; add a new docs-reading test
-there and to `DOCS_TESTS` in `scripts/test-affected.ts`.
+to `DOCS_TESTS` in `scripts/test.ts`.
 
 ### Line endings
 
