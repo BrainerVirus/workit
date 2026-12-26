@@ -1459,7 +1459,13 @@ export const VERBS: readonly VerbEntry[] = [
     ],
     examples: [
       'workit secret run --name "npm login code" --why "npm publish asks for it" --env NPM_CONFIG_OTP -- npm publish',
+      'workit secret run --name "sudo password" --why "nginx has to reload" -- sudo -S -k -p \'\' systemctl reload nginx',
       "workit secret set off --workspace",
+    ],
+    notes: [
+      "The value comes on stdin with a line end, as sudo -S and --password-stdin read it, or in --env <VAR> for a program that reads a variable itself (NPM_CONFIG_OTP, PGPASSWORD): never write $VAR into the command.",
+      "The user has 100 seconds, so tell them before you run it. After a decline or no answer nothing ran: do not ask in the chat.",
+      "Run it as a call of its own. A pipe that belongs to the command goes in quotes after --: 'a | b'.",
     ],
     load: () => import("./secret"),
   },

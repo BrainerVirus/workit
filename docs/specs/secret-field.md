@@ -123,8 +123,8 @@ Seen too: decline, Escape, the end of the time, a stopped turn, a killed app, a 
 
 ## What the agent is told
 
-- **OpenCode:** the tool's description, "Run one command that needs a password, token or login code: the user types it into a hidden field, you get the masked output. Never ask for one in chat." The whole tool is 600 characters as sent, about 150 tokens in each request; all tools together are 21,652 characters.
-- **Claude Code and Codex:** one line in the contract, about 31 tokens: "A password, token or login code goes through `workit secret run --name <what> --why <reason> -- <command>`, never the chat." Not in the prototype: always-loaded text needs the bench on weak models first ([testing.md](../agents/testing.md#agent-behaviour-eval)).
+- **OpenCode:** the tool's description, "Run one command that needs a password, token or login code: the user types it into a hidden field, you get the masked output. Never ask for one in chat." The whole tool is about 640 characters as sent, 160 tokens in each request; all tools together are about 21,700 characters.
+- **Claude Code and Codex:** one line of the contract, 103 characters: "Password, token or code: never in chat; `workit secret run --name … --why … -- <cmd>` (100 s to type)." Two older sentences of the contract got shorter for it, so no session starts with more text than before. The rest (stdin or `--env`, no `$VAR` in the command, tell the person before) is in `workit help secret`, read only when needed. With the setting off the line is not there. No weak model was asked yet whether it follows it.
 - **When it does not run**, the answer says so and forbids the chat, as T3 Code's does: without that an agent asks again in other words.
 
 **The guess in `redact.ts`** (`asksForSecret`, which holds back a reply after a question for a secret) stays as it is, as a net for an agent that asks in the chat all the same and for people who paste. It gets no more words: each new wording was a new hole. #1416 stays parked until a week of use shows how often agents still ask in the chat. If that is rare, a bare "paste the code here" can count as program code, which is what #1416 wants.
@@ -153,4 +153,4 @@ Read at commit `865f3e1fb` of [pingdotgg/t3code](https://github.com/pingdotgg/t3
 
 ## Before it is released
 
-Words in Spanish and Portuguese; scrolling in the terminal; the contract's line with its bench; an entry in the ledger that a question was asked and how it ended, without the value; Windows and macOS; a screen reader; Claude Code Desktop and Codex Desktop.
+Words in Spanish and Portuguese; scrolling in the terminal; an entry in the ledger that a question was asked and how it ended, without the value; Windows and macOS; a screen reader; Claude Code Desktop and Codex Desktop.
