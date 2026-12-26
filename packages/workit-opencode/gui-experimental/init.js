@@ -2221,7 +2221,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ...(isWide || goes
                   ? []
                   : [
-                      measure(view, `${name}:text`, LINES.text, ui.text(text + TAIL, { ...WORDS_OF, ...weight, selectable: false, shrink: false, w: "full" })),
+                      measure(view, `${name}:text`, LINES.text, ui.text(text + TAIL, { ...WORDS_OF, ...weight, color: "text-chrome", selectable: false, shrink: false, w: "full" })),
                       ...under.map((each) =>
                         ui.box({ key: `all-${each.key}`, role: "none", pin: { left: 0, right: 0, top: 0 } }, [
                           measure(view, `${name}:${each.key}`, LINES[each.key], saysOf(each, { selectable: false, shrink: false })),
