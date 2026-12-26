@@ -1,7 +1,7 @@
 {
   "name": "workit",
   "displayName": "Workit",
-  "version": "4.3.1",
+  "version": "4.4.1",
   "description": "Workit for Claude Code: checks and reviews on record, limits you set, and a band above the prompt that shows what needs you when you are back",
   "author": {
     "name": "BrainerVirus"
