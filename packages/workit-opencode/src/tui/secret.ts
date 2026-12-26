@@ -3,12 +3,9 @@
 // character and keeps the text to itself. It takes every key while it is open:
 // what is typed must not reach the message box behind it.
 import { thisMachine } from "@workit-dev/core/src/secret/machine";
+import { fieldRows, type FieldWords } from "./secret-layout";
 import type { SECRET_RPC } from "../secret-rpc";
 
-type Words = Record<
-  "name" | "asker" | "why" | "only" | "place" | "promise" | "decline" | "run",
-  string
-> & { command: string[] };
 type Key = {
   readonly name: string;
   readonly sequence: string;
@@ -26,11 +23,17 @@ type Keys = {
 type Text = { content: string };
 
 export interface SecretContext {
-  readonly renderer: { readonly keyInput: Keys };
+  readonly renderer: {
+    readonly keyInput: Keys;
+    readonly width: number;
+    readonly height: number;
+    on(event: "resize", fn: () => void): unknown;
+    off(event: "resize", fn: () => void): unknown;
+  };
   readonly theme: { readonly text: Record<"base", unknown> & Record<string, unknown> };
   readonly client: {
     rpc(definition: typeof SECRET_RPC): {
-      take(input: object, options?: object): Promise<{ key?: string; words?: Words }>;
+      take(input: object, options?: object): Promise<{ key?: string; words?: FieldWords }>;
       answer(input: object, options?: object): Promise<unknown>;
     };
   };
@@ -40,10 +43,20 @@ export interface SecretContext {
     ): () => void;
   };
   readonly ui: {
-    readonly dialog: { show(render: () => unknown, onClose?: () => void): void; clear(): void };
+    readonly dialog: {
+      show(render: () => unknown, onClose?: () => void): void;
+      set(options: object): void;
+      clear(): void;
+    };
     readonly router: { current(): { readonly sessionID?: string } };
   };
 }
+
+/** The cells of a row in the app's large dialog, and those beside it. */
+const WIDTH = 72;
+const PADDING = 3;
+/** Its padding, and the column that the app keeps free at each side. */
+const MARGIN = 8;
 
 export const watchSecrets = (
   context: SecretContext,
@@ -63,17 +76,31 @@ export const watchSecrets = (
       return;
     }
     // The app's own copy: another one would draw into nothing.
-    const { BoxRenderable, TextRenderable } = await import("@opentui/core");
+    const { TextRenderable } = await import("@opentui/core");
     let value = "";
     let field: Text | null = null;
+    let offset = 0;
+    const layout = () => {
+      const { width, height } = context.renderer;
+      return fieldRows(words, {
+        width: Math.min(WIDTH, width - MARGIN),
+        height,
+        offset,
+        typed: Array.from(value).length,
+      });
+    };
     const draw = (): void => {
-      if (field) field.content = `> ${"•".repeat(Array.from(value).length)}▏`;
+      if (field) field.content = layout().rows.join("\n");
+    };
+    const scroll = (by: number): void => {
+      offset = Math.max(0, Math.min(layout().last, offset + by));
     };
     const end = (answer?: string): void => {
       if (shown?.id !== id) return;
       shown = null;
       keyInput.off("keypress", onKey);
       keyInput.off("paste", onPaste);
+      context.renderer.off("resize", draw);
       value = "";
       context.ui.dialog.clear();
       void rpc
@@ -86,7 +113,10 @@ export const watchSecrets = (
       const { name, sequence, ctrl, meta } = pressed;
       if (name === "escape" || (ctrl && name === "c")) return end();
       if (name === "return" || name === "enter") return value ? end(value) : undefined;
-      if (name === "backspace") value = Array.from(value).slice(0, -1).join("");
+      if (name === "up" || name === "down") scroll(name === "up" ? -1 : 1);
+      else if (name === "pageup" || name === "pagedown")
+        scroll((name === "pageup" ? -1 : 1) * layout().view);
+      else if (name === "backspace") value = Array.from(value).slice(0, -1).join("");
       else if (ctrl && name === "u") value = "";
       else if (!ctrl && !meta && !/^\p{Cc}/u.test(sequence)) value += sequence;
       draw();
@@ -98,29 +128,24 @@ export const watchSecrets = (
     };
     keyInput.prependListener("keypress", onKey);
     keyInput.prependListener("paste", onPaste);
+    context.renderer.on("resize", draw);
     shown = { id, close: () => end() };
     context.ui.dialog.show(
       () => {
-        const { renderer } = context as unknown as { renderer: unknown };
-        const box = new BoxRenderable(renderer, { flexDirection: "column", padding: 1, gap: 1 });
-        const line = (content: string): Text => {
-          const text = new TextRenderable(renderer, {
-            content,
-            wrapMode: "char",
-            fg: context.theme.text.base,
-          });
-          box.add(text);
-          return text;
-        };
-        line(`${words.name}\n${words.asker}: ${words.why}`);
-        line(`${words.only}\n\n  ${words.command.join("\n  ")}\n\n${words.place}`);
-        field = line("");
-        line(`${words.promise}\nEnter: ${words.run}   Esc: ${words.decline}`);
-        draw();
-        return box;
+        const text = new TextRenderable(context.renderer, {
+          content: layout().rows.join("\n"),
+          wrapMode: "none",
+          fg: context.theme.text.base,
+          paddingLeft: PADDING,
+          paddingRight: PADDING,
+        });
+        field = text;
+        return text;
       },
       () => end(),
     );
+    // In the middle there is room above and below; the default place is a quarter down.
+    context.ui.dialog.set({ size: "large", centered: true });
   };
 
   return context.data.listen(({ details }) => {

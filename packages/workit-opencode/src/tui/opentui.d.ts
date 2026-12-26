@@ -5,8 +5,4 @@ declare module "@opentui/core" {
     constructor(renderer: unknown, options: Options);
     content: string;
   }
-  export class BoxRenderable {
-    constructor(renderer: unknown, options: Options);
-    add(child: TextRenderable): void;
-  }
 }

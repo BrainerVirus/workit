@@ -76,7 +76,7 @@ On by default: it opens only when an agent asks, and what it replaces is a passw
 | Host | Field | Seen on 2026-12-25 |
 | --- | --- | --- |
 | **OpenCode Desktop** 2.6.7 | An own dialog of a window part (`ui.field` with `secure`) | Works from the question to the masked output. `Dialog.PromptAsync` with `secret: true` works too, but it draws the command as one text with the rest: with 40 lines the field and both buttons lay outside the visible part |
-| **OpenCode, terminal** 2.6.7 | An own dialog of the TUI part, which draws dots and takes every key and paste | Works, typed and pasted. The app's `dialog.prompt` has no hidden mode (read). A command longer than the window is not scrolled yet |
+| **OpenCode, terminal** 2.6.7 | An own dialog of the TUI part, which draws dots and takes every key and paste | Works, typed and pasted. The app's `dialog.prompt` has no hidden mode (read). At 80x24 a command of 4,000 characters wraps and scrolls (arrows, page keys), and the field and both answers stay in view, also after a resize to 60x20 (seen) |
 | **Claude Code, terminal** 2.1.358 | The page | Works with the CLI verb under `claude -p`. Its shell has no `/dev/tty`, so a prompt without echo cannot be asked there. MCP: a form field with `format: "password"` is refused, a plain one shows what is typed. **URL mode works**: it shows the address and asks before it opens it |
 | **Codex, terminal** 0.180.0-alpha.5.1 | The page | Works with the CLI verb under `codex exec` without its sandbox. No `/dev/tty`. MCP: the form shows what is typed. It says that it can do URL mode, and declined the loopback address without a word |
 | **Claude Code Desktop, Codex Desktop** | The page, by the same verb | **Not tried**: neither is on this machine |
