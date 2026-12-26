@@ -230,7 +230,7 @@ const activate = (
 
 export type InstallResult =
   | { ok: true; dir: string; previous: string | null }
-  | { ok: false; reason: string; previous: string | null };
+  | { ok: false; reason: string; previous: string | null; notFound?: boolean };
 
 /**
  * Install `version` under the owned root and make it current. Fails without
@@ -261,10 +261,16 @@ export const installOwned = async (
   const staged = packageVersion(packageDirOf(staging));
   if (install.status !== 0 || staged !== version) {
     rmSync(staging, { recursive: true, force: true });
-    const tail = (install.stderr ?? "").trim().split(/\r?\n/).slice(-3).join(" | ");
+    const rawStderr = install.stderr ?? "";
+    const tail = rawStderr.trim().split(/\r?\n/).slice(-3).join(" | ");
+    const notFound =
+      install.status !== 0 &&
+      (/\bE404\b/i.test(rawStderr) ||
+        /\b404\b[^\n]*(?:Not Found|\.tgz|tarball|registry|not in this registry)/i.test(rawStderr));
     return {
       ok: false,
       previous,
+      ...(notFound ? { notFound: true } : {}),
       reason:
         install.status !== 0
           ? `npm install of ${CLI_PACKAGE_NAME}@${version} failed${tail ? ` (${tail})` : ""}`

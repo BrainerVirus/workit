@@ -3,6 +3,13 @@ import path from "node:path";
 import { chmodSync, copyFileSync, hostCommandRefusal, writeRefusal } from "../admin/guarded-fs";
 import pkg from "../../package.json" with { type: "json" };
 import {
+  antigravityWorkitPluginDir,
+  antigravityWorkitVersion,
+  isWorkitAntigravityPluginDir,
+  missingT3AntigravityLinks,
+  t3AntigravityPluginDirs,
+} from "../admin/antigravity-install";
+import {
   claudeConfigDir,
   claudeStaleWorkitRecords,
   claudeWorkitInstalls,
@@ -241,6 +248,11 @@ const opencodeOutcome = async (
   return { host: "opencode", status: "updated", reason: `scoped update ran; ${live}` };
 };
 
+/** Whether command output reports an npm/registry 404 (tarball still propagating, #1423). */
+const isRegistryNotFound = (text: string): boolean =>
+  /\bE404\b/i.test(text) ||
+  /\b404\b[^\n]*(?:Not Found|\.tgz|tarball|registry|not in this registry)/i.test(text);
+
 /** Apply one plan entry; any thrown error stays this host's failure. */
 const applyEntry = async (
   entry: PlanEntry,
@@ -300,6 +312,13 @@ const applyEntry = async (
       result = await runAsync(command.command, command.args, where);
     }
     if (result.status !== 0) {
+      if (isRegistryNotFound(`${result.stdout}\n${result.stderr ?? ""}`)) {
+        return {
+          host: entry.host,
+          status: "failed",
+          reason: `${target ? `${target} ` : "The release "}is still being published (the package file returned 404); try again in some minutes`,
+        };
+      }
       const left = entry.commands.slice(index + 1);
       return {
         ...fail(failureReason(command, result)),
@@ -313,6 +332,31 @@ const applyEntry = async (
           : {}),
       };
     }
+  }
+  if (entry.host === "antigravity") {
+    const canonical = antigravityWorkitPluginDir(home, env);
+    if (!isWorkitAntigravityPluginDir(canonical))
+      return fail("Antigravity plugin files are missing after upgrade");
+    const missingLinks = missingT3AntigravityLinks(home, env);
+    if (missingLinks.length > 0)
+      return fail(
+        `Antigravity upgrade left ${missingLinks.length} T3 Code link(s) missing (${missingLinks[0]})`,
+      );
+    const after = antigravityWorkitVersion(home, env);
+    if (!after || (entry.latest && !versionAtLeast(after, entry.latest)))
+      return fail(
+        `Antigravity reported ${after ?? "no version"}, expected ${entry.latest || "the requested version"}`,
+      );
+    const t3Count = t3AntigravityPluginDirs(home, env).length;
+    const linkNote =
+      t3Count > 0 ? `; ${t3Count} T3 Code link${t3Count === 1 ? "" : "s"} refreshed` : "";
+    return {
+      host: "antigravity",
+      status: "updated",
+      reason: entry.repair
+        ? `reinstalled Antigravity plugin (${after})${linkNote}; new sessions load it`
+        : `${entry.installedVersion ?? "?"} -> ${after}${linkNote}; new sessions load it`,
+    };
   }
   if (entry.host === "opencode")
     return opencodeOutcome(before, entry.published, runAsync, home, context.opencodeReady);
@@ -746,10 +790,18 @@ const applyCli = async (
     );
   if (cli.install) {
     const installed = await installOwned(cli.latest, { env, node, run });
-    if (!installed.ok)
+    if (!installed.ok) {
+      if (installed.notFound || isRegistryNotFound(installed.reason)) {
+        return {
+          host: "cli",
+          status: "failed",
+          reason: `${cli.latest} is still being published (the package file returned 404); try again in some minutes`,
+        };
+      }
       return fail(
         `${installed.reason}; current still points to ${installed.previous ?? "nothing"} under ${cli.root}`,
       );
+    }
   }
   const launchers = writeLaunchers({ env, installNode: node.node });
   const folder = path.dirname(launchers.linked);
