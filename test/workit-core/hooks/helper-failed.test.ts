@@ -1,14 +1,18 @@
-// A helper that died (docs/specs/catch-up.md): Claude Code's StopFailure of a
-// subagent, as 2.1.358 sent it, until the catch-up, and what takes it up.
+// A helper that died or was stopped (docs/specs/catch-up.md): Claude Code's hooks
+// for it, as 2.1.358 sent them, until the catch-up, and what takes it up.
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
+import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
+import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import { shortReason } from "@/packages/workit-core/src/hooks/helper-failed";
-import { readLedger } from "@/packages/workit-core/src/ledger";
+import { appendHookObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
+import { hangGit, restoreGit } from "@/test/shared/helpers/hung-git";
 import { PLUGIN_DIR, runHook } from "@/test/workit-claude-code/plugin-helpers";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
@@ -24,6 +28,7 @@ beforeEach(() => {
   root = standingRepo().root;
 });
 afterEach(() => {
+  restoreGit();
   home.restore();
   cleanup();
 });
@@ -110,6 +115,97 @@ test("Given a stop that is no failure, a usage limit, or an agent of the host's 
   // No file beside it: nobody gave it work.
   send(failure("a-suggestion"));
   expect(trouble()).toEqual([]);
+});
+
+/** The branches on which the catch-up shows somebody at work. */
+const running = () => {
+  const read = readCatchUp(root, { session: LEAD, env: process.env, running: () => [], stops: [] });
+  if (!read.ok) throw new Error(read.error);
+  return read.value.running.map(({ branch }) => branch);
+};
+/** The host has no hook for a stopped subagent, only the call that stopped it. */
+const taskStop = (id: string, type = "local_agent") =>
+  payload("pre-tool-use-bash", {
+    hook_event_name: "PostToolUse",
+    tool_name: "TaskStop",
+    tool_input: { task_id: id },
+    tool_response: { message: "Successfully stopped task", task_id: id, task_type: type },
+  });
+/** The piece that the lead made for a helper. */
+const piece = (branch: string, tree: string) =>
+  appendHookObserved(root, {
+    type: "fanout.worktree.created",
+    branch,
+    slice: "sail",
+    path: tree,
+    actor: { host: "claude_code", session: LEAD, agentId: null },
+  });
+
+test("Given a helper at work, When the lead stops it, Then it no longer runs and did not fail; sent a message, it is at work again", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  expect(running()).toEqual(["fix/sail"]);
+  // A command in the background is no helper.
+  expect(runHook(PLUGIN_DIR, taskStop(id, "local_bash"), {}).json).toEqual({});
+  expect(running()).toEqual(["fix/sail"]);
+  const env = { WORKIT_STATE_DIR: process.env.WORKIT_STATE_DIR };
+  expect(runHook(PLUGIN_DIR, taskStop(id), env).json).toEqual({});
+  expect([running(), trouble()]).toEqual([[], []]);
+  send(payload("subagent-start", { agent_id: id }));
+  expect(running()).toEqual(["fix/sail"]);
+});
+
+test("Given a helper that the person stopped, of which no hook tells, When the lead's turn ends without it among what is at work, Then it no longer runs", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  send(payload("subagent-start", { agent_id: id }));
+  const turnEnds = (...background_tasks: unknown[]) =>
+    send(payload("stop", { last_assistant_message: "Done.", background_tasks }));
+  turnEnds({ id, type: "subagent", status: "running" });
+  expect(running()).toEqual(["fix/sail"]);
+  // With a git that hangs nobody can say where it worked: the next turn's end does.
+  forgetGitDirs();
+  hangGit();
+  turnEnds();
+  restoreGit();
+  forgetGitDirs();
+  expect(running()).toEqual(["fix/sail"]);
+  turnEnds();
+  // Elsewhere the host process is not known, and in doubt it shows.
+  const isKnown = process.platform === "linux";
+  expect([running(), trouble()]).toEqual([isKnown ? [] : ["fix/sail"], []]);
+  // One that ended by itself had its own hook, and its piece stays in hand.
+  send(payload("subagent-start", { agent_id: id }));
+  send(payload("subagent-stop", { agent_id: id }));
+  turnEnds();
+  expect(running()).toEqual(["fix/sail"]);
+});
+
+test("Given a helper at work in one terminal, When a second one resumes the session and ends a turn without it, Then it still runs; When its host is gone, Then it does not", () => {
+  const tree = worktree("fix/sail");
+  piece("fix/sail", tree);
+  const id = agent("a1", "Fix the sail", `WORKTREE: ${tree}\nGo.`);
+  // This test's own process stands for the first terminal's host.
+  const stamp = (pid: number, start: string) => {
+    const file = activityFile(process.env, LEAD, id);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `busy ${pid} ${start} ${Date.now()}\n`);
+  };
+  const resume = () => send(payload("session-start-compact", { source: "resume" }));
+  const turnEnds = () =>
+    send(payload("stop", { last_assistant_message: "Done.", background_tasks: [] }));
+  const alive = processStartOf(process.pid) ?? "-";
+  stamp(process.pid, alive);
+  turnEnds();
+  expect(running()).toEqual(["fix/sail"]);
+  resume();
+  turnEnds();
+  expect(running()).toEqual(["fix/sail"]);
+  stamp(2 ** 31 - 2, "1");
+  resume();
+  expect([running(), trouble()]).toEqual([[], []]);
 });
 
 test("Given the launcher, Then a subagent's failure and the launch that takes it up reach the runtime, the lead's own failure does not", () => {

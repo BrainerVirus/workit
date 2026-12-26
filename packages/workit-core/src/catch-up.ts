@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
-import { failedHelpers, HELPER_FAILED, HELPER_TAKEN_UP } from "./catch-up-helpers";
+import { failedHelpers, HELPER_NOTES, handsOn } from "./catch-up-helpers";
 import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
@@ -452,38 +452,26 @@ const piecesIn = (
   ended: ReadonlyMap<string, string>,
   live: readonly RunningItem[],
   alive: number,
+  env: NodeJS.ProcessEnv,
 ): RunningItem[] => {
-  const lastStep = new Map<string, number>();
   const pieces = new Map<string, StoredRow>();
-  const helpers = new Map<string, string>();
-  for (const row of rows) {
-    if (!row.branch) continue;
-    // Its helper is gone: only what comes after says that somebody is at work.
-    if (row.type === HELPER_FAILED) {
-      lastStep.delete(row.branch);
-      helpers.delete(row.branch);
-      continue;
-    }
-    lastStep.set(row.branch, ms(row.at));
-    if (row.type === "fanout.worktree.created") {
-      pieces.set(row.branch, row);
-      helpers.delete(row.branch);
-    }
-    const helper = helperOf(row.actor.session);
-    if (helper) helpers.set(row.branch, helper);
-  }
+  for (const row of rows)
+    if (row.branch && row.type === "fanout.worktree.created") pieces.set(row.branch, row);
+  const atWork = handsOn(rows, env);
   return [...pieces].flatMap(([branch, row]): RunningItem[] => {
     const dir = str(row.path);
     if ((ended.get(branch) ?? "") > row.at || !dir || !fs.existsSync(dir)) return [];
     const busy = live.some((each) => each.branch === branch);
-    if (!busy && (lastStep.get(branch) ?? 0) < alive) return [];
+    const { last, helper: newest } = atWork(branch);
+    if (!busy && last < alive) return [];
+    const helper = helperOf(newest);
     return [
       {
         kind: "work",
         name: str(row.slice) ?? branch,
         branch,
         session: row.actor.session,
-        ...(helpers.has(branch) ? { helper: helpers.get(branch) } : {}),
+        ...(helper ? { helper } : {}),
         since: row.at,
         ref: dir,
         cwd: dir,
@@ -630,13 +618,14 @@ type Scope = {
   /** When all work of the agents ended at once: the machine, or the host they run in, started again. */
   stops: readonly number[];
   isReturn?: boolean;
+  env: NodeJS.ProcessEnv;
 };
 
 const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, here: shower, back, since, left: announced, now, until, stops, isReturn }: Scope,
+  { session, here: shower, back, since, left: announced, now, until, stops, isReturn, env }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -699,7 +688,7 @@ const build = (
   };
 
   const live = processes.filter((each) => own(each.session));
-  const running = [...piecesIn(rows, ended, live, Math.max(now - QUIET_MS, ...stops)), ...live]
+  const running = [...piecesIn(rows, ended, live, Math.max(now - QUIET_MS, ...stops), env), ...live]
     .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,
@@ -777,7 +766,7 @@ const build = (
   );
   const ends = [
     ...rows.flatMap((row) =>
-      row.type === "person.seen" || row.type === "check" || row.type === HELPER_TAKEN_UP
+      row.type === "person.seen" || row.type === "check" || HELPER_NOTES.has(row.type)
         ? []
         : [ms(row.at)],
     ),
@@ -1041,6 +1030,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
           stops,
           left: options.left,
           isReturn: options.isReturn,
+          env,
         }),
     },
   };

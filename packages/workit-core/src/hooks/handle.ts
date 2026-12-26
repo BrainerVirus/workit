@@ -69,7 +69,7 @@ import {
   recordQuestions,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
-import { agentFailed, agentGoesOn, agentSpawned } from "./helper-agents";
+import { agentFailed, agentGoesOn, agentSpawned, agentsLeft, agentStopped } from "./helper-agents";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, reapAtStart } from "./teardown";
@@ -373,6 +373,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
       reapAtStart(input.cwd);
+      // No agent outlives its host process, and the stamps go below (noteActivity).
+      if (event.source !== "compact") agentsLeft(input, null);
       endOldWords();
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
@@ -723,6 +725,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "stop":
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       recordAnswerAsks(input, event.lastMessage);
+      if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       return usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))
         : NONE;
@@ -733,6 +736,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (event.lastMessage) usageLimitOnStop(input, event.agentId, event.lastMessage);
       if (event.isFailure && event.agentId)
         agentFailed(input, event.agentId, event.lastMessage ?? "");
+      if (event.isStopped && event.agentId) agentStopped(input, event.agentId);
       return NONE;
     case "prompt.submit":
       return NONE;

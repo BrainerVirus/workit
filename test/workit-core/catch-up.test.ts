@@ -2,6 +2,7 @@
 // made-up ledgers written with their own times (docs/specs/catch-up.md).
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import fs, { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ import { personTabs } from "@/packages/workit-core/src/catch-up-tabs";
 import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
+import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
@@ -87,7 +89,7 @@ const repo = (rows: readonly Row[]) => {
 
 const stateOf = (
   { root, env }: { root: string; env: NodeJS.ProcessEnv },
-  options: { session?: string; since?: number; stops?: number[] } = {},
+  options: { session?: string; since?: number; stops?: number[]; env?: NodeJS.ProcessEnv } = {},
 ): CatchUp => {
   const read = readCatchUp(root, {
     session: null,
@@ -602,7 +604,7 @@ test("Given a helper that failed in its worktree, Then its piece no longer runs,
   const rows: Row[] = [
     verdict(3 * HOUR, "verified", branch),
     { type: "fanout.worktree.created", ago: 20 * MINUTE, branch, slice: "a", path: dir },
-    { type: "commit.recorded", ago: 10 * MINUTE, branch, subject: "a" },
+    { type: "commit.recorded", ago: 10 * MINUTE, branch, subject: "a", session: `${LEAD}:ses_a` },
   ];
   const look = (...more: Row[]) => {
     const { running, trouble } = stateOf(repo([...rows, ...more]));
@@ -613,6 +615,90 @@ test("Given a helper that failed in its worktree, Then its piece no longer runs,
   expect(look(failed)).toEqual({ running: 0, inHand: [false] });
   const commit = { type: "commit.recorded", ago: MINUTE, branch, subject: "b" };
   expect(look(failed, commit)).toEqual({ running: 1, inHand: [true] });
+});
+
+test("Given helpers at work, When one is stopped, Then only its piece leaves, without a failure, whoever helped there before; When it goes on, Then it is back", async () => {
+  const env = {
+    ...process.env,
+    WORKIT_STATE_DIR: mkdtempSync(path.join(os.tmpdir(), "wk-signs-")),
+  };
+  dirs.push(env.WORKIT_STATE_DIR);
+  /** What the host last said of a helper; a pid that is gone is a server that was killed. */
+  const sign = (agent: string, busy: boolean, pid = process.pid) =>
+    stampActivity(env, { session: LEAD, agent, busy, pid });
+  const by = (type: string, ago: number, agentId: string, slice: string | null): Row => ({
+    type,
+    ago,
+    helper: agentId,
+    branch: slice && `fix/${slice}`,
+    actor: { host: "opencode", session: LEAD, agentId },
+  });
+  const step = (ago: number, helper: string, slice: string): Row => ({
+    type: "commit.recorded",
+    ago,
+    branch: `fix/${slice}`,
+    subject: "x",
+    session: `${LEAD}:${helper}`,
+  });
+  const rows = ["a", "b"].flatMap((slice): Row[] => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wk-piece-"));
+    dirs.push(dir);
+    return [
+      {
+        type: "fanout.worktree.created",
+        ago: 20 * MINUTE,
+        branch: `fix/${slice}`,
+        slice,
+        path: dir,
+      },
+      by("helper.started", 19 * MINUTE, `ses_${slice}`, slice),
+    ];
+  });
+  const look = (...more: Row[]) => {
+    const { running, trouble } = stateOf(repo([...rows, ...more]), { session: LEAD, env });
+    expect(trouble).toEqual([]);
+    return running.map(({ name, helper }) => `${name} ${helper}`).toSorted();
+  };
+  sign("ses_a", true);
+  sign("ses_b", true);
+  expect(look()).toEqual(["a ses_a", "b ses_b"]);
+  const stopped = by("helper.stopped", 5 * MINUTE, "ses_a", "a");
+  expect(look(stopped)).toEqual(["b ses_b"]);
+  // Removed before anybody could ask where it worked.
+  expect(look(by("helper.stopped", 5 * MINUTE, "ses_a", null))).toEqual(["b ses_b"]);
+  // What the stop cut off writes its row last.
+  sign("ses_a", false);
+  const cut = { ...step(4 * MINUTE, "ses_a", "a"), type: "check", configured: true, name: "test" };
+  expect(look(stopped, { ...cut, result: "interrupted" })).toEqual(["b ses_b"]);
+  expect(look(stopped, step(5 * MINUTE - 2000, "ses_a", "a"))).toEqual(["b ses_b"]);
+  // A later step of its own says that it goes on, whoever forgot to tell.
+  expect(look(stopped, step(3 * MINUTE, "ses_a", "a"))).toEqual(["a ses_a", "b ses_b"]);
+  // The lead's own work, and a helper of which nothing is known, stay.
+  expect(look({ ...step(6 * MINUTE, "x", "a"), session: LEAD }, stopped)).toEqual([
+    "a undefined",
+    "b ses_b",
+  ]);
+  expect(look(step(6 * MINUTE, "ses_unknown", "a"), stopped)).toEqual(["a ses_unknown", "b ses_b"]);
+  // One that reviewed there and is done is nobody at work, one that still reviews is.
+  const reviewed = step(6 * MINUTE, "ses_r", "a");
+  sign("ses_r", false);
+  expect(look(reviewed, stopped)).toEqual(["b ses_b"]);
+  sign("ses_r", true);
+  expect(look(reviewed, stopped)).toEqual(["a ses_r", "b ses_b"]);
+  const again = by("helper.started", 2 * MINUTE, "ses_a", "a");
+  expect(look(stopped, again)).toEqual(["a ses_a", "b ses_b"]);
+  // The server was killed: no event, but its process is gone. One that a new server resumed is at work.
+  const server = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+    stdio: "ignore",
+  });
+  children.push(server);
+  sign("ses_b", true, server.pid);
+  expect(look(step(3 * MINUTE, "ses_b", "b"))).toEqual(["a ses_a", "b ses_b"]);
+  server.kill("SIGKILL");
+  await once(server, "exit");
+  expect(look(step(3 * MINUTE, "ses_b", "b"))).toEqual(["a ses_a"]);
+  sign("ses_b", true);
+  expect(look()).toEqual(["a ses_a", "b ses_b"]);
 });
 
 test("Given a helper's piece with a check that runs, Then the person reads one line for it, the one that says what runs; the agent has all", () => {
