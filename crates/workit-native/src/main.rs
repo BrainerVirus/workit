@@ -2,6 +2,7 @@
 //! runs on every system Workit supports. No product path calls it.
 
 mod doctor;
+mod hook;
 mod store_doctor;
 mod store_probe;
 
@@ -13,6 +14,8 @@ type Failure = Box<dyn std::error::Error>;
 
 const USAGE: &str = "usage: workit-native --version
        workit-native doctor             this system, and where the store would be
+       workit-native hook prefilter [--host claude-code|codex] [--json] [--late]
+                                        input-capped pure pre-filter: 0 fast-allow, 4 runtime, 5 late-deny
        workit-native store doctor [--json]
                                         the user's store: 0 healthy, 1 a problem, 3 none yet
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
@@ -29,6 +32,7 @@ fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         (["doctor"], _) => doctor::run().map(code),
+        (["hook", "prefilter", rest @ ..], _) => hook::run(rest),
         (["store", "doctor"], _) => store_doctor::run(false),
         (["store", "doctor", "--json"], _) => store_doctor::run(true),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),

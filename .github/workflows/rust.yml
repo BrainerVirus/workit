@@ -15,7 +15,10 @@ on:
       - "deny.toml"
       - "rust-toolchain.toml"
       - "test/fixtures/store-dir.json"
+      - "test/fixtures/hook-prefilter.json"
       - "packages/workit-core/src/core/workit-paths.mjs"
+      - "packages/workit-core/src/hooks/ytrack-word.ts"
+      - "packages/workit-core/src/hooks/deadline-class.ts"
       - ".github/workflows/rust.yml"
   pull_request:
     branches: [main]
@@ -55,9 +58,9 @@ jobs:
         id: diff
         env:
           EVENT: ${{ github.event_name }}
-          # As `paths` of the push trigger. The store's tests run
-          # workit-paths.mjs beside the Rust that names the same directory.
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/store-dir\.json|packages/workit-core/src/core/workit-paths\.mjs|\.github/workflows/rust\.yml)$)'
+          # As `paths` of the push trigger. Native tests run workit-paths.mjs,
+          # ytrack-word.ts and deadline-class.ts beside their Rust counterparts.
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter)\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class)\.ts)|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true
@@ -166,6 +169,7 @@ jobs:
           {
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
+            report "hook prefilter" bash -c 'printf '\''{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}'\'' | "$BINARY" hook prefilter --json'
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'
