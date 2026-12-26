@@ -15,11 +15,12 @@ import {
 } from "../update-check";
 import { createProgress } from "../progress";
 import { OPENCODE_NOT_READY } from "./opencode";
+import { missingT3AntigravityLinks } from "../admin/antigravity-install";
 import { type HostId } from "../admin/detect-hosts";
 import { cliInstalled } from "./cli-version";
 import { holdHosts } from "./plan";
 import { newerAdvice, newerNote, pastTarget, releaseTarget, type Part } from "./release";
-import { opencodeReading, probedRunner, runProbes } from "./probes";
+import { opencodeReading, probedRunner, readTarballs, runProbes } from "./probes";
 import { sources } from "./sources";
 import {
   HOSTS,
@@ -120,8 +121,15 @@ export async function runUpdateCheck(json: boolean, deps: UpgradeDeps): Promise<
           ],
     ),
   );
+  const releaseParts: Part[] = ["cli", ...moving.keys()];
   const plan: Pick<UpgradePlan, "release" | "waits"> = {
-    release: releaseTarget(["cli", ...moving.keys()], run, (deps.now ?? Date.now)(), cliVersion),
+    release: releaseTarget(
+      releaseParts,
+      run,
+      (deps.now ?? Date.now)(),
+      cliVersion,
+      readTarballs(releaseParts, probes),
+    ),
   };
   holdHosts(plan, moving, null);
   const offered = (
@@ -181,15 +189,22 @@ export async function runUpdateCheck(json: boolean, deps: UpgradeDeps): Promise<
     }
     const version = versionBy.get(host) ?? reading?.version;
     const offer = offered(host, version, latest(name));
+    const missingAntigravityLinks =
+      host === "antigravity" && missingT3AntigravityLinks(paths.home, paths.env).length > 0;
     components.push({
       component: host,
       package: name,
       installed: version ?? null,
       latest: offer.latest,
       status:
-        reading?.outdated && offer.status === "current" && !pastTarget(plan.release, host)
+        (reading?.outdated || missingAntigravityLinks) &&
+        offer.status === "current" &&
+        !pastTarget(plan.release, host)
           ? "update"
           : offer.status,
+      ...(missingAntigravityLinks && offer.status === "current" && !pastTarget(plan.release, host)
+        ? { reason: "T3 Code plugin link missing" }
+        : {}),
     });
   }
   const pending = components.some(

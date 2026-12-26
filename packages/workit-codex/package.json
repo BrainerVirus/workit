@@ -23,8 +23,8 @@
     "directory": "packages/workit-codex"
   },
   "bin": {
-    "workit-codex-hook": "./dist/workit-hook.js",
-    "workit-codex-mcp": "./dist/launch-mcp.js"
+    "workit-codex-hook": "dist/workit-hook.js",
+    "workit-codex-mcp": "dist/launch-mcp.js"
   },
   "files": [
     "dist/",

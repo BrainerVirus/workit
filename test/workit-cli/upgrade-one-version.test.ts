@@ -78,6 +78,10 @@ const machine = (
     for (const part of parts) registry[part][version] = minutesAgo;
   };
   const latest = (part: Part) => Object.keys(registry[part]).at(-1)!;
+  const tarballCodes = new Map<string, number>();
+  const setTarball = (part: Part, version: string, status: number) => {
+    tarballCodes.set(`${part}@${version}`, status);
+  };
   const state = { opencode: installed.opencode, codex: installed.codex, offline: false };
 
   const root = path.join(home, ".local/share/workit");
@@ -150,8 +154,17 @@ const machine = (
     const line = `${command} ${args.join(" ")}`;
     if (command === "npm" && args[0] === "view") {
       if (state.offline) return { status: 1, stdout: "", stderr: "ENOTFOUND" };
-      const part = args[1].replace("@workit-dev/", "") as Part;
+      const spec = args[1].replace("@workit-dev/", "");
+      const [rawPart, exactVersion] = spec.split("@");
+      const part = rawPart as Part;
       if (args[2] === "version") return { status: 0, stdout: `${latest(part)}\n` };
+      if (args[2] === "dist.tarball") {
+        const ver = exactVersion ?? latest(part);
+        return {
+          status: 0,
+          stdout: `https://registry.npmjs.org/@workit-dev/${part}/-/${part}-${ver}.tgz\n`,
+        };
+      }
       return {
         status: 0,
         stdout: JSON.stringify({
@@ -216,6 +229,12 @@ const machine = (
     removeCopies: async () => false,
     opencodeReady: { timeoutMs: 0, intervalMs: 0, sleep: async () => {} },
     sleep: async () => {},
+    checkTarball: async (url) => {
+      if (state.offline) return null;
+      const match = /@workit-dev\/([^/]+)\/-\/\1-([^/]+)\.tgz$/.exec(url);
+      if (!match) return 200;
+      return tarballCodes.get(`${match[1]}@${match[2]}`) ?? 200;
+    },
     ...(kind === "package run by path"
       ? {
           cliEntry: path.join(byPath, "node_modules/@workit-dev/cli/dist/index.js"),
@@ -228,7 +247,7 @@ const machine = (
     const code = await runUpgradeCommand(argv, { ...deps, ...extra });
     return { code, text: out.join("") };
   };
-  return { home, state, publish, versions, changes, deps, upgrade };
+  return { home, state, publish, setTarball, versions, changes, deps, upgrade };
 };
 
 test("Given 4.0.0 on npm for only some parts, When upgrade runs, Then all stay on 3.3.0 and it says what it did not take; run again when all are there, Then all are on 4.0.0", async () => {
@@ -278,12 +297,163 @@ test("Given parts below the common version and a host whose update would go past
   expect(early.text).toMatch(/cli +skipped .*waits with opencode/);
 });
 
-test("Given only the CLI has a newer version, Then the CLI installs the common one, not its latest", async () => {
+test("Given only the CLI lists 4.0.0 whose tarball is still 404, Then the CLI installs the common 3.3.0, not 4.0.0", async () => {
   const m = machine({ ...all("3.3.0"), cli: "3.2.0" });
   m.publish("4.0.0", ["cli"]);
+  m.setTarball("cli", "4.0.0", 404);
   const run = await m.upgrade();
   expect(run.code, run.text).toBe(0);
   expect(m.versions()).toEqual(all("3.3.0"));
+  expect(run.text).toContain("4.0.0 is still being published");
+  expect(run.text).toContain("tarball not available yet: cli");
+});
+
+test("Given a release published 2 minutes ago changed only CLI and Claude Code (both tarballs HTTP 200), Then they upgrade immediately without the 1-hour holdback and unchanged plugins stay current", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("3.3.1", ["cli", "claude-code"], 2);
+  const run = await m.upgrade();
+  expect(run.code, run.text).toBe(0);
+  expect(m.versions()).toEqual({ ...all("3.3.0"), cli: "3.3.1", "claude-code": "3.3.1" });
+  expect(run.text).toMatch(/target +3\.3\.1\n/);
+  expect(run.text).toMatch(/opencode +already current +\(3\.3\.0\)/);
+  expect(run.text).toMatch(/codex +already current +\(3\.3\.0\)/);
+  expect(run.text).not.toContain("still being published");
+});
+
+test("Given all parts list 4.3.0 on npm but the CLI tarball returns 404 (#1423), When upgrade --yes and --check run, Then nothing changes and it says 4.3.0 is still being published", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.3.0", PARTS, 5);
+  m.setTarball("cli", "4.3.0", 404);
+  const early = await m.upgrade(["--yes"]);
+  expect(early.code, early.text).toBe(0);
+  expect(m.versions()).toEqual(all("3.3.0"));
+  expect(m.changes).toEqual([]);
+  expect(early.text).toContain(
+    "4.3.0 is still being published (tarball not available yet: cli); run this again in some minutes",
+  );
+  const check = await m.upgrade(["--check"]);
+  expect(check.code, check.text).toBe(0);
+  expect(check.text).toContain("4.3.0 is still being published (tarball not available yet: cli)");
+  expect(check.text).not.toContain("update available");
+});
+
+test("Given --wait and a CLI tarball that returns 404 until poll 3 (#1423), Then it waits and upgrades all parts once the tarball returns 200", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.3.0", PARTS, 5);
+  m.setTarball("cli", "4.3.0", 404);
+  const notes: string[] = [];
+  let slept = 0;
+  const { code, text } = await m.upgrade(["--yes"], {
+    wait: { notice: (line) => void notes.push(line) },
+    sleep: async () => {
+      if (++slept === 3) m.setTarball("cli", "4.3.0", 200);
+    },
+  });
+  expect(code, text).toBe(0);
+  expect(slept).toBe(3);
+  expect(notes).toEqual([
+    "4.3.0 is still being published (tarball not available yet: cli); waiting for it, at most 20 minutes\n",
+  ]);
+  expect(m.versions()).toEqual(all("4.3.0"));
+});
+
+test("Given CLI 4.4.1 tarball is 200, Claude Code 4.4.1 tarball is 404, and OpenCode/Codex are unchanged at 3.3.0, Then nothing changes and only claude-code is named as missing its tarball", async () => {
+  const m = machine(all("3.3.0"));
+  m.publish("4.4.1", ["cli", "claude-code"], 2);
+  m.setTarball("claude-code", "4.4.1", 404);
+  const run = await m.upgrade(["--yes"]);
+  expect(run.code, run.text).toBe(0);
+  expect(m.versions()).toEqual(all("3.3.0"));
+  expect(m.changes).toEqual([]);
+  expect(run.text).toContain(
+    "4.4.1 is still being published (tarball not available yet: claude-code); run this again in some minutes",
+  );
+  expect(run.text).toMatch(/opencode +already current +\(3\.3\.0\)/);
+  expect(run.text).toMatch(/codex +already current +\(3\.3\.0\)/);
+});
+
+test("Given a real HTTP server serving tarballs over loopback (#1423), Then runProbes sends HTTP HEAD, holds on 404, and proceeds on 200", async () => {
+  let cliStatus = 404;
+  const headPaths: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const pathname = new URL(request.url).pathname;
+      if (request.method === "HEAD") headPaths.push(pathname);
+      if (pathname.includes("cli-4.3.0.tgz")) return new Response(null, { status: cliStatus });
+      return new Response(null, { status: 200 });
+    },
+  });
+  try {
+    const m = machine(all("3.3.0"));
+    m.publish("4.3.0", PARTS, 5);
+    const { run } = m.deps;
+    const localRun: NonNullable<UpgradeDeps["run"]> = (command, args, options) => {
+      const answer = run!(command, args, options);
+      if (command === "npm" && args[0] === "view" && args[2] === "dist.tarball") {
+        const part = args[1].replace("@workit-dev/", "").split("@")[0];
+        return {
+          status: 0,
+          stdout: `http://127.0.0.1:${server.port}/${part}-4.3.0.tgz\n`,
+        };
+      }
+      return answer;
+    };
+    const early = await m.upgrade(["--yes"], { run: localRun, checkTarball: undefined });
+    expect(early.code, early.text).toBe(0);
+    expect(m.versions()).toEqual(all("3.3.0"));
+    expect(headPaths).toContain("/cli-4.3.0.tgz");
+    expect(early.text).toContain("4.3.0 is still being published (tarball not available yet: cli)");
+
+    cliStatus = 200;
+    const ready = await m.upgrade(["--yes"], { run: localRun, checkTarball: undefined });
+    expect(ready.code, ready.text).toBe(0);
+    expect(m.versions()).toEqual(all("4.3.0"));
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("Given a late 404 during CLI or host apply (#1423), Then the failed row says it is still being published in one plain sentence and advises no failing fix command", async () => {
+  const mCli = machine(all("3.3.0"));
+  mCli.publish("4.3.0", PARTS, 5);
+  const { run: runCli } = mCli.deps;
+  const cliFail = await mCli.upgrade(["--yes"], {
+    run: (command, args, options) =>
+      command === "node24" && args[1] === "install"
+        ? {
+            status: 1,
+            stdout: "",
+            stderr:
+              "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/@workit-dev/cli/-/cli-4.3.0.tgz\nnpm error 404\nnpm error A complete log of this run can be found in: /tmp/npm.log\n",
+          }
+        : runCli!(command, args, options),
+  });
+  expect(cliFail.code).toBe(1);
+  expect(cliFail.text).toContain(
+    "4.3.0 is still being published (the package file returned 404); try again in some minutes",
+  );
+  expect(cliFail.text).not.toContain("fix: npx -y @workit-dev/cli");
+
+  const mHost = machine(all("3.3.0"));
+  mHost.publish("4.3.0", PARTS, 5);
+  const { run: runHost } = mHost.deps;
+  const hostFail = await mHost.upgrade(["--yes"], {
+    run: (command, args, options) =>
+      command === "codex" && args[1] === "add"
+        ? {
+            status: 1,
+            stdout: "",
+            stderr: "npm error code E404\nnpm error 404 Not Found - GET @workit-dev/codex",
+          }
+        : runHost!(command, args, options),
+  });
+  expect(hostFail.code).toBe(1);
+  expect(hostFail.text).toMatch(
+    /codex +FAILED +4\.3\.0 is still being published \(the package file returned 404\); try again in some minutes/,
+  );
+  expect(hostFail.text).not.toContain("fix: workit upgrade --hosts=codex");
 });
 
 test("Given a run for one host beside an older CLI, Then the plugin waits for the CLI and the plain upgrade takes both", async () => {
@@ -510,7 +680,7 @@ for (const cliInstall of [
 test("Given an npm-global CLI past the version all plugins have, Then the plan names the CLI's version and who lacks it, and nothing changes", async () => {
   const m = machine({ ...all("4.0.0"), cli: "4.1.0" }, { cliInstall: "npm-global" });
   m.publish("4.0.0", PARTS, 300);
-  m.publish("4.1.0", ["cli", "opencode", "codex"]);
+  m.publish("4.1.0", ["opencode", "codex"]);
   const { text } = await m.upgrade();
   expect(text).toContain("4.1.0 is still being published (not on npm yet: claude-code)");
   expect(text).not.toMatch(/4\.1\.0 -> 4\.0\.0/);
@@ -561,7 +731,7 @@ test("Given a mirror without publish times and a release that skipped Codex, The
 
 test("Given a clock behind npm's, Then the plan says that, not that the release is minutes away", async () => {
   const m = machine(all("3.3.0"), { time: { ahead: 3 * 24 * 60 } });
-  m.publish("3.3.1", ["cli", "claude-code", "opencode"], 600);
+  m.publish("3.3.1", ["claude-code", "opencode"], 600);
   const { code, text } = await m.upgrade();
   expect(code, text).toBe(0);
   expect(text).toContain("npm's time for 3.3.1 is ahead of this machine's clock");

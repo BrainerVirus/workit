@@ -27,7 +27,7 @@
     "directory": "packages/workit-cli"
   },
   "bin": {
-    "workit": "./dist/index.js"
+    "workit": "dist/index.js"
   },
   "files": [
     "dist/",

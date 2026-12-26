@@ -95,7 +95,7 @@ The Codex app-server daemon keeps running: it checks the installed plugin
 version on each lookup, so its new threads load the update. An open interactive
 session is never killed: that host is skipped with its pid and command line.
 
-`--hosts=opencode,codex,claude-code` limits the hosts (and leaves the
+`--hosts=opencode,codex,claude-code,antigravity` limits the hosts (and leaves the
 CLI out unless `--cli`). `--apply --confirm` still works as the scripted alias
 of `--yes` and prints JSON (as does `--json`). Backups go to
 `~/.local/state/workit/upgrades/`. Local checkout sources and exact version

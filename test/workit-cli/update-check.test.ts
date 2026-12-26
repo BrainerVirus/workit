@@ -494,7 +494,7 @@ test("given --check where every probe takes 1 s, then the probes run at once beh
   // Sequential, these probes would take one second each.
   expect(probes).toBeGreaterThanOrEqual(4);
   expect(Date.now() - began).toBeLessThan(3_000);
-  expect(labels).toEqual(["Checking 4 hosts"]);
+  expect(labels).toEqual(["Checking 5 hosts"]);
   expect(out).toMatch(hostLine(`${LATEST} -> ${LATEST}`, "current"));
 });
 

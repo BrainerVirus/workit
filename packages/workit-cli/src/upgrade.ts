@@ -39,7 +39,7 @@ export { classifyProcess } from "./upgrade/processes";
 export type { HostProcess, UpgradeDeps } from "./upgrade/shared";
 
 const USAGE =
-  "Usage: workit upgrade [--hosts=opencode,codex,claude-code|none] [--cli] [--preview | --yes | --apply --confirm] [--wait] [--json]\n       workit upgrade --check [--json]\n       workit upgrade --set-updates=prompt|auto|off\n";
+  "Usage: workit upgrade [--hosts=opencode,codex,claude-code,antigravity|none] [--cli] [--preview | --yes | --apply --confirm] [--wait] [--json]\n       workit upgrade --check [--json]\n       workit upgrade --set-updates=prompt|auto|off\n";
 
 export async function runUpgradeCommand(argv: string[], deps: UpgradeDeps = {}): Promise<number> {
   const { env, home } = upgradePaths(deps);

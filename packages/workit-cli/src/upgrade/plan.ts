@@ -5,6 +5,8 @@ import {
   opencodeScratchEnv,
   probedRunner,
   probeKey,
+  readTarballs,
+  tarballStatus,
   type ProbeCache,
 } from "./probes";
 import {
@@ -20,6 +22,7 @@ import { withScratchSync } from "./scratch";
 import { sources } from "./sources";
 import { OPENCODE_NOT_READY } from "./opencode";
 import path from "node:path";
+import { antigravityWorkitPluginDir, t3AntigravityPluginDirs } from "../admin/antigravity-install";
 import { readSetupState } from "../admin/setup-state";
 import { type HostId } from "../admin/detect-hosts";
 import {
@@ -38,6 +41,7 @@ import { entryOf, ownedPaths, ownedVersion, realpathOr, versionDir } from "../in
 import { CLI_PACKAGE } from "../update-check";
 import { codexMigrationFix, codexMigrationSteps } from "./codex-marketplace";
 import {
+  ANTIGRAVITY_PACKAGE,
   CLAUDE_CODE_PACKAGE,
   CLI_FIX,
   CODEX_MARKETPLACE,
@@ -207,13 +211,19 @@ export function previewUpgrade(
   const withCli = cliIsPlanned(probes);
   const cli = versions.size ? cliNow(deps) : null;
   // The CLI counts when it is there to go along, or to stay behind.
-  if (versions.size || withCli)
+  if (versions.size || withCli) {
+    const releaseParts: Part[] = [
+      ...(withCli || cli ? (["cli"] as const) : []),
+      ...versions.keys(),
+    ];
     plan.release = releaseTarget(
-      [...(withCli || cli ? (["cli"] as const) : []), ...versions.keys()],
+      releaseParts,
       run,
       (deps.now ?? Date.now)(),
       cliInstalled(deps) ?? undefined,
+      readTarballs(releaseParts, probes),
     );
+  }
   const cliNext = plan.release?.latest.cli;
   const cliAfter =
     cli &&
@@ -244,6 +254,86 @@ export function previewUpgrade(
     const hold = held(source.host, versions.get(source.host));
     if (hold) {
       plan.skipped.push({ host: source.host, ...hold });
+      continue;
+    }
+    if (tarballStatus(probes, source.host) === "missing") {
+      const targetVersion = plan.release?.latest[source.host];
+      const installed = versions.get(source.host);
+      if (targetVersion && installed && versionAtLeast(installed, targetVersion)) {
+        plan.skipped.push({ host: source.host, reason: `already current (${installed})` });
+      } else {
+        plan.skipped.push({
+          host: source.host,
+          reason: `${targetVersion ?? "the latest release"} is still being published (tarball not available yet: ${source.host}); run this again in some minutes`,
+          fix: RERUN,
+        });
+      }
+      continue;
+    }
+    if (source.host === "antigravity") {
+      const latest = registryVersion(run, ANTIGRAVITY_PACKAGE);
+      if (!latest) {
+        plan.failed.push({
+          host: "antigravity",
+          status: "failed",
+          reason: "registry version unavailable; existing installation preserved",
+          fix: fixFor("antigravity"),
+        });
+        continue;
+      }
+      if (
+        source.kind !== "repair" &&
+        source.installedVersion &&
+        versionAtLeast(source.installedVersion, latest)
+      ) {
+        plan.skipped.push({
+          host: "antigravity",
+          reason: `already current (${source.installedVersion})`,
+        });
+        continue;
+      }
+      const target = antigravityWorkitPluginDir(home, env);
+      const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => [
+        "--link",
+        path.join(dir, "workit"),
+      ]);
+      const explicitLocal = env.WORKIT_ANTIGRAVITY_DIR?.trim();
+      const commands: Command[] = explicitLocal
+        ? [
+            {
+              command: "node",
+              args: [
+                path.join(explicitLocal, "bin", "install-plugin.mjs"),
+                "--target",
+                target,
+                ...links,
+              ],
+              purpose: "Refresh the Workit Antigravity & T3 Code plugin",
+            },
+          ]
+        : [
+            {
+              command: "npx",
+              args: [
+                "-y",
+                `--package=${ANTIGRAVITY_PACKAGE}@${latest}`,
+                "workit-antigravity-install",
+                "--target",
+                target,
+                ...links,
+              ],
+              purpose: "Refresh the Workit Antigravity & T3 Code plugin",
+            },
+          ];
+      plan.entries.push({
+        host: "antigravity",
+        selector: source.selector,
+        latest,
+        commands,
+        installedVersion: source.installedVersion,
+        ...(source.kind === "repair" ? { repair: true } : {}),
+        fix: fixFor("antigravity"),
+      });
       continue;
     }
     if (source.host === "claude-code") {
@@ -522,8 +612,18 @@ export const planCli = (
     });
     return;
   }
-  if (release?.newer && plan.waits && !versionAtLeast(installed, latest)) {
-    plan.skipped.push({ host: "cli", reason: waitsNote(release.newer, plan.waits), fix: RERUN });
+  if (
+    release?.newer &&
+    ((plan.waits && !versionAtLeast(installed, latest)) ||
+      (release.lacking?.includes("cli") && (!owned || !versionAtLeast(owned, latest))))
+  ) {
+    plan.skipped.push({
+      host: "cli",
+      reason: plan.waits
+        ? waitsNote(release.newer, plan.waits)
+        : `${newerNote(release.newer)}; ${newerAdvice(release.newer)}`,
+      fix: RERUN,
+    });
     return;
   }
   const install = !reached;
