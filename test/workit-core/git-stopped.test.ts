@@ -80,9 +80,12 @@ test("Given a repository on which git itself crashes when it opens what each ref
   const cwd = repo();
   // The listing that opens each object, not the ones of names alone.
   const opensNone = (args: string[]) => !args.some((arg) => arg.includes("objecttype"));
-  killGit("SIGABRT", opensNone);
-  expect(defaultBase(cwd)).toBe("main");
-  restoreGit();
+  // The systems and builds differ in the signal of the same crash: macOS on arm64 gives SIGTRAP.
+  for (const signal of ["SIGABRT", "SIGSEGV", "SIGBUS", "SIGTRAP", "SIGILL", "SIGFPE"] as const) {
+    killGit(signal, opensNone);
+    expect(defaultBase(cwd)).toBe("main");
+    restoreGit();
+  }
   killGit("SIGTERM", opensNone);
   expect(() => defaultBase(cwd)).toThrow(GitStopped);
 });
