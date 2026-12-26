@@ -14,6 +14,7 @@
   "schema.decision": 1096,
   "schema.worker": 1167,
   "schema.total": 4693,
+  "schema.opencode-secret": 539,
   "skill.workit-architecture": 3591,
   "skill.workit-architecture.refs": 5362,
   "skill.workit-bdd": 2982,

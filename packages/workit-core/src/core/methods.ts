@@ -7,7 +7,7 @@ export const FEEDBACK_LINE = "Workit friction: offer `workit feedback` once per 
 
 /** OpenCode's tool says it in its own description. The person has 100 s, since Claude Code stops a command after 120. */
 const SECRET_LINE =
-  "Password, token or code: never in chat; `workit secret run --name … --why … -- <cmd>` (100 s to type).";
+  "Password, token, code: never in chat; `workit secret run --name … --why … [--env V] -- <cmd>` (100 s).";
 
 /** What waits for the user is said once; Workit keeps it (docs/specs/say-once.md). */
 const NEEDS_ONCE = `- When something new waits for the user, end the answer with a list titled exactly

@@ -365,7 +365,7 @@ test("Given a SessionStart in a workspace with models.roles, When the contract r
     // Only Claude Code and Codex have no tool of their own for it.
     for (const host of ["codex_cli", "claude_code"])
       expect(invariantBootstrap({ cwd, host }), host).toStartWith(
-        `${invariantBootstrap()}\nPassword, token or code: never in chat; \`workit secret run `,
+        `${invariantBootstrap()}\nPassword, token, code: never in chat; \`workit secret run `,
       );
     writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ secretField: "off" }));
     expect(invariantBootstrap({ cwd, host: "codex_cli" })).toBe(invariantBootstrap());

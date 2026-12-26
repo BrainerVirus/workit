@@ -24,13 +24,13 @@ import { object, SECRET_RPC, text } from "../secret-rpc";
 export const SECRET_TOOL = {
   name: "workit_secret",
   description:
-    "Run one command that needs a password, token or login code: the user types it into a hidden field, you get the masked output. Never ask for one in chat.",
+    "Call this when a command needs a password, token or login code: it opens a hidden field for the user, then runs the command with it. Never ask in chat.",
   input: object(
     {
-      name: { ...text, description: "What to type, e.g. npm login code" },
+      name: { ...text, description: "e.g. npm login code" },
       why: text,
-      command: { ...text, description: "Reads the value from stdin" },
-      env: { ...text, description: "Variable to pass it in instead of stdin" },
+      command: { ...text, description: "Gets the value on stdin" },
+      env: { ...text, description: "or in this variable" },
       workdir: text,
     },
     ["name", "why", "command"],
