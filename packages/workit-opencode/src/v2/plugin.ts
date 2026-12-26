@@ -296,8 +296,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       lifecycle.workerCancelled(named);
     return result;
   };
+  const shellWorkdirs: ShellWorkdirs = new Map();
   // An older host has no RPC, so no window could answer: no tool either.
-  const secret = await createSecret(ctx, root).catch(() => null);
+  const secret = await createSecret(ctx, root, shellWorkdirs).catch(() => null);
   await ctx.tool.transform((editor) => {
     if (secret)
       editor.add({
@@ -409,7 +410,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     }
   });
   const stopRoleAgents = await installRoleAgents(root, (ctx as Partial<Context>).agent);
-  const shellWorkdirs: ShellWorkdirs = new Map();
   const pendingShells: PendingShells = new Map();
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();

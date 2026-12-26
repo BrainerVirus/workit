@@ -22,7 +22,13 @@ import os from "node:os";
 import path from "node:path";
 
 /** One rule: its pattern (`npx jest:*`, `*`, `` for a bare tool rule). */
-export type Rules = { deny: string[]; allow: string[] };
+export type Rules = {
+  /** What the host denies or asks about. */
+  deny: string[];
+  allow: string[];
+  /** Of `deny`, what it never runs (Claude Code and Codex). */
+  forbidden?: string[];
+};
 /** Rules read from the host, or `unreadable` when any source could not be read for sure. */
 export type RuleRead = Rules | "unreadable";
 
@@ -136,7 +142,9 @@ export function claudeRules(cwd: string, env: NodeJS.ProcessEnv = process.env): 
         for (const entry of list) {
           if (typeof entry !== "string") return "unreadable";
           const pattern = bashPattern(entry);
-          if (pattern !== null) bucket.push(pattern);
+          if (pattern === null) continue;
+          bucket.push(pattern);
+          if (key === "deny") (rules.forbidden ??= []).push(pattern);
         }
       }
     }
@@ -299,6 +307,7 @@ export function codexRules(cwd: string, env: NodeJS.ProcessEnv = process.env): R
           const rule = codexRule(part);
           if (!rule) return "unreadable";
           (rule.decision === "allow" ? rules.allow : rules.deny).push(rule.pattern);
+          if (rule.decision === "forbidden") (rules.forbidden ??= []).push(rule.pattern);
         }
       }
     }

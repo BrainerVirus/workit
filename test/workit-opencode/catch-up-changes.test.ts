@@ -2,6 +2,7 @@
 // server part tells that a turn ended or an open item changed, once for all that
 // comes together. The app's own word on a session stays "busy" while a subagent runs.
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { SECRET_RPC } from "@/packages/workit-opencode/src/secret-rpc";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -112,7 +113,7 @@ test("Given a lead whose helpers still run, When its own turn ends with a new qu
     },
   );
   ends.push(host.stop);
-  expect(rpc).toEqual([PANEL_RPC]);
+  expect(rpc).toEqual([SECRET_RPC, PANEL_RPC]);
   const time = { created: Date.now(), updated: Date.now(), busy: Date.now() };
   host.state.children = [{ id: "ses_helper", agent: "general", title: "made-up", time }];
   host.state.stored = [

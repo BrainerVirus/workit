@@ -33,6 +33,8 @@ export type HookEvent =
       dialect?: "posix" | "powershell";
       /** The host's whole tool input, where a rewrite must hand it back (Claude Code). */
       toolInput?: Record<string, unknown>;
+      /** It is what a `workit secret run` would run: only judged, never rewritten or recorded. */
+      inSecret?: boolean;
     }
   /** A pre-tool gate for a non-shell tool. Host permission policy owns these. */
   | {

@@ -3,7 +3,7 @@
 // on PreToolUse (the ask) and PostToolUse (the grant); other light commands
 // stay on the fast path.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -129,4 +129,15 @@ test("Given a session or token global before the verb, When the launcher classif
     env,
   );
   expect((plain.json as Output).hookSpecificOutput?.permissionDecision).toBe("ask");
+}, 60_000);
+
+test("Given a workit secret run whose command is denied, When the launcher sees it, Then the runtime judges that command", () => {
+  mkdirSync(path.join(repo, ".git", "workit"), { recursive: true });
+  const run = (command: string) =>
+    (runHook(PLUGIN_DIR, payload("PreToolUse", command), env).json as Output).hookSpecificOutput
+      ?.permissionDecision;
+  const ask = 'workit secret run --name "a code" --why "it asks" --';
+  expect(run(`${ask} npm publish`)).toBeUndefined();
+  // No git, gh or write is named, so only the word itself brings it to the runtime.
+  expect(run(`${ask} npm publish "$TAG"`)).toBe("deny");
 }, 60_000);

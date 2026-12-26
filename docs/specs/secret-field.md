@@ -40,7 +40,7 @@ As in the [threat model](threat-model.md), the agent errs and is not an adversar
 | The output names many guesses, and the masked one is the value | A code of 6 digits can be found so by a command that prints them all; the cut to 8,000 characters makes it harder | not guaranteed, not an error that an agent makes |
 | A changed command | It is a new question | guaranteed |
 | A script that the command names changes after the question | The person saw its name, not its text | not guaranteed |
-| The host's rules and Workit's own guards | On OpenCode the command is judged as one of the shell tool: a deny opens no field, an ask comes first (seen) | guaranteed on OpenCode; **to build** for the CLI verb, whose command `raw-git.ts` does not read yet |
+| The host's rules and Workit's own guards | The command is judged as a shell command of its own before a field opens: branch and raw-git rules, the write gates, a helper's worktree, and what a script, a pipe or a redirect in it does. [Below](#which-commands-are-asked-for) | guaranteed as far as for a shell command |
 | Decline, Escape, no answer | The command does not run. The agent reads that it must not ask in the chat | guaranteed (seen) |
 | The turn is stopped | The field closes (seen). A running command gets a SIGTERM with all it started (in a unit test) | guaranteed, but for a program that ignores the signal; on Windows only the shell itself is ended |
 | `workit away` | No question opens; the agent reads that nobody is there | guaranteed (seen for the verb) |
@@ -56,6 +56,16 @@ As in the [threat model](threat-model.md), the agent errs and is not an adversar
 | Saved by the browser, or read by one of its extensions | The field is `type="password"` with `autocomplete="off"`; browsers may offer to save it all the same, and an extension that reads all pages reads this one | not guaranteed; the reason to prefer the host's own field |
 | SSH, a container, no display | No field: the agent is told so, and to give the person the command for their own terminal (seen) | guaranteed: it never falls back to the chat |
 | A remote OpenCode server | The value goes from the window to that server on the connection that the window has. Without TLS or a tunnel it is readable on the way | **to decide**: refuse when the server is not on this machine |
+
+## Which commands are asked for
+
+One that the agent could not run as a shell command opens no field either (`hooks/secret-guard.ts`).
+
+- **OpenCode, the tool.** The host's permission rules and Workit's guards see the command under the action `shell`: a deny ends it, an ask comes before the field. The CLI verb is refused there and names the tool.
+- **Claude Code and Codex, the verb.** The hook takes out the command after `--` and judges it as a call of its own, in the folder of `--cwd`. So that the judged text is the one that runs, the call has to be plain: no chain, no wrapper, no `cd` before it, no `$NAME`. A redirect or a last `| tail` of the whole call is fine, since the output is masked by then. A pipe that belongs to the command goes in quotes: `-- 'a | b'`.
+- **The person's own deny rules** there (`permissions.deny` of Claude Code, `forbidden` of Codex) are read too, since the host sees only `workit secret run`. Settings that cannot be read count as a deny. Limit: a Codex rule with alternatives in its pattern is one that cannot be read.
+- `workit check`, `run` and `lock run` as the command are refused: they write the output into a log before it is masked. A heavy command runs without the lease.
+- The limits of the guards are those of a shell command: a script file is not read, nor is a command that hides its name on purpose.
 
 ## Where it is typed
 
@@ -141,4 +151,4 @@ Read at commit `865f3e1fb` of [pingdotgg/t3code](https://github.com/pingdotgg/t3
 
 ## Before it is released
 
-The CLI verb's command goes through the same guards as a shell command; words in Spanish and Portuguese; scrolling in the terminal; the contract's line with its bench; an entry in the ledger that a question was asked and how it ended, without the value; Windows and macOS; a screen reader; Claude Code Desktop and Codex Desktop.
+Words in Spanish and Portuguese; scrolling in the terminal; the contract's line with its bench; an entry in the ledger that a question was asked and how it ended, without the value; Windows and macOS; a screen reader; Claude Code Desktop and Codex Desktop.

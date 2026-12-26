@@ -5,6 +5,7 @@ import path from "node:path";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
 import { hostSessionFromEnv } from "@workit-dev/core/src/host-session";
 import { openInBrowser } from "@workit-dev/core/src/secret/browser";
+import { commandOf } from "@workit-dev/core/src/secret/command";
 import { openSecretPage, type SecretPage } from "@workit-dev/core/src/secret/page";
 import { createSecretQuestions, NOT_RUN } from "@workit-dev/core/src/secret/questions";
 import { refusal, runWithSecret } from "@workit-dev/core/src/secret/run";
@@ -28,7 +29,7 @@ const parse = (argv: readonly string[]): Asked | null => {
     given[argv[at].slice(2)] = argv[at + 1];
   }
   const { name, why, env } = given;
-  return name && why ? { name, why, env, command: argv.slice(end + 1).join(" ") } : null;
+  return name && why ? { name, why, env, command: commandOf(argv.slice(end + 1)) } : null;
 };
 
 export async function run(argv: string[], io: Io): Promise<number> {

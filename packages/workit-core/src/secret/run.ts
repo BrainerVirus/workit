@@ -3,6 +3,7 @@
 // environment variable: never as an argument and never in a file. What the
 // command prints is masked as a whole, after it ended, before anyone reads it.
 import { spawn } from "node:child_process";
+import { commandLines, workitCheckTail } from "../hooks/raw-git";
 
 const MASK = "[SECRET]";
 /** A shorter value stands in any text by chance, so its mask would say what it is: no output then. */
@@ -31,6 +32,15 @@ const NAME_LENGTH = 60;
 const WHY_LENGTH = 200;
 const COMMAND_LENGTH = 4_000;
 
+/** `workit check -- …`, `run` and `lock run` keep what a command prints. */
+const keepsOutput = (command: string): boolean => {
+  try {
+    return commandLines(command).some((words) => workitCheckTail(words) !== null);
+  } catch {
+    return false;
+  }
+};
+
 export type SecretAsk = Pick<SecretCommand, "command" | "env"> & { name: string; why: string };
 
 /** Why this cannot be asked, or null. */
@@ -43,6 +53,8 @@ export const refusal = ({ name, why, command, env }: SecretAsk): string | null =
     if (!text.trim() || text.length > most || /[\n\t]/u.test(text) || UNSEEN.test(text))
       return `${field} has to be one line of 1 to ${most} plain characters`;
   if (!command.trim()) return "name the command that needs the value";
+  if (keepsOutput(command))
+    return "workit check, run and lock run write the output into a log before it is masked: name the command itself";
   if (UNSEEN.test(command)) return "the command has characters that the person cannot see";
   if (command.length > COMMAND_LENGTH)
     return "the command is too long to read: put it into a script, and name that";

@@ -4,6 +4,7 @@
 // The value comes from the window by RPC and stays in this process's memory.
 // Events carry an id alone: every client and every plugin gets those.
 import { homedir } from "node:os";
+import path from "node:path";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
 import { openInBrowser } from "@workit-dev/core/src/secret/browser";
@@ -27,6 +28,7 @@ export const SECRET_TOOL = {
       why: text,
       command: { ...text, description: "Reads the value from stdin" },
       env: { ...text, description: "Variable to pass it in instead of stdin" },
+      workdir: text,
     },
     ["name", "why", "command"],
   ),
@@ -57,7 +59,7 @@ const wordsOf = ({ name, why, asker, command, cwd, env }: SecretQuestion) => {
   };
 };
 
-type Input = { name: string; why: string; command: string; env?: string };
+type Input = { name: string; why: string; command: string; env?: string; workdir?: string };
 type Call = {
   sessionID: string;
   agent: string;
@@ -67,7 +69,12 @@ type Call = {
 };
 type Asker = { title?: string; parentID?: string };
 
-export const createSecret = async (ctx: Context, root: string) => {
+export const createSecret = async (
+  ctx: Context,
+  root: string,
+  /** Where the permission hook thinks that a session's command runs. */
+  workdirs: Map<string, string>,
+) => {
   const seconds = Number(process.env.WORKIT_SECRET_SECONDS);
   const questions = createSecretQuestions(
     seconds > 0 ? { ...SECRET_TIMES, answer: seconds * 1000 } : SECRET_TIMES,
@@ -87,12 +94,18 @@ export const createSecret = async (ctx: Context, root: string) => {
     const refused = refusal(input);
     if (refused) return `Not run: ${refused}.`;
     if (readAway()) return NOT_RUN.no_answer;
+    const { name, why, command, env, workdir } = input;
+    const cwd = path.resolve(root, workdir ?? ".");
     const question: SecretQuestion = {
-      ...input,
-      cwd: root,
+      name,
+      why,
+      command,
+      env,
+      cwd,
       // A title is the model's words too: one short line of it.
       asker: `${parentID ? "A helper" : "The agent"} of "${(title ?? call.sessionID).replace(/\s+/gu, " ").slice(0, 60)}" asks`,
     };
+    workdirs.set(call.sessionID, cwd);
     // The host's rules and Workit's own guards judge the command as they judge the shell tool's.
     await ctx.permission.assert({
       sessionID: call.sessionID,

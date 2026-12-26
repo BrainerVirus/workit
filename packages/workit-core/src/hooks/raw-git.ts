@@ -684,10 +684,15 @@ function literalInvocations(
  * (`bash -c '…'`, `flock f -c '…'`, `xargs`). The words after the prefixes,
  * outermost first. Throws ShellAnalysisError when it cannot be read.
  */
-export function commandLines(command: string, dialect: ShellDialect = "posix"): string[][] {
+export function commandLines(
+  command: string,
+  dialect: ShellDialect = "posix",
+  /** Read what `workit check -- …` runs too. */
+  checks = false,
+): string[][] {
   const lines: string[][] = [];
   try {
-    collectLines(command, dialect, 0, null, {}, (words) => lines.push(words));
+    collectLines(command, dialect, 0, null, {}, (words) => lines.push(words), checks);
   } catch (error) {
     throw error instanceof ShellAnalysisError
       ? error
