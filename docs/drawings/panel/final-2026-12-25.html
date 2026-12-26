@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en" data-theme="oc-2" data-mode="dark">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workit panel: motion</title>
+<link rel="stylesheet" href="themes.css">
+<style>
+@font-face { font-family: Inter; src: url(InterVariable.woff2) format("woff2"); font-weight: 100 900 }
+:root {
+  --t: 1; /* slow motion of the prototype */
+  --base: var(--v2-background-bg-base); --l1: var(--v2-background-bg-layer-01); --l2: var(--v2-background-bg-layer-02);
+  --text: var(--v2-text-text-base); --muted: var(--v2-text-text-muted); --faint: var(--v2-text-text-faint);
+  --icon: var(--v2-icon-icon-muted); --icon-faint: var(--v2-icon-icon-faint);
+  --hover: var(--v2-overlay-simple-overlay-hover); --press: var(--v2-overlay-simple-overlay-pressed);
+  --surface: var(--l1);
+  --ease: cubic-bezier(.22,.9,.24,1);
+  --lift: var(--v2-elevation-raised);
+}
+[data-mode=light] { --surface: var(--base) }
+/* The app draws its half-point lines as one device pixel; a browser at 1x drops them. */
+@media (max-resolution: 1.49dppx) { :root { --lift: 0 0 0 1px var(--v2-border-border-muted), 0 1px 2px rgb(0 0 0/.06) } }
+* { box-sizing: border-box; margin: 0 }
+html, body { height: 100% }
+body { background: var(--base); color: var(--text); font: 440 13px/16px Inter, system-ui, sans-serif; letter-spacing: -.04px; display: flex; flex-direction: column; -webkit-font-smoothing: antialiased; transition: background calc(.18s*var(--t)) }
+button { all: unset; box-sizing: border-box; cursor: default }
+button:focus-visible, .view:focus-visible { box-shadow: 0 0 0 1.5px var(--v2-border-border-focus) }
+
+/* The prototype's own controls: not a part of the design. */
+.lab { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 12px 16px; color: var(--faint); font-size: 12px }
+.lab button { padding: 4px 9px; border-radius: 6px; color: var(--muted) } .lab button:hover { background: var(--hover) }
+.lab button[aria-pressed=true] { background: var(--l2); color: var(--text) } .lab i { flex: 1 }
+
+.talk { flex: 1; width: 696px; max-width: calc(100vw - 48px); margin: 0 auto; display: flex; flex-direction: column; justify-content: flex-end; gap: 22px; padding-bottom: 26px; font-size: 14px; line-height: 22px; overflow: hidden }
+.me { align-self: flex-end; background: var(--l2); border-radius: 10px; padding: 8px 12px }
+.dock { width: 720px; max-width: calc(100vw - 24px); margin: 0 auto; padding-bottom: 20px }
+
+/* One surface: the bar at its foot is the tabs, and all that stays when it is small. */
+
+
+.views { position: absolute; inset: 0 0 40px; overflow: hidden }
+.view { position: absolute; left: 0; right: 0; bottom: 0; max-height: 264px; overflow-y: auto; padding: 6px 6px 4px; scrollbar-width: none; outline: 0 }
+
+.row { display: flex; gap: 10px; padding: 7px 8px; border-radius: 6px; position: relative; overflow: hidden; transition: height calc(.2s*var(--t)) var(--ease), padding calc(.2s*var(--t)) var(--ease), opacity calc(.12s*var(--t)) }
+.row:hover, .row:focus-within { background: var(--hover) }
+.row > svg, .row > .grid { flex: none; margin-top: 0 } .words { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.words small, .meta { font-size: 13px; color: var(--muted) } .words small { display: block; margin-top: 3px }
+.meta { flex: none; font-variant-numeric: tabular-nums; color: var(--faint) }
+.rest { color: var(--muted) }
+.pr { display: inline-flex; align-items: center; gap: 2px; margin: -2px -5px -2px 0; padding: 2px 5px; border-radius: 4px; color: var(--muted); text-decoration: none; cursor: pointer; font-variant-numeric: tabular-nums } .pr:hover, .pr:focus-visible { background: var(--hover); color: var(--v2-text-text-accent); outline: 0 }
+.side { display: flex; align-items: baseline; gap: 8px; flex: none; color: var(--faint); font-variant-numeric: tabular-nums }
+.acts { display: flex; gap: 4px; align-self: center; flex: none } .row .acts.later { opacity: 0; transition: opacity calc(.1s*var(--t)) } .row:hover .later, .row:focus-within .later { opacity: 1 }
+.btn { height: 24px; padding: 0 9px; border-radius: 6px; font-weight: 530; font-size: 12px; display: inline-flex; align-items: center; color: var(--muted) } .btn:hover { background: var(--hover); color: var(--text) } .btn:active { background: var(--press) }
+.btn.main { color: var(--text); background: var(--v2-background-bg-button-neutral); box-shadow: var(--v2-elevation-button-neutral) } .btn.main:hover { background: var(--l2) }
+.done .words { color: var(--faint) } .strike { background: linear-gradient(currentColor,currentColor) 0 52%/0 1px no-repeat } .done .strike { background-size: 100% 1px }
+.none { padding: 12px 10px 10px; color: var(--muted) }
+
+.bar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; display: flex; align-items: center; padding: 0 6px; transition: opacity calc(.1s*var(--t)) }
+.tabs { display: flex; position: relative; flex: none } .tab { position: relative; height: 28px; padding: 0 10px; border-radius: 6px; display: flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 530; white-space: nowrap; transition: color calc(.1s*var(--t)) } .tab:hover, .tab[aria-selected=true] { color: var(--text) }
+.tail { position: relative; flex: 1; min-width: 0; height: 28px } .away, .roll { position: absolute; top: 6px; transition: opacity calc(.12s*var(--t)) } .away { right: 6px; color: var(--faint); white-space: nowrap } .small .away, .wk:not(.small) .roll { opacity: 0; pointer-events: none }
+.ib { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; color: var(--icon) } .ib:hover { background: var(--hover); color: var(--v2-icon-icon-base) } .ib:active { background: var(--press) }
+.roll { left: 10px; right: 2px; height: 16px; overflow: hidden; color: var(--muted) } .roll.long { -webkit-mask: linear-gradient(90deg,#000 calc(100% - 16px),transparent); mask: linear-gradient(90deg,#000 calc(100% - 16px),transparent) } .roll.long.end { -webkit-mask: linear-gradient(90deg,transparent,#000 16px); mask: linear-gradient(90deg,transparent,#000 16px) }
+.small .views { opacity: 0; visibility: hidden } .views { transition: opacity calc(.1s*var(--t)) } .wk:not(.small) #pause { display: none } #min svg { transition: transform calc(.2s*var(--t)) var(--ease) } .small #min svg { transform: rotate(180deg) }
+
+.box { background: var(--surface); border-radius: 10px; box-shadow: var(--lift); padding: 12px; font-size: 14px; line-height: 20px; color: var(--faint); transition: background calc(.18s*var(--t)) }
+.box > div:last-child { display: flex; align-items: center; margin-top: 20px; font-size: 13px; color: var(--muted) } .send { margin-left: auto; width: 26px; height: 26px; border-radius: 6px; background: var(--v2-background-bg-icon-button-contrast); color: var(--v2-icon-icon-inverse); display: grid; place-items: center }
+.cards:not(:empty) { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px } .card { display: flex; align-items: center; gap: 8px; max-width: 330px; height: 30px; padding: 0 4px 0 10px; border-radius: 6px; background: var(--l2); color: var(--text); font-size: 13px; animation: card calc(.16s*var(--t)) var(--ease) } .card span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis } .card strong { font-weight: 530; flex: none } .card em { font-style: normal; color: var(--muted) } @keyframes card { from { opacity: 0; transform: translateY(-6px) } }
+
+.grid { width: 14px; height: 14px; display: grid; grid-template-columns: repeat(4,2px); gap: 2px; margin: 1px !important; color: var(--v2-icon-icon-base) } .grid i { width: 2px; height: 2px; background: currentColor; opacity: .25; animation: dot 1.6s infinite } @keyframes dot { 40% { opacity: 1 } }
+@media (max-width: 560px) { .away { display: none } .tab { padding: 0 7px } .roll { display: none } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important } .grid i { animation: none; opacity: .6 } }
+
+.slot { position: relative; margin-bottom: 8px }
+.wk { position: absolute; inset: 0; background: var(--surface); border-radius: 10px; box-shadow: var(--lift); overflow: hidden }
+.agents { align-self: flex-start; width: max-content; height: 34px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 10px; background: var(--surface); box-shadow: var(--lift) }
+.lit { position: absolute; top: 0; height: 28px; border-radius: 7px; background: var(--l2) } [data-mode=light] .lit { background: var(--l1); box-shadow: inset 0 0 0 .5px var(--v2-border-border-muted) }
+.tab { transition: color calc(.22s*var(--t)) }
+.num { position: relative; font-weight: 440; color: var(--faint); font-variant-numeric: tabular-nums; display: inline-block; overflow: hidden; height: 16px } .num:empty { display: none } .num span { display: block } .num .gone { position: absolute; inset: 0 }
+.roll { left: 4px; -webkit-mask: linear-gradient(90deg,transparent,#000 10px calc(100% - 18px),transparent); mask: linear-gradient(90deg,transparent,#000 10px calc(100% - 18px),transparent) }
+.roll span { position: absolute; left: 10px; top: 0; width: max-content; white-space: nowrap; will-change: transform, opacity }
+.row { transition: background calc(.12s*var(--t)); will-change: transform }
+.ghost { position: absolute; left: 6px; right: 6px; pointer-events: none }
+.fresh { position: absolute; inset: 0; border-radius: 6px; background: var(--hover); pointer-events: none }
+.sign { flex: none; width: 16px; height: 16px; display: grid; place-items: center } .sign > * { grid-area: 1/1 }
+.sub { position: relative; display: block; margin-top: 3px; color: var(--muted); font-size: 13px } .sub .gone { position: absolute; left: 0; top: 0; white-space: nowrap }
+.acts { min-width: 118px; justify-content: flex-end }
+.disc { fill: none; stroke: currentColor; stroke-width: 4; stroke-dasharray: 12.6; stroke-dashoffset: 12.6; transform: rotate(-90deg); transform-origin: 8px 8px }
+.strike { background-size: 0 1px } .is-agreed .words { color: var(--faint) } .words { transition: color calc(.3s*var(--t)) }
+.lab b { font-weight: 530; color: var(--muted); margin-right: 2px } .lab .do { box-shadow: inset 0 0 0 1px var(--v2-border-border-muted); color: var(--text) }
+.send { cursor: default } .send[disabled] { opacity: .45 }
+.words { position: relative } .strike { display: block; width: fit-content; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.more .strike, .more .sub { margin-right: 84px; max-width: calc(100% - 84px) } .whole .strike { display: inline; white-space: normal } .whole .sub { white-space: normal } .whole .words { padding-right: 84px } .whole .strike, .whole .sub { margin-right: 0; max-width: none }
+.all { position: absolute; right: 8px; top: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; line-height: 16px; color: var(--muted); cursor: pointer } .all:hover { color: var(--text) }
+.cards .card { display: flex; flex-direction: column; align-items: stretch; overflow: hidden; box-shadow: inset 0 0 0 .5px var(--v2-border-border-muted); gap: 5px; width: auto; max-width: 260px; min-width: 0; height: auto; padding: 8px 12px; border-radius: 6px; box-sizing: border-box }
+.cards .card b { display: block; min-width: 0; font-size: 12px; line-height: 16px; font-weight: 530; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.cards .card small { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden } .card small svg { flex: none }
+.opens { cursor: pointer } .opens .side { align-self: flex-start; align-items: center; height: 16px } .opens:hover { background: var(--hover) } .go { color: var(--icon-faint); transition: transform .18s, color .18s } .opens:hover .go { color: var(--icon); transform: translateX(2px) }
+.back { align-self: flex-start; padding: 0; border: 0; background: none; font: inherit; color: var(--muted); cursor: pointer } .back:hover { color: var(--text) }
+</style>
+<body>
+<div class="lab" id="lab1"></div><div class="lab" id="lab2" style="padding-top:0"></div>
+<div class="talk"><div>The import is repaired, and the chart is in review.</div><div class="me">I'm back</div><div>Welcome back. The installer tests are still running, I go on with the review.</div></div>
+<div class="dock">
+  <div class="agents" id="agents"><span class="grid"></span><span id="agentsText">2 subagents</span></div>
+  <div class="slot" id="slot"><section class="wk" id="wk" aria-label="What happened while you were away">
+    <div class="views" id="views"></div>
+    <div class="bar"><div class="tabs" role="tablist" id="tabs"><span class="lit" id="lit"></span></div><div class="tail"><span class="away" id="away">1 h 40 min away</span><div class="roll" id="roll"></div></div><button class="ib" id="pause" aria-label="Pause"></button>
+    <button class="ib" id="min" aria-label="Make small"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg></button></div>
+  </section></div>
+  <div class="box"><div class="cards" id="cards"></div><div>Ask anything, / for commands, @ for context…</div><div>Build<button class="send" id="send" aria-label="Send"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M7 11.5v-9M3.5 6 7 2.5 10.5 6"/></svg></button></div></div>
+</div>
+<script src="final-2026-12-25.js"></script>
+</body></html>

@@ -1,0 +1,32 @@
+<!doctype html><html lang="en" data-theme="oc-2" data-mode="dark"><meta charset="utf-8"><title>Workit panel: rows at 560</title><link rel="stylesheet" href="themes.css"><style>
+@font-face{font-family:Inter;src:url(InterVariable.woff2) format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}
+html{--base:var(--v2-background-bg-base);--l1:var(--v2-background-bg-layer-01);--text:var(--v2-text-text-base);--muted:var(--v2-text-text-muted);--faint:var(--v2-text-text-faint)}
+body{font:13px/18px Inter,sans-serif;background:var(--base);color:var(--text);padding:20px;width:600px}
+h3{font-size:13px;font-weight:600;margin:0 0 8px 2px;color:var(--text)}h3 span{font-weight:400;color:var(--muted)}
+.p{width:560px;border-radius:10px;background:var(--l1);box-shadow:var(--v2-elevation-raised);padding:6px 6px 0;margin-bottom:22px}
+.r{display:flex;align-items:flex-start;padding:8px 10px;border-radius:7px}.s{flex:none;width:14px;height:14px;margin-top:2px;border:1.2px solid var(--muted);border-radius:50%}
+.w{flex:1;min-width:0;margin:0 18px 0 10px}b,i{display:block;font-style:normal}b{font-weight:530}
+.k{flex:none;width:76px;height:26px;line-height:26px;text-align:center;border-radius:6px;font-weight:530;font-size:12.5px;background:var(--v2-background-bg-button-neutral);box-shadow:var(--v2-elevation-button-neutral);margin-top:-4px}
+.l{flex:none;width:34px;margin-left:16px;text-align:right;color:var(--muted);font-weight:500;font-size:12.5px}.l.h{color:var(--text);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+.none{flex:none;width:76px}
+.m{display:inline-block;margin-top:3px;font-size:12px;color:var(--muted)}
+.bar{display:flex;gap:4px;align-items:center;height:42px;color:var(--muted);font-weight:530}.bar span{padding:5px 10px;border-radius:7px}.bar span:first-child{background:var(--v2-background-bg-button-neutral);color:var(--text)}
+/* today */
+.t b,.t i{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.t .w{flex:none;width:258px;margin-right:85px}.t i{color:var(--muted)}.t .k{width:96px}.t .l{width:80px;margin-left:8px;height:26px;line-height:26px;margin-top:-4px;padding-right:6px;border-radius:6px}.t .l.h{background:var(--v2-overlay-simple-overlay-hover);text-decoration:none}
+/* A */
+.a i{color:var(--text);opacity:.82;margin-top:2px}.a i em{font-style:normal;color:var(--muted)}
+.a .two{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.a .maybe b{font-weight:440}.a .maybe i{color:var(--muted);opacity:1}
+/* B */
+.b .cut b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.b i{margin-top:2px;opacity:.82}.b i em{font-style:normal;color:var(--muted)}.b .c{flex:none;width:14px;margin-left:14px;color:var(--muted);text-align:center}
+</style><body><script>
+const Q=[["Enable the panel when OpenCode asks. If it stays empty, restart OpenCode.","do it first, so you see everything from today"],["On the MacBook, run workit upgrade in a terminal.","whenever you’re next on it; nothing here depends on it"],["Which color for the chart: blue or green? Green is the color of the brand. Blue is easier to tell apart for people who do not see red and green well, and it still reads well when somebody prints the page in black and white","blue, it reads well in light and dark"]];
+const bar=`<div class="bar"><span>Needs you&nbsp; 4</span><span>Now&nbsp; 2</span><span>What’s new&nbsp; 13</span></div>`;
+const G=["If you answer “Not now”, the field opens in the browser instead.","Maybe not a question for you"];
+const today=Q.map(([q,r],n)=>`<div class="r"><span class="s"></span><div class="w"><b>${q}</b><i>${r}</i><span class="m">Show more</span></div><span class="k">Agree</span><span class="l ${n==1?"h":""}">Reply</span></div>`).join("");
+const A=Q.map(([q,r],n)=>`<div class="r"><span class="s"></span><div class="w"><b class="two">${q}</b><i><em>Recommended:</em> ${r}</i>${n==2?`<span class="m">Show more</span>`:""}</div><span class="k">Agree</span><span class="l ${n==1?"h":""}">Reply</span></div>`).join("")+`<div class="r maybe"><span class="s"></span><div class="w"><b>${G[0]}</b><i>${G[1]}</i></div><span class="none"></span><span class="l">Reply</span></div>`;
+const B=Q.map(([q,r],n)=>`<div class="r ${n==1?"":"cut"}"><span class="s"></span><div class="w"><b>${q}</b>${n==1?`<i><em>Recommended:</em> ${r}</i>`:""}</div><span class="k">Agree</span><span class="l ${n==1?"h":""}">Reply</span><span class="c">${n==1?"⌃":"⌄"}</span></div>`).join("")+`<div class="r cut"><span class="s"></span><div class="w"><b style="font-weight:440">${G[0]}</b></div><span class="none"></span><span class="l">Reply</span><span class="c">⌄</span></div>`;
+document.documentElement.dataset.mode=new URLSearchParams(location.search).get("mode")||"dark";
+document.body.innerHTML=`<h3>Now <span>(4.3.0, mouse over the second Reply)</span></h3><div class="p t">${today}${bar}</div><h3>A <span>everything readable at once, “Show more” only for very long texts</span></h3><div class="p a">${A}${bar}</div><h3>B <span>one line each, a click opens the row (second one is open)</span></h3><div class="p b">${B}${bar}</div>`;
+</script></body></html>

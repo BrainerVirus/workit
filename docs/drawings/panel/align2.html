@@ -1,0 +1,41 @@
+<!doctype html><html lang="en" data-theme="oc-2" data-mode="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Workit panel: the rows</title><link rel="stylesheet" href="themes.css"><style>
+@font-face{font-family:Inter;src:url(InterVariable.woff2) format("woff2");font-weight:100 900}
+*{box-sizing:border-box;margin:0}body{font:13px/16px Inter,sans-serif;background:#8a8a8a;padding:20px;display:grid;grid-template-columns:repeat(2,740px);gap:20px;justify-content:center}
+html{--base:var(--v2-background-bg-base);--l1:var(--v2-background-bg-layer-01);--text:var(--v2-text-text-base);--muted:var(--v2-text-text-muted);--faint:var(--v2-text-text-faint);background:var(--base);color:var(--text);}
+.c h3{font-size:13px;font-weight:600;margin-bottom:10px;color:var(--muted)}
+.p{border-radius:10px;background:var(--base);box-shadow:var(--v2-elevation-raised);padding:6px 6px 0}[data-mode=dark] .p{background:var(--l1)}
+.r{display:grid;align-items:center;column-gap:0;padding:7px 8px;border-radius:6px}.s{width:16px;height:16px;border:1px solid var(--v2-icon-icon-faint);border-radius:50%;align-self:start}
+.w{min-width:0;margin-left:10px}.old .w{margin-left:0}.more:not(:empty){margin-left:16px}.old .more:not(:empty){margin-left:0}.w b,.w i{display:block;font-weight:440;font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.w i{color:var(--muted);margin-top:3px}.w b.m{color:var(--muted)}
+.b.k{color:var(--text);background:var(--v2-background-bg-button-neutral);box-shadow:var(--v2-elevation-button-neutral)}
+
+body{grid-template-columns:740px;background:var(--v2-background-bg-base);color:var(--v2-text-text-base)}
+.tools{width:740px;display:flex;gap:8px;color:var(--v2-text-text-muted);align-items:center}.tools button{font:inherit;color:inherit;background:none;border:0;box-shadow:inset 0 0 0 1px var(--v2-border-border-muted);border-radius:7px;padding:5px 10px;cursor:pointer}
+.r{align-items:start;column-gap:0;transition:background .12s}
+.n{grid-template-columns:16px minmax(0,1fr) 56px 84px 64px;column-gap:0}.n.sub{padding-left:34px}
+.w{margin-left:10px;padding-right:28px}.w b,.w i{white-space:normal;overflow:visible;text-overflow:clip}
+.fold{overflow:hidden}.cut b,.cut i{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more{display:block;margin-top:5px;padding:0;border:0;background:none;font:inherit;font-size:12px;color:var(--faint);cursor:pointer}.more:hover{color:var(--text)}
+.time{text-align:right;color:var(--faint);font-variant-numeric:tabular-nums;padding-right:16px;line-height:24px;margin-top:-4px}
+.b{border:0;font-family:inherit;cursor:pointer;margin-top:-4px;background:none;transition:color .15s,background .15s,box-shadow .15s}.b.k{width:84px}.b:not(.k){justify-content:end;padding-right:0}
+.sub .w b{color:var(--muted)}.sub .w i{color:var(--faint)}.sub .b.k{background:none;box-shadow:none;color:var(--muted)}
+.sub:hover,.sub:focus-within,.top:hover{background:var(--v2-overlay-simple-overlay-hover)}.sub:hover .w b,.sub:focus-within .w b{color:var(--text)}.sub:hover .b.k,.sub:focus-within .b.k{color:var(--text);background:var(--v2-background-bg-button-neutral);box-shadow:var(--v2-elevation-button-neutral)}
+
+.b{height:24px;line-height:24px;border-radius:6px;font-weight:530;font-size:12px;display:grid;place-items:center;color:var(--muted);padding:0;margin-top:-4px}
+.top .b.k{color:var(--text);background:var(--v2-background-bg-button-neutral);box-shadow:var(--v2-elevation-button-neutral)}
+.b:not(.k){justify-content:end}.b:not(.k):hover{color:var(--text)}
+.more:not(:empty){margin-left:0;margin-top:5px}
+.bar{display:flex;gap:6px;align-items:center;height:42px;color:var(--muted);font-weight:530}.bar span{padding:6px 10px;border-radius:7px}.bar span:first-child{background:var(--l1);color:var(--text)}[data-mode=dark] .bar span:first-child{background:var(--v2-background-bg-layer-02)}.bar u{text-decoration:none;color:var(--faint);font-weight:440;margin-left:5px}
+</style><body><script>
+const Q=[["Which color for the chart: blue or green? The green one is the color of the brand, and the blue one is easier to tell apart for people who do not see red and green well","blue, it reads well in light and dark, and the brand color stays in the title and in the buttons, so nobody misses it"],["Should the export keep the old column names?","Yes, other tools read them"]];
+const E=[["Which font for the report?","Inter","14:37"],["Which port for the preview? The old one is taken on some computers, and the new one has to be open in the firewall of the office too","4173, it is free on all of them","14:37"],["Release 2.4.0 once the installer fix is in?","yes, today","13:17"]];
+const row=(t,s,a,b,sub,time)=>`<div class="r n ${sub?"sub":"top"}"><span class="s"></span><div class="w"><div class="fold cut"><b>${t}</b><i>${s}</i></div></div><span class="time">${time||""}</span><button class="b k">${a}</button><button class="b">${b}</button></div>`;
+const q=new URLSearchParams(location.search),root=document.documentElement;
+document.body.innerHTML=`<div class="tools"><button data-m="light">Light</button><button data-m="dark">Dark</button><span>Click “Show more”, and move over the earlier questions.</span></div><div class="p">${Q.map(([t,s])=>row(t,s,"Agree","Reply")).join("")}<div class="r" style="grid-template-columns:16px 1fr 16px"><span class="s"></span><div class="w"><b style="color:var(--muted)">3 earlier questions, not asked again</b></div><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.2" style="color:var(--muted)"><path d="m4.5 9.5 3.5-3.5 3.5 3.5"/></svg></div>${E.map(([t,s,h])=>row(t,s,"Still open","Done",1,h)).join("")}<div class="bar"><span>Needs you<u>2</u></span><span>Now<u>1</u></span><span>What’s new</span></div></div>`;
+const EASE="cubic-bezier(.22,.9,.24,1)";
+for(const f of document.querySelectorAll(".fold")){if(![...f.children].some((c)=>c.scrollWidth>c.clientWidth+1))continue;const m=document.createElement("button");m.className="more";m.textContent="Show more";m.ariaExpanded="false";f.after(m);
+ m.onclick=()=>{const from=f.offsetHeight,open=m.ariaExpanded!=="true";f.getAnimations().forEach((a)=>a.cancel());if(open){f.classList.remove("cut");f.animate([{height:from+"px"},{height:f.scrollHeight+"px"}],{duration:320,easing:EASE});}
+  else{f.classList.add("cut");const to=f.offsetHeight;f.classList.remove("cut");f.animate([{height:from+"px"},{height:to+"px"}],{duration:280,easing:EASE}).finished.then(()=>f.classList.add("cut"),()=>{});}
+  m.ariaExpanded=String(open);m.textContent=open?"Show less":"Show more";};}
+const mode=(m)=>{root.dataset.mode=m};mode(q.get("mode")||"light");document.querySelectorAll("[data-m]").forEach((b)=>b.onclick=()=>mode(b.dataset.m));
+if(q.has("open"))document.querySelectorAll(".more")[0].click();
+</script></body></html>
