@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Native Google Antigravity (`agy`) and T3 Code plugin (`@workit-dev/antigravity`) with protojson lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), bundled `workit` MCP server, all 13 `workit-*` skills, T3 Code `statev2.sqlite` lineage and active-subagent awareness, automatic linking into isolated T3 Code provider plugin directories via `workit install --hosts=antigravity`, and `workit sessions continue-in --host antigravity`
 
+## [4.3.1] - 2026-12-26
+
 ### Fixed
 
 - A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed, on Windows too. In Claude Code, a helper that you stop yourself leaves when the agent's next turn ends, on macOS and Windows after up to 30 minutes (#1425)
@@ -2592,7 +2594,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.1...HEAD
+[4.3.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...workit-dev-v4.3.1
 [4.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...workit-dev-v4.3.0
 [4.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...workit-dev-v4.2.0
 [4.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...workit-dev-v4.1.0
