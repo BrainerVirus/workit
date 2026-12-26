@@ -43,7 +43,7 @@ export const fakeHost = async (
   lead: string,
   model: Record<string, unknown>,
   /** What the server knows when the plugin starts. */
-  known: { stored?: Stored[]; time?: Child["time"] } = {},
+  { rpc, ...known }: { stored?: Stored[]; time?: Child["time"]; rpc?: object } = {},
 ) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
@@ -102,6 +102,7 @@ export const fakeHost = async (
   });
   const stop = await definition.setup({
     location: { directory: root },
+    ...(rpc ? { rpc } : {}),
     session: {
       get: async ({ sessionID }: { sessionID: string }) => session(sessionID),
       list: async ({ parentID }: { parentID?: string }) => ({
@@ -164,6 +165,13 @@ export const fakeHost = async (
   });
   return {
     state,
+    /** A call of one of the plugin's tools by the agent. */
+    tool: async (name: string, input: unknown): Promise<any> => {
+      const { execute } = commands.get(name) as unknown as {
+        execute: (input: unknown, tool: object) => Promise<{ content: string }>;
+      };
+      return JSON.parse((await execute(input, { sessionID: lead })).content);
+    },
     stop: typeof stop === "function" ? stop : () => {},
     /** One event of the host's stream, and time for what it starts to settle. */
     emit: async (type: string, data: unknown = {}) => {

@@ -24,7 +24,7 @@ test(
     expect(manifest.exports["./gui-experimental"]).toBe("./gui-experimental/plugin.toml");
     const part = listTarball(tarball).filter((entry) => entry.startsWith("gui-experimental/"));
     expect(part.toSorted()).toEqual([
-      "gui-experimental/icons/run.svg",
+      "gui-experimental/icons/go.svg",
       "gui-experimental/init.js",
       "gui-experimental/plugin.toml",
     ]);

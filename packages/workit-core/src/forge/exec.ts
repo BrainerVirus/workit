@@ -10,6 +10,7 @@ import type { ForgeKind } from "../git/rev";
 import { writeRefusal, type SecretRefusal } from "./outgoing";
 import { redactText } from "./redact";
 import { failure, type ForgeResult } from "./types";
+import { noteChange } from "../git/run";
 
 export type CliBin = "gh" | "glab";
 
@@ -314,7 +315,10 @@ export function runLimited(
   let run = runner(bin, args, options);
   for (let attempts = 2; ; attempts += 1) {
     const wait = nextWait(run);
-    if (wait === null || (run.remainingMs !== undefined && wait >= run.remainingMs)) return run;
+    if (wait === null || (run.remainingMs !== undefined && wait >= run.remainingMs)) {
+      if (mutates && run.status === 0) noteChange(`${bin} ${args[0] ?? ""}`.trim());
+      return run;
+    }
     rateLimitDeps.sleep(wait);
     const next = runner(bin, args, options);
     // Out of time before it was sent: the forge's own answer says more.

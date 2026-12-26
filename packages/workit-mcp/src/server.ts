@@ -28,6 +28,7 @@ import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hook
 import { redactSecrets } from "@workit-dev/core/src/core/logger";
 import { readExternalContext } from "@workit-dev/core/src/core/context-read";
 import { isSessionTool, runSessionTool, SESSION_TOOLS } from "./sessions";
+import { GitStopped } from "@workit-dev/core/src/git/run";
 
 export type McpHost = Extract<Host, "codex_cli" | "codex_desktop">;
 export type NativeContextProvider = { current(): Promise<OperationContext> };
@@ -182,6 +183,17 @@ const thrownResult = (tool: string, error: unknown, workspaceRoot?: string): Cal
       workspaceRoot,
     );
   }
+  if (error instanceof GitStopped)
+    return resultForClient(
+      {
+        ok: false,
+        schemaVersion: 1,
+        code: "busy",
+        error: `${error.message}; call it again`,
+        details: {},
+      },
+      workspaceRoot,
+    );
   const result = {
     ok: false as const,
     schemaVersion: 1 as const,

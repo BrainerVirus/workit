@@ -17,10 +17,10 @@
 // - The base is fetched from the base remote first (as `--fill` does); one
 //   that still cannot be compared blocks with its own reason and a fetch fix,
 //   since an unchecked PR is exactly the forgotten entry the gate exists for.
-import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { GIT_TIMEOUTS, fetchRefs, mergeBase, pushRemoteName, resolveRef } from "../git/rev";
+import { fetchRefs, mergeBase, pushRemoteName, resolveRef } from "../git/rev";
 import { DEFAULT_CHANGELOG_PATH, type ChangelogMode } from "./workspaces";
+import { askGit } from "../git/run";
 
 /** Conventional Commit types whose change no user sees: no entry needed. */
 const NON_USER_FACING_TYPES = ["chore", "test", "docs", "ci", "build", "style"] as const;
@@ -95,26 +95,16 @@ const applyCommand = (category: string, file: string): string =>
 
 /** `file` (repo-relative) at `rev`, or null when it is not in that commit. */
 const fileAt = (cwd: string, rev: string, file: string): string | null => {
-  const run = spawnSync("git", ["show", `${rev}:${file}`], {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return run.status === 0 ? run.stdout : null;
+  const run = askGit(cwd, ["show", `${rev}:${file}`]);
+  return run.ok ? run.stdout : null;
 };
 
 const CHANGELOG_NAME = /(?:^|\/)(?:changelog|changes|history)(?:\.md)?$/iu;
 
 /** Tracked changelog-like files other than the root one, for a hint to set `changelogPath`. */
 const candidatesAt = (cwd: string): string[] => {
-  const run = spawnSync("git", ["ls-files", "-z"], {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (run.status !== 0) return [];
+  const run = askGit(cwd, ["ls-files", "-z"]);
+  if (!run.ok) return [];
   return run.stdout
     .split("\0")
     .filter((file) => CHANGELOG_NAME.test(file) && file !== DEFAULT_CHANGELOG_PATH)
@@ -165,13 +155,8 @@ export function resolveForkPoint(cwd: string, base: string, baseRemote?: string)
 }
 
 const gitList = (cwd: string, args: string[]): string[] => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return run.status === 0 ? run.stdout.split("\0").filter(Boolean) : [];
+  const run = askGit(cwd, args);
+  return run.ok ? run.stdout.split("\0").filter(Boolean) : [];
 };
 
 /** The files the branch changed since `fork`, repo-relative. */

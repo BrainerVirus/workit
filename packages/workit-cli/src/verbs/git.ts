@@ -50,6 +50,7 @@ import { rebase } from "./git-rebase";
 import { merge } from "./git-merge";
 import { hold } from "./git-hold";
 import { liveHold } from "@workit-dev/core/src/ledger-queries";
+import { unlessStopped } from "@workit-dev/core/src/git/run";
 
 const BRANCH_USAGE =
   "workit git branch <name> | --kind feature|bugfix|release|hotfix --slug <s>  [--base <b>] [--track <t>] [--carry] [--json]";
@@ -75,7 +76,9 @@ function kindHint(cwd: string, kind: string): string {
   let kinds: string[] = [...BRANCH_KINDS];
   try {
     kinds = allowedKinds(branchPolicySnapshotFor(cwd).namePolicy.allowed);
-  } catch {}
+  } catch (error) {
+    unlessStopped(error);
+  }
   const spellable = kinds.filter((name) => (BRANCH_KINDS as readonly string[]).includes(name));
   if (spellable.length)
     return `did you mean --kind ${suggestBranchName(`${kind}/x`, spellable)?.split("/")[0]}?`;

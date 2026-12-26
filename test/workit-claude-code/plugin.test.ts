@@ -133,7 +133,7 @@ test("hooks.json registers the designed events through the exec-form launcher, n
   // runtime loads.
   expect(hooks.PostToolUse.map((group) => [group.matcher, group.hooks[0].if])).toEqual([
     ["Bash|PowerShell", undefined],
-    ["AskUserQuestion", undefined],
+    ["AskUserQuestion|TaskStop", undefined],
   ]);
 });
 

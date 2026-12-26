@@ -20,6 +20,8 @@ export type RunningItem = {
   name: string;
   branch: string | null;
   session: string | null;
+  /** The session of the helper that works on it, by its newest step there. */
+  helper?: string;
   since: string;
   /** The pid, the registry id or the worktree: what a command takes. */
   ref: string;

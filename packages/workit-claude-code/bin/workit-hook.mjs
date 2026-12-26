@@ -746,6 +746,9 @@ const fastAllow = (() => {
       staleUnannounced(value.session_id)
     )
       return false;
+    // A stopped shell is nobody's helper (hooks/helper-agents.ts).
+    if (value?.hook_event_name === "PostToolUse" && value.tool_name === "TaskStop")
+      return value.tool_response?.task_type !== "local_agent";
     if (value?.hook_event_name === "PostToolUse")
       return (
         typeof command === "string" && !/\bcommit\b/.test(command) && !WORKIT_APPROVE.test(command)

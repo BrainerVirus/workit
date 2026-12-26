@@ -69,15 +69,25 @@ import {
   recordQuestions,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
-import { agentFailed, agentGoesOn, agentSpawned } from "./helper-agents";
+import {
+  agentFailed,
+  agentGoesOn,
+  agentsAtWork,
+  agentsLeft,
+  agentsOnEnd,
+  agentSpawned,
+  agentStopped,
+} from "./helper-agents";
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
-import { endSession, reapAtStart } from "./teardown";
+import { endSession, isHostEnd, reapAtStart } from "./teardown";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
 import { workitAt } from "../core/person-command";
+import { HOOK_GIT_MS, judgeWithGit } from "./git-stopped";
+import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
 import { hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
@@ -225,7 +235,9 @@ const subagentStartText = (
   descriptor: HostDescriptor,
   event: SubagentStart,
 ): string => {
-  const text = roleStartText(input, descriptor, event);
+  const text =
+    whenAnswered(() => roleStartText(input, descriptor, event)) ??
+    "[workit diagnostic: git did not answer, so what this worker may do here and its session are not told]";
   return workitRole(descriptor, event.agentType) ? `${WORKER_ORDERS}\n${text}` : text;
 };
 
@@ -291,6 +303,13 @@ const PRE_TOOL = new Set<HookEventKind>(["shell.pre", "write.pre", "tool.pre"]);
  * for them.
  */
 export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
+  if (PRE_TOOL.has(input.event.kind))
+    return judgeWithGit(input, HOOK_GIT_MS, () => handled(input, deps));
+  // What needs git is left out: a hook that gates nothing ends with what it has.
+  return withGitBudget(HOOK_GIT_MS, () => whenAnswered(() => handled(input, deps)) ?? NONE).value;
+}
+
+function handled(input: HookInput, deps: HookDeps): HookDecision {
   const decision = decide(input, deps);
   if (deps.descriptor.transport === "hook-process") noteActivity(input, decision);
   if (
@@ -301,7 +320,11 @@ export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
   )
     return decision;
   const delta =
-    [standingDelta(input), takeProcNotice(input.session.id), awayNote(input)]
+    [
+      whenAnswered(() => standingDelta(input)),
+      takeProcNotice(input.session.id),
+      whenAnswered(() => awayNote(input)),
+    ]
       .filter(Boolean)
       .join("\n") || null;
   if (!delta) return decision;
@@ -326,7 +349,7 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
   if (!session.id || event.kind === "compact.pre" || event.kind === "compact.post") return;
   if (event.kind === "session.start") {
     if (event.source === "compact") return;
-    forgetActivity(process.env, session.id);
+    forgetActivity(process.env, session.id, agentsAtWork(session.id));
   }
   const busy =
     !RUN_OVER.has(event.kind) ||
@@ -358,6 +381,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
       reapAtStart(input.cwd);
+      // No agent outlives its host process, and its stamp goes below (noteActivity).
+      if (event.source !== "compact") agentsLeft(input, null);
       endOldWords();
       // This checkout's issued sessions are read from the host's state dir (#980).
       pinIssuedRegistry(input.cwd);
@@ -391,6 +416,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     }
     // The ended session's registered processes stop, detached (#328); nothing to answer.
     case "session.end":
+      agentsOnEnd(input, isHostEnd(input.host, event.reason));
       endSession({
         host: input.host,
         session: input.session.id,
@@ -417,11 +443,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           : turn;
       const decision = [
         promptNudge(input, event.prompt),
-        ruleHere(input),
+        whenAnswered(() => ruleHere(input)),
         asks,
         overview?.note ?? null,
-        awayNote(input),
-        leavingNote(input, typed),
+        whenAnswered(() => awayNote(input)),
+        whenAnswered(() => leavingNote(input, typed)),
       ].reduce(withContextLine, text ? { kind: "context", text } : NONE);
       const shown = overview?.text ?? (typed ? awayShown(input) : null);
       if (!shown) return decision;
@@ -708,6 +734,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "stop":
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       recordAnswerAsks(input, event.lastMessage);
+      if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       return usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))
         : NONE;
@@ -718,6 +745,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (event.lastMessage) usageLimitOnStop(input, event.agentId, event.lastMessage);
       if (event.isFailure && event.agentId)
         agentFailed(input, event.agentId, event.lastMessage ?? "");
+      if (event.isStopped && event.agentId) agentStopped(input, event.agentId);
       return NONE;
     case "prompt.submit":
       return NONE;

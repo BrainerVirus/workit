@@ -120,7 +120,7 @@
         ]
       },
       {
-        "matcher": "AskUserQuestion",
+        "matcher": "AskUserQuestion|TaskStop",
         "hooks": [
           {
             "type": "command",

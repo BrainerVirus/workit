@@ -23,39 +23,28 @@ import path from "node:path";
 import { configFilePath } from "../core/config";
 import { gitDirs } from "./facts";
 import { readHeadBranch, readHeadCommit } from "./refs-read";
+import {
+  askGit,
+  askGitBytes,
+  GIT_TIMEOUTS,
+  noteChange,
+  type GitAnswer,
+  type GitOptions,
+  unlessStopped,
+} from "./run";
 
 const MAX_BUFFER = 256 * 1024 * 1024;
 
-/** Default bounds (ms) for git subprocesses; every network helper takes an override. */
-export const GIT_TIMEOUTS = { local: 20_000, worktree: 120_000, network: 15_000 } as const;
+export { GIT_TIMEOUTS };
 
 type GitRun = { ok: boolean; stdout: string; stderr: string; timedOut: boolean };
 
-const git = (
-  cwd: string,
-  args: string[],
-  options: { env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number } = {},
-): GitRun => {
-  const result = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    env: options.env ?? process.env,
-    input: options.input,
-    maxBuffer: MAX_BUFFER,
-    timeout: options.timeoutMs ?? GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  });
-  const error: NodeJS.ErrnoException | undefined = result.error;
-  return {
-    ok: result.status === 0,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-    timedOut: error?.code === "ETIMEDOUT",
-  };
-};
+// Every read of this module: a stopped one throws GitStopped, so null means
+// that git answered and there is nothing.
+const git = (cwd: string, args: string[], options: GitOptions = {}): GitAnswer =>
+  askGit(cwd, args, { maxBuffer: MAX_BUFFER, ...options });
 
-const line = (run: GitRun): string | null => {
+const line = (run: GitAnswer): string | null => {
   if (!run.ok) return null;
   const value = run.stdout.trim();
   return value ? value : null;
@@ -136,6 +125,7 @@ const WATCHDOG_TIMEOUT_EXIT = 124;
 /** A network git call (push, fetch, ls-remote) under the process-group watchdog (see WATCHDOG). */
 export const gitNetwork = (cwd: string, args: string[], timeoutMs: number): GitRun => {
   const invocation = networkGitInvocation(cwd, args, timeoutMs);
+  if (args[0] === "push") noteChange("git push");
   const result = spawnSync(process.execPath, ["-e", WATCHDOG], {
     cwd,
     encoding: "utf8",
@@ -351,7 +341,8 @@ export function worktreeSignal(cwd: string, options: { timeoutMs?: number } = {}
       const info = fs.lstatSync(absolute, { bigint: true });
       stat = `${info.mode.toString(8)}:${info.size}:${info.mtimeNs}`;
       if (info.isDirectory()) stat += `:${headSha(absolute) ?? "-"}`;
-    } catch {
+    } catch (error) {
+      unlessStopped(error);
       // Deleted: the status code alone records it.
     }
     hash.update(`${entry.slice(0, 2)}\0${file}\0${stat}\0`);
@@ -726,15 +717,11 @@ export function readBlobs(cwd: string, ids: readonly string[]): Map<string, Buff
   const out = new Map<string, Buffer>();
   const wanted = [...new Set(ids)].filter((id) => /^[0-9a-f]{40,64}$/u.test(id));
   if (!wanted.length) return out;
-  const run = spawnSync("git", ["cat-file", "--batch"], {
-    cwd,
+  const run = askGitBytes(cwd, ["cat-file", "--batch"], {
     input: `${wanted.join("\n")}\n`,
     maxBuffer: MAX_BUFFER,
-    timeout: GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-    windowsHide: true,
   });
-  if (run.status !== 0 || !run.stdout) return null;
+  if (!run.ok) return null;
   const bytes = run.stdout;
   let at = 0;
   for (const id of wanted) {

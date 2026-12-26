@@ -19,7 +19,7 @@ units of ~100+ lines each. Coupled work stays with one owner. Workit never spawn
    slice is the default; `"fanIn": "integration"` only when the user wants one
    PR (`references/orchestration.md`).
 2. **Record standing orders** (`workit ledger standing add "<order>"`): every
-   user directive all workers share. Directives decay across resumes.
+   user directive all workers share, marked `[user]` when the words are the user's. Directives decay across resumes.
 3. **Make the worktrees**: `workit fanout worktree create <slice>…` (every host; `--name <plan.json>`
    registers the file) prints per slice its `WORKTREE:` line and the exact spawn, whose prompt points
    the worker at `workit fanout brief <slice> --name <plan>`. Never hand-edit it; change the plan or

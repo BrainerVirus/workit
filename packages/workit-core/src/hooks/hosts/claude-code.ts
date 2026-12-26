@@ -291,10 +291,25 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
             answers: isRecord(value.tool_response) ? value.tool_response.answers : null,
           },
         };
+      const response = isRecord(value.tool_response) ? value.tool_response : {};
+      // A subagent that is stopped has no hook of its own (live on 2.1.358).
+      if (value.tool_name === "TaskStop")
+        return response.task_type === "local_agent" && nonEmpty(response.task_id)
+          ? {
+              ok: true,
+              event: {
+                kind: "subagent.stop",
+                agentId: response.task_id,
+                agentType: null,
+                lastMessage: null,
+                stopHookActive: false,
+                isStopped: true,
+              },
+            }
+          : { ok: false, error: "only a subagent's TaskStop is mapped" };
       const command = toolCommand(value);
       if (!SHELL_TOOLS.has(String(value.tool_name)) || !command)
         return { ok: false, error: "only shell PostToolUse is mapped" };
-      const response = isRecord(value.tool_response) ? value.tool_response : {};
       return {
         ok: true,
         event: {
@@ -367,6 +382,13 @@ const eventOf = (name: ClaudeHookEvent, value: Record<string, unknown>): Parsed 
           lastMessage: optionalText(value.last_assistant_message),
           stopHookActive: value.stop_hook_active === true,
           background: Array.isArray(value.background_tasks) && value.background_tasks.length > 0,
+          ...(Array.isArray(value.background_tasks)
+            ? {
+                backgroundIds: value.background_tasks.flatMap((task) =>
+                  isRecord(task) && typeof task.id === "string" ? [task.id] : [],
+                ),
+              }
+            : {}),
         },
       };
   }

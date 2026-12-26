@@ -23,24 +23,20 @@
 // looked at), put back when it is not what was expected, and replaced by an
 // exclusive create. What an edit leaves is merged with the unstaged rest, or
 // both are kept and named.
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 // The default import: the tests stop the process at each of these calls.
 import fs from "node:fs";
 import path from "node:path";
+import { callGit, callGitBytes, stoppedText } from "./run";
 
-const GIT_TIMEOUT_MS = 20_000;
-
-export const runGit = (cwd: string, args: string[], input?: string, index?: string) =>
-  spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
+/** A stopped call has no status and no output, and says so in `stderr`: every caller undoes its step then. */
+export const runGit = (cwd: string, args: string[], input?: string, index?: string) => {
+  const call = callGit(cwd, args, {
     input,
     ...(index ? { env: { ...process.env, PATH: process.env.PATH, GIT_INDEX_FILE: index } } : {}),
-    timeout: GIT_TIMEOUT_MS,
-    killSignal: "SIGKILL",
-    windowsHide: true,
   });
+  return call.stopped ? { status: null, stdout: "", stderr: stoppedText(call) } : call;
+};
 
 const gitLine = (cwd: string, args: string[]): string | null => {
   const run = runGit(cwd, args);
@@ -222,16 +218,10 @@ const merged = (dir: string, base: Content, original: Content, now: Content): Bu
   if (base.kind !== "file" || original.kind !== "file" || now.kind !== "file") return null;
   const names = ["merge-original", "merge-base", "merge-now"].map((name) => path.join(dir, name));
   [original, base, now].forEach((content, index) => fs.writeFileSync(names[index], content.bytes));
-  const run = spawnSync("git", ["merge-file", "-p", "-q", ...names], {
-    cwd: dir,
-    timeout: GIT_TIMEOUT_MS,
-    killSignal: "SIGKILL",
-    maxBuffer: 1024 ** 3,
-    windowsHide: true,
-  });
+  const run = callGitBytes(dir, ["merge-file", "-p", "-q", ...names], { maxBuffer: 1024 ** 3 });
   for (const name of names) fs.rmSync(name, { force: true });
   // Above 0: how many conflicts, or an error (binary content).
-  return run.status === 0 ? run.stdout : null;
+  return !run.stopped && run.ok ? run.stdout : null;
 };
 
 /**

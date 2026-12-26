@@ -12,7 +12,6 @@
 // Without --verb and --exit-file, the session's last failing verb and its exit
 // text (last-failure.ts, under a day old) fill both in.
 // A workspace with `feedback: "off"` makes the verb refuse.
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { systemRunner, type ForgeRunner } from "@workit-dev/core/src/forge/exec";
@@ -26,6 +25,7 @@ import pkg from "../../package.json" with { type: "json" };
 import { readLastFailure } from "../last-failure";
 import { emit, fail, ok, type Io } from "../output";
 import { forgeDeps, parseFlags, usage } from "./forge-common";
+import { askGit } from "@workit-dev/core/src/git/run";
 
 const USAGE =
   'workit feedback "<title>" --body-file <f|-> [--verb "<workit …>"] [--exit-file <f|->] [--include-workspace] [--post [--account <login>] [--comment <n>]]';
@@ -64,14 +64,8 @@ export type WorkspaceFacts = {
 };
 
 const gitLine = (cwd: string, args: string[]): string => {
-  const done = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: 5_000,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  });
-  return done.status === 0 ? (done.stdout ?? "") : "";
+  const done = askGit(cwd, args, { timeoutMs: 5_000 });
+  return done.ok ? done.stdout : "";
 };
 
 /** The org and repo names of every remote, the current branch and the workspace's name. */

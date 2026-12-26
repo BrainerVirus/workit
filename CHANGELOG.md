@@ -14,20 +14,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A helper that you or the agent stopped leaves **Now** in the panel and "Running" in `workit catch-up` at once, without a word of failure, comes back when it goes on, and no longer shows after OpenCode was killed, on Windows too. In Claude Code, a helper that you stop yourself leaves when the agent's next turn ends, on macOS and Windows after up to 30 minutes (#1425)
+- A helper that is busy with one command for more than half an hour stays in **Now** until it is done, for up to 12 hours, also after `/clear`; in Claude Code on macOS and Windows it still leaves after 30 minutes (#1427)
+- When git does not answer, on a very busy computer or with a disk that hangs, Workit says so instead of taking it for an empty repository. A command ends at the first git call that was stopped, with what to do, where `workit git branch`, `workit git commit` and `workit pr status` waited for minutes and then gave wrong advice ("not inside a git repository", "add a remote"); `workit doctor` still shows its other rows. All git calls of one hook together get 5 seconds (3 in OpenCode, which waited with it), where a stop could take a minute. A push, a merge or a git alias that Workit could not check is refused with a retry, no longer let through (#1412)
+
+## [4.3.0] - 2026-12-25
+
+The panel in OpenCode Desktop now moves like the app, keeps up while helpers work, and shows what you replied. Long texts open on a click, and so does the chat of a helper. A helper that died shows, with the reason. On OpenCode a long session now tidies up by itself at a good moment (`workit breaks --set off` ends that), and what you said you will do yourself is not asked again. After this update OpenCode asks once more to enable the panel; if it stays empty, start the app again.
+
+![The panel in OpenCode Desktop, with made-up work: a long question opens under "Show more", earlier questions unfold, "Still open" puts one back, and Agree adds the answer to the message](https://raw.githubusercontent.com/BrainerVirus/workit/main/docs/assets/catch-up-panel-reading.webp)
+
 ### Added
 
-- The guide says in one line why a setting is off or asks first: `models.whenUsedUp`, `requests`, `updates`, `idleServers`, the changelog and docs steps, and the merge and release grants (#1407)
+- Every text in the panel is one line, with "Show more" under it where something is cut. The time and the buttons of all rows stand in the same columns and stay there when a text opens; what waits for you stands out, and an earlier question is quiet until you point at it. A click on a helper in Now opens its chat. "Earlier questions, not asked again" unfold, each with "Still open" and "Done", which are saved at once and can be taken back; what you do yourself by a day comes back with "Done" and "Later" (#1392)
 - A helper that died no longer goes unnoticed: the catch-up and the panel's **Now** show its title and why it stopped, until it is started again, a new helper takes over its branch (or, without a branch, its title), or the branch has landed. Of the reason only the error's code and first words are kept, never what you asked for. One that you or the agent stopped does not show, nor one that a usage limit ended, which is told already. On OpenCode and Claude Code; Codex does not say how a helper ended (#1387)
 - `workit changelog check` finds an entry under a release that did not ship it, and one that a release shipped and the file lost, in CI too. `--fix` moves what is surely misplaced, and names the rest (#1398)
+- The guide says in one line why a setting is off or asks first: `models.whenUsedUp`, `requests`, `updates`, `idleServers`, the changelog and docs steps, and the merge and release grants (#1407)
+- The panel in OpenCode Desktop moves like the app: the light runs ahead to the tab you press, a new row slides in while the others make room, one that is over fades, numbers roll, and Agree, Reply and Take back change in place. The small bar tells everything once, then rests until something new comes, and costs nothing meanwhile. With reduced motion nothing moves (#1392)
 
 ### Changed
 
+- The panel's bar says "Back after 1 h 7 min" until you type again, "Away since 14:10" while `workit away` is on, and nothing else. The notes of a compaction are one closed row at the end of What's new and are not counted, neither there nor in the line in the conversation; a rule that waits for your word is (#1392)
 - A long OpenCode session tidies up by itself at a good moment, by default: a smaller session gives quicker and cheaper answers. Until now Workit only said that it was a good moment. If you never set `workit breaks`, this holds after the update; what you set stays. The first time, one line more says what it was. `workit breaks --set ask` asks again, `--set off` ends it (#1407)
 
 ### Fixed
 
-- After a compaction the agent no longer takes orders to its helpers ("no push", "do not edit the changelog") for rules of yours: it gets the rules that you confirmed or that are marked `[user]`, and what a compaction noted stays marked as not confirmed. `workit catch-up --noted` still lists the orders (#1407)
-- After a compaction the agent reads a question once: one that the compaction noted and the agent later asked in the same words is told as that question only, and not at all once you answered it (#1407)
 - `workit requests` and `workit doctor` name only a reason that still holds: a message that expired, was read or was taken back is no longer said to be tried again, one that a slow small model is reading is "being read", and a used-up limit is named only until it ends. With a ledger that can be read but not written (a full disk) the small model is asked no more often than the bounds allow, and the reason says so; once OpenCode unloads the plugin nothing more is read, what you typed until then is kept, and where that is not possible the reason says so (#1397)
 - `workit requests` reads a message also when the words it takes down have a hyphen ("re-sort the to-do list"): until now such a reading ended without a trace, and the message waited. Whatever stops a reading now leaves its reason in `workit requests` and `workit doctor` within a minute, and on OpenCode one that ended without a result is tried again by itself (#1393)
 - `workit doctor` no longer fails in a folder outside git, such as your home folder right after an upgrade: that it matches no workspace is an `info` line there. Workspaces inside one another, where the narrower one wins on purpose, are listed only inside a workspace; two that tie are still named everywhere (#1390)
@@ -35,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When a worker dies of a usage limit and no other model of its role has room, the agent is told to send it again after the reset, no longer that the role runs on its next model (#1390)
 - What you said you will do yourself is not asked again: it leaves **Needs you**, and the agent is told once not to list it. The agent says so with a line in its answer, or you run `workit catch-up --user-does <id>`; `--due 2027-01-31` (or `3d`, `friday`) brings it back once, shortly before. When a list names the same command or path as something you answered or do yourself, or brings it again in the same words, the agent hears it with your next message and can close the repeat; until then you see it (#1396)
 - After a compaction, one entry that cannot be written no longer costs the agent the whole recap: that part is left out and says so
+- The words of a tab and its list no longer blink when you change the tab, the sign of what runs stands still, so Now costs nothing while you leave it open, and no row has a gap in place of a sign. With nothing open the panel says so. What it called "probably answered" is now "earlier questions, not asked again", since some may still be open, and with nothing new What's new shows the last things done today (#1392)
+- In the panel a **Reply** is seen: the row shows your words with a half-full sign, **Edit** and **Take back**, is no longer counted, and after sending waits until the agent's turn ends. There is one answer to a question in your message at a time, also after an undo, and words you typed are kept until they are in the message, whatever closes the field; only Escape drops them (#1392)
+- After a compaction the agent no longer takes orders to its helpers ("no push", "do not edit the changelog") for rules of yours: it gets the rules that you confirmed or that are marked `[user]`, and what a compaction noted stays marked as not confirmed. `workit catch-up --noted` still lists the orders (#1407)
+- After a compaction the agent reads a question once: one that the compaction noted and the agent later asked in the same words is told as that question only, and not at all once you answered it (#1407)
 - On macOS a heavy check, or `workit lock wait`, that begins to wait just as the slot frees notices it within a few tenths of a second, instead of up to 2 seconds later (#1406)
 - `workit ci wait --head <sha>` ends at once when the PR is at another head, with exit code 3 and both heads named, and no longer holds back a wait for the PR's real head; `workit stack land` stops within about a minute in the same case (#1384)
 - `workit upgrade` removes an old npm copy only when `workit` in a new terminal is then the new command: a file of your own at `~/.local/bin/workit` stays and is named, and a folder that is on PATH in this terminal only counts as not on PATH, with the line that adds it for good (#1389)
@@ -42,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A new changelog entry no longer lands in a version that is already released when a forge merges it beside a changelog roll: `workit pr merge` brings the branch up to date first, and `workit git rebase`, `workit git merge` and `workit stack sync` keep it in place without the merge driver installed. The driver keeps every entry, also two with the same first line, and leaves a conflict where it is not sure. Such a stop names one way on that needs no editor: `workit git merge <base>`, `workit changelog check --fix`, `workit git merge --continue`, and the last one refuses while an entry stands in the wrong release or is missing. A changelog whose release headings Workit does not read for certain, such as `## 2026-01-01` or `# 1.0.0`, is left to git as before, and released history is never rewritten (#1398, #1404)
 - With `requests: silent` on OpenCode all that waits is read by itself within a few minutes, without your next message: after a failed reading, a used-up limit, a bound or a restart. A message that cannot be read is given up after three tries and no longer holds up those behind it (#1411)
 - `workit requests` takes down more of what you ask for: a wish put as a question, something that does not work, a rule for the work, a condition on a yes, and words whose typing the small model corrected, always kept as you typed them. The whole sentence is kept with the request marked in it, so a "not" or "only" in it stays with it. Most have a short title by the small model, marked as such, that names the thing (#1411)
+- The panel in OpenCode Desktop shows a new question a second or two after the agent's turn ends, also while subagents still work, and in every window; before, it stood still until the last of them was done. The same holds when an open item is closed or opened again from anywhere (#1392)
 
 ## [4.2.0] - 2026-12-25
 
@@ -2569,7 +2587,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...HEAD
+[4.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...workit-dev-v4.3.0
 [4.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...workit-dev-v4.2.0
 [4.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.0.0...workit-dev-v4.1.0
 [4.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v3.3.0...workit-dev-v4.0.0

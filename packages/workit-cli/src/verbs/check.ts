@@ -132,6 +132,7 @@ import {
 import { announce, BACKGROUND_HINT } from "./forge-common";
 import { configDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { newestCheckOnTree } from "@workit-dev/core/src/ledger-queries";
+import { GitStopped, gitStops } from "@workit-dev/core/src/git/run";
 
 const USAGE =
   'workit check [--list] | workit check <name> [--full] [--force] [--io] [--wait <dur> | --no-wait] [--no-lease --reason "<why>"] | workit check [--name <n>] [--shell] [--heavy | --io] [--full] [--wait <dur> | --no-wait] [--timeout <s>] [--task <id>] [--json] -- <cmd…>';
@@ -1496,7 +1497,21 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return commandExit;
   }
   // Fail safe: a command that changed the worktree leaves stale evidence.
-  const after = key.tree === null ? null : withStillHead(io.cwd, () => worktreeTree(io.cwd));
+  // The command has run: a git that does not answer now must not lose its result, so the row
+  // is no evidence for this tree (as for a changed worktree) and the last lines say why.
+  const stoppedAfter: string[] = [];
+  const lookAgain = () => {
+    try {
+      return withStillHead(io.cwd, () => worktreeTree(io.cwd));
+    } catch (error) {
+      if (!(error instanceof GitStopped)) throw error;
+      stoppedAfter.push(error.message);
+      // The record is written all the same.
+      gitStops.clear();
+      return null;
+    }
+  };
+  const after = key.tree === null ? null : lookAgain();
   const treeAfter = after?.still ? (after.value?.key ?? null) : null;
   const modifiedWorktree = key.tree !== null && treeAfter !== key.tree;
   const blob = store.ok ? storeLog(store.value.root, log) : null;
@@ -1650,9 +1665,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (!interruptedBy && (modifiedWorktree || unsure)) {
     if (passed) grouped.get(io)?.push(label);
     io.stderr(
-      modifiedWorktree
-        ? `workit: the worktree changed while check ${label} ran (tree ${key.tree?.slice(0, 12)}, now ${treeAfter?.slice(0, 12) ?? "unknown"}), so this run is not evidence for the current tree. ${changedAdvice(top, key.tree, treeAfter)}\n`
-        : `workit: ${unsure}, so check ${label} is not evidence for its head; run it again once that is fixed\n`,
+      stoppedAfter.length
+        ? `workit: ${stoppedAfter[0]}, so nobody read whether check ${label} changed the worktree and it is no evidence for the current tree; run it again\n`
+        : modifiedWorktree
+          ? `workit: the worktree changed while check ${label} ran (tree ${key.tree?.slice(0, 12)}, now ${treeAfter?.slice(0, 12) ?? "unknown"}), so this run is not evidence for the current tree. ${changedAdvice(top, key.tree, treeAfter)}\n`
+          : `workit: ${unsure}, so check ${label} is not evidence for its head; run it again once that is fixed\n`,
     );
   }
   const missingNode = passed ? null : nodeMissingNote(node);

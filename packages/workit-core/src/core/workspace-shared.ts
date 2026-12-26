@@ -3,8 +3,7 @@
 // block, when the PR title, its body or a doc the branch adds names Workit.
 // What Workit itself writes is exempt: the `Workit-Session:` trailer and its
 // `<!-- workit… -->` markers.
-import { spawnSync } from "node:child_process";
-import { GIT_TIMEOUTS } from "../git/rev";
+import { askGit } from "../git/run";
 
 // A whole word in any script: a letter, combining mark, digit or underscore on either side joins it.
 const NAMES_WORKIT = /(?<![\p{L}\p{M}\p{N}_])workit(?![\p{L}\p{M}\p{N}_])/iu;
@@ -28,13 +27,8 @@ export function workitLines(text: string): Array<{ line: number; text: string }>
 }
 
 const git = (cwd: string, args: string[]): string | null => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return run.status === 0 ? run.stdout : null;
+  const run = askGit(cwd, args);
+  return run.ok ? run.stdout : null;
 };
 
 /** The Markdown docs the branch adds since `fork`, repo-relative. */

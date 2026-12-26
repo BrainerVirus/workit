@@ -194,6 +194,7 @@ import {
   permissionTarget,
   type SetupPermissionHost,
 } from "./host-permissions";
+import { askGit, gitStops, stoppedText, whenAnswered } from "@workit-dev/core/src/git/run";
 
 type DoctorHost = "cli" | "opencode";
 
@@ -254,6 +255,7 @@ type DoctorCheckId =
   | "claude_permissions"
   | "codex_permissions"
   | "native_deny"
+  | "git_answers"
   | "unstaged_backups";
 
 /** `info` is a true fact that needs no action (a normal install has no dev
@@ -2062,13 +2064,7 @@ const ageText = (ms: number): string =>
  * working tree still differs from it. Not in a git repository: no row.
  */
 export const unstagedBackupsCheck = (cwd: string): DoctorCheck | null => {
-  const inside = spawnSync("git", ["rev-parse", "--git-dir"], {
-    cwd,
-    encoding: "utf8",
-    timeout: 10_000,
-    windowsHide: true,
-  });
-  if (inside.status !== 0) return null;
+  if (!askGit(cwd, ["rev-parse", "--git-dir"]).ok) return null;
   const backups = findUnstagedBackups(cwd);
   const left = backups.filter((backup) => !backup.live);
   if (!left.length)
@@ -2469,16 +2465,8 @@ const workspaceProviderForIdentity = (
 
 const defaultIdentityProbes = (env: NodeJS.ProcessEnv): IdentityProbes => ({
   origin: (cwd) => {
-    try {
-      const out = spawnSync("git", ["remote", "get-url", "origin"], {
-        cwd,
-        encoding: "utf8",
-        env,
-      });
-      return out.status === 0 ? (out.stdout ?? "").trim() || null : null;
-    } catch {
-      return null;
-    }
+    const out = askGit(cwd, ["remote", "get-url", "origin"], { env });
+    return out.ok ? out.stdout.trim() || null : null;
   },
   ghLogin: (e) => {
     try {
@@ -2929,15 +2917,8 @@ const WORKIT_DIR_KEEP = new Set<string>([
 
 /** The checkout top and its untracked `.workit/` notes (relative to `.workit/`); null outside git. */
 const workitNotes = (cwd: string): { top: string; notes: string[] } | null => {
-  const run = (args: string[]) =>
-    spawnSync("git", args, {
-      cwd,
-      encoding: "utf8",
-      timeout: 20_000,
-      windowsHide: true,
-    });
-  const shown = run(["rev-parse", "--show-toplevel"]);
-  if (shown.status !== 0) return null;
+  const shown = askGit(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!shown.ok) return null;
   const top = shown.stdout.trim();
   if (!top) return null;
   try {
@@ -2947,13 +2928,8 @@ const workitNotes = (cwd: string): { top: string; notes: string[] } | null => {
     return { top, notes: [] };
   }
   // Without --exclude-standard: ignored files are untracked too.
-  const listed = spawnSync("git", ["ls-files", "--others", "-z", "--", ".workit/"], {
-    cwd: top,
-    encoding: "utf8",
-    timeout: 20_000,
-    windowsHide: true,
-  });
-  if (listed.status !== 0) return null;
+  const listed = askGit(top, ["ls-files", "--others", "-z", "--", ".workit/"]);
+  if (!listed.ok) return null;
   const notes = listed.stdout
     .split("\0")
     .filter((file) => file.startsWith(".workit/") && !file.endsWith("/"))
@@ -4068,13 +4044,33 @@ const INSTALLER_REQUIRED = new Set<DoctorCheckId>([
   "malformed_config",
 ]);
 
+/** Null too for a check that needs a git that does not answer: `gitAnswersRow` tells of those. */
+const answeredCheck = (fn: (typeof RUN_CHECKS)[number], res: Resolved): DoctorCheck | null =>
+  whenAnswered(() => fn(res));
+
+/** The row of a git that was stopped at its limit in this run; the rest of the report stands. */
+const gitAnswersRow = (): DoctorCheck[] => {
+  const stop = gitStops.last();
+  return stop
+    ? [
+        {
+          id: "git_answers",
+          status: "fail",
+          detail: `${stoppedText(stop)}; checks that need git are left out or say too little`,
+          fix: "run `git status` here; once it answers, run `workit doctor` again",
+        },
+      ]
+    : [];
+};
+
 export const runDoctor = (options: DoctorOptions = {}): DoctorReport => {
   const res = resolve(options);
   const raw = (
     options.only === "upgrade" ? RUN_CHECKS.filter((fn) => UPGRADE_CHECKS.has(fn)) : RUN_CHECKS
   )
-    .map((fn) => fn(res))
-    .filter((check): check is DoctorCheck => check !== null);
+    .map((fn) => answeredCheck(fn, res))
+    .filter((check): check is DoctorCheck => check !== null)
+    .concat(gitAnswersRow());
   const checks = res.installer
     ? raw.map((c) =>
         c.status === "fail" && !INSTALLER_REQUIRED.has(c.id)

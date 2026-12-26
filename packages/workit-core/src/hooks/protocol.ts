@@ -75,6 +75,8 @@ export type HookEvent =
       stopHookActive: boolean;
       /** The host says that an error ended the run, and that `lastMessage` is that error. */
       isFailure?: boolean;
+      /** The host says that somebody stopped it. */
+      isStopped?: boolean;
     }
   | { kind: "prompt.submit"; prompt: string; source: string | null }
   /** `isAsked`: the request has our lines already. */
@@ -87,6 +89,8 @@ export type HookEvent =
       stopHookActive: boolean;
       /** The host says that work of this session goes on in the background. */
       background?: boolean;
+      /** The ids of that work, subagents included, where the host names it. */
+      backgroundIds?: string[];
     };
 
 export type HookEventKind = HookEvent["kind"];

@@ -8,13 +8,11 @@
 // unresolved on that PR, so a stray id never lands on another PR. `ready` and
 // `edit` on a PR another author opened need `--others-pr --reason`, as
 // `pr merge` does (#882).
-import { spawnSync } from "node:child_process";
 import { requireGrant } from "../autonomy";
 import { isProtectedTarget } from "../core/branch";
 import { recordedBaseKey, workspaceReleaseTracks } from "../core/release-tracks";
 import { configFilePath } from "../core/config";
 import { vcsConfig } from "../core/vcs-config";
-import { GIT_TIMEOUTS } from "../git/rev";
 import { listStacks } from "../stack";
 import { baseTarget, checkNames, forgeLogin } from "./pr-ops";
 import { selectPr } from "./report";
@@ -27,6 +25,7 @@ import {
   type PrEdit,
   type PrMeta,
 } from "./types";
+import { askGit } from "../git/run";
 
 const label = (resolved: ResolvedForge, number: number): string =>
   `${resolved.forge.kind === "github" ? "PR #" : "MR !"}${number}`;
@@ -124,13 +123,8 @@ export type EditOutcome = {
 };
 
 const git = (cwd: string, args: string[]): string | null => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_TIMEOUTS.local,
-    killSignal: "SIGKILL",
-  });
-  return run.status === 0 ? run.stdout.trim() || null : null;
+  const run = askGit(cwd, args);
+  return run.ok ? run.stdout.trim() || null : null;
 };
 
 /**

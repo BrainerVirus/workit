@@ -67,6 +67,7 @@ import {
   remoteRefTip,
   resolveRef,
 } from "./rev";
+import { unlessStopped } from "./run";
 
 export type ReleaseKind = "release" | "hotfix";
 
@@ -957,7 +958,8 @@ function integrationPrWarning(cwd: string, production: string): string[] {
           `the workspace integration mode is pr: the remote may require pull requests on ${production}, which would reject the finish push`,
         ]
       : [];
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return [];
   }
 }

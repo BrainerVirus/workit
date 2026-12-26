@@ -34,7 +34,6 @@
 // turn), or when the agent's last message asks the user a question. Reads
 // the ledger, local git and the ci-wait marker only (no forge call), and
 // every failure allows the stop.
-import { spawnSync } from "node:child_process";
 import { resolveAutonomy } from "../autonomy";
 import { liveCiWaiter, type CiWaiter } from "../ci-waiter";
 import { prLaneGate } from "../core/policy/pr-lane";
@@ -47,6 +46,7 @@ import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch, inWorkitWorkspace } from "./raw-git";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { branchRows, verdictRows } from "../ledger-queries";
+import { askGit } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -99,13 +99,10 @@ export const asksUser = (message: string | null | undefined): boolean => {
 
 const short = (sha: string | null | undefined) => (sha ?? "?").slice(0, 12);
 
-/** A git command's output lines, or null when it fails. */
+/** A git command's output lines, or null when it fails; a stop ends the reading (`stopObligation`). */
 const gitList = (cwd: string, args: string[]): string[] | null => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: 3_000,
-    windowsHide: true,
+  const run = askGit(cwd, args, {
+    timeoutMs: 3_000,
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
@@ -113,7 +110,7 @@ const gitList = (cwd: string, args: string[]): string[] | null => {
       LC_ALL: "C",
     },
   });
-  return run.status === 0 ? run.stdout.split("\n").filter(Boolean) : null;
+  return run.ok ? run.stdout.split("\n").filter(Boolean) : null;
 };
 
 const gitLine = (cwd: string, args: string[]): string | null => gitList(cwd, args)?.[0] ?? null;

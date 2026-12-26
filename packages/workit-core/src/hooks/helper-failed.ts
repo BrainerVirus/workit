@@ -36,7 +36,7 @@ const ERROR_WORDS: ReadonlySet<string> = new Set(
   broke broken by cannot capacity closed code completed connect connection content context could credentials credit
   denied did disconnected does due early empty ended error exceeded exceeds expired failed failure fetch filter
   forbidden found from gateway has hang host in insufficient internal invalid is it key large length limit limits
-  long lost low max maximum missing model network no not of on output over overloaded parameter payload permission
+  long lost low max maximum missing model network no not of on out output over overloaded parameter payload permission
   prompt protocol provider quota rate reached refused rejected request requests reset resource response returned
   schema server service socket status stopped stream supported temporarily terminated the timed timeout to token
   tokens too tool unable unauthorized unavailable unexpected unknown unprocessable unreachable unsupported up was
@@ -68,7 +68,7 @@ export const shortReason = (error: string): string => {
 
 type Place = { store: string; dir: string };
 /** Null where Workit keeps no store yet: a hook never creates one. */
-const placeOf = (cwd: string): Place | null => {
+export const placeOf = (cwd: string): Place | null => {
   const store = resolveStore(cwd);
   if (store instanceof Error || !store.shared || !fs.existsSync(store.dir)) return null;
   return { store: store.dir, dir: path.join(store.dir, "hooks", "helpers-failed") };

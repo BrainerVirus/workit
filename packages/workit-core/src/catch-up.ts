@@ -2,18 +2,17 @@
 // and from what runs now, for a session or for the repository. The person's
 // text (catch-up-person.ts) and the agent's (catch-up-agent.ts) both render
 // this one, so they cannot disagree on what is open, running or failed.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pieceName, readTitle, type Merged } from "./catch-up-done";
 import type { RunningItem, RunningReader } from "./catch-up-checks";
-import { failedHelpers, HELPER_FAILED, HELPER_TAKEN_UP } from "./catch-up-helpers";
+import { failedHelpers, HELPER_NOTES, handsOn } from "./catch-up-helpers";
 import { prFactsIn, type PrFact } from "./catch-up-links";
 import { NOTE_MS, notesIn, type KeptNote } from "./catch-up-notes";
 import { leadOf } from "./core/live-session";
 import { redactDeep, redactProse, redactText } from "./forge/redact";
-import { GIT_TIMEOUTS } from "./git/rev";
+import { callGit, GIT_TIMEOUTS } from "./git/run";
 import {
   STRONG_RESULTS,
   branchHold,
@@ -113,6 +112,8 @@ export type CatchUp = {
   now: string;
   /** The person's last absence, when they are just back or not back yet. */
   away: Away | null;
+  /** When the person last typed something here. */
+  typedAt: string | null;
   needsYou: OpenAsk[];
   /**
    * Seen from one session: the others of the repository in which something waits that the
@@ -441,33 +442,37 @@ const readyIn = (
   });
 };
 
-/** The helpers' pieces that are not over and had a step since `alive`, or a check that runs. */
+/** A helper in OpenCode writes as `<lead>:<its own session>`; other hosts have no chat of a helper to open. */
+const helperOf = (session: string | null): string | null =>
+  /^[^:]+:(ses_\w+)$/u.exec(session ?? "")?.[1] ?? null;
+
+/** The helpers' pieces that are not over and had a step in the last half hour, or a helper or a check that is still busy. */
 const piecesIn = (
   rows: readonly StoredRow[],
   ended: ReadonlyMap<string, string>,
   live: readonly RunningItem[],
-  alive: number,
+  { now, stops, env }: Pick<Scope, "now" | "stops" | "env">,
 ): RunningItem[] => {
-  const lastStep = new Map<string, number>();
   const pieces = new Map<string, StoredRow>();
-  for (const row of rows) {
-    if (!row.branch) continue;
-    // Its helper is gone: only what comes after says that somebody is at work.
-    if (row.type === HELPER_FAILED) lastStep.delete(row.branch);
-    else lastStep.set(row.branch, ms(row.at));
-    if (row.type === "fanout.worktree.created") pieces.set(row.branch, row);
-  }
+  for (const row of rows)
+    if (row.branch && row.type === "fanout.worktree.created") pieces.set(row.branch, row);
+  const booted = Math.max(0, ...stops);
+  const alive = Math.max(now - QUIET_MS, booted);
+  const atWork = handsOn(rows, env, { now, booted });
   return [...pieces].flatMap(([branch, row]): RunningItem[] => {
     const dir = str(row.path);
     if ((ended.get(branch) ?? "") > row.at || !dir || !fs.existsSync(dir)) return [];
     const busy = live.some((each) => each.branch === branch);
-    if (!busy && (lastStep.get(branch) ?? 0) < alive) return [];
+    const { last, helper: newest } = atWork(branch);
+    if (!busy && last < alive) return [];
+    const helper = helperOf(newest);
     return [
       {
         kind: "work",
         name: str(row.slice) ?? branch,
         branch,
         session: row.actor.session,
+        ...(helper ? { helper } : {}),
         since: row.at,
         ref: dir,
         cwd: dir,
@@ -580,17 +585,16 @@ const ordersIn = (
 /** The commit each branch ends at, of one git call: the local one, else origin's. */
 const branchTips = (cwd: string, until: number): Map<string, string> => {
   const format = "--format=%(objectname) %(refname)";
-  const refs = spawnSync("git", ["for-each-ref", format, "refs/remotes/origin", "refs/heads"], {
-    cwd,
-    encoding: "utf8",
-    timeout: Math.max(1, Math.min(GIT_TIMEOUTS.local, until - Date.now())),
-    killSignal: "SIGKILL",
-    windowsHide: true,
+  const refs = callGit(cwd, ["for-each-ref", format, "refs/remotes/origin", "refs/heads"], {
+    timeoutMs: Math.max(1, Math.min(GIT_TIMEOUTS.local, until - Date.now())),
+    mayStop: true,
     maxBuffer: 64 * 1024 * 1024,
   });
+  // The view is shown at its time with what it has: a tip that is not known tells nothing.
+  if (refs.stopped) return new Map();
   // refs/heads sorts first, and the last one set stays: so go from the end.
   return new Map(
-    (refs.stdout ?? "")
+    refs.stdout
       .split("\n")
       .toReversed()
       .flatMap((line) => {
@@ -615,13 +619,14 @@ type Scope = {
   /** When all work of the agents ended at once: the machine, or the host they run in, started again. */
   stops: readonly number[];
   isReturn?: boolean;
+  env: NodeJS.ProcessEnv;
 };
 
 const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, here: shower, back, since, left: announced, now, until, stops, isReturn }: Scope,
+  { session, here: shower, back, since, left: announced, now, until, stops, isReturn, env }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -684,10 +689,13 @@ const build = (
   };
 
   const live = processes.filter((each) => own(each.session));
-  const running = [...piecesIn(rows, ended, live, Math.max(now - QUIET_MS, ...stops)), ...live]
+  const running = [...piecesIn(rows, ended, live, { now, stops, env }), ...live]
     .toSorted((a, b) => ms(b.since) - ms(a.since))
     .map((item) => ({
       ...item,
+      ...(item.kind === "check" && helperOf(item.session)
+        ? { helper: helperOf(item.session)! }
+        : {}),
       title: item.branch && !TRUNK.test(item.branch) ? nameOf(item.branch) : null,
     }));
   const inHand = (branch: string): boolean => running.some((item) => item.branch === branch);
@@ -759,7 +767,7 @@ const build = (
   );
   const ends = [
     ...rows.flatMap((row) =>
-      row.type === "person.seen" || row.type === "check" || row.type === HELPER_TAKEN_UP
+      row.type === "person.seen" || row.type === "check" || HELPER_NOTES.has(row.type)
         ? []
         : [ms(row.at)],
     ),
@@ -810,6 +818,7 @@ const build = (
       ),
       commits: rows.filter((row) => row.type === "commit.recorded" && counted(row.at)).length,
     },
+    typedAt: read.seen.length ? iso(Math.max(...read.seen)) : null,
     running,
     trouble: [
       ...helpers,
@@ -1022,6 +1031,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
           stops,
           left: options.left,
           isReturn: options.isReturn,
+          env,
         }),
     },
   };

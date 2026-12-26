@@ -1,6 +1,7 @@
 // Deep subpath on purpose: the package root re-exports the whole schema/effect
 // runtime, and only the identity `define` (plus its types) is used here. The
 // packed-artifact test proves the bundle stays free of @opencode/* imports.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { define, type Context } from "@opencode/plugin/promise/plugin";
 import type { ToolHooks } from "@opencode/plugin/promise/tool";
 import {
@@ -19,9 +20,17 @@ import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import { createBreaks, withoutLines } from "./breaks";
+import { readAway, watchAway } from "@workit-dev/core/src/catch-up-away";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
-import { createPanels, PANEL_RPC, panelData, type PanelData } from "./catch-up-panel";
+import {
+  createPanelChanges,
+  createPanels,
+  PANEL_RPC,
+  panelData,
+  type PanelData,
+} from "./catch-up-panel";
+import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
@@ -87,6 +96,8 @@ import { createSecret, SECRET_TOOL } from "./secret";
 import { pluginSourceFiles } from "../stale-sources";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
+import { GitStopped, limitGitPerTurn } from "@workit-dev/core/src/git/run";
+import { PLUGIN_GIT_MS } from "@workit-dev/core/src/hooks/git-stopped";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import {
   modelKey,
@@ -186,6 +197,11 @@ const resultContent = (value: unknown): { content: string } => ({
 });
 
 const setup = async (ctx: Context): Promise<() => Promise<void>> => {
+  // OpenCode waits while Workit asks git: a git that hangs must not freeze it.
+  // A tool call is what the agent asked for, and it may read a large repository:
+  // there git's own limits hold, over every await of the call and for it alone.
+  const toolCall = new AsyncLocalStorage<true>();
+  limitGitPerTurn(PLUGIN_GIT_MS, () => toolCall.getStore() === true);
   const root = ctx.location.directory;
   const sourceMarker = markSourcesLoaded(pluginSourceFiles);
   let staleSourcesWarned = false;
@@ -215,7 +231,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   });
   /** The panel of an overview that the session's next claude-agent update brings. */
   const panels = new Map<string, PanelData>();
-  const shownPanels = createPanels(root);
+  const shownPanels = createPanels(root, () => readAway());
   const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) => {
     const panel = panels.get(message.sessionID);
     panels.delete(message.sessionID);
@@ -318,64 +334,76 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
             resultContent(
               escalateToolFailure(failureMemo, String(tool.sessionID), spec.name, input, value),
             );
-          const session = await sessionFacts(ctx, tool.sessionID);
-          if (session === null || !sameWorkspace(root, session.directory))
-            return respond(
-              failure(
-                "permission_denied",
-                "OpenCode session location does not match the plugin checkout",
-              ),
-            );
-          if (spec.name === "workit_context")
-            return {
-              content: await contextTool.execute(input, { directory: root, sessionID: session.id }),
-            };
-          const store = new TaskStore(root);
-          const caller = toolCallerFor(
-            store,
-            session.id,
-            session.parentID,
-            lifecycle.directChildren,
-          );
-          const family = workitFamilyOf(spec.name);
-          if (caller.kind === "refused") return respond(failure("permission_denied", caller.text));
-          if (caller.kind === "bound" && family !== null)
-            return respond(
-              runFamily(
-                family,
-                input,
-                { ...session, id: caller.actor },
-                store,
-                caller.workerId,
-                false,
-                caller.binding,
-              ),
-            );
-          const workerId =
-            caller.kind === "legacy" || caller.kind === "bound" ? caller.workerId : null;
-          if (session.parentID !== undefined && workerId === null) {
-            const identity = childSessionId(session.parentID, session.id);
-            const lead = await sessionFacts(ctx, session.parentID);
-            const directChild =
-              lead !== null && lead.parentID === undefined && sameWorkspace(root, lead.directory);
-            const inspecting = childMayInspect(family, input);
-            if (!directChild || family === null || !(inspecting || childMayRecord(family, input)))
-              return respond(failure("permission_denied", childDenial(identity)));
-            if (inspecting)
-              return respond(
-                runFamily(family, input, { ...session, id: identity }, store, null, true),
-              );
-            if (childTaskMissing(store, input))
+          const run = async (): Promise<{ content: string }> => {
+            const session = await sessionFacts(ctx, tool.sessionID);
+            if (session === null || !sameWorkspace(root, session.directory))
               return respond(
                 failure(
-                  "not_found",
-                  "no task for this branch yet: the lead starts one (workit_task start) before a child records on it, or pass taskId",
+                  "permission_denied",
+                  "OpenCode session location does not match the plugin checkout",
                 ),
               );
-            return respond(runFamily(family, input, { ...session, id: identity }, store, null));
+            if (spec.name === "workit_context")
+              return {
+                content: await contextTool.execute(input, {
+                  directory: root,
+                  sessionID: session.id,
+                }),
+              };
+            const store = new TaskStore(root);
+            const caller = toolCallerFor(
+              store,
+              session.id,
+              session.parentID,
+              lifecycle.directChildren,
+            );
+            const family = workitFamilyOf(spec.name);
+            if (caller.kind === "refused")
+              return respond(failure("permission_denied", caller.text));
+            if (caller.kind === "bound" && family !== null)
+              return respond(
+                runFamily(
+                  family,
+                  input,
+                  { ...session, id: caller.actor },
+                  store,
+                  caller.workerId,
+                  false,
+                  caller.binding,
+                ),
+              );
+            const workerId =
+              caller.kind === "legacy" || caller.kind === "bound" ? caller.workerId : null;
+            if (session.parentID !== undefined && workerId === null) {
+              const identity = childSessionId(session.parentID, session.id);
+              const lead = await sessionFacts(ctx, session.parentID);
+              const directChild =
+                lead !== null && lead.parentID === undefined && sameWorkspace(root, lead.directory);
+              const inspecting = childMayInspect(family, input);
+              if (!directChild || family === null || !(inspecting || childMayRecord(family, input)))
+                return respond(failure("permission_denied", childDenial(identity)));
+              if (inspecting)
+                return respond(
+                  runFamily(family, input, { ...session, id: identity }, store, null, true),
+                );
+              if (childTaskMissing(store, input))
+                return respond(
+                  failure(
+                    "not_found",
+                    "no task for this branch yet: the lead starts one (workit_task start) before a child records on it, or pass taskId",
+                  ),
+                );
+              return respond(runFamily(family, input, { ...session, id: identity }, store, null));
+            }
+            if (family !== null) return respond(runFamily(family, input, session, store, workerId));
+            return respond(failure("not_found", `unknown Workit tool ${spec.name}`));
+          };
+          try {
+            return await toolCall.run(true, run);
+          } catch (error) {
+            if (!(error instanceof GitStopped)) throw error;
+            return respond(failure("busy", `${error.message}; call it again`));
           }
-          if (family !== null) return respond(runFamily(family, input, session, store, workerId));
-          return respond(failure("not_found", `unknown Workit tool ${spec.name}`));
         },
       });
     }
@@ -504,7 +532,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
-      const panel = overview && panelData(root, overview);
+      const panel =
+        overview &&
+        panelData(root, {
+          ...overview,
+          here: sessionID,
+          gone: readAway(),
+          memory: shownPanels.bar(sessionID, true),
+        });
       if (overview && panel) shownPanels.sent(sessionID, overview);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
@@ -564,12 +599,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       id = session.parentID;
     }
   };
-  /**
-   * Stamp what a session does, for the idle rule of its servers. A child's stamp
-   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
-   */
+  /** The lead of a session, and which of its subagents it is; the host is asked once for each. */
   const families = new Map<string, Promise<{ session: string; agent: string | null } | null>>();
-  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+  const familyOf = (sessionID: string) => {
     let family = families.get(sessionID);
     if (!family) {
       family = rootOf(sessionID).then(({ id, found }) => {
@@ -578,7 +610,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       });
       families.set(sessionID, family);
     }
-    const at = await family;
+    return family;
+  };
+  /**
+   * Stamp what a session does, for the idle rule of its servers. A child's stamp
+   * is its lead's; calls for one session wait for the same lookup, so they stay in order.
+   */
+  const stampSession = async (sessionID: string, busy: boolean, by?: string): Promise<void> => {
+    const at = await familyOf(sessionID);
     if (at) stampActivity(process.env, { ...at, agent: by ?? at.agent, busy, pid: process.pid });
   };
   const RUNS: Readonly<Record<string, boolean>> = {
@@ -841,10 +880,17 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   } catch {
     // An older host lacks one of them: then a run ends at its limit, as before.
   }
+  let panelChanges: ReturnType<typeof createPanelChanges> | null = null;
+  let awayChanges: ReturnType<typeof watchAway> = null;
   try {
-    await ctx.rpc.register(PANEL_RPC, {
+    const { events } = await ctx.rpc.register(PANEL_RPC, {
       catchUp: async (input) => shownPanels.answer(input),
+      mark: async (input) => shownPanels.mark(input),
     });
+    panelChanges = createPanelChanges(root, shownPanels.sessions, (change) =>
+      events.emit("changed", change),
+    );
+    awayChanges = watchAway(process.env, panelChanges.all);
   } catch {
     // An older host has no RPC: the panel cannot be asked for again there.
   }
@@ -873,7 +919,33 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         resume: true,
       }),
   });
+  /** The panel of its lead shows what a run left: told once what it wrote is recorded. */
+  const tellPanel = async (sessionID: string): Promise<void> => {
+    // Without a panel the host is asked nothing.
+    const lead = panelChanges && (await familyOf(sessionID));
+    const session = lead && (await sessionFacts(ctx, lead.session));
+    if (session && sameWorkspace(root, session.directory))
+      panelChanges?.runEnded(lead.session, lead.agent === null);
+  };
   const failedHelpers = createFailedHelpers(ctx, root, async (id) => (await rootOf(id)).id);
+  /**
+   * A server that runs as a service goes on with the helpers that its last end cut off, before a plugin
+   * hears it. The host then shows a run that began after the server; the others show their old one.
+   */
+  const lookAtResumed = async (): Promise<void> => {
+    const { data } = await ctx.session.list({ limit: 100 });
+    const serverStart = Date.now() - process.uptime() * 1000;
+    for (const { id, parentID, location, time } of data) {
+      if (!parentID || !runInProgress(time) || (time.busy ?? 0) < serverStart) continue;
+      if (!sameWorkspace(root, location.directory)) continue;
+      // Another server on the same sessions may run it, and says so itself.
+      const { id: lead } = await rootOf(id);
+      if (signOf(process.env, lead, id)?.state !== "busy") await stampSession(id, true);
+      const type = "session.execution.started";
+      if (await failedHelpers.onEvent({ type, data: { sessionID: id } }, Promise.resolve(false)))
+        await tellPanel(id);
+    }
+  };
   const subscription = new AbortController();
   const { signal } = subscription;
   void (async () => {
@@ -891,14 +963,25 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           // First: the lead may launch the next worker as soon as it hears of the death.
           const wasLimit = observeChildLimit(root, event, sessionPort, spawnNotes);
           void wasLimit.then(() => nextModel.onFailed(event));
-          void failedHelpers.onEvent(event, wasLimit);
+          const helped = failedHelpers.onEvent(event, wasLimit);
           nextModel.onEvent(event);
           try {
             await lifecycle.handleEvent(event);
           } catch {
             // One event that cannot be handled must not cost the later ones.
           }
-          void stopControl.onEvent(event);
+          const judged = stopControl.onEvent(event);
+          if (RUNS[event.type] === false && typeof data?.sessionID === "string") {
+            const { sessionID } = data;
+            void Promise.all([judged, helped])
+              .then(() => tellPanel(sessionID))
+              .catch(() => undefined);
+          } else if (RUNS[event.type] && typeof data?.sessionID === "string") {
+            const { sessionID } = data;
+            void helped
+              .then((isNew) => (isNew ? tellPanel(sessionID) : undefined))
+              .catch(() => undefined);
+          }
           undo.onEvent(event);
           void agreed.onEvent(event);
           if (event.type === "session.created") endOldWords();
@@ -924,9 +1007,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void breaks.resume();
   void nextModel.resume();
   requests.resume();
+  void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
     secret?.stop();
+    awayChanges?.close();
+    panelChanges?.close();
     breaks.stop();
     nextModel.stop();
     const kept = requests.stop();

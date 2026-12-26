@@ -19,6 +19,10 @@ const safeName = (value: string): string =>
 export const activityDir = (env: NodeJS.ProcessEnv, session: string): string =>
   path.join(idleDir(env), "sessions", safeName(leadOf(session)));
 
+/** The sessions that a host process left while their agents were at work: a file for each, with its transcript's path. */
+export const leftDir = (env: NodeJS.ProcessEnv, pid: number): string =>
+  path.join(idleDir(env), "sessions", `host-${pid}`);
+
 export const activityFile = (
   env: NodeJS.ProcessEnv,
   session: string,

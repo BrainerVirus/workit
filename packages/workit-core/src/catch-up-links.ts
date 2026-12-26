@@ -1,11 +1,11 @@
 // Links of the catch-up (docs/specs/catch-up-panel.md): a point's pull request,
 // or the release that brought it. Only from what Workit recorded, never read
 // from an agent's words, and only to the forge that the repository's origin is on.
-import { spawnSync } from "node:child_process";
 import type { CatchUp } from "./catch-up";
 import { remoteKey } from "./core/remotes";
 import { originUrl } from "./git/facts";
 import { str, type StoredRow } from "./ledger";
+import { callGit, whenAnswered } from "./git/run";
 
 /** What the ledger last said of a PR; `url` as the forge gave it when the PR was opened. */
 export type PrFact = {
@@ -58,14 +58,12 @@ const LIMIT_MS = 1000;
 const DEEP = 2000;
 
 const commitsOf = (cwd: string, head: string): Set<string> => {
-  const run = spawnSync("git", ["rev-list", `--max-count=${DEEP}`, head, "--"], {
-    cwd,
-    encoding: "utf8",
-    timeout: LIMIT_MS,
-    killSignal: "SIGKILL",
-    windowsHide: true,
+  const run = callGit(cwd, ["rev-list", `--max-count=${DEEP}`, head, "--"], {
+    timeoutMs: LIMIT_MS,
+    mayStop: true,
   });
-  return new Set(run.status === 0 ? run.stdout.split("\n").filter(Boolean) : []);
+  // Past the view's own limit no release is named.
+  return new Set(!run.stopped && run.ok ? run.stdout.split("\n").filter(Boolean) : []);
 };
 
 export const readLinks = (cwd: string, { prs, done }: Pick<CatchUp, "prs" | "done">): Links => {
@@ -74,7 +72,7 @@ export const readLinks = (cwd: string, { prs, done }: Pick<CatchUp, "prs" | "don
     const [, home, way] = (url && WEB.test(url) && PR_PAGE.exec(url)) || [];
     return home ? [{ home, way }] : [];
   });
-  const origin = pages.length ? originUrl(cwd) : null;
+  const origin = pages.length ? whenAnswered(() => originUrl(cwd)) : null;
   const host = origin && hostOf(remoteKey(origin));
   const own = pages.filter(({ home }) => host && hostOf(remoteKey(home)) === host);
   const homes = new Set(own.map(({ home }) => home));

@@ -5,6 +5,7 @@ import { originUrl } from "../git/facts";
 import { configDir, vcsConfigPath } from "./config";
 import { resolveRuntimeWorkspaceVcs, workspaceDefaultTarget } from "./workspaces";
 import { resolveTrackFor, type RuntimeReleaseTrack, type TrackResolution } from "./release-tracks";
+import { askGit } from "../git/run";
 // VCS resolution and CLI-backed identity/style reads.
 
 const workspacesPath = (): string => path.join(configDir(), "workspaces.json");
@@ -464,11 +465,8 @@ export function mergedPrStyle(limit = 6, cwd?: string): Record<string, any> {
     descriptionPreview: desc.slice(0, 600),
   });
 
-  const remoteResult = spawnSync("git", ["remote", "get-url", "--push", "--all", "origin"], {
-    cwd,
-    encoding: "utf8",
-  });
-  const remotes = (remoteResult.stdout ?? "")
+  const remoteResult = askGit(cwd, ["remote", "get-url", "--push", "--all", "origin"]);
+  const remotes = remoteResult.stdout
     .split(/\r?\n/u)
     .map((value) => value.trim())
     .filter(Boolean);

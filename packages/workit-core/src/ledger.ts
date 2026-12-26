@@ -57,7 +57,6 @@
 //
 // Plain TS over the git binary, plus the configured trunk (vcsConfig) for the
 // default base; no task store.
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -104,6 +103,7 @@ import {
 import { resolveStore } from "./store/paths";
 import { putBlob } from "./store/clone-db/blobs";
 import { withStoreDb } from "./store/clone-db/tasks";
+import { gitStep, type GitStepRun } from "./git/run";
 
 export const LEDGER_VERSION = 1;
 /** The largest row (including its newline) that one append may carry. */
@@ -347,16 +347,9 @@ export const err = (code: LedgerError["code"], error: string, unblock?: string):
 // ---------------------------------------------------------------------------
 // git plumbing (bounded, never prompts, C locale so messages are matchable)
 
-type GitRun = { ok: boolean; stdout: string; stderr: string };
-
-const gitRun = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUTS.local): GitRun => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-    maxBuffer: 256 * 1024 * 1024,
+const gitRun = (cwd: string, args: string[], timeoutMs?: number): GitStepRun => {
+  const run = gitStep(cwd, args, {
+    timeoutMs,
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
@@ -365,11 +358,7 @@ const gitRun = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUTS.lo
       LANGUAGE: "C",
     },
   });
-  return {
-    ok: run.status === 0,
-    stdout: run.stdout ?? "",
-    stderr: run.error ? String(run.error.message) : (run.stderr ?? ""),
-  };
+  return { ...run, stderr: run.error ?? run.stderr };
 };
 
 const git = (cwd: string, args: string[]): string | null => {

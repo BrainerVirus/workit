@@ -34,10 +34,10 @@
 //
 // Kept separate from checks.ts (the runner) because task evaluation, and so
 // every hook bundle, imports it. Plain TS over node built-ins.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { gitDirs } from "./git/facts";
+import { askGit } from "./git/run";
 
 /** The package.json scripts that count as named checks when no checks config exists. */
 export const SCRIPT_CHECKS = ["test", "lint", "typecheck", "check"] as const;
@@ -176,14 +176,8 @@ export function splitCommand(command: string): string[] | Error {
 }
 
 const git = (cwd: string, args: string[]): string | null => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: 20_000,
-    killSignal: "SIGKILL",
-    windowsHide: true,
-  });
-  const value = run.status === 0 ? (run.stdout ?? "").trim() : "";
+  const run = askGit(cwd, args);
+  const value = run.ok ? run.stdout.trim() : "";
   return value || null;
 };
 

@@ -36,11 +36,11 @@
 // - No configured tracks: status "none", and every caller keeps its legacy
 //   behavior unchanged (an explicit `--track` is then an error).
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { currentBranch, mergeBase, pushRemoteName, remoteNames, resolveRef } from "../git/rev";
 import { readFileSync } from "node:fs";
 import { vcsConfigPath } from "./config";
 import { resolveRuntimeReleaseTracks, workspaceDefaultTarget } from "./workspaces";
+import { gitStep, unlessStopped } from "../git/run";
 
 export type RuntimeReleaseTrack = {
   name: string;
@@ -525,14 +525,8 @@ export function resolveReleaseTrack(input: TrackInput): TrackResolution {
 // git-backed probe and the workspace entry point
 
 const git = (cwd: string, args: string[]): string | null => {
-  const run = spawnSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    timeout: 20_000,
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-  return run.status === 0 ? (run.stdout ?? "").trim() : null;
+  const run = gitStep(cwd, args);
+  return run.ok ? run.stdout.trim() : null;
 };
 
 /** The git config key `workit git branch` records a new branch's base under. */
@@ -620,7 +614,8 @@ const globalDefaultTarget = (): unknown => {
   try {
     const parsed: unknown = JSON.parse(readFileSync(vcsConfigPath(), "utf8"));
     return isRecord(parsed) ? parsed.defaultTargetBranch : undefined;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return undefined;
   }
 };
@@ -717,6 +712,7 @@ export function releaseTracksReport(cwd: string): ReleaseTracksReport {
   try {
     raw = resolveRuntimeReleaseTracks(cwd);
   } catch (error) {
+    unlessStopped(error);
     return {
       workspace: null,
       tracks: [],
@@ -739,6 +735,7 @@ export function releaseTracksReport(cwd: string): ReleaseTracksReport {
     // The same default vcsConfig uses, so the display matches the commands.
     defaultBranch = workspaceDefaultTarget(cwd, globalDefaultTarget());
   } catch (error) {
+    unlessStopped(error);
     return {
       ...base,
       resolved: null,
