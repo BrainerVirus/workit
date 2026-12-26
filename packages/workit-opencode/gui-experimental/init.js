@@ -114,6 +114,8 @@ const RULER = 4000;
 /** Less room than this shows no text worth moving. */
 const LEGIBLE = 60;
 const FADE = 16;
+/** Less of a list than this under its lower edge is no more of it. */
+const HARDLY = 4;
 const QUOTE_WIDTH = 320;
 const WIDEST = 160;
 
@@ -288,6 +290,13 @@ const breakable = (text) =>
       ? word
       : letters.map((letter, at) => (at > 0 && at % PIECE === 0 ? BREAK + letter : letter)).join("");
   });
+
+/**
+ * The app moves words to the next line so that a short last line gets longer, and leaves room free
+ * above it. With a line of spaces after them the last line is never short, so each line takes what
+ * fits; spaces at the end begin no line.
+ */
+const TAIL = " ".repeat(160);
 
 /** It waits for an answer of the person: with a button that gives one, or a quote for a reply alone. */
 const isAsk = ({ acts = [], quote }) =>
@@ -2134,14 +2143,15 @@ module.exports = plugin.defineWindow((ctx) => {
         ? ui.rich(
             [
               { text: letters.slice(0, first).join(""), strike: true },
-              ...(first < letters.length ? [{ text: letters.slice(first).join("") }] : []),
+              // The line does not go on over what only fills the last one.
+              { text: letters.slice(first).join("") + TAIL },
             ],
             style,
           )
-        : ui.text(text, style);
+        : ui.text(text + TAIL, style);
 
     const saysOf = ({ label, said }, more) => {
-      const shown = breakable(said);
+      const shown = breakable(said) + TAIL;
       const quiet = over ? "text-faint" : isQuiet ? ink("text-faint") : ink("text-muted");
       const looks = { ...inks(said), w: "full", ...more };
       if (!label) return ui.text(shown, { ...looks, color: quiet });
@@ -2206,7 +2216,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ...(isWide || goes
                   ? []
                   : [
-                      measure(view, `${name}:text`, LINES.text, ui.text(text, { ...WORDS_OF, ...weight, selectable: false, shrink: false, w: "full" })),
+                      measure(view, `${name}:text`, LINES.text, ui.text(text + TAIL, { ...WORDS_OF, ...weight, selectable: false, shrink: false, w: "full" })),
                       ...under.map((each) =>
                         ui.box({ key: `all-${each.key}`, role: "none", pin: { left: 0, right: 0, top: 0 } }, [
                           measure(view, `${name}:${each.key}`, LINES[each.key], saysOf(each, { selectable: false, shrink: false })),
@@ -2311,6 +2321,14 @@ module.exports = plugin.defineWindow((ctx) => {
       [ui.box({ w: axis === "x" ? RULER : 1, h: axis === "x" ? 1 : RULER, shrink: false })],
     );
 
+  /** How far the list on the screen is scrolled (`of`: session and tab), how high it may be and whether there is more of it below. */
+  let edge = { of: "", at: 0, room: 0, isMore: false };
+  const looksBelow = () => {
+    const isMore = SIDE + (sizes.get("list") ?? 0) + 4 - edge.room - edge.at > HARDLY;
+    if (isMore === edge.isMore) return;
+    edge.isMore = isMore;
+    changed.Fire();
+  };
   /** The rows that come now were there before, behind a button. */
   let showing = false;
   const content = (view, data, sessionId, tab) => {
@@ -2329,6 +2347,13 @@ module.exports = plugin.defineWindow((ctx) => {
     const items = follows(`${sessionId}\n${tab.id}`, withClosed(tab, shown([...first, ...rest]), sessionId), !showing);
     showing = false;
     const columns = columnsOf(data, tab);
+    const highest = Math.max(BAR, Math.min(TALL, Math.round(windowHeight * SHARE) - BAR));
+    const of = `${sessionId}\n${tab.id}`;
+    if (edge.of !== of) edge = { of, at: 0, room: highest, isMore: false };
+    if (edge.room !== highest) {
+      edge.room = highest;
+      task.defer(looksBelow);
+    }
     return ui.box(
       {
         key: `view-${tab.id}`,
@@ -2339,41 +2364,53 @@ module.exports = plugin.defineWindow((ctx) => {
           {
             key: "scroll",
             w: "full",
-            maxH: Math.max(BAR, Math.min(TALL, Math.round(windowHeight * SHARE) - BAR)),
+            maxH: highest,
             scrollY: true,
+            onScroll: view.Handler(({ y }) => {
+              edge.at = y;
+              looksBelow();
+            }),
             focusable: true,
             px: SIDE,
             pt: SIDE,
             pb: 4,
           },
           [
-            items.length === 0
-              ? ui.row({ w: "full", gap: SIGN - 16, px: 8, py: 7, ...wayOf(0, 1) }, [
-                  signOf({ sign: "done" }),
-                  ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted" }),
-                ])
-              : ui.frame(
-                  // One stop of the Tab key; the arrows go from one button to the next.
-                  { role: "list", label: tab.name, w: "full", focusGroup: true },
-                  items.map((item, nth) => itemRow(view, item, data, sessionId, columns, wayOf(nth, items.length))),
-                ),
-            cut
-              ? ui.row({ pl: 26, pt: 2, pb: 4 }, [
-                  ui.button({
-                    key: "more",
-                    text: tab.more,
-                    size: "small",
-                    variant: "ghost",
-                    onPress: view.Handler(() => {
-                      whole[key] = true;
-                      showing = true;
-                      changed.Fire();
+            ui.col({ key: "list", w: "full", shrink: false }, [
+              items.length === 0
+                ? ui.row({ w: "full", gap: SIGN - 16, px: 8, py: 7, ...wayOf(0, 1) }, [
+                    signOf({ sign: "done" }),
+                    ui.text(tab.none, { size: 13, lineHeight: 16, color: "text-muted" }),
+                  ])
+                : ui.frame(
+                    // One stop of the Tab key; the arrows go from one button to the next.
+                    { role: "list", label: tab.name, w: "full", focusGroup: true },
+                    items.map((item, nth) => itemRow(view, item, data, sessionId, columns, wayOf(nth, items.length))),
+                  ),
+              cut
+                ? ui.row({ pl: 26, pt: 2, pb: 4 }, [
+                    ui.button({
+                      key: "more",
+                      text: tab.more,
+                      size: "small",
+                      variant: "ghost",
+                      onPress: view.Handler(() => {
+                        whole[key] = true;
+                        showing = true;
+                        changed.Fire();
+                      }),
                     }),
-                  }),
-                ])
-              : null,
+                  ])
+                : null,
+              // One key for each list: the app tells nothing a second time of one with the same key and size.
+              ruler(view, `long-${of}`, "y", (size) => {
+                sizes.set("list", size);
+                looksBelow();
+              }),
+            ].filter(Boolean)),
           ],
         ),
+        edge.isMore ? fade("bottom", 0, { left: 0, right: 0, h: FADE + NEAR }) : null,
       ],
     );
   };
@@ -2510,14 +2547,14 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   /** A text that goes on beyond its room fades there; without the color it is cut. */
-  const fade = (side, angle) => {
+  const fade = (side, angle, { h = TAB, ...across } = { top: 0 }) => {
     try {
       const color = ctx.GetService("Theme").Resolve(ground()).slice(0, 7);
       return ui.box({
         key: side,
-        w: FADE,
-        h: TAB,
-        pin: { [side]: 0, top: 0 },
+        ...("left" in across ? {} : { w: FADE }),
+        h,
+        pin: { [side]: 0, ...across },
         gradient: [ui.hex(color), ui.hex(`${color}00`)],
         angle,
       });
