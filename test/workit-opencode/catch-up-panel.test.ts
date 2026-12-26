@@ -680,7 +680,13 @@ const app = (saved: Saved = {}, memory: Saved = {}, locale = "en") => {
     "Date",
   ]);
   load(
-    (name: string) => (name === "@opencode/ui" ? ui : { defineWindow: (setup: unknown) => setup }),
+    (name: string) =>
+      name === "@opencode/ui"
+        ? ui
+        : name === "./secret.js"
+          ? // The hidden field: secret-window.test.ts.
+            () => {}
+          : { defineWindow: (setup: unknown) => setup },
     module,
     task,
     { now: () => time * 1000 },
@@ -998,6 +1004,9 @@ test("Given a link, When it is pressed, Then the browser opens it; one that is n
 test("Given the part's files, Then no color in them is fixed: all are names of the app's theme, and what is drawn has one", () => {
   const code = readFileSync(path.join(PART, "init.js"), "utf8");
   expect(code.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/giu)).toBeNull();
+  expect(readFileSync(path.join(PART, "secret.js"), "utf8")).not.toMatch(
+    /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|ui\.hex/iu,
+  );
   // The one color made here is the theme's own, cut to clear for a fade.
   // Another is between two of the theme's, on the way from the one to the other.
   expect(code.match(/ui\.hex\(.{0,12}/gu)).toEqual(["ui.hex(`#${mixed.ma", "ui.hex(color), ui.h"]);
@@ -1237,6 +1246,21 @@ test("Given two windows on one session, When only one has the card, Then the oth
       expect(shown(two)).toContain("Needs you | 2 |");
     }
   }
+});
+
+test("Given a second window, When a card comes into the message of the first or is taken out, Then the server part is asked to wake it; one window alone asks nothing", async () => {
+  const wakes = (host: Host) =>
+    host.server.asked.filter((call) => (call as unknown[])[1] === "wake");
+  const { one, two } = await twoWindows();
+  expect(wakes(one)).toHaveLength(1);
+  press(one.draw("ses_a"), "Take back");
+  await settle();
+  expect(wakes(one)).toHaveLength(2);
+  expect(wakes(two)).toHaveLength(0);
+  const alone = big();
+  press(alone.draw("ses_a"), "Agree");
+  await settle();
+  expect(wakes(alone)).toHaveLength(0);
 });
 
 test("Given two windows, When the one without the card closes, Then the mark stays", async () => {
@@ -4348,11 +4372,11 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "4275bc5051db02e8df02609b1416b53c3cfd1dc9c7e3e034681ba1bba66fc63a";
+const HASH = "a9c0426e0174a03eaa6c93fd61554ad34510085dd6553f57d8578b573094fd60";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
-  expect(files).toEqual(["icons", "icons/go.svg", "init.js", "plugin.toml"]);
+  expect(files).toEqual(["icons", "icons/go.svg", "init.js", "plugin.toml", "secret.js"]);
   const hash = createHash("sha256");
   for (const file of files.slice(1)) hash.update(readFileSync(path.join(PART, file), "utf8"));
   expect(hash.digest("hex")).toBe(HASH);

@@ -43,6 +43,9 @@ for (const [entry, out] of [
       "node",
       "--format",
       "esm",
+      // The terminal app gives its plugins its own copy.
+      "--external",
+      "@opentui/core",
     ],
     { encoding: "utf8" },
   );

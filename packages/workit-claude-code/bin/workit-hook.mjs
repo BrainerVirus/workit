@@ -240,7 +240,7 @@ const maybeGated = (command) => MAYBE_GATED.test(command.replace(NO_FILE_REDIREC
 // runtime, which asks: a copy of workit-core hooks/delivery-verbs.ts
 // mayRunUserOnly, the gate's own first test (a test holds them equal).
 const USER_ONLY_WORD =
-  /\b(?:release|grant|ledger|approve|setup|uninstall|install|workspace|feedback)\b/;
+  /\b(?:release|grant|ledger|approve|setup|uninstall|install|workspace|feedback|secret)\b/;
 const mayRunUserOnly = (text) => {
   const joined = text.replace(/\\\r?\n/g, "");
   const bare = joined.replace(/['"\\]/g, "");

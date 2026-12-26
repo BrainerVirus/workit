@@ -6,6 +6,7 @@
 // formatter touches this file.
 const plugin = require("@opencode/plugin");
 const kit = require("@opencode/ui");
+const secretField = require("./secret.js");
 
 // What has a key gets a fade of the app's own when it comes, with reduced motion too,
 // so a new tab was unreadable at first: here nothing moves unless it says so.
@@ -313,6 +314,7 @@ const COMMAND = {
 };
 
 module.exports = plugin.defineWindow((ctx) => {
+  secretField(ctx);
   const Server = ctx.GetService("Server");
   const Composer = ctx.GetService("Composer");
   const Store = ctx.GetService("Store");
@@ -337,6 +339,15 @@ module.exports = plugin.defineWindow((ctx) => {
   const setMarks = (sessionId, own) => {
     marks.Set(sessionId, own);
     marked.Set(marked.Get() + 1);
+  };
+  /**
+   * The app tells an idle window of what another one kept only when something else wakes it
+   * (seen in 2.6.7), an event of the server at once: the server part sends one that says nothing.
+   */
+  const wake = (sessionId) => {
+    if (windows.Get().length < 2) return;
+    const { directory } = Sessions.Get(sessionId) ?? {};
+    void Server.RpcAsync("workit", "wake", {}, { directory }).catch(() => undefined);
   };
   // Each window has a message box of its own for a session, so a mark names the
   // windows (`by`) whose box has its card, or may have it. Those that are open:
@@ -721,6 +732,7 @@ module.exports = plugin.defineWindow((ctx) => {
     for (const item of shared) own[item] = { ...own[item], by: own[item].by.filter((each) => each !== me) };
     if (shared.length > 0) setMarks(sessionId, own);
     endMarks(sessionId, ended, sent);
+    if (ended.length + shared.length > 0) wake(sessionId);
     return ended;
   };
   const endMarks = (sessionId, ended, sent) => {
@@ -1506,6 +1518,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const tab = more.tab ?? (openTabs(open.Get()[sessionId], sessionId).find(has) ?? tabs[0]).id;
     cards[keyOf(sessionId, item.id)] = { id, sure: true };
     setMarks(sessionId, { ...marksOf(sessionId), [item.id]: { ...more, item, tab, by: [me], at: Date.now() } });
+    wake(sessionId);
   };
   /** Its card is out of the message, as far as this window can tell. */
   const takeOut = (sessionId, item) => {

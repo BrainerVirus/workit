@@ -430,6 +430,7 @@ export const CONFIG_KEYS = [
   "catchUp",
   "breaks",
   "breaksSetAt",
+  "secretField",
   "requests",
   "requestsModels",
   "idleServers",

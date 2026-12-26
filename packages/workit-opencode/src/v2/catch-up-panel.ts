@@ -173,6 +173,11 @@ export const PANEL_RPC = {
         additionalProperties: false,
       },
     },
+    /** A window kept something that the others show: an event wakes them, and tells of no change. */
+    wake: {
+      input: { type: "object", additionalProperties: false },
+      output: { type: "object" },
+    },
   },
   events: {
     /**

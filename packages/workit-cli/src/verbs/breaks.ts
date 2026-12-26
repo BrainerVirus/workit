@@ -4,11 +4,11 @@ import { parseArgs } from "node:util";
 import {
   BREAK_MODES,
   breakMode,
-  breaksWorkspace,
   isBreakMode,
   writeBreakMode,
   type BreakMode,
 } from "@workit-dev/core/src/breaks";
+import { workspaceNameOf } from "@workit-dev/core/src/core/workspace-setting";
 import { emit, fail, ok, type Io } from "../output";
 
 const USAGE = "workit breaks [--set ask|auto|off [--workspace]] [--json]";
@@ -39,7 +39,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (set === undefined && here) return invalid("--workspace goes with --set");
   if (set !== undefined && !isBreakMode(set))
     return invalid(`--set takes ${BREAK_MODES.join(", ")}, not "${set}"`);
-  const workspace = breaksWorkspace(io.cwd);
+  const workspace = workspaceNameOf(io.cwd);
   if (here && !workspace)
     return emit(io, fail("not_found", "this folder is in no workspace of workspaces.json"));
   if (set !== undefined)

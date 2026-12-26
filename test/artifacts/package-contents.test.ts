@@ -204,7 +204,11 @@ test(
     for (const pack of packs) {
       if (pack.packageName === CORE) continue; // source package, not bundled JS
       const pkg = JSON.parse(readTarballFile(pack.tarball, "package.json"));
-      const declared = new Set(Object.keys(pkg.dependencies ?? {}));
+      // What the host brings to a plugin is an optional peer: npm installs none of it.
+      const hosted = Object.keys(pkg.peerDependencies ?? {}).filter(
+        (name) => pkg.peerDependenciesMeta?.[name]?.optional,
+      );
+      const declared = new Set([...Object.keys(pkg.dependencies ?? {}), ...hosted]);
       for (const entry of distJs(pack.tarball)) {
         const js = readTarballFile(pack.tarball, entry);
         const found = new Set<string>();

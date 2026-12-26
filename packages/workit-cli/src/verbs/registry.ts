@@ -1437,6 +1437,39 @@ export const VERBS: readonly VerbEntry[] = [
     load: () => import("./requests"),
   },
   {
+    name: "secret",
+    group: "delivery",
+    usage: "workit secret run|set",
+    summary:
+      "Run one command that needs a password or a login code, typed into a hidden field; alone it says whether that field is on",
+    optionalSubcommand: true,
+    subcommands: [
+      {
+        name: "run",
+        usage: 'workit secret run --name "<what>" --why "<reason>" [--env <VAR>] -- <command>',
+        summary:
+          "The user types the password, token or login code into a hidden field on a page of this machine; only this command gets it, once, on stdin or in the variable; its output comes back masked",
+      },
+      {
+        name: "set",
+        usage: "workit secret set on|off [--workspace]",
+        summary:
+          "Whether an agent may ask for a secret in that field: on (default) or off, everywhere or in this workspace alone",
+      },
+    ],
+    examples: [
+      'workit secret run --name "npm login code" --why "npm publish asks for it" --env NPM_CONFIG_OTP -- npm publish',
+      'workit secret run --name "sudo password" --why "nginx has to reload" -- sudo -S -k -p \'\' systemctl reload nginx',
+      "workit secret set off --workspace",
+    ],
+    notes: [
+      "The value comes on stdin with a line end, as sudo -S and --password-stdin read it, or in --env <VAR> for a program that reads a variable itself (NPM_CONFIG_OTP, PGPASSWORD): never write $VAR into the command.",
+      "The user has 100 seconds, so tell them before you run it. After a decline or no answer nothing ran: do not ask in the chat.",
+      "Run it as a call of its own. A pipe that belongs to the command goes in quotes after --: 'a | b'.",
+    ],
+    load: () => import("./secret"),
+  },
+  {
     name: "away",
     group: "delivery",
     usage:

@@ -200,6 +200,20 @@ When your subscription is nearly used up, a session can tidy up and go on with t
 
 The conversation above stays on your screen. The numbers and the limits: [smart-breaks.md](../specs/smart-breaks.md).
 
+### A secret for one command
+
+When a command needs a password, a token or a login code, the agent asks for it in a hidden field, never in the chat. You see who asks,
+why, and the whole command; you type the value and press **Run it**, or **Decline**. Only that command gets the value, once. The agent gets
+its output with the value masked. Nothing is saved.
+
+- The field is a dialog in OpenCode, Desktop and terminal, and a page in your browser for Claude Code and Codex. Over SSH, or when OpenCode's
+  server runs on another machine, none opens: the agent gives you the command for your own terminal.
+- You approve a command, not only a name: what the command does with the value is up to it. The exact forms of the value are masked in its output, a
+  changed form is not.
+- `workit secret set off` turns it off, with `--workspace` for one workspace alone.
+
+What is guaranteed and what is not: [secret-field.md](../specs/secret-field.md).
+
 ## Catch up
 
 The catch-up says in plain words what you have to know when you are back. It shows by

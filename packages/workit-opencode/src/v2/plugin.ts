@@ -93,6 +93,8 @@ import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
 import { createRequests, generateIn } from "./requests";
+import { secretFieldMode } from "@workit-dev/core/src/secret/setting";
+import { createSecret, SECRET_TOOL } from "./secret";
 import { pluginSourceFiles } from "../stale-sources";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
@@ -299,7 +301,32 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       lifecycle.workerCancelled(named);
     return result;
   };
+  const shellWorkdirs: ShellWorkdirs = new Map();
+  // An older host has no RPC, so no window could answer: no tool either.
+  const secret = await createSecret(ctx, root, shellWorkdirs).catch(() => null);
   await ctx.tool.transform((editor) => {
+    if (secret && secretFieldMode(root) === "on")
+      editor.add({
+        ...SECRET_TOOL,
+        input: SECRET_TOOL.input as never,
+        options: { codemode: false },
+        execute: async (input: unknown, tool) => {
+          const session = await ctx.session.get({ sessionID: tool.sessionID });
+          return {
+            content: await secret.run(
+              input as never,
+              {
+                sessionID: String(tool.sessionID),
+                agent: String(tool.agent),
+                messageID: String(tool.messageID),
+                id: String(tool.id),
+                signal: tool.signal,
+              },
+              session,
+            ),
+          };
+        },
+      });
     for (const spec of WORKIT_TOOL_CATALOG) {
       editor.add({
         name: spec.name,
@@ -388,7 +415,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     }
   });
   const stopRoleAgents = await installRoleAgents(root, (ctx as Partial<Context>).agent);
-  const shellWorkdirs: ShellWorkdirs = new Map();
   const pendingShells: PendingShells = new Map();
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
@@ -909,6 +935,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   let awayChanges: ReturnType<typeof watchAway> = null;
   try {
     const { events } = await ctx.rpc.register(PANEL_RPC, {
+      wake: async () => {
+        await events.emit("changed", { at: Date.now(), sessionIDs: [], ended: [] });
+        return {};
+      },
       catchUp: async (input) => shownPanels.answer(input),
       mark: async (input) => shownPanels.mark(input),
     });
@@ -1046,6 +1076,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
+    secret?.stop();
     awayChanges?.close();
     panelChanges?.close();
     breaks.stop();

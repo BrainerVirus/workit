@@ -8,7 +8,7 @@ import { runningChecks } from "./catch-up-checks";
 import { clockOf } from "./catch-up-words";
 import { configDir, editConfigFile } from "./core/config";
 import { stateDir } from "./core/workit-paths.mjs";
-import { resolveWorkspace } from "./core/workspaces";
+import { valueHere, withValue } from "./core/workspace-setting";
 import { personSession } from "./hooks/person-seen";
 import type { HookInput } from "./hooks/protocol";
 import { sessionMarkerFile } from "./hooks/session-marker";
@@ -248,29 +248,12 @@ const settingsNow = (): string => {
   }
 };
 
-/** `breaks` in config.json: one mode, or a default and one per workspace. */
-type Setting = { default?: unknown; workspaces?: Record<string, unknown> };
-const settingOf = (value: unknown): Setting =>
-  typeof value === "object" && value !== null ? value : { default: value };
-
-/** The workspace of `cwd`; null without one. */
-export const breaksWorkspace = (cwd: string): string | null => {
-  try {
-    return resolveWorkspace(cwd)?.name ?? null;
-  } catch {
-    return null;
-  }
-};
-
 /** `auto` when nobody set it; `ask` when somebody set what cannot be read. */
 export const breakMode = (cwd: string): BreakMode => {
   try {
     const file = path.join(configDir(), "config.json");
     const { breaks } = JSON.parse(fs.readFileSync(file, "utf8")) as { breaks?: unknown };
-    const { default: general, workspaces } = settingOf(breaks);
-    // Not `breaksWorkspace`: with a workspace that cannot be found out, its own mode is unknown.
-    const own = workspaces && workspaces[resolveWorkspace(cwd)?.name ?? ""];
-    const mode = own ?? general ?? "auto";
+    const mode = valueHere(breaks, cwd) ?? "auto";
     return isBreakMode(mode) ? mode : "ask";
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? "auto" : "ask";
@@ -293,12 +276,7 @@ export const firstBreak = (): boolean => {
 export const writeBreakMode = (mode: BreakMode, workspace: string | null): void =>
   editConfigFile(path.join(configDir(), "config.json"), ({ raw, write }) => {
     const data = JSON.parse(raw ?? "{}") as Record<string, unknown>;
-    const setting = settingOf(data.breaks);
-    const workspaces = { ...setting.workspaces, ...(workspace ? { [workspace]: mode } : {}) };
-    const base = workspace ? setting.default : mode;
-    const breaks = Object.keys(workspaces).length
-      ? { ...(base === undefined ? {} : { default: base }), workspaces }
-      : base;
+    const breaks = withValue(data.breaks, mode, workspace);
     write(
       `${JSON.stringify({ ...data, breaks, breaksSetAt: new Date().toISOString() }, null, 2)}\n`,
     );

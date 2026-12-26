@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
 import { BREAK_MODES } from "../breaks";
+import { SECRET_FIELD_MODES } from "../secret/setting";
 import {
   CATCH_UP_MODES,
   COMMIT_PRESETS,
@@ -373,6 +374,25 @@ const configFileSchema = z
       .optional()
       .describe(
         "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
+      ),
+    secretField: z
+      .union([
+        z.enum(SECRET_FIELD_MODES),
+        z
+          .object({
+            default: z
+              .enum(SECRET_FIELD_MODES)
+              .optional()
+              .describe("What holds in every other workspace."),
+            workspaces: z
+              .record(z.string(), z.enum(SECRET_FIELD_MODES))
+              .describe("What holds in a workspace, by its name in workspaces.json."),
+          })
+          .strict(),
+      ])
+      .optional()
+      .describe(
+        "Whether an agent may ask you to type a password, token or login code for one command into a hidden field: on (default) or off, where it gives you the command to run yourself. Set with `workit secret set`.",
       ),
     requests: z
       .enum(REQUESTS_MODES)

@@ -36,6 +36,7 @@ import {
   splitDenial,
 } from "./heavy-gate";
 import { shellPolicy } from "./policy";
+import { hostForbids, secretCommandIn } from "./secret-guard";
 import { ScriptDepthError } from "./shell-wrappers";
 import {
   analysisDenial,
@@ -488,7 +489,22 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           return { kind: "deny", reason: `Run \`${npx}\`: workit is on PATH.`, unblock: npx };
         return plain;
       }
-      const skillRead = skillReadIn(event.command, event.dialect);
+      // What a `workit secret run` runs is judged as a command of its own, before a field opens.
+      const secret = usable(descriptor.shellPolicy.deny)
+        ? secretCommandIn(input.cwd, event.command, event.dialect)
+        : null;
+      if (secret?.kind === "deny") return { ...secret, unblock: null };
+      if (secret) {
+        const { command, cwd } = secret;
+        const inner = decide(
+          { ...input, cwd, event: { ...event, command, dialect: "posix", inSecret: true } },
+          deps,
+        );
+        if (inner.kind === "deny" || inner.kind === "ask") return inner;
+        const forbidden = hostForbids(input.host, cwd, command);
+        if (forbidden.kind === "deny") return forbidden;
+      }
+      const skillRead = event.inSecret ? null : skillReadIn(event.command, event.dialect);
       if (skillRead) recordSkillLoad(input, skillRead, "read");
       const canDeny = usable(descriptor.shellPolicy.deny);
       const policy = canDeny ? shellPolicy(input.cwd, event.command, event.dialect) : NONE;
@@ -513,7 +529,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         };
       // Without a post-tool event, the previous raw commit is recorded now.
       const postTool = usable(descriptor.events["shell.post"].support);
-      if (!postTool) settlePendingCommit(input);
+      if (!postTool && !event.inSecret) settlePendingCommit(input);
       // Only the user runs these (#615): a host rule cannot see a global
       // option before the verb, so the words are read here.
       const userOnly = userOnlyWorkitCall(event.command, event.dialect);
@@ -565,7 +581,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const gate = usable(descriptor.events["write.pre"].support)
         ? shellGate(input.cwd, event.command, owner, event.dialect)
         : NONE;
-      if (gate.kind === "deny") return gate;
+      if (gate.kind === "deny" || event.inSecret) return gate;
       // A heavy command runs under the machine lease: rewritten where the
       // host can replace the command, else denied with the exact rewrite.
       // Every gate above passed on the original command (ruling mvid5onk).

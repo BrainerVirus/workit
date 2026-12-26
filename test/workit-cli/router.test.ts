@@ -350,6 +350,7 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   away: [["--show"], ["--park", ""]],
   breaks: [[], ["--set", "always"]],
   requests: [["--review"], ["--drop", "x"]],
+  secret: [["set", "x"], ["run"]],
   handoff: [[], ["--task"]],
   "test-audit": [["--bogus"], ["--diff", "no-such-base"]],
   deslop: [[], ["scan", "--bogus"], ["scan", "--diff", "no-such-base"], ["result"]],

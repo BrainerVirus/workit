@@ -361,8 +361,14 @@ test("Given a SessionStart in a workspace with models.roles, When the contract r
       "Spawn Workit roles by name (workit:implementer, workit:verifier, workit:reviewer, workit:decider, workit:babysitter; search: Explore), workers with run_in_background: true, and pass no model or effort unless the user named one; configured here (pass them): workit:implementer hard opus/high, workit:verifier sonnet/medium. Implementer prompt: `workit fanout brief <slice>` after `workit fanout worktree create <slice>`, even for one slice.",
     );
     expect(contract.startsWith(invariantBootstrap())).toBe(true);
-    for (const host of ["codex_cli", "opencode", "cursor", "pi"])
-      expect(invariantBootstrap({ cwd, host }), host).toBe(invariantBootstrap());
+    expect(invariantBootstrap({ cwd, host: "opencode" })).toBe(invariantBootstrap());
+    // Only Claude Code and Codex have no tool of their own for it.
+    for (const host of ["codex_cli", "claude_code"])
+      expect(invariantBootstrap({ cwd, host }), host).toStartWith(
+        `${invariantBootstrap()}\nPassword, token, code: never in chat; \`workit secret run `,
+      );
+    writeFileSync(path.join(home.configDir, "config.json"), JSON.stringify({ secretField: "off" }));
+    expect(invariantBootstrap({ cwd, host: "codex_cli" })).toBe(invariantBootstrap());
   } finally {
     home.restore();
     rmSync(cwd, { recursive: true, force: true });

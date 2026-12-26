@@ -106,7 +106,7 @@ const namesYtrack = (text: string): boolean => {
 };
 /** A user-only Workit call's words: a copy of core hooks/delivery-verbs.ts mayRunUserOnly. */
 const USER_ONLY_WORD =
-  /\b(?:release|grant|ledger|approve|setup|uninstall|install|workspace|feedback)\b/;
+  /\b(?:release|grant|ledger|approve|setup|uninstall|install|workspace|feedback|secret)\b/;
 const mayRunUserOnly = (text: string): boolean => {
   const joined = text.replace(/\\\r?\n/g, "");
   const bare = joined.replace(/['"\\]/g, "");

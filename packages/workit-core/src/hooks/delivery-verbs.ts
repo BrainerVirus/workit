@@ -71,9 +71,9 @@ export const WORKIT_USER_ONLY: readonly (readonly string[])[] = [
  */
 export const WORKIT_ASKED_VERBS = ["feedback"] as const;
 
-/** A user-only call's or an asked verb's first word, as a word anywhere in a text. */
+/** A user-only call's or an asked verb's first word, or `secret`, whose command the gates judge (secret-guard.ts), as a word anywhere in a text. */
 export const USER_ONLY_WORD = new RegExp(
-  `\\b(?:${[...new Set([...WORKIT_USER_ONLY.map((words) => words[0]), ...WORKIT_ASKED_VERBS])].join("|")})\\b`,
+  `\\b(?:${[...new Set([...WORKIT_USER_ONLY.map((words) => words[0]), ...WORKIT_ASKED_VERBS, "secret"])].join("|")})\\b`,
 );
 
 /**

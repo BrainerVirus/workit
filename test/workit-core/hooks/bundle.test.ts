@@ -342,7 +342,11 @@ const HOOK_ENTRIES = [
 // A helper that has finished (#1429, 2026-12-26, Bun 1.4.5): what it has at work beside its own run, and where a new
 // agent works (catch-up-helpers.ts, hooks/helper-agents.ts), take core run from 836,481 B to 838,309 B (+1,828 B).
 // The ceiling is that plus 2 KiB.
-const BUDGET = 840_357;
+// The command of a `workit secret run` is judged as one of its own (#1359, 2026-12-25, Bun 1.4.5): the read of it and
+// the host's own deny rules (hooks/secret-guard.ts), and the line of the contract, take core run from 838,309 B to
+// 841,477 B (+3,168 B). The ceiling
+// is that plus 2 KiB.
+const BUDGET = 843_525;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

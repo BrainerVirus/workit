@@ -4,6 +4,8 @@
 // slot render, as OpenCode's own `/btw` does: a layer made outside a component
 // is disposed at once. Types are a local slice of @opencode/plugin/tui, whose
 // JSX types need Solid, which Workit does not ship.
+import { SECRET_RPC } from "../secret-rpc";
+import { watchSecrets, type SecretContext } from "./secret";
 import type { SessionsDialog } from "./sessions";
 
 interface KeymapLayer {
@@ -39,7 +41,7 @@ interface TuiContext {
 
 export default {
   id: "workit.tui",
-  setup(context: TuiContext): void {
+  setup(context: TuiContext & SecretContext): () => void {
     context.ui.slot({
       append: "app",
       render: () => {
@@ -78,5 +80,7 @@ export default {
         return null;
       },
     });
+    // An older host has no RPC: the question goes to the browser there.
+    return typeof context.client?.rpc === "function" ? watchSecrets(context, SECRET_RPC) : () => {};
   },
 };

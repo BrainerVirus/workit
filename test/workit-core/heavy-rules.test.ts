@@ -91,6 +91,7 @@ test("Given Claude Code settings, When read, Then CLAUDE_CONFIG_DIR, the project
   expect(claudeRules(repo, { ...env, CLAUDE_CONFIG_DIR: config })).toEqual({
     deny: ["npx:*", "make:*"],
     allow: ["workit:*"],
+    forbidden: ["npx:*"],
   });
 });
 
@@ -194,7 +195,11 @@ test("Given Codex .rules files, When read, Then forbidden and prompt rules deny,
     path.join(repo, ".codex", "rules", "repo.rules"),
     'prefix_rule(pattern=["make"], decision="prompt")',
   );
-  expect(codexRules(repo, env)).toEqual({ deny: ["npx jest", "make"], allow: ["pwd"] });
+  expect(codexRules(repo, env)).toEqual({
+    deny: ["npx jest", "make"],
+    allow: ["pwd"],
+    forbidden: ["npx jest"],
+  });
   write(
     path.join(repo, ".codex", "rules", "odd.rules"),
     'prefix_rule(pattern=[["npm", "pnpm"], "test"], decision="forbidden")',

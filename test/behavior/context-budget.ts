@@ -19,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { SECRET_TOOL } from "@/packages/workit-opencode/src/v2/secret";
 import { invariantBootstrap } from "@/packages/workit-core/src/core/methods";
 import { flatOperationJsonSchema } from "@/packages/workit-core/src/core/operation-input";
 import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core/task-contract";
@@ -201,6 +202,8 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
     schemas += size;
   }
   sizes["schema.total"] = schemas;
+  // OpenCode only: its other hosts have the verb and a line of the contract.
+  sizes["schema.opencode-secret"] = JSON.stringify(SECRET_TOOL).length;
 
   const skills = path.join(ROOT, "packages/workit-core/skills");
   let descriptions = 0;
