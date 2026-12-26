@@ -73,6 +73,7 @@ import { spawnDecision } from "./spawn-gate";
 import {
   agentFailed,
   agentGoesOn,
+  agentPlaced,
   agentsAtWork,
   agentsLeft,
   agentsOnEnd,
@@ -312,6 +313,7 @@ export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
 
 function handled(input: HookInput, deps: HookDeps): HookDecision {
   const decision = decide(input, deps);
+  if (PRE_TOOL.has(input.event.kind)) agentPlaced(input);
   if (deps.descriptor.transport === "hook-process") noteActivity(input, decision);
   if (
     deps.descriptor.transport !== "hook-process" ||

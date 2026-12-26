@@ -32,6 +32,8 @@ const teardowns: Array<() => void> = [];
 const forgetLimits = () => rmSync(path.join(resolveStateDir(), LIMITS_FILE), { force: true });
 beforeEach(() => {
   forgetLimits();
+  // Whom an earlier test left at work is nobody here.
+  rmSync(path.join(resolveStateDir(), "procs"), { recursive: true, force: true });
   home = useConfigHome("workit-oc-events-home-");
   writeFileSync(
     path.join(home.configDir, "workspaces.json"),
@@ -425,6 +427,83 @@ test("Given two helpers at work, When one is stopped or removed, Then only the o
   expect(now()).toEqual([]);
   await boot(root, { ses_a: { ...old, time: { created: 1, busy: Date.now() } } });
   await until("it is at work again", () => now().join() === "sail ses_a");
+});
+
+test("Given a helper that ends by itself, Then it is not at work and did not fail; When a command or a helper of its own goes on, or it is sent on, Then it is", async () => {
+  const { root } = standingRepo();
+  const write = (type: string, session: string, more = {}) =>
+    appendHookObserved(root, {
+      type,
+      branch: "fix/sail",
+      actor: { host: "opencode", session, agentId: null },
+      ...more,
+    });
+  write("fanout.worktree.created", LEAD, { slice: "sail", path: root });
+  write("commit.recorded", `${LEAD}:ses_a`, { subject: "a" });
+  const facts = {
+    ses_a: { parentID: LEAD, title: "Sail", prompt: "Go." },
+    ses_own: { parentID: "ses_a", title: "Look", prompt: "Look." },
+  };
+  const plugin = await boot(root, facts);
+  const runs = () => {
+    const options = { session: LEAD, env: process.env, running: () => [], stops: [] };
+    const read = readCatchUp(root, options);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.value.trouble).toEqual([]);
+    return read.value.running.length;
+  };
+  const start = (sessionID: string) => plugin.emit("session.execution.started", { sessionID });
+  const end = (sessionID: string) => plugin.emit("session.execution.succeeded", { sessionID });
+  const stamp = path.join(resolveStateDir(), "procs", "idle", "sessions", LEAD, "a-ses_a");
+  const isIdle = () => readFileSync(stamp, "utf8").startsWith("idle");
+  await start("ses_a");
+  await until("it runs", () => existsSync(stamp) && !isIdle());
+  await end("ses_a");
+  await until("it is done", () => runs() === 0);
+  await start("ses_a");
+  await until("it was sent on", () => runs() === 1);
+  // Its own command and its own helper outlive its run.
+  const info = { id: "sh_1", metadata: { sessionID: "ses_a" } };
+  await plugin.emit("shell.created", { info });
+  await start("ses_own");
+  await until("both began", () => existsSync(`${stamp}+sh_1`) && existsSync(`${stamp}+ses_own`));
+  await end("ses_a");
+  await until("its own run is over", isIdle);
+  expect(runs()).toBe(1);
+  await end("ses_own");
+  await until("its helper is done", () => !existsSync(`${stamp}+ses_own`));
+  expect(runs()).toBe(1);
+  // Another instance of the plugin, as after a reload, did not see the command begin.
+  const next = await boot(root, facts);
+  await next.emit("shell.exited", { id: "sh_1", status: "exited" });
+  await until("nothing of it goes on", () => runs() === 0);
+});
+
+test("Given a run that is over before its start is recorded, or before a new server looks, Then the helper is not at work", async () => {
+  const { root } = standingRepo();
+  const branch = "fix/sail";
+  const actor = { host: "opencode", session: LEAD, agentId: null };
+  appendHookObserved(root, { type: "fanout.worktree.created", branch, path: root, actor });
+  const began = Date.now() - 60_000;
+  const helper = { ...actor, agentId: "ses_a" };
+  const stamp = path.join(resolveStateDir(), "procs", "idle", "sessions", LEAD, "a-ses_a");
+  stampActivity(process.env, { session: LEAD, agent: "ses_a", busy: false, pid: 0 });
+  await Bun.sleep(5);
+  const row = { type: "helper.started", helper: "ses_a", branch, actor: helper };
+  const runs = () => {
+    const options = { session: LEAD, env: process.env, running: () => [], stops: [] };
+    const read = readCatchUp(root, options);
+    return read.ok ? read.value.running.length : -1;
+  };
+  appendHookObserved(root, { ...row, began });
+  expect(runs()).toBe(0);
+  // The host's list still shows the run.
+  await boot(root, { ses_a: { parentID: LEAD, time: { created: 1, busy: began + 59_000 } } });
+  await Bun.sleep(50);
+  expect(readFileSync(stamp, "utf8")).toStartWith("idle");
+  // Without its time the start is newer than the stamp: in doubt it shows.
+  appendHookObserved(root, row);
+  expect(runs()).toBe(1);
 });
 
 test("Given a helper launched without a WORKTREE line, When it is stopped, goes on or is removed, Then the catch-up follows it by its steps", async () => {
