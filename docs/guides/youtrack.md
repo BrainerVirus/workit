@@ -234,7 +234,7 @@ so you answer one ask for the whole update. For a write no verb covers:
 
 Reads (`ytrack issue view`, `ytrack issue comment list`, `ytrack work-item
 list`, `ytrack api` GET) are never stopped. Issue ids follow YouTrack's
-project short names, mixed case included (`brCLAROdevops-1362`), in every
+project short names, mixed case included (`brACMEdevops-1234`), in every
 `workit youtrack` verb, the hook and `workit_context`; `ytrack issue comment
 add <id>` is read as the comment it is, and a `--duration` such as `7h30m`
 maps to `--minutes 450`.

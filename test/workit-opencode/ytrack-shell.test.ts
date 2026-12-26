@@ -218,7 +218,7 @@ test("G OpenCode, W a comment whose --body-file is under $(workit dir notes), T 
   mkdirSync(notes, { recursive: true });
   writeFileSync(path.join(notes, "respuesta.md"), "Hola Ale,\nya quedó desplegado.\n");
   const command =
-    'ytrack issue comment add brCLAROdevops-1362 --body-file "$(workit dir notes)/brasil/respuesta.md"';
+    'ytrack issue comment add brACMEdevops-1234 --body-file "$(workit dir notes)/drafts/reply.md"';
   const event = {
     sessionID: "ses_1",
     action: "shell",
