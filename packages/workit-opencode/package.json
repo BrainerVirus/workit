@@ -1,6 +1,6 @@
 {
   "name": "@workit-dev/opencode",
-  "version": "4.2.0",
+  "version": "4.3.0",
   "private": false,
   "description": "Workit for OpenCode: checks and reviews on record, limits you set, and a panel that shows what needs you when you are back",
   "keywords": [
