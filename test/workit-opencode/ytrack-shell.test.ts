@@ -214,11 +214,11 @@ test("G OpenCode, W a comment whose --body-file is under $(workit dir notes), T 
       stdio: ["ignore", "pipe", "pipe"],
     }).exitCode,
   ).toBe(0);
-  const notes = path.join(repo, ".git", "workit", "notes", "brasil");
+  const notes = path.join(repo, ".git", "workit", "notes", "drafts");
   mkdirSync(notes, { recursive: true });
-  writeFileSync(path.join(notes, "respuesta.md"), "Hola Ale,\nya quedó desplegado.\n");
+  writeFileSync(path.join(notes, "reply.md"), "Hola equipo,\nya quedó desplegado.\n");
   const command =
-    'ytrack issue comment add brCLAROdevops-1362 --body-file "$(workit dir notes)/brasil/respuesta.md"';
+    'ytrack issue comment add brACMEdevops-1234 --body-file "$(workit dir notes)/drafts/reply.md"';
   const event = {
     sessionID: "ses_1",
     action: "shell",
@@ -228,8 +228,8 @@ test("G OpenCode, W a comment whose --body-file is under $(workit dir notes), T 
   };
   evaluateShellPermission(repo, event);
   expect(event.effect).toBe("ask");
-  expect(event.message).toContain(`--body-file "${notes}/respuesta.md"`);
-  expect(event.message).toContain("Hola Ale,");
+  expect(event.message).toContain(`--body-file "${notes}/reply.md"`);
+  expect(event.message).toContain("Hola equipo,");
   expect(event.message).toContain("ya quedó desplegado.");
   expect(event.message).not.toContain("terminal");
 });
