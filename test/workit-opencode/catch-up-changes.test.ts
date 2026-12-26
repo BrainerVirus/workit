@@ -127,6 +127,30 @@ test("Given a lead whose helpers still run, When its own turn ends with a new qu
   expect(events[1]).toMatchObject({ sessionIDs: [LEAD], ended: [] });
 });
 
+test("Given a window that asks to wake the others, Then one event comes at once and names no session, so nobody asks for data", async () => {
+  const { root } = standingRepo();
+  const events: PanelChange[] = [];
+  let methods: { wake?: () => Promise<unknown> } = {};
+  const host = await fakeHost(
+    root,
+    LEAD,
+    { providerID: "openai", id: "gpt-6" },
+    {
+      rpc: {
+        register: async (_one: object, given: typeof methods) => {
+          methods = given;
+          return {
+            events: { emit: async (_name: string, change: PanelChange) => events.push(change) },
+          };
+        },
+      },
+    },
+  );
+  ends.push(host.stop);
+  await methods.wake!();
+  expect(events).toMatchObject([{ sessionIDs: [], ended: [] }]);
+});
+
 test("Given the schemas of the panel's RPC, Then none has a pattern: OpenCode 2.6.7 refuses every call of such a method", () => {
   expect(JSON.stringify(PANEL_RPC)).not.toContain('"pattern"');
 });

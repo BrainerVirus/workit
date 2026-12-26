@@ -885,6 +885,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   let awayChanges: ReturnType<typeof watchAway> = null;
   try {
     const { events } = await ctx.rpc.register(PANEL_RPC, {
+      wake: async () => {
+        await events.emit("changed", { at: Date.now(), sessionIDs: [], ended: [] });
+        return {};
+      },
       catchUp: async (input) => shownPanels.answer(input),
       mark: async (input) => shownPanels.mark(input),
     });

@@ -97,6 +97,12 @@
         "@opencode/plugin": "2.5.0",
         "@workit-dev/core": "workspace:*",
       },
+      "peerDependencies": {
+        "@opentui/core": "*",
+      },
+      "optionalPeers": [
+        "@opentui/core",
+      ],
     },
   },
   "packages": {

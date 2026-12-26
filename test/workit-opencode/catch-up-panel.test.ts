@@ -1248,6 +1248,21 @@ test("Given two windows on one session, When only one has the card, Then the oth
   }
 });
 
+test("Given a second window, When a card comes into the message of the first or is taken out, Then the server part is asked to wake it; one window alone asks nothing", async () => {
+  const wakes = (host: Host) =>
+    host.server.asked.filter((call) => (call as unknown[])[1] === "wake");
+  const { one, two } = await twoWindows();
+  expect(wakes(one)).toHaveLength(1);
+  press(one.draw("ses_a"), "Take back");
+  await settle();
+  expect(wakes(one)).toHaveLength(2);
+  expect(wakes(two)).toHaveLength(0);
+  const alone = big();
+  press(alone.draw("ses_a"), "Agree");
+  await settle();
+  expect(wakes(alone)).toHaveLength(0);
+});
+
 test("Given two windows, When the one without the card closes, Then the mark stays", async () => {
   const { one, two } = await twoWindows();
   await two.fire("disposing", "window-close");
@@ -4357,7 +4372,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
 
 // OpenCode Desktop asks the person to enable the part again after each change of
 // these files. Change them, and this hash, only when that is worth the question.
-const HASH = "8c86f96288430bd807bc59f4e85ae648975b9f7f1db732f31d4c7a63882abbb9";
+const HASH = "a9c0426e0174a03eaa6c93fd61554ad34510085dd6553f57d8578b573094fd60";
 
 test("Given the shipped files of the part, Then they are the ones the person was asked about, and ask for no capability but the one to ask Workit's server part", () => {
   const files = readdirSync(PART, { recursive: true }).map(String).toSorted();
