@@ -3,7 +3,7 @@
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import fs, { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { lastAbsence, readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
@@ -15,7 +15,7 @@ import { runningNow } from "@/packages/workit-core/src/catch-up-running";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { openProcs } from "@/packages/workit-core/src/core/procs";
 import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
-import { activityFile, WHOLE } from "@/packages/workit-core/src/core/procs-stamp";
+import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
@@ -34,8 +34,11 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** Today at 07:45, local time: the clock times in the texts below stay the same. */
 const NOW = new Date().setHours(7, 45, 0, 0);
-const idleSince = (env: NodeJS.ProcessEnv, agent: string, at: number): void =>
-  writeFileSync(activityFile(env, LEAD, agent), `idle - ${WHOLE} ${at}\n`);
+/** Gives a stamp the clock of the rows: its own is the real one, before or after NOW as the day goes. */
+const stampedAt = (env: NodeJS.ProcessEnv, agent: string, at: number): void => {
+  const file = activityFile(env, LEAD, agent);
+  writeFileSync(file, readFileSync(file, "utf8").replace(/\d+\n$/u, `${at}\n`));
+};
 const LEAD = "s-lead";
 
 /** `clock`: the time (epoch ms) the row says instead of its own. */
@@ -629,8 +632,8 @@ test("Given helpers at work, When one is stopped, Then only its piece leaves, wi
   /** What the host last said of a helper; a pid that is gone is a server that was killed. */
   const sign = (agent: string, busy: boolean, pid = process.pid) => {
     stampActivity(env, { session: LEAD, agent, busy, pid });
-    // The clock of these rows is not the one of the stamp.
-    if (!busy) idleSince(env, agent, NOW - 5 * MINUTE);
+    // Busy since it started, idle since the stop: a later busy stamp would say that it goes on.
+    stampedAt(env, agent, NOW - (busy ? 19 : 5) * MINUTE);
   };
   const by = (type: string, ago: number, agentId: string, slice: string | null): Row => ({
     type,
@@ -725,6 +728,8 @@ test("Given a helper hours in one command, Then its piece stays in Now under its
   const look = (busy: boolean) => {
     stampActivity(place.env, { session: LEAD, agent: "ses_a", busy, pid: process.pid });
     stampActivity(place.env, { session: LEAD, agent: "ses_r", busy: false, pid: 0 });
+    stampedAt(place.env, "ses_a", NOW - 4 * HOUR);
+    stampedAt(place.env, "ses_r", NOW - 3 * HOUR);
     return stateOf(place).running.map(({ name, helper }) => `${name} ${helper}`);
   };
   expect(look(true)).toEqual(["a ses_a"]);
@@ -747,7 +752,7 @@ test("Given a helper that ended by itself a minute ago, Then it is not in Now, a
   ]);
   const look = (busy: boolean) => {
     stampActivity(place.env, { session: LEAD, agent: "ses_a", busy, pid: process.pid });
-    if (!busy) idleSince(place.env, "ses_a", NOW - MINUTE);
+    stampedAt(place.env, "ses_a", NOW - MINUTE);
     return stateOf(place);
   };
   const nowOf = (state: CatchUp) =>
