@@ -102,8 +102,9 @@ export const taskEvents = (store: ThreadsStore, taskId: string): StoreEvent[] =>
 /**
  * Stores `events` and `row` for `taskId` in one transaction. `after` is the
  * seq the stored row must have (null: no row yet); "replace" swaps every
- * stored event for `events` unless a newer row is already stored. Returns
- * false, storing nothing, when the stored row is not the one expected.
+ * stored event for `events` unless a row at the same or newer seq is already
+ * stored. Returns false, storing nothing, when the stored row is not the one
+ * expected.
  */
 export const saveTask = (
   store: ThreadsStore,
@@ -117,7 +118,7 @@ export const saveTask = (
     const current = db.get("SELECT seq FROM task WHERE id = $id", { id });
     const seq = current ? Number(current.seq) : null;
     if (after === "replace") {
-      if (seq !== null && seq > row.seq) return false;
+      if (seq !== null && seq >= row.seq) return false;
       db.run("DELETE FROM task_event WHERE task = $id", { id });
     } else if (seq !== after) return false;
     for (const event of events)

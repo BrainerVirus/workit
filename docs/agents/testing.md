@@ -166,6 +166,14 @@ between processes or events belongs in a table test. CI's `model checks` job
 runs when a model, the code it copies, the runner or the `tla` pin changes, and
 on the release train; it reads that code's paths from `sources` in `MODELS`.
 
+`.workit/machines.json` registers these models for the CLI: `workit machine scan`
+ranks concurrency and state-machine hotspots across a repository (`unmodeled`,
+`covered`, `drifted`), and `workit machine check --changed` verifies symbol and
+`await` drift and runs only the TLA-ts models whose sources changed (0 ms when
+none did). `workit pr create` stays silent on ordinary PRs and prints a concise
+advisory only when a diff touches a registered source or scores `>= 2` on an
+unmodeled concurrency/state-machine file.
+
 ## Agent-behaviour eval
 
 Changes to what agents see (hook text, nudges, denials, tool schemas, skills,

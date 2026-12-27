@@ -1496,6 +1496,95 @@ export async function mergePullRequest(
       );
     unreported = { reason, via, checks, waitedMs, recorded: String(row.value.id) };
   }
+  // Re-read verdicts right before pr.merge.intent: a failed verdict or a void
+  // recorded during network fetches or interactive consent wait must block the
+  // merge (even when --unverified was set, a failing verdict always blocks).
+  const freshLedger = verdictRows(cwd);
+  if (!freshLedger.ok) return freshLedger;
+  const reborrowed = borrowForgeHead(cwd, resolved, { branch, head, number: doc.number });
+  if (!reborrowed.ok)
+    return refuse(
+      `head_unfetched: ${branch} is not in this checkout and ${label}'s head ${head.slice(0, 12)} could not be fetched (${reborrowed.error})`,
+      `git fetch origin ${branch}  # then workit pr merge${prFlag} again`,
+      { reason: "head_unfetched" },
+    );
+  let freshCheck: ReturnType<typeof checkVerdictsCovered>;
+  let freshGate: ReturnType<typeof prLaneGate>;
+  try {
+    freshCheck = checkVerdictsCovered(cwd, branch, freshLedger.value, { ci: doc.checks.state });
+    freshGate = prLaneGate(cwd, freshCheck, { branch, base: doc.base, head, ci: doc.checks.state });
+  } finally {
+    reborrowed.release();
+  }
+  const freshSummary = {
+    head: freshCheck.head,
+    accepted: freshCheck.accepted,
+    authors: freshCheck.authors,
+    lane: freshGate.lane.lane,
+    need: freshGate.need,
+  };
+  const freshCovered =
+    freshGate.satisfied && (freshGate.need === "none" || freshCheck.head === head);
+  if (!freshCovered && freshCheck.accepted.reasons.includes("failing_verdict"))
+    return refuse(
+      `failed_verdict: ${label} has a current independent failed verdict${typeof freshCheck.accepted.verdict?.id === "string" ? ` (${freshCheck.accepted.verdict.id})` : ""}; --unverified never merges over a rejection`,
+      failedVerdictUnblock(
+        typeof freshCheck.accepted.verdict?.id === "string" ? freshCheck.accepted.verdict.id : null,
+        cwd,
+      ),
+      { reason: "failed_verdict", verdict: freshSummary },
+    );
+  if (!freshCovered && freshCheck.accepted.reasons.includes("ledger_tampered"))
+    return refuse(
+      `ledger_tampered: a ledger row was edited, removed or moved, so no verdict for ${label} is accepted until it is repaired`,
+      tamperedUnblock(cwd),
+      { reason: "ledger_tampered", verdict: freshSummary },
+    );
+  if (!freshCovered && !bypass) {
+    if (freshCheck.head !== head) {
+      const tracked = freshCheck.head !== null && resolveRef(cwd, `refs/heads/${branch}`) === null;
+      return refuse(
+        `head_mismatch: the verdict check reads ${tracked ? `origin/${branch} (no local branch)` : branch} at ${freshCheck.head?.slice(0, 12) ?? "(missing)"} but ${label} is at ${head.slice(0, 12)}`,
+        tracked
+          ? `git fetch origin ${branch}  # then workit pr merge${prFlag} again`
+          : `git fetch && git switch ${branch} && git merge --ff-only @{u}  # then re-verify that head`,
+        { reason: "head_mismatch", verdict: freshSummary },
+      );
+    }
+    const bypassHint = grant.allowUnverified
+      ? `; or, only if the user asks to merge unverified: workit pr merge --unverified --reason "<why>"`
+      : "";
+    const lane = freshGate.verification === "proportional" ? `, ${laneLabel(freshGate)}` : "";
+    return refuse(
+      freshGate.need === "self"
+        ? `NEEDS_VERDICT: ${label} has no verdict for ${head.slice(0, 12)}${lane}: the author's own --self verdict is enough (${freshCheck.accepted.reasons.join(", ")})`
+        : `NEEDS_VERDICT: ${label} has no accepted independent verdict for ${head.slice(0, 12)}${lane} (${freshCheck.accepted.reasons.join(", ")})`,
+      freshGate.need === "self"
+        ? `after an observed passing \`workit check test\`, the author runs: workit ledger verdict tests-verified --self --how "<what you ran>" --branch ${branch} (or a verifier records one)${bypassHint}`
+        : freshCheck.accepted.reasons.includes("unbound_session")
+          ? `${unboundRecovery(freshCheck.accepted.verdict?.actor.session ?? freshCheck.current.verdict?.actor.session ?? null, branch)}${bypassHint}`
+          : `an independent session verifies the head and runs: workit ledger verdict verified --head <commit judged> --how "<what was exercised>" --branch ${branch}${bypassHint}`,
+      { reason: "needs_verdict", verdict: freshSummary },
+    );
+  }
+  if (freshCovered && !unverified) {
+    verdict = {
+      required: freshGate.need !== "none",
+      accepted: freshCheck.head === head && freshCheck.accepted.accepted,
+      verdictId: freshGate.verdictId,
+      review: freshGate.review,
+      lane: freshGate.lane.lane,
+      need: freshGate.need,
+      verification: freshGate.verification,
+      ...(freshGate.review === "verified"
+        ? {
+            cover: freshCheck.cover,
+            set: freshCheck.set,
+            carry: freshCheck.cover || freshCheck.set ? null : freshCheck.carry,
+          }
+        : {}),
+    };
+  }
   // The intent goes in before the forge write: a merge call that errors after
   // the forge did merge still leaves a record `pr status` reads. A merge that
   // cannot be recorded never starts.

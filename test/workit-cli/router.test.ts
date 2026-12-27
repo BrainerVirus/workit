@@ -353,6 +353,7 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   handoff: [[], ["--task"]],
   "test-audit": [["--bogus"], ["--diff", "no-such-base"]],
   deslop: [[], ["scan", "--bogus"], ["scan", "--diff", "no-such-base"], ["result"]],
+  machine: [[], ["bogus"], ["scan", "--top", "0"], ["check", "--all", "--changed"]],
   knowledge: [[], ["bogus"], ["lint"]],
   grant: [["bogus"], ["set"], ["set", "w", "merge=verified"]],
   approve: [[], ["bogus"], ["ap_aaaaaaaa"]],

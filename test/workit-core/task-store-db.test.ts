@@ -10,7 +10,7 @@ import { TaskReader } from "@/packages/workit-core/src/core/task-read";
 import { success, type TaskRecord } from "@/packages/workit-core/src/core/task-contract";
 import * as eventLog from "@/packages/workit-core/src/store/event-log";
 import { openStoreDb, storeDbFile } from "@/packages/workit-core/src/store/clone-db/schema";
-import { taskEvents } from "@/packages/workit-core/src/store/clone-db/tasks";
+import { readTaskRow, saveTask, taskEvents } from "@/packages/workit-core/src/store/clone-db/tasks";
 import { eventsFileOf, eventsOf, storeDirOf, taskDirOf } from "./store-files";
 import { ref, scope } from "./task-fixtures";
 
@@ -240,4 +240,79 @@ test("G the CLI store writes, reads and lists a task, W the calls return, T no s
   expect(openStoreDbFiles()).toEqual([]);
   rmSync(storeDirOf(root), { recursive: true });
   expect(existsSync(storeDirOf(root))).toBe(false);
+});
+
+test("G a compacted task row stored at seq N, W a stale pre-compaction reader calls saveTask replace at equal seq N, T saveTask returns false and keeps the compacted row intact", () => {
+  const root = fixtureRoot();
+  const store = openStoreDb(storeDirOf(root));
+  try {
+    const taskId = "task-compact-seq";
+    const compactedEvent = {
+      seq: 5,
+      id: "ev-compacted-5",
+      at: "2026-01-01T00:00:00Z",
+      type: "compacted",
+      payload: {},
+    } as unknown as Parameters<typeof saveTask>[3][number];
+    const staleEvents = [1, 2, 3, 4, 5].map(
+      (seq) =>
+        ({
+          seq,
+          id: `ev-old-${seq}`,
+          at: "2026-01-01T00:00:00Z",
+          type: "progress",
+          payload: {},
+        }) as unknown as Parameters<typeof saveTask>[3][number],
+    );
+    expect(
+      saveTask(store, taskId, null, [compactedEvent], {
+        seq: 5,
+        lastId: "ev-compacted-5",
+        logStart: 120,
+        snapshotSeq: 5,
+        state: { record: { id: taskId, version: "compacted" }, key: null, legacy: null },
+      }),
+    ).toBe(true);
+
+    // Pre-compaction reader tries to replace at equal seq 5 -> must be rejected.
+    expect(
+      saveTask(store, taskId, "replace", staleEvents, {
+        seq: 5,
+        lastId: "ev-old-5",
+        logStart: 900,
+        snapshotSeq: 0,
+        state: { record: { id: taskId, version: "stale" }, key: null, legacy: null },
+      }),
+    ).toBe(false);
+
+    expect(readTaskRow(store, taskId)).toMatchObject({
+      seq: 5,
+      lastId: "ev-compacted-5",
+      logStart: 120,
+      snapshotSeq: 5,
+      state: { record: { id: taskId, version: "compacted" } },
+    });
+    expect(taskEvents(store, taskId)).toHaveLength(1);
+
+    // Strictly newer seq 6 is still accepted by replace.
+    const newerEvent = {
+      seq: 6,
+      id: "ev-new-6",
+      at: "2026-01-01T00:00:01Z",
+      type: "progress",
+      payload: {},
+    } as unknown as Parameters<typeof saveTask>[3][number];
+    expect(
+      saveTask(store, taskId, "replace", [compactedEvent, newerEvent], {
+        seq: 6,
+        lastId: "ev-new-6",
+        logStart: 240,
+        snapshotSeq: 5,
+        state: { record: { id: taskId, version: "newer" }, key: null, legacy: null },
+      }),
+    ).toBe(true);
+    expect(readTaskRow(store, taskId)?.seq).toBe(6);
+  } finally {
+    store.close();
+  }
 });

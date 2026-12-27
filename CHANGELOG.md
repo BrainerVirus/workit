@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workit machine scan` and `workit machine check` (with `.workit/machines.json` manifest) to rank concurrency and state-machine hotspots (`locks`, `toctou`, `state_machine`, `queues`), verify source-to-model symbol/`await` drift, run selective TLA-ts model checks, and surface a silent-by-default concurrency advisory during `workit pr create`
+
+### Fixed
+
+- Fail closed in `parseBindingLine` / `resolveChild` when multiple distinct `BINDING:` lines appear (ignoring fenced code blocks and `>` quotes), guard `stack.ts` lock reaping with `.reclaim` so a live peer's lock is never moved or deleted, reject stale pre-compaction `saveTask(..., "replace", ...)` writes at equal `seq`, and re-read `verdictRows` immediately before `pr.merge.intent` so late `failed`/`void` verdicts block the merge
+
 ## [4.4.0] - 2026-12-26
 
 ### Added

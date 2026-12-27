@@ -6,12 +6,13 @@ import {
   type TaskRecord,
   type WorkspaceRecord,
 } from "@workit-dev/core/src/core";
-import { mintBinding, parseBindingLine, repoIdentity } from "@workit-dev/core/src/core/lineage";
 import {
-  unquoted,
-  worktreeLine,
-  type WorkerBinding,
-} from "@workit-dev/core/src/core/worker-binding";
+  isBindingRefused,
+  mintBinding,
+  parseBindingLine,
+  repoIdentity,
+} from "@workit-dev/core/src/core/lineage";
+import { worktreeLine, type WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { childSessionId } from "@workit-dev/core/src/host-session";
 import path from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -1062,7 +1063,9 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     // assigned workers. Without one, the `WORKER:` matching below applies.
     const native = isNativeAgent(fields?.agent);
     const prompt = typeof fields?.prompt === "string" ? fields.prompt : "";
-    const carried = parseBindingLine(native ? unquoted(prompt) : prompt);
+    const parsedBinding = parseBindingLine(prompt);
+    if (isBindingRefused(parsedBinding)) return { refused: parsedBinding.text };
+    const carried = parsedBinding;
     let eligible = rowsOf(managed).filter(
       ({ entry }) =>
         entry.data.state === "assigned" &&
@@ -1100,7 +1103,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const target =
       judge || role === "reviewer"
         ? null
-        : launchTarget(root, input, parseBindingLine(unquoted(prompt))?.workerId ?? null).target;
+        : launchTarget(root, input, carried?.workerId ?? null).target;
     const worktree = role === "implementer" ? (target?.worktree ?? null) : null;
     if (worktree !== null) {
       const holder = keeperOf(listed.data, worktree, look);

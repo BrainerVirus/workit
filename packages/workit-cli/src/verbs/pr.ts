@@ -85,6 +85,7 @@ import {
   sharedWorkspaceWarnings,
   type SharedHit,
 } from "@workit-dev/core/src/core/workspace-shared";
+import { prMachineAdvisory } from "@workit-dev/core/src/machine/pr-gate";
 import {
   checkPrBody,
   honestPrBody,
@@ -1300,6 +1301,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   for (const item of honest.unchecked)
     io.stderr(`note: unticked "${item}": no fresh workit check on the head backs it\n`);
   const sharedWarnings = warnShared(io, { title, body: body ?? "", fork: () => forkPoint().fork });
+  const machineAdvisory = prMachineAdvisory(io.cwd, forkPoint().fork);
   const actor = actorFromEnv(io.env);
   const result = await progressFor(io).run(
     "Opening the pull request",
@@ -1355,6 +1357,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...((planned.data.backlink && links.length) || backlinks.length ? { backlinks } : {}),
     ...(planned.data.warnings.length ? { warnings: planned.data.warnings } : {}),
     ...(sharedWarnings.length ? { sharedWarnings } : {}),
+    ...(machineAdvisory ? { machineAdvisory } : {}),
     ...(releaseTrack ? { releaseTrack } : {}),
     ...(route ? { flow: route } : {}),
     ...(baseNote ? { baseNote } : {}),
@@ -1374,6 +1377,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     `head ${data.head.slice(0, 12)} verified on the forge`,
     ...issueLines(links, opened, linked, backlinks, data.number),
     ...planned.data.warnings.map((warning) => `note: ${warning}`),
+    ...(machineAdvisory ? machineAdvisory.lines.map((line) => `note: ${line}`) : []),
     ...("error" in data.recorded ? [`ledger: not recorded (${data.recorded.error})`] : []),
     `next: ${data.next}${endpointNote(io.cwd)}`,
   ]);
