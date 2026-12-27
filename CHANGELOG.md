@@ -17,10 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `workit machine scan` and `workit machine check` (with `.workit/machines.json` manifest) to rank concurrency and state-machine hotspots (`locks`, `toctou`, `state_machine`, `queues`), verify source-to-model symbol/`await` drift, run selective TLA-ts model checks, and surface a silent-by-default concurrency advisory during `workit pr create`
+- `workit upgrade` now upgrades and repairs `@workit-dev/antigravity` (`~/.gemini/config/plugins/workit`) and refreshes its T3 Code provider symlinks
 
 ### Fixed
 
 - Fail closed in `parseBindingLine` / `resolveChild` when multiple distinct `BINDING:` lines appear (ignoring fenced code blocks and `>` quotes), guard `stack.ts` lock reaping with `.reclaim` so a live peer's lock is never moved or deleted, reject stale pre-compaction `saveTask(..., "replace", ...)` writes at equal `seq`, and re-read `verdictRows` immediately before `pr.merge.intent` so late `failed`/`void` verdicts block the merge
+- `workit upgrade` now verifies each package's `dist.tarball` with HTTP `HEAD` before starting: a version whose tarball still returns 404 counts as still being published, `--wait` polls until all tarballs are reachable, and a 404 during apply reports that in one plain sentence without advising a command that fails the same way (#1423)
+- `workit upgrade` no longer holds back a release for an hour when unchanged host packages stay on an earlier version once `@workit-dev/cli` itself is published and its tarball is reachable (since the CLI always publishes last)
+- Normalized `bin` paths across workspace `package.json` manifests (stripping leading `./`) so `npm@11` stops emitting `bin[...]` publish warnings (#1423)
 
 ### Changed
 
