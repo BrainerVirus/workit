@@ -204,7 +204,7 @@ const boot = async (root: string, facts: Record<string, Facts> = {}) => {
   };
 };
 
-test("Given a skill call as the host sends it, When it runs, Then the load is recorded and its nudge is not repeated", async () => {
+test("Given a skill call as the host sends it, When it runs, Then the load is recorded", async () => {
   const { root } = standingRepo();
   const plugin = await boot(root);
   await plugin.before("skill", LEAD, { id: "workit-shape" });
@@ -217,8 +217,7 @@ test("Given a skill call as the host sends it, When it runs, Then the load is re
   expect(summarizeRow(rows[0]).summary).toBe("workit-shape (tool)");
   const ask = "let's brainstorm the cache";
   expect(await plugin.context(LEAD, ask)).not.toContain("looks like workit-shape work");
-  // A session that did not load it is nudged.
-  expect(await plugin.context("ses_other", ask)).toContain("looks like workit-shape work");
+  expect(await plugin.context("ses_other", ask)).not.toContain("looks like workit-shape work");
 });
 
 test("Given runs of a lead and its child, When the host says they start and end, Then each is stamped under the lead for the idle rule", async () => {

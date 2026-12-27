@@ -62,7 +62,6 @@ import {
   type PendingShells,
 } from "./shell-session";
 import {
-  injectSkillNudge,
   notTold,
   agreedItems,
   observeAgreed,
@@ -543,7 +542,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         text ? [{ type: "text", text }] : [],
       );
       injectNotes(session, modelKey(session.model), notes);
-      if (prompt) injectSkillNudge(root, session, [{ role: "user", content: prompt.text }], notes);
       injectStaleWarning(notes);
       if (panel) panels.set(sessionID, panel);
       await claude.update(session, notes, point, overview?.folded ?? absent?.description);
@@ -842,7 +840,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       injectNotes(session, modelKey(event.model), notes);
       for (const { text } of notes) event.system.push({ type: "text", text: String(text) });
       event.system.push(...(claude.takeHeld(String(event.sessionID)) as typeof event.system));
-      if (session) injectSkillNudge(root, session, event.messages, event.system);
       if (switched) injectModelSwitch(root, session, lifecycle.directChildren, event.system);
       injectStaleWarning(event.system);
     });

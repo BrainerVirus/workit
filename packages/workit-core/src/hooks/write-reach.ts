@@ -104,11 +104,13 @@ const reachTests = (dirs: ReachDirs) => {
   };
   const state = canon(dirs.state);
   const configs = dirs.configs.map(canon);
-  // `<git common dir>/workit/ledger` or `workit/store.db*`: under `.git`, or a dir holding
+  // `<git common dir>/workit`, `workit/ledger` or `workit/store.db*`: under `.git`, or a dir holding
   // HEAD and objects (a bare repository, `--separate-git-dir`; write-gate.ts inRepoLedger).
   const repoLedger = (file: string) =>
     [
-      ...file.matchAll(/[\\/]workit[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$)/g),
+      ...file.matchAll(
+        /[\\/]workit(?:$|[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$))/g,
+      ),
     ].some(({ index }) => {
       const gitDir = file.slice(0, index);
       return (
@@ -199,5 +201,20 @@ export const mayReach = (text: string, cwd: string): boolean =>
 /** Whether an edit of `file` reaches a guarded path. */
 export const editReaches = (file: string, cwd: string): boolean =>
   fileReaches(file, cwd, reachDirs());
+
+/** Fast launcher pre-check: could YouTrack be configured for this machine/workspace? */
+export const hasYouTrackConfig = (env: NodeJS.ProcessEnv = process.env): boolean => {
+  try {
+    if (env.WORKIT_YOUTRACK_CONFIG && existsSync(env.WORKIT_YOUTRACK_CONFIG)) return true;
+    for (const dir of [configDir(env), configDir({})]) {
+      if (existsSync(path.join(dir, "youtrack.json"))) return true;
+      const ws = path.join(dir, "workspaces.json");
+      if (existsSync(ws) && /"youtrack"/i.test(readFileSync(ws, "utf8"))) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+};
 
 export { hasTaskStore };

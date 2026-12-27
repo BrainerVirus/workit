@@ -180,15 +180,6 @@ export async function main(
   overrides: Partial<Io> = {},
   options: { diagnostics?: boolean; platform?: NodeJS.Platform } = {},
 ): Promise<number> {
-  // Shell completion: candidates on stdout, one per line, and nothing else
-  // (no globals parsed, no migration, no update check, no error text).
-  if (argv[0] === "__complete") {
-    const { complete } = await import("./completion/complete");
-    const lines = await complete(argv.slice(1), overrides.cwd ?? process.cwd());
-    const out = overrides.stdout ?? ((text: string) => void process.stdout.write(text));
-    if (lines.length) out(`${lines.join("\n")}\n`);
-    return 0;
-  }
   const parsed = parseGlobals(argv);
   const cwd = path.resolve(overrides.cwd ?? process.cwd(), parsed.cwd ?? ".");
   const io: Io = {
@@ -785,7 +776,7 @@ if (import.meta.main) {
   });
   // One run row per run: after main() returns, or on exit when a verb calls
   // process.exit inside it (the write is synchronous, so the module loads first).
-  let recorded = argv[0] === "__complete";
+  let recorded = false;
   if (!recorded) {
     let events: EventsModule | null = null;
     void import("@workit-dev/core/src/store/events/record").then(

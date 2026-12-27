@@ -24,7 +24,6 @@ import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
 import { observeShellBefore } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { main } from "@/packages/workit-cli/src/main";
-import { legacyTask } from "../legacy-task";
 
 const KEYS = [
   "PATH",
@@ -303,17 +302,22 @@ test("Given `workit check -- git checkout -b x`, When the hook runs, Then branch
   expect(opencode(root, "workit check -- git checkout -b x").effect).toBe("deny");
 });
 
-test("Given an open product choice, When a write runs inside the wrapper, Then the before-write gate denies it like raw touch", () => {
+test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plain or backticked), When the hook runs on any host, Then heavy_command never triggers", () => {
   const root = repo();
-  legacyTask(root);
   for (const command of [
-    "touch src/a.ts",
-    "workit check -- touch src/a.ts",
-    "workit check -- bash -c 'echo x > src/a.ts'",
+    'workit ledger verdict --branch feature/x --result verified --how "ran pytest and playwright"',
+    'workit ledger verdict --branch feature/x --result verified --how "ran `pytest` and `playwright test`"',
+    'workit --cwd /tmp ledger verdict --result verified --how "ran `bun test` and `npm run build`"',
   ]) {
-    expect(claude(root, command)?.permissionDecisionReason, command).toContain("before-write gate");
-    expect(opencode(root, command).effect, command).toBe("deny");
+    expect(claude(root, command)?.permissionDecision, command).toBeUndefined();
+    expect(claude(root, command)?.updatedInput, command).toBeUndefined();
+    expect(codex(root, command).permissionDecision, command).toBeUndefined();
+    expect(opencode(root, command).effect, command).toBe("allow");
   }
+  // A chained heavy command before `workit ledger` is still caught.
+  expect(codex(root, 'pytest && workit ledger verdict --how "ran pytest"').permissionDecision).toBe(
+    "deny",
+  );
 });
 
 test("Given another live session owns the checkout, When a write runs inside the wrapper, Then the live-session guard denies it", () => {

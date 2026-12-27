@@ -212,8 +212,7 @@ Code and Codex through `handleHook`, OpenCode through
 literal command: chains and groups, a literal `cd` or `git -C`, env prefixes,
 wrappers (`sudo`, `timeout 30`), `workit check -- …` and one `sh -c '…'`
 script; a name a plain assignment in the same command set (`R=o/r; …`) reads as
-its value. `commandLines` is the wider reader of the heavy gate, the ytrack guard
-and the `pgrep -f` check. The git guard denies
+its value. `commandLines` is the wider reader of the heavy gate and the ytrack guard. The git guard denies
 gate bypasses only inside a Workit workspace, refuses a raw commit,
 cherry-pick, revert, am or merge on a protected branch (#1176), nudges routine raw mutations
 (commit, push, PR create; never a read-only `gh pr view` or `git status`), and
@@ -270,14 +269,11 @@ it, so a Workit implementer or judge, already told at start, gets no git
 nudge. Every `workit …` a hook text suggests must exist in the CLI registry
 (`test/workit-core/hooks/steering-reachability.test.ts`).
 
-`src/hooks/skill-nudge.ts` (same hosts, same fail-open rule) adds the skill
-nudges: a prompt phrase table (`PROMPT_INTENTS`, phrases only, by precedence;
-the contract's single-word triggers stay for the model), the workit-ship line
-on delivery commands, and `skill.loaded` rows. Per-session nudge state is a
-marker in the workspace store's `hooks/` (`src/hooks/session-marker.ts`, also
-the once-per-kind raw-git nudge throttle); nothing is written outside a Workit
-workspace. In-process hosts spend a nudge only on the tool result, never in the
-pre-tool call. Claude Code's launcher fast path lets workit delivery verbs through.
+`src/hooks/skill-load.ts` (same hosts, same fail-open rule) records `skill.loaded`
+rows for `workit-retro`; per-session marker state stays in `src/hooks/session-marker.ts`
+(also the once-per-kind raw-git nudge throttle), with nothing written outside a Workit
+workspace. `ytrack-guard` (`src/hooks/ytrack-loader.ts`) is lazy-loaded as its own chunk
+only on YouTrack-configured workspaces when a command mentions `ytrack`.
 
 `src/hooks/stop.ts` is the one stop policy: ledger and local git facts only
 (no forge call), at most one continue per turn, never in a subagent or when

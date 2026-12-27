@@ -24,13 +24,21 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
   expect(existsSync(path.join(packageRoot, "hooks/hooks.json"))).toBe(true);
   expect(existsSync(path.join(packageRoot, ".mcp.json"))).toBe(true);
   const hooks = JSON.parse(readFileSync(path.join(packageRoot, "hooks/hooks.json"), "utf8"));
-  for (const event of ["SessionStart", "PreToolUse", "SubagentStart", "SubagentStop"])
+  for (const event of ["SessionStart", "SubagentStart", "SubagentStop"])
     expect(hooks.hooks[event]).toEqual([
       {
         matcher: "*",
         hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
       },
     ]);
+  // PreToolUse matches mutating tools only (never "*", which would spawn Node on every read-only tool).
+  expect(hooks.hooks.PreToolUse).toEqual([
+    {
+      matcher: "Bash|apply_patch|Edit|Write",
+      hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
+    },
+  ]);
+  expect(hooks.hooks.PreToolUse[0].matcher).not.toBe("*");
   // Stop control runs git and reads the ledger: bounded like Claude Code's Stop
   // (20 s, above the hook's own 8 s deadline, #309).
   expect(hooks.hooks.Stop).toEqual([

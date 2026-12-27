@@ -176,8 +176,6 @@ if (tooOld && hookNode && !noHome)
 let payload = "";
 for await (const chunk of process.stdin) payload += String(chunk);
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;
-const WORKIT_DELIVERY =
-  /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:-cli)?\s+(?:pr (?:create|merge)|ci wait|git push)\b/;
 // A subagent's `workit` call gets its agent stamp in the runtime (src/agent-stamp.ts, #883).
 const WORKIT_CALL = /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/;
 // A lead's `workit` call goes too while a subagent's stamp waits to be claimed
@@ -260,6 +258,22 @@ const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
 const namesYtrack = (text) => {
   const bare = text.replace(/['"\\]/g, "");
   return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));
+};
+/** Fast check: could YouTrack be configured (youtrack.json or workspaces.json mentioning youtrack)? */
+const hasYouTrackConfig = () => {
+  try {
+    const env = process.env;
+    if (env.WORKIT_YOUTRACK_CONFIG && existsSync(env.WORKIT_YOUTRACK_CONFIG)) return true;
+    const dirs = [workitConfigDir(env), workitConfigDir({})];
+    for (const dir of dirs) {
+      if (existsSync(path.join(dir, "youtrack.json"))) return true;
+      const ws = path.join(dir, "workspaces.json");
+      if (existsSync(ws) && /"youtrack"/i.test(readFileSync(ws, "utf8"))) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
 };
 const SHELLS = new Set(["Bash", "PowerShell"]);
 const HEAVY_WORDS = new Set(
@@ -413,11 +427,13 @@ const reachTests = (dirs) => {
   };
   const state = canon(dirs.state);
   const configs = dirs.configs.map(canon);
-  // `<git common dir>/workit/ledger` or `workit/store.db*`: under `.git`, or a dir holding
+  // `<git common dir>/workit`, `workit/ledger` or `workit/store.db*`: under `.git`, or a dir holding
   // HEAD and objects (a bare repository, `--separate-git-dir`; write-gate.ts inRepoLedger).
   const repoLedger = (file) =>
     [
-      ...file.matchAll(/[\\/]workit[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$)/g),
+      ...file.matchAll(
+        /[\\/]workit(?:$|[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$))/g,
+      ),
     ].some(({ index }) => {
       const gitDir = file.slice(0, index);
       return (
@@ -767,14 +783,13 @@ const fastAllow = (() => {
     const confined = /^workit:(?:implementer|verifier|reviewer)$/.test(value.agent_type ?? "");
     if (SHELLS.has(value.tool_name) && typeof command === "string") {
       if (
-        WORKIT_DELIVERY.test(command) ||
         (WORKIT_CALL.test(command) && (value.agent_id || agentStampPending(value.session_id))) ||
         WORKIT_REORDER.test(command) ||
         WORKIT_APPROVE.test(command) ||
         WORKIT_INLINE_ASK.test(command) ||
         mayAskUnreported(command) ||
         mayBypass(command) ||
-        namesYtrack(command) ||
+        (namesYtrack(command) && hasYouTrackConfig()) ||
         mayRunUserOnly(command)
       )
         return false;
