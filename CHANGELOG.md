@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit machine scan` and `workit machine check` (with `.workit/machines.json` manifest) to rank concurrency and state-machine hotspots (`locks`, `toctou`, `state_machine`, `queues`), verify source-to-model symbol/`await` drift, run selective TLA-ts model checks, and surface a silent-by-default concurrency advisory during `workit pr create`
 - `workit upgrade` now upgrades and repairs `@workit-dev/antigravity` (`~/.gemini/config/plugins/workit`) and refreshes its T3 Code provider symlinks
 - `workit deslop --rules` and `workit deslop --repo` audit agent instruction files and custom skills (bloat over 200 lines / 8 KB, dead repo paths, missing `package.json` scripts, dead skill references, broken skill stubs, dead host/hook paths, phantom MCP directives, cross-file rule duplication, and always-on prose walls) and tracked non-vendor/non-generated source files across the repository with `notLookedAt` accounting and prioritized top-N output (#1259)
+- opt-in `WORKIT_NATIVE_HOOK=1` fast-path hook bridge (`native-bin`) with automatic broken-binary fallback across Claude Code, Codex, and Antigravity.
 
 ### Fixed
 

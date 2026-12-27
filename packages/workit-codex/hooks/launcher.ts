@@ -225,21 +225,32 @@ const quietEvent = (): string | null => {
 };
 
 // PostToolUse: a finished `workit` call's unclaimed stamps go (#994).
-dropPostToolStamps(process.env, payload);
+let nativeHandled = false;
+if (process.env.WORKIT_NATIVE_HOOK === "1") {
+  const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
+  const host = codexHost();
+  const native = runNativeHookFastPath(host, payload, { hostLabel: host });
+  if (native.handled) {
+    process.stdout.write(native.stdout);
+    nativeHandled = true;
+  }
+}
 
-const quiet = quietEvent();
-if (quiet) {
-  // The full path records itself (runHookProcess); the quiet path counts here.
-  // PostToolUse follows every shell call and tells doctor nothing PreToolUse does not.
-  if (quiet === "PreToolUse") recordHookRun(codexHost(), quiet);
-  process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: quiet } })}\n`);
-} else {
-  try {
-    const { runCodexHook } = await import("./workit-hook");
-    await runCodexHook([payload]);
-  } catch (error) {
-    const { answerRuntimeFailure } = await import("./fail-loud");
-    answerRuntimeFailure(codexHost(), payload, error);
-    process.exitCode = 0;
+if (!nativeHandled) {
+  dropPostToolStamps(process.env, payload);
+
+  const quiet = quietEvent();
+  if (quiet) {
+    if (quiet === "PreToolUse") recordHookRun(codexHost(), quiet);
+    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: quiet } })}\n`);
+  } else {
+    try {
+      const { runCodexHook } = await import("./workit-hook");
+      await runCodexHook([payload]);
+    } catch (error) {
+      const { answerRuntimeFailure } = await import("./fail-loud");
+      answerRuntimeFailure(codexHost(), payload, error);
+      process.exitCode = 0;
+    }
   }
 }

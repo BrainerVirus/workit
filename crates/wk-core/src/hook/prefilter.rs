@@ -274,6 +274,7 @@ pub struct ShellContext<'a> {
     pub agent_id_present: bool,
     pub agent_type: Option<&'a str>,
     pub has_task_store: bool,
+    pub has_youtrack_config: bool,
     pub is_windows: bool,
     pub is_powershell: bool,
     pub extra_heavy_patterns: &'a [&'a str],
@@ -428,7 +429,7 @@ pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
             return PreFilterDecision::NeedsRuntime("bypass_flag");
         }
     }
-    if names_ytrack(cmd) {
+    if ctx.has_youtrack_config && names_ytrack(cmd) {
         return PreFilterDecision::NeedsRuntime("ytrack");
     }
     if may_run_user_only(cmd) {
@@ -1309,6 +1310,7 @@ mod tests {
             agent_id_present: false,
             agent_type: None,
             has_task_store: false,
+            has_youtrack_config: true,
             is_windows: false,
             is_powershell: false,
             extra_heavy_patterns: &[],
@@ -1325,6 +1327,7 @@ mod tests {
                 agent_id_present: false,
                 agent_type: None,
                 has_task_store: false,
+                has_youtrack_config: true,
                 is_windows: false,
                 is_powershell: false,
                 extra_heavy_patterns: &[],
@@ -1390,6 +1393,7 @@ mod tests {
             agent_id_present: false,
             agent_type: None,
             has_task_store: false,
+            has_youtrack_config: true,
             is_windows: false,
             is_powershell: false,
             extra_heavy_patterns: &[],
@@ -1427,6 +1431,7 @@ mod tests {
                 agent_id_present: false,
                 agent_type: None,
                 has_task_store: false,
+                has_youtrack_config: true,
                 is_windows: false,
                 is_powershell: false,
                 extra_heavy_patterns: &[],
@@ -1470,5 +1475,30 @@ mod tests {
     fn given_json_escaped_windows_guarded_path_when_checked_then_mentions_guarded_text_matches() {
         let json = r#"{"command":"type C:\\Users\\dev\\.config\\workit\\policy.json"}"#;
         assert!(mentions_guarded_text(json));
+    }
+
+    #[test]
+    fn given_ytrack_command_when_youtrack_config_toggled_then_prefilter_respects_flag() {
+        for host in [HostKind::ClaudeCode, HostKind::Codex, HostKind::Antigravity] {
+            let base = ShellContext {
+                host,
+                command: "ytrack issue view WORK-1",
+                agent_id_present: false,
+                agent_type: None,
+                has_task_store: false,
+                has_youtrack_config: false,
+                is_windows: false,
+                is_powershell: false,
+                extra_heavy_patterns: &[],
+            };
+            assert_eq!(classify_pre_tool_shell(&base), PreFilterDecision::FastAllow);
+            assert_eq!(
+                classify_pre_tool_shell(&ShellContext {
+                    has_youtrack_config: true,
+                    ..base
+                }),
+                PreFilterDecision::NeedsRuntime("ytrack")
+            );
+        }
     }
 }

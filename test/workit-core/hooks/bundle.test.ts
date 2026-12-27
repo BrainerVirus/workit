@@ -495,7 +495,9 @@ test("the Codex hook entry stays tiny and loads the runtime only for git/gh/glab
     // 2026-11-26 (#994, Bun 1.4.5): every plain `workit` call and an identity or state
     // variable change go to the runtime, and PostToolUse drops a finished call's stamps,
     // through core hooks/stamp-hint.ts; 5,864 B -> 6,098 B, plus 256 B.
-    expect(statSync(entry).size).toBeLessThanOrEqual(6_354);
+    // 2026-12-27 (#1254): opt-in `WORKIT_NATIVE_HOOK=1` lazy dynamic import of
+    // core/native-bin.ts (native-bin itself stays in a separate lazy chunk); 6,681 B, plus 256 B.
+    expect(statSync(entry).size).toBeLessThanOrEqual(6_937);
     const repo = path.join(out, "repo");
     spawnSync("git", ["init", "-q", "-b", "feature/x", repo]);
     mkdirSync(path.join(repo, ".git", "workit"));
