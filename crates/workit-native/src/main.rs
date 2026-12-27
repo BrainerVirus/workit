@@ -22,6 +22,8 @@ const USAGE: &str = "usage: workit-native --version
                                         full fast-path hook launcher with optional runtime handoff
        workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]
                                         tokenize a shell command on stdin and print JSON segments
+       workit-native hook judge [--dialect posix|powershell] [--max-bytes N]
+                                        evaluate pure delivery-verb, bypass, user-only and prefilter judges
        workit-native store doctor [--json]
                                         the user's store: 0 healthy, 1 a problem, 3 none yet
        workit-native store import [--repo <dir>] [--scope <name>] [--json]
@@ -47,6 +49,7 @@ fn main() -> ExitCode {
         (["hook", "prefilter", rest @ ..], _) => hook::run_prefilter(rest),
         (["hook", "run", ..], _) => hook::run_launcher(args.get(2..).unwrap_or_default()),
         (["hook", "words", rest @ ..], _) => hook::run_words(rest),
+        (["hook", "judge", rest @ ..], _) => hook::run_judge(rest),
         (["store", "doctor"], _) => store_doctor::run(false),
         (["store", "doctor", "--json"], _) => store_doctor::run(true),
         (["store", "import", ..], _) => store_cli::run_import(args.get(2..).unwrap_or_default()),

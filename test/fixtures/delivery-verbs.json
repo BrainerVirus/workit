@@ -1,0 +1,234 @@
+{
+  "cases": [
+    {
+      "name": "plain allowed workit command chain",
+      "dialect": "posix",
+      "command": "workit git status && workit pr status --json",
+      "allowed": true,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "allowed workit with global cwd and json",
+      "dialect": "posix",
+      "command": "workit --json --cwd /tmp/repo ledger check --pr 12",
+      "allowed": true,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "workit --version alone is allowed",
+      "dialect": "posix",
+      "command": "workit --version",
+      "allowed": true,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "workit --session is never auto-allowed",
+      "dialect": "posix",
+      "command": "workit --session other pr status",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "workit check is never auto-allowed",
+      "dialect": "posix",
+      "command": "workit check -- cargo test",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "workit with redirect is not auto-allowed",
+      "dialect": "posix",
+      "command": "workit pr status > out.txt",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "workit with shell expansion before -- is not auto-allowed",
+      "dialect": "posix",
+      "command": "workit pr merge $FLAG",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "quoted bypass flag --unverified detected",
+      "dialect": "posix",
+      "command": "workit pr merge '--unverif'ied --reason test",
+      "allowed": false,
+      "bypass": true,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "bypass flag with equals via npx @workit-dev/cli",
+      "dialect": "posix",
+      "command": "npx @workit-dev/cli@4.4.1 git push --overwrite-unintegrated=1",
+      "allowed": false,
+      "bypass": true,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "bypass flag after -- is ignored",
+      "dialect": "posix",
+      "command": "workit git commit -m msg -- --unverified",
+      "allowed": true,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "user-only release notes approve with flags between",
+      "dialect": "posix",
+      "command": "workit --cwd /tmp release --json notes approve",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": ["release", "notes", "approve"],
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "user-only ledger void",
+      "dialect": "posix",
+      "command": "workit ledger void my-verdict-id --reason stale",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": ["ledger", "void"],
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "user-only setup via path",
+      "dialect": "posix",
+      "command": "/usr/local/bin/workit-cli setup --yes",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": ["setup"],
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "user-only help flag exempts install --help",
+      "dialect": "posix",
+      "command": "workit install --help",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "help grant set is not user-only",
+      "dialect": "posix",
+      "command": "workit help grant set",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "plain asked verb feedback",
+      "dialect": "posix",
+      "command": "workit feedback 'slow hook'",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": { "verb": "feedback", "plain": true },
+      "depthError": false
+    },
+    {
+      "name": "non-plain asked verb with global --cwd",
+      "dialect": "posix",
+      "command": "workit --cwd /tmp feedback 'slow hook'",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": { "verb": "feedback", "plain": false },
+      "depthError": false
+    },
+    {
+      "name": "asked verb feedback --help is exempt",
+      "dialect": "posix",
+      "command": "workit feedback -h",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    },
+    {
+      "name": "nested bash -c asked verb within depth 4",
+      "dialect": "posix",
+      "command": "sudo -u root bash -lc -- \"eval 'workit feedback x'\"",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": { "verb": "feedback", "plain": false },
+      "depthError": false
+    },
+    {
+      "name": "nested eval at exact depth 4 succeeds",
+      "dialect": "posix",
+      "command": "eval eval eval eval workit feedback x",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": { "verb": "feedback", "plain": false },
+      "depthError": false
+    },
+    {
+      "name": "nested eval past depth 4 triggers ScriptDepthError",
+      "dialect": "posix",
+      "command": "eval eval eval eval eval workit feedback x",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": true
+    },
+    {
+      "name": "nested command substitution past depth 4 triggers ScriptDepthError",
+      "dialect": "posix",
+      "command": "echo $(echo $(echo $(echo $(echo $(workit feedback x)))))",
+      "allowed": false,
+      "bypass": false,
+      "userOnly": null,
+      "asked": null,
+      "depthError": true
+    },
+    {
+      "name": "powershell user-only and bypass detection",
+      "dialect": "powershell",
+      "command": "C:\\bin\\workit.exe ; workit pr merge '--unverified'",
+      "allowed": false,
+      "bypass": true,
+      "userOnly": null,
+      "asked": null,
+      "depthError": false
+    }
+  ]
+}
