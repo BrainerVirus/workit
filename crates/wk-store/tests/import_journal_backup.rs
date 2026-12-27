@@ -137,7 +137,14 @@ fn given_real_ledgers_when_imported_then_events_projections_voids_and_fts_popula
             &store,
             "SELECT count(*) FROM verdict WHERE voided_by IS NOT NULL"
         ),
-        1
+        3
+    );
+    assert_eq!(
+        number(
+            &store,
+            "SELECT count(*) FROM verdict WHERE voided_by IS NULL"
+        ),
+        0
     );
     assert_eq!(
         number(
@@ -159,6 +166,53 @@ fn given_real_ledgers_when_imported_then_events_projections_voids_and_fts_popula
             "SELECT count(*) FROM check_run WHERE name = 'test' AND exit = 0"
         ),
         2
+    );
+}
+
+#[test]
+fn given_superseding_ruling_imported_before_superseded_decision_then_both_orders_link() {
+    let temp = Temp::new("import-out-of-order");
+    let mut store = Store::open(&temp.join("store")).unwrap();
+    store
+        .write(|db| db.execute("INSERT INTO repo VALUES ('r', 'demo', 'work', 1, NULL)", []))
+        .unwrap();
+
+    let newer = br#"{"v":1,"id":"rul-2","at":"2026-01-05T00:00:02.000Z","type":"ruling","what":"new rule","supersedes":"dec-1"}"#;
+    let older = br#"{"v":1,"id":"dec-1","at":"2026-01-05T00:00:01.000Z","type":"decision","what":"old rule"}"#;
+
+    let r_new = import_bytes(
+        &mut store,
+        SourceSpec {
+            kind: SourceKind::Ledger,
+            place: "clone-b",
+            repo: Some("r"),
+            clone: None,
+        },
+        newer,
+    )
+    .unwrap();
+    assert_eq!(r_new.decisions_projected, 1);
+    assert_eq!(r_new.decisions_superseded, 0);
+
+    let r_old = import_bytes(
+        &mut store,
+        SourceSpec {
+            kind: SourceKind::Ledger,
+            place: "clone-a",
+            repo: Some("r"),
+            clone: None,
+        },
+        older,
+    )
+    .unwrap();
+    assert_eq!(r_old.decisions_projected, 1);
+    assert_eq!(r_old.decisions_superseded, 1);
+    assert_eq!(
+        number(
+            &store,
+            "SELECT count(*) FROM decision WHERE kind = 'decision' AND superseded_by IS NOT NULL"
+        ),
+        1
     );
 }
 

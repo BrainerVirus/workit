@@ -129,12 +129,15 @@ pub fn parse_passwd_field<'a>(text: &'a str, uid: &str, col: usize) -> Option<&'
         if line.starts_with('#') || line.is_empty() {
             continue;
         }
-        let mut fields = line.split(':');
-        let line_uid = fields.nth(2)?;
+        let Some(line_uid) = line.split(':').nth(2) else {
+            continue;
+        };
         if line_uid != uid {
             continue;
         }
-        let value = line.split(':').nth(col)?;
+        let Some(value) = line.split(':').nth(col) else {
+            continue;
+        };
         if !value.is_empty() {
             return Some(value);
         }
@@ -215,8 +218,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn given_passwd_lines_when_parsed_then_comments_are_skipped_and_uid_matches() {
-        let sample = "# comment\nroot:x:0:0:root:/root:/bin/sh\nalice:x:501:20:Alice:/Users/alice:/bin/zsh\n";
+    fn given_passwd_lines_when_parsed_then_comments_and_short_lines_are_skipped_and_uid_matches() {
+        let sample = "# comment\n  \n+::::::\nroot:x:0:0:root:/root:/bin/sh\nalice:x:501:20:Alice:/Users/alice:/bin/zsh\n";
         assert_eq!(parse_passwd_field(sample, "501", 5), Some("/Users/alice"));
         assert_eq!(parse_passwd_field(sample, "999", 5), None);
     }

@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use rusqlite::{OptionalExtension, Transaction, params, types::Value as SqlValue};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, types::Value as SqlValue};
 use serde_json::Value as Json;
 use wk_core::sha256;
 
@@ -149,98 +149,54 @@ pub fn import_bytes(
     bytes: &[u8],
 ) -> Result<ImportReport, StoreError> {
     let total_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    let existing = read_source_state(store, spec)?;
-
-    if let Some(ref state) = existing {
-        if state.repo.as_deref() != spec.repo {
-            return Ok(ImportReport {
-                source_id: Some(state.id),
-                bytes_before: state.bytes,
-                bytes_after: state.bytes,
-                skipped_foreign_ledger: true,
-                ..ImportReport::default()
-            });
-        }
-        let prev_len = usize::try_from(state.bytes).unwrap_or(usize::MAX);
-        if bytes.len() < prev_len {
-            return Err(StoreError {
-                path: PathBuf::from(spec.place),
-                why: Why::Io(io::Error::new(
-                    ErrorKind::InvalidData,
-                    format!(
-                        "source {} ({}) shrank from {} to {} bytes; refusing to re-import",
-                        spec.kind.as_str(),
-                        spec.place,
-                        state.bytes,
-                        bytes.len()
-                    ),
-                )),
-            });
-        }
-        if let Some(expected_hash) = state.sha256.as_deref() {
-            let prefix = bytes.get(..prev_len).unwrap_or(&[]);
-            let actual_hash = sha256::digest(prefix);
-            if actual_hash.as_slice() != expected_hash {
-                return Err(StoreError {
-                    path: PathBuf::from(spec.place),
-                    why: Why::Io(io::Error::new(
-                        ErrorKind::InvalidData,
-                        format!(
-                            "source {} ({}) prefix digest changed; refusing to re-import rewritten history",
-                            spec.kind.as_str(),
-                            spec.place
-                        ),
-                    )),
-                });
-            }
-        }
-        if bytes.len() == prev_len {
-            return Ok(ImportReport {
-                source_id: Some(state.id),
-                bytes_before: state.bytes,
-                bytes_after: state.bytes,
-                unchanged: true,
-                ..ImportReport::default()
-            });
-        }
-    } else if spec.kind == SourceKind::Ledger
-        && let Some(target_repo) = spec.repo
-        && let Some(first_line) = first_non_blank_line(bytes)
+    if let Some(state) = read_source_state(store.connection(), spec).map_err(|err| StoreError {
+        path: PathBuf::from(spec.place),
+        why: err.into(),
+    })? && let Some(fast) = check_existing_fast(spec, bytes, &state)?
     {
-        let first_hash = sha256::digest(first_line);
-        let foreign: Option<String> = store
-            .connection()
-            .query_row(
-                "SELECT s.repo FROM event e
-                 JOIN source s ON s.id = e.source
-                 WHERE s.kind = 'ledger' AND e.nr = 1 AND e.line_hash = ?1
-                   AND s.repo IS NOT NULL AND s.repo != ?2
-                 LIMIT 1",
-                params![first_hash.as_slice(), target_repo],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|err| StoreError {
-                path: PathBuf::from(spec.place),
-                why: err.into(),
-            })?;
-        if foreign.is_some() {
-            return Ok(ImportReport {
-                skipped_foreign_ledger: true,
-                ..ImportReport::default()
-            });
-        }
+        return Ok(fast);
     }
 
     let full_hash = sha256::digest(bytes);
-    let start_offset = existing
-        .as_ref()
-        .and_then(|s| usize::try_from(s.bytes).ok())
-        .unwrap_or(0);
-    let tail = bytes.get(start_offset..).unwrap_or(&[]);
-    let raw_lines = split_non_blank_lines(tail);
+    store.write(|db| -> rusqlite::Result<Result<ImportReport, StoreError>> {
+        let existing = read_source_state(db, spec)?;
+        if let Some(ref state) = existing {
+            match check_existing_fast(spec, bytes, state) {
+                Ok(Some(fast)) => return Ok(Ok(fast)),
+                Ok(None) => {}
+                Err(err) => return Ok(Err(err)),
+            }
+        } else if spec.kind == SourceKind::Ledger
+            && let Some(target_repo) = spec.repo
+            && let Some(first_line) = first_non_blank_line(bytes)
+        {
+            let first_hash = sha256::digest(first_line);
+            let foreign: Option<String> = db
+                .query_row(
+                    "SELECT s.repo FROM event e
+                     JOIN source s ON s.id = e.source
+                     WHERE s.kind = 'ledger' AND e.nr = 1 AND e.line_hash = ?1
+                       AND s.repo IS NOT NULL AND s.repo != ?2
+                     LIMIT 1",
+                    params![first_hash.as_slice(), target_repo],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if foreign.is_some() {
+                return Ok(Ok(ImportReport {
+                    skipped_foreign_ledger: true,
+                    ..ImportReport::default()
+                }));
+            }
+        }
 
-    store.write(|db| {
+        let start_offset = existing
+            .as_ref()
+            .and_then(|s| usize::try_from(s.bytes).ok())
+            .unwrap_or(0);
+        let tail = bytes.get(start_offset..).unwrap_or(&[]);
+        let raw_lines = split_non_blank_lines(tail);
+
         let (source_id, mut next_nr, mut seen_ids) = match existing {
             Some(state) => {
                 let mut stmt = db.prepare(
@@ -354,8 +310,67 @@ pub fn import_bytes(
             "UPDATE source SET rows = ?1, bytes = ?2, sha256 = ?3 WHERE id = ?4",
             params![final_rows, final_bytes, full_hash.as_slice(), source_id],
         )?;
-        Ok(report)
-    })
+        Ok(Ok(report))
+    })?
+}
+
+fn check_existing_fast(
+    spec: SourceSpec<'_>,
+    bytes: &[u8],
+    state: &SourceState,
+) -> Result<Option<ImportReport>, StoreError> {
+    if state.repo.as_deref() != spec.repo {
+        return Ok(Some(ImportReport {
+            source_id: Some(state.id),
+            bytes_before: state.bytes,
+            bytes_after: state.bytes,
+            skipped_foreign_ledger: true,
+            ..ImportReport::default()
+        }));
+    }
+    let prev_len = usize::try_from(state.bytes).unwrap_or(usize::MAX);
+    if bytes.len() < prev_len {
+        return Err(StoreError {
+            path: PathBuf::from(spec.place),
+            why: Why::Io(io::Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "source {} ({}) shrank from {} to {} bytes; refusing to re-import",
+                    spec.kind.as_str(),
+                    spec.place,
+                    state.bytes,
+                    bytes.len()
+                ),
+            )),
+        });
+    }
+    if let Some(expected_hash) = state.sha256.as_deref() {
+        let prefix = bytes.get(..prev_len).unwrap_or(&[]);
+        let actual_hash = sha256::digest(prefix);
+        if actual_hash.as_slice() != expected_hash {
+            return Err(StoreError {
+                path: PathBuf::from(spec.place),
+                why: Why::Io(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "source {} ({}) prefix digest changed; refusing to re-import rewritten history",
+                        spec.kind.as_str(),
+                        spec.place
+                    ),
+                )),
+            });
+        }
+    }
+    if bytes.len() == prev_len {
+        return Ok(Some(ImportReport {
+            source_id: Some(state.id),
+            bytes_before: state.bytes,
+            bytes_after: state.bytes,
+            unchanged: true,
+            ..ImportReport::default()
+        }));
+    }
+    Ok(None)
 }
 
 struct SourceState {
@@ -367,30 +382,24 @@ struct SourceState {
 }
 
 fn read_source_state(
-    store: &Store,
+    db: &Connection,
     spec: SourceSpec<'_>,
-) -> Result<Option<SourceState>, StoreError> {
-    store
-        .connection()
-        .query_row(
-            "SELECT id, repo, rows, bytes, sha256 FROM source WHERE kind = ?1 AND place = ?2",
-            params![spec.kind.as_str(), spec.place],
-            |row| {
-                let bytes_i64: i64 = row.get(3)?;
-                Ok(SourceState {
-                    id: row.get(0)?,
-                    repo: row.get(1)?,
-                    rows: row.get(2)?,
-                    bytes: u64::try_from(bytes_i64).unwrap_or(0),
-                    sha256: row.get(4)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(|err| StoreError {
-            path: PathBuf::from(spec.place),
-            why: err.into(),
-        })
+) -> rusqlite::Result<Option<SourceState>> {
+    db.query_row(
+        "SELECT id, repo, rows, bytes, sha256 FROM source WHERE kind = ?1 AND place = ?2",
+        params![spec.kind.as_str(), spec.place],
+        |row| {
+            let bytes_i64: i64 = row.get(3)?;
+            Ok(SourceState {
+                id: row.get(0)?,
+                repo: row.get(1)?,
+                rows: row.get(2)?,
+                bytes: u64::try_from(bytes_i64).unwrap_or(0),
+                sha256: row.get(4)?,
+            })
+        },
+    )
+    .optional()
 }
 
 fn ensure_branch(db: &Transaction<'_>, repo: &str, name: &str) -> rusqlite::Result<i64> {
@@ -427,9 +436,22 @@ fn project_event(
                         .and_then(|a| a.get("session"))
                         .and_then(Json::as_str)
                 });
+                let voided_by: Option<i64> = match text("id") {
+                    Some(row_id) => db
+                        .query_row(
+                            "SELECT seq FROM event
+                             WHERE repo = ?1 AND type = 'verdict.voided' AND fault IS NULL
+                               AND typeof(line) = 'text' AND json_extract(line, '$.target') = ?2
+                             ORDER BY at ASC, seq ASC LIMIT 1",
+                            params![repo, row_id],
+                            |r| r.get(0),
+                        )
+                        .optional()?,
+                    None => None,
+                };
                 db.execute(
-                    "INSERT INTO verdict (event, repo, head, patch_id, result, lane, tier, model, verifier)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    "INSERT INTO verdict (event, repo, head, patch_id, result, lane, tier, model, verifier, voided_by)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         seq,
                         repo,
@@ -440,9 +462,13 @@ fn project_event(
                         tier,
                         model,
                         verifier,
+                        voided_by,
                     ],
                 )?;
                 report.verdicts_projected += 1;
+                if voided_by.is_some() {
+                    report.verdicts_voided += 1;
+                }
             }
         }
         "verdict.voided" => {
@@ -483,15 +509,32 @@ fn project_event(
         }
         "decision" | "ruling" => {
             if let Some(what) = text("what") {
+                let superseded_by: Option<i64> = match text("id") {
+                    Some(row_id) => db
+                        .query_row(
+                            "SELECT seq FROM event
+                             WHERE repo = ?1 AND type IN ('decision', 'ruling') AND fault IS NULL
+                               AND typeof(line) = 'text' AND json_extract(line, '$.supersedes') = ?2
+                             ORDER BY at ASC, seq ASC LIMIT 1",
+                            params![repo, row_id],
+                            |r| r.get(0),
+                        )
+                        .optional()?,
+                    None => None,
+                };
                 db.execute(
-                    "INSERT INTO decision (event, repo, kind, text) VALUES (?1, ?2, ?3, ?4)",
-                    params![seq, repo, event_type, what],
+                    "INSERT INTO decision (event, repo, kind, text, superseded_by)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![seq, repo, event_type, what, superseded_by],
                 )?;
                 db.execute(
                     "INSERT INTO search (text, repo, thread, kind, ref) VALUES (?1, ?2, NULL, ?3, ?4)",
                     params![what, repo, event_type, seq.to_string()],
                 )?;
                 report.decisions_projected += 1;
+                if superseded_by.is_some() {
+                    report.decisions_superseded += 1;
+                }
                 if let Some(target_id) = text("supersedes") {
                     let changed = db.execute(
                         "UPDATE decision SET superseded_by = ?1
