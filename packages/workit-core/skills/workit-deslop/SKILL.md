@@ -39,11 +39,17 @@ Deslop removes; it never changes behavior. Its depth follows the review lane.
    Nothing to clean is a valid result (`--removed 0`). When a tracked task
    lists a `pre-pr-cleanup` requirement (≤6.x tasks), this is its evidence.
 
-## Standing code
+## Standing code and repo audit
 
-`workit deslop scan <dir>|--all` classes old code (advisory). One directory
-per PR, behavior identical, `workit check test` green, dead code from the
-repo's tools, "do not remove" notes per rule 4.
+- `workit deslop --rules [--json]` audits agent instruction files and custom skills
+  for bloat (>200 lines / 8 KB), dead paths/scripts/skills, broken stubs, dead
+  host paths, phantom MCP directives, cross-file duplication and prose walls.
+- `workit deslop --repo [--limit <n>] [--json]` runs `--rules` plus a bounded scan
+  of tracked non-vendor/non-generated code (`notLookedAt` reported; ordered
+  wrong -> debug -> suppression -> marker -> duplicate -> size; narration and
+  `console.log` stay advisory counts).
+- `workit deslop scan <dir>|--all` classes existing code (advisory). One class,
+  one directory per PR, behavior identical, `workit check test` green.
 
 ## Example
 

@@ -16,13 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workit deslop --rules` and `workit deslop --repo` audit agent instruction files and custom skills (bloat over 200 lines / 8 KB, dead repo paths, missing `package.json` scripts, dead skill references, broken skill stubs, dead host/hook paths, phantom MCP directives, cross-file rule duplication, and always-on prose walls) and tracked non-vendor/non-generated source files across the repository with `notLookedAt` accounting and prioritized top-N output (#1259)
 - `workit upgrade` now upgrades and repairs `@workit-dev/antigravity` (`~/.gemini/config/plugins/workit`) and refreshes its T3 Code provider symlinks
-
-### Fixed
-
-- `workit upgrade` now verifies each package's `dist.tarball` with HTTP `HEAD` before starting: a version whose tarball still returns 404 counts as still being published, `--wait` polls until all tarballs are reachable, and a 404 during apply reports that in one plain sentence without advising a command that fails the same way (#1423)
-- `workit upgrade` no longer holds back a release for an hour when unchanged host packages stay on an earlier version once `@workit-dev/cli` itself is published and its tarball is reachable (since the CLI always publishes last)
-- Normalized `bin` paths across workspace `package.json` manifests (stripping leading `./`) so `npm@11` stops emitting `bin[...]` publish warnings (#1423)
 
 ### Changed
 
@@ -33,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Removed unused `workit dashboard` and `workit completion` CLI verbs (retaining legacy completion-file cleanup in `workit uninstall`) (#1255)
 - Removed high-friction nanny hooks: the `pgrep`/`pkill` self-match guard, the legacy before-write no-plan/open-choice gate, and prompt/command skill nudges (`skill-nudge.ts`; all 13 bundled skills and `skill.loaded` recording remain intact)
+
+### Fixed
+
+- `workit upgrade` now verifies each package's `dist.tarball` with HTTP `HEAD` before starting: a version whose tarball still returns 404 counts as still being published, `--wait` polls until all tarballs are reachable, and a 404 during apply reports that in one plain sentence without advising a command that fails the same way (#1423)
+- `workit upgrade` no longer holds back a release for an hour when unchanged host packages stay on an earlier version once `@workit-dev/cli` itself is published and its tarball is reachable (since the CLI always publishes last)
+- Normalized `bin` paths across workspace `package.json` manifests (stripping leading `./`) so `npm@11` stops emitting `bin[...]` publish warnings (#1423)
 
 ## [4.4.0] - 2026-12-26
 
