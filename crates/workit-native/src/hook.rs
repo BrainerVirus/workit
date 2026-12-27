@@ -11,11 +11,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
+use wk_core::hook::delivery_verbs::{
+    asked_workit_call, is_allowed_workit_command, user_only_workit_call, workit_bypass_flag,
+};
 use wk_core::hook::limits::{DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_JSON_DEPTH, check_json_limits};
 use wk_core::hook::prefilter::{
     CallKind, HostKind, LATE_DENY_REASON, PreFilterDecision, ShellContext,
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
-    mentions_guarded_text,
+    may_run_user_only, maybe_heavy_word, mentions_guarded_text, names_ytrack,
 };
 use wk_core::hook::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of};
 
@@ -31,6 +34,8 @@ const BAD_USAGE: u8 = 2;
 const PREFILTER_USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
 const RUN_USAGE: &str = "usage: workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]";
 const WORDS_USAGE: &str = "usage: workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]";
+const JUDGE_USAGE: &str =
+    "usage: workit-native hook judge [--dialect posix|powershell] [--max-bytes N]";
 
 #[derive(Debug, Clone, Copy)]
 struct Options {
@@ -211,6 +216,35 @@ pub fn run_launcher(args: &[OsString]) -> Result<ExitCode, Failure> {
     let (event, decision) = evaluate_launcher(&opts, &raw);
     match decision {
         PreFilterDecision::FastAllow => {
+            if !opts.check_only
+                && event.as_deref() == Some("PreToolUse")
+                && matches!(opts.host, HostKind::Codex | HostKind::Antigravity)
+                && let Some(dirs) = HookDirs::from_env()
+            {
+                let host_label = match opts.host {
+                    HostKind::Codex => {
+                        if env::var("CODEX_HOST").ok().as_deref() == Some("desktop")
+                            || env::var("TERM_PROGRAM").ok().as_deref() == Some("Codex")
+                        {
+                            "codex_desktop"
+                        } else {
+                            "codex_cli"
+                        }
+                    }
+                    HostKind::Antigravity => {
+                        if env::var("T3CODE_THREAD_ID")
+                            .ok()
+                            .is_some_and(|v| !v.trim().is_empty())
+                        {
+                            "antigravity_t3"
+                        } else {
+                            "antigravity_cli"
+                        }
+                    }
+                    HostKind::ClaudeCode => "claude_code",
+                };
+                hook_state::record_hook_run(&dirs.state, host_label, "PreToolUse");
+            }
             Ok(emit_fast_allow(opts.host, opts.as_json, event.as_deref()))
         }
         PreFilterDecision::NeedsRuntime(reason) => {
@@ -249,13 +283,75 @@ fn evaluate_launcher(opts: &RunOptions, raw: &[u8]) -> (Option<String>, PreFilte
     let Some(dirs) = HookDirs::from_env() else {
         return (event, PreFilterDecision::NeedsRuntime("no_home"));
     };
-    let decision = evaluate_with_fs(opts.host, &payload, &dirs);
+    if !opts.check_only {
+        maybe_drop_post_tool_stamps(opts.host, &payload, &dirs);
+    }
+    let decision = evaluate_with_fs(opts.host, &payload, &dirs, opts.check_only);
     (event, decision)
 }
 
-fn evaluate_with_fs(host: HostKind, payload: &Value, dirs: &HookDirs) -> PreFilterDecision {
+fn maybe_drop_post_tool_stamps(host: HostKind, payload: &Value, dirs: &HookDirs) {
+    match host {
+        HostKind::ClaudeCode => {
+            if payload.get("hook_event_name").and_then(Value::as_str) != Some("PostToolUse") {
+                return;
+            }
+            let Some(input) = payload.get("tool_input") else {
+                return;
+            };
+            if input.get("run_in_background").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            let Some(command) = input.get("command").and_then(Value::as_str) else {
+                return;
+            };
+            let (Some(ses), Some(use_id)) = (
+                payload.get("session_id").and_then(Value::as_str),
+                payload.get("tool_use_id").and_then(Value::as_str),
+            ) else {
+                return;
+            };
+            if is_workit_call(command) && !hook_state::has_background_ampersand(command) {
+                hook_state::drop_post_tool_stamps(&dirs.state, ses, use_id);
+            }
+        }
+        HostKind::Antigravity => {
+            if payload.get("hookEventName").and_then(Value::as_str) != Some("PostToolUse") {
+                return;
+            }
+            let Some(tc) = payload.get("toolCall") else {
+                return;
+            };
+            let Some(args) = tc.get("args") else {
+                return;
+            };
+            let Some(command) = extract_command(HostKind::Antigravity, Some(args)) else {
+                return;
+            };
+            let (Some(ses), Some(use_id)) = (
+                payload.get("conversationId").and_then(Value::as_str),
+                tc.get("id")
+                    .or_else(|| payload.get("toolUseId"))
+                    .and_then(Value::as_str),
+            ) else {
+                return;
+            };
+            if is_workit_call(&command) && !hook_state::has_background_ampersand(&command) {
+                hook_state::drop_post_tool_stamps(&dirs.state, ses, use_id);
+            }
+        }
+        HostKind::Codex => {}
+    }
+}
+
+fn evaluate_with_fs(
+    host: HostKind,
+    payload: &Value,
+    dirs: &HookDirs,
+    check_only: bool,
+) -> PreFilterDecision {
     if host == HostKind::Antigravity {
-        return evaluate_antigravity_with_fs(payload, dirs);
+        return evaluate_antigravity_with_fs(payload, dirs, check_only);
     }
     let event = payload.get("hook_event_name").and_then(Value::as_str);
     let tool_name = payload.get("tool_name").and_then(Value::as_str);
@@ -278,6 +374,16 @@ fn evaluate_with_fs(host: HostKind, payload: &Value, dirs: &HookDirs) -> PreFilt
                 PreFilterDecision::FastAllow
             } else {
                 PreFilterDecision::NeedsRuntime("subagent_stop_failure")
+            }
+        }
+        Some("SubagentStop") if host == HostKind::ClaudeCode => {
+            let last_msg = payload
+                .get("last_assistant_message")
+                .and_then(Value::as_str);
+            if last_msg.is_some_and(hook_state::has_limit_hint) {
+                PreFilterDecision::NeedsRuntime("subagent_limit_hint")
+            } else {
+                PreFilterDecision::FastAllow
             }
         }
         Some("PostToolUse") => {
@@ -303,7 +409,7 @@ fn evaluate_with_fs(host: HostKind, payload: &Value, dirs: &HookDirs) -> PreFilt
             let Some(command) = extract_command(host, tool_input) else {
                 return PreFilterDecision::NeedsRuntime("no_command");
             };
-            if is_workit_call(&command) {
+            if check_only && is_workit_call(&command) {
                 return PreFilterDecision::NeedsRuntime("drop_stamps");
             }
             classify_post_tool_shell(host, &command)
@@ -362,7 +468,11 @@ fn evaluate_with_fs(host: HostKind, payload: &Value, dirs: &HookDirs) -> PreFilt
     }
 }
 
-fn evaluate_antigravity_with_fs(payload: &Value, dirs: &HookDirs) -> PreFilterDecision {
+fn evaluate_antigravity_with_fs(
+    payload: &Value,
+    dirs: &HookDirs,
+    check_only: bool,
+) -> PreFilterDecision {
     let event = payload.get("hookEventName").and_then(Value::as_str);
     let cwd_raw = payload
         .get("cwd")
@@ -436,7 +546,7 @@ fn evaluate_antigravity_with_fs(payload: &Value, dirs: &HookDirs) -> PreFilterDe
             let Some(command) = extract_command(HostKind::Antigravity, tool_input) else {
                 return PreFilterDecision::NeedsRuntime("no_command");
             };
-            if is_workit_call(&command) {
+            if check_only && is_workit_call(&command) {
                 return PreFilterDecision::NeedsRuntime("drop_stamps");
             }
             classify_post_tool_shell(HostKind::Antigravity, &command)
@@ -1259,4 +1369,99 @@ fn parse_dialect(name: &str) -> Option<ShellDialect> {
         "powershell" => Some(ShellDialect::PowerShell),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct JudgeOptions {
+    dialect: ShellDialect,
+    max_bytes: usize,
+}
+
+impl Default for JudgeOptions {
+    fn default() -> Self {
+        Self {
+            dialect: ShellDialect::Posix,
+            max_bytes: DEFAULT_MAX_INPUT_BYTES,
+        }
+    }
+}
+
+pub fn run_judge(args: &[&str]) -> Result<ExitCode, Failure> {
+    let Some(opts) = parse_judge_options(args) else {
+        eprintln!("{JUDGE_USAGE}");
+        return Ok(ExitCode::from(BAD_USAGE));
+    };
+    let limit = u64::try_from(opts.max_bytes).unwrap_or(u64::MAX);
+    let mut raw = Vec::new();
+    io::stdin()
+        .lock()
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if raw.len() > opts.max_bytes {
+        println!(
+            "{}",
+            json!({ "error": "input exceeds byte limit", "allowedWorkit": false })
+        );
+        return Ok(ExitCode::from(NEEDS_RUNTIME));
+    }
+    let Ok(command) = String::from_utf8(raw) else {
+        println!(
+            "{}",
+            json!({ "error": "invalid UTF-8 input", "allowedWorkit": false })
+        );
+        return Ok(ExitCode::from(NEEDS_RUNTIME));
+    };
+
+    let allowed_workit = opts.dialect == ShellDialect::Posix && is_allowed_workit_command(&command);
+    let bypass_flag = workit_bypass_flag(&command, opts.dialect);
+    let user_only = user_only_workit_call(&command, opts.dialect);
+    let (asked, script_depth_exceeded) = match asked_workit_call(&command, opts.dialect) {
+        Ok(Some(found)) => (
+            Some(json!({ "verb": found.verb, "plain": found.plain })),
+            false,
+        ),
+        Ok(None) => (None, false),
+        Err(_) => (None, true),
+    };
+    println!(
+        "{}",
+        json!({
+            "dialect": opts.dialect.as_str(),
+            "allowedWorkit": allowed_workit,
+            "bypassFlag": bypass_flag,
+            "userOnly": user_only,
+            "asked": asked,
+            "scriptDepthExceeded": script_depth_exceeded,
+            "mayRunUserOnly": may_run_user_only(&command),
+            "namesYtrack": names_ytrack(&command),
+            "maybeHeavyWord": maybe_heavy_word(&command, &[]),
+        })
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn parse_judge_options(args: &[&str]) -> Option<JudgeOptions> {
+    let mut opts = JudgeOptions::default();
+    let mut i = 0;
+    while let Some(&arg) = args.get(i) {
+        match arg {
+            "--dialect" => {
+                i += 1;
+                opts.dialect = parse_dialect(args.get(i)?)?;
+            }
+            "--max-bytes" => {
+                i += 1;
+                opts.max_bytes = args.get(i)?.parse().ok()?;
+            }
+            _ if arg.starts_with("--dialect=") => {
+                opts.dialect = parse_dialect(arg.strip_prefix("--dialect=")?)?;
+            }
+            _ if arg.starts_with("--max-bytes=") => {
+                opts.max_bytes = arg.strip_prefix("--max-bytes=")?.parse().ok()?;
+            }
+            _ => return None,
+        }
+        i += 1;
+    }
+    Some(opts)
 }

@@ -545,3 +545,80 @@ fn given_antigravity_hook_run_when_fs_probes_and_protojson_events_apply_then_it_
         "subagent"
     );
 }
+
+#[test]
+fn given_subagent_stop_post_tool_stamps_and_codex_fast_allow_when_hook_run_executes_then_side_effects_match()
+ {
+    let env = Env::new("slice5-effects");
+
+    let quiet_stop = json!({
+        "hook_event_name": "SubagentStop",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "last_assistant_message": "All done, tests passed."
+    })
+    .to_string();
+    let out = env.run(&["--check-only", "--json"], quiet_stop.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+
+    let limit_stop = json!({
+        "hook_event_name": "SubagentStop",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "last_assistant_message": "HTTP 429: quota exceeded, out of extra usage."
+    })
+    .to_string();
+    let out = env.run(&["--check-only", "--json"], limit_stop.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "subagent_limit_hint"
+    );
+
+    let ses_id = "ses-drop";
+    let use_id = "toolu_12345";
+    let ses_hash = wk_core::sha256::hex(ses_id.as_bytes());
+    let use_hash = wk_core::sha256::hex(use_id.as_bytes());
+    let stamp_dir = env.state.join("agent-stamps").join(&ses_hash[..32]);
+    fs::create_dir_all(&stamp_dir).unwrap();
+    let target_stamp = stamp_dir.join(format!("workit.{}-1", &use_hash[..8]));
+    let keep_stamp = stamp_dir.join("workit.deadbeef-1");
+    fs::write(&target_stamp, "1").unwrap();
+    fs::write(&keep_stamp, "1").unwrap();
+
+    let post_workit = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": ses_id,
+        "tool_use_id": use_id,
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": { "command": "workit doctor" }
+    })
+    .to_string();
+    let out = env.run(&[], post_workit.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!target_stamp.exists());
+    assert!(keep_stamp.exists());
+
+    let codex_pre = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "ses-codex",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "bash",
+        "tool_input": { "command": "ls -la" }
+    })
+    .to_string();
+    let out = env.run(&["--host", "codex"], codex_pre.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    let out2 = env.run(&["--host", "codex"], codex_pre.as_bytes());
+    assert_eq!(out2.status.code(), Some(0));
+
+    let run_file = env
+        .state
+        .join("hook-runs")
+        .join("codex_cli__PreToolUse.json");
+    let recorded: Value = serde_json::from_str(&fs::read_to_string(&run_file).unwrap()).unwrap();
+    assert_eq!(recorded["host"], "codex_cli");
+    assert_eq!(recorded["event"], "PreToolUse");
+    assert_eq!(recorded["count"], 2);
+}

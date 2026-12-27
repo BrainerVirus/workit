@@ -56,7 +56,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), and the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
+| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), and the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity, incrementally imports ledger/mirror/set files with projections (`import`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
@@ -113,19 +113,26 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   full fast-path hook launcher combining `hook::limits`, `hook::prefilter`, and
   filesystem state probes (`write-reach`, task stores, standing orders, process
   notices, idle/placement stamps, custom heavy patterns, role models, and
-  `WORKIT_PLUGIN_ROOT` stale-plugin checks). Fast-allow calls exit 0 directly
-  without spawning Node/Bun; other calls either exit 4 (`--check-only` or no
-  fallback) or stream the full stdin losslessly (even past `--max-bytes`) into
-  `<fallback-cmd>`, failing open with `{}` if the fallback cannot start.
-  Limits in this slice: `HookDirs` reads `HOME`/`USERPROFILE`/`env::home_dir`
-  (OS account-record `getpwuid` lookup is not wired yet), and fast-allowed Codex
-  and Antigravity calls do not yet write a `hook-runs/` row.
+  `WORKIT_PLUGIN_ROOT` stale-plugin checks), plus `StopFailure`/`SubagentStop`
+  quiet stops, `PostToolUse` unclaimed agent-stamp cleanup, OS account-home
+  config protection (`wk-store::account_home`), and Codex/Antigravity
+  `hook-runs/` recording on fast-allow (all side effects skipped under
+  `--check-only`). Fast-allow calls exit 0 directly without spawning Node/Bun;
+  other calls either exit 4 (`--check-only` or no fallback) or stream the full
+  stdin losslessly (even past `--max-bytes`) into `<fallback-cmd>`, failing open
+  with `{}` if the fallback cannot start.
 - `workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]`:
   tokenizes a shell command from stdin (bounded by `--max-bytes`, default
   512 KiB) with `wk-core::hook::shell_words` and prints the JSON segment array.
   Exits 0 on normal or `unanalyzable` tokenization, 4 when stdin exceeds
   `--max-bytes` or is invalid UTF-8, 2 on bad arguments, and 1 on stdin I/O
   error.
+- `workit-native hook judge [--dialect posix|powershell] [--max-bytes N]`:
+  evaluates pure `wk-core::hook::delivery_verbs` and `prefilter` judges on a
+  bounded stdin shell command (`allowedWorkit`, `bypassFlag`, `userOnly`,
+  `asked`, `scriptDepthExceeded`, `mayRunUserOnly`, `namesYtrack`,
+  `maybeHeavyWord`) and prints JSON. Exits 0 on success, 4 on oversized or
+  invalid UTF-8 stdin, and 2 on bad arguments.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).
