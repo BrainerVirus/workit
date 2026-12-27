@@ -92,14 +92,16 @@ export function splitHttpHead(stdout: string): { http?: HttpHead; body: string }
   };
 }
 
-/** The real gh/glab, bound to one API host. */
+/** The real gh/glab, bound to one API host (and optional folder-routed `cwd`). */
 export function systemRunner(
   kind: ForgeKind,
   apiHost: string,
   env: NodeJS.ProcessEnv = process.env,
+  cwd?: string,
 ): ForgeRunner {
   const childEnv: NodeJS.ProcessEnv = {
     ...env,
+    PATH: env.PATH ?? process.env.PATH ?? "",
     ...(kind === "github" ? { GH_HOST: apiHost } : { GITLAB_HOST: apiHost }),
     GH_PROMPT_DISABLED: "1",
     GH_NO_UPDATE_NOTIFIER: "1",
@@ -110,6 +112,7 @@ export function systemRunner(
     GLAB_PAGER: "",
     PAGER: "",
   };
+  const runCwd = cwd && fs.existsSync(cwd) ? cwd : undefined;
   return (bin, args, options) => {
     const exe = findExecutable(bin, env);
     if (!exe) return { status: null, stdout: "", stderr: "", timedOut: false, missing: true };
@@ -122,6 +125,7 @@ export function systemRunner(
     // 500 reads as a JSON error; --include prints the status first (#1167).
     const api = args[0] === "api";
     const result = spawnSync(exe, api ? [...args, "--include"] : [...args], {
+      ...(runCwd ? { cwd: runCwd } : {}),
       encoding: "utf8",
       env: { ...childEnv, ...token },
       maxBuffer: MAX_BUFFER,

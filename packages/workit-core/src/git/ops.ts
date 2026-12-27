@@ -70,6 +70,7 @@ import {
   workspaceTrailers,
 } from "../core/workspaces";
 import { redactText } from "../forge/redact";
+import { worktreeIdentityMismatch } from "../forge/resolve";
 import { failure, success, type ForgeResult } from "../forge/types";
 import { issuedBinding, sessionClaimRefusal } from "../host-session";
 import { appendObserved, type LedgerActor } from "../ledger";
@@ -86,6 +87,7 @@ import {
   remoteNames,
   remoteRefTip,
   resolveRef,
+  type GitNetworkAuth,
 } from "./rev";
 import {
   commitTurn,
@@ -1452,8 +1454,9 @@ function remoteRefs(
   cwd: string,
   url: string,
   timeoutMs: number,
+  auth?: GitNetworkAuth | null,
 ): { heads: Map<string, string>; other: boolean } | null {
-  const listed = gitNetwork(cwd, ["ls-remote", url], timeoutMs);
+  const listed = gitNetwork(cwd, ["ls-remote", url], timeoutMs, auth);
   if (!listed.ok) return null;
   const heads = new Map<string, string>();
   let other = false;
@@ -1481,6 +1484,7 @@ function initialPushRefusal(
   plan: PushPlan,
   before: string | null,
   timeoutMs: number,
+  auth?: GitNetworkAuth | null,
 ): ForgeResult<never> | null {
   const protectedFailure = (why: string, next?: string) =>
     failure(
@@ -1495,7 +1499,7 @@ function initialPushRefusal(
     return protectedFailure(
       `${plan.remote}/${plan.branch} already exists, so workit git push never pushes to it (only its first push to a remote without it)`,
     );
-  const listed = remoteRefs(cwd, plan.rawUrl, timeoutMs);
+  const listed = remoteRefs(cwd, plan.rawUrl, timeoutMs, auth);
   if (!listed)
     return failure(
       "unavailable",
@@ -1685,9 +1689,15 @@ export function executePush(
     timeoutMs?: number;
     /** The pre-push identity check's outcome, kept on the ledger row. */
     identity?: Record<string, unknown>;
+    /** Per-call HTTPS push credential (#1168); never written to ledger or output. */
+    auth?: GitNetworkAuth | null;
+    /** Optional probe for comparing worktree vs source checkout gh login on 403 (#1168). */
+    probeAuthLogin?: (dir: string, apiHost: string) => string | null;
   },
 ): ForgeResult<PushOutcome> {
-  const before = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${plan.branch}`);
+  const before = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${plan.branch}`, {
+    auth: input.auth,
+  });
   if (!before.ok) return failure(before.code, before.error);
   if (plan.initial) {
     if (input.forceWithLease)
@@ -1696,7 +1706,13 @@ export function executePush(
         `protected_branch: ${plan.branch} is protected; its first push never forces`,
         "workit git push  # the first push of a protected branch to a remote without it",
       );
-    const refused = initialPushRefusal(cwd, plan, before.sha, input.timeoutMs ?? PUSH_TIMEOUT_MS);
+    const refused = initialPushRefusal(
+      cwd,
+      plan,
+      before.sha,
+      input.timeoutMs ?? PUSH_TIMEOUT_MS,
+      input.auth,
+    );
     if (refused) return refused;
   }
   let forced = false;
@@ -1751,7 +1767,7 @@ export function executePush(
       forced = true;
     }
     args.push(plan.remote, `${plan.sha}:refs/heads/${plan.branch}`);
-    const run = gitNetwork(cwd, args, input.timeoutMs ?? PUSH_TIMEOUT_MS);
+    const run = gitNetwork(cwd, args, input.timeoutMs ?? PUSH_TIMEOUT_MS, input.auth);
     if (!run.ok) {
       const text = `${run.stderr}\n${run.stdout}`;
       if (run.timedOut) return failure("unavailable", `git push to ${plan.url} timed out`);
@@ -1792,11 +1808,29 @@ export function executePush(
           `non_fast_forward: ${plan.remote}/${plan.branch} has commits this branch does not`,
           `git fetch ${plan.remote} && git rebase ${plan.remote}/${plan.branch}  # or, if the rewrite is intended: workit git push --force-with-lease`,
         );
+      if (
+        !plan.local &&
+        /\b403\b|permission.*denied|denied to|authentication failed|could not read username/iu.test(
+          text,
+        )
+      ) {
+        const host = parseRemoteUrl(plan.rawUrl)?.host ?? "github.com";
+        const mismatch = worktreeIdentityMismatch(cwd, {
+          apiHost: host,
+          probeLogin: input.probeAuthLogin,
+        });
+        if (mismatch)
+          return failure(
+            "failed",
+            `git push to ${plan.url} failed (${mismatch.detail}):\n${gitOutput(run)}`,
+            mismatch.unblock,
+          );
+      }
       return failure("failed", `git push to ${plan.url} failed:\n${gitOutput(run)}`);
     }
     pushed = true;
   }
-  const after = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${plan.branch}`);
+  const after = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${plan.branch}`, { auth: input.auth });
   if (!after.ok)
     return failure(
       after.code,
@@ -2176,11 +2210,13 @@ export function executeReleasePush(
     grant: string;
     timeoutMs?: number;
     identity?: Record<string, unknown>;
+    /** Per-call HTTPS push credential (#1168); never written to ledger or output. */
+    auth?: GitNetworkAuth | null;
   },
 ): ForgeResult<ReleasePushOutcome> {
   const previous = new Map<string, string | null>();
   for (const ref of plan.refs) {
-    const before = remoteRefTip(cwd, plan.rawUrl, ref.ref);
+    const before = remoteRefTip(cwd, plan.rawUrl, ref.ref, { auth: input.auth });
     if (!before.ok) return failure(before.code, before.error);
     previous.set(ref.ref, before.sha);
     const last = ref.kind === "tag" && !before.sha ? publishedTag(cwd, ref.name, plan.url) : null;
@@ -2219,7 +2255,7 @@ export function executeReleasePush(
     const production = tag.production ?? plan.production;
     let remoteTip: string | null = null;
     if (production) {
-      const tip = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${production}`);
+      const tip = remoteRefTip(cwd, plan.rawUrl, `refs/heads/${production}`, { auth: input.auth });
       if (!tip.ok) return failure(tip.code, tip.error);
       remoteTip = tip.sha;
     }
@@ -2259,6 +2295,7 @@ export function executeReleasePush(
         ),
       ],
       input.timeoutMs ?? PUSH_TIMEOUT_MS,
+      input.auth,
     );
     if (!run.ok)
       return run.timedOut
@@ -2266,7 +2303,7 @@ export function executeReleasePush(
         : failure("failed", `git push to ${plan.url} failed:\n${gitOutput(run)}`);
   }
   for (const ref of plan.refs) {
-    const after = remoteRefTip(cwd, plan.rawUrl, ref.ref);
+    const after = remoteRefTip(cwd, plan.rawUrl, ref.ref, { auth: input.auth });
     if (!after.ok) return failure(after.code, `push sent but not verified: ${after.error}`);
     if (after.sha !== ref.sha)
       return failure(

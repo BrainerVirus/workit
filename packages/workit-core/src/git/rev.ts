@@ -54,6 +54,18 @@ const line = (run: GitAnswer): string | null => {
 const safeArg = (value: string): boolean => value.length > 0 && !value.startsWith("-");
 
 /**
+ * Per-call HTTPS credential for `gitNetwork` (#1168): supplied only through
+ * env (`WORKIT_GIT_PUSH_TOKEN` + URL-scoped `GIT_CONFIG_*`), never on argv,
+ * never logged, and never sent to non-HTTP(S) remotes or other hosts.
+ */
+export type GitNetworkAuth = {
+  token: string;
+  url: string;
+  kind?: ForgeKind;
+  username?: string;
+};
+
+/**
  * The exact invocation for a git call that may touch the network: git args
  * with HTTP stall limits, and an environment that can never prompt.
  *
@@ -67,15 +79,20 @@ const safeArg = (value: string): boolean => value.length > 0 && !value.startsWit
  *   (e.g. plink) is left alone because it may not accept `-o`.
  * - HTTPS aborts once the transfer stays below 1 B/s for the whole budget
  *   (http.lowSpeedLimit/lowSpeedTime).
+ * - With `auth` on an HTTP(S) remote, supplies the resolved account token
+ *   strictly to that remote's origin via `GIT_CONFIG_*` so managed worktrees
+ *   use the workspace/source-checkout account without switching `gh` (#1168).
  */
 export function networkGitInvocation(
   cwd: string,
   args: string[],
   timeoutMs: number,
+  auth?: GitNetworkAuth | null,
 ): { args: string[]; env: NodeJS.ProcessEnv } {
   const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    PATH: process.env.PATH ?? "",
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "",
     SSH_ASKPASS: "",
@@ -88,6 +105,27 @@ export function networkGitInvocation(
     (process.env.GIT_SSH ? null : "ssh");
   if (base)
     env.GIT_SSH_COMMAND = `${base} -o BatchMode=yes -o ConnectTimeout=${Math.min(10, seconds)}`;
+  if (auth?.token) {
+    let origin: string | null = null;
+    try {
+      const parsed = new URL(auth.url);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") origin = parsed.origin;
+    } catch {
+      // Non-URL remote (SSH scp-like, local path): never attach HTTPS credential config.
+    }
+    if (origin) {
+      const user = auth.username ?? (auth.kind === "gitlab" ? "oauth2" : "x-access-token");
+      const existing = Number(env.GIT_CONFIG_COUNT);
+      const count = Number.isInteger(existing) && existing > 0 ? existing : 0;
+      env[`GIT_CONFIG_KEY_${count}`] = `credential.${origin}.helper`;
+      env[`GIT_CONFIG_VALUE_${count}`] = "";
+      env[`GIT_CONFIG_KEY_${count + 1}`] = `credential.${origin}.helper`;
+      env[`GIT_CONFIG_VALUE_${count + 1}`] =
+        `!f() { [ "$1" = get ] && printf "username=${user}\\npassword=%s\\n" "$WORKIT_GIT_PUSH_TOKEN"; }; f`;
+      env.GIT_CONFIG_COUNT = String(count + 2);
+      env.WORKIT_GIT_PUSH_TOKEN = auth.token;
+    }
+  }
   return {
     args: ["-c", "http.lowSpeedLimit=1", "-c", `http.lowSpeedTime=${seconds}`, ...args],
     env,
@@ -123,8 +161,13 @@ child.on("exit", (code) => {
 const WATCHDOG_TIMEOUT_EXIT = 124;
 
 /** A network git call (push, fetch, ls-remote) under the process-group watchdog (see WATCHDOG). */
-export const gitNetwork = (cwd: string, args: string[], timeoutMs: number): GitRun => {
-  const invocation = networkGitInvocation(cwd, args, timeoutMs);
+export const gitNetwork = (
+  cwd: string,
+  args: string[],
+  timeoutMs: number,
+  auth?: GitNetworkAuth | null,
+): GitRun => {
+  const invocation = networkGitInvocation(cwd, args, timeoutMs, auth);
   if (args[0] === "push") noteChange("git push");
   const result = spawnSync(process.execPath, ["-e", WATCHDOG], {
     cwd,
@@ -423,12 +466,12 @@ export function remoteRefTip(
   cwd: string,
   remote: string,
   ref: string,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; auth?: GitNetworkAuth | null } = {},
 ): RemoteTipResult {
   if (!safeArg(remote) || !safeArg(ref))
     return { ok: false, code: "invalid_input", error: "remote and ref must not start with -" };
   const timeoutMs = options.timeoutMs ?? GIT_TIMEOUTS.network;
-  const listed = gitNetwork(cwd, ["ls-remote", remote, ref, `${ref}^{}`], timeoutMs);
+  const listed = gitNetwork(cwd, ["ls-remote", remote, ref, `${ref}^{}`], timeoutMs, options.auth);
   if (!listed.ok)
     return {
       ok: false,

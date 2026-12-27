@@ -12,7 +12,12 @@ import {
   type OperationFamily,
 } from "@workit-dev/core/src/core";
 import { changedSourcesSinceLoad, markSourcesLoaded } from "@workit-dev/core/src/core/boundary";
-import { capabilitiesFor, OPENCODE_DESCRIPTOR, type Overview } from "@workit-dev/core/hooks";
+import {
+  capabilitiesFor,
+  endLiveSession,
+  OPENCODE_DESCRIPTOR,
+  type Overview,
+} from "@workit-dev/core/hooks";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
 import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
@@ -882,9 +887,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     compactions.ask(session, event.messages, await windowRoom(sessionID, event.model));
   });
   try {
-    await ctx.session.hook("experimental.idle", ({ sessionID, background }) =>
-      hostWork.onIdle(String(sessionID), background),
-    );
+    await ctx.session.hook("experimental.idle", ({ sessionID, background }) => {
+      if (!background) endLiveSession(String(sessionID));
+      return hostWork.onIdle(String(sessionID), background);
+    });
   } catch {
     // An older host has no such hook.
   }

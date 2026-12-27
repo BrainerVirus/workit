@@ -454,3 +454,96 @@ test("Given a merged release/x and a merged feature/g whose remote branches are 
   });
   expect(git(env.main, "branch", "--list", "release/x")).not.toBe("");
 });
+
+const REGENERABLE_BUILD_CASES: ReadonlyArray<{
+  name: string;
+  gitignore: string;
+  files: Record<string, string>;
+  kept: string | null;
+}> = [
+  {
+    name: "ignored .output/, test-results/, playwright-report/ and .wrangler/",
+    gitignore: ".output/\ntest-results/\nplaywright-report/\n.wrangler/\n",
+    files: {
+      ".output/server/index.mjs": "export {};\n",
+      "test-results/trace.zip": "zip\n",
+      "playwright-report/index.html": "<html/>\n",
+      ".wrangler/state/v3/d1/miniflare.sqlite": "cache\n",
+    },
+    kept: null,
+  },
+  {
+    name: "ignored framework caches (.nuxt, .svelte-kit, .astro, .vite, .parcel-cache, coverage)",
+    gitignore: ".nuxt/\n.svelte-kit/\n.astro/\n.vite/\n.parcel-cache/\ncoverage/\n",
+    files: {
+      ".nuxt/types.d.ts": "export {};\n",
+      ".svelte-kit/generated/root.svelte": "<div/>\n",
+      ".astro/types.d.ts": "export {};\n",
+      "apps/web/.vite/deps/chunk.js": "1\n",
+      ".parcel-cache/a": "1\n",
+      "coverage/lcov.info": "SF:a\n",
+    },
+    kept: null,
+  },
+  {
+    name: "ignored supabase/.temp/ and supabase/.branches/ (root and nested)",
+    gitignore: "supabase/.temp/\nsupabase/.branches/\napps/web/supabase/.temp/\n",
+    files: {
+      "supabase/.temp/gotrue-version": "v2\n",
+      "supabase/.branches/_current_branch": "main\n",
+      "apps/web/supabase/.temp/cli-latest": "v1\n",
+    },
+    kept: null,
+  },
+  {
+    name: "an ignored .env.local secret file alongside .output/",
+    gitignore: ".output/\n.env.local\n",
+    files: {
+      ".output/server/index.mjs": "export {};\n",
+      ".env.local": "API_KEY=secret\n",
+    },
+    kept: "ignored files that are not regenerable (.env.local)",
+  },
+  {
+    name: "an ignored supabase/.env or stray .temp/ outside supabase/",
+    gitignore: "supabase/.env\n.temp/\n",
+    files: {
+      "supabase/.env": "DB_PASS=secret\n",
+      ".temp/custom.db": "data\n",
+    },
+    kept: "ignored files that are not regenerable",
+  },
+  {
+    name: "an unknown ignored artifact directory",
+    gitignore: "local-data/\n",
+    files: {
+      "local-data/dev.sqlite": "sqlite\n",
+    },
+    kept: "ignored files that are not regenerable (local-data/)",
+  },
+];
+
+for (const item of REGENERABLE_BUILD_CASES)
+  test(`Given a merged worktree holding ${item.name}, When gc --worktrees --apply runs, Then it is ${item.kept ? "kept" : "removed"}`, () => {
+    const env = setup();
+    writeFileSync(path.join(env.merged, ".gitignore"), `bin/\ntarget/\n${item.gitignore}`);
+    git(env.merged, "add", ".gitignore");
+    git(env.merged, "commit", "-q", "-m", "ignore build artifacts");
+    git(env.main, "merge", "-q", "--ff-only", "feature/m");
+    put(env.merged, item.files);
+    const applied = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
+    if (item.kept) {
+      expect(applied.removed).toEqual([]);
+      expect(applied.kept).toContainEqual(
+        expect.objectContaining({
+          branch: "feature/m",
+          reason: expect.stringContaining(item.kept),
+        }),
+      );
+      expect(existsSync(env.merged)).toBe(true);
+    } else {
+      expect(applied.removed).toHaveLength(1);
+      expect(applied.deletedBranches).toEqual(["feature/m"]);
+      expect(existsSync(env.merged)).toBe(false);
+    }
+  });

@@ -23,6 +23,7 @@ import { CONTINUATION_LINE } from "../runtime";
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
+import { endLiveSession } from "@workit-dev/core/src/core/live-session";
 import { redactProse, redactText } from "@workit-dev/core/src/forge/redact";
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
 import {
@@ -2136,8 +2137,15 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       type === "session.execution.succeeded" ||
       type === "session.execution.failed" ||
       type === "session.execution.interrupted";
+    const idle = type === "session.idle";
     const sessionID = sessionIDOf(record(event.data).sessionID);
     if (!sessionID) return;
+    if (idle) {
+      // OpenCode sessions share one server PID, so release the checkout marker
+      // as soon as the host reports the session idle (#1169).
+      endLiveSession(sessionID);
+      return;
+    }
     const starts = type === "session.execution.started";
     if (starts || terminal) seenRuns.set(sessionID, starts);
     const step = type === "session.step.started";
@@ -2155,10 +2163,14 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         await syncRow(sessionID, unsettled.get(sessionID));
       return;
     }
-    if (terminal) endedLeads.add(sessionID);
+    if (terminal) {
+      endedLeads.add(sessionID);
+      endLiveSession(sessionID);
+    }
     if (type === "session.deleted") {
       const directory = event.location?.directory;
       if (typeof directory === "string" && !sameWorkspace(root, directory)) return;
+      endLiveSession(sessionID);
       // A deleted session's registered processes stop, detached (#328).
       endSession({
         host: "opencode",

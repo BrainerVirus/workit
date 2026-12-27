@@ -90,7 +90,7 @@ import { workitAt } from "../core/person-command";
 import { HOOK_GIT_MS, judgeWithGit } from "./git-stopped";
 import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
-import { hostPid, liveOwner } from "../core/live-session";
+import { endLiveSession, hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
 import { ytrackGate } from "./ytrack-guard";
@@ -429,6 +429,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     // The ended session's registered processes stop, detached (#328); nothing to answer.
     case "session.end":
       agentsOnEnd(input, isHostEnd(input.host, event.reason));
+      endLiveSession(input.session.agentId || input.session.id);
       endSession({
         host: input.host,
         session: input.session.id,
@@ -743,17 +744,29 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "question.post":
       recordAnswers(input, event.questions, event.answers);
       return NONE;
-    case "stop":
+    case "stop": {
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       recordAnswerAsks(input, event.lastMessage);
       if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
-      return usable(descriptor.events.stop.support)
+      const stopDec = usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))
         : NONE;
+      // Release this session's live-session markers once its turn ends with no
+      // continuation or background work, so shared-PID hosts (Antigravity agy,
+      // etc.) do not hold checkouts locked for 15 minutes (#1169).
+      if (stopDec.kind !== "continue" && !event.background) {
+        endLiveSession(input.session.agentId || input.session.id);
+      }
+      return stopDec;
+    }
     // A subagent's stop is never blocked; attestation and prompt control
     // arrive with the CLI-observed evidence model.
     case "subagent.stop":
       trackJudge(input, event.agentId, false);
+      if (event.agentId) {
+        endLiveSession(event.agentId);
+        if (input.session.id) endLiveSession(subagentSession(input.session.id, event.agentId));
+      }
       if (event.lastMessage) usageLimitOnStop(input, event.agentId, event.lastMessage);
       if (event.isFailure && event.agentId)
         agentFailed(input, event.agentId, event.lastMessage ?? "");

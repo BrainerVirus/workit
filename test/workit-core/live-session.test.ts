@@ -12,9 +12,12 @@ import {
 import os from "node:os";
 import path from "node:path";
 import {
+  activeSession,
   checkoutKey,
   claimLiveSession,
+  endLiveSession,
   hostPid,
+  isLiveGuardExempt,
   leadOf,
   liveConflict,
   liveOwner,
@@ -250,4 +253,56 @@ test("G Windows (no host pid), W a lead's Codex marker with a live pid of unknow
     "hook-process",
   );
   expect(liveConflict(path.join(root, "x"), claude as LiveOwner)?.marker.session).toBe("conv-lead");
+});
+
+test("Given Workit per-clone folders (.git/workit/{notes,handoffs,plans,retros}) and checkout-root .workit-scratch (#1169), Then isLiveGuardExempt allows them while rejecting traversal, .git/hooks, ledger and tracked files", () => {
+  const root = checkout();
+  for (const allowed of [
+    path.join(root, ".git", "workit", "notes", "pr-body.md"),
+    path.join(root, ".git", "workit", "handoffs", "resume.md"),
+    path.join(root, ".git", "workit", "plans", "slice.md"),
+    path.join(root, ".git", "workit", "retros", "2026-12.md"),
+    path.join(root, ".workit-scratch", "probe.log"),
+  ])
+    expect(isLiveGuardExempt(allowed, root), allowed).toBe(true);
+
+  for (const denied of [
+    path.join(root, ".git", "workit", "notes", "..", "..", "hooks", "pre-commit"),
+    path.join(root, ".git", "workit", "notes", "..", "ledger", "ledger.jsonl"),
+    path.join(root, ".git", "workit", "ledger", "ledger.jsonl"),
+    path.join(root, ".git", "workit", "store.db"),
+    path.join(root, ".git", "hooks", "pre-commit"),
+    path.join(root, "src", "index.ts"),
+    path.join(root, "src", ".workit-scratch", "not-root.txt"),
+  ])
+    expect(isLiveGuardExempt(denied, root), denied).toBe(false);
+});
+
+test("Given a session sharing a live server PID (#1169), When endLiveSession runs, Then liveConflict and activeSession clear at once while the marker stays on disk for catch-up and other sessions stay untouched", () => {
+  const rootA = checkout();
+  const rootB = checkout();
+  const pid = livePid();
+  seed(rootA, { host: "opencode", session: "ses-a", leads: ["ses-a"], pid });
+  seed(rootB, { host: "opencode", session: "ses-b", leads: ["ses-b"], pid });
+
+  const state = process.env.WORKIT_STATE_DIR as string;
+  expect(liveConflict(path.join(rootA, "a.ts"), owner("other", 1, "claude_code"))).not.toBeNull();
+  expect(activeSession(rootA, "other", state)).not.toBeNull();
+
+  expect(endLiveSession("ses-a", { state })).toBe(1);
+  // rootA is free immediately despite the shared server PID still running.
+  expect(liveConflict(path.join(rootA, "a.ts"), owner("other", 1, "claude_code"))).toBeNull();
+  expect(activeSession(rootA, "other", state)).toBeNull();
+  // Marker file stays readable with checkout/heartbeatAt preserved for catch-up-elsewhere.
+  const ended = JSON.parse(readFileSync(markerFile(rootA), "utf8")) as LiveMarker;
+  expect(ended.checkout).toBe(rootA);
+  expect(typeof ended.endedAt).toBe("string");
+  // Other session's marker on the same shared PID is untouched.
+  expect(liveConflict(path.join(rootB, "b.ts"), owner("other", 1, "claude_code"))).not.toBeNull();
+
+  // Resuming the ended session re-claims the checkout and clears endedAt.
+  claimLiveSession(path.join(rootA, "a.ts"), owner("ses-a", pid, "opencode"));
+  const resumed = JSON.parse(readFileSync(markerFile(rootA), "utf8")) as LiveMarker;
+  expect(resumed.endedAt).toBeUndefined();
+  expect(liveConflict(path.join(rootA, "a.ts"), owner("other", 1, "claude_code"))).not.toBeNull();
 });

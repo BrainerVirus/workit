@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Native Google Antigravity (`agy`) and T3 Code plugin (`@workit-dev/antigravity`) with protojson lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), bundled `workit` MCP server, all 13 `workit-*` skills, T3 Code `statev2.sqlite` lineage and active-subagent awareness, automatic linking into isolated T3 Code provider plugin directories via `workit install --hosts=antigravity`, and `workit sessions continue-in --host antigravity`
 
+### Fixed
+
+- `workit gc --worktrees` and merge cleanup now treat additional strictly regenerable build, test and framework cache directories (`.output`, `test-results`, `playwright-report`, `.wrangler`, `supabase/.temp`, `supabase/.branches`, `.nuxt`, `.svelte-kit`, `.astro`, `.vite`, `.parcel-cache`) as discardable while continuing to keep `.env*`, databases and unknown ignored files
+- `workit git push` and forge calls from managed worktrees now resolve folder-routed GitHub credentials from the worktree's source checkout (`--git-common-dir` parent, falling back cleanly for bare-repository layouts, with workspace `vcs.account`/`vcs.tokenFile` taking precedence and never switching the active `gh` login), and `workit doctor` warns when worktree and source-checkout CLI identities diverge (#1168)
+- The live-session guard now exempts Workit per-clone working folders (`.git/workit/{notes,handoffs,plans,retros}`, `workit dir notes|handoffs`) and `.workit-scratch/` while keeping ledger, store and config guards intact, and releases session markers immediately on host stop, idle and delete events (OpenCode and Antigravity included) so finished threads sharing a server PID no longer hold checkouts for 15 minutes (#1169)
+
 ## [4.3.1] - 2026-12-26
 
 ### Fixed
