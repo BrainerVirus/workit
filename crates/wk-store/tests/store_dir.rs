@@ -6,7 +6,9 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
-use wk_core::store_dir::{Platform, data_dir, gate_dir, store_dir};
+use wk_core::store_dir::{
+    Platform, config_dir, data_dir, folder_slug, gate_dir, state_dir, store_dir,
+};
 
 const FIXTURE: &str = include_str!("../../../test/fixtures/store-dir.json");
 
@@ -79,6 +81,32 @@ fn typescript_names_the_directories_of_the_fixture() {
             let data = data.replace(text(case, "account_home"), text(&found, "home"));
             assert_eq!(answer["data"], data, "data: {name}");
         }
+        if set("HOME") || set("USERPROFILE") {
+            let env = |var: &str| case["env"][var].as_str().map(OsString::from);
+            let home = Path::new(text(case, "account_home"));
+            assert_eq!(
+                state_dir(platform(case), env, Some(home))
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                text(answer, "state"),
+                "state: {name}"
+            );
+            assert_eq!(
+                config_dir(platform(case), env, Some(home))
+                    .unwrap()
+                    .to_str()
+                    .unwrap(),
+                text(answer, "config"),
+                "config: {name}"
+            );
+        }
+    }
+    for entry in found["slugs"].as_array().unwrap() {
+        let plat = platform(entry);
+        let dir = text(entry, "dir");
+        let expected = text(entry, "slug");
+        assert_eq!(folder_slug(plat, dir), expected, "slug: {dir}");
     }
 }
 

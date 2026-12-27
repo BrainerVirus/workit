@@ -5,5 +5,6 @@
 pub mod filesystem;
 pub mod hook;
 pub mod remote;
+pub mod sha256;
 pub mod sqlite;
 pub mod store_dir;
