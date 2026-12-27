@@ -26,12 +26,13 @@ import { configHome } from "./skill-roots";
 /** Hosts `workit launch` can start. */
 export const LAUNCH_HOSTS: HostId[] = ["opencode", "codex"];
 /** Hosts `workit upgrade` covers. */
-export const HOSTS: HostId[] = [...LAUNCH_HOSTS, "claude-code"];
+export const HOSTS: HostId[] = [...LAUNCH_HOSTS, "claude-code", "antigravity"];
 /** Hosts that load an updated plugin without a stopped boundary: OpenCode V2
- *  reloads plugins live; Claude Code loads the new version on its next session. */
-export const LIVE_HOSTS = new Set<HostId>(["opencode", "claude-code"]);
+ *  reloads plugins live; Claude Code and Antigravity load the new version on their next session. */
+export const LIVE_HOSTS = new Set<HostId>(["opencode", "claude-code", "antigravity"]);
 export const OPENCODE_PACKAGE = "@workit-dev/opencode";
 export const CLAUDE_CODE_PACKAGE = "@workit-dev/claude-code";
+export const ANTIGRAVITY_PACKAGE = "@workit-dev/antigravity";
 export const OPENCODE_UPDATE = `opencode plugin update ${OPENCODE_PACKAGE}`;
 export { CODEX_MARKETPLACE };
 export { CLI_FIX };
@@ -137,6 +138,8 @@ export type UpgradeDeps = {
   now?: () => number;
   /** `--wait`: wait for a version that is still being published (default 20 minutes, a look every 30 s). */
   wait?: { notice: (text: string) => void; timeoutMs?: number; intervalMs?: number };
+  /** Tarball reachability HEAD check (test seam; default sends HTTP HEAD to dist.tarball). */
+  checkTarball?: (url: string) => Promise<number | null>;
   /** How long one planning probe may run (test seam; default 20 s). */
   probeTimeoutMs?: number;
   /** The CLI version the running entry has on disk now (test seam; default reads its package.json). */
@@ -222,7 +225,9 @@ export const fixFor = (host: UpgradeHost): string =>
         ])
       : host === "opencode"
         ? OPENCODE_UPDATE
-        : CLI_FIX;
+        : host === "antigravity"
+          ? "workit upgrade --hosts=antigravity"
+          : CLI_FIX;
 
 /** Locations a real environment may set that an explicit (test) home must not inherit. */
 const HOME_DERIVED = [
@@ -233,6 +238,7 @@ const HOME_DERIVED = [
   "WORKIT_INSTALL_ROOT",
   "WORKIT_BIN_DIR",
   "WORKIT_NODE",
+  "WORKIT_ANTIGRAVITY_DIR",
   "FNM_DIR",
   "NVM_DIR",
   "NVM_HOME",
@@ -250,6 +256,8 @@ export const upgradePaths = (deps: UpgradeDeps) => {
           HOME: home,
           CODEX_HOME: path.join(home, ".codex"),
           CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+          GEMINI_HOME: path.join(home, ".gemini"),
+          T3_USERDATA_DIR: path.join(home, ".t3", "userdata"),
           PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
           XDG_CONFIG_HOME: path.join(home, ".config"),
           WORKIT_CONFIG: undefined,
