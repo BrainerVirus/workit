@@ -90,15 +90,18 @@ export const startCandidateRegistry = async (
     const answer = await askNpm(`${NPM}/${pack.packageName.replace("/", "%2f")}`, options);
     const doc = answer.status === 404 ? null : (JSON.parse(await answer.text()) as Packument);
     const old = doc ? released(doc, previous) : null;
-    // Brand-new packages introduced after `previous` (either absent on npm or
-    // holding only the 0.0.1 trusted-publishing placeholder) are served only
+    // Packages introduced after `previous` (absent on npm, placeholder-only, or
+    // every published release is strictly newer than `previous`, e.g.
+    // @workit-dev/antigravity first shipped at 4.4.1 > 4.1.0) are served only
     // once the candidate is released.
-    const existingVersions = Object.keys(doc?.versions ?? {});
-    const isNewPackage =
+    const realVersions = Object.keys(doc?.versions ?? {}).filter(
+      (v) => v !== "0.0.1" && !v.startsWith("0.0.0-"),
+    );
+    const introducedAfterPrevious =
       !old &&
-      (answer.status === 404 ||
-        existingVersions.every((v) => v === "0.0.1" || v.startsWith("0.0.0-")));
-    if (!old && !isNewPackage) throw new Error(`npm has no ${pack.packageName}@${previous}`);
+      (answer.status === 404 || realVersions.every((v) => Bun.semver.order(v, previous) > 0));
+    if (!old && !introducedAfterPrevious)
+      throw new Error(`npm has no ${pack.packageName}@${previous}`);
     if (old) {
       files.set(
         file(previous),

@@ -76,15 +76,21 @@ function classify(output: "docs_only" | "install", change: (root: string) => voi
 }
 const docsOnly = (change: (root: string) => void) => classify("docs_only", change);
 
-test("ci changes: a docs/** or root Markdown edit is docs-only", () => {
+test("ci changes: a docs/**, root Markdown, or package README edit is docs-only", () => {
   expect(docsOnly((root) => write(root, "docs/guide.md", "# Guide v2\n"))).toBe("true");
   expect(docsOnly((root) => write(root, "README.md", "# Readme v2\n"))).toBe("true");
+  expect(
+    docsOnly((root) => write(root, "packages/workit-antigravity/README.md", "# Antigravity\n")),
+  ).toBe("true");
 });
 
-test("ci changes: code, docs/qualification and code moved into docs/ all run the tests", () => {
+test("ci changes: code, skills, docs/qualification and code moved into docs/ all run the tests", () => {
   expect(docsOnly((root) => write(root, "scripts/tool.ts", "export const tool = 2;\n"))).toBe(
     "false",
   );
+  expect(
+    docsOnly((root) => write(root, "packages/workit-core/skills/workit-ship/SKILL.md", "# Ship\n")),
+  ).toBe("false");
   expect(docsOnly((root) => write(root, "docs/qualification/q.md", "# Q v2\n"))).toBe("false");
   // A rename would list only the new docs/ path without --no-renames.
   expect(docsOnly((root) => git(root, "mv", "scripts/tool.ts", "docs/tool.ts"))).toBe("false");

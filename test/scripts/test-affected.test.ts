@@ -1,13 +1,19 @@
 // The test-affected selection (scripts/test-affected.ts): which unit-tier test
 // files a diff runs, when it falls back to the full tier, and when it runs none.
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { DOCS_TESTS, localWorkers, runArgs } from "@/scripts/test";
+import { DOCS_TESTS, ciAffectedArgs, localWorkers, runArgs } from "@/scripts/test";
 import {
+  buildGraphFromModules,
+  buildImportGraph,
+  hasDynamicImport,
   importSpecifiers,
   listTests,
   namedDocs,
+  namedFixtures,
+  planCiTests,
   selectTests,
   workspacePackages,
 } from "@/scripts/test-affected";
@@ -154,11 +160,19 @@ describe("Given this repo and a docs change", () => {
     });
   });
 
-  test("When only a guide no test names changes, Then only the docs tests run", () => {
+  test("When only a guide, root README, or package README changes, Then only the docs tests run", () => {
     // Joined so this file does not itself name the guide.
     const guide = ["docs", "guides", "x.md"].join("/");
     expect(select(guide)).toEqual({ kind: "some", files: docsTests });
     expect(select("README.md")).toEqual({ kind: "some", files: docsTests });
+    expect(select("packages/workit-antigravity/README.md")).toEqual({
+      kind: "some",
+      files: docsTests,
+    });
+  });
+
+  test("Then workit-paths.test.ts is included in DOCS_TESTS", () => {
+    expect(DOCS_TESTS).toContain("test/workit-core/workit-paths.test.ts");
   });
 
   test("When a file that a test or its helper names changes, Then that test runs too", () => {
@@ -188,6 +202,284 @@ test("namedDocs ignores a root Markdown name that belongs to a fixture repo", ()
   expect(
     namedDocs('path.join(REPO_ROOT, "SECURITY.md"); repo.write("CHANGELOG.md", "x");'),
   ).toEqual(["SECURITY.md"]);
+});
+
+test("namedFixtures reads direct, relative, path.join, and template-literal fixture references without trailing slashes", () => {
+  const source = [
+    'const a = path.join(REPO_ROOT, "test/fixtures/hook-prefilter.json");',
+    'const b = path.resolve(import.meta.dir, "../../fixtures/hooks/claude-code");',
+    'const c = path.join(REPO_ROOT, "test", "fixtures", "store-dir.json");',
+    "const d = path.join(import.meta.dir, `../fixtures/changelog-roll-race/${name}.md`);",
+  ].join("\n");
+  expect(namedFixtures(source)).toEqual([
+    "test/fixtures/hook-prefilter.json",
+    "test/fixtures/hooks/claude-code",
+    "test/fixtures/changelog-roll-race",
+    "test/fixtures/store-dir.json",
+  ]);
+});
+
+test("Given a template-literal fixture directory reference, When a file under it changes, Then the test matches", () => {
+  const tests = [
+    ...TESTS,
+    {
+      file: "test/workit-cli/git-rebase-changelog.test.ts",
+      specifiers: [],
+      fixtures: namedFixtures(
+        "path.join(import.meta.dir, `../fixtures/changelog-roll-race/${name}.md`)",
+      ),
+    },
+    { file: "test/workit-core/gitattributes.test.ts", specifiers: [] },
+  ];
+  expect(selectTests(["test/fixtures/changelog-roll-race/base.md"], tests, PACKAGES)).toEqual({
+    kind: "some",
+    files: [
+      "test/workit-cli/git-rebase-changelog.test.ts",
+      "test/workit-core/gitattributes.test.ts",
+    ],
+  });
+});
+
+describe("Given Rust-only and fixture-backed changes", () => {
+  const withFixture = [
+    ...TESTS,
+    {
+      file: "test/workit-core/hooks/hook-prefilter-fixture.test.ts",
+      specifiers: [],
+      fixtures: ["test/fixtures/hook-prefilter.json"],
+    },
+    {
+      file: "test/workit-core/gitattributes.test.ts",
+      specifiers: [],
+    },
+  ];
+
+  test("When only Rust files change, Then no TS unit test runs and it does not fall back to full", () => {
+    const selection = selectTests(
+      [
+        "crates/wk-core/src/lib.rs",
+        "crates/workit-native/src/main.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".github/workflows/rust.yml",
+      ],
+      withFixture,
+      PACKAGES,
+    );
+    expect(selection).toEqual({
+      kind: "none",
+      note: "only Rust files changed (tested by cargo test / rust.yml)",
+    });
+  });
+
+  test("When a Rust-only fixture or golden file changes, Then gitattributes.test.ts runs", () => {
+    expect(
+      selectTests(
+        ["crates/workit-native/tests/fixtures/hook-prefilter.mjs"],
+        withFixture,
+        PACKAGES,
+      ),
+    ).toEqual({
+      kind: "some",
+      files: ["test/workit-core/gitattributes.test.ts"],
+    });
+  });
+
+  test("When Rust files change beside a named fixture and its TS test, Then only that test and gitattributes run", () => {
+    const selection = selectTests(
+      [
+        ".github/workflows/rust.yml",
+        "crates/wk-core/src/hook/prefilter.rs",
+        "test/fixtures/hook-prefilter.json",
+        "test/workit-core/hooks/hook-prefilter-fixture.test.ts",
+      ],
+      withFixture,
+      PACKAGES,
+    );
+    expect(selection).toEqual({
+      kind: "some",
+      files: [
+        "test/workit-core/gitattributes.test.ts",
+        "test/workit-core/hooks/hook-prefilter-fixture.test.ts",
+      ],
+    });
+  });
+});
+
+describe("Given a transitive reverse-import graph", () => {
+  test("When a leaf module is imported via another module and a test helper, Then transitive closure finds the test", () => {
+    const tests = [
+      { file: "test/workit-core/leaf.test.ts", specifiers: ["./leaf-helper"] },
+      { file: "test/workit-core/other.test.ts", specifiers: [] },
+    ];
+    const graph = buildGraphFromModules(
+      [
+        { file: "packages/workit-core/src/leaf.ts", specifiers: [] },
+        { file: "packages/workit-core/src/mid/index.ts", specifiers: ["../leaf"] },
+        { file: "test/workit-core/leaf-helper.ts", specifiers: ["@/packages/workit-core/src/mid"] },
+        ...tests,
+      ],
+      PACKAGES,
+    );
+    expect(selectTests(["packages/workit-core/src/leaf.ts"], tests, PACKAGES, graph)).toEqual({
+      kind: "some",
+      files: ["test/workit-core/leaf.test.ts"],
+    });
+    const plan = planCiTests(
+      ["packages/workit-core/src/leaf.ts"],
+      tests,
+      PACKAGES,
+      { ubuntu: {}, windows: {} },
+      graph,
+    );
+    expect(plan).toEqual({
+      mode: "affected",
+      ubuntuTests: ["test/workit-core/leaf.test.ts"],
+      portedTests: ["test/workit-core/leaf.test.ts"],
+      packaging: true, // transitive dependent touches barrel mid/index.ts
+      reason: "1 ubuntu, 1 ported, packaging=true",
+    });
+  });
+
+  test("When a transitively reached source module uses a dynamic import, Then CI fails open to full", () => {
+    expect(hasDynamicImport("const x = await import(modPath);")).toBe(true);
+    expect(hasDynamicImport('// import(foo)\nconst x = await import("./fixed");')).toBe(false);
+    const tests = [{ file: "test/workit-core/dyn.test.ts", specifiers: [] }];
+    const graph = buildGraphFromModules(
+      [
+        { file: "packages/workit-core/src/base.ts", specifiers: [] },
+        {
+          file: "packages/workit-core/src/loader.ts",
+          specifiers: ["./base"],
+          dynamicImport: true,
+        },
+        ...tests,
+      ],
+      PACKAGES,
+    );
+    const plan = planCiTests(
+      ["packages/workit-core/src/base.ts"],
+      tests,
+      PACKAGES,
+      { ubuntu: {}, windows: {} },
+      graph,
+    );
+    expect(plan).toEqual({
+      mode: "full",
+      reason: "packages/workit-core/src/loader.ts uses a dynamic import",
+    });
+  });
+
+  test("Given this repo's graph, When git/run.ts, cli/outgoing.ts, or core/methods.ts changes, Then transitive dependents are captured and CI fails open to full", () => {
+    const tests = listTests(REPO_ROOT, "test");
+    const packages = workspacePackages(REPO_ROOT);
+    const graph = buildImportGraph(REPO_ROOT, packages);
+
+    // core/methods.ts reaches test/behavior/context-budget.test.ts via its helper
+    expect(
+      graph.importers
+        .get("packages/workit-core/src/core/methods")
+        ?.has("test/behavior/context-budget"),
+    ).toBe(true);
+    expect(
+      graph.importers.get("test/behavior/context-budget")?.has("test/behavior/context-budget.test"),
+    ).toBe(true);
+
+    // cli/outgoing.ts transitively reaches main.ts and >60 tests (including context-budget.test.ts)
+    const outgoingSelection = selectTests(
+      ["packages/workit-cli/src/outgoing.ts"],
+      tests,
+      packages,
+      graph,
+    );
+    expect(outgoingSelection.kind).toBe("some");
+    if (outgoingSelection.kind === "some") {
+      expect(outgoingSelection.files.length).toBeGreaterThan(60);
+      expect(outgoingSelection.files).toContain("test/behavior/context-budget.test.ts");
+    }
+
+    expect(
+      planCiTests(["packages/workit-core/src/git/run.ts"], tests, packages, undefined, graph).mode,
+    ).toBe("full");
+    expect(
+      planCiTests(["packages/workit-cli/src/outgoing.ts"], tests, packages, undefined, graph).mode,
+    ).toBe("full");
+    expect(
+      planCiTests(["packages/workit-core/src/core/methods.ts"], tests, packages, undefined, graph)
+        .mode,
+    ).toBe("full");
+  });
+});
+
+test("Given empty AFFECTED_TESTS env, When scripts/test.ts ci-affected runs, Then it fails closed", () => {
+  const res = spawnSync("bun", [path.join(REPO_ROOT, "scripts/test.ts"), "ci-affected", "ubuntu"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 15_000,
+    env: { ...process.env, PATH: process.env.PATH, AFFECTED_TESTS: "" },
+  });
+  expect(res.status).toBe(2);
+  expect(res.stderr).toContain("AFFECTED_TESTS must be a JSON array");
+});
+
+describe("Given PR CI planning (planCiTests & ciAffectedArgs)", () => {
+  test("When a bounded core source module changes, Then CI plans affected mode with ubuntu and ported subsets", () => {
+    const plan = planCiTests(["packages/workit-core/src/stats/stats.ts"], TESTS, PACKAGES);
+    expect(plan).toEqual({
+      mode: "affected",
+      ubuntuTests: [
+        "test/workit-cli/verbs.test.ts",
+        "test/workit-core/stats/audit.test.ts",
+        "test/workit-core/stats/stats.test.ts",
+      ],
+      portedTests: ["test/workit-core/stats/audit.test.ts", "test/workit-core/stats/stats.test.ts"],
+      packaging: false,
+      reason: "3 ubuntu, 2 ported, packaging=false",
+    });
+  });
+
+  test("When only Rust files change, Then CI plans affected mode with empty TS test lists", () => {
+    const plan = planCiTests(["crates/wk-core/src/lib.rs", "Cargo.toml"], TESTS, PACKAGES);
+    expect(plan).toEqual({
+      mode: "affected",
+      ubuntuTests: [],
+      portedTests: [],
+      packaging: false,
+      reason: "only Rust files changed (tested by rust.yml)",
+    });
+  });
+
+  test("When a packaging-backed core module changes, Then CI enables packaging and runs ported tests", () => {
+    const plan = planCiTests(["packages/workit-core/src/doctor.ts"], TESTS, PACKAGES);
+    expect(plan).toEqual({
+      mode: "affected",
+      ubuntuTests: [],
+      portedTests: ["test/workit-core/doctor.test.ts"],
+      packaging: true,
+      reason: "0 ubuntu, 1 ported, packaging=true",
+    });
+  });
+
+  test("When multiple affected tests exceed the Windows single-runner budget, Then CI falls back to full sharded mode", () => {
+    const plan = planCiTests(["packages/workit-core/src/stats/stats.ts"], TESTS, PACKAGES, {
+      ubuntu: {},
+      windows: {
+        "test/workit-core/stats/stats.test.ts": 70_000,
+        "test/workit-core/stats/audit.test.ts": 70_000,
+      },
+    });
+    expect(plan.mode).toBe("full");
+  });
+
+  test("When ciAffectedArgs builds args per leg, Then ubuntu/macos run --parallel, windows runs --isolate, and bad paths are rejected", () => {
+    expect(ciAffectedArgs("ubuntu", ["test/workit-core/a.test.ts"])).toContain("--parallel");
+    expect(ciAffectedArgs("macos", ["test/workit-core/a.test.ts"])).toContain("--parallel");
+    expect(ciAffectedArgs("windows", ["test/workit-core/a.test.ts"])).toContain("--isolate");
+    expect(ciAffectedArgs("ubuntu", [])).toBeNull();
+    expect(ciAffectedArgs("ubuntu", ["../escape.test.ts"])).toBeNull();
+    expect(ciAffectedArgs("unknown", ["test/workit-core/a.test.ts"])).toBeNull();
+  });
 });
 
 describe("Given a local run", () => {

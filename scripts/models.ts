@@ -498,6 +498,26 @@ export async function runModel(
   return settled.flat();
 }
 
+/** Resolves CLI model paths to their registered MODELS entry (preserving parts, invariants and bugs). */
+export function selectModels(files: readonly string[]): readonly Model[] {
+  if (files.length === 0) return MODELS;
+  return files.map((file) => {
+    const resolved = path.resolve(file);
+    const fromRepo = path.resolve(REPO, file);
+    return (
+      MODELS.find((model) => {
+        const modelPath = path.resolve(REPO, model.file);
+        return modelPath === resolved || modelPath === fromRepo;
+      }) ?? {
+        file: resolved,
+        sources: [],
+        invariants: [],
+        bugs: [],
+      }
+    );
+  });
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args[0] === "--explore") {
@@ -510,9 +530,7 @@ if (import.meta.main) {
     }
   } else {
     const files = args.filter((arg) => !arg.startsWith("--"));
-    const models = files.length
-      ? files.map((file) => ({ file: path.resolve(file), sources: [], invariants: [], bugs: [] }))
-      : MODELS;
+    const models = selectModels(files);
     const options = { trace: args.includes("--trace"), alone: args.includes("--alone") };
     const results = models.map(async (model) => {
       try {
