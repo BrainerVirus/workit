@@ -15,9 +15,9 @@ type Failure = Box<dyn std::error::Error>;
 
 const USAGE: &str = "usage: workit-native --version
        workit-native doctor             this system, and where the store would be
-       workit-native hook prefilter [--host claude-code|codex] [--json] [--late]
+       workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late]
                                         input-capped pure pre-filter: 0 fast-allow, 4 runtime, 5 late-deny
-       workit-native hook run [--host claude-code|codex] [--check-only] [--json] [-- <fallback...>]
+       workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [-- <fallback...>]
                                         full fast-path hook launcher with optional runtime handoff
        workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]
                                         tokenize a shell command on stdin and print JSON segments

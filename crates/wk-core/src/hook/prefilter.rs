@@ -256,6 +256,7 @@ pub enum CallKind {
 pub enum HostKind {
     ClaudeCode,
     Codex,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,7 +381,7 @@ pub fn mentions_guarded_text(text: &str) -> bool {
 
 #[must_use]
 pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecision {
-    if host == HostKind::Codex && command.trim_matches(is_js_whitespace).is_empty() {
+    if host != HostKind::ClaudeCode && command.trim_matches(is_js_whitespace).is_empty() {
         return PreFilterDecision::NeedsRuntime("empty_command");
     }
     if has_ascii_word(command, "commit", false) {
@@ -401,10 +402,13 @@ pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
     if mentions_guarded_text(cmd) {
         return PreFilterDecision::NeedsRuntime("guarded_mention");
     }
+    if ctx.host == HostKind::Antigravity && ctx.agent_id_present {
+        return PreFilterDecision::NeedsRuntime("subagent");
+    }
     if is_workit_delivery(cmd) {
         return PreFilterDecision::NeedsRuntime("workit_delivery");
     }
-    if is_workit_call(cmd) && (ctx.host == HostKind::Codex || ctx.agent_id_present) {
+    if is_workit_call(cmd) && (ctx.host != HostKind::ClaudeCode || ctx.agent_id_present) {
         return PreFilterDecision::NeedsRuntime("workit_call");
     }
     if ctx.host == HostKind::ClaudeCode {
@@ -448,9 +452,18 @@ pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
             agent_type,
             "workit-implementer" | "workit-verifier" | "workit-reviewer"
         ),
+        HostKind::Antigravity => matches!(
+            agent_type,
+            "workit-implementer"
+                | "workit-verifier"
+                | "workit-reviewer"
+                | "workit:implementer"
+                | "workit:verifier"
+                | "workit:reviewer"
+        ),
     });
     if confined
-        && (ctx.host == HostKind::Codex || maybe_gated_raw(cmd) || is_implementer_gated(cmd))
+        && (ctx.host != HostKind::ClaudeCode || maybe_gated_raw(cmd) || is_implementer_gated(cmd))
     {
         return PreFilterDecision::NeedsRuntime("confined");
     }
@@ -1357,6 +1370,99 @@ mod tests {
         assert_eq!(
             classify_post_tool_shell(HostKind::ClaudeCode, "workit approve req-1"),
             PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::Antigravity, "ls -la"),
+            PreFilterDecision::FastAllow
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::Antigravity, "git commit -m fix"),
+            PreFilterDecision::NeedsRuntime("post_commit")
+        );
+    }
+
+    #[test]
+    fn given_antigravity_shell_context_when_prefiltered_then_subagents_and_workit_route_to_runtime()
+    {
+        let base = ShellContext {
+            host: HostKind::Antigravity,
+            command: "rg -n pattern src/",
+            agent_id_present: false,
+            agent_type: None,
+            has_task_store: false,
+            is_windows: false,
+            is_powershell: false,
+            extra_heavy_patterns: &[],
+        };
+        assert_eq!(classify_pre_tool_shell(&base), PreFilterDecision::FastAllow);
+        assert_eq!(
+            classify_pre_tool_shell(&ShellContext {
+                agent_id_present: true,
+                ..base
+            }),
+            PreFilterDecision::NeedsRuntime("subagent")
+        );
+        assert_eq!(
+            classify_pre_tool_shell(&ShellContext {
+                agent_type: Some("workit-implementer"),
+                ..base
+            }),
+            PreFilterDecision::NeedsRuntime("confined")
+        );
+        assert_eq!(
+            classify_pre_tool_shell(&ShellContext {
+                command: "workit check lint",
+                ..base
+            }),
+            PreFilterDecision::NeedsRuntime("workit_call")
+        );
+    }
+
+    #[test]
+    fn given_punctuation_delimited_workit_verbs_when_prefiltered_then_word_boundaries_escalate() {
+        let run = |command| {
+            classify_pre_tool_shell(&ShellContext {
+                host: HostKind::ClaudeCode,
+                command,
+                agent_id_present: false,
+                agent_type: None,
+                has_task_store: false,
+                is_windows: false,
+                is_powershell: false,
+                extra_heavy_patterns: &[],
+            })
+        };
+        assert_eq!(
+            run("workit pr merge; true"),
+            PreFilterDecision::NeedsRuntime("workit_delivery")
+        );
+        assert_eq!(
+            run("workit youtrack note; true"),
+            PreFilterDecision::NeedsRuntime("workit_inline_ask")
+        );
+        assert_eq!(
+            run(r#"bash -c "workit youtrack create""#),
+            PreFilterDecision::NeedsRuntime("workit_inline_ask")
+        );
+        assert_eq!(
+            run("workit approve; echo ok"),
+            PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::ClaudeCode, "workit approve; echo ok"),
+            PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::Codex, "   "),
+            PreFilterDecision::NeedsRuntime("empty_command")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::Antigravity, ""),
+            PreFilterDecision::NeedsRuntime("empty_command")
+        );
+        assert_eq!(
+            classify_post_tool_shell(HostKind::ClaudeCode, ""),
+            PreFilterDecision::FastAllow
         );
     }
 

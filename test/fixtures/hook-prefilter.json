@@ -322,6 +322,13 @@
       "expected": false
     },
     {
+      "name": "gh api -format flag is not -f write",
+      "kind": "shell",
+      "text": "gh api repos/o/r -format json",
+      "agentType": null,
+      "expected": false
+    },
+    {
       "name": "gh pr view",
       "kind": "shell",
       "text": "gh pr view 12",
@@ -544,6 +551,27 @@
       "text": "gh pr\ufeffmerge 1",
       "agentType": null,
       "expected": true
+    },
+    {
+      "name": "antigravity verifier write confined",
+      "kind": "write",
+      "text": "src/a.ts",
+      "agentType": "workit-verifier",
+      "expected": true
+    },
+    {
+      "name": "antigravity verifier shell redirect confined",
+      "kind": "shell",
+      "text": "echo x > out.txt",
+      "agentType": "workit-verifier",
+      "expected": true
+    },
+    {
+      "name": "antigravity invoke_subagent tool never in class",
+      "kind": "tool",
+      "text": "invoke_subagent",
+      "agentType": "workit-implementer",
+      "expected": false
     }
   ]
 }

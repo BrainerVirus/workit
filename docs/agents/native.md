@@ -31,7 +31,7 @@ The static Linux binary needs a C compiler for musl. Without one, build in a
 container:
 
 ```bash
-docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
+docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.101.0-alpine \
   cargo build --locked --release -p workit-native
 ```
 
@@ -98,15 +98,16 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   and removes one small file in the nearest directory that exists. Exit 1 when
   the store could not work there: not writable, a network file system, or an old
   SQLite.
-- `workit-native hook prefilter [--host claude-code|codex] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
+- `workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
   reads a hook payload from stdin bounded by byte length and JSON nesting depth
   before parsing, then classifies it with pure `wk-core::hook::prefilter` rules
-  only (no filesystem state probes). Exit 0 for fast-allow (`{}` on Claude Code,
-  `hookSpecificOutput` envelope on Codex), 4 when the full runtime is needed
-  (including oversized, deeply nested or malformed payloads), 5 when `--late`
-  triggers an unjudged sole-gate deny, 2 on bad arguments, and 1 on stdin I/O
-  error.
-- `workit-native hook run [--host claude-code|codex] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
+  only (no filesystem state probes). Exit 0 for fast-allow (`{}` on Claude Code
+  and Antigravity, `hookSpecificOutput` envelope on Codex), 4 when the full
+  runtime is needed (including oversized, deeply nested or malformed payloads),
+  5 when `--late` triggers an unjudged sole-gate deny (`{"decision":"deny",...}`
+  on Antigravity, `hookSpecificOutput` deny on Claude Code and Codex), 2 on bad
+  arguments, and 1 on stdin I/O error.
+- `workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
   full fast-path hook launcher combining `hook::limits`, `hook::prefilter`, and
   filesystem state probes (`write-reach`, task stores, standing orders, process
   notices, idle/placement stamps, custom heavy patterns, role models, and
@@ -116,7 +117,7 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   `<fallback-cmd>`, failing open with `{}` if the fallback cannot start.
   Limits in this slice: `HookDirs` reads `HOME`/`USERPROFILE`/`env::home_dir`
   (OS account-record `getpwuid` lookup is not wired yet), and fast-allowed Codex
-  calls do not yet write a `hook-runs/` row.
+  and Antigravity calls do not yet write a `hook-runs/` row.
 - `workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]`:
   tokenizes a shell command from stdin (bounded by `--max-bytes`, default
   512 KiB) with `wk-core::hook::shell_words` and prints the JSON segment array.

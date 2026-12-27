@@ -59,6 +59,8 @@ impl Env {
             .env("WORKIT_CONFIG_DIR", &self.config)
             .env_remove("WORKIT_CONFIG")
             .env_remove("WORKIT_PLUGIN_ROOT")
+            .env_remove("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+            .env_remove("T3CODE_THREAD_ID")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -445,5 +447,101 @@ fn given_agent_spawn_when_hook_run_evaluates_then_isolation_brief_and_role_model
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
         "agent_model"
+    );
+}
+
+#[test]
+fn given_antigravity_hook_run_when_fs_probes_and_protojson_events_apply_then_it_matches_launcher() {
+    let env = Env::new("antigravity");
+
+    // Light run_command fast-allows with {} without spawning fallback.
+    let light = json!({
+        "hookEventName": "PreToolUse",
+        "conversationId": "conv-1",
+        "cwd": env.repo.to_string_lossy(),
+        "toolCall": { "name": "run_command", "args": { "CommandLine": "ls -la" } }
+    })
+    .to_string();
+    let out = env.run(&["--host", "antigravity", "--check-only"], light.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+
+    // PreInvocation follow-up fast-allows cleanly unless proc notice is pending.
+    let follow_up = json!({
+        "hookEventName": "PreInvocation",
+        "conversationId": "conv-1",
+        "cwd": env.repo.to_string_lossy(),
+        "invocationNum": 2
+    })
+    .to_string();
+    let out = env.run(
+        &["--host", "antigravity", "--check-only"],
+        follow_up.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+
+    let notice_dir = env.state.join("procs").join("notices");
+    fs::create_dir_all(&notice_dir).unwrap();
+    fs::write(notice_dir.join("conv-1.json"), "{}").unwrap();
+    let out = env.run(
+        &["--host", "antigravity", "--check-only", "--json"],
+        follow_up.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "proc_notice"
+    );
+
+    // PostToolUse `workit` call routes to runtime to drop unclaimed stamps.
+    let post_workit = json!({
+        "hookEventName": "PostToolUse",
+        "conversationId": "conv-1",
+        "cwd": env.repo.to_string_lossy(),
+        "toolCall": { "name": "run_command", "args": { "CommandLine": "workit check lint" } }
+    })
+    .to_string();
+    let out = env.run(
+        &["--host", "antigravity", "--check-only", "--json"],
+        post_workit.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "drop_stamps"
+    );
+
+    // T3 delegated child env var routes PreToolUse shell calls to runtime.
+    let mut child = Command::new(BIN)
+        .args([
+            "hook",
+            "run",
+            "--host",
+            "antigravity_t3",
+            "--check-only",
+            "--json",
+        ])
+        .env("HOME", &env.home)
+        .env("USERPROFILE", &env.home)
+        .env("WORKIT_STATE_DIR", &env.state)
+        .env("WORKIT_CONFIG_DIR", &env.config)
+        .env_remove("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+        .env("T3CODE_THREAD_ID", "thread:delegated-task:abc")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(light.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "subagent"
     );
 }
