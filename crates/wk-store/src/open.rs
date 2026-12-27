@@ -11,6 +11,7 @@ use rusqlite::{
 };
 use wk_core::sqlite;
 
+use crate::backup;
 use crate::filesystem;
 use crate::schema::{MIGRATIONS, Migration, Versions, migrate};
 use crate::{StoreError, Why};
@@ -151,7 +152,7 @@ fn settle(db: &Connection, dir: &Path, migrations: &[Migration]) -> Result<(), W
             TryLockError::WouldBlock => Why::Busy,
             TryLockError::Error(error) => error.into(),
         })?;
-        advance(db, migrations)?;
+        advance(db, dir, migrations)?;
     }
     db.execute_batch(
         "PRAGMA synchronous = NORMAL;
@@ -162,14 +163,17 @@ fn settle(db: &Connection, dir: &Path, migrations: &[Migration]) -> Result<(), W
 }
 
 /// Runs the missing migrations, under the lock.
-fn advance(db: &Connection, migrations: &[Migration]) -> Result<(), Why> {
-    if usable(db, migrations)?.schema == 0 {
+fn advance(db: &Connection, dir: &Path, migrations: &[Migration]) -> Result<(), Why> {
+    let found = usable(db, migrations)?;
+    if found.schema == 0 {
         // Both count only before the first page is written.
         db.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")?;
         let mode: String = db.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         if mode != "wal" {
             return Err(Why::Busy);
         }
+    } else if found.schema < migrations.len() {
+        backup::pre_migration_backup(db, dir, found.schema)?;
     }
     // A table that is made anew must not take the rows that point at it along;
     // this has no effect inside a transaction, and `settle` turns it on again.

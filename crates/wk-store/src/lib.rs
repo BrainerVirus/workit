@@ -2,11 +2,15 @@
 //! database for every repository of a user (docs/specs/store.md). Nothing in
 //! the product opens it yet.
 
+pub mod account_home;
+mod backup;
 mod error;
 pub mod filesystem;
 mod folder;
 pub mod identity;
+pub mod import;
 pub mod inspect;
+pub mod journal;
 mod open;
 pub mod schema;
 
