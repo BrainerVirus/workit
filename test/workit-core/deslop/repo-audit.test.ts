@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { auditRepo } from "@/packages/workit-core/src/deslop/repo-audit";
@@ -119,4 +119,25 @@ test("Given a clean repository with valid rules and clean code, When auditRepo r
   expect(report.totalFindings).toBe(0);
   expect(report.rules.findings).toEqual([]);
   expect(report.code.scanned).toBe(1);
+});
+
+test("Given a tracked symlink pointing outside the repository root, When auditRepo runs, Then the symlink is skipped and accounted for in notLookedAt", () => {
+  const outsideDir = mkdtempSync(path.join(os.tmpdir(), "wk-repo-outside-"));
+  dirs.push(outsideDir);
+  const outsideFile = path.join(outsideDir, "secret.ts");
+  writeFileSync(outsideFile, "debugger;\n// TODO: outside\n");
+
+  const root = mkGitRepo({ "src/clean.ts": "export const ok = true;\n" });
+  symlinkSync(outsideFile, path.join(root, "src/escape.ts"));
+  const add = spawnSync("git", ["add", "src/escape.ts"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  if (add.status !== 0) throw new Error(`git add failed: ${add.stderr}`);
+
+  const report = auditRepo(root);
+  expect(report.findings).toEqual([]);
+  expect(report.code.scanned).toBe(1);
+  expect(report.notLookedAt.byReason).toMatchObject({ symlink: 1 });
 });

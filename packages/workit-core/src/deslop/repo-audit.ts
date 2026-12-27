@@ -109,6 +109,19 @@ const TEST_FILE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[^./]+$/i
 
 const toPosix = (file: string): string => file.replaceAll("\\", "/");
 
+const isWithinRoot = (realRoot: string, targetReal: string): boolean => {
+  const rel = path.relative(realRoot, targetReal);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+const realPathOrNull = (target: string): string | null => {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return null;
+  }
+};
+
 const recordSkipped = (notLookedAt: NotLookedAt, reason: string, count = 1): void => {
   if (count <= 0) return;
   notLookedAt.total += count;
@@ -154,7 +167,9 @@ function walkFallback(root: string): string[] {
       const full = path.join(dir, entry.name);
       const rel = toPosix(path.relative(root, full));
       if (ignored.has(entry.name) || ignored.has(rel)) continue;
-      if (entry.isDirectory()) {
+      if (entry.isSymbolicLink()) {
+        out.push(rel);
+      } else if (entry.isDirectory()) {
         if (VENDOR_SEGMENTS.has(entry.name)) continue;
         visit(full);
       } else {
@@ -181,6 +196,7 @@ export function auditRepo(root: string, options: RepoAuditOptions = {}): RepoAud
   const maxFiles = options.maxFiles ?? MAX_REPO_FILES;
   const maxFileBytes = options.maxFileBytes ?? MAX_REPO_FILE_BYTES;
 
+  const realRoot = realPathOrNull(root) ?? path.resolve(root);
   const rules = auditRules(root);
   const notLookedAt: NotLookedAt = {
     total: rules.notLookedAt.total,
@@ -188,6 +204,7 @@ export function auditRepo(root: string, options: RepoAuditOptions = {}): RepoAud
   };
 
   const candidates = listCandidateFiles(root);
+  const seenReal = new Set<string>();
   const codeFindings: RepoAuditFinding[] = [];
   const codeCounts = {
     debug: 0,
@@ -220,12 +237,26 @@ export function auditRepo(root: string, options: RepoAuditOptions = {}): RepoAud
     const full = path.join(root, rel);
     let source: string;
     try {
-      const stat = fs.statSync(full);
-      if (!stat.isFile()) {
+      const lstat = fs.lstatSync(full);
+      if (lstat.isSymbolicLink()) {
+        recordSkipped(notLookedAt, "symlink");
+        continue;
+      }
+      if (!lstat.isFile()) {
         recordSkipped(notLookedAt, "unreadable");
         continue;
       }
-      if (stat.size > maxFileBytes) {
+      const real = fs.realpathSync(full);
+      if (!isWithinRoot(realRoot, real)) {
+        recordSkipped(notLookedAt, "symlink");
+        continue;
+      }
+      if (seenReal.has(real)) {
+        recordSkipped(notLookedAt, "duplicateSymlink");
+        continue;
+      }
+      seenReal.add(real);
+      if (lstat.size > maxFileBytes) {
         recordSkipped(notLookedAt, "oversized");
         continue;
       }

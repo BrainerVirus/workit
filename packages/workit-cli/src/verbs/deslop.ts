@@ -408,20 +408,18 @@ function formatNotLookedAt(notLookedAt: NotLookedAt): string {
     : "not looked at: 0 file(s)";
 }
 
-function rulesHuman(data: RulesAuditReport, limit: number, totalFindings: number): string[] {
-  const listed = limit === 0 ? data.findings : data.findings.slice(0, limit);
-  const unlisted = totalFindings - listed.length;
-  const lines = listed.map(
+function rulesHuman(data: RulesAuditReport): string[] {
+  const lines = data.findings.map(
     (finding) =>
       `${finding.file}${finding.line === null ? "" : `:${finding.line}`}  ${finding.rule} [${finding.category}]  ${finding.message}`,
   );
-  if (unlisted > 0) lines.push(`... ${unlisted} more finding(s); --limit 0 lists all`);
+  if (data.unlisted > 0) lines.push(`... ${data.unlisted} more finding(s); --limit 0 lists all`);
   const fileList =
     data.files.length > 0
       ? data.files.map((file) => `${file.file} (${file.lines}L/${file.bytes}B)`).join(", ")
       : "no instruction or skill files";
   lines.push(
-    `deslop rules: ${totalFindings} finding(s) (${data.counts.wrong} wrong, ${data.counts.duplicate} duplicate, ${data.counts.size} size) in ${data.files.length} file(s) [${fileList}]; ${data.durationMs} ms`,
+    `deslop rules: ${data.totalFindings} finding(s) (${data.counts.wrong} wrong, ${data.counts.duplicate} duplicate, ${data.counts.size} size) in ${data.files.length} file(s) [${fileList}]; ${data.durationMs} ms`,
   );
   if (data.notLookedAt.total > 0) lines.push(formatNotLookedAt(data.notLookedAt));
   return lines;
@@ -433,7 +431,7 @@ function repoHuman(data: RepoAuditReport): string[] {
       `${finding.file}${finding.line === null ? "" : `:${finding.line}`}  ${finding.rule} [${finding.category}]  ${finding.message}`,
   );
   if (data.unlisted > 0) lines.push(`... ${data.unlisted} more finding(s); --limit 0 lists all`);
-  const rulesSummary = `rules: ${data.rules.findings.length} finding(s) (${data.rules.counts.wrong} wrong, ${data.rules.counts.duplicate} duplicate, ${data.rules.counts.size} size) in ${data.rules.files.length} file(s)`;
+  const rulesSummary = `rules: ${data.rules.totalFindings} finding(s) (${data.rules.counts.wrong} wrong, ${data.rules.counts.duplicate} duplicate, ${data.rules.counts.size} size) in ${data.rules.files.length} file(s)`;
   const codeSummary = `code: ${data.code.counts.debug} debug, ${data.code.counts.suppression} suppression, ${data.code.counts.marker} marker in ${data.code.scanned} file(s) (advisory counts: ${data.code.counts.consoleLog} console.log, ${data.code.counts.narration} narration, ${data.code.counts.allowed} allowed)`;
   lines.push(
     rulesSummary,
@@ -467,14 +465,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return emit(io, ok(report), repoHuman);
   }
   if (sub === "scan" && flags.rules) {
-    const report = auditRules(checkRoot(io.cwd));
-    const limit = flags.limit ?? DEFAULT_REPO_LIMIT;
-    const totalFindings = report.findings.length;
-    const data =
-      flags.limit !== null && flags.limit > 0
-        ? { ...report, findings: report.findings.slice(0, flags.limit) }
-        : report;
-    return emit(io, ok(data), (value) => rulesHuman(value, limit, totalFindings));
+    const report = auditRules(checkRoot(io.cwd), {
+      limit: flags.limit ?? DEFAULT_REPO_LIMIT,
+    });
+    return emit(io, ok(report), rulesHuman);
   }
   if (sub === "scan" && (flags.all || flags.paths.length > 0)) {
     const scanned = scanStanding(io, flags);

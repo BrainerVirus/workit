@@ -53,11 +53,18 @@ export type NotLookedAt = {
   byReason: Record<string, number>;
 };
 
+export type RulesAuditOptions = {
+  /** Max findings to list in `findings` (0 lists all). Defaults to 0. */
+  limit?: number;
+};
+
 export type RulesAuditReport = {
   root: string;
   limits: { lines: number; bytes: number };
   files: RulesAuditFile[];
   findings: RulesAuditFinding[];
+  totalFindings: number;
+  unlisted: number;
   counts: Record<RulesAuditCategory, number>;
   notLookedAt: NotLookedAt;
   durationMs: number;
@@ -143,30 +150,55 @@ const HOST_SLASH_BUILTINS = new Set([
 
 const GENERIC_MCP_WORDS = new Set([
   "a",
+  "always",
   "an",
   "any",
+  "as",
   "available",
+  "before",
   "bundled",
+  "by",
+  "call",
+  "calling",
   "configured",
   "directly",
   "first",
   "for",
+  "from",
+  "in",
   "instead",
+  "into",
+  "invoke",
+  "invoking",
   "local",
   "mcp",
+  "must",
+  "of",
+  "on",
   "only",
   "our",
   "over",
+  "prefer",
+  "preferring",
+  "query",
+  "querying",
   "registered",
   "repo",
+  "run",
+  "running",
   "server",
   "servers",
   "that",
   "the",
   "this",
+  "to",
   "tool",
   "tools",
+  "use",
+  "using",
+  "via",
   "when",
+  "with",
   "your",
 ]);
 
@@ -181,7 +213,7 @@ const PATH_LIKE = /^(?:\.{1,2}\/)?[\w@.-]+(?:\/[\w@.-]+)+\/?$/;
 
 const RETIRED_HOST_PATH = /(?<![~$\w/])\.cursor\/plugins\/local\/workit(?:\/[^\s`'"()[\],;:]*)?/g;
 const HOST_PATH =
-  /(?<![~$\w/])\.(?:cursor|claude|agents|opencode|codex|workit)\/(?:plugins|hooks|rules|agents|commands|settings(?:\.local)?\.json)(?:\/[^\s`'"()[\],;:]*)?|\.(?:cursorrules|windsurfrules|clinerules)\b/g;
+  /(?<![~$\w/])(?:\.(?:cursor|claude|agents|opencode|codex|workit)\/(?:plugins|hooks|rules|agents|commands|settings\.json)(?:\/[^\s`'"()[\],;:]*)?|\.(?:cursorrules|windsurfrules|clinerules)\b)/g;
 
 const CATEGORY_ORDER: Record<RulesAuditCategory, number> = {
   wrong: 0,
@@ -190,6 +222,19 @@ const CATEGORY_ORDER: Record<RulesAuditCategory, number> = {
 };
 
 const toPosix = (file: string): string => file.replaceAll("\\", "/");
+
+const isWithinRoot = (realRoot: string, targetReal: string): boolean => {
+  const rel = path.relative(realRoot, targetReal);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+const realPathOrNull = (target: string): string | null => {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return null;
+  }
+};
 
 const exists = (target: string): boolean => {
   try {
@@ -200,6 +245,11 @@ const exists = (target: string): boolean => {
   }
 };
 
+const existsWithinRoot = (realRoot: string, target: string): boolean => {
+  const real = realPathOrNull(target);
+  return real !== null && isWithinRoot(realRoot, real);
+};
+
 const lineCountOf = (text: string): number =>
   text.length === 0 ? 0 : text.replace(/\r?\n$/, "").split(/\r?\n/).length;
 
@@ -208,11 +258,20 @@ const recordSkipped = (notLookedAt: NotLookedAt, reason: string): void => {
   notLookedAt.byReason[reason] = (notLookedAt.byReason[reason] ?? 0) + 1;
 };
 
-function walkMarkdown(root: string, relDir: string, filter: (rel: string) => boolean): string[] {
+function walkMarkdown(
+  root: string,
+  realRoot: string,
+  relDir: string,
+  filter: (rel: string) => boolean,
+): string[] {
   const start = path.join(root, relDir);
-  if (!exists(start)) return [];
+  if (!existsWithinRoot(realRoot, start)) return [];
   const out: string[] = [];
+  const visitedDirs = new Set<string>();
   const visit = (dir: string): void => {
+    const realDir = realPathOrNull(dir);
+    if (!realDir || !isWithinRoot(realRoot, realDir) || visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -224,7 +283,14 @@ function walkMarkdown(root: string, relDir: string, filter: (rel: string) => boo
       const full = path.join(dir, entry.name);
       const rel = toPosix(path.relative(root, full));
       if (entry.isDirectory()) visit(full);
-      else if (filter(rel)) out.push(rel);
+      else if (entry.isSymbolicLink()) {
+        try {
+          if (fs.statSync(full).isDirectory()) visit(full);
+          else if (filter(rel)) out.push(rel);
+        } catch {
+          if (filter(rel)) out.push(rel);
+        }
+      } else if (filter(rel)) out.push(rel);
     }
   };
   visit(start);
@@ -233,20 +299,27 @@ function walkMarkdown(root: string, relDir: string, filter: (rel: string) => boo
 
 function discoverDocs(
   root: string,
+  realRoot: string,
   notLookedAt: NotLookedAt,
 ): { docs: LoadedDoc[]; bloatOnly: RulesAuditFinding[] } {
   const candidates: Array<{ file: string; kind: RulesAuditFile["kind"] }> = [
     ...ROOT_INSTRUCTIONS.map((file) => ({ file, kind: "instruction" as const })),
-    ...walkMarkdown(root, ".agents/rules", (rel) => rel.endsWith(".md")).map((file) => ({
+    ...walkMarkdown(root, realRoot, ".agents/rules", (rel) => rel.endsWith(".md")).map((file) => ({
       file,
       kind: "rule" as const,
     })),
-    ...walkMarkdown(root, ".agents/skills", (rel) => path.posix.basename(rel) === "SKILL.md").map(
-      (file) => ({ file, kind: "skill" as const }),
-    ),
-    ...walkMarkdown(root, ".claude/skills", (rel) => path.posix.basename(rel) === "SKILL.md").map(
-      (file) => ({ file, kind: "skill" as const }),
-    ),
+    ...walkMarkdown(
+      root,
+      realRoot,
+      ".agents/skills",
+      (rel) => path.posix.basename(rel) === "SKILL.md",
+    ).map((file) => ({ file, kind: "skill" as const })),
+    ...walkMarkdown(
+      root,
+      realRoot,
+      ".claude/skills",
+      (rel) => path.posix.basename(rel) === "SKILL.md",
+    ).map((file) => ({ file, kind: "skill" as const })),
   ];
 
   const seenReal = new Set<string>();
@@ -264,6 +337,10 @@ function discoverDocs(
       const stat = fs.statSync(full);
       if (!stat.isFile()) continue;
       const real = fs.realpathSync(full);
+      if (!isWithinRoot(realRoot, real)) {
+        recordSkipped(notLookedAt, "outsideRoot");
+        continue;
+      }
       if (seenReal.has(real)) {
         recordSkipped(notLookedAt, "duplicateSymlink");
         continue;
@@ -271,12 +348,14 @@ function discoverDocs(
       seenReal.add(real);
       if (stat.size > MAX_READ_BYTES) {
         recordSkipped(notLookedAt, "oversized");
+        const budgetNote =
+          candidate.kind === "skill" ? "on-demand skill size budget" : "always-on context budget";
         bloatOnly.push({
           rule: "rules-bloat",
           category: "size",
           file: candidate.file,
           line: null,
-          message: `${stat.size} bytes, over the ${MAX_RULE_LINES}-line / ${MAX_RULE_BYTES}-byte context budget`,
+          message: `${stat.size} bytes, over the ${MAX_RULE_LINES}-line / ${MAX_RULE_BYTES}-byte ${budgetNote}`,
         });
         continue;
       }
@@ -440,18 +519,21 @@ function collectPackageScripts(root: string, workspaces: string[]): Set<string> 
   return foundAny ? all : null;
 }
 
-function collectKnownSkills(root: string, workspaces: string[]): Set<string> {
+function collectKnownSkills(root: string, realRoot: string, workspaces: string[]): Set<string> {
   const known = new Set<string>([...WORKIT_METHOD_SKILLS, ...Object.keys(WORKIT_SKILL_ALIASES)]);
   const addSkillDir = (relDir: string): void => {
     for (const rel of walkMarkdown(
       root,
+      realRoot,
       relDir,
       (file) => path.posix.basename(file) === "SKILL.md",
     )) {
       const parent = path.posix.basename(path.posix.dirname(rel));
       if (parent && parent !== "skills") known.add(parent.toLowerCase());
       try {
-        const name = skillFrontmatterName(fs.readFileSync(path.join(root, rel), "utf8"));
+        const full = path.join(root, rel);
+        if (!existsWithinRoot(realRoot, full)) continue;
+        const name = skillFrontmatterName(fs.readFileSync(full, "utf8"));
         if (name) known.add(name.toLowerCase());
       } catch {
         continue;
@@ -465,7 +547,7 @@ function collectKnownSkills(root: string, workspaces: string[]): Set<string> {
     addSkillDir(relSkills);
   }
   for (const cmdDir of [".claude/commands", ".agents/commands"]) {
-    for (const rel of walkMarkdown(root, cmdDir, (file) => file.endsWith(".md"))) {
+    for (const rel of walkMarkdown(root, realRoot, cmdDir, (file) => file.endsWith(".md"))) {
       known.add(path.posix.basename(rel, ".md").toLowerCase());
     }
   }
@@ -519,17 +601,23 @@ const isTemplateOrGlob = (target: string): boolean =>
 
 const resolveRepoPath = (
   root: string,
+  realRoot: string,
   docDir: string,
   candidate: string,
   workspaces: string[],
 ): boolean => {
-  if (candidate.startsWith("/")) return exists(path.join(root, candidate));
-  if (/^\.\.?\//.test(candidate)) {
-    return exists(path.resolve(docDir, candidate)) || exists(path.join(root, candidate));
+  if (candidate.startsWith("/")) {
+    return existsWithinRoot(realRoot, path.resolve(root, candidate.replace(/^\/+/, "")));
   }
-  if (exists(path.join(root, candidate))) return true;
-  if (docDir !== root && exists(path.resolve(docDir, candidate))) return true;
-  return workspaces.some((dir) => exists(path.join(dir, candidate)));
+  if (/^\.\.?\//.test(candidate)) {
+    return (
+      existsWithinRoot(realRoot, path.resolve(docDir, candidate)) ||
+      existsWithinRoot(realRoot, path.resolve(root, candidate))
+    );
+  }
+  if (existsWithinRoot(realRoot, path.resolve(root, candidate))) return true;
+  if (docDir !== root && existsWithinRoot(realRoot, path.resolve(docDir, candidate))) return true;
+  return workspaces.some((dir) => existsWithinRoot(realRoot, path.resolve(dir, candidate)));
 };
 
 const isSkillPath = (target: string): boolean =>
@@ -545,24 +633,33 @@ function checkBloat(doc: LoadedDoc): RulesAuditFinding[] {
   const parts: string[] = [];
   if (overLines) parts.push(`${doc.lines} lines (limit ${MAX_RULE_LINES})`);
   if (overBytes) parts.push(`${doc.bytes} bytes (limit ${MAX_RULE_BYTES})`);
+  const note =
+    doc.kind === "skill"
+      ? "on-demand skill size — move heavy reference detail into a sibling reference file"
+      : "always-on context tax — move detail behind a pointer or into a check";
   return [
     {
       rule: "rules-bloat",
       category: "size",
       file: doc.file,
       line: null,
-      message: `${parts.join(", ")}; always-on context tax — move detail behind a pointer or into a check`,
+      message: `${parts.join(", ")}; ${note}`,
     },
   ];
 }
 
 // --- Check 2: Broken skill stubs -------------------------------------------
 
-const STUB_REDIRECT =
-  /\b(?:see|use|moved to|alias (?:for|of)|replaced by|delegates? to|refer to|invoke|points? to|follow)\s+(?:the\s+)?(?:skill\s+)?(?:`\/?([a-z][a-z0-9_-]{2,})`|\/([a-z][a-z0-9_-]{2,}))/gi;
+// Explicit stub-redirect phrasing or the word "skill" allows a bare backticked name;
+// generic verbs ("see", "use", "invoke", "follow", "run") require a leading `/`.
+const STUB_REDIRECT_EXPLICIT =
+  /\b(?:(?:moved to|alias (?:for|of)|replaced by|delegates? to|points? to)\s+(?:the\s+)?(?:skill\s+)?|(?:see|use|refer to|invoke|follow|run|call)\s+(?:the\s+)?skill\s+)(?:`\/?([a-z][a-z0-9_-]{2,})`|\/([a-z][a-z0-9_-]{2,}))/gi;
+const STUB_REDIRECT_SLASH =
+  /\b(?:see|use|refer to|invoke|follow|run|call)\s+(?:the\s+)?(?:`\/([a-z][a-z0-9_-]{2,})`|\/([a-z][a-z0-9_-]{2,}))/gi;
 
 function checkBrokenSkillStub(
   root: string,
+  realRoot: string,
   doc: LoadedDoc,
   knownSkills: Set<string>,
   workspaces: string[],
@@ -613,35 +710,31 @@ function checkBrokenSkillStub(
       const local = cleanTarget(target);
       if (!local) continue;
       if (isSkillPath(local) || local.startsWith("../")) {
-        if (!resolveRepoPath(root, docDir, local, workspaces))
+        if (!resolveRepoPath(root, realRoot, docDir, local, workspaces))
           record(lineNo, target, `skill stub points to missing target \`${target}\``);
       }
     }
     for (const [, span] of item.text.matchAll(CODE_SPAN)) {
       const candidate = cleanTarget(span.trim());
       if (isSkillPath(candidate) && !isTemplateOrGlob(candidate)) {
-        if (!resolveRepoPath(root, docDir, candidate, workspaces))
+        if (!resolveRepoPath(root, realRoot, docDir, candidate, workspaces))
           record(lineNo, span.trim(), `skill stub points to missing target \`${span.trim()}\``);
       }
-      const slash = /^\/([a-z][a-z0-9_-]{1,})$/.exec(span.trim());
-      if (slash) {
-        const name = slash[1].toLowerCase();
-        if (!HOST_SLASH_BUILTINS.has(name) && !ownNames.has(name) && !knownSkills.has(name))
-          record(lineNo, `/${slash[1]}`, `skill stub points to nonexistent skill \`/${slash[1]}\``);
-      }
     }
-    for (const match of item.text.matchAll(STUB_REDIRECT)) {
-      const rawName = match[1] ?? match[2];
-      if (!rawName) continue;
-      const name = rawName.toLowerCase();
-      if (
-        !HOST_SLASH_BUILTINS.has(name) &&
-        !ownNames.has(name) &&
-        !knownSkills.has(name) &&
-        !exists(path.resolve(docDir, rawName)) &&
-        !exists(path.join(root, rawName))
-      ) {
-        record(lineNo, rawName, `skill stub points to nonexistent skill \`${rawName}\``);
+    for (const pattern of [STUB_REDIRECT_EXPLICIT, STUB_REDIRECT_SLASH]) {
+      for (const match of item.text.matchAll(pattern)) {
+        const rawName = match[1] ?? match[2];
+        if (!rawName) continue;
+        const name = rawName.toLowerCase();
+        if (
+          !HOST_SLASH_BUILTINS.has(name) &&
+          !ownNames.has(name) &&
+          !knownSkills.has(name) &&
+          !existsWithinRoot(realRoot, path.resolve(docDir, rawName)) &&
+          !existsWithinRoot(realRoot, path.resolve(root, rawName))
+        ) {
+          record(lineNo, rawName, `skill stub points to nonexistent skill \`${rawName}\``);
+        }
       }
     }
   }
@@ -652,9 +745,13 @@ function checkBrokenSkillStub(
 
 const PROSE_SLASH_REF =
   /(?:^|[\s(])(?:run|invoke|use|call|via|see)\s+\/([a-z][a-z0-9_-]{2,})(?=$|[\s.,;:!?)])/gi;
+const SLASH_SKILL_CUE =
+  /\b(?:run|invoke|use|call|type|via|command|commands|skill|skills|slash|alias(?:\s+(?:for|of))?|try|see|started\s+by|trigger(?:ed)?\s+by)\b[^`\n]{0,40}$/i;
+const WORKIT_SLASH_PREFIX = /^(?:wk|workit)-/i;
 
 function checkReferences(
   root: string,
+  realRoot: string,
   doc: LoadedDoc,
   tracked: Set<string> | null,
   workspaces: string[],
@@ -663,6 +760,7 @@ function checkReferences(
 ): RulesAuditFinding[] {
   const findings: RulesAuditFinding[] = [];
   const docDir = path.dirname(path.join(root, doc.file));
+  let inSkillHeading = false;
   const mark = (line: number, target: string): boolean => {
     const key = `${doc.file}:${line}:${target}`;
     if (reported.has(key)) return false;
@@ -673,6 +771,10 @@ function checkReferences(
   for (const item of splitLines(doc.rawLines)) {
     if (item.fenced) continue;
     const lineNo = item.index + 1;
+    if (HEADING.test(item.text)) {
+      inSkillHeading = /\b(?:skills?|commands?)\b/i.test(item.text);
+      continue;
+    }
 
     // 3a. Retired / dead host paths
     for (const match of item.text.matchAll(RETIRED_HOST_PATH)) {
@@ -691,7 +793,7 @@ function checkReferences(
     for (const match of item.text.matchAll(HOST_PATH)) {
       const hit = match[0].replace(/[.,;:]+$/, "");
       if (isTemplateOrGlob(hit) || isSkillPath(hit)) continue;
-      if (!exists(path.join(root, hit)) && mark(lineNo, hit)) {
+      if (!existsWithinRoot(realRoot, path.resolve(root, hit)) && mark(lineNo, hit)) {
         findings.push({
           rule: "dead-host-ref",
           category: "wrong",
@@ -712,7 +814,7 @@ function checkReferences(
       if (!target || isExternal(target) || isTemplateOrGlob(target)) continue;
       const local = cleanTarget(target);
       if (!local) continue;
-      if (resolveRepoPath(root, docDir, local, workspaces)) continue;
+      if (resolveRepoPath(root, realRoot, docDir, local, workspaces)) continue;
       if (isSkillPath(local)) {
         if (mark(lineNo, target)) {
           findings.push({
@@ -734,13 +836,18 @@ function checkReferences(
       }
     }
 
-    // 3c. Backticked paths & standalone slash skill refs
-    for (const [, rawSpan] of item.text.matchAll(CODE_SPAN)) {
+    // 3c. Backticked paths & slash skill refs (in skill/command context)
+    for (const match of item.text.matchAll(CODE_SPAN)) {
+      const rawSpan = match[1];
       const span = rawSpan.trim();
       const slashCmd = /^\/([a-z][a-z0-9_-]{1,})(?:\s|$)/.exec(span);
       if (slashCmd && !span.split(/\s+/)[0].slice(1).includes("/")) {
         const name = slashCmd[1].toLowerCase();
+        const before = item.text.slice(0, match.index ?? 0);
+        const inSkillContext =
+          inSkillHeading || WORKIT_SLASH_PREFIX.test(name) || SLASH_SKILL_CUE.test(before);
         if (
+          inSkillContext &&
           !HOST_SLASH_BUILTINS.has(name) &&
           !knownSkills.has(name) &&
           mark(lineNo, `/${slashCmd[1]}`)
@@ -769,7 +876,7 @@ function checkReferences(
       const topKnown = tracked ? tracked.has(first) : exists(path.join(root, first));
       if (!relative && !topKnown && !isSkillPath(candidate)) continue;
 
-      if (!resolveRepoPath(root, docDir, candidate, workspaces)) {
+      if (!resolveRepoPath(root, realRoot, docDir, candidate, workspaces)) {
         if (isSkillPath(candidate)) {
           if (mark(lineNo, span)) {
             findings.push({
@@ -812,9 +919,8 @@ function checkReferences(
 
 // --- Check 4: Dead package scripts -----------------------------------------
 
-const SCRIPT_RUN =
-  /(?:^|[\s;&|(])(npm|bun|pnpm|yarn)(?:\s+(?:--?[a-zA-Z][\w-]*(?:=\S+|\s+[^\s;&|]+)?))*\s+run\s+(?:--?[a-zA-Z][\w-]*(?:=\S+)?\s+)*([a-zA-Z0-9][a-zA-Z0-9:._-]*)(?=$|[\s;&|)`'",])/g;
-const NPM_TEST_ALIAS = /(?:^|[\s;&|(])(npm|pnpm)\s+test(?=$|[\s;&|)`'",])/g;
+const PM_NAMES = new Set(["npm", "bun", "pnpm", "yarn"]);
+const SCRIPT_TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9:._-]*$/;
 const FILE_EXT = /\.(?:[cm]?[jt]sx?|sh|py|rb|pl|mjs|cjs)$/i;
 
 const stripShellComment = (line: string): string => {
@@ -831,18 +937,61 @@ const stripShellComment = (line: string): string => {
   return line;
 };
 
+/** Linear-time scanner for `npm|bun|pnpm|yarn [flags] run <script>` and `npm|pnpm test`. */
+function extractScriptInvocations(
+  snippet: string,
+): Array<{ pm: string; script: string; raw: string }> {
+  const clean = stripShellComment(snippet);
+  const out: Array<{ pm: string; script: string; raw: string }> = [];
+  for (const segment of clean.split(/(?:&&|\|\||[;|()])/)) {
+    const tokens = segment
+      .trim()
+      .split(/\s+/)
+      .map((token) => token.replace(/^['"`]+|['"`,.`]+$/g, ""))
+      .filter(Boolean);
+    for (let i = 0; i < tokens.length; i += 1) {
+      const pm = tokens[i];
+      if (!PM_NAMES.has(pm)) continue;
+      let j = i + 1;
+      while (j < tokens.length && tokens[j].startsWith("-")) {
+        const flag = tokens[j];
+        j += 1;
+        if (
+          !flag.includes("=") &&
+          j < tokens.length &&
+          !tokens[j].startsWith("-") &&
+          tokens[j] !== "run" &&
+          tokens[j] !== "test"
+        ) {
+          j += 1;
+        }
+      }
+      if (j >= tokens.length) continue;
+      if (tokens[j] === "run") {
+        let k = j + 1;
+        while (k < tokens.length && tokens[k].startsWith("-")) k += 1;
+        const script = tokens[k];
+        if (script && SCRIPT_TOKEN.test(script)) {
+          out.push({ pm, script, raw: `${pm} run ${script}` });
+        }
+        i = k;
+      } else if (tokens[j] === "test" && (pm === "npm" || pm === "pnpm")) {
+        out.push({ pm, script: "test", raw: `${pm} test` });
+        i = j;
+      }
+    }
+  }
+  return out;
+}
+
 function checkPackageScripts(doc: LoadedDoc, scripts: Set<string> | null): RulesAuditFinding[] {
   if (!scripts) return [];
   const findings: RulesAuditFinding[] = [];
   const seen = new Set<string>();
 
   const inspectSnippet = (snippet: string, lineNo: number): void => {
-    const clean = stripShellComment(snippet);
-    for (const match of clean.matchAll(SCRIPT_RUN)) {
-      const pm = match[1];
-      const script = match[2];
-      if (!script || script.includes("/") || FILE_EXT.test(script) || isTemplateOrGlob(script))
-        continue;
+    for (const { script, raw } of extractScriptInvocations(snippet)) {
+      if (script.includes("/") || FILE_EXT.test(script) || isTemplateOrGlob(script)) continue;
       if (scripts.has(script)) continue;
       const key = `${lineNo}:${script}`;
       if (seen.has(key)) continue;
@@ -852,23 +1001,8 @@ function checkPackageScripts(doc: LoadedDoc, scripts: Set<string> | null): Rules
         category: "wrong",
         file: doc.file,
         line: lineNo,
-        message: `script \`${script}\` (from \`${pm} run ${script}\`) is not defined in package.json`,
+        message: `script \`${script}\` (from \`${raw}\`) is not defined in package.json`,
       });
-    }
-    if (!scripts.has("test")) {
-      for (const match of clean.matchAll(NPM_TEST_ALIAS)) {
-        const pm = match[1];
-        const key = `${lineNo}:test`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        findings.push({
-          rule: "dead-script",
-          category: "wrong",
-          file: doc.file,
-          line: lineNo,
-          message: `script \`test\` (from \`${pm} test\`) is not defined in package.json`,
-        });
-      }
     }
   };
 
@@ -886,9 +1020,9 @@ function checkPackageScripts(doc: LoadedDoc, scripts: Set<string> | null): Rules
 // --- Check 5: Phantom MCP tool directives ----------------------------------
 
 const MCP_DIRECTIVE_BEFORE =
-  /\b(?:always|must|prefer|only)\s+(?:(?:prefer|use|call|run|query|invoke)\s+)?(?:the\s+)?`?([a-zA-Z][a-zA-Z0-9_-]{1,40})`?\s+mcp(?:\s+(?:server|tools?))?\b/gi;
+  /\b(?:(?:always|must|only)\s+(?:prefer|use|call|run|query|invoke)|prefer)\s+(?:the\s+)?`?([a-zA-Z][a-zA-Z0-9_-]{1,40})`?\s+mcp(?:\s+(?:server|tools?))?\b/gi;
 const MCP_DIRECTIVE_AFTER =
-  /\b(?:always|must|prefer)\s+(?:(?:prefer|use|call|run|query|invoke)\s+)?(?:the\s+)?mcp(?:\s+server)?\s+`?([a-zA-Z][a-zA-Z0-9_-]{1,40})`?\b/gi;
+  /\b(?:(?:always|must)\s+(?:prefer|use|call|run|query|invoke)|prefer)\s+(?:the\s+)?mcp\s+server\s+`?([a-zA-Z][a-zA-Z0-9_-]{1,40})`?\b/gi;
 const MCP_DIRECTIVE_TOOL =
   /\b(?:always|must|prefer)\b[^.\n]{0,80}\bmcp__([a-zA-Z][a-zA-Z0-9_-]{1,40})__/gi;
 
@@ -1184,23 +1318,27 @@ function checkProseWall(doc: LoadedDoc): RulesAuditFinding[] {
 // --- Entry point -----------------------------------------------------------
 
 /** Audit agent instruction files and custom skills at `root`. */
-export function auditRules(root: string): RulesAuditReport {
+export function auditRules(root: string, options: RulesAuditOptions = {}): RulesAuditReport {
   const started = performance.now();
+  const limit = options.limit ?? 0;
+  const realRoot = realPathOrNull(root) ?? path.resolve(root);
   const notLookedAt: NotLookedAt = { total: 0, byReason: {} };
-  const { docs, bloatOnly } = discoverDocs(root, notLookedAt);
+  const { docs, bloatOnly } = discoverDocs(root, realRoot, notLookedAt);
 
   const workspaces = workspaceDirs(root);
   const tracked = trackedTopLevel(root);
   const scripts = collectPackageScripts(root, workspaces);
-  const knownSkills = collectKnownSkills(root, workspaces);
+  const knownSkills = collectKnownSkills(root, realRoot, workspaces);
   const mcp = collectRepoMcpServers(root);
 
   const findings: RulesAuditFinding[] = [...bloatOnly];
   const reported = new Set<string>();
 
   for (const doc of docs) {
-    findings.push(...checkBrokenSkillStub(root, doc, knownSkills, workspaces, reported));
-    findings.push(...checkReferences(root, doc, tracked, workspaces, knownSkills, reported));
+    findings.push(...checkBrokenSkillStub(root, realRoot, doc, knownSkills, workspaces, reported));
+    findings.push(
+      ...checkReferences(root, realRoot, doc, tracked, workspaces, knownSkills, reported),
+    );
     findings.push(...checkPackageScripts(doc, scripts));
     findings.push(...checkPhantomMcp(doc, mcp));
     findings.push(...checkBloat(doc));
@@ -1218,12 +1356,15 @@ export function auditRules(root: string): RulesAuditReport {
 
   const counts: Record<RulesAuditCategory, number> = { wrong: 0, duplicate: 0, size: 0 };
   for (const finding of findings) counts[finding.category] += 1;
+  const listed = limit === 0 ? findings : findings.slice(0, limit);
 
   return {
     root,
     limits: { lines: MAX_RULE_LINES, bytes: MAX_RULE_BYTES },
     files: docs.map(({ file, kind, lines, bytes }) => ({ file, kind, lines, bytes })),
-    findings,
+    findings: listed,
+    totalFindings: findings.length,
+    unlisted: findings.length - listed.length,
     counts,
     notLookedAt,
     durationMs: Math.round(performance.now() - started),

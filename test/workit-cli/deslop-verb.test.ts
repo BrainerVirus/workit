@@ -343,6 +343,8 @@ test("Given stale rules in AGENTS.md and CLAUDE.md, When workit deslop --rules -
   const direct = await runIn(root, env, ["deslop", "--rules", "--json"]);
   expect(direct.code, direct.stderr).toBe(0);
   const data = direct.json().data;
+  expect(data.totalFindings).toBe(3);
+  expect(data.unlisted).toBe(0);
   expect(
     data.findings.map((f: { rule: string; category: string }) => [f.rule, f.category]),
   ).toEqual([
@@ -350,6 +352,14 @@ test("Given stale rules in AGENTS.md and CLAUDE.md, When workit deslop --rules -
     ["dead-script", "wrong"],
     ["duplicate-rules", "duplicate"],
   ]);
+
+  const limitedJson = await runIn(root, env, ["deslop", "--rules", "--limit", "2", "--json"]);
+  expect(limitedJson.code, limitedJson.stderr).toBe(0);
+  expect(limitedJson.json().data).toMatchObject({
+    totalFindings: 3,
+    unlisted: 1,
+  });
+  expect(limitedJson.json().data.findings).toHaveLength(2);
 
   const viaScan = await runIn(root, env, ["deslop", "scan", "--rules", "--limit", "2"]);
   expect(viaScan.code, viaScan.stderr).toBe(0);

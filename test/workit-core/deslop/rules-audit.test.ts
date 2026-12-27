@@ -351,3 +351,142 @@ test("Given an always-on instruction file with a CLI --help wall or skill catalo
   expect(walls[0].message).toContain("CLI command/flag lines");
   expect(walls[1].message).toContain("skill catalog entries");
 });
+
+test("Given a pathological repeated-flag command like 'bun' + ' -a'.repeat(50) + ' fail', When auditRules runs, Then script extraction completes linearly with no backtracking", () => {
+  const evilNoRun = `bun${" -a".repeat(50)} fail`;
+  const evilWithRun = `bun${" -a".repeat(200)} run ghost-script`;
+  const root = mkRepo({
+    "package.json": JSON.stringify({ name: "acme", scripts: { test: "bun test" } }),
+    "AGENTS.md": ["# Commands", "", "```sh", evilNoRun, evilWithRun, "```", ""].join("\n"),
+  });
+
+  const report = auditRules(root);
+  expect(report.findings.map((f) => [f.rule, f.line])).toEqual([["dead-script", 5]]);
+  expect(report.findings[0].message).toContain("ghost-script");
+}, 500);
+
+test("Given an outside-root symlinked AGENTS.md or ../ escape path, When auditRules runs, Then outside files are skipped and ../ escapes are rejected as dead-path", () => {
+  const outsideDir = mkdtempSync(path.join(os.tmpdir(), "wk-rules-outside-"));
+  dirs.push(outsideDir);
+  const outsideSecret = path.join(outsideDir, "outside-secret.md");
+  writeFileSync(outsideSecret, "# Outside\n\nRun `bun run ghost`.\n");
+
+  // 1. Symlinked AGENTS.md pointing outside repo root must not be read.
+  const symRepo = mkRepo({ "package.json": JSON.stringify({ name: "acme", scripts: {} }) }, false);
+  symlinkSync(outsideSecret, path.join(symRepo, "AGENTS.md"));
+  const symReport = auditRules(symRepo);
+  expect(symReport.files).toEqual([]);
+  expect(symReport.findings).toEqual([]);
+  expect(symReport.notLookedAt).toEqual({ total: 1, byReason: { outsideRoot: 1 } });
+
+  // 2. Relative ../ escape pointing to an existing file outside root is treated as dead-path.
+  const escapeRepo = mkRepo({}, false);
+  const relEscape = path.relative(escapeRepo, outsideSecret).replaceAll("\\", "/");
+  writeFileSync(
+    path.join(escapeRepo, "AGENTS.md"),
+    `# Rules\n\nSee [secret](${relEscape}).\nPointer \`${relEscape}\`.\n`,
+  );
+  const escapeReport = auditRules(escapeRepo);
+  expect(escapeReport.findings.map((f) => [f.rule, f.line])).toEqual([
+    ["dead-path", 3],
+    ["dead-path", 4],
+  ]);
+});
+
+test("Given generic MCP prose like 'Always use MCP tools' or 'Always prefer MCP over bash', When auditRules runs with a repo MCP config, Then zero phantom-mcp-directive false positives fire", () => {
+  const root = mkRepo({
+    ".mcp.json": JSON.stringify({ mcpServers: { workit: { command: "workit-mcp" } } }),
+    "AGENTS.md": [
+      "# Tools",
+      "",
+      "Always use MCP tools when available.",
+      "Always prefer MCP over bash.",
+      "Always use MCP to inspect state.",
+      "Always use MCP server `ghost-mcp` for docs.",
+      "",
+    ].join("\n"),
+  });
+
+  const report = auditRules(root);
+  expect(report.findings.map((f) => [f.rule, f.line])).toEqual([["phantom-mcp-directive", 6]]);
+  expect(report.findings[0].message).toContain("ghost-mcp");
+});
+
+test("Given a short skill mentioning tools like oxfmt and bun with generic verbs, When auditRules runs, Then broken-skill-stub does not false-positive while explicit redirects still flag", () => {
+  const root = mkRepo({
+    ".agents/skills/format/SKILL.md": [
+      "---",
+      "name: format",
+      "description: Format repo code.",
+      "---",
+      "# Format",
+      "",
+      "Always use `oxfmt` instead of `prettier`.",
+      "Use `bun` to run scripts.",
+      "",
+    ].join("\n"),
+    ".agents/skills/old-stub/SKILL.md": [
+      "---",
+      "name: old-stub",
+      "description: Old redirect.",
+      "---",
+      "Delegates to `missing-target` and use `/missing-slash`.",
+      "",
+    ].join("\n"),
+  });
+
+  const report = auditRules(root);
+  expect(report.findings.map((f) => [f.file, f.rule, f.line])).toEqual([
+    [".agents/skills/old-stub/SKILL.md", "broken-skill-stub", 5],
+    [".agents/skills/old-stub/SKILL.md", "broken-skill-stub", 5],
+  ]);
+});
+
+test("Given URL routes and Unix paths like /health, /metrics, /api and /tmp in AGENTS.md, When auditRules runs, Then dead-skill-ref ignores them while flagging real skill-context refs", () => {
+  const root = mkRepo({
+    "AGENTS.md": [
+      "# API & Runtime",
+      "",
+      "Endpoints `/health`, `/metrics`, and `/api` return JSON; scratch files go in `/tmp`.",
+      "Run `/missing-cmd` or invoke `/wk-nonexistent` before releasing.",
+      "",
+    ].join("\n"),
+  });
+
+  const report = auditRules(root);
+  expect(report.findings.map((f) => [f.rule, f.line])).toEqual([
+    ["dead-skill-ref", 4],
+    ["dead-skill-ref", 4],
+  ]);
+});
+
+test("Given home-relative ~/.cursorrules and gitignored .claude/settings.local.json alongside a bloated skill, When auditRules runs, Then home/local paths pass and skill bloat uses on-demand wording", () => {
+  const longSkill = [
+    "---",
+    "name: huge",
+    "description: Huge skill.",
+    "---",
+    ...Array.from({ length: 205 }, (_, i) => `Step ${i + 1}.`),
+    "",
+  ].join("\n");
+  const root = mkRepo({
+    "AGENTS.md": [
+      "# Harness",
+      "",
+      "User file `~/.cursorrules` and local `.claude/settings.local.json` are optional.",
+      "Repo file `.cursorrules` is missing.",
+      "",
+    ].join("\n"),
+    ".agents/skills/huge/SKILL.md": longSkill,
+  });
+
+  const report = auditRules(root, { limit: 1 });
+  expect(report.totalFindings).toBe(2);
+  expect(report.unlisted).toBe(1);
+  expect(report.findings.map((f) => [f.rule, f.file])).toEqual([["dead-host-ref", "AGENTS.md"]]);
+
+  const full = auditRules(root);
+  const skillBloat = full.findings.find((f) => f.rule === "rules-bloat");
+  expect(skillBloat?.message).toContain("on-demand skill size");
+  expect(skillBloat?.message).not.toContain("always-on");
+});
