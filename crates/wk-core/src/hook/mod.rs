@@ -3,6 +3,7 @@
 //! No I/O and no external dependencies: every function operates on values so
 //! the same tests hold on Linux, macOS, Windows and (later) WebAssembly.
 
+pub mod delivery_verbs;
 pub mod limits;
 pub mod prefilter;
 pub mod shell_words;
