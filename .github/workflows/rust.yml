@@ -184,6 +184,9 @@ jobs:
           hook_words() {
             printf 'git status | grep modified > out.txt\n' | "$BINARY" hook words --spans
           }
+          store_journal() {
+            WORKIT_STORE_DIR="$RUNNER_TEMP/probe-store" "$BINARY" store journal --json
+          }
           mkdir -p "$RUNNER_TEMP/probe"
           {
             report "version" "$BINARY" --version
@@ -194,6 +197,7 @@ jobs:
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'
+            report "store journal" store_journal
             report "store-probe" "$BINARY" store-probe "$RUNNER_TEMP/probe"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
