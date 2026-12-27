@@ -37,6 +37,7 @@ export type ManifestLoadResult =
   | { ok: false; error: string; path: string };
 
 const toPosix = (file: string): string => file.replaceAll("\\", "/").replace(/^\.\//u, "");
+const lf = (text: string): string => text.replace(/\r\n?/gu, "\n");
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -166,26 +167,28 @@ const codeIn = (comment: string): string[] =>
 
 /** Each exported function of a model with the symbols its `Code:` comment names. */
 export const exportsOfModel = (model: string): ModelExport[] =>
-  [...model.matchAll(/(?:\/\*\*((?:(?!\*\/).)*)\*\/\n)?export const (\w+)/gsu)].map(
+  [...lf(model).matchAll(/(?:\/\*\*((?:(?!\*\/).)*)\*\/\n)?export const (\w+)/gsu)].map(
     ([, comment = "", name = ""]) => ({ name, code: codeIn(comment) }),
   );
 
 const declaresSymbol = (source: string, name: string): boolean =>
   new RegExp(`^\\s*(?:export )?(?:(?:async )?function ${name}\\b|const ${name} = )`, "mu").test(
-    source,
+    lf(source),
   );
 
 /** Symbols named in a model's `Code:` comments that its sources no longer declare. */
-export const missingModelSymbols = (model: string, combinedSource: string): string[] =>
-  [...model.matchAll(/\/\*\*((?:(?!\*\/).)*)\*\//gsu)]
+export const missingModelSymbols = (model: string, combinedSource: string): string[] => {
+  const normalizedSource = lf(combinedSource);
+  return [...lf(model).matchAll(/\/\*\*((?:(?!\*\/).)*)\*\//gsu)]
     .flatMap(([, comment = ""]) => codeIn(comment))
-    .filter((name) => !declaresSymbol(combinedSource, name));
+    .filter((name) => !declaresSymbol(normalizedSource, name));
+};
 
 /** Each `await` in a top-level or factory function of `source`, as `"fn callee count"`. */
 export const awaitsInSource = (source: string): string[] => {
   const counts = new Map<string, number>();
   let owner = "";
-  for (const text of source.split("\n")) {
+  for (const text of lf(source).split("\n")) {
     if (/^\s*(?:\/\/|\/?\*)/u.test(text)) continue;
     const declared =
       /^(?: {2})?(?:export )?(?:(?:async )?function|const) (\w+)(?: = (?:async )?(?:<\w+>)?\(|\()/u.exec(
@@ -202,7 +205,7 @@ export const awaitsInSource = (source: string): string[] => {
 
 /** Each `await` entry declared in a model's head table. */
 export const awaitsListedInModel = (model: string): string[] =>
-  [...model.matchAll(/^\/\/ \| (\w+) +\| (\w+ \d+) +\| \S/gmu)].map(
+  [...lf(model).matchAll(/^\/\/ \| (\w+) +\| (\w+ \d+) +\| \S/gmu)].map(
     ([, name = "", awaited = ""]) => `${name} ${awaited}`,
   );
 

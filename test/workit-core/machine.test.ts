@@ -242,10 +242,32 @@ test("Given a repo with .workit/machines.json, When checkMachines runs with --ch
 
   // Matching source -> runs TLA-ts and verifies planted bug
   const checked = await checkMachines(dir, { changed: true, changedFiles: ["src/counter.ts"] });
-  expect(checked.status).toBe("ok");
+  expect(checked.status, checked.errors.join("; ")).toBe("ok");
   expect(checked.results).toHaveLength(1);
   expect(checked.results[0].parts[0].states).toBe(3);
   expect(checked.results[0].bugs[0]).toMatchObject({ name: "steps of three", ok: true });
+
+  // Windows-style backslash paths and CRLF line endings work identically outside the repo tree
+  writeFileSync(path.join(dir, "src/counter.ts"), "export const add = (n: number) => n + 1;\r\n");
+  writeFileSync(
+    path.join(dir, "models/counter.tla.ts"),
+    [
+      'const STEP = "one" as "one" | "two";',
+      "let count = 0;",
+      "/** Code: `add` */",
+      "export const add = () => {",
+      '  if (count < 2) count += STEP === "one" ? 1 : 3;',
+      "};",
+      "export const small = () => count < 3;",
+    ].join("\r\n"),
+  );
+  const winStyle = await checkMachines(dir, {
+    changed: true,
+    changedFiles: ["src\\counter.ts"],
+  });
+  expect(winStyle.status, winStyle.errors.join("; ")).toBe("ok");
+  expect(winStyle.results[0].drift.status).toBe("ok");
+  expect(winStyle.results[0].parts[0].states).toBe(3);
 
   // Drift detection catches renamed symbol without invoking TLA-ts
   writeFileSync(path.join(dir, "src/counter.ts"), "export const inc = (n: number) => n + 1;\n");

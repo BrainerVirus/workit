@@ -94,7 +94,8 @@ const MAX_LINE_LEN = 4000;
 const toPosix = (file: string): string => file.replaceAll("\\", "/").replace(/^\.\//u, "");
 
 /** Comment-stripped views: `code` blanks string bodies; `text` keeps string bodies. */
-function lexViews(file: string, source: string): { code: string[]; text: string[] } {
+function lexViews(file: string, rawSource: string): { code: string[]; text: string[] } {
+  const source = rawSource.replace(/\r\n?/gu, "\n");
   const raw = source.split("\n");
   const lexed = lexComments(file, source);
   if (!lexed) return { code: raw, text: raw };

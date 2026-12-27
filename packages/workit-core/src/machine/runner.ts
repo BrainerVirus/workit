@@ -66,9 +66,17 @@ export type MachineCheckReport = {
   durationMs: number;
 };
 
+const lf = (text: string): string => text.replace(/\r\n?/gu, "\n");
+
+/** Whether `source` loads external modules (needs host FS instead of TLA-ts's virtual FS). */
+const hasModuleImports = (source: string): boolean =>
+  /(?:^|\n)\s*import\s+[\s\S]*?\bfrom\s+["'`]|(?:^|\n)\s*import\s+["'`]|\brequire\s*\(/u.test(
+    source,
+  );
+
 /** Sets model constants in `source`; throws if a constant or literal value is not declared. */
 export function withModelConstants(source: string, set: Record<string, string>): string {
-  let out = source;
+  let out = lf(source);
   for (const [name, value] of Object.entries(set)) {
     const declared = new RegExp(`^(const ${name} = )"[^"]*"( as\\s[^;]+;)$`, "mu");
     if (!declared.exec(out)?.[2].includes(`"${value}"`))
@@ -78,9 +86,13 @@ export function withModelConstants(source: string, set: Record<string, string>):
   return out;
 }
 
-/** Resolves the `tla` package from `repoRoot` first, then from Workit's own module path. */
+/** Resolves the `tla` package from `repoRoot` first, then from Workit's module path and cwd. */
 function resolveTlaEntry(repoRoot: string): string | null {
-  const candidates = [path.join(repoRoot, "package.json"), import.meta.url];
+  const candidates = [
+    path.join(repoRoot, "package.json"),
+    import.meta.url,
+    path.join(process.cwd(), "package.json"),
+  ];
   for (const base of candidates) {
     try {
       const req = createRequire(base);
@@ -94,15 +106,17 @@ function resolveTlaEntry(repoRoot: string): string | null {
 
 /**
  * Self-contained worker script run in a child process (works on both Bun and
- * Node 24+). Reads `{ tlaUrl, source, fileName, only }` from stdin and writes
- * the JSON `MachineExploreOutcome` to stdout.
+ * Node 24+ across macOS, Linux and Windows). Reads `{ tlaUrl, source, fileName,
+ * virtual, only }` asynchronously from stdin and writes JSON `MachineExploreOutcome`
+ * to stdout.
  */
 const EXPLORE_WORKER_SCRIPT = `
-const fs = require("node:fs");
 (async () => {
-  const { tlaUrl, source, fileName, only } = JSON.parse(fs.readFileSync(0, "utf8"));
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const { tlaUrl, source, fileName, virtual, only } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   const tla = await import(tlaUrl);
-  const spec = await tla.compile({ source, fileName });
+  const spec = await tla.compile({ source, fileName, ...(virtual ? { files: new Map() } : {}) });
   if (!Array.isArray(spec.notes)) throw new Error("this TLA-ts version does not report skipped items");
   if (spec.notes.length > 0) throw new Error("TLA-ts left something out:\\n" + spec.notes.join("\\n"));
   const config = tla.parseConfig(spec.config);
@@ -158,6 +172,11 @@ const fs = require("node:fs");
 /**
  * Runs one TLA-ts search in a child process bounded by `limitMs` (SIGKILL on
  * timeout), so a non-terminating search can never hang the CLI.
+ *
+ * Self-contained models (no `import`/`require`) use TLA-ts's virtual POSIX FS
+ * (`files: new Map()`), avoiding a Windows drive-root recursion bug in
+ * `tla@0.0.24`'s host-FS package.json lookup when a model lives outside a
+ * Node package (e.g. `C:\Users\...\Temp`).
  */
 export function exploreModelWithin(
   tlaUrl: string,
@@ -165,6 +184,7 @@ export function exploreModelWithin(
   fileName: string,
   only?: readonly string[],
   limitMs: number = DEFAULT_SEARCH_LIMIT_MS,
+  virtual: boolean = !hasModuleImports(source),
 ): Promise<MachineExploreOutcome> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["-e", EXPLORE_WORKER_SCRIPT], {
@@ -205,7 +225,7 @@ export function exploreModelWithin(
         reject(new Error(`cannot parse TLA-ts result: ${(err as Error).message}`));
       }
     });
-    child.stdin.end(JSON.stringify({ tlaUrl, source, fileName, only }));
+    child.stdin.end(JSON.stringify({ tlaUrl, source, fileName, virtual, only }));
   });
 }
 
@@ -259,7 +279,11 @@ export async function runMachineEntry(
     };
   }
   const filePath = path.resolve(repoRoot, entry.file);
-  const source = readFileSync(filePath, "utf8");
+  const source = lf(readFileSync(filePath, "utf8"));
+  const virtual = !hasModuleImports(source);
+  const compileFileName = virtual
+    ? `/${toPosix(entry.file).replace(/^\/+/u, "")}`
+    : toPosix(filePath);
   const errors: string[] = [];
   const parts: MachinePartResult[] = [];
   const bugs: MachineBugResult[] = [];
@@ -275,9 +299,10 @@ export async function runMachineEntry(
       const outcome = await exploreModelWithin(
         tlaUrl,
         withModelConstants(source, set),
-        filePath,
+        compileFileName,
         undefined,
         limitMs,
+        virtual,
       );
       const lost = entry.invariants.filter((inv) => !outcome.invariants.includes(inv));
       if (lost.length > 0) {
@@ -329,9 +354,10 @@ export async function runMachineEntry(
       const outcome = await exploreModelWithin(
         tlaUrl,
         withModelConstants(source, bug.set),
-        filePath,
+        compileFileName,
         bug.breaks,
         limitMs,
+        virtual,
       );
       const found = outcome.violations.map((v) => v.invariant);
       const missed = bug.breaks.filter((inv) => !found.includes(inv));
