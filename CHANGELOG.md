@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workit deslop --rules` and `workit deslop --repo` audit agent instruction files and custom skills (bloat over 200 lines / 8 KB, dead repo paths, missing `package.json` scripts, dead skill references, broken skill stubs, dead host/hook paths, phantom MCP directives, cross-file rule duplication, and always-on prose walls) and tracked non-vendor/non-generated source files across the repository with `notLookedAt` accounting and prioritized top-N output (#1259)
+
 ## [4.4.0] - 2026-12-26
 
 ### Added

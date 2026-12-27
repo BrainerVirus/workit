@@ -1264,29 +1264,32 @@ export const VERBS: readonly VerbEntry[] = [
       "Flag tautological and low-value tests with a suggested independent oracle; --mutate checks changed lines with diff-scoped mutation",
     load: () => import("./test-audit"),
   },
-  withSubcommands({
-    name: "deslop",
-    group: "delivery",
-    summary:
-      "Classify the comments, suppressions and debug leftovers a branch adds, by review lane, with no agent",
-    subcommands: [
-      {
-        name: "scan",
-        usage:
-          "workit deslop scan [--diff [<base>]] [--lane none|self|focused|full] | <paths…> | --all [--limit <n>]",
-        summary:
-          "List each added comment as narration, marker, suppression, debug or allowed (the keep list), run test-audit on changed tests, and name the lane's passes; a marker or suppression raises self to focused. <paths…> or --all classify every line of existing files instead, ranked per file (advisory: tuned on added lines)",
-      },
-      {
-        name: "result",
-        usage:
-          "workit deslop result --removed <n> [--reshapes <n>] [--open <n>] [--lane <lane>] [--base <b>]",
-        summary:
-          "Record the one result line of a finished deslop: deslop: lane <l>, -N lines, R reshapes, O open",
-      },
-    ],
-    load: () => import("./deslop"),
-  }),
+  withSubcommands(
+    {
+      name: "deslop",
+      group: "delivery",
+      summary:
+        "Classify branch comments/debug leftovers or audit the repo and agent rules, with no agent",
+      subcommands: [
+        {
+          name: "scan",
+          usage:
+            "workit deslop scan [--diff [<base>]] [--lane none|self|focused|full] | <paths…> | --all | --repo | --rules [--limit <n>]",
+          summary:
+            "List each added comment as narration, marker, suppression, debug or allowed (the keep list), run test-audit on changed tests, and name the lane's passes; a marker or suppression raises self to focused. <paths…> or --all classify existing files (advisory). --repo audits tracked files and agent rules across the repository; --rules audits agent instruction files and custom skills only",
+        },
+        {
+          name: "result",
+          usage:
+            "workit deslop result --removed <n> [--reshapes <n>] [--open <n>] [--lane <lane>] [--base <b>]",
+          summary:
+            "Record the one result line of a finished deslop: deslop: lane <l>, -N lines, R reshapes, O open",
+        },
+      ],
+      load: () => import("./deslop"),
+    },
+    { optional: true },
+  ),
   withSubcommands({
     name: "knowledge",
     group: "delivery",

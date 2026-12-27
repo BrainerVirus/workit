@@ -1,8 +1,19 @@
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { checkRoot } from "@workit-dev/core/src/check-config";
 import { currentJudgment } from "@workit-dev/core/src/core/policy/current-judgment";
 import { branchLane, REVIEW_LANES, type ReviewLane } from "@workit-dev/core/src/core/policy/lane";
 import { commentStyle } from "@workit-dev/core/src/deslop/lex";
+import {
+  auditRepo,
+  DEFAULT_REPO_LIMIT,
+  type RepoAuditReport,
+} from "@workit-dev/core/src/deslop/repo-audit";
+import {
+  auditRules,
+  type NotLookedAt,
+  type RulesAuditReport,
+} from "@workit-dev/core/src/deslop/rules-audit";
 import {
   DESLOP_CLASSES,
   DESLOP_PASSES,
@@ -22,7 +33,7 @@ import { standingFiles } from "../deslop/files";
 import { auditTests, type TestAuditReport } from "./test-audit";
 
 const USAGE =
-  "workit deslop scan [--diff [<base>]] [--lane none|self|focused|full] [--json] | workit deslop scan <paths…> | --all [--limit <n>] [--json] | workit deslop result --removed <n> [--reshapes <n>] [--open <n>] [--lane <lane>] [--base <b>]";
+  "workit deslop [scan] [--diff [<base>]] [--lane none|self|focused|full] [--json] | workit deslop [scan] <paths…> | --all | --repo | --rules [--limit <n>] [--json] | workit deslop result --removed <n> [--reshapes <n>] [--open <n>] [--lane <lane>] [--base <b>]";
 const MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_LIMIT = 20;
 const ADVISORY =
@@ -34,6 +45,8 @@ type Flags = {
   lane: ReviewLane | null;
   paths: string[];
   all: boolean;
+  repo: boolean;
+  rules: boolean;
   limit: number | null;
   counts: Record<"removed" | "reshapes" | "open", number | null>;
 };
@@ -45,6 +58,8 @@ function parse(argv: string[], sub: "scan" | "result"): Flags | string {
     lane: null,
     paths: [],
     all: false,
+    repo: false,
+    rules: false,
     limit: null,
     counts: { removed: null, reshapes: null, open: null },
   };
@@ -73,6 +88,14 @@ function parse(argv: string[], sub: "scan" | "result"): Flags | string {
     }
     if (sub === "scan" && flag === "--all") {
       flags.all = true;
+      continue;
+    }
+    if (sub === "scan" && flag === "--repo") {
+      flags.repo = true;
+      continue;
+    }
+    if (sub === "scan" && flag === "--rules") {
+      flags.rules = true;
       continue;
     }
     if (sub === "scan" && !raw.startsWith("-")) {
@@ -110,10 +133,14 @@ function parse(argv: string[], sub: "scan" | "result"): Flags | string {
     } else return `unknown option ${raw}`;
   }
   const standing = flags.all || flags.paths.length > 0;
+  const audit = flags.repo || flags.rules;
   if (flags.all && flags.paths.length > 0) return "give <paths…> or --all, not both";
+  if (audit && (standing || flags.diff || flags.base || flags.lane))
+    return "--repo and --rules audit the repository: drop <paths…>, --all, --diff, --base and --lane";
   if (standing && (flags.diff || flags.base || flags.lane))
     return "<paths…> and --all scan whole files: drop --diff, --base and --lane";
-  if (!standing && flags.limit !== null) return "--limit applies to <paths…> or --all";
+  if (!standing && !audit && flags.limit !== null)
+    return "--limit applies to <paths…>, --all, --repo or --rules";
   if (sub === "result" && flags.counts.removed === null)
     return "--removed <n> is required: the lines deslop deleted";
   return flags;
@@ -167,7 +194,22 @@ function scan(io: Io, flags: Flags): Scanned {
       ),
     };
   const changed = changedLines(io.cwd, fork);
-  const display = (file: string) => toPosix(path.relative(io.cwd, file) || file);
+  const baseCwd = (() => {
+    try {
+      return realpathSync(io.cwd);
+    } catch {
+      return io.cwd;
+    }
+  })();
+  const display = (file: string) => {
+    let resolved = file;
+    try {
+      resolved = realpathSync(file);
+    } catch {
+      resolved = file;
+    }
+    return toPosix(path.relative(baseCwd, resolved) || resolved);
+  };
   const findings: DeslopFinding[] = [];
   let files = 0;
   for (const [file, lines] of changed) {
@@ -263,7 +305,22 @@ function scanStanding(io: Io, flags: Flags): { data: StandingData } | { failure:
         },
       ),
     };
-  const display = (file: string) => toPosix(path.relative(io.cwd, file) || file);
+  const baseCwd = (() => {
+    try {
+      return realpathSync(io.cwd);
+    } catch {
+      return io.cwd;
+    }
+  })();
+  const display = (file: string) => {
+    let resolved = file;
+    try {
+      resolved = realpathSync(file);
+    } catch {
+      resolved = file;
+    }
+    return toPosix(path.relative(baseCwd, resolved) || resolved);
+  };
   const reports: FileReport[] = [];
   const counts = zeroCounts();
   let scanned = 0;
@@ -342,8 +399,56 @@ function human(data: ScanData): string[] {
   return lines;
 }
 
+function formatNotLookedAt(notLookedAt: NotLookedAt): string {
+  const parts = Object.entries(notLookedAt.byReason)
+    .toSorted(([a], [b]) => a.localeCompare(b))
+    .map(([reason, count]) => `${count} ${reason}`);
+  return parts.length > 0
+    ? `not looked at: ${notLookedAt.total} file(s) (${parts.join(", ")})`
+    : "not looked at: 0 file(s)";
+}
+
+function rulesHuman(data: RulesAuditReport, limit: number, totalFindings: number): string[] {
+  const listed = limit === 0 ? data.findings : data.findings.slice(0, limit);
+  const unlisted = totalFindings - listed.length;
+  const lines = listed.map(
+    (finding) =>
+      `${finding.file}${finding.line === null ? "" : `:${finding.line}`}  ${finding.rule} [${finding.category}]  ${finding.message}`,
+  );
+  if (unlisted > 0) lines.push(`... ${unlisted} more finding(s); --limit 0 lists all`);
+  const fileList =
+    data.files.length > 0
+      ? data.files.map((file) => `${file.file} (${file.lines}L/${file.bytes}B)`).join(", ")
+      : "no instruction or skill files";
+  lines.push(
+    `deslop rules: ${totalFindings} finding(s) (${data.counts.wrong} wrong, ${data.counts.duplicate} duplicate, ${data.counts.size} size) in ${data.files.length} file(s) [${fileList}]; ${data.durationMs} ms`,
+  );
+  if (data.notLookedAt.total > 0) lines.push(formatNotLookedAt(data.notLookedAt));
+  return lines;
+}
+
+function repoHuman(data: RepoAuditReport): string[] {
+  const lines = data.findings.map(
+    (finding) =>
+      `${finding.file}${finding.line === null ? "" : `:${finding.line}`}  ${finding.rule} [${finding.category}]  ${finding.message}`,
+  );
+  if (data.unlisted > 0) lines.push(`... ${data.unlisted} more finding(s); --limit 0 lists all`);
+  const rulesSummary = `rules: ${data.rules.findings.length} finding(s) (${data.rules.counts.wrong} wrong, ${data.rules.counts.duplicate} duplicate, ${data.rules.counts.size} size) in ${data.rules.files.length} file(s)`;
+  const codeSummary = `code: ${data.code.counts.debug} debug, ${data.code.counts.suppression} suppression, ${data.code.counts.marker} marker in ${data.code.scanned} file(s) (advisory counts: ${data.code.counts.consoleLog} console.log, ${data.code.counts.narration} narration, ${data.code.counts.allowed} allowed)`;
+  lines.push(
+    rulesSummary,
+    codeSummary,
+    formatNotLookedAt(data.notLookedAt),
+    `deslop repo: ${data.totalFindings} finding(s) in ${data.code.scanned + data.rules.files.length} file(s); ${data.durationMs} ms`,
+  );
+  return lines;
+}
+
 export async function run(argv: string[], io: Io): Promise<number> {
-  const [sub, ...rest] = argv;
+  const nonJson = argv.filter((arg) => arg !== "--json");
+  const implicitScan = nonJson[0] !== undefined && nonJson[0].startsWith("-");
+  const sub = implicitScan ? "scan" : nonJson[0];
+  const rest = implicitScan ? nonJson : nonJson.slice(1);
   if (sub !== "scan" && sub !== "result")
     return emit(
       io,
@@ -355,6 +460,22 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const flags = parse(rest, sub);
   if (typeof flags === "string")
     return emit(io, fail("invalid_input", `${flags}\nusage: ${USAGE}`));
+  if (sub === "scan" && flags.repo) {
+    const report = auditRepo(checkRoot(io.cwd), {
+      limit: flags.limit ?? DEFAULT_REPO_LIMIT,
+    });
+    return emit(io, ok(report), repoHuman);
+  }
+  if (sub === "scan" && flags.rules) {
+    const report = auditRules(checkRoot(io.cwd));
+    const limit = flags.limit ?? DEFAULT_REPO_LIMIT;
+    const totalFindings = report.findings.length;
+    const data =
+      flags.limit !== null && flags.limit > 0
+        ? { ...report, findings: report.findings.slice(0, flags.limit) }
+        : report;
+    return emit(io, ok(data), (value) => rulesHuman(value, limit, totalFindings));
+  }
   if (sub === "scan" && (flags.all || flags.paths.length > 0)) {
     const scanned = scanStanding(io, flags);
     return "failure" in scanned
