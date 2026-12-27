@@ -1019,7 +1019,7 @@ test("Given a plain `workit upgrade` with a newer CLI, When it applies, Then the
     expect(install).toBeLessThan(firstHost);
     // Re-executed once, with the hosts only, confirmed, and never re-planning the CLI.
     expect(seen).toHaveLength(1);
-    expect(seen[0].argv).toEqual(["--yes", "--hosts=opencode,codex,claude-code"]);
+    expect(seen[0].argv).toEqual(["--yes", "--hosts=opencode,codex,claude-code,antigravity"]);
     expect(w.calls.filter((call) => isCliInstall(call[0], call.slice(1)))).toHaveLength(1);
     const text = w.text();
     expect(text).toContain("Continuing the upgrade with the new CLI");
@@ -1312,7 +1312,7 @@ test("Given --yes --json and a CLI that updates, When the new CLI finishes, Then
         "upgrade",
         "--yes",
         "--json",
-        "--hosts=opencode,codex,claude-code",
+        "--hosts=opencode,codex,claude-code,antigravity",
       ]);
       expect(rows).toEqual(["cli:updated", code ? "claude-code:failed" : "claude-code:updated"]);
     } finally {
