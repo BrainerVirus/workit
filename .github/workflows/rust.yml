@@ -168,11 +168,16 @@ jobs:
             printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls -la"}}\n' \
               | "$BINARY" hook prefilter --json
           }
+          hook_run() {
+            printf '{"hook_event_name":"PreToolUse","session_id":"ci","cwd":".","tool_name":"Bash","tool_input":{"command":"ls -la"}}\n' \
+              | "$BINARY" hook run --check-only --json
+          }
           mkdir -p "$RUNNER_TEMP/probe"
           {
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
             report "hook prefilter" prefilter
+            report "hook run" hook_run
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'

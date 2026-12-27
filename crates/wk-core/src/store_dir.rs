@@ -150,3 +150,116 @@ pub fn store_dir(
 pub fn gate_dir(platform: Platform, account_home: &Path) -> Option<PathBuf> {
     store_dir(platform, |_| None, Some(account_home))
 }
+
+/// `stateDir`: `$WORKIT_STATE_DIR`, else `$XDG_STATE_HOME/workit`, else
+/// `~/.local/state/workit` (Unix) or `%LOCALAPPDATA%\workit` (Windows).
+pub fn state_dir(
+    platform: Platform,
+    env: impl Fn(&str) -> Option<OsString>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    let var = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(dir) = var("WORKIT_STATE_DIR") {
+        return Some(dir.into());
+    }
+    let home = || {
+        var("HOME")
+            .or_else(|| var("USERPROFILE"))
+            .or_else(|| home.map(|home| home.as_os_str().to_owned()))
+            .filter(|home| !home.is_empty())
+    };
+    let xdg = var("XDG_STATE_HOME").filter(|base| platform.is_absolute(base));
+    let base = match xdg {
+        Some(base) => base,
+        None if platform == Platform::Windows => match var("LOCALAPPDATA") {
+            Some(local) => local,
+            None => platform.join(home()?, &["AppData", "Local"]),
+        },
+        None => platform.join(home()?, &[".local", "state"]),
+    };
+    Some(platform.join(base, &["workit"]).into())
+}
+
+/// `configDir`: `$WORKIT_CONFIG`, else `$WORKIT_CONFIG_DIR`, else
+/// `$XDG_CONFIG_HOME/workit`, else `~/.config/workit` (Unix) or
+/// `%APPDATA%\workit` (Windows).
+pub fn config_dir(
+    platform: Platform,
+    env: impl Fn(&str) -> Option<OsString>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    let var = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(dir) = var("WORKIT_CONFIG").or_else(|| var("WORKIT_CONFIG_DIR")) {
+        return Some(dir.into());
+    }
+    let home = || {
+        var("HOME")
+            .or_else(|| var("USERPROFILE"))
+            .or_else(|| home.map(|home| home.as_os_str().to_owned()))
+            .filter(|home| !home.is_empty())
+    };
+    let xdg = var("XDG_CONFIG_HOME").filter(|base| platform.is_absolute(base));
+    let base = match xdg {
+        Some(base) => base,
+        None if platform == Platform::Windows => match var("APPDATA") {
+            Some(roaming) => roaming,
+            None => platform.join(home()?, &["AppData", "Roaming"]),
+        },
+        None => platform.join(home()?, &[".config"]),
+    };
+    Some(platform.join(base, &["workit"]).into())
+}
+
+#[must_use]
+pub fn folder_slug(platform: Platform, canonical: &str) -> String {
+    let key = if platform == Platform::Windows {
+        canonical.to_lowercase()
+    } else {
+        canonical.to_owned()
+    };
+    let trimmed =
+        key.trim_end_matches(|c| c == '/' || (platform == Platform::Windows && c == '\\'));
+    let basename = trimmed
+        .rsplit(|c| c == '/' || (platform == Platform::Windows && c == '\\'))
+        .next()
+        .unwrap_or("");
+    let basename = if platform == Platform::Windows
+        && basename.len() == 2
+        && basename.as_bytes().get(1) == Some(&b':')
+    {
+        ""
+    } else {
+        basename
+    };
+    let mut safe = String::with_capacity(40);
+    for ch in basename.chars() {
+        if safe.len() >= 40 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            safe.push(ch);
+        } else {
+            for _ in 0..ch.len_utf16() {
+                if safe.len() >= 40 {
+                    break;
+                }
+                safe.push('_');
+            }
+        }
+    }
+    let label = if safe.is_empty() { "root" } else { &safe };
+    let digest = crate::sha256::hex(key.as_bytes());
+    let short = digest.get(..12).unwrap_or(&digest);
+    format!("{label}-{short}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_root_paths_when_slugged_then_label_falls_back_to_root() {
+        assert_eq!(folder_slug(Platform::Linux, "/"), "root-8a5edab28263");
+        assert!(folder_slug(Platform::Windows, "C:\\").starts_with("root-"));
+    }
+}
