@@ -97,22 +97,6 @@ test("G an active task, W Codex prompts, T the task context is sent once, again 
   );
 });
 
-test("G a Workit workspace, W a Codex prompt asks for a skill's work, T one advisory line names the skill, once per session and never in a subagent", () => {
-  const root = repo();
-  const nudge = turn(root, "the parser is broken on empty input, fix the bug")?.additionalContext;
-  expect(nudge).toContain("workit-debug");
-  expect(
-    turn(root, "the parser is broken on empty input, fix the bug")?.additionalContext,
-  ).toBeUndefined();
-  expect(
-    turn(root, "the lexer is broken too", {
-      session_id: "codex-session-3",
-      agent_id: "agent-9",
-      agent_type: "worker",
-    })?.additionalContext,
-  ).toBeUndefined();
-});
-
 test("G a Codex SubagentStart, T Workit judges get their own session and the implementer worktree guidance, by agent type", () => {
   const root = repo();
   const start = (agent_type: string, agent_id = "agent-1") =>

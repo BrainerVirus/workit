@@ -26,7 +26,7 @@ export const firstWord = (args: readonly string[]): string | undefined =>
  * Flags that take a value, read from usage lines (`--why "<why>"`, `-m|--message
  * <msg>`, `--method squash|merge`), each mapped to its `--long` spelling.
  */
-export const valueFlags = (lines: readonly string[]): Map<string, string> => {
+const valueFlags = (lines: readonly string[]): Map<string, string> => {
   const out = new Map<string, string>();
   const group = /(?<![\w-])(--?[a-zA-Z][\w-]*(?:\|--?[a-zA-Z][\w-]*)*) (?=[<"a-z0-9])/gu;
   for (const line of lines)

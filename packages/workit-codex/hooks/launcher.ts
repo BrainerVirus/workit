@@ -96,7 +96,8 @@ const { standingPending } = await import("@workit-dev/core/src/hooks/standing-si
 const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
 const { stampedIdle } = await import("@workit-dev/core/src/core/procs-stamp");
 const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
-const { hasTaskStore, mayReach } = await import("@workit-dev/core/src/hooks/write-reach");
+const { hasTaskStore, hasYouTrackConfig, mayReach } =
+  await import("@workit-dev/core/src/hooks/write-reach");
 const { dropPostToolStamps, mayRunWorkit } = await import("@workit-dev/core/src/hooks/stamp-hint");
 /** `ytrack` where a command name can end, in any position: a copy of core hooks/ytrack-word.ts. */
 const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
@@ -210,8 +211,8 @@ const quietEvent = (): string | null => {
       );
     return /\b(?:git|gh|glab)\b/.test(text) ||
       guarded(text) ||
-      // Text that may run ytrack (hooks/ytrack-word.ts: the gate's own first test).
-      namesYtrack(text) ||
+      // Text that may run ytrack (only when YouTrack is configured).
+      (namesYtrack(text) && hasYouTrackConfig()) ||
       mayRunUserOnly(text) ||
       (writes && (process.platform === "win32" || hasTaskStore(value.cwd))) ||
       mayReach(text, value.cwd) ||

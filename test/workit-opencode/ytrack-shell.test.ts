@@ -4,14 +4,14 @@
 // such call carries is asked in OpenCode's own prompt (#1149); reads and
 // `youtrack.writes: auto` keep the host's own decision.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { observeShellBefore, type ShellWorkdirs } from "@/packages/workit-opencode/src/v2/shell";
 import { useConfigHome } from "../shared/grant-home";
 
-const base = mkdtempSync(path.join(os.tmpdir(), "workit-v2-ytrack-"));
+const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "workit-v2-ytrack-")));
 const root = path.join(base, "repo");
 const config = path.join(base, "config");
 const bin = path.join(base, "bin");
@@ -25,6 +25,7 @@ beforeEach(() => {
   process.env.WORKIT_STATE_DIR = path.join(base, "state");
   process.env.WORKIT_CONFIG_DIR = config;
   rmSync(path.join(config, "workspaces.json"), { force: true });
+  writeFileSync(path.join(config, "youtrack.json"), "{}\n");
 });
 afterEach(() => {
   for (const key of KEYS)

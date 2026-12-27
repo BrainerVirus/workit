@@ -1,7 +1,7 @@
 // docs/specs/events-db.md#hook-denials: OpenCode denies from its own plugin
 // code, not through dispatchHook, so its deny path spools the line itself.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -13,14 +13,20 @@ import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permi
 
 const state = mkdtempSync(path.join(tmpdir(), "wk-events-opencode-"));
 const root = mkdtempSync(path.join(tmpdir(), "wk-events-opencode-root-"));
+const config = path.join(state, "config");
 const spool = path.join(state, DENY_SPOOL_FILE);
-const saved = process.env.WORKIT_STATE_DIR;
+const saved = { state: process.env.WORKIT_STATE_DIR, config: process.env.WORKIT_CONFIG_DIR };
 beforeAll(() => {
+  mkdirSync(config, { recursive: true });
+  writeFileSync(path.join(config, "youtrack.json"), "{}\n");
   process.env.WORKIT_STATE_DIR = state;
+  process.env.WORKIT_CONFIG_DIR = config;
 });
 afterAll(() => {
-  if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
-  else process.env.WORKIT_STATE_DIR = saved;
+  if (saved.state === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = saved.state;
+  if (saved.config === undefined) delete process.env.WORKIT_CONFIG_DIR;
+  else process.env.WORKIT_CONFIG_DIR = saved.config;
   rmSync(state, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 });

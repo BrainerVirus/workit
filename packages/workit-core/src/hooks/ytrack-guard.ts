@@ -15,7 +15,8 @@ import { youTrackWritesPolicy } from "../autonomy";
 import { ISSUE_ID, ISSUE_RE } from "../core/youtrack-id";
 import { youTrackHostAllowed, youTrackHostKey } from "../core/youtrack-ytrack";
 import type { HookDecision } from "./protocol";
-import { commandLines, expandsIn, shellWord, workitCheckTail } from "./raw-git";
+import { analysisDenial, commandLines, expandsIn, shellWord, workitCheckTail } from "./raw-git";
+import { ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import { namesYtrack } from "./ytrack-word";
 
@@ -732,7 +733,7 @@ const ytrackWrites = (
   plain = true,
 ): YtrackWrite[] => {
   if (!namesYtrack(command)) return [];
-  if (depth > MAX_DEPTH) throw new Error("ytrack nested too deep");
+  if (depth > MAX_DEPTH) throw new ScriptDepthError();
   const key = `${plain}\0${dialect}\0${command}`;
   const known = READ.get(key);
   if (known) return known;
@@ -846,7 +847,14 @@ export const ytrackGate = (
       );
     }
     writes = [...merged.values()];
-  } catch {
+  } catch (error) {
+    // Past MAX_SCRIPT_DEPTH the command is unanalyzable on every host (f5a40c3f).
+    // Match message too because ytrack-guard may be loaded as a separate chunk.
+    if (
+      error instanceof ScriptDepthError ||
+      (error instanceof Error && error.message === "commands nest too deep")
+    )
+      return analysisDenial(error instanceof ScriptDepthError ? error : new ScriptDepthError());
     // Unanalysable and naming ytrack: denied unless the user opted out for every host.
     const policy = youTrackWritesPolicy(cwd);
     if (policy.mode === "auto" && policy.hosts === null) return null;

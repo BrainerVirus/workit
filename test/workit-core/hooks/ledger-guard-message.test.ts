@@ -169,8 +169,21 @@ test("Given the command shapes the shell walk refused by mistake, When they run,
     `export HOME=${scratch}/home; mkdir -p $HOME/.config/workit`,
     `WORKIT_STATE_DIR=${scratch}/state workit ledger list`,
     `rm -rf ${scratch}`,
+    'rm -rf "$TMP"',
+    "rm -rf $T",
+    'mv "$TMP/a" "$TMP/b"',
+    "rm -rf /tmp/workit-scratch-dir",
     "d=$(mktemp -d); rm -rf $d",
     `python3 - <<'EOF'\nimport sqlite3\nsqlite3.connect("file:${sh(ledger)}/../store.db?mode=ro", uri=True)\nEOF`,
   ])
     expect(refusal("Bash", { command }), command).toBeNull();
+});
+
+test("Given literal `.git/workit` removal, When rm targets it directly, Then ledger guard still blocks it", () => {
+  for (const command of [
+    "rm -rf .git/workit",
+    `rm -rf ${sh(path.join(repo, ".git", "workit"))}`,
+    `mv ${sh(path.join(repo, ".git", "workit"))} /tmp/moved`,
+  ])
+    expect(refusal("Bash", { command }), command).toContain("ledger guard");
 });

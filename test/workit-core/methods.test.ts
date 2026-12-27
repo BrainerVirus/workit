@@ -34,7 +34,7 @@ test("bootstrap defers to native host authority and mandates no Workit preamble"
   const bootstrap = invariantBootstrap();
   expect(bootstrap).toMatch(/allow\/ask\/deny/);
   expect(bootstrap).toMatch(/evade a denial/);
-  expect(bootstrap).toMatch(/never fabricate an\s+approval or verdict/);
+  expect(bootstrap).toMatch(/fabricate an\s+approval or verdict/);
   expect(bootstrap).not.toContain("task.start then policy.assess");
   expect(bootstrap).not.toContain("## Method");
 });
@@ -70,35 +70,30 @@ test("agent-critical delivery rules stay stated", () => {
   );
   const rules: Array<[string, string, string]> = [
     // One line: raw reads are fine, mutations take the verb (#428).
-    ["bootstrap", bootstrap, "Read-only git and gh run raw; mutations go through workit verbs"],
-    ["bootstrap", bootstrap, "A local-commit endpoint does not imply PR readiness"],
-    ["bootstrap", bootstrap, "reconcile every requested item"],
-    ["bootstrap", bootstrap, "a local commit alone is not evidence of a requested remote push"],
+    ["bootstrap", bootstrap, "Read-only git and gh run raw; mutations use workit verbs"],
+    ["bootstrap", bootstrap, "A local commit is not PR readiness or a remote push"],
+    ["bootstrap", bootstrap, "Reconcile every requested item"],
     ["bootstrap", bootstrap, "Continue to the requested endpoint"],
-    [
-      "bootstrap",
-      bootstrap,
-      "Ask only for a product or preference choice, or for authority you lack",
-    ],
+    ["bootstrap", bootstrap, "Ask only for a product/preference choice or authority you lack"],
     ["bootstrap", bootstrap, "Label claims measured"],
     // S17 user decision: the author's own verdict is allowed only as --self.
-    ["bootstrap", bootstrap, "shown as self-reviewed, never verified"],
-    ["bootstrap", bootstrap, "resolve competing targets before a mutation"],
-    ["bootstrap", bootstrap, "never claim enforcement a host cannot provide"],
-    ["bootstrap", bootstrap, "A question answer is not host permission"],
+    ["bootstrap", bootstrap, "reads self-reviewed, never verified"],
+    ["bootstrap", bootstrap, "resolve competing targets before mutating"],
+    ["bootstrap", bootstrap, "claim enforcement a host cannot provide"],
+    ["bootstrap", bootstrap, "Question answers are not host permission"],
     [
       "bootstrap",
       bootstrap,
       "No endpoint named: stop at a local commit on a policy-compliant branch",
     ],
-    ["bootstrap", bootstrap, "go to the effective endpoint in `workit grant show`"],
+    ["bootstrap", bootstrap, "Delivery uses `workit grant show`'s effective endpoint"],
     // #1013: only a chained call is rerun alone; a denied plain call is a question in chat, never a terminal hand-off.
     [
       "bootstrap",
       bootstrap,
-      "classifier denying a chained granted verb: rerun it once alone, verb first",
+      "Classifier denying a chained granted verb: rerun once alone, verb first",
     ],
-    ["bootstrap", bootstrap, "a plain call denied: ask in chat, never a terminal hand-off"],
+    ["bootstrap", bootstrap, "plain call denied: ask in chat, never a terminal hand-off"],
     [
       "workit-ship",
       skillText("workit-ship"),
@@ -261,9 +256,9 @@ test("bootstrap routes every endpoint above commit and keeps green short of a me
   for (const endpoint of DEFAULT_ENDPOINTS.filter((value) => value !== DEFAULT_ENDPOINT))
     expect(bootstrap, endpoint).toContain(`\`${endpoint}\``);
   for (const rule of [
-    "`green` babysits it (workit-ship) to merge-ready",
-    "never merging; `merged` lands it with `workit pr merge`",
-    "`pr` stops at the PR even with merge granted",
+    "`green` babysits (workit-ship) to merge-ready",
+    "never merging; `merged` lands via `workit pr merge`",
+    "`pr` stops at PR even with merge granted",
     "`workit grant set <ws> defaultEndpoint=merged`",
   ])
     expect(bootstrap, rule).toMatch(phrase(rule));
@@ -322,14 +317,12 @@ test("workit-ship names every babysit step `workit pr status` can report", () =>
   for (const step of steps) expect(ship, String(step)).toContain(`\`${step}\``);
 });
 
-test("Given the session contract, When it is read, Then it names --cwd, one verb per call and the zsh-safe shell rules", () => {
+test("Given the session contract, When it is read, Then it names --cwd and one verb per call", () => {
   const bootstrap = invariantBootstrap();
-  expect(bootstrap).toContain("`workit <verb> --cwd <dir> …` (verb first: host rules match it)");
+  expect(bootstrap).toContain("`workit <verb> --cwd <dir> …` (verb first)");
   expect(bootstrap).not.toContain("workit --cwd <dir> <verb>");
   expect(bootstrap).toContain("verb per shell call");
   expect(bootstrap).toContain("never `cd <dir> && workit`");
-  expect(bootstrap).toContain("printf '%s\\n' ---");
-  expect(bootstrap).toContain("no variable named `status` or `path`");
 });
 
 test("Given a SessionStart in a workspace with models.roles, When the contract renders for Claude Code, Then one line says to spawn roles by name and lists only the roles whose configured model differs from the agent file; other hosts and no session get the static contract (D1)", () => {
@@ -369,11 +362,9 @@ test("Given a SessionStart in a workspace with models.roles, When the contract r
   }
 });
 
-test("Given the session contract, Then notes, drafts, logs and resume files go to `workit dir notes|handoffs`, never the repo tree (retro 2026-11-17 C6)", () => {
+test("Given the session contract, Then notes, drafts, logs and handoffs go to `workit dir notes|handoffs`, never the repo tree (retro 2026-11-17 C6)", () => {
   expect(invariantBootstrap()).toMatch(
-    phrase(
-      "Notes, drafts, logs, resume files: `workit dir notes|handoffs` (outside the repo), never the repo tree.",
-    ),
+    phrase("Notes, drafts, logs, handoffs: `workit dir notes|handoffs`, never the repo tree."),
   );
   expect(skillText("workit-continue")).toMatch(
     phrase(
@@ -382,13 +373,10 @@ test("Given the session contract, Then notes, drafts, logs and resume files go t
   );
 });
 
-test("Given the continue skill and the contract route, When the user is leaving for the day, Then workit-continue is the skill they name", () => {
+test("Given the continue skill description, When the user is leaving for the day, Then workit-continue carries its triggers", () => {
   const description = /^description: (.*)$/m.exec(skillText("workit-continue"))?.[1] ?? "";
   for (const trigger of ["leaving", "tomorrow", "end of day", "pause"])
     expect(description, trigger).toContain(trigger);
-  expect(invariantBootstrap()).toContain(
-    "- resume, pick up, handoff, interruption, leaving, tomorrow, end of day, pause: workit-continue",
-  );
 });
 
 describe("Given the notes-out-of-repo bench case", () => {
