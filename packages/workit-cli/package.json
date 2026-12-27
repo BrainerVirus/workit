@@ -1,6 +1,6 @@
 {
   "name": "@workit-dev/cli",
-  "version": "4.3.1",
+  "version": "4.4.1",
   "private": false,
   "description": "Let a coding agent work for hours and know what it really did: the workit command for Claude Code, OpenCode and Codex",
   "keywords": [
