@@ -19,6 +19,8 @@ const USAGE: &str = "usage: workit-native --version
                                         input-capped pure pre-filter: 0 fast-allow, 4 runtime, 5 late-deny
        workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [-- <fallback...>]
                                         full fast-path hook launcher with optional runtime handoff
+       workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]
+                                        tokenize a shell command on stdin and print JSON segments
        workit-native store doctor [--json]
                                         the user's store: 0 healthy, 1 a problem, 3 none yet
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
@@ -37,6 +39,7 @@ fn main() -> ExitCode {
         (["doctor"], _) => doctor::run().map(code),
         (["hook", "prefilter", rest @ ..], _) => hook::run_prefilter(rest),
         (["hook", "run", ..], _) => hook::run_launcher(args.get(2..).unwrap_or_default()),
+        (["hook", "words", rest @ ..], _) => hook::run_words(rest),
         (["store", "doctor"], _) => store_doctor::run(false),
         (["store", "doctor", "--json"], _) => store_doctor::run(true),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),

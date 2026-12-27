@@ -2,10 +2,11 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slice 0 of #1254, the store without a caller, and the native hook
-launcher with input caps and filesystem fast-path probes (slices 1/2a/2b). One
-binary, `workit-native`, is built and run on six systems. Nothing ships it and
-no live host adapter calls it yet.
+Status: slice 0 of #1254, the store without a caller, the native hook launcher
+with input caps and filesystem fast-path probes (slices 1/2a/2b), and the
+budgeted POSIX/PowerShell shell tokenizer and wrapper unwrapper (slice 3,
+checked against `wasm32-unknown-unknown`). One binary, `workit-native`, is built
+and run on six systems. Nothing ships it and no live host adapter calls it yet.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -53,7 +54,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, and the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`). `unsafe` is forbidden |
+| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), and the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates and inspects the database, and tells which repository a checkout is |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
@@ -73,6 +74,14 @@ Rust (`cargo test`) and TypeScript to the same answers: `cargo test` runs
 `namesYtrack` and `deniedUnjudged` under Node 24+ in `rust.yml`, and `bun test`
 in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`, and
 `HEAVY_WORDS` parity.
+
+`hook/shell_words.rs` and `hook/shell_wrappers.rs` mirror `shell-words.ts` and
+`shell-wrappers.ts` with the same `MAX_NESTING` (64), step budget
+(`1_000_000 + 16 * len`), and brace expansion caps (`test/fixtures/shell-words.json`
+and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
+`shell-words.ts` to the same segments and span slices, and `bun test` checks
+`shell-wrappers.ts`). Spans in Rust are UTF-8 byte ranges so callers can slice
+`&str` directly.
 
 | Dependency | Why |
 | --- | --- |
@@ -109,6 +118,12 @@ in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`, and
   Limits in this slice: `HookDirs` reads `HOME`/`USERPROFILE`/`env::home_dir`
   (OS account-record `getpwuid` lookup is not wired yet), and fast-allowed Codex
   and Antigravity calls do not yet write a `hook-runs/` row.
+- `workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]`:
+  tokenizes a shell command from stdin (bounded by `--max-bytes`, default
+  512 KiB) with `wk-core::hook::shell_words` and prints the JSON segment array.
+  Exits 0 on normal or `unanalyzable` tokenization, 4 when stdin exceeds
+  `--max-bytes` or is invalid UTF-8, 2 on bad arguments, and 1 on stdin I/O
+  error.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).

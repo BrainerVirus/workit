@@ -17,6 +17,7 @@ use wk_core::hook::prefilter::{
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
     mentions_guarded_text,
 };
+use wk_core::hook::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of};
 
 use crate::Failure;
 use crate::hook_state::{self, HookDirs};
@@ -29,6 +30,7 @@ const BAD_USAGE: u8 = 2;
 
 const PREFILTER_USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
 const RUN_USAGE: &str = "usage: workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]";
+const WORDS_USAGE: &str = "usage: workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]";
 
 #[derive(Debug, Clone, Copy)]
 struct Options {
@@ -1119,6 +1121,142 @@ fn parse_host(name: &str) -> Option<HostKind> {
         "codex" | "codex_cli" | "codex_desktop" => Some(HostKind::Codex),
         "antigravity" | "antigravity-cli" | "antigravity_cli" | "antigravity-t3"
         | "antigravity_t3" => Some(HostKind::Antigravity),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WordsOptions {
+    dialect: ShellDialect,
+    spans: bool,
+    budget: Option<usize>,
+    max_bytes: usize,
+}
+
+impl Default for WordsOptions {
+    fn default() -> Self {
+        Self {
+            dialect: ShellDialect::Posix,
+            spans: false,
+            budget: None,
+            max_bytes: DEFAULT_MAX_INPUT_BYTES,
+        }
+    }
+}
+
+pub fn run_words(args: &[&str]) -> Result<ExitCode, Failure> {
+    let Some(opts) = parse_words_options(args) else {
+        eprintln!("{WORDS_USAGE}");
+        return Ok(ExitCode::from(BAD_USAGE));
+    };
+    let limit = u64::try_from(opts.max_bytes).unwrap_or(u64::MAX);
+    let mut raw = Vec::new();
+    io::stdin()
+        .lock()
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut raw)?;
+    if raw.len() > opts.max_bytes {
+        println!(
+            "{}",
+            json!([{ "words": [], "redirects": [], "unanalyzable": "input exceeds byte limit" }])
+        );
+        return Ok(ExitCode::from(NEEDS_RUNTIME));
+    }
+    let Ok(command) = String::from_utf8(raw) else {
+        println!(
+            "{}",
+            json!([{ "words": [], "redirects": [], "unanalyzable": "invalid UTF-8 input" }])
+        );
+        return Ok(ExitCode::from(NEEDS_RUNTIME));
+    };
+    let segments = segments_of(
+        &command,
+        opts.dialect,
+        SegmentOptions {
+            spans: opts.spans,
+            budget: opts.budget,
+        },
+    );
+    let out: Vec<Value> = segments.iter().map(segment_to_json).collect();
+    println!("{}", Value::Array(out));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn segment_to_json(seg: &Segment) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("words".to_owned(), json!(seg.words));
+    map.insert("redirects".to_owned(), json!(seg.redirects));
+    if let Some(group) = seg.group {
+        map.insert("group".to_owned(), json!(group.as_str()));
+    }
+    if seg.pipe {
+        map.insert("pipe".to_owned(), json!(true));
+    }
+    if seg.conditional {
+        map.insert("conditional".to_owned(), json!(true));
+    }
+    if !seg.stdin.is_empty() {
+        map.insert("stdin".to_owned(), json!(seg.stdin));
+    }
+    if !seg.inputs.is_empty() {
+        map.insert("inputs".to_owned(), json!(seg.inputs));
+    }
+    if !seg.expands.is_empty() {
+        map.insert("expands".to_owned(), json!(seg.expands));
+    }
+    if !seg.subs.is_empty() {
+        map.insert("subs".to_owned(), json!(seg.subs));
+    }
+    if let Some(why) = &seg.unanalyzable {
+        map.insert("unanalyzable".to_owned(), json!(why));
+    }
+    if !seg.spans.is_empty() {
+        map.insert("spans".to_owned(), json!(seg.spans));
+    }
+    if !seg.redirect_spans.is_empty() {
+        map.insert("redirectSpans".to_owned(), json!(seg.redirect_spans));
+    }
+    Value::Object(map)
+}
+
+fn parse_words_options(args: &[&str]) -> Option<WordsOptions> {
+    let mut opts = WordsOptions::default();
+    let mut i = 0;
+    while let Some(&arg) = args.get(i) {
+        match arg {
+            "--spans" => opts.spans = true,
+            "--dialect" => {
+                i += 1;
+                opts.dialect = parse_dialect(args.get(i)?)?;
+            }
+            "--budget" => {
+                i += 1;
+                opts.budget = Some(args.get(i)?.parse().ok()?);
+            }
+            "--max-bytes" => {
+                i += 1;
+                opts.max_bytes = args.get(i)?.parse().ok()?;
+            }
+            _ if arg.starts_with("--dialect=") => {
+                opts.dialect = parse_dialect(arg.strip_prefix("--dialect=")?)?;
+            }
+            _ if arg.starts_with("--budget=") => {
+                opts.budget = Some(arg.strip_prefix("--budget=")?.parse().ok()?);
+            }
+            _ if arg.starts_with("--max-bytes=") => {
+                opts.max_bytes = arg.strip_prefix("--max-bytes=")?.parse().ok()?;
+            }
+            _ => return None,
+        }
+        i += 1;
+    }
+    Some(opts)
+}
+
+fn parse_dialect(name: &str) -> Option<ShellDialect> {
+    match name {
+        "posix" => Some(ShellDialect::Posix),
+        "powershell" => Some(ShellDialect::PowerShell),
         _ => None,
     }
 }

@@ -1,0 +1,211 @@
+{
+  "segments": [
+    {
+      "name": "posix pipeline with redirects and fd dup",
+      "dialect": "posix",
+      "spans": true,
+      "command": "git status | grep modified > out.txt 2>&1"
+    },
+    {
+      "name": "posix redirect to fd-like filename vs closing fd",
+      "dialect": "posix",
+      "spans": true,
+      "command": "echo hi >&file.txt 2>&- >&3- >&2"
+    },
+    {
+      "name": "posix amp-redirect and pipe-amp",
+      "dialect": "posix",
+      "command": "cmd &> both.log; a |& b"
+    },
+    {
+      "name": "posix conditional operators and background",
+      "dialect": "posix",
+      "command": "a && b || c; d & e"
+    },
+    {
+      "name": "posix subshell group piped",
+      "dialect": "posix",
+      "command": "(cd /tmp && ls) | wc -l"
+    },
+    {
+      "name": "posix arithmetic double parens vs subshell",
+      "dialect": "posix",
+      "command": "(( i << 1 )) && ((echo hi) )"
+    },
+    {
+      "name": "posix quotes ansi-c dollar-double and line continuations",
+      "dialect": "posix",
+      "spans": true,
+      "command": "echo 'it\\' \"$HOME\" $'a\\nb\\x41\\102\\e' $\"hello\" foo\\\nbar baz\\\r\nqux"
+    },
+    {
+      "name": "posix comments at word start vs mid-word",
+      "dialect": "posix",
+      "command": "echo foo#bar # trailing comment with 'unclosed quote\necho next"
+    },
+    {
+      "name": "posix heredocs quoted unquoted stripped and multiple",
+      "dialect": "posix",
+      "command": "cat <<EOF <<- 'END'\nhello $(id)\nEOF\n  world $(whoami)\nEND\necho done"
+    },
+    {
+      "name": "posix detached heredoc with substitution vs without",
+      "dialect": "posix",
+      "command": "<<EOF\n$(rm -rf /tmp/x)\nEOF\n<<'NOOP'\nplain\nNOOP"
+    },
+    {
+      "name": "posix heredoc inside command substitution",
+      "dialect": "posix",
+      "command": "x=$(cat <<'EOF'\n1) not closing\nEOF\n)"
+    },
+    {
+      "name": "posix here-string and input redirect and process substitution",
+      "dialect": "posix",
+      "spans": true,
+      "command": "diff <(git show HEAD:a) >(cat) < input.txt <<< 'hello world'"
+    },
+    {
+      "name": "posix backticks and double-quoted substitutions",
+      "dialect": "posix",
+      "command": "echo `echo \\`hi\\`` \"a $(echo 'b') `uname`\""
+    },
+    {
+      "name": "posix brace expansion normal nested empty and dollar-brace",
+      "dialect": "posix",
+      "spans": true,
+      "command": "echo a{b,c}d {git,} ${HOME} {a,b}{1,2} a{b,c}d"
+    },
+    {
+      "name": "posix brace expansion over limit stays literal",
+      "dialect": "posix",
+      "command": "echo {a,b}{c,d}{e,f}{g,h}{i,j}{k,l}{m,n}"
+    },
+    {
+      "name": "posix env weird assignment name sanitization",
+      "dialect": "posix",
+      "command": "env -i -u PATH 'A b=1' FOO=2 rm -rf /tmp/x"
+    },
+    {
+      "name": "posix unicode and emoji with spans",
+      "dialect": "posix",
+      "spans": true,
+      "command": "echo \"café\" a😀b > naïve.txt"
+    },
+    {
+      "name": "posix unterminated single quote",
+      "dialect": "posix",
+      "command": "echo 'unterminated"
+    },
+    {
+      "name": "posix unterminated ansi-c quote",
+      "dialect": "posix",
+      "command": "echo $'unterminated"
+    },
+    {
+      "name": "posix tight step budget",
+      "dialect": "posix",
+      "budget": 5,
+      "command": "echo a b c d e f g h"
+    },
+    {
+      "name": "powershell quotes escapes comments and script blocks",
+      "dialect": "powershell",
+      "spans": true,
+      "command": "Write-Output 'it''s' \"a`\"b $x\" <# block #> ; & { git status } # tail\nGet-Item @params @{k=1}"
+    },
+    {
+      "name": "powershell nested subexpressions in double quotes",
+      "dialect": "powershell",
+      "spans": true,
+      "command": "Write-Host \"a $(Write-Output \"b $(git rev-parse HEAD)\")\""
+    },
+    {
+      "name": "powershell single and double here-strings",
+      "dialect": "powershell",
+      "command": "Set-Content a @'\nline 1\n$raw\n'@ ; Set-Content b @\"  \r\nval $(Get-Date)\n\"@"
+    },
+    {
+      "name": "powershell unterminated here-string",
+      "dialect": "powershell",
+      "command": "Write-Output @'\nnever ends"
+    },
+    {
+      "name": "powershell unclear here-string end inside subexpression",
+      "dialect": "powershell",
+      "command": "Write-Output @\"\n$(Write-Output \"\n\"@\")\n\"@"
+    },
+    {
+      "name": "powershell standalone dollar-paren group",
+      "dialect": "powershell",
+      "command": "$(git status) | Out-Null"
+    }
+  ],
+  "wrappers": [
+    {
+      "name": "nested wrappers with env chdir and operands",
+      "words": [
+        "FOO=1",
+        "if",
+        "sudo",
+        "-iu",
+        "root",
+        "-D",
+        "/srv/app",
+        "env",
+        "-i",
+        "BAR+=2",
+        "timeout",
+        "-k",
+        "5",
+        "30",
+        "git",
+        "push"
+      ],
+      "expected": {
+        "at": 14,
+        "env": { "FOO": "1", "BAR": "2" },
+        "wrappers": ["sudo", "env", "timeout"],
+        "chdir": "/srv/app"
+      }
+    },
+    {
+      "name": "env split-string separate and inline",
+      "words": ["env", "-iS", "git push origin main"],
+      "expected": {
+        "at": 3,
+        "env": {},
+        "wrappers": ["env"],
+        "split": "git push origin main"
+      }
+    },
+    {
+      "name": "env long split-string with equals and trailing args",
+      "words": ["env", "--split-string=git push", "origin", "main"],
+      "expected": {
+        "at": 4,
+        "env": {},
+        "wrappers": ["env"],
+        "split": "git push origin main"
+      }
+    },
+    {
+      "name": "windows path exe wrapper and long chdir",
+      "words": ["C:\\Windows\\System32\\WSL.EXE", "--cd=/srv/repo", "--", "git", "status"],
+      "expected": {
+        "at": 3,
+        "env": {},
+        "wrappers": ["wsl"],
+        "chdir": "/srv/repo"
+      }
+    },
+    {
+      "name": "flock and npx with value flags and operands",
+      "words": ["flock", "-w", "5", "lockfile", "npx", "-p", "pkg", "cmd", "arg"],
+      "expected": {
+        "at": 7,
+        "env": {},
+        "wrappers": ["flock", "npx"]
+      }
+    }
+  ]
+}
