@@ -16,9 +16,12 @@ on:
       - "rust-toolchain.toml"
       - "test/fixtures/store-dir.json"
       - "test/fixtures/hook-prefilter.json"
+      - "test/fixtures/shell-words.json"
+      - "test/workit-core/hooks/shell-oracle.allowlist.json"
       - "packages/workit-core/src/core/workit-paths.mjs"
       - "packages/workit-core/src/hooks/ytrack-word.ts"
       - "packages/workit-core/src/hooks/deadline-class.ts"
+      - "packages/workit-core/src/hooks/shell-words.ts"
       - ".github/workflows/rust.yml"
   pull_request:
     branches: [main]
@@ -59,7 +62,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           # Keep aligned with push.paths above (#1254).
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter)\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class)\.ts)|\.github/workflows/rust\.yml)$)'
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true
@@ -135,6 +138,12 @@ jobs:
         if: matrix.name == 'linux-x64'
         run: cargo fmt --check
 
+      - name: Wasm check
+        if: matrix.name == 'linux-x64'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check --locked --target wasm32-unknown-unknown -p wk-core
+
       - name: Clippy
         run: cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings
 
@@ -172,12 +181,16 @@ jobs:
             printf '{"hook_event_name":"PreToolUse","session_id":"ci","cwd":".","tool_name":"Bash","tool_input":{"command":"ls -la"}}\n' \
               | "$BINARY" hook run --check-only --json
           }
+          hook_words() {
+            printf 'git status | grep modified > out.txt\n' | "$BINARY" hook words --spans
+          }
           mkdir -p "$RUNNER_TEMP/probe"
           {
             report "version" "$BINARY" --version
             report "doctor" "$BINARY" doctor
             report "hook prefilter" prefilter
             report "hook run" hook_run
+            report "hook words" hook_words
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'
