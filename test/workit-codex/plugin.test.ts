@@ -34,7 +34,7 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
   // PreToolUse matches mutating tools only (never "*", which would spawn Node on every read-only tool).
   expect(hooks.hooks.PreToolUse).toEqual([
     {
-      matcher: "Bash|apply_patch|Edit|Write",
+      matcher: "Bash|unified-exec|apply_patch|Edit|Write",
       hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
     },
   ]);

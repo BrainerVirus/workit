@@ -302,22 +302,30 @@ test("Given `workit check -- git checkout -b x`, When the hook runs, Then branch
   expect(opencode(root, "workit check -- git checkout -b x").effect).toBe("deny");
 });
 
-test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plain or backticked), When the hook runs on any host, Then heavy_command never triggers", () => {
+test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plain, single-quoted, or escaped backticks), When the hook runs on any host, Then heavy_command never triggers; command substitutions and chained heavy commands stay gated", () => {
   const root = repo();
   for (const command of [
     'workit ledger verdict --branch feature/x --result verified --how "ran pytest and playwright"',
-    'workit ledger verdict --branch feature/x --result verified --how "ran `pytest` and `playwright test`"',
-    'workit --cwd /tmp ledger verdict --result verified --how "ran `bun test` and `npm run build`"',
+    "workit ledger verdict --branch feature/x --result verified --how 'ran `pytest` and `playwright test`'",
+    'workit --cwd /tmp ledger verdict --result verified --how "ran \\`bun test\\` and \\`npm run build\\`"',
   ]) {
     expect(claude(root, command)?.permissionDecision, command).toBeUndefined();
-    expect(claude(root, command)?.updatedInput, command).toBeUndefined();
+    expect(claude(root, command)?.updatedInput?.command ?? "", command).not.toContain(
+      "workit check --heavy",
+    );
     expect(codex(root, command).permissionDecision, command).toBeUndefined();
     expect(opencode(root, command).effect, command).toBe("allow");
   }
-  // A chained heavy command before `workit ledger` is still caught.
-  expect(codex(root, 'pytest && workit ledger verdict --how "ran pytest"').permissionDecision).toBe(
-    "deny",
-  );
+  // Real command substitutions and chained heavy commands are still caught.
+  for (const command of [
+    'workit ledger verdict --how "$(pytest)"',
+    'workit ledger verdict --how "ran `pytest`"',
+    'workit ledger verdict --how "ok" && pytest',
+    'pytest && workit ledger verdict --how "ran pytest"',
+  ]) {
+    expect(codex(root, command).permissionDecision, command).toBe("deny");
+    expect(claude(root, command)?.permissionDecision, command).toBe("deny");
+  }
 });
 
 test("Given another live session owns the checkout, When a write runs inside the wrapper, Then the live-session guard denies it", () => {

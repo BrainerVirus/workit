@@ -206,7 +206,18 @@ export const editReaches = (file: string, cwd: string): boolean =>
 export const hasYouTrackConfig = (env: NodeJS.ProcessEnv = process.env): boolean => {
   try {
     if (env.WORKIT_YOUTRACK_CONFIG && existsSync(env.WORKIT_YOUTRACK_CONFIG)) return true;
-    for (const dir of [configDir(env), configDir({})]) {
+    let account: string | null = null;
+    try {
+      account = os.userInfo().homedir;
+    } catch {
+      // No account record: check env and default config dirs only.
+    }
+    const dirs = [
+      configDir(env),
+      configDir({}),
+      ...(account ? [configDir({ HOME: account, USERPROFILE: account })] : []),
+    ];
+    for (const dir of new Set(dirs)) {
       if (existsSync(path.join(dir, "youtrack.json"))) return true;
       const ws = path.join(dir, "workspaces.json");
       if (existsSync(ws) && /"youtrack"/i.test(readFileSync(ws, "utf8"))) return true;

@@ -412,13 +412,16 @@ function serverBuiltIn(words: string[], depth = 0): string | null {
 
 /**
  * Whether `command` is a single top-level `workit ledger …` invocation (no
- * chained commands). Prose arguments like `--how "ran pytest and playwright"`
- * or backticked tool names inside `--how` never run heavy commands.
+ * chained commands and no shell command substitutions). Plain or single-quoted
+ * prose arguments like `--how "ran pytest and playwright"` or
+ * `--how 'ran \`pytest\`'` never run heavy commands, whereas `$(pytest)` or
+ * unescaped double-quoted backticks still execute and stay gated.
  */
 export function isWorkitLedgerCall(command: string, dialect: ShellDialect = "posix"): boolean {
   try {
     const segments = segmentsOf(command, dialect);
-    if (segments.length !== 1 || segments[0].group || segments[0].pipe) return false;
+    if (segments.length !== 1 || segments[0].group || segments[0].pipe || segments[0].subs?.length)
+      return false;
     const { words } = segments[0];
     const { at } = unwrap(words);
     const inner = words.slice(at);

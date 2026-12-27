@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { grantsDir } from "../autonomy";
 import { resolveConfigDir } from "../core/config";
+import { configDir as workitConfigDir } from "../core/workit-paths.mjs";
 import { resolveWorkspaceFrom } from "../core/workspaces";
 import type { HookDecision } from "./protocol";
 import type { ShellDialect } from "./shell-words";
@@ -55,7 +56,12 @@ export const isYouTrackConfigured = (
   try {
     const explicit = env.WORKIT_YOUTRACK_CONFIG?.trim();
     if (explicit && existsSync(explicit)) return true;
-    const cfgDir = resolveConfigDir();
+    const cfgDir =
+      env === process.env
+        ? resolveConfigDir()
+        : env.WORKIT_CONFIG?.trim()
+          ? path.dirname(path.resolve(env.WORKIT_CONFIG.trim()))
+          : workitConfigDir(env);
     if (existsSync(path.join(cfgDir, "youtrack.json"))) return true;
     if (hasWorkspaceYouTrack(cwd, cfgDir)) return true;
     const accountDir = grantsDir();
@@ -94,7 +100,10 @@ export async function preloadYtrackGate(
   const obj = raw as Record<string, unknown>;
   const event = obj.hook_event_name ?? obj.hookEventName;
   if (event !== "PreToolUse") return;
-  const cwd = typeof obj.cwd === "string" ? obj.cwd : "";
+  const firstWorkspace = Array.isArray(obj.workspacePaths)
+    ? obj.workspacePaths.find((item): item is string => typeof item === "string" && item.length > 0)
+    : undefined;
+  const cwd = typeof obj.cwd === "string" && obj.cwd ? obj.cwd : (firstWorkspace ?? "");
   if (!cwd) return;
   const toolInput =
     (obj.tool_input as Record<string, unknown> | undefined) ??
