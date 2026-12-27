@@ -346,8 +346,26 @@ pub fn denied_unjudged(kind: CallKind, text: &str, agent_type: Option<&str>) -> 
 }
 
 #[must_use]
+pub fn normalize_guarded_slashes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_slash = false;
+    for ch in text.chars() {
+        if ch == '\\' || ch == '/' {
+            if !prev_slash {
+                out.push('/');
+                prev_slash = true;
+            }
+        } else {
+            out.push(ch.to_ascii_lowercase());
+            prev_slash = false;
+        }
+    }
+    out
+}
+
+#[must_use]
 pub fn mentions_guarded_text(text: &str) -> bool {
-    let flat = text.replace('\\', "/").to_ascii_lowercase();
+    let flat = normalize_guarded_slashes(text);
     let bare = strip_quotes_and_backslashes(text).to_ascii_lowercase();
     [flat.as_str(), bare.as_str()].into_iter().any(|all| {
         all.contains("issued")
@@ -1340,5 +1358,11 @@ mod tests {
             classify_post_tool_shell(HostKind::ClaudeCode, "workit approve req-1"),
             PreFilterDecision::NeedsRuntime("workit_approve")
         );
+    }
+
+    #[test]
+    fn given_json_escaped_windows_guarded_path_when_checked_then_mentions_guarded_text_matches() {
+        let json = r#"{"command":"type C:\\Users\\dev\\.config\\workit\\policy.json"}"#;
+        assert!(mentions_guarded_text(json));
     }
 }

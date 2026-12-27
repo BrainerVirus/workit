@@ -394,19 +394,23 @@ pub fn stale_unannounced(
 /// last two path segments), matching `mentionsGuarded` in `workit-hook.mjs` and
 /// `guarded` in `codex/hooks/launcher.ts`.
 pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
-    let flat = text.replace('\\', "/").to_ascii_lowercase();
+    let flat = wk_core::hook::prefilter::normalize_guarded_slashes(text);
     let bare: String = text
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect::<String>()
         .to_ascii_lowercase();
-    let needles: Vec<String> = std::iter::once(&dirs.state)
-        .chain(dirs.configs.iter())
+    let needles: Vec<String> = [dirs.state.as_path(), dirs.state_canon.as_path()]
+        .into_iter()
+        .chain(dirs.configs.iter().map(PathBuf::as_path))
+        .chain(dirs.configs_canon.iter().map(PathBuf::as_path))
         .flat_map(|dir| {
-            let full = dir
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase();
+            let raw = dir.to_string_lossy();
+            let stripped = raw
+                .strip_prefix(r"\\?\")
+                .or_else(|| raw.strip_prefix("//?/"))
+                .unwrap_or(&raw);
+            let full = wk_core::hook::prefilter::normalize_guarded_slashes(stripped);
             let trimmed = full.trim_end_matches('/');
             let mut parts = trimmed.rsplit('/');
             let last = parts.next().unwrap_or("");
@@ -723,4 +727,25 @@ fn parse_semver_prefix(text: &str) -> Option<(u64, u64, u64)> {
     let digits: String = patch_raw.chars().take_while(char::is_ascii_digit).collect();
     let patch = digits.parse().ok()?;
     Some((major, minor, patch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_json_escaped_windows_custom_state_dir_when_checked_then_mentions_guarded_dirs_matches()
+    {
+        let dirs = HookDirs {
+            state: PathBuf::from(r"D:\a\_temp\workit-hook-run\state"),
+            config: PathBuf::from(r"D:\a\_temp\workit-hook-run\config"),
+            configs: vec![PathBuf::from(r"D:\a\_temp\workit-hook-run\config")],
+            home: PathBuf::from(r"D:\a\_temp\workit-hook-run\home"),
+            state_canon: PathBuf::from(r"\\?\d:\a\_temp\workit-hook-run\state"),
+            configs_canon: vec![PathBuf::from(r"\\?\d:\a\_temp\workit-hook-run\config")],
+        };
+        let serialized =
+            r#"{"command":"cd D:\\a\\_temp\\workit-hook-run\\state && echo x > verdicts/forged"}"#;
+        assert!(mentions_guarded_dirs(serialized, &dirs));
+    }
 }
