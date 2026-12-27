@@ -45,7 +45,15 @@ import { findSubcommand, findVerb } from "./registry";
 import { ensureImplicitTask } from "./implicit-task";
 import { emit, fail, ok, type Io } from "../output";
 import { success, type ForgeResult } from "@workit-dev/core/src/forge/types";
-import { connect, forgeFail, parseFlags, pushIdentity, readAllStdin, usage } from "./forge-common";
+import {
+  connect,
+  forgeFail,
+  parseFlags,
+  pushAuth,
+  pushIdentity,
+  readAllStdin,
+  usage,
+} from "./forge-common";
 import { rebase } from "./git-rebase";
 import { merge } from "./git-merge";
 import { hold } from "./git-hold";
@@ -479,6 +487,7 @@ async function push(
     );
   const live = liveHold(io.cwd, plan.data.branch);
   const held = live.ok && live.value !== null;
+  const auth = plan.data.local ? null : pushAuth(io, plan.data.branch);
   const result = executePush(io.cwd, plan.data, {
     forceWithLease: flags.booleans.has("force-with-lease"),
     overwriteUnintegrated: flags.booleans.has("overwrite-unintegrated"),
@@ -486,6 +495,7 @@ async function push(
     setUpstream: flags.booleans.has("set-upstream"),
     actor: actorFromEnv(io.env),
     ...(checked ? { identity: { ...checked } } : {}),
+    ...(auth ? { auth } : {}),
   });
   if (!result.ok)
     return forgeFail(io, result, {
@@ -569,10 +579,13 @@ async function releasePush(names: string[], io: Io, options: PushOptions): Promi
         data: { reason: pushGrant.reason },
       }),
     );
+  const authBranch = options.remote?.branch ?? firstBranch ?? plan.data.refs[0].name;
+  const auth = plan.data.local ? null : pushAuth(io, authBranch);
   const result = executeReleasePush(io.cwd, plan.data, {
     actor: actorFromEnv(io.env),
     grant: release.source,
     ...(checked ? { identity: { ...checked } } : {}),
+    ...(auth ? { auth } : {}),
   });
   if (!result.ok) return forgeFail(io, result);
   const published = publishTagReleases(io, tagNotes, plan.data.local);

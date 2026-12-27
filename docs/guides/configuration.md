@@ -932,8 +932,11 @@ write hook denies it, naming the owning session, its host and how long ago
 it was last active. Writes under `.git` count too.
 
 - **What stays allowed:** read-only commands (`git status`, `log`, `diff`,
-  `cat`), `git worktree add`, `--help`, `-h` and dry runs (`--dry-run`, and
-  `-n` for `add`, `clean`, `rm` and `mv`; `git commit -n` still commits).
+  `cat`), `git worktree add`, `workit fanout worktree create`, Workit's
+  per-clone working folders (`.git/workit/{notes,handoffs,plans,retros}`,
+  `workit dir notes|handoffs`) and `.workit-scratch/` (ledger, store and config
+  guards still apply), `--help`, `-h` and dry runs (`--dry-run`, and `-n` for
+  `add`, `clean`, `rm` and `mv`; `git commit -n` still commits).
 - **Where a command runs:** the guard judges the directory each command
   actually runs in: `cd` and `pushd` earlier in the line, `( … )` groups,
   `git -C`, and git run through `bash -c`, `$(…)`, `env`, `eval`, `xargs`,
@@ -946,7 +949,9 @@ it was last active. Writes under `.git` count too.
 - **Each checkout is separate**, so worktrees of one repository each have
   their own owner. Work in a worktree of your own to work next to a live
   session.
-- **A marker expires** when the owning process has exited (a reused pid with
+- **A marker expires** immediately when the host reports the session stopped,
+  idle or deleted (so shared-PID hosts such as OpenCode and Antigravity release
+  checkouts at once), when the owning process has exited (a reused pid with
   another start time counts as exited), or 15 minutes after its last write.
   The owner rewrites it at most every 30 seconds. Two sessions that claim a
   free checkout at the same instant race: the last write wins, and the other

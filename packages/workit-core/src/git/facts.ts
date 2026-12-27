@@ -81,6 +81,32 @@ export function forgetGitDirs(): void {
   cache.clear();
 }
 
+/**
+ * The source checkout of a linked worktree: the parent of `--git-common-dir`
+ * (`<source>/.git`) when `cwd` is a linked worktree (`gitDir !== commonDir`).
+ * Returns null outside git, in the main checkout itself, or in a bare-repo
+ * layout where `--git-common-dir` is not `.git` and has no parent checkout (#1168).
+ */
+export function sourceCheckoutOf(cwd: string): string | null {
+  const dirs = gitDirs(cwd);
+  if (!dirs) return null;
+  const gitDir = realOrNull(dirs.gitDir) ?? path.resolve(dirs.gitDir);
+  const commonDir = realOrNull(dirs.commonDir) ?? path.resolve(dirs.commonDir);
+  if (gitDir === commonDir) return null;
+  if (path.basename(commonDir) !== ".git") return null;
+  const source = path.dirname(commonDir);
+  return fs.existsSync(source) ? source : null;
+}
+
+/**
+ * Directory to run folder-sensitive forge and auth commands in: the source
+ * checkout for a linked worktree, or `cwd` itself (including main checkouts
+ * and bare-repository layouts where no parent checkout exists) (#1168).
+ */
+export function forgeCwdOf(cwd: string): string {
+  return sourceCheckoutOf(cwd) ?? cwd;
+}
+
 // One read per call, never across calls: the origin URL can be changed by the
 // user between two workit calls, but one verdict gate asked git for it twice
 // (the provider in vcs-config, the verdict mirror's identity in the ledger).

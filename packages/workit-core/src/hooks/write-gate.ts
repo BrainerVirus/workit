@@ -14,6 +14,8 @@ import { grantsDir } from "../autonomy";
 import { resolveConfigDir } from "../core/config";
 import { SEAL_FILE } from "../core/grant-seal";
 import { resolveStateDir } from "../core/logger";
+import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
+import { workitDir } from "../core/workit-paths.mjs";
 import { workspaceLiveSessionGuard } from "../core/workspaces";
 import { appendHookObserved } from "../ledger";
 import type { HookDecision } from "./protocol";
@@ -792,6 +794,60 @@ const mktempPath = (value: string, dir: string | undefined): string | null => {
   return path.resolve(dir ?? from, from, name);
 };
 
+const SAFE_WORKIT_DIR_KINDS = new Set([
+  "notes",
+  "handoffs",
+  "plans",
+  "retros",
+  "state",
+  "cache",
+  "runtime",
+]);
+
+/**
+ * The path `$(workit dir <kind>)` or `` `workit dir <kind>` `` prints (read-only,
+ * never creating directories), for Workit's non-privileged working directories
+ * (`notes|handoffs|plans|retros|state|cache|runtime`); null for anything else.
+ */
+const resolveWorkitDirSub = (expr: string, dir: string | undefined): string | null => {
+  const match = /^(?:\$\(\s*([^()`$]+?)\s*\)|`\s*([^()`$]+?)\s*`)$/.exec(expr.trim());
+  const inner = (match?.[1] ?? match?.[2])?.trim();
+  if (!inner) return null;
+  const rawWords = inner
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.replace(/^(["'])(.*)\1$/, "$2"));
+  if (rawWords[0] !== "workit") return null;
+  let cwdArg: string | null = null;
+  const positional: string[] = [];
+  for (let index = 1; index < rawWords.length; index++) {
+    const word = rawWords[index];
+    if (word === "--cwd") cwdArg = rawWords[++index] ?? null;
+    else if (word.startsWith("--cwd=")) cwdArg = word.slice("--cwd=".length);
+    else if (!word.startsWith("-")) positional.push(word);
+  }
+  if (positional.length !== 2 || positional[0] !== "dir") return null;
+  const kind = positional[1];
+  if (!SAFE_WORKIT_DIR_KINDS.has(kind)) return null;
+  if (isRepoDirKind(kind)) {
+    const base = cwdArg ? homeExpanded(cwdArg) : dir;
+    if (!base) return null;
+    const runDir = path.isAbsolute(base) ? base : dir ? path.resolve(dir, base) : null;
+    if (!runDir) return null;
+    const resolved = repoDirPath(kind, runDir);
+    return resolved instanceof Error ? null : resolved;
+  }
+  return workitDir(kind as "state" | "cache" | "runtime");
+};
+
+const WORKIT_DIR_SUB = /\$\(\s*workit\b[^()`$]*\)|`\s*workit\b[^()`$]*`/g;
+
+/** Expand inline `$(workit dir <kind>)` / `` `workit dir <kind>` `` inside a path word. */
+const expandWorkitDir = (text: string, dir: string | undefined): string =>
+  text.includes("workit")
+    ? text.replace(WORKIT_DIR_SUB, (whole) => resolveWorkitDirSub(whole, dir) ?? whole)
+    : text;
+
 /** A leading `~`, `$HOME` or `${HOME}` the shell would expand. */
 const homeExpanded = (file: string): string => {
   const match = /^(?:~|\$HOME|\$\{HOME\})(?=[\\/]|$)/.exec(file);
@@ -831,7 +887,7 @@ const segmentTargets = (
     loops: Map<string, string[]>;
   }> = [];
   const atAll = (file: string, base: string | undefined = dir): string[] =>
-    expansions(file, vars, loops).flatMap((text) => {
+    expansions(expandWorkitDir(file, base), vars, loops).flatMap((text) => {
       const home = homeExpanded(text);
       if (path.isAbsolute(home)) return [home];
       return base === undefined ? [] : [resolvedUnder(base, home)];
@@ -874,6 +930,8 @@ const segmentTargets = (
   const assigned = (value: string): string | null => {
     const made = mktempPath(value, dir);
     if (made !== null) return made;
+    const workitPath = resolveWorkitDirSub(value, dir);
+    if (workitPath !== null) return workitPath;
     // `$(pwd)` prints the directory it runs in, when Workit knows it.
     if (/^(?:\$\(\s*pwd\s*\)|`pwd`)$/.test(value) && !redefined) return dir ?? null;
     const all = expansions(value, vars, loops).map(homeExpanded);
@@ -1102,13 +1160,20 @@ const liveDeny = ({ marker, checkout, ageMs, file }: LiveConflict): HookDecision
   };
 };
 
-/** One target per directory. */
+/**
+ * One target per directory, except paths inside `.git` or `.workit-scratch`
+ * which stay distinct so an exempt target (e.g. `mkdir -p .workit-scratch`)
+ * never shadows a non-exempt sibling edit in the same directory (#1169).
+ */
 const guarded = (targets: readonly string[]): string[] => {
   const seen = new Set<string>();
   return targets.filter((target) => {
-    const dir = path.dirname(target);
-    if (seen.has(dir)) return false;
-    seen.add(dir);
+    const distinct =
+      path.basename(target) === ".workit-scratch" ||
+      /(?:^|[\\/])(?:\.git|\.workit-scratch)(?:[\\/]|$)/.test(target);
+    const key = distinct ? target : path.dirname(target);
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 };

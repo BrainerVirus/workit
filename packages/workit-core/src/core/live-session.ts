@@ -49,6 +49,8 @@ export type LiveMarker = {
   machine: string;
   checkout: string;
   heartbeatAt: string;
+  /** Set when the host reported the session stopped, idle or deleted (#1169). */
+  endedAt?: string;
 };
 
 export type LiveDeps = {
@@ -136,12 +138,18 @@ const sessionSafe = (value: string): string => value.replace(/[^A-Za-z0-9_.:@/+-
 
 /** The owner a hook acts for, or null without a session id (never refused, never recorded). */
 export const liveOwner = (
-  input: { host: string; session: { id: string; parentId: string | null } },
+  input: {
+    host: string;
+    session: { id: string; parentId: string | null; agentId?: string | null };
+  },
   transport: string,
 ): LiveOwner | null => {
-  const session = input.session.id?.trim();
+  const rawId = input.session.id?.trim();
+  const rawAgent = input.session.agentId?.trim();
+  const session = rawAgent || rawId;
   if (!session) return null;
   const leads = new Set([leadOf(sessionSafe(session))]);
+  if (rawId) leads.add(leadOf(sessionSafe(rawId)));
   if (input.session.parentId) leads.add(leadOf(sessionSafe(input.session.parentId)));
   return {
     host: input.host,
@@ -149,6 +157,51 @@ export const liveOwner = (
     leads: [...leads],
     pid: () => hostPid(transport),
   };
+};
+
+/** Resolve existing ancestor symlinks and normalize `..` without throwing on missing tails. */
+const canonicalTarget = (target: string): string => {
+  let dir = path.resolve(target);
+  const tail: string[] = [];
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) {
+    tail.unshift(path.basename(dir));
+    dir = path.dirname(dir);
+  }
+  try {
+    dir = fs.realpathSync.native(dir);
+  } catch {
+    // keep resolved spelling
+  }
+  return tail.length ? path.join(dir, ...tail) : dir;
+};
+
+const PER_CLONE_WORK_DIR = /[\\/]workit[\\/](?:notes|handoffs|plans|retros)(?=[\\/]|$)/g;
+
+/**
+ * Paths under Workit's per-clone working folders (`<git-common-dir>/workit/`
+ * `notes`, `handoffs`, `plans`, `retros`) or the checkout-root `.workit-scratch`
+ * directory never collide with another session's working-tree edits and are
+ * exempt from the live-session guard (#1169). Ledger, store and config guards
+ * remain enforced elsewhere.
+ */
+export const isLiveGuardExempt = (target: string, checkout?: string | null): boolean => {
+  const resolved = canonicalTarget(target);
+  for (const { index } of resolved.matchAll(PER_CLONE_WORK_DIR)) {
+    const gitDir = resolved.slice(0, index);
+    if (
+      /(?:^|[\\/])\.git$/u.test(gitDir) ||
+      (fs.existsSync(path.join(gitDir, "HEAD")) && fs.existsSync(path.join(gitDir, "objects")))
+    )
+      return true;
+  }
+  if (checkout) {
+    const scratch = path.join(canonicalTarget(checkout), ".workit-scratch");
+    const fold = (value: string) =>
+      process.platform === "darwin" || process.platform === "win32" ? value.toLowerCase() : value;
+    const rel = path.relative(fold(scratch), fold(resolved));
+    if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) return true;
+  }
+  return false;
 };
 
 /** The checkout (worktree top level) holding `target`; null outside git. */
@@ -218,6 +271,9 @@ const readMarker = (file: string): LiveMarker | null => {
       machine: typeof value.machine === "string" ? value.machine : "",
       checkout: typeof value.checkout === "string" ? value.checkout : "",
       heartbeatAt: value.heartbeatAt,
+      ...(typeof value.endedAt === "string" && !Number.isNaN(Date.parse(value.endedAt))
+        ? { endedAt: value.endedAt }
+        : {}),
     };
   } catch {
     return null;
@@ -228,10 +284,12 @@ const ageOf = (marker: LiveMarker, now: Date): number =>
   now.getTime() - Date.parse(marker.heartbeatAt);
 
 /**
- * Whether the marker's owner still counts: a fresh heartbeat and, on this
- * machine, a running process that is still the one recorded (same start time).
+ * Whether the marker's owner still counts: not ended by a host stop/idle/delete
+ * event, a fresh heartbeat, and on this machine a running process that is still
+ * the one recorded (same start time).
  */
 const isLive = (marker: LiveMarker, deps: LiveDeps): boolean => {
+  if (marker.endedAt) return false;
   const age = ageOf(marker, deps.now ?? new Date());
   if (age > (deps.ttlMs ?? LIVE_SESSION_TTL_MS)) return false;
   if (marker.machine !== (deps.machine ?? os.hostname()) || marker.pid === null) return true;
@@ -303,7 +361,7 @@ export const liveConflict = (
 ): LiveConflict | null => {
   try {
     const checkout = checkoutOf(target);
-    if (!checkout) return null;
+    if (!checkout || isLiveGuardExempt(target, checkout)) return null;
     const file = markerFile(checkout);
     const marker = readMarker(file);
     // Ids first: the owner's own marker never costs a process-table read.
@@ -317,7 +375,7 @@ export const liveConflict = (
 
 /**
  * Record `owner` as the live session of `target`'s checkout (a fresh
- * heartbeat), unless another live session owns it; one's own marker is
+ * heartbeat), unless another live session owns it; one's own active marker is
  * rewritten at most every 30 s. Two sessions claiming a free checkout at
  * the same instant race: each writes a temp file and renames it, the last
  * rename wins, and the loser is refused from its next write on. Never throws.
@@ -325,15 +383,16 @@ export const liveConflict = (
 export const claimLiveSession = (target: string, owner: LiveOwner, deps: LiveDeps = {}): void => {
   try {
     const checkout = checkoutOf(target);
-    if (!checkout) return;
+    if (!checkout || isLiveGuardExempt(target, checkout)) return;
     const file = markerFile(checkout);
     const now = deps.now ?? new Date();
     const machine = deps.machine ?? os.hostname();
     const current = readMarker(file);
     if (current) {
       const age = ageOf(current, now);
-      // One's own fresh marker: nothing to read or write.
-      if (sameLead(current, owner) && age >= 0 && age < HEARTBEAT_EVERY_MS) return;
+      // One's own fresh, active marker: nothing to read or write.
+      if (!current.endedAt && sameLead(current, owner) && age >= 0 && age < HEARTBEAT_EVERY_MS)
+        return;
       if (!sameLead(current, owner) && isLive(current, deps) && !sameOwner(current, owner, machine))
         return;
     }
@@ -356,4 +415,42 @@ export const claimLiveSession = (target: string, owner: LiveOwner, deps: LiveDep
   } catch {
     // Fail open: without a marker nobody is refused.
   }
+};
+
+/**
+ * Mark every live-session marker currently owned by `session` as ended
+ * (`endedAt`), so a finished, idle or deleted session releases its checkout(s)
+ * immediately even when other sessions share the same server/host PID (OpenCode,
+ * Antigravity) (#1169). Preserves the marker file for `catch-up-elsewhere` and
+ * browser ownership lookups, never alters another session's marker, and never
+ * throws. Returns the number of markers ended.
+ */
+export const endLiveSession = (
+  session: string | null | undefined,
+  options: { state?: string; now?: Date } = {},
+): number => {
+  const safe = session?.trim() ? sessionSafe(session.trim()) : "";
+  if (!safe) return 0;
+  const dir = path.join(options.state ?? resolveStateDir(), "live-sessions");
+  const endedAt = (options.now ?? new Date()).toISOString();
+  let ended = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith(".json")) continue;
+      const file = path.join(dir, name);
+      const marker = readMarker(file);
+      if (!marker || marker.session !== safe || marker.endedAt) continue;
+      try {
+        const temp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(temp, JSON.stringify({ ...marker, endedAt }));
+        fs.renameSync(temp, file);
+        ended += 1;
+      } catch {
+        // Gone meanwhile or unwritable: fail open.
+      }
+    }
+  } catch {
+    // No live-sessions directory yet, or unreadable: fail open.
+  }
+  return ended;
 };

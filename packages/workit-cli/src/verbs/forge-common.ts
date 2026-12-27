@@ -9,9 +9,11 @@ import {
   checkIdentity,
   checkPushIdentity,
   resolveForge,
+  resolvePushAuth,
   type PushIdentity,
   type ResolvedForge,
 } from "@workit-dev/core/src/forge/resolve";
+import type { GitNetworkAuth } from "@workit-dev/core/src/git/rev";
 import type { ForgeResult } from "@workit-dev/core/src/forge/types";
 import type { NpmRunner } from "@workit-dev/core/src/forge/verify";
 import { vcsConfig } from "@workit-dev/core/src/core/vcs-config";
@@ -235,6 +237,15 @@ export function connect(
 /** The bounded, best-effort identity check before `git push` (core checkPushIdentity). */
 export const pushIdentity = (io: Io, branch: string): ForgeResult<PushIdentity> =>
   checkPushIdentity(io.cwd, {
+    branch,
+    env: io.env,
+    runner: forgeDeps.runner,
+    now: forgeDeps.now,
+  });
+
+/** Per-call HTTPS push credential resolved from workspace or source checkout (#1168). */
+export const pushAuth = (io: Io, branch: string): GitNetworkAuth | null =>
+  resolvePushAuth(io.cwd, {
     branch,
     env: io.env,
     runner: forgeDeps.runner,
