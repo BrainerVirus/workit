@@ -1,7 +1,16 @@
 {
   "id": "cc-ytrack-retry-call",
   "source": "first-try research 2026-11-18 class 11: a raw ytrack time log was retried identically",
-  "repo": { "branch": "feature/x" },
+  "repo": {
+    "branch": "feature/x",
+    "workspaces": [
+      {
+        "name": "work",
+        "glob": "__CWD__/**",
+        "youtrack": { "baseUrl": "https://acme.youtrack.cloud" }
+      }
+    ]
+  },
   "hook": {
     "host": "claude-code",
     "fixture": "pre-tool-use-bash",

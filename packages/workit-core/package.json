@@ -1,6 +1,6 @@
 {
   "name": "@workit-dev/core",
-  "version": "4.3.1",
+  "version": "4.4.1",
   "private": false,
   "description": "The shared core of Workit: task store, ledger, checks, policy and forge logic. Install @workit-dev/cli or a host plugin instead",
   "keywords": [

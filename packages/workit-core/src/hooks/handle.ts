@@ -46,13 +46,8 @@ import {
   rawGitPre,
   settlePendingCommit,
 } from "./raw-git";
-import {
-  promptNudge,
-  recordSkillLoad,
-  shipNudge,
-  skillReadIn,
-  withContextLine,
-} from "./skill-nudge";
+import { withContextLine } from "./prompt-text";
+import { recordSkillLoad, skillReadIn } from "./skill-load";
 import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 import { overviewOnReturn } from "./catch-up-show";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
@@ -93,7 +88,7 @@ import { stopDecision } from "./stop";
 import { endLiveSession, hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
 import { liveTargets, shellGate, writeGate } from "./write-gate";
-import { ytrackGate } from "./ytrack-guard";
+import { runYtrackGate } from "./ytrack-loader";
 import { spoolDenial } from "./deny-spool";
 import { dropAgentStamps, noteAgentStamps } from "../agent-stamp";
 import {
@@ -406,10 +401,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const key = input.session.id ? `${input.host}\0${input.session.id}` : null;
       const offer = event.source === "startup" && (key === null || !offered.has(key));
       if (offer && key !== null) offered.add(key);
-      const advisory = usable(descriptor.events["write.pre"].support)
-        ? null
-        : `Workit cannot gate file writes on ${descriptor.label} (no pre-write hook): before-write requirements (an open product choice, a missing plan) are advisory here, so settle them before editing.`;
-      const addendum = [deps.addendum, advisory].filter(Boolean).join("\n") || null;
+      const addendum = deps.addendum || null;
       const {
         text: recap,
         open,
@@ -455,7 +447,6 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
               .join("\n")
           : turn;
       const decision = [
-        promptNudge(input, event.prompt),
         whenAnswered(() => ruleHere(input)),
         asks,
         overview?.note ?? null,
@@ -502,11 +493,14 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const skillRead = skillReadIn(event.command, event.dialect);
       if (skillRead) recordSkillLoad(input, skillRead, "read");
       const canDeny = usable(descriptor.shellPolicy.deny);
+      // Only a host's own prompt puts an approval ticket on a call (#864).
+      if (canDeny && namesTicket(event.command))
+        return { kind: "deny", reason: TICKET_DENY, unblock: null };
       const policy = canDeny ? shellPolicy(input.cwd, event.command, event.dialect) : NONE;
       if (policy.kind !== "none") return policy;
-      // A raw `ytrack` write asks the user first (#780); Claude Code asks natively.
+      // A raw `ytrack` write asks the user first (#780), only on YouTrack-configured workspaces.
       const ytrack = canDeny
-        ? ytrackGate(
+        ? runYtrackGate(
             input.cwd,
             event.command,
             event.dialect ?? "posix",
@@ -649,10 +643,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         id: input.session.agentId,
       });
       const nudge = canDeny ? rawGitPre(input, event.command, { nudge: nudges }) : NONE;
-      const nudged = withContextLine(
-        withContextLine(nudge, aside),
-        shipNudge(input, event.command),
-      );
+      const nudged = withContextLine(nudge, aside);
       // A deny always wins over the cwd rewrite.
       if (!lease) {
         if (!cwdCommand || nudged.kind === "deny") return nudged;

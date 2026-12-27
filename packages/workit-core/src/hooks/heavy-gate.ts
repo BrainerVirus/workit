@@ -19,7 +19,13 @@
 // this machine's daemon only.
 import { claudeRules, codexRules, opencodeRules, type RuleRead } from "../core/heavy-rules";
 import { lightCommand } from "../check-config";
-import { heavyPlan, serverPlan, workitOnPath, type HeavyPlan } from "../core/heavy";
+import {
+  heavyPlan,
+  isWorkitLedgerCall,
+  serverPlan,
+  workitOnPath,
+  type HeavyPlan,
+} from "../core/heavy";
 import { maybeHeavy } from "../core/heavy-words";
 import { simpleCommand } from "./raw-git";
 import type { HookDecision, HostId } from "./protocol";
@@ -58,10 +64,11 @@ export type GateOptions = {
 export function heavyGate(cwd: string, command: string, options: GateOptions): HeavyPlan {
   const env = options.env ?? process.env;
   try {
+    const dialect = options.dialect ?? "posix";
+    if (isWorkitLedgerCall(command, dialect)) return { kind: "none" };
     // The launchers' cheap word check first: most commands stop here.
     if (env.WORKIT_HEAVY_GATE === "0" || !maybeHeavy(command, cwd, env) || !workitOnPath(env))
       return { kind: "none" };
-    const dialect = options.dialect ?? "posix";
     const single = dialect === "posix" ? simpleCommand(command, dialect, 0, true) : null;
     if (single && lightCommand(single, cwd)) return { kind: "none" };
     const plan = {

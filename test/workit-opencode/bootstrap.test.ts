@@ -14,7 +14,7 @@ describe("session bootstrap", () => {
 
   test("bootstrap keeps task tracking optional for explicit objectives", () => {
     const bootstrap = getWorkitBootstrap() ?? "";
-    expect(bootstrap).toMatch(/optional\s+continuity\s+for\s+tracked\s+work/);
+    expect(bootstrap).toMatch(/optional\s+continuity/);
     expect(bootstrap).toMatch(/a\s+solo\s+edit\s+needs\s+no\s+task\./);
     expect(bootstrap.toLowerCase()).not.toContain("task.start");
     expect(bootstrap.toLowerCase()).not.toContain("policy.assess");

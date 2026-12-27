@@ -601,12 +601,12 @@ for (const { name, adapter, file } of [
       return asks(cwd).open.filter(({ session: own }) => own === id).length;
     };
     for (const source of ["resume", "compact"])
-      expect(start("before", source), source).toContain("repeating all that is still open");
+      expect(start("before", source), source).toContain("repeating all still open");
     expect(turn("before")).toBe(1);
     for (const source of ["startup", "resume", "compact"]) {
       const text = start("now", source);
       expect(text, source).toContain("Workit keeps it");
-      expect(text, source).not.toContain("repeating all that is still open");
+      expect(text, source).not.toContain("repeating all still open");
     }
     expect(turn("now")).toBe(2);
   });
@@ -634,7 +634,7 @@ test("Given a session that says items once, When its directory moves to where Wo
     expect(prompt(none)).not.toContain("**Needs you**");
     // In git the start of a session makes a store: from then on its items are kept there too.
     const text = start(none, "compact");
-    expect(text).toContain(none === bare ? "Workit keeps it" : "repeating all that is still open");
+    expect(text).toContain(none === bare ? "Workit keeps it" : "repeating all still open");
     const back = none === bare ? none : kept;
     say("stop", none, { last_assistant_message: list(`${TABS} ${none}`) });
     const before = asks(back).open.length;

@@ -1,18 +1,10 @@
-// The before-write gate (S17). With no writer lease, a branch task's unmet
-// before-write requirements (an open product choice, a missing plan) deny
-// working-tree edits where the host has a pre-write hook, naming the exact
-// unblock. History moves (commit, merge, rebase, stash pop) are not edits.
-// Reads only the task index, one task snapshot and the ledger; never
-// migrates, never captures a candidate, and fails open on any state error.
+// The write gates: the registry guard (issued-session state, approvals, grants
+// and Workit ledgers) and the live-session guard (#274).
 import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileSignature, TaskReader } from "../core/task-read";
-import { latestJudgment, writeBlockers, type WriteBlocker } from "../core/policy/derive";
-import { applicableDecision } from "../core/task-evaluation";
 import {
   claimLiveSession,
-  isLiveGuardExempt,
   liveConflict,
   type LiveConflict,
   type LiveDeps,
@@ -25,7 +17,7 @@ import { resolveStateDir } from "../core/logger";
 import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
 import { workitDir } from "../core/workit-paths.mjs";
 import { workspaceLiveSessionGuard } from "../core/workspaces";
-import { appendHookObserved, ledgerPath } from "../ledger";
+import { appendHookObserved } from "../ledger";
 import type { HookDecision } from "./protocol";
 import {
   inWorkitWorkspace,
@@ -41,8 +33,6 @@ import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
 import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
-
-const CASE_INSENSITIVE = process.platform === "darwin" || process.platform === "win32";
 
 /**
  * Where the symlink `file` points: a relative target against the real path of
@@ -89,28 +79,6 @@ const canonical = (file: string, dangling = true): string => {
       }
     }
   }
-};
-
-/**
- * Writes the gate never blocks: files outside the checkout (e.g. /tmp),
- * Markdown (*.md, *.mdx), the top-level `docs/` tree, any `plans/` directory,
- * and the plan files the task's judgment cites.
- */
-const exempt = (cwd: string, root: string, file: string, plans: ReadonlySet<string>): boolean => {
-  const target = canonical(path.resolve(cwd, file), false);
-  if (isLiveGuardExempt(target, root)) return true;
-  const fold = (value: string) => (CASE_INSENSITIVE ? value.toLowerCase() : value);
-  // As before #837: a dangling symlink names the file in the checkout, not where it points.
-  const relative = path.relative(fold(canonical(root, false)), fold(target));
-  if (relative.startsWith("..") || path.isAbsolute(relative)) return true;
-  const posix = relative.split(path.sep).join("/");
-  const segments = posix.split("/");
-  return (
-    /\.mdx?$/i.test(posix) ||
-    segments[0] === "docs" ||
-    segments.includes("plans") ||
-    [...plans].some((plan) => fold(plan) === posix)
-  );
 };
 
 const PREFIXES = new Set(["sudo", "command", "env", "nohup", "time", "exec", "xargs", "busybox"]);
@@ -444,61 +412,6 @@ export const writesOf = (
     known.push(...(edits ?? []));
   }
   return { known, unknown };
-};
-
-type Gate = { blockers: WriteBlocker[]; root: string; plans: Set<string> };
-type Cached = Gate & { key: string; planKey: string };
-const cache = new Map<string, Cached>();
-
-const planKeyOf = (root: string, plans: Iterable<string>) =>
-  [...plans].map((file) => fileSignature(path.resolve(root, file)) ?? "-").join("\0");
-
-/** Unmet, unwaived before-write requirements of the checkout branch's open task. */
-const gateFor = (cwd: string): Gate | null => {
-  const store = new TaskReader(cwd);
-  const listed = store.listTaskIndex();
-  if (!listed.ok) return null;
-  const key = store.currentKey();
-  if (!key.ok) return null;
-  const entry = listed.data
-    .filter((item) => item.key === key.data.key && item.status !== "closed")
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
-  if (!entry) return { blockers: [], root: store.root, plans: new Set() };
-  const ledger = ledgerPath(store.root);
-  const cacheKey = `${entry.id}\0${entry.revision}\0${(ledger.ok && fileSignature(ledger.value)) || "-"}`;
-  const hit = cache.get(store.root);
-  // A cited plan created or edited since changes the answer (long-lived hosts).
-  if (hit && hit.key === cacheKey && hit.planKey === planKeyOf(store.root, hit.plans)) return hit;
-  const task = store.readTask(entry.id);
-  if (!task.ok) return null;
-  const workspace = store.readWorkspace();
-  const plans = new Set(
-    (latestJudgment(task.data)?.refs ?? []).flatMap((ref) =>
-      ref.kind === "file" ? [ref.path] : [],
-    ),
-  );
-  // An approved limitation clears a waivable requirement, as at close.
-  const blockers = writeBlockers(task.data, store.root).filter((blocker) => {
-    const requirement = task.data.policy?.requirements.find(
-      (item) => item.ruleId === blocker.ruleId && item.before === "write",
-    );
-    return !(
-      requirement?.acceptanceAllowed &&
-      workspace.ok &&
-      workspace.data &&
-      applicableDecision(task.data, workspace.data, requirement, store.root).length > 0
-    );
-  });
-  const gate: Cached = {
-    blockers,
-    root: store.root,
-    plans,
-    key: cacheKey,
-    planKey: planKeyOf(store.root, plans),
-  };
-  cache.set(store.root, gate);
-  if (cache.size > 32) cache.delete(cache.keys().next().value!);
-  return gate;
 };
 
 // --- the live-session guard (#274) ------------------------------------------
@@ -1325,14 +1238,15 @@ const configDirs = (): string[] => [resolveConfigDir(), grantsDir()];
 const STORE_DB = /^store\.db(?:-wal|-shm|-journal)?$/;
 
 /**
- * Whether `file` is in a repository ledger, `<git common dir>/workit/ledger`,
- * or is its `workit/store.db*`: under a dir named `.git`, or one holding HEAD
- * and objects (a bare repository, `--separate-git-dir`). Every `workit/ledger`
- * in the path counts.
+ * Whether `file` is `<git common dir>/workit` itself, its `ledger`,
+ * or its `store.db*`: under a dir named `.git`, or one holding HEAD
+ * and objects (a bare repository, `--separate-git-dir`).
  */
 export const inRepoLedger = (file: string): boolean =>
   [
-    ...file.matchAll(/[\\/]workit[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$)/g),
+    ...file.matchAll(
+      /[\\/]workit(?:$|[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?)(?=[\\/]|$))/g,
+    ),
   ].some(({ index }) => {
     const gitDir = file.slice(0, index);
     return (
@@ -1474,12 +1388,9 @@ const registryDeny = ({ file, registry }: { file: string; registry: Registry }):
 };
 
 /**
- * Deny a working-tree edit while the branch task has unmet before-write
- * requirements. `paths` are the files the tool writes, or null when unknown
- * (a shell write, a patch whose headers cannot be read); unknown or empty
- * targets are gated, and an edit touching only exempt files is always allowed.
- * With `owner` (the hook's session), the live-session guard runs first, and
- * an allowed edit refreshes the owner's marker in each checkout it touches.
+ * Guard a working-tree edit against protected Workit registries and another
+ * live session's checkout. With `owner` (the hook's session), an allowed edit
+ * refreshes the owner's marker in each checkout it touches.
  */
 export function writeGate(
   cwd: string,
@@ -1489,22 +1400,21 @@ export function writeGate(
 ): HookDecision {
   const forged = paths?.length ? registryTarget(cwd, paths) : null;
   if (forged) return registryDeny(forged);
-  if (!owner) return beforeWriteGate(cwd, paths);
+  if (!owner) return NONE;
   const targets = liveTargets(cwd, paths);
   const live = liveGate(owner, targets, deps);
   if (live.kind !== "none") return live;
-  const decision = beforeWriteGate(cwd, paths);
-  if (decision.kind === "none") claimAll(owner, targets, deps);
-  return decision;
+  claimAll(owner, targets, deps);
+  return NONE;
 }
 
 /**
  * The write gates on one shell command: the registry guard on the literal
- * paths it writes, the live-session guard on its writes and mutating git
- * commands in the directories they run in, then the before-write gate on its
- * writes. A command that is only `WORKIT_LIVE_SESSION=override <command>`
- * skips the live-session guard and leaves a ledger row. An allowed mutation refreshes the owner's marker. A script
- * nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
+ * paths it writes and the live-session guard on its writes and mutating git
+ * commands in the directories they run in. A command that is only
+ * `WORKIT_LIVE_SESSION=override <command>` skips the live-session guard and
+ * leaves a ledger row. An allowed mutation refreshes the owner's marker. A
+ * script nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
  */
 export function shellGate(
   cwd: string,
@@ -1536,7 +1446,6 @@ function shellGates(
     files.filter((file) => !/[$`]/.test(file)),
   );
   if (forged) return registryDeny(forged);
-  const writes = shellWrites(command);
   let targets: string[] = [];
   if (owner) targets = shellMutationTargets(cwd, command, dialect);
   if (owner && targets.length) {
@@ -1545,10 +1454,9 @@ function shellGates(
       if (!overridden(command, dialect)) return live;
       noteOverride(cwd, owner, command);
     }
+    claimAll(owner, targets, deps);
   }
-  const decision = writes.writes ? beforeWriteGate(cwd, writes.targets) : NONE;
-  if (owner && targets.length && decision.kind === "none") claimAll(owner, targets, deps);
-  return decision;
+  return NONE;
 }
 
 /** A ledger row for an override that let a command past the guard (managed repositories only). */
@@ -1565,20 +1473,3 @@ const noteOverride = (cwd: string, owner: LiveOwner, command: string): void => {
     // A note never blocks the command.
   }
 };
-
-function beforeWriteGate(cwd: string, paths: readonly string[] | null): HookDecision {
-  try {
-    const gate = gateFor(cwd);
-    if (!gate || gate.blockers.length === 0) return NONE;
-    if (paths?.length && paths.every((file) => exempt(cwd, gate.root, file, gate.plans)))
-      return NONE;
-    const reasons = gate.blockers.map((item) => `${item.ruleId}: ${item.reason}`).join("; ");
-    return {
-      kind: "deny",
-      reason: `workit before-write gate: ${reasons}. Markdown, docs/, plans/ and files outside the checkout stay writable.`,
-      unblock: gate.blockers[0].reason,
-    };
-  } catch {
-    return NONE;
-  }
-}

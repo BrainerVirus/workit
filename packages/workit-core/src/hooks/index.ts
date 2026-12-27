@@ -44,7 +44,7 @@ export {
   recordQuestions,
   reopenSince,
 } from "./needs-you";
-export { promptNudge, recordSkillLoad, shellNudge, skillFileIn } from "./skill-nudge";
+export { recordSkillLoad } from "./skill-load";
 export { isWriteTool, writePaths } from "./hosts/fields";
 export { seedStanding, standingDelta, standingSinceStart } from "./standing";
 export { dispatchHook, failureDecision, handleHook, type HookDeps } from "./handle";

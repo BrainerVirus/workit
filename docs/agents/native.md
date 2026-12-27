@@ -2,11 +2,13 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slice 0 of #1254, the store without a caller, the native hook launcher
-with input caps and filesystem fast-path probes (slices 1/2a/2b), and the
-budgeted POSIX/PowerShell shell tokenizer and wrapper unwrapper (slice 3,
-checked against `wasm32-unknown-unknown`). One binary, `workit-native`, is built
-and run on six systems. Nothing ships it and no live host adapter calls it yet.
+Status: slice 0 of #1254, the per-user store (`open`, `identity`, `inspect`,
+incremental ledger `import`, `gate_dir` `journal`, and `VACUUM INTO` `backup`),
+the native hook launcher with input caps and filesystem fast-path probes
+(slices 1/2a/2b), and the budgeted POSIX/PowerShell shell tokenizer and wrapper
+unwrapper (slice 3, checked against `wasm32-unknown-unknown`). One binary,
+`workit-native`, is built and run on six systems. Nothing ships it and no live
+host adapter calls it yet.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -31,7 +33,7 @@ The static Linux binary needs a C compiler for musl. Without one, build in a
 container:
 
 ```bash
-docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.100.1-alpine \
+docker run --rm -u "$(id -u)" -v "$PWD:/src" -w /src rust:1.101.0-alpine \
   cargo build --locked --release -p workit-native
 ```
 
@@ -55,7 +57,7 @@ native PR red, without a change of ours.
 | Path | What it holds |
 | --- | --- |
 | `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), and the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
-| `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates and inspects the database, and tells which repository a checkout is |
+| `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity, incrementally imports ledger/mirror/set files with projections (`import`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
 | `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
@@ -98,15 +100,16 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   and removes one small file in the nearest directory that exists. Exit 1 when
   the store could not work there: not writable, a network file system, or an old
   SQLite.
-- `workit-native hook prefilter [--host claude-code|codex] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
+- `workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
   reads a hook payload from stdin bounded by byte length and JSON nesting depth
   before parsing, then classifies it with pure `wk-core::hook::prefilter` rules
-  only (no filesystem state probes). Exit 0 for fast-allow (`{}` on Claude Code,
-  `hookSpecificOutput` envelope on Codex), 4 when the full runtime is needed
-  (including oversized, deeply nested or malformed payloads), 5 when `--late`
-  triggers an unjudged sole-gate deny, 2 on bad arguments, and 1 on stdin I/O
-  error.
-- `workit-native hook run [--host claude-code|codex] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
+  only (no filesystem state probes). Exit 0 for fast-allow (`{}` on Claude Code
+  and Antigravity, `hookSpecificOutput` envelope on Codex), 4 when the full
+  runtime is needed (including oversized, deeply nested or malformed payloads),
+  5 when `--late` triggers an unjudged sole-gate deny (`{"decision":"deny",...}`
+  on Antigravity, `hookSpecificOutput` deny on Claude Code and Codex), 2 on bad
+  arguments, and 1 on stdin I/O error.
+- `workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
   full fast-path hook launcher combining `hook::limits`, `hook::prefilter`, and
   filesystem state probes (`write-reach`, task stores, standing orders, process
   notices, idle/placement stamps, custom heavy patterns, role models, and
@@ -116,7 +119,7 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   `<fallback-cmd>`, failing open with `{}` if the fallback cannot start.
   Limits in this slice: `HookDirs` reads `HOME`/`USERPROFILE`/`env::home_dir`
   (OS account-record `getpwuid` lookup is not wired yet), and fast-allowed Codex
-  calls do not yet write a `hook-runs/` row.
+  and Antigravity calls do not yet write a `hook-runs/` row.
 - `workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]`:
   tokenizes a shell command from stdin (bounded by `--max-bytes`, default
   512 KiB) with `wk-core::hook::shell_words` and prints the JSON segment array.
@@ -126,6 +129,18 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).
+- `workit-native store import [--repo <dir>] [--scope <name>] [--json]` /
+  `workit-native store import --file <path> --kind ledger|mirror|sets --place <id> [--repo-id <id>] [--json]`:
+  incrementally ingests ledger/mirror/sets JSONL files into `source`, `event`,
+  and transactional projections (`verdict`, `check_run`, `decision`, and FTS5
+  `search`). Guards against truncated/rewritten histories and against importing
+  an old repository's ledger after a clone changes `origin`.
+- `workit-native store backup <dest> [--json]`: copies the live database via
+  `VACUUM INTO` without needing `-wal`/`-shm`, refusing symlinks and existing
+  destinations (mode `0600` on Unix).
+- `workit-native store journal [--json]`: reads and verifies the hash-chained
+  append-only gate journal under `gate_dir` (or `WORKIT_STORE_DIR` with
+  `countedByGate: false`). Exit 0 when the chain is intact, 1 if damaged.
 - `workit-native store-probe <dir>`: two processes append to one WAL database.
   This one appends 1,000 rows, one transaction each, and kills the other after
   row 500. It then checks integrity, that no row the killed process reported is

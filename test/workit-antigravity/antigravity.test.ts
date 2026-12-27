@@ -91,7 +91,7 @@ describe("Antigravity & T3 Code adapter", () => {
     });
   });
 
-  test("SessionStart renders strict protojson injectSteps with T3 guidance when inside T3 Code", () => {
+  test("SessionStart renders strict protojson injectSteps and avoids duplicating T3 orchestration rules from rules/AGENTS.md", () => {
     const cwd = makeTemp("workit-agy-cwd-");
     const result = dispatchHook(
       antigravityAdapter,
@@ -107,8 +107,16 @@ describe("Antigravity & T3 Code adapter", () => {
     expect(Object.keys(result.json)).toEqual(["injectSteps"]);
     const steps = result.json.injectSteps as Array<{ systemMessage: { systemMessage: string } }>;
     expect(steps.length).toBe(1);
-    expect(steps[0].systemMessage.systemMessage).toContain("delegate_task");
-    expect(steps[0].systemMessage.systemMessage).toContain("ANTIGRAVITY_CONVERSATION_ID=conv-lead");
+    const msg = steps[0].systemMessage.systemMessage;
+    expect(msg).toContain("ANTIGRAVITY_CONVERSATION_ID=conv-lead");
+    expect(msg).toContain("T3 Code Orchestration in Workit's AGENTS.md");
+    expect(msg).not.toContain("orchestrator_capabilities");
+    const rulesText = fs.readFileSync(
+      path.resolve(import.meta.dir, "../../packages/workit-antigravity/rules/AGENTS.md"),
+      "utf8",
+    );
+    expect(rulesText).toContain("orchestrator_capabilities");
+    expect(rulesText).toContain("delegate_task");
   });
 
   test("SessionStart detects native Antigravity subagent via ANTIGRAVITY_ROOT_CONVERSATION_ID", () => {

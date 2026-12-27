@@ -14,15 +14,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Native Google Antigravity (`agy`) and T3 Code plugin (`@workit-dev/antigravity`) with protojson lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), bundled `workit` MCP server, all 13 `workit-*` skills, T3 Code `statev2.sqlite` lineage and active-subagent awareness, automatic linking into isolated T3 Code provider plugin directories via `workit install --hosts=antigravity`, and `workit sessions continue-in --host antigravity`
-
 ### Fixed
 
 - `workit gc --worktrees` and merge cleanup now treat additional strictly regenerable build, test and framework cache directories (`.output`, `test-results`, `playwright-report`, `.wrangler`, `supabase/.temp`, `supabase/.branches`, `.nuxt`, `.svelte-kit`, `.astro`, `.vite`, `.parcel-cache`) as discardable while continuing to keep `.env*`, databases and unknown ignored files
 - `workit git push` and forge calls from managed worktrees now resolve folder-routed GitHub credentials from the worktree's source checkout (`--git-common-dir` parent, falling back cleanly for bare-repository layouts, with workspace `vcs.account`/`vcs.tokenFile` taking precedence and never switching the active `gh` login), and `workit doctor` warns when worktree and source-checkout CLI identities diverge (#1168)
 - The live-session guard now exempts Workit per-clone working folders (`.git/workit/{notes,handoffs,plans,retros}`, `workit dir notes|handoffs`) and `.workit-scratch/` while keeping ledger, store and config guards intact, and releases session markers immediately on host stop, idle and delete events (OpenCode and Antigravity included) so finished threads sharing a server PID no longer hold checkouts for 15 minutes (#1169)
+
+### Changed
+
+- Narrowed `ledger-guard` to literal `.git/workit` paths (allowing `rm`/`mv` on temp dirs and unresolved variables like `$TMP`/`$T` while still blocking `.git/workit`) and stopped `heavy_command` from false-firing on `workit ledger` prose arguments
+- Trimmed `<workit-contract>` session bootstrap by ~35% (dropping the redundant skill-routing table, zsh/echo trivia and feedback line while keeping all safety, grant, verification and autonomy invariants), deduplicated Antigravity's T3 Code orchestration rules between `rules/AGENTS.md` and `SessionStart`, narrowed Codex's `PreToolUse` hook matcher from `*` to mutating tools (`Bash|unified-exec|apply_patch|Edit|Write`), and gated/lazy-loaded `ytrack-guard` so non-YouTrack workspaces pay zero overhead (#1366)
+
+### Removed
+
+- Removed unused `workit dashboard` and `workit completion` CLI verbs (retaining legacy completion-file cleanup in `workit uninstall`) (#1255)
+- Removed high-friction nanny hooks: the `pgrep`/`pkill` self-match guard, the legacy before-write no-plan/open-choice gate, and prompt/command skill nudges (`skill-nudge.ts`; all 13 bundled skills and `skill.loaded` recording remain intact)
+
+## [4.4.0] - 2026-12-26
+
+### Added
+
+- Native Google Antigravity (`agy`) and T3 Code plugin (`@workit-dev/antigravity`) with protojson lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), bundled `workit` MCP server, all 13 `workit-*` skills, T3 Code `statev2.sqlite` lineage and active-subagent awareness, automatic linking into isolated T3 Code provider plugin directories via `workit install --hosts=antigravity`, and `workit sessions continue-in --host antigravity`
 
 ## [4.3.1] - 2026-12-26
 
@@ -2600,7 +2612,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.1...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.4.1...HEAD
+[4.4.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.1...workit-dev-v4.4.0
 [4.3.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...workit-dev-v4.3.1
 [4.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...workit-dev-v4.3.0
 [4.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.1.0...workit-dev-v4.2.0

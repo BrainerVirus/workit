@@ -458,13 +458,8 @@ export const createAntigravityAdapter = (t3State: T3StateReader = NO_T3_STATE): 
     };
   },
   render,
-  addendum: (input) => {
-    const t3 =
-      input.host === "antigravity_t3"
-        ? " Inside T3 Code, use its native platform tools alongside Workit: call `orchestrator_capabilities` + `delegate_task` to route Workit roles (implementer, reviewer, verifier, decider) to the best native provider/model (passing `isolation: 'shared'` with Workit's `WORKTREE:` path so node_modules linking and the Workit ledger stay intact, or `isolation: 'worktree'` for standalone PRs); call `link_pull_request` and `watch_pull_request` after `workit pr create` for reactive CI wakeups instead of polling; use `ask_question` for product choices; use `html_preview` + `html_render` for rich `/wk-catch-up` summaries."
-        : "";
-    return `<workit-antigravity-mutations>Workit MCP is read-only for unattested callers: run mutating workit verbs via \`run_command\` (\`workit check\`, \`workit git branch|commit|push\`, \`workit pr\`, \`workit ci\`, \`workit stack\`, \`workit ledger\`, \`workit handoff\`; task-family mutations take \`--json\`${input.session.id ? ` --actor ${input.session.id}` : ""}). workit acts as this session (\`ANTIGRAVITY_CONVERSATION_ID${input.session.id ? `=${input.session.id}` : ""}\`) unless \`WORKIT_SESSION_ID\` is set. A verifier or reviewer records \`workit ledger verdict\` under its own session, never the author's, with no manual \`--session\` or \`--token\`. Merge and release need a workspace grant (\`workit grant show\`).${t3}</workit-antigravity-mutations>`;
-  },
+  addendum: (input) =>
+    `<workit-antigravity-mutations>Workit MCP is read-only for unattested callers: run mutating workit verbs via \`run_command\` (task-family mutations take \`--json\`${input.session.id ? ` --actor ${input.session.id}` : ""}). workit acts as this session (\`ANTIGRAVITY_CONVERSATION_ID${input.session.id ? `=${input.session.id}` : ""}\`) unless \`WORKIT_SESSION_ID\` is set. Verifiers and reviewers record \`workit ledger verdict\` under their own session, never the author's, with no manual \`--session\` or \`--token\`. Merge and release need a workspace grant (\`workit grant show\`).${input.host === "antigravity_t3" ? " T3 Code thread active: follow T3 Code Orchestration in Workit's AGENTS.md." : ""}</workit-antigravity-mutations>`,
 });
 
 export const antigravityAdapter: HostAdapter = createAntigravityAdapter();

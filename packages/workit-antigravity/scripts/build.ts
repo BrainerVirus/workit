@@ -56,6 +56,28 @@ for (const [entry, output, split] of [
 }
 
 if (process.exitCode !== 1) {
+  const yt = spawnSync(
+    process.execPath,
+    [
+      "build",
+      path.join(coreDir, "src", "hooks", "ytrack-guard.ts"),
+      "--outfile",
+      path.join(dist, "ytrack-guard.js"),
+      "--target",
+      "node",
+      "--format",
+      "esm",
+      "--minify",
+    ],
+    { encoding: "utf8", timeout: 60_000 },
+  );
+  if (yt.status !== 0) {
+    process.stderr.write(yt.stderr || yt.stdout);
+    process.exitCode = 1;
+  }
+}
+
+if (process.exitCode !== 1) {
   const skills = path.join(target, "skills");
   rmSync(skills, { recursive: true, force: true });
   mkdirSync(skills, { recursive: true });

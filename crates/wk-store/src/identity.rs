@@ -36,6 +36,7 @@ pub enum By {
 pub struct Identity {
     pub repo: String,
     pub clone: String,
+    pub common_dir: PathBuf,
     pub by: By,
     /// The clone's id could not be written into the git dir (a sandbox, say).
     /// The directory itself tells it, until it is copied or restored.
@@ -74,6 +75,7 @@ pub fn resolve(store: &mut Store, checkout: &Path, scope: &str) -> Result<Identi
     Ok(Identity {
         repo,
         clone,
+        common_dir: seen.common_dir,
         by,
         pointer,
     })
