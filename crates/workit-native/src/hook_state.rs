@@ -881,6 +881,100 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     )
 }
 
+pub fn settle_judge(cwd: &Path, session_id: &str, agent_id: &str) {
+    let Ok(real_cwd) = fs::canonicalize(cwd) else {
+        return;
+    };
+    let Some(store) = git_store_dir(&real_cwd) else {
+        return;
+    };
+    let key_input = format!("claude_code\0{session_id}");
+    let key_hex = sha256::hex(key_input.as_bytes());
+    let Some(key) = key_hex.get(..32) else {
+        return;
+    };
+    let file = store.join("hooks").join(format!("skills-{key}.json"));
+    let temp = store
+        .join("hooks")
+        .join(format!("skills-{key}.json.{}.tmp", std::process::id()));
+    for attempt in 0..2 {
+        let Ok(before) = fs::read_to_string(&file) else {
+            return;
+        };
+        let Ok(mut marker) = serde_json::from_str::<Value>(&before) else {
+            return;
+        };
+        let Some(judges) = marker.get_mut("judges").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let orig_len = judges.len();
+        judges.retain(|item| item.as_str() != Some(agent_id));
+        if judges.len() == orig_len {
+            return;
+        }
+        let body = marker.to_string();
+        if fs::write(&temp, &body).is_err() {
+            let _ = fs::remove_file(&temp);
+            return;
+        }
+        if attempt == 0 && fs::read_to_string(&file).ok().as_deref() != Some(before.as_str()) {
+            let _ = fs::remove_file(&temp);
+            continue;
+        }
+        let _ = fs::rename(&temp, &file);
+        let _ = fs::remove_file(&temp);
+        return;
+    }
+}
+
+pub fn stamp_subagent_idle(
+    state_dir: &Path,
+    session_id: &str,
+    agent_id: &str,
+    background_tasks: Option<&[Value]>,
+) {
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let idle = format!("idle - whole {now_ms}\n");
+    let maybe_agent = format!("{agent_id}+maybe");
+    let maybe_path = activity_file(state_dir, session_id, Some(&maybe_agent));
+    let others: Vec<&Value> = background_tasks
+        .unwrap_or(&[])
+        .iter()
+        .filter(|task| task.get("id").and_then(Value::as_str) != Some(agent_id))
+        .collect();
+    let keep_maybe = others
+        .iter()
+        .any(|task| task.get("type").and_then(Value::as_str) != Some("subagent"))
+        || (!others.is_empty() && maybe_path.exists());
+    if keep_maybe {
+        write_stamp_file(&maybe_path, &idle);
+    } else {
+        let _ = fs::remove_file(&maybe_path);
+    }
+    let agent_path = activity_file(state_dir, session_id, Some(agent_id));
+    write_stamp_file(&agent_path, &idle);
+}
+
+pub fn stamp_subagent_maybe(state_dir: &Path, session_id: &str, agent_id: &str) {
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let maybe_agent = format!("{agent_id}+maybe");
+    let maybe_path = activity_file(state_dir, session_id, Some(&maybe_agent));
+    write_stamp_file(&maybe_path, &format!("idle - - {now_ms}\n"));
+}
+
+fn write_stamp_file(path: &Path, contents: &str) {
+    if fs::write(path, contents).is_err()
+        && let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        let _ = fs::write(path, contents);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

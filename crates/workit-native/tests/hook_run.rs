@@ -621,4 +621,101 @@ fn given_subagent_stop_post_tool_stamps_and_codex_fast_allow_when_hook_run_execu
     assert_eq!(recorded["host"], "codex_cli");
     assert_eq!(recorded["event"], "PreToolUse");
     assert_eq!(recorded["count"], 2);
+
+    let out_desktop = env.run(&["--host", "codex_desktop"], codex_pre.as_bytes());
+    assert_eq!(out_desktop.status.code(), Some(0));
+    let desktop_file = env
+        .state
+        .join("hook-runs")
+        .join("codex_desktop__PreToolUse.json");
+    let desktop_rec: Value =
+        serde_json::from_str(&fs::read_to_string(&desktop_file).unwrap()).unwrap();
+    assert_eq!(desktop_rec["host"], "codex_desktop");
+    assert_eq!(desktop_rec["count"], 1);
+
+    let mut desktop_env_child = Command::new(BIN)
+        .args(["hook", "run", "--host", "codex"])
+        .env("HOME", &env.home)
+        .env("USERPROFILE", &env.home)
+        .env("WORKIT_STATE_DIR", &env.state)
+        .env("WORKIT_CONFIG_DIR", &env.config)
+        .env("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "Codex Desktop")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    desktop_env_child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(codex_pre.as_bytes())
+        .unwrap();
+    assert_eq!(
+        desktop_env_child.wait_with_output().unwrap().status.code(),
+        Some(0)
+    );
+    let desktop_rec2: Value =
+        serde_json::from_str(&fs::read_to_string(&desktop_file).unwrap()).unwrap();
+    assert_eq!(desktop_rec2["count"], 2);
+
+    let codex_ses = "ses-codex-drop";
+    let codex_use = "call-codex-1";
+    let codex_ses_hash = wk_core::sha256::hex(codex_ses.as_bytes());
+    let codex_use_hash = wk_core::sha256::hex(codex_use.as_bytes());
+    let codex_stamp_dir = env.state.join("agent-stamps").join(&codex_ses_hash[..32]);
+    fs::create_dir_all(&codex_stamp_dir).unwrap();
+    let codex_stamp = codex_stamp_dir.join(format!("argv.{}-0", &codex_use_hash[..8]));
+    fs::write(&codex_stamp, "1").unwrap();
+    let codex_post = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": codex_ses,
+        "tool_use_id": codex_use,
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "bash",
+        "tool_input": { "command": "workit doctor" }
+    })
+    .to_string();
+    let out = env.run(&["--host", "codex"], codex_post.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!codex_stamp.exists());
+
+    let lead_ses = "ses-lead-judge";
+    let rev_agent = "rev-agent-1";
+    let key = wk_core::sha256::hex(format!("claude_code\0{lead_ses}").as_bytes());
+    let hooks_dir = env.repo.join(".git").join("workit").join("hooks");
+    fs::create_dir_all(&hooks_dir).unwrap();
+    let marker_file = hooks_dir.join(format!("skills-{}.json", &key[..32]));
+    fs::write(&marker_file, r#"{"judges":["rev-agent-1","other-2"]}"#).unwrap();
+    let idle_dir = env
+        .state
+        .join("procs")
+        .join("idle")
+        .join("sessions")
+        .join(lead_ses);
+    fs::create_dir_all(&idle_dir).unwrap();
+    let busy_file = idle_dir.join(format!("a-{rev_agent}"));
+    let maybe_file = idle_dir.join(format!("a-{rev_agent}+maybe"));
+    fs::write(&busy_file, "busy - whole 100\n").unwrap();
+    fs::write(&maybe_file, "idle - - 50\n").unwrap();
+
+    let stop_with_judge = json!({
+        "hook_event_name": "SubagentStop",
+        "session_id": lead_ses,
+        "agent_id": rev_agent,
+        "cwd": env.repo.to_string_lossy(),
+        "last_assistant_message": "Verified cleanly."
+    })
+    .to_string();
+    let out = env.run(&[], stop_with_judge.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    let updated_marker: Value =
+        serde_json::from_str(&fs::read_to_string(&marker_file).unwrap()).unwrap();
+    assert_eq!(updated_marker["judges"], json!(["other-2"]));
+    assert!(
+        fs::read_to_string(&busy_file)
+            .unwrap()
+            .starts_with("idle - whole ")
+    );
+    assert!(!maybe_file.exists());
 }

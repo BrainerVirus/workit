@@ -63,6 +63,7 @@ impl Default for Options {
 #[derive(Debug, Clone)]
 struct RunOptions {
     host: HostKind,
+    host_label: Option<&'static str>,
     check_only: bool,
     as_json: bool,
     max_bytes: usize,
@@ -74,6 +75,7 @@ impl Default for RunOptions {
     fn default() -> Self {
         Self {
             host: HostKind::ClaudeCode,
+            host_label: None,
             check_only: false,
             as_json: false,
             max_bytes: DEFAULT_MAX_INPUT_BYTES,
@@ -221,10 +223,14 @@ pub fn run_launcher(args: &[OsString]) -> Result<ExitCode, Failure> {
                 && matches!(opts.host, HostKind::Codex | HostKind::Antigravity)
                 && let Some(dirs) = HookDirs::from_env()
             {
-                let host_label = match opts.host {
+                let host_label = opts.host_label.unwrap_or_else(|| match opts.host {
                     HostKind::Codex => {
-                        if env::var("CODEX_HOST").ok().as_deref() == Some("desktop")
-                            || env::var("TERM_PROGRAM").ok().as_deref() == Some("Codex")
+                        if env::var("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
+                            .ok()
+                            .as_deref()
+                            == Some("Codex Desktop")
+                            || env::var_os("CODEX_ELECTRON_RESOURCES_PATH")
+                                .is_some_and(|v| !v.is_empty())
                         {
                             "codex_desktop"
                         } else {
@@ -242,7 +248,7 @@ pub fn run_launcher(args: &[OsString]) -> Result<ExitCode, Failure> {
                         }
                     }
                     HostKind::ClaudeCode => "claude_code",
-                };
+                });
                 hook_state::record_hook_run(&dirs.state, host_label, "PreToolUse");
             }
             Ok(emit_fast_allow(opts.host, opts.as_json, event.as_deref()))
@@ -284,10 +290,41 @@ fn evaluate_launcher(opts: &RunOptions, raw: &[u8]) -> (Option<String>, PreFilte
         return (event, PreFilterDecision::NeedsRuntime("no_home"));
     };
     if !opts.check_only {
-        maybe_drop_post_tool_stamps(opts.host, &payload, &dirs);
+        apply_live_side_effects(opts.host, &payload, &dirs);
     }
     let decision = evaluate_with_fs(opts.host, &payload, &dirs, opts.check_only);
     (event, decision)
+}
+
+fn apply_live_side_effects(host: HostKind, payload: &Value, dirs: &HookDirs) {
+    if host == HostKind::ClaudeCode {
+        let event = payload.get("hook_event_name").and_then(Value::as_str);
+        let session = payload
+            .get("session_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let agent = payload
+            .get("agent_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        if event == Some("SubagentStop")
+            && let (Some(ses), Some(aid)) = (session, agent)
+        {
+            let cwd = Path::new(payload.get("cwd").and_then(Value::as_str).unwrap_or("."));
+            hook_state::settle_judge(cwd, ses, aid);
+            let bg = payload.get("background_tasks").and_then(Value::as_array);
+            hook_state::stamp_subagent_idle(&dirs.state, ses, aid, bg.map(Vec::as_slice));
+        } else if event == Some("PreToolUse")
+            && let (Some(ses), Some(aid)) = (session, agent)
+            && matches!(
+                payload.get("tool_name").and_then(Value::as_str),
+                Some("Agent" | "Task")
+            )
+        {
+            hook_state::stamp_subagent_maybe(&dirs.state, ses, aid);
+        }
+    }
+    maybe_drop_post_tool_stamps(host, payload, dirs);
 }
 
 fn maybe_drop_post_tool_stamps(host: HostKind, payload: &Value, dirs: &HookDirs) {
@@ -306,8 +343,14 @@ fn maybe_drop_post_tool_stamps(host: HostKind, payload: &Value, dirs: &HookDirs)
                 return;
             };
             let (Some(ses), Some(use_id)) = (
-                payload.get("session_id").and_then(Value::as_str),
-                payload.get("tool_use_id").and_then(Value::as_str),
+                payload
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty()),
+                payload
+                    .get("tool_use_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty()),
             ) else {
                 return;
             };
@@ -315,32 +358,59 @@ fn maybe_drop_post_tool_stamps(host: HostKind, payload: &Value, dirs: &HookDirs)
                 hook_state::drop_post_tool_stamps(&dirs.state, ses, use_id);
             }
         }
-        HostKind::Antigravity => {
-            if payload.get("hookEventName").and_then(Value::as_str) != Some("PostToolUse") {
+        HostKind::Codex | HostKind::Antigravity => {
+            let event = payload
+                .get("hook_event_name")
+                .or_else(|| payload.get("hookEventName"))
+                .and_then(Value::as_str);
+            if event != Some("PostToolUse") {
                 return;
             }
-            let Some(tc) = payload.get("toolCall") else {
+            let command = if host == HostKind::Codex {
+                extract_command(HostKind::Codex, payload.get("tool_input"))
+            } else {
+                extract_command(
+                    HostKind::Antigravity,
+                    payload.get("toolCall").and_then(|tc| tc.get("args")),
+                )
+            };
+            let Some(command) = command else {
                 return;
             };
-            let Some(args) = tc.get("args") else {
-                return;
-            };
-            let Some(command) = extract_command(HostKind::Antigravity, Some(args)) else {
-                return;
-            };
-            let (Some(ses), Some(use_id)) = (
-                payload.get("conversationId").and_then(Value::as_str),
-                tc.get("id")
-                    .or_else(|| payload.get("toolUseId"))
-                    .and_then(Value::as_str),
-            ) else {
+            let thread = payload
+                .get("agent_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| {
+                    payload
+                        .get("session_id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                })
+                .or_else(|| {
+                    payload
+                        .get("conversationId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                });
+            let use_id = payload
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    payload
+                        .get("toolCall")
+                        .and_then(|tc| tc.get("id"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                });
+            let (Some(thread), Some(use_id)) = (thread, use_id) else {
                 return;
             };
             if is_workit_call(&command) && !hook_state::has_background_ampersand(&command) {
-                hook_state::drop_post_tool_stamps(&dirs.state, ses, use_id);
+                hook_state::drop_post_tool_stamps(&dirs.state, thread, use_id);
             }
         }
-        HostKind::Codex => {}
     }
 }
 
@@ -1196,7 +1266,9 @@ fn parse_run_options(args: &[OsString]) -> Option<RunOptions> {
             "--json" => opts.as_json = true,
             "--host" => {
                 i += 1;
-                opts.host = parse_host(args.get(i)?.to_str()?)?;
+                let (kind, label) = parse_host_with_label(args.get(i)?.to_str()?)?;
+                opts.host = kind;
+                opts.host_label = label;
             }
             "--max-bytes" => {
                 i += 1;
@@ -1207,7 +1279,9 @@ fn parse_run_options(args: &[OsString]) -> Option<RunOptions> {
                 opts.max_depth = args.get(i)?.to_str()?.parse().ok()?;
             }
             _ if arg.starts_with("--host=") => {
-                opts.host = parse_host(arg.strip_prefix("--host=")?)?;
+                let (kind, label) = parse_host_with_label(arg.strip_prefix("--host=")?)?;
+                opts.host = kind;
+                opts.host_label = label;
             }
             _ if arg.starts_with("--max-bytes=") => {
                 opts.max_bytes = arg.strip_prefix("--max-bytes=")?.parse().ok()?;
@@ -1226,11 +1300,22 @@ fn parse_run_options(args: &[OsString]) -> Option<RunOptions> {
 }
 
 fn parse_host(name: &str) -> Option<HostKind> {
+    parse_host_with_label(name).map(|(kind, _)| kind)
+}
+
+fn parse_host_with_label(name: &str) -> Option<(HostKind, Option<&'static str>)> {
     match name {
-        "claude-code" | "claude_code" => Some(HostKind::ClaudeCode),
-        "codex" | "codex_cli" | "codex_desktop" => Some(HostKind::Codex),
-        "antigravity" | "antigravity-cli" | "antigravity_cli" | "antigravity-t3"
-        | "antigravity_t3" => Some(HostKind::Antigravity),
+        "claude-code" | "claude_code" => Some((HostKind::ClaudeCode, Some("claude_code"))),
+        "codex" => Some((HostKind::Codex, None)),
+        "codex_cli" => Some((HostKind::Codex, Some("codex_cli"))),
+        "codex_desktop" => Some((HostKind::Codex, Some("codex_desktop"))),
+        "antigravity" => Some((HostKind::Antigravity, None)),
+        "antigravity-cli" | "antigravity_cli" => {
+            Some((HostKind::Antigravity, Some("antigravity_cli")))
+        }
+        "antigravity-t3" | "antigravity_t3" => {
+            Some((HostKind::Antigravity, Some("antigravity_t3")))
+        }
         _ => None,
     }
 }
