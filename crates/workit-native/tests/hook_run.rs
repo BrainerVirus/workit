@@ -718,4 +718,20 @@ fn given_subagent_stop_post_tool_stamps_and_codex_fast_allow_when_hook_run_execu
             .starts_with("idle - whole ")
     );
     assert!(!maybe_file.exists());
+
+    let dot_git_workit = env.repo.join(".git").join("workit");
+    let direct_edit = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "Write",
+        "tool_input": { "file_path": dot_git_workit.to_string_lossy(), "content": "x" }
+    })
+    .to_string();
+    let out = env.run(&["--check-only", "--json"], direct_edit.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "write_reach"
+    );
 }

@@ -36,6 +36,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { floorMessage, floorOfRange, handleBelowFloor } from "./node-resolve.mjs";
 import {
   configDir as workitConfigDir,
+  dataDir as workitDataDir,
   folderStoreDir,
   migrateLegacyDirs,
   stateDir as workitStateDir,
@@ -175,6 +176,63 @@ if (tooOld && hookNode && !noHome)
 // copy of core/heavy-words.ts below) goes to the heavy-command gate.
 let payload = "";
 for await (const chunk of process.stdin) payload += String(chunk);
+let nativeAnswer = null;
+if (process.env.WORKIT_NATIVE_HOOK === "1") {
+  const isFile = (file) => {
+    try {
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const exe = process.platform === "win32" ? "workit-native.exe" : "workit-native";
+  const explicitBin = process.env.WORKIT_NATIVE_BIN?.trim();
+  let nativeBin = null;
+  if (explicitBin) {
+    nativeBin = isFile(explicitBin) ? explicitBin : null;
+  } else {
+    try {
+      const rootDir =
+        process.env.WORKIT_INSTALL_ROOT ||
+        (process.platform === "win32"
+          ? path.join(workitDataDir(process.env), "install")
+          : workitDataDir(process.env));
+      const owned = path.join(rootDir, "bin", exe);
+      if (isFile(owned)) nativeBin = owned;
+    } catch {
+      //
+    }
+  }
+  if (nativeBin) {
+    const run = spawnSync(nativeBin, ["hook", "run", "--host", "claude-code"], {
+      input: payload,
+      encoding: "utf8",
+      timeout: 2000,
+      windowsHide: true,
+      env: { ...process.env, PATH: process.env.PATH ?? "", WORKIT_PLUGIN_ROOT: root },
+    });
+    if (!run.error && !run.signal && run.status === 0) {
+      try {
+        const trimmed = (run.stdout ?? "").trim();
+        JSON.parse(trimmed);
+        nativeAnswer = `${trimmed}\n`;
+      } catch {
+        recordFailure("native_fallback", "workit-native returned invalid JSON on exit 0");
+      }
+    } else if (run.error || run.signal || run.status !== 4) {
+      recordFailure(
+        "native_fallback",
+        run.error
+          ? `spawn error: ${run.error.message}`
+          : run.signal
+            ? `killed by signal ${run.signal}`
+            : `unexpected exit ${run.status ?? "unknown"}`,
+      );
+    }
+  } else {
+    recordFailure("native_fallback", "workit-native binary not found");
+  }
+}
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;
 // A subagent's `workit` call gets its agent stamp in the runtime (src/agent-stamp.ts, #883).
 const WORKIT_CALL = /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/;
@@ -893,7 +951,7 @@ const settleJudge = () => {
     // No marker: no judge was recorded.
   }
 };
-settleJudge();
+if (nativeAnswer === null) settleJudge();
 
 // It is idle too: without this stamp, a write as small as the one above, the
 // session would look at work until its host exits.
@@ -901,7 +959,7 @@ settleJudge();
 // this agent's, a second stamp (workit-core core/procs-stamp.ts besideOf, MAYBE)
 // says so, and the catch-up does not take the agent for done.
 const maybeStamp = () => activityFile(parsed.session_id, `${parsed.agent_id}+maybe`);
-if (parsed?.hook_event_name === "SubagentStop" && parsed.agent_id)
+if (nativeAnswer === null && parsed?.hook_event_name === "SubagentStop" && parsed.agent_id)
   try {
     const idle = `idle - whole ${Date.now()}\n`;
     const others = (parsed.background_tasks ?? []).filter((task) => task?.id !== parsed.agent_id);
@@ -917,6 +975,7 @@ if (parsed?.hook_event_name === "SubagentStop" && parsed.agent_id)
     // No stamps: none says busy.
   }
 else if (
+  nativeAnswer === null &&
   parsed?.hook_event_name === "PreToolUse" &&
   parsed.agent_id &&
   (parsed.tool_name === "Agent" || parsed.tool_name === "Task")
@@ -952,7 +1011,7 @@ const dropStamps = () => {
     // No stamp dir: nothing to drop.
   }
 };
-dropStamps();
+if (nativeAnswer === null) dropStamps();
 
 // A SubagentStop loads the runtime only when its last message may be a
 // provider usage limit (W2.19: hooks/handle.ts marks the provider exhausted).
@@ -968,7 +1027,9 @@ const quietStop =
     ));
 
 process.env.WORKIT_PLUGIN_ROOT = root;
-if (lateDeny) {
+if (nativeAnswer !== null) {
+  process.stdout.write(nativeAnswer);
+} else if (lateDeny) {
   try {
     mkdirSync(stateDir(), { recursive: true });
     appendFileSync(path.join(stateDir(), "hook-skips.jsonl"), `${JSON.stringify(lateDeny)}\n`);

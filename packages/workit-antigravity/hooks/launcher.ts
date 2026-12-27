@@ -177,20 +177,33 @@ if (tooOld) {
     }
   };
 
-  dropPostToolStamps(process.env, payload);
+  let nativeHandled = false;
+  if (process.env.WORKIT_NATIVE_HOOK === "1") {
+    const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
+    const host = antigravityHost();
+    const native = runNativeHookFastPath(host, payload, { hostLabel: host });
+    if (native.handled) {
+      process.stdout.write(native.stdout);
+      nativeHandled = true;
+    }
+  }
 
-  const quiet = quietEvent();
-  if (quiet) {
-    if (quiet === "PreToolUse") recordHookRun(antigravityHost(), quiet);
-    process.stdout.write("{}\n");
-  } else {
-    try {
-      const { runAntigravityHook } = await import("./workit-hook");
-      await runAntigravityHook([payload]);
-    } catch (error) {
-      const { answerRuntimeFailure } = await import("./fail-loud");
-      answerRuntimeFailure(antigravityHost(), payload, error);
-      process.exitCode = 0;
+  if (!nativeHandled) {
+    dropPostToolStamps(process.env, payload);
+
+    const quiet = quietEvent();
+    if (quiet) {
+      if (quiet === "PreToolUse") recordHookRun(antigravityHost(), quiet);
+      process.stdout.write("{}\n");
+    } else {
+      try {
+        const { runAntigravityHook } = await import("./workit-hook");
+        await runAntigravityHook([payload]);
+      } catch (error) {
+        const { answerRuntimeFailure } = await import("./fail-loud");
+        answerRuntimeFailure(antigravityHost(), payload, error);
+        process.exitCode = 0;
+      }
     }
   }
 }

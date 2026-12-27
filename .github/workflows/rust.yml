@@ -162,13 +162,19 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then exe=workit-native.exe; fi
           mkdir -p dist
           cp "target/$TARGET/release/$exe" dist/
+          raw_bytes=$(wc -c < "dist/$exe" | tr -d ' ')
+          gz_bytes=$(gzip -9c "dist/$exe" | wc -c | tr -d ' ')
           {
             echo "## $NAME"
             echo
             echo "| target | bytes | gzip -9 bytes | release build | dependencies cached |"
             echo "| --- | --- | --- | --- | --- |"
-            echo "| $TARGET | $(wc -c < "dist/$exe" | tr -d ' ') | $(gzip -9c "dist/$exe" | wc -c | tr -d ' ') | $seconds s | ${CACHE_HIT:-false} |"
+            echo "| $TARGET | $raw_bytes | $gz_bytes | $seconds s | ${CACHE_HIT:-false} |"
           } >> "$GITHUB_STEP_SUMMARY"
+          if (( gz_bytes > 2097152 )); then
+            echo "workit-native gzip size $gz_bytes exceeded 2 MiB budget (2097152)" >&2
+            exit 1
+          fi
           echo "BINARY=dist/$exe" >> "$GITHUB_ENV"
 
       - name: Run it on this runner

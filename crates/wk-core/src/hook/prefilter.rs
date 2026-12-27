@@ -274,6 +274,7 @@ pub struct ShellContext<'a> {
     pub agent_id_present: bool,
     pub agent_type: Option<&'a str>,
     pub has_task_store: bool,
+    pub has_youtrack_config: bool,
     pub is_windows: bool,
     pub is_powershell: bool,
     pub extra_heavy_patterns: &'a [&'a str],
@@ -428,7 +429,7 @@ pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
             return PreFilterDecision::NeedsRuntime("bypass_flag");
         }
     }
-    if names_ytrack(cmd) {
+    if ctx.has_youtrack_config && names_ytrack(cmd) {
         return PreFilterDecision::NeedsRuntime("ytrack");
     }
     if may_run_user_only(cmd) {
@@ -1309,6 +1310,7 @@ mod tests {
             agent_id_present: false,
             agent_type: None,
             has_task_store: false,
+            has_youtrack_config: true,
             is_windows: false,
             is_powershell: false,
             extra_heavy_patterns: &[],
@@ -1325,6 +1327,7 @@ mod tests {
                 agent_id_present: false,
                 agent_type: None,
                 has_task_store: false,
+                has_youtrack_config: true,
                 is_windows: false,
                 is_powershell: false,
                 extra_heavy_patterns: &[],
@@ -1390,6 +1393,7 @@ mod tests {
             agent_id_present: false,
             agent_type: None,
             has_task_store: false,
+            has_youtrack_config: true,
             is_windows: false,
             is_powershell: false,
             extra_heavy_patterns: &[],
@@ -1427,6 +1431,7 @@ mod tests {
                 agent_id_present: false,
                 agent_type: None,
                 has_task_store: false,
+                has_youtrack_config: true,
                 is_windows: false,
                 is_powershell: false,
                 extra_heavy_patterns: &[],

@@ -660,12 +660,14 @@ fn evaluate_antigravity_with_fs(
             };
             let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
             let has_store = hook_state::has_task_store(cwd, &dirs.state);
+            let has_youtrack = hook_state::has_youtrack_config(dirs);
             let pure = classify_pre_tool_shell(&ShellContext {
                 host: HostKind::Antigravity,
                 command: &command,
                 agent_id_present: false,
                 agent_type,
                 has_task_store: has_store,
+                has_youtrack_config: has_youtrack,
                 is_windows: cfg!(windows),
                 is_powershell: false,
                 extra_heavy_patterns: &pattern_refs,
@@ -711,6 +713,7 @@ fn evaluate_claude_pre_tool(
             agent_id_present: agent_id.is_some(),
             agent_type,
             has_task_store: has_store,
+            has_youtrack_config: hook_state::has_youtrack_config(dirs),
             is_windows: cfg!(windows),
             is_powershell: tool == "PowerShell",
             extra_heavy_patterns: &pattern_refs,
@@ -822,6 +825,7 @@ fn evaluate_codex_pre_tool(
         agent_id_present: agent_id.is_some(),
         agent_type,
         has_task_store: has_store,
+        has_youtrack_config: hook_state::has_youtrack_config(dirs),
         is_windows: cfg!(windows),
         is_powershell: false,
         extra_heavy_patterns: &pattern_refs,
@@ -966,6 +970,7 @@ fn evaluate_pure(
                             agent_id_present,
                             agent_type,
                             has_task_store: opts.has_task_store,
+                            has_youtrack_config: true,
                             is_windows: cfg!(windows),
                             is_powershell: tool == "PowerShell",
                             extra_heavy_patterns: &[],
@@ -1001,6 +1006,7 @@ fn evaluate_pure(
                         agent_id_present,
                         agent_type,
                         has_task_store: opts.has_task_store,
+                        has_youtrack_config: true,
                         is_windows: cfg!(windows),
                         is_powershell: false,
                         extra_heavy_patterns: &[],
@@ -1025,6 +1031,7 @@ fn evaluate_pure(
                         agent_id_present,
                         agent_type,
                         has_task_store: opts.has_task_store,
+                        has_youtrack_config: true,
                         is_windows: cfg!(windows),
                         is_powershell: false,
                         extra_heavy_patterns: &[],

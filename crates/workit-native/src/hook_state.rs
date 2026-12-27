@@ -589,14 +589,19 @@ fn in_repo_ledger(file: &Path) -> bool {
     let text = file.to_string_lossy();
     let normalized = text.replace('\\', "/");
     let mut start = 0;
-    while let Some(rel) = normalized.get(start..).and_then(|s| s.find("/workit/")) {
+    while let Some(rel) = normalized.get(start..).and_then(|s| s.find("/workit")) {
         let idx = start + rel;
         start = idx + 1;
-        let Some(after) = normalized.get(idx + 8..) else {
-            continue;
+        let after = normalized.get(idx + 7..).unwrap_or("");
+        let matches_target = if after.is_empty() {
+            true
+        } else if let Some(rest) = after.strip_prefix('/') {
+            let next = rest.split('/').next().unwrap_or("");
+            is_ledger_or_store_db(next)
+        } else {
+            false
         };
-        let next = after.split('/').next().unwrap_or("");
-        if !is_ledger_or_store_db(next) {
+        if !matches_target {
             continue;
         }
         let git_dir_str = normalized.get(..idx).unwrap_or("");
@@ -606,6 +611,29 @@ fn in_repo_ledger(file: &Path) -> bool {
         let git_dir = Path::new(git_dir_str);
         if git_dir.join("HEAD").exists() && git_dir.join("objects").exists() {
             return true;
+        }
+    }
+    false
+}
+
+pub fn has_youtrack_config(dirs: &HookDirs) -> bool {
+    if let Some(custom) = env::var_os("WORKIT_YOUTRACK_CONFIG").filter(|v| !v.is_empty())
+        && Path::new(&custom).exists()
+    {
+        return true;
+    }
+    for dir in &dirs.configs {
+        if dir.join("youtrack.json").exists() {
+            return true;
+        }
+        let ws = dir.join("workspaces.json");
+        if ws.exists() {
+            let Ok(text) = fs::read_to_string(&ws) else {
+                return true;
+            };
+            if text.to_ascii_lowercase().contains("\"youtrack\"") {
+                return true;
+            }
         }
     }
     false

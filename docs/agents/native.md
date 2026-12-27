@@ -254,18 +254,28 @@ So never put a script of the same name beside the `.exe` on Windows. Name the
 
 ## A missing or broken binary
 
-Today nothing falls back, because nothing calls it. **Measured** through Node's
-`spawnSync`:
+`packages/workit-core/src/core/native-bin.ts` implements opt-in binary discovery
+(`WORKIT_NATIVE_BIN` → `<installRoot>/bin/workit-native[.exe]` → local checkout
+`target/{release,debug}`), `--version` probing, and opt-in hook fast-path
+execution behind `WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and
+Antigravity hook launchers with zero overhead when unset). **Measured** through
+Node's `spawnSync`:
 
 | Case | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | Missing | `ENOENT` | `ENOENT` | `ENOENT` |
 | Cut in half | killed by `SIGSEGV` | system error -88 | `EFTYPE` |
 
-A caller must therefore treat a start error, a signal and a wrong `--version` as
-one case: broken. The plan for the slices that call it (**open** until built):
+A caller treats a start error, a signal, an unexpected exit code, and invalid
+`--version` / JSON output as one case: broken.
 
-- A hook runs today's Node code instead, and records that it did.
+- Under `WORKIT_NATIVE_HOOK=1`, a hook runs `workit-native hook run` first: exit
+  `0` answers immediately, exit `4` continues into the TypeScript runtime, and
+  any missing or broken binary records
+  `<state>/hook-runs/<host>__native_fallback__failed.json` and falls back to the
+  JavaScript launcher without interrupting the host.
+- Release binary size is gated in `.github/workflows/rust.yml` at `<= 2 MiB`
+  gzipped (`2,097,152` bytes) on all six targets.
 - The store has one implementation, so it has no second one to fall back to. A
   hook leaves its event in the spool file, a merge gate fails closed, and the
   message names `workit doctor` and the reinstall command.
