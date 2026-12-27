@@ -10,7 +10,7 @@ import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 import { resolveStore } from "../store/paths";
-import { ownWords, relayedMessage } from "./skill-nudge";
+import { ownWords, relayedMessage } from "./prompt-text";
 
 const EVERY_MS = 60_000;
 

@@ -478,6 +478,6 @@ test("Given Windows, Then no command for a person joins steps with && unless it 
 
 test("Given the session contract, Then it says what a command for the user to paste looks like", () => {
   expect(invariantBootstrap()).toMatch(
-    /For the user to paste: `cd '<abs path>' && …` \(workit: `--cwd`\), a block per\s+repo, no `#`, a read-only check last\./u,
+    /User paste: `cd '<abs path>' && …` \(workit: `--cwd`\), one block per repo, no `#`, read-only check last\./u,
   );
 });

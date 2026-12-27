@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fail closed in `parseBindingLine` / `resolveChild` when multiple distinct `BINDING:` lines appear (ignoring fenced code blocks and `>` quotes), guard `stack.ts` lock reaping with `.reclaim` so a live peer's lock is never moved or deleted, reject stale pre-compaction `saveTask(..., "replace", ...)` writes at equal `seq`, and re-read `verdictRows` immediately before `pr.merge.intent` so late `failed`/`void` verdicts block the merge
 
+### Changed
+
+- Narrowed `ledger-guard` to literal `.git/workit` paths (allowing `rm`/`mv` on temp dirs and unresolved variables like `$TMP`/`$T` while still blocking `.git/workit`) and stopped `heavy_command` from false-firing on `workit ledger` prose arguments
+- Trimmed `<workit-contract>` session bootstrap by ~35% (dropping the redundant skill-routing table, zsh/echo trivia and feedback line while keeping all safety, grant, verification and autonomy invariants), deduplicated Antigravity's T3 Code orchestration rules between `rules/AGENTS.md` and `SessionStart`, narrowed Codex's `PreToolUse` hook matcher from `*` to mutating tools (`Bash|unified-exec|apply_patch|Edit|Write`), and gated/lazy-loaded `ytrack-guard` so non-YouTrack workspaces pay zero overhead (#1366)
+
+### Removed
+
+- Removed unused `workit dashboard` and `workit completion` CLI verbs (retaining legacy completion-file cleanup in `workit uninstall`) (#1255)
+- Removed high-friction nanny hooks: the `pgrep`/`pkill` self-match guard, the legacy before-write no-plan/open-choice gate, and prompt/command skill nudges (`skill-nudge.ts`; all 13 bundled skills and `skill.loaded` recording remain intact)
+
 ## [4.4.0] - 2026-12-26
 
 ### Added

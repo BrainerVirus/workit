@@ -62,7 +62,8 @@ if (tooOld) {
   const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
   const { stampedIdle } = await import("@workit-dev/core/src/core/procs-stamp");
   const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
-  const { hasTaskStore, mayReach } = await import("@workit-dev/core/src/hooks/write-reach");
+  const { hasTaskStore, hasYouTrackConfig, mayReach } =
+    await import("@workit-dev/core/src/hooks/write-reach");
   const { dropPostToolStamps, mayRunWorkit } =
     await import("@workit-dev/core/src/hooks/stamp-hint");
 
@@ -164,7 +165,7 @@ if (tooOld) {
         );
       return /\b(?:git|gh|glab)\b/.test(text) ||
         guarded(text) ||
-        namesYtrack(text) ||
+        (namesYtrack(text) && hasYouTrackConfig()) ||
         mayRunUserOnly(text) ||
         (writes && (process.platform === "win32" || hasTaskStore(cwd))) ||
         mayReach(text, cwd) ||

@@ -88,22 +88,18 @@ there is no account home: no grants are read (the D4 defaults apply), `grant
 set` refuses, and no fallback path is built. The bench's isolation self-check
 judges the `workit` first on the run's `PATH` ([eval.md](eval.md#isolation-and-the-tripwire)).
 
-### Shell completion files
+### Shell completion files (legacy cleanup)
 
-`workit setup` and `workit upgrade` write the completion script for `$SHELL`
-where that shell loads per-user completions; `workit uninstall` removes them.
-[`packages/workit-cli/src/completion/install.ts`](../../packages/workit-cli/src/completion/install.ts)
-derives each path from `workitDir` (the parent of Workit's data or config dir),
-so Workit's own `WORKIT_CONFIG*` overrides never move them. Each file starts with
-a `# workit-owned-completion` line; a file without it is never overwritten or
-removed. No rc file is edited.
+Shell completion generation was removed (#1255); `workit uninstall` still cleans up
+per-user completion files an earlier Workit wrote (`# workit-owned-completion`
+marker only) via
+[`packages/workit-cli/src/completion/install.ts`](../../packages/workit-cli/src/completion/install.ts).
 
-| Shell      | Linux and macOS                                                                              |
-| ---------- | -------------------------------------------------------------------------------------------- |
-| zsh        | `$XDG_DATA_HOME/zsh/site-functions/_workit`, else `~/.local/share/zsh/site-functions/_workit` |
-| bash       | `$XDG_DATA_HOME/bash-completion/completions/workit`, else `~/.local/share/bash-completion/completions/workit` |
-| fish       | `$XDG_CONFIG_HOME/fish/completions/workit.fish`, else `~/.config/fish/completions/workit.fish` |
-| PowerShell | none: setup prints the `$PROFILE` line (`workit completion powershell \| Out-String \| Invoke-Expression`) |
+| Shell | Linux and macOS                                                                                             |
+| ----- | ----------------------------------------------------------------------------------------------------------- |
+| zsh   | `$XDG_DATA_HOME/zsh/site-functions/_workit`, else `~/.local/share/zsh/site-functions/_workit`               |
+| bash  | `$XDG_DATA_HOME/bash-completion/completions/workit`, else `~/.local/share/bash-completion/completions/workit` |
+| fish  | `$XDG_CONFIG_HOME/fish/completions/workit.fish`, else `~/.config/fish/completions/workit.fish`              |
 
 ### Agent skill dirs (ytrack)
 

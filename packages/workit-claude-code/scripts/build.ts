@@ -84,6 +84,12 @@ if (!skillsOnly) {
   mkdirSync(dist, { recursive: true });
   // Minified: every hook is a fresh node process, so parse time is startup time.
   bundle(path.join(packageDir, "src", "hook.ts"), path.join(dist, "workit-hook.js"), true);
+  // Lazy-loaded only on YouTrack-configured workspaces when a command mentions ytrack.
+  bundle(
+    path.join(coreDir, "src", "hooks", "ytrack-guard.ts"),
+    path.join(dist, "ytrack-guard.js"),
+    true,
+  );
   for (const step of ["catch-up", "requests"])
     bundle(path.join(packageDir, "src", `${step}.ts`), path.join(dist, `${step}.js`), true);
   bundle(path.join(packagesDir, "workit-cli", "src", "main.ts"), path.join(dist, "workit.js"));

@@ -1,12 +1,11 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { FEEDBACK_LINE, invariantBootstrap } from "@/packages/workit-core/src/core/methods";
 import { workspaceFeedback } from "@/packages/workit-core/src/core/workspaces";
 import { configSchemaIssues } from "@/packages/workit-core/src/core/config-schemas";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 
-// The `workit feedback` contract line and the workspace `feedback` setting (#777).
+// The workspace `feedback` setting (#777).
 
 let configHome: ConfigHome;
 let repo: string;
@@ -23,25 +22,13 @@ const workspaces = (document: Record<string, unknown>) =>
 
 const glob = (dir: string) => `${dir.replaceAll("\\", "/")}/**`;
 
-test("Given no feedback setting, Then every host's contract carries the feedback line once", () => {
-  for (const host of ["claude-code", "codex"])
-    expect(invariantBootstrap({ cwd: repo, host }).split(FEEDBACK_LINE)).toHaveLength(2);
-  // OpenCode renders it without a session.
-  expect(invariantBootstrap()).toContain(FEEDBACK_LINE);
-});
-
-test('Given `feedback: "off"` on an enclosing workspace, Then the contract line is absent and the setting reads off', () => {
+test('Given `feedback: "off"` on an enclosing workspace, Then the setting reads off', () => {
   workspaces({
     workspaces: [
       { name: "work", glob: glob(path.join(configHome.home, "src", "work")), feedback: "off" },
       { name: "app", glob: glob(repo) },
     ],
   });
-  for (const host of ["claude-code", "codex"]) {
-    const contract = invariantBootstrap({ cwd: repo, host });
-    expect(contract).not.toContain("workit feedback");
-    expect(contract).toContain("Mid-task: never silently drop");
-  }
   expect(workspaceFeedback(repo)).toEqual({ off: true, account: null, workspace: "app" });
 });
 

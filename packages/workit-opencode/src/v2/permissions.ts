@@ -10,6 +10,7 @@ import {
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
+import { isYouTrackConfigured, mayTouchYtrack } from "@workit-dev/core/src/hooks/ytrack-loader";
 import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
 import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
@@ -111,12 +112,15 @@ const judgePermission = (
     // The shell tool's workdir, noted by execute.before for this session; its
     // shell is bash (POSIX), like the other hosts' Bash tools.
     const cwd = (event.sessionID && workdirs.get(event.sessionID)) || root;
+    // Only a host's own prompt puts an approval ticket on a call (#864).
+    if (namesTicket(resource)) return deny(TICKET_DENY);
     const decision = shellPolicy(cwd, resource, "posix");
     if (decision.kind === "deny") return deny(decision.reason);
-    // A raw ytrack write asks the user first (#780): one a workit youtrack call
-    // carries is denied naming that call; one none carries is asked in
-    // OpenCode's own prompt with its resolved text (#1149), never handed to a terminal.
-    const ytrack = ytrackGate(cwd, resource, "posix", true);
+    // A raw ytrack write asks the user first (#780), only on YouTrack-configured workspaces.
+    const ytrack =
+      mayTouchYtrack(resource) && isYouTrackConfigured(cwd)
+        ? ytrackGate(cwd, resource, "posix", true)
+        : null;
     if (ytrack?.kind === "deny") return deny(ytrack.reason);
     if (ytrack?.kind === "ask") {
       const ask = ytrackAsk(cwd, resource, ytrack.reason);

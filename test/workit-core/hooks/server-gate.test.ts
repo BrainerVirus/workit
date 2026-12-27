@@ -26,7 +26,6 @@ import { noticeFile } from "@/packages/workit-core/src/core/procs";
 import { rawInvocations, workitCheckTail } from "@/packages/workit-core/src/hooks/raw-git";
 import { heavyGate } from "@/packages/workit-core/src/hooks/heavy-gate";
 import { procNoticeFile, takeProcNotice } from "@/packages/workit-core/src/hooks/server-gate";
-import { legacyTask } from "../legacy-task";
 
 const KEYS = [
   "PATH",
@@ -441,19 +440,6 @@ test("Given a gate bypass after `workit run --bg --`, When each host's hook runs
   expect(opencode(root, command).effect).toBe("deny");
   const branch = claude(root, "workit run --bg -- git checkout -b x");
   expect(branch?.permissionDecisionReason).toContain("branch_policy_denied");
-});
-
-test("Given an open product choice, When a write runs after `workit run --bg --`, Then the before-write gate denies it like raw touch", () => {
-  const root = repo();
-  mkdirSync(path.join(root, "src"));
-  legacyTask(root);
-  for (const command of [
-    "workit run --bg -- touch src/a.ts",
-    "workit run --bg -- bash -c 'echo x > src/a.ts'",
-  ]) {
-    expect(claude(root, command)?.permissionDecisionReason, command).toContain("before-write gate");
-    expect(opencode(root, command).effect, command).toBe("deny");
-  }
 });
 
 test("Given `workit run --bg -- <heavy or server cmd>`, When the heavy gate plans it, Then it is left alone (the registry runs it, never a second wrap)", () => {

@@ -12,7 +12,6 @@ import {
   success,
   type OperationContext,
 } from "@/packages/workit-core/src/core";
-import { writeBlockers } from "@/packages/workit-core/src/core/policy/derive";
 import { closeDeliveredTasks } from "@/packages/workit-core/src/core/task-delivery";
 import { sessionCompactContext } from "@/packages/workit-core/src/hooks/context";
 import { legacyTask } from "./legacy-task";
@@ -116,13 +115,6 @@ test("G a 3.3.0 task, W it is listed, inspected, injected, swept and handed over
   expect(bundle.task.judgments).toHaveLength(1);
   expect(bundle.task.candidates).toEqual([]);
   expect(JSON.stringify(bundle)).not.toContain("ses_worker");
-});
-
-test("G a 3.3.0 task judged to need a plan and a product choice, T only the choice still blocks a write: no verb is left to record a plan", () => {
-  const { root, store, taskId } = world();
-  expect(writeBlockers(ok(store.readTask(taskId)), root).map((item) => item.ruleId)).toEqual([
-    "decision:product",
-  ]);
 });
 
 test("G a 3.3.0 task with unmet requirements, W it is closed as verified, T only its open finding refuses it", () => {

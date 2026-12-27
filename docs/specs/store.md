@@ -1,9 +1,10 @@
 # Store: one database per user
 
-Status: schema and repository identity (#1253), in Rust (`crates/wk-store`),
-and `store doctor` (#1254). No verb, hook or adapter opens it yet, so no user
-has this file. The per-clone [store.db](store-db.md) and the ledger stay in use
-until the import.
+Status: schema, repository identity (#1253), `store doctor`, incremental ledger
+import with projections, `gate_dir` gate journal, and `VACUUM INTO` backups
+(including pre-migration backups) in Rust (`crates/wk-store`, #1254). No live
+CLI verb, hook or adapter switches to it yet, so the per-clone
+[store.db](store-db.md) and the ledger stay in use until cutover.
 
 One SQLite database holds every repository of a user, work and personal, and
 each repository carries its workspace (`repo.scope`).
@@ -113,8 +114,9 @@ record. No gate counts a verdict recorded there, and the verb that records it
 has to say so. **Limit:** a home on a network file system needs that variable,
 so it has no gate until the user's own config can name a place.
 
-Nothing writes a journal or reads a gate from here yet; the slices that do must
-follow this rule.
+`wk-store::journal` implements this rule (`gate-journal.jsonl` under `gate_dir`,
+or inside `WORKIT_STORE_DIR` with `counted_by_gate: false`); live CLI verbs and
+merge gates will wire into it in a later slice.
 
 ## Schema
 
@@ -206,9 +208,4 @@ A folder outside git is refused; how it is named here is not decided.
 
 ## Not here yet
 
-Backups (also the one before a migration), the gate journal,
-the spool, the import, retention and the views for `workit sql`.
-
-The import has to know which ledgers it has read. A clone can become another
-repository (a new `origin`) while its old ledger is still in its `.git`: that
-ledger must not come in again under the new repository.
+The spool, retention pruning and the views for `workit sql`.

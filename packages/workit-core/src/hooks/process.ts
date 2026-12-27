@@ -5,6 +5,7 @@
 import { dispatchWithin, hookBudget, readWithin, skippedHook, type HookDeadline } from "./deadline";
 import { recordHookRun } from "./hook-runs";
 import { hookOutput, type HostAdapter } from "./protocol";
+import { preloadYtrackGate } from "./ytrack-loader";
 import { migrateLegacyDirs } from "../core/workit-paths.mjs";
 
 type Sink = { write(chunk: string): unknown };
@@ -35,6 +36,7 @@ export async function runAdapterHook(
   const rawObj = raw as { hook_event_name?: unknown; hookEventName?: unknown } | null | undefined;
   const native = rawObj?.hook_event_name ?? rawObj?.hookEventName;
   recordHookRun(host, typeof native === "string" ? native : null, env);
+  await preloadYtrackGate(raw, env);
   const result =
     text === null
       ? skippedHook(adapter, undefined, env, budget, "input")

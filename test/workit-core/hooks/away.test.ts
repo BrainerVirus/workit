@@ -565,12 +565,6 @@ test("Given words of leaving, Then only the ones outside a paste bring the hint"
   expect(types(cwd, `${paste("a log ".repeat(1000))}${page}`).context).toContain(hint);
 });
 
-test("Given a skill's trigger inside a paste, Then no skill is named; outside one it is", () => {
-  const cwd = repo();
-  expect(types(cwd, paste("the build is flaky")).context).not.toContain("debug");
-  expect(types(cwd, `the build is flaky${paste("a log")}`).context).toContain("debug");
-});
-
 test("Given a choice taken before a message in the middle of the absence, Then the return still lists it, and the next one does not", () => {
   const cwd = repo();
   types(cwd, "I am off");

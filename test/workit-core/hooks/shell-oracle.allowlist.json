@@ -200,11 +200,6 @@
       "reason": "prose, not a command"
     },
     {
-      "command": "the gate never blocks its own unblock path, files outside the checkout, or Markdown/docs/plans; it does gate .txt and nested docs dirs",
-      "right": "not-shell",
-      "reason": "prose, not a command"
-    },
-    {
       "command": "v<version>",
       "right": "tree-sitter",
       "reason": "a `<` inside a word is a literal to PowerShell (only a word-initial `<` is reserved); segmentsOf reads `>` as a redirect",
