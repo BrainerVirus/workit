@@ -228,7 +228,8 @@ const quietEvent = (): string | null => {
 let nativeHandled = false;
 if (process.env.WORKIT_NATIVE_HOOK === "1") {
   const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
-  const native = runNativeHookFastPath(codexHost(), payload, { hostLabel: codexHost() });
+  const host = codexHost();
+  const native = runNativeHookFastPath(host, payload, { hostLabel: host });
   if (native.handled) {
     process.stdout.write(native.stdout);
     nativeHandled = true;

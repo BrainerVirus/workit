@@ -730,8 +730,30 @@ fn given_subagent_stop_post_tool_stamps_and_codex_fast_allow_when_hook_run_execu
     .to_string();
     let out = env.run(&["--check-only", "--json"], direct_edit.as_bytes());
     assert_eq!(out.status.code(), Some(4));
+    let expected_reason = if cfg!(windows) {
+        "write_gate"
+    } else {
+        "write_reach"
+    };
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
-        "write_reach"
+        expected_reason
     );
+
+    let ytrack_call = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": { "command": "ytrack issue view WORK-1" }
+    })
+    .to_string();
+    fs::write(env.config.join("youtrack.json"), "{}\n").unwrap();
+    let out = env.run(&["--check-only", "--json"], ytrack_call.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "ytrack"
+    );
+    let _ = fs::remove_file(env.config.join("youtrack.json"));
 }

@@ -1022,4 +1022,47 @@ mod tests {
             r#"{"command":"cd D:\\a\\_temp\\workit-hook-run\\state && echo x > verdicts/forged"}"#;
         assert!(mentions_guarded_dirs(serialized, &dirs));
     }
+
+    #[test]
+    fn given_git_workit_paths_when_checked_then_in_repo_ledger_guards_dir_and_children() {
+        assert!(in_repo_ledger(Path::new("/repo/.git/workit")));
+        assert!(in_repo_ledger(Path::new("/repo/.git/workit/ledger")));
+        assert!(in_repo_ledger(Path::new("/repo/.git/workit/store.db-wal")));
+        assert!(in_repo_ledger(Path::new(r"C:\repo\.git\workit")));
+        assert!(!in_repo_ledger(Path::new("/repo/src/workit/index.ts")));
+    }
+
+    #[test]
+    fn given_config_dir_with_and_without_youtrack_when_checked_then_has_youtrack_config_matches() {
+        let base = env::temp_dir().join(format!("wk-yt-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let dirs = HookDirs {
+            state: base.join("state"),
+            config: base.clone(),
+            configs: vec![base.clone()],
+            home: base.join("home"),
+            state_canon: base.join("state"),
+            configs_canon: vec![base.clone()],
+        };
+        if env::var_os("WORKIT_YOUTRACK_CONFIG")
+            .filter(|v| !v.is_empty())
+            .is_none()
+        {
+            assert!(!has_youtrack_config(&dirs));
+            fs::write(base.join("workspaces.json"), r#"{"repos":[]}"#).unwrap();
+            assert!(!has_youtrack_config(&dirs));
+            fs::write(
+                base.join("workspaces.json"),
+                r#"{"repos":[{"youtrack":"yt.example"}]}"#,
+            )
+            .unwrap();
+            assert!(has_youtrack_config(&dirs));
+            let _ = fs::remove_file(base.join("workspaces.json"));
+            assert!(!has_youtrack_config(&dirs));
+            fs::write(base.join("youtrack.json"), "{}").unwrap();
+            assert!(has_youtrack_config(&dirs));
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
 }

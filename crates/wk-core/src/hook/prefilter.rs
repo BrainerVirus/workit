@@ -1476,4 +1476,29 @@ mod tests {
         let json = r#"{"command":"type C:\\Users\\dev\\.config\\workit\\policy.json"}"#;
         assert!(mentions_guarded_text(json));
     }
+
+    #[test]
+    fn given_ytrack_command_when_youtrack_config_toggled_then_prefilter_respects_flag() {
+        for host in [HostKind::ClaudeCode, HostKind::Codex, HostKind::Antigravity] {
+            let base = ShellContext {
+                host,
+                command: "ytrack issue view WORK-1",
+                agent_id_present: false,
+                agent_type: None,
+                has_task_store: false,
+                has_youtrack_config: false,
+                is_windows: false,
+                is_powershell: false,
+                extra_heavy_patterns: &[],
+            };
+            assert_eq!(classify_pre_tool_shell(&base), PreFilterDecision::FastAllow);
+            assert_eq!(
+                classify_pre_tool_shell(&ShellContext {
+                    has_youtrack_config: true,
+                    ..base
+                }),
+                PreFilterDecision::NeedsRuntime("ytrack")
+            );
+        }
+    }
 }

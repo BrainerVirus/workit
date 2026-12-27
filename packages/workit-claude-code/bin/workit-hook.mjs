@@ -678,6 +678,7 @@ const stampedIdle = (session, agentId) => {
 };
 
 const parsed = (() => {
+  if (nativeAnswer !== null) return undefined;
   try {
     return JSON.parse(payload);
   } catch {
@@ -749,6 +750,7 @@ const deniedUnjudged = (kind, text, agentType) => {
 // deadline-class:end
 /** The late deny's hook-skips row (deadline.ts HookSkip), or null to go on. */
 const lateDeny = (() => {
+  if (nativeAnswer !== null) return null;
   try {
     const value = parsed;
     if (value?.hook_event_name !== "PreToolUse" || typeof value.tool_name !== "string") return null;
@@ -820,6 +822,7 @@ const helperWaits = (cwd) => {
 };
 
 const fastAllow = (() => {
+  if (nativeAnswer !== null) return false;
   try {
     if (parsed === undefined || lateDeny) return false;
     const value = parsed;
