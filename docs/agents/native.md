@@ -2,9 +2,10 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slice 0 of #1254, the store without a caller, and the pure input-capped
-hook pre-filter foundation (slice 1/2a). One binary, `workit-native`, is built
-and run on six systems. Nothing ships it and no product path calls it yet.
+Status: slice 0 of #1254, the store without a caller, and the native hook
+launcher with input caps and filesystem fast-path probes (slices 1/2a/2b). One
+binary, `workit-native`, is built and run on six systems. Nothing ships it and
+no live host adapter calls it yet.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -52,7 +53,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store is, which SQLite may write it, which file systems cannot hold it, and the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`). `unsafe` is forbidden |
+| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, and the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`). `unsafe` is forbidden |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates and inspects the database, and tells which repository a checkout is |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
@@ -90,11 +91,20 @@ in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`, and
   SQLite.
 - `workit-native hook prefilter [--host claude-code|codex] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]`:
   reads a hook payload from stdin bounded by byte length and JSON nesting depth
-  before parsing, then classifies it with `wk-core::hook::prefilter`. Exit 0
-  for fast-allow (`{}` on Claude Code, `hookSpecificOutput` envelope on Codex),
-  4 when the full runtime is needed (including oversized, deeply nested or
-  malformed payloads), 5 when `--late` triggers an unjudged sole-gate deny, and
-  2 on bad arguments.
+  before parsing, then classifies it with pure `wk-core::hook::prefilter` rules
+  only (no filesystem state probes). Exit 0 for fast-allow (`{}` on Claude Code,
+  `hookSpecificOutput` envelope on Codex), 4 when the full runtime is needed
+  (including oversized, deeply nested or malformed payloads), 5 when `--late`
+  triggers an unjudged sole-gate deny, 2 on bad arguments, and 1 on stdin I/O
+  error.
+- `workit-native hook run [--host claude-code|codex] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
+  full fast-path hook launcher combining `hook::limits`, `hook::prefilter`, and
+  filesystem state probes (`write-reach`, task stores, standing orders, process
+  notices, idle/placement stamps, custom heavy patterns, role models, stale
+  plugin checks). Fast-allow calls exit 0 directly without spawning Node/Bun;
+  other calls either exit 4 (`--check-only` or no fallback) or stream the full
+  stdin losslessly (even past `--max-bytes`) into `<fallback-cmd>`, failing open
+  with `{}` if the fallback cannot start.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).

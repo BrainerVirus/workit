@@ -362,6 +362,9 @@ pub fn mentions_guarded_text(text: &str) -> bool {
 
 #[must_use]
 pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecision {
+    if host == HostKind::Codex && command.trim_matches(is_js_whitespace).is_empty() {
+        return PreFilterDecision::NeedsRuntime("empty_command");
+    }
     if has_ascii_word(command, "commit", false) {
         return PreFilterDecision::NeedsRuntime("post_commit");
     }
@@ -535,10 +538,14 @@ fn has_ytrack_word(text: &str) -> bool {
     false
 }
 
+fn is_js_whitespace(c: char) -> bool {
+    c == '\u{FEFF}' || (c != '\u{0085}' && c.is_whitespace())
+}
+
 fn words_of(command: &str) -> impl Iterator<Item = String> + '_ {
     command
         .split(|c: char| {
-            c.is_whitespace()
+            is_js_whitespace(c)
                 || matches!(
                     c,
                     ';' | '&' | '|' | '(' | ')' | '<' | '>' | '`' | '\'' | '"'
@@ -546,7 +553,7 @@ fn words_of(command: &str) -> impl Iterator<Item = String> + '_ {
         })
         .filter_map(|raw| {
             let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
-            let lower = base.to_ascii_lowercase();
+            let lower = base.to_lowercase();
             let trimmed = lower
                 .strip_suffix(".exe")
                 .or_else(|| lower.strip_suffix(".cmd"))
@@ -590,9 +597,20 @@ fn blank_workit_segments(form: &str) -> String {
         };
 
         if let Some(delim_len) = start_len {
-            let prefix_end = skip_ws_and_env_assignments(form, i + delim_len);
-            if let Some(after_workit) = match_workit_binary(form, prefix_end) {
-                if let Some(kept) = form.get(i..prefix_end) {
+            let after_delim = i + delim_len;
+            let prefix_end = skip_ws_and_env_assignments(form, after_delim);
+            let matched = match_workit_binary(form, prefix_end)
+                .map(|after_wk| (prefix_end, after_wk))
+                .or_else(|| {
+                    let ws_end = skip_ws(form, after_delim);
+                    (ws_end != prefix_end)
+                        .then(|| {
+                            match_workit_binary(form, ws_end).map(|after_wk| (ws_end, after_wk))
+                        })
+                        .flatten()
+                });
+            if let Some((keep_end, after_workit)) = matched {
+                if let Some(kept) = form.get(i..keep_end) {
                     out.push_str(kept);
                 }
                 let mut end = after_workit;
@@ -636,7 +654,7 @@ fn skip_ws_and_env_assignments(text: &str, mut pos: usize) -> usize {
         }
         cursor += 1;
         while let Some(ch) = rest.get(cursor..).and_then(|s| s.chars().next()) {
-            if ch.is_whitespace() {
+            if is_js_whitespace(ch) {
                 break;
             }
             cursor += ch.len_utf8();
@@ -652,7 +670,7 @@ fn skip_ws_and_env_assignments(text: &str, mut pos: usize) -> usize {
 
 fn skip_ws(text: &str, mut pos: usize) -> usize {
     while let Some(ch) = text.get(pos..).and_then(|s| s.chars().next()) {
-        if !ch.is_whitespace() {
+        if !is_js_whitespace(ch) {
             break;
         }
         pos += ch.len_utf8();
@@ -664,7 +682,7 @@ fn match_workit_binary(text: &str, pos: usize) -> Option<usize> {
     let rest = text.get(pos..)?;
     let mut tok_len = 0;
     for ch in rest.chars() {
-        if ch.is_whitespace() {
+        if is_js_whitespace(ch) {
             break;
         }
         tok_len += ch.len_utf8();
@@ -754,7 +772,7 @@ fn has_api_write_flag(call: &str) -> bool {
     let mut i = 0;
     while let Some(ch) = call.get(i..).and_then(|s| s.chars().next()) {
         let next = i + ch.len_utf8();
-        if !ch.is_whitespace() {
+        if !is_js_whitespace(ch) {
             i = next;
             continue;
         }
@@ -779,7 +797,7 @@ fn has_api_write_flag(call: &str) -> bool {
         {
             let mut sep = 8;
             while let Some(c) = rest.get(sep..).and_then(|s| s.chars().next()) {
-                if c.is_whitespace() || c == '=' {
+                if is_js_whitespace(c) || c == '=' {
                     sep += c.len_utf8();
                 } else {
                     break;
@@ -810,7 +828,7 @@ fn has_api_write_flag(call: &str) -> bool {
             let ends_with_f = k > next + 1 && matches!(bytes.get(k - 1), Some(b'f' | b'F'));
             let end_ok = match call.get(k..).and_then(|s| s.chars().next()) {
                 None | Some('=') => true,
-                Some(c) if c.is_whitespace() => true,
+                Some(c) if is_js_whitespace(c) => true,
                 _ => false,
             };
             if ends_with_f && end_ok {
@@ -882,13 +900,13 @@ fn mentions_registry(text: &str) -> bool {
 fn is_registry_left(before: Option<&str>) -> bool {
     before
         .and_then(|s| s.chars().next_back())
-        .is_some_and(|c| c.is_whitespace() || matches!(c, '/' | '\\' | '"' | '\'' | '='))
+        .is_some_and(|c| is_js_whitespace(c) || matches!(c, '/' | '\\' | '"' | '\'' | '='))
 }
 
 fn is_registry_end(after: Option<&str>) -> bool {
     match after.and_then(|s| s.chars().next()) {
         None => true,
-        Some(c) => c.is_whitespace() || matches!(c, '/' | '\\' | '"' | '\''),
+        Some(c) => is_js_whitespace(c) || matches!(c, '/' | '\\' | '"' | '\''),
     }
 }
 
@@ -1049,7 +1067,8 @@ fn is_implementer_gated(command: &str) -> bool {
             .any(|word| has_ascii_word(&lower, word, false))
 }
 
-fn is_workit_call(command: &str) -> bool {
+#[must_use]
+pub fn is_workit_call(command: &str) -> bool {
     find_workit_calls(command).next().is_some()
 }
 
@@ -1062,18 +1081,18 @@ fn match_spaced_word_pair(text: &str, first: &str, second: &str) -> bool {
     let Some(after_first) = match_word_prefix(text, first) else {
         return false;
     };
-    if !after_first.chars().next().is_some_and(char::is_whitespace) {
+    if !after_first.chars().next().is_some_and(is_js_whitespace) {
         return false;
     }
-    match_word_prefix(after_first.trim_start(), second).is_some()
+    match_word_prefix(after_first.trim_start_matches(is_js_whitespace), second).is_some()
 }
 
 fn is_workit_delivery(command: &str) -> bool {
     for rest in find_workit_calls(command) {
-        if !rest.chars().next().is_some_and(char::is_whitespace) {
+        if !rest.chars().next().is_some_and(is_js_whitespace) {
             continue;
         }
-        let trimmed = rest.trim_start();
+        let trimmed = rest.trim_start_matches(is_js_whitespace);
         if match_spaced_word_pair(trimmed, "pr", "create")
             || match_spaced_word_pair(trimmed, "pr", "merge")
             || match_spaced_word_pair(trimmed, "ci", "wait")
@@ -1124,7 +1143,7 @@ fn is_workit_reorder(command: &str) -> bool {
 
 fn is_workit_approve(command: &str) -> bool {
     for rest in find_workit_calls_loose(command) {
-        if !rest.chars().next().is_some_and(char::is_whitespace) {
+        if !rest.chars().next().is_some_and(is_js_whitespace) {
             continue;
         }
         let after_globals = skip_workit_global_flags(rest, true);
@@ -1137,7 +1156,7 @@ fn is_workit_approve(command: &str) -> bool {
 
 fn is_workit_inline_ask(command: &str) -> bool {
     for rest in find_workit_calls_loose(command) {
-        if !rest.chars().next().is_some_and(char::is_whitespace) {
+        if !rest.chars().next().is_some_and(is_js_whitespace) {
             continue;
         }
         let after_globals = skip_workit_global_flags(rest, false);

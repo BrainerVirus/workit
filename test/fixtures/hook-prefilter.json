@@ -180,6 +180,18 @@
       "command": "ls -la",
       "patterns": ["*"],
       "expected": true
+    },
+    {
+      "name": "bom before heavy word still matches",
+      "command": "\ufeffcargo build",
+      "patterns": [],
+      "expected": true
+    },
+    {
+      "name": "kelvin sign lowercases to k in make",
+      "command": "ma\u212ae all",
+      "patterns": [],
+      "expected": true
     }
   ],
   "deniedUnjudged": [
@@ -509,6 +521,27 @@
       "name": "gh api short flag cluster ending in f",
       "kind": "shell",
       "text": "gh api repos/o/r -if body=hi",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "env value ending in workit path backtracks like JS regex",
+      "kind": "shell",
+      "text": "X=/usr/bin/workit gh pr merge 1",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "unicode NEL is not JS whitespace in pr merge",
+      "kind": "shell",
+      "text": "gh pr\u0085merge 1",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "unicode BOM is JS whitespace in pr merge",
+      "kind": "shell",
+      "text": "gh pr\ufeffmerge 1",
       "agentType": null,
       "expected": true
     }

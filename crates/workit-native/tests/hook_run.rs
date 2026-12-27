@@ -1,0 +1,410 @@
+//! End-to-end integration tests for `workit-native hook run` (#1254 Slice 2b):
+//! filesystem probes (`has_task_store`, `write-reach`, standing orders, proc
+//! notices, idle stamps, agent placement, heavy patterns, role models) and
+//! lossless fallback handoff.
+#![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{Value, json};
+use wk_core::sha256;
+
+const BIN: &str = env!("CARGO_BIN_EXE_workit-native");
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Env {
+    root: PathBuf,
+    home: PathBuf,
+    state: PathBuf,
+    config: PathBuf,
+    repo: PathBuf,
+}
+
+impl Env {
+    fn new(name: &str) -> Self {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "workit-hook-run-{name}-{}-{id}",
+            std::process::id()
+        ));
+        let home = root.join("home");
+        let state = root.join("state");
+        let config = root.join("config");
+        let repo = root.join("repo");
+        for dir in [&home, &state, &config, &repo] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        Self {
+            root,
+            home,
+            state,
+            config,
+            repo,
+        }
+    }
+
+    fn run(&self, args: &[&str], stdin_bytes: &[u8]) -> Output {
+        let mut child = Command::new(BIN)
+            .arg("hook")
+            .arg("run")
+            .args(args)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("WORKIT_STATE_DIR", &self.state)
+            .env("WORKIT_CONFIG_DIR", &self.config)
+            .env_remove("WORKIT_CONFIG")
+            .env_remove("WORKIT_PLUGIN_ROOT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if let Some(mut stdin) = child.stdin.take()
+            && let Err(error) = stdin.write_all(stdin_bytes)
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            panic!("write stdin failed: {error}");
+        }
+        child.wait_with_output().unwrap()
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn claude_bash(cwd: &Path, command: &str) -> Vec<u8> {
+    json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "ses-1",
+        "cwd": cwd.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": { "command": command }
+    })
+    .to_string()
+    .into_bytes()
+}
+
+#[test]
+fn given_light_command_when_hook_run_has_fallback_then_it_fast_allows_without_spawning_fallback() {
+    let env = Env::new("fast");
+    let marker = env.root.join("fallback-ran");
+    let script = format!(
+        "require('node:fs').writeFileSync({}, 'ran'); process.stdout.write('{{\"from\":\"fallback\"}}\\n')",
+        serde_json::to_string(&marker.to_string_lossy()).unwrap()
+    );
+    let out = env.run(
+        &["--host", "claude-code", "--", "node", "-e", &script],
+        &claude_bash(&env.repo, "ls -la"),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+    assert!(!marker.exists(), "fallback must not run on fast-allow");
+}
+
+#[test]
+fn given_heavy_pattern_in_state_or_repo_when_hook_run_evaluates_then_it_routes_to_runtime() {
+    let env = Env::new("heavy");
+    fs::write(
+        env.state.join("heavy-commands.json"),
+        r#"{"patterns":["./ci/integration.sh"]}"#,
+    )
+    .unwrap();
+    let out = env.run(
+        &["--check-only", "--json"],
+        &claude_bash(&env.repo, "./ci/integration.sh --all"),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "heavy");
+
+    fs::create_dir_all(env.repo.join(".workit")).unwrap();
+    fs::write(
+        env.repo.join(".workit").join("checks.json"),
+        r#"{"resources":{"heavyCommands":["./scripts/e2e.sh"]}}"#,
+    )
+    .unwrap();
+    let out = env.run(
+        &["--check-only", "--json"],
+        &claude_bash(&env.repo, "./scripts/e2e.sh"),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "heavy");
+}
+
+#[test]
+fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_task_writes_route() {
+    let env = Env::new("reach");
+    if !cfg!(windows) {
+        let out = env.run(
+            &["--check-only", "--json"],
+            &claude_bash(&env.repo, "echo ok > notes.txt"),
+        );
+        assert_eq!(out.status.code(), Some(0));
+
+        let edit = json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "ses-1",
+            "cwd": env.repo.to_string_lossy(),
+            "tool_name": "Write",
+            "tool_input": { "file_path": env.repo.join("a.txt").to_string_lossy(), "content": "hi" }
+        })
+        .to_string();
+        let out = env.run(&["--check-only", "--json"], edit.as_bytes());
+        assert_eq!(out.status.code(), Some(0));
+    }
+
+    let target_cfg = env.config.join("custom.json");
+    let edit_cfg = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "Write",
+        "tool_input": { "file_path": target_cfg.to_string_lossy(), "content": "x" }
+    })
+    .to_string();
+    let out = env.run(&["--check-only", "--json"], edit_cfg.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+
+    #[cfg(unix)]
+    {
+        let link = env.repo.join("sneaky.json");
+        std::os::unix::fs::symlink(env.config.join("custom.json"), &link).unwrap();
+        let out = env.run(
+            &["--check-only", "--json"],
+            &claude_bash(&env.repo, "echo hi > sneaky.json"),
+        );
+        assert_eq!(out.status.code(), Some(4));
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["reason"], "write_reach");
+    }
+
+    fs::create_dir_all(env.repo.join(".git").join("workit").join("tasks")).unwrap();
+    let out = env.run(
+        &["--check-only", "--json"],
+        &claude_bash(&env.repo, "echo ok > notes.txt"),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "maybe_gated");
+}
+
+#[test]
+fn given_standing_notice_idle_and_unplaced_stamps_when_hook_run_evaluates_then_each_routes() {
+    let env = Env::new("stamps");
+
+    let standing = env.repo.join(".git").join("workit").join("standing");
+    fs::create_dir_all(standing.join("seen")).unwrap();
+    fs::write(standing.join("rev"), "rev-7\n").unwrap();
+    let out = env.run(&["--check-only", "--json"], &claude_bash(&env.repo, "ls"));
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "standing_pending");
+
+    let key = &sha256::hex(b"ses-1\0")[..32];
+    fs::write(
+        standing.join("seen").join(format!("{key}.json")),
+        r#"{"rev":"rev-7"}"#,
+    )
+    .unwrap();
+    let out = env.run(&["--check-only", "--json"], &claude_bash(&env.repo, "ls"));
+    assert_eq!(out.status.code(), Some(0));
+
+    let notices = env.state.join("procs").join("notices");
+    fs::create_dir_all(&notices).unwrap();
+    fs::write(notices.join("ses-1.json"), "{}").unwrap();
+    let out = env.run(&["--check-only", "--json"], &claude_bash(&env.repo, "ls"));
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "proc_notice");
+    fs::remove_file(notices.join("ses-1.json")).unwrap();
+
+    let idle_dir = env
+        .state
+        .join("procs")
+        .join("idle")
+        .join("sessions")
+        .join("ses-1");
+    fs::create_dir_all(&idle_dir).unwrap();
+    fs::write(idle_dir.join("lead"), "idle - whole 1\n").unwrap();
+    let out = env.run(&["--check-only", "--json"], &claude_bash(&env.repo, "ls"));
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "stamped_idle");
+    fs::write(idle_dir.join("lead"), "busy - whole 2\n").unwrap();
+
+    fs::remove_file(standing.join("rev")).unwrap();
+    let subagent_payload = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "ses-1",
+        "agent_id": "sub-1",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": { "command": "ls" }
+    })
+    .to_string();
+    let out = env.run(&["--check-only", "--json"], subagent_payload.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "agent_unplaced");
+
+    fs::write(idle_dir.join("a-sub-1+place"), "ok").unwrap();
+    let out = env.run(&["--check-only", "--json"], subagent_payload.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn given_oversized_payload_when_hook_run_hands_off_to_fallback_then_full_stdin_streams_losslessly()
+{
+    let env = Env::new("lossless");
+    let big_cmd = format!("echo {}", "a".repeat(256));
+    let payload = claude_bash(&env.repo, &big_cmd);
+    assert!(payload.len() > 256);
+
+    let script = "let buf=''; process.stdin.on('data',c=>buf+=c); process.stdin.on('end',()=>process.stdout.write(JSON.stringify({len:buf.length, hasEnd:buf.endsWith('}')})+'\\n'))";
+    let out = env.run(&["--max-bytes", "64", "--", "node", "-e", script], &payload);
+    assert_eq!(out.status.code(), Some(0));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["len"].as_u64(), Some(payload.len() as u64));
+    assert_eq!(body["hasEnd"], true);
+}
+
+#[test]
+fn given_missing_fallback_binary_when_hook_run_escalates_then_it_fails_open_with_empty_json() {
+    let env = Env::new("fail-open");
+    let out = env.run(
+        &[
+            "--host",
+            "claude-code",
+            "--",
+            "/nonexistent/workit-missing-runtime",
+        ],
+        &claude_bash(&env.repo, "git push origin main"),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), "{}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("fallback failed to start"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn given_post_tool_workit_call_and_codex_whitespace_when_hook_run_evaluates_then_they_route() {
+    let env = Env::new("post");
+    let post_workit = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "Bash",
+        "tool_input": { "command": "workit doctor" }
+    })
+    .to_string();
+    let out = env.run(&["--check-only", "--json"], post_workit.as_bytes());
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "drop_stamps");
+
+    let codex_ws = json!({
+        "hook_event_name": "PostToolUse",
+        "session_id": "ses-1",
+        "cwd": env.repo.to_string_lossy(),
+        "tool_name": "bash",
+        "tool_input": { "command": "   \t  " }
+    })
+    .to_string();
+    let out = env.run(
+        &["--host", "codex", "--check-only", "--json"],
+        codex_ws.as_bytes(),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "empty_command");
+}
+
+#[test]
+fn given_agent_spawn_when_hook_run_evaluates_then_isolation_brief_and_role_models_are_checked() {
+    let env = Env::new("agent");
+    let spawn =
+        |subagent_type: &str, prompt: &str, model: Option<&str>, isolation: Option<&str>| {
+            let mut input = json!({
+                "subagent_type": subagent_type,
+                "prompt": prompt,
+            });
+            if let Some(m) = model {
+                input["model"] = json!(m);
+            }
+            if let Some(iso) = isolation {
+                input["isolation"] = json!(iso);
+            }
+            json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "ses-1",
+                "cwd": env.repo.to_string_lossy(),
+                "tool_name": "Agent",
+                "tool_input": input,
+            })
+            .to_string()
+            .into_bytes()
+        };
+
+    let out = env.run(
+        &["--check-only", "--json"],
+        &spawn(
+            "workit:implementer",
+            "WORKTREE: /tmp/wt\ndo stuff",
+            Some("sonnet"),
+            None,
+        ),
+    );
+    assert_eq!(out.status.code(), Some(0));
+
+    let out = env.run(
+        &["--check-only", "--json"],
+        &spawn("workit:implementer", "do stuff", Some("sonnet"), None),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "implementer_brief"
+    );
+
+    let out = env.run(
+        &["--check-only", "--json"],
+        &spawn("Explore", "search", Some("sonnet"), Some("worktree")),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "spawn_isolation"
+    );
+
+    fs::write(
+        env.config.join("workspaces.json"),
+        r#"{"roles":{"implementer":"opus"}}"#,
+    )
+    .unwrap();
+    let out = env.run(
+        &["--check-only", "--json"],
+        &spawn(
+            "workit:implementer",
+            "WORKTREE: /tmp/wt\ndo stuff",
+            Some("sonnet"),
+            None,
+        ),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["reason"],
+        "agent_model"
+    );
+}

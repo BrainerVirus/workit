@@ -5,7 +5,12 @@
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dataDir } from "../../../../packages/workit-core/src/core/workit-paths.mjs";
+import {
+  configDir,
+  dataDir,
+  folderSlug,
+  stateDir,
+} from "../../../../packages/workit-core/src/core/workit-paths.mjs";
 
 const NODE_NAME = { linux: "linux", macos: "darwin", windows: "win32" };
 const fixture = new URL("../../../../test/fixtures/store-dir.json", import.meta.url);
@@ -13,8 +18,8 @@ const host = { posix: { ...path.posix }, windows: { ...path.win32 } };
 
 const answers = JSON.parse(readFileSync(fixture, "utf8")).map((entry) => {
   // The resolver asks this module, so here it answers as that system.
-  const { join, isAbsolute } = entry.platform === "windows" ? host.windows : host.posix;
-  Object.assign(path, { join, isAbsolute });
+  const { join, isAbsolute, basename } = entry.platform === "windows" ? host.windows : host.posix;
+  Object.assign(path, { join, isAbsolute, basename });
   // Node reads these two itself, from the process and not from `env`.
   for (const name of ["HOME", "USERPROFILE"]) {
     if (entry.env[name] === undefined) delete process.env[name];
@@ -24,7 +29,21 @@ const answers = JSON.parse(readFileSync(fixture, "utf8")).map((entry) => {
   const account = { HOME: entry.account_home, USERPROFILE: entry.account_home };
   return {
     data: dataDir(entry.env, platform),
+    state: stateDir(entry.env, platform),
+    config: configDir(entry.env, platform),
     gate: path.join(dataDir(account, platform), "store"),
   };
 });
-process.stdout.write(JSON.stringify({ home: os.userInfo().homedir, answers }));
+
+const slugs = [
+  ["linux", "/tmp/workit-nonexistent/my project!"],
+  ["macos", "/Users/alice/workit"],
+  ["windows", "C:\\Users\\Alice\\My Repo"],
+  ["linux", "/"],
+].map(([plat, dir]) => {
+  const { basename } = plat === "windows" ? host.windows : host.posix;
+  Object.assign(path, { basename });
+  return { platform: plat, dir, slug: folderSlug(dir, NODE_NAME[plat]) };
+});
+
+process.stdout.write(JSON.stringify({ home: os.userInfo().homedir, answers, slugs }));
