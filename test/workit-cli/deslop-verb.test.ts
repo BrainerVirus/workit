@@ -307,3 +307,109 @@ test("Given paths and --diff together, When deslop scan runs, Then it refuses wi
   expect(result.code).not.toBe(0);
   expect(result.stderr).toContain("usage:");
 });
+
+test("Given stale rules in AGENTS.md and CLAUDE.md, When workit deslop --rules --json runs (with or without scan), Then it reports structured rule findings", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-deslop-rules-cli-"));
+  dirs.push(root);
+  git(root, "init", "-q", "-b", "main");
+  const dup = [
+    "- Never force-push over shared branches in this repository.",
+    "- Always verify formatting and lint rules before opening a PR.",
+    "- Keep pull requests small and focused on one behavior change.",
+  ];
+  write(root, {
+    "package.json": JSON.stringify({ name: "acme", scripts: { lint: "oxlint" } }),
+    "AGENTS.md": [
+      "# Rules",
+      "",
+      "Run `bun run missing-script` and check `.cursor/plugins/local/workit`.",
+      "",
+      ...dup,
+      "",
+    ].join("\n"),
+    "CLAUDE.md": ["# Claude", "", ...dup, ""].join("\n"),
+  });
+  git(root, "add", ".");
+  const env = {
+    ...process.env,
+    PATH: process.env.PATH,
+    HOME: root,
+    WORKIT_STATE_DIR: path.join(root, ".state-workit"),
+    WORKIT_CONFIG: path.join(root, ".config-workit"),
+    WORKIT_SESSION_ID: "s-agent",
+    WORKIT_WORKSPACE_ROOT: "",
+  };
+
+  const direct = await runIn(root, env, ["deslop", "--rules", "--json"]);
+  expect(direct.code, direct.stderr).toBe(0);
+  const data = direct.json().data;
+  expect(data.totalFindings).toBe(3);
+  expect(data.unlisted).toBe(0);
+  expect(
+    data.findings.map((f: { rule: string; category: string }) => [f.rule, f.category]),
+  ).toEqual([
+    ["dead-host-ref", "wrong"],
+    ["dead-script", "wrong"],
+    ["duplicate-rules", "duplicate"],
+  ]);
+
+  const limitedJson = await runIn(root, env, ["deslop", "--rules", "--limit", "2", "--json"]);
+  expect(limitedJson.code, limitedJson.stderr).toBe(0);
+  expect(limitedJson.json().data).toMatchObject({
+    totalFindings: 3,
+    unlisted: 1,
+  });
+  expect(limitedJson.json().data.findings).toHaveLength(2);
+
+  const viaScan = await runIn(root, env, ["deslop", "scan", "--rules", "--limit", "2"]);
+  expect(viaScan.code, viaScan.stderr).toBe(0);
+  expect(viaScan.stdout).toContain("dead-host-ref [wrong]");
+  expect(viaScan.stdout).toContain("dead-script [wrong]");
+  expect(viaScan.stdout).toContain("... 1 more finding(s); --limit 0 lists all");
+  expect(viaScan.stdout).toContain("deslop rules: 3 finding(s)");
+});
+
+test("Given a repo with code leftovers and stale rules, When workit deslop --repo runs, Then it emits prioritized findings and notLookedAt in both human and --json modes", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-deslop-repo-cli-"));
+  dirs.push(root);
+  git(root, "init", "-q", "-b", "main");
+  write(root, {
+    "package.json": JSON.stringify({ name: "acme", scripts: { test: "bun test" } }),
+    "AGENTS.md": "# Rules\n\nSee [missing](docs/nope.md).\n",
+    "src/app.ts": "export function f() {\n  debugger;\n  return 1;\n}\n",
+    "vendor/lib.ts": "debugger;\n",
+  });
+  git(root, "add", ".");
+  const env = {
+    ...process.env,
+    PATH: process.env.PATH,
+    HOME: root,
+    WORKIT_STATE_DIR: path.join(root, ".state-workit"),
+    WORKIT_CONFIG: path.join(root, ".config-workit"),
+    WORKIT_SESSION_ID: "s-agent",
+    WORKIT_WORKSPACE_ROOT: "",
+  };
+
+  const jsonRes = await runIn(root, env, ["deslop", "--repo", "--json"]);
+  expect(jsonRes.code, jsonRes.stderr).toBe(0);
+  const data = jsonRes.json().data;
+  expect(
+    data.findings.map((f: { rule: string; category: string }) => [f.rule, f.category]),
+  ).toEqual([
+    ["dead-path", "wrong"],
+    ["debug-leftover", "debug"],
+  ]);
+  expect(data.notLookedAt.byReason).toMatchObject({ vendor: 1 });
+
+  const humanRes = await runIn(root, env, ["deslop", "--repo"]);
+  expect(humanRes.code, humanRes.stderr).toBe(0);
+  expect(humanRes.stdout).toContain("AGENTS.md:3  dead-path [wrong]");
+  expect(humanRes.stdout).toContain("src/app.ts:2  debug-leftover [debug]");
+  expect(humanRes.stdout).toContain("not looked at:");
+  expect(humanRes.stdout).toContain("deslop repo: 2 finding(s)");
+
+  // Mutually exclusive flag combination is refused with usage.
+  const bad = await runIn(root, env, ["deslop", "--repo", "--diff", "main"]);
+  expect(bad.code).not.toBe(0);
+  expect(bad.stderr).toContain("usage:");
+});
