@@ -1,20 +1,25 @@
-//! Input-capped hook pre-filter CLI surface (#1254).
+//! Input-capped hook pre-filter and native launcher CLI surface (#1254).
 //!
-//! Reads a hook payload from stdin bounded by byte length and JSON nesting
-//! depth before parsing, then evaluates the pure `wk-core::hook::prefilter`
-//! rules. Nothing in live hosts calls this yet.
+//! `hook prefilter` runs pure zero-I/O rules on bounded stdin.
+//! `hook run` adds the launchers' filesystem state probes (`hook_state.rs`) and
+//! either answers fast-allow directly or hands off to `-- <fallback-cmd...>`.
 
-use std::io::{self, Read};
-use std::process::ExitCode;
+use std::env;
+use std::ffi::OsString;
+use std::io::{self, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Value, json};
 use wk_core::hook::limits::{DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_JSON_DEPTH, check_json_limits};
 use wk_core::hook::prefilter::{
     CallKind, HostKind, LATE_DENY_REASON, PreFilterDecision, ShellContext,
-    classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, mentions_guarded_text,
+    classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
+    mentions_guarded_text,
 };
 
 use crate::Failure;
+use crate::hook_state::{self, HookDirs};
 
 /// Exit code when the payload requires the full runtime.
 pub const NEEDS_RUNTIME: u8 = 4;
@@ -22,7 +27,8 @@ pub const NEEDS_RUNTIME: u8 = 4;
 pub const LATE_DENY: u8 = 5;
 const BAD_USAGE: u8 = 2;
 
-const USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
+const PREFILTER_USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
+const RUN_USAGE: &str = "usage: workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]";
 
 #[derive(Debug, Clone, Copy)]
 struct Options {
@@ -47,9 +53,32 @@ impl Default for Options {
     }
 }
 
-pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
+#[derive(Debug, Clone)]
+struct RunOptions {
+    host: HostKind,
+    check_only: bool,
+    as_json: bool,
+    max_bytes: usize,
+    max_depth: usize,
+    fallback: Vec<OsString>,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            host: HostKind::ClaudeCode,
+            check_only: false,
+            as_json: false,
+            max_bytes: DEFAULT_MAX_INPUT_BYTES,
+            max_depth: DEFAULT_MAX_JSON_DEPTH,
+            fallback: Vec::new(),
+        }
+    }
+}
+
+pub fn run_prefilter(args: &[&str]) -> Result<ExitCode, Failure> {
     let Some(opts) = parse_options(args) else {
-        eprintln!("{USAGE}");
+        eprintln!("{PREFILTER_USAGE}");
         return Ok(ExitCode::from(BAD_USAGE));
     };
 
@@ -61,14 +90,29 @@ pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
         .read_to_end(&mut raw)?;
 
     if let Err(rejection) = check_json_limits(&raw, opts.max_bytes, opts.max_depth) {
-        return Ok(emit_needs_runtime(opts, None, rejection.reason()));
+        return Ok(emit_needs_runtime(
+            opts.host,
+            opts.as_json,
+            None,
+            rejection.reason(),
+        ));
     }
 
     let Ok(payload) = serde_json::from_slice::<Value>(&raw) else {
-        return Ok(emit_needs_runtime(opts, None, "invalid_json"));
+        return Ok(emit_needs_runtime(
+            opts.host,
+            opts.as_json,
+            None,
+            "invalid_json",
+        ));
     };
     if !payload.is_object() {
-        return Ok(emit_needs_runtime(opts, None, "invalid_json"));
+        return Ok(emit_needs_runtime(
+            opts.host,
+            opts.as_json,
+            None,
+            "invalid_json",
+        ));
     }
 
     let (event, tool_name, tool_input, agent_type, agent_id_present, invocation_num) =
@@ -125,11 +169,11 @@ pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
     {
         let (kind, text) = late_subject(opts.host, tool, tool_input);
         if denied_unjudged(kind, &text, agent_type) {
-            return Ok(emit_late_deny(opts, event));
+            return Ok(emit_late_deny(opts.host, opts.as_json, event));
         }
     }
 
-    let decision = evaluate(
+    let decision = evaluate_pure(
         opts,
         event,
         tool_name,
@@ -141,13 +185,537 @@ pub fn run(args: &[&str]) -> Result<ExitCode, Failure> {
     );
 
     Ok(match decision {
-        PreFilterDecision::FastAllow => emit_fast_allow(opts, event),
-        PreFilterDecision::NeedsRuntime(reason) => emit_needs_runtime(opts, event, reason),
+        PreFilterDecision::FastAllow => emit_fast_allow(opts.host, opts.as_json, event),
+        PreFilterDecision::NeedsRuntime(reason) => {
+            emit_needs_runtime(opts.host, opts.as_json, event, reason)
+        }
     })
 }
 
+pub fn run_launcher(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let Some(opts) = parse_run_options(args) else {
+        eprintln!("{RUN_USAGE}");
+        return Ok(ExitCode::from(BAD_USAGE));
+    };
+
+    let limit = u64::try_from(opts.max_bytes).unwrap_or(u64::MAX);
+    let mut raw = Vec::new();
+    io::stdin()
+        .lock()
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut raw)?;
+    let capped = raw.len() > opts.max_bytes;
+
+    let (event, decision) = evaluate_launcher(&opts, &raw);
+    match decision {
+        PreFilterDecision::FastAllow => {
+            Ok(emit_fast_allow(opts.host, opts.as_json, event.as_deref()))
+        }
+        PreFilterDecision::NeedsRuntime(reason) => {
+            if opts.check_only || opts.fallback.is_empty() {
+                return Ok(emit_needs_runtime(
+                    opts.host,
+                    opts.as_json,
+                    event.as_deref(),
+                    reason,
+                ));
+            }
+            Ok(handoff_to_fallback(&opts, &raw, capped, event.as_deref()))
+        }
+    }
+}
+
+fn evaluate_launcher(opts: &RunOptions, raw: &[u8]) -> (Option<String>, PreFilterDecision) {
+    if let Err(rejection) = check_json_limits(raw, opts.max_bytes, opts.max_depth) {
+        return (None, PreFilterDecision::NeedsRuntime(rejection.reason()));
+    }
+    let Ok(payload) = serde_json::from_slice::<Value>(raw) else {
+        return (None, PreFilterDecision::NeedsRuntime("invalid_json"));
+    };
+    if !payload.is_object() {
+        return (None, PreFilterDecision::NeedsRuntime("invalid_json"));
+    }
+    let event_key = if opts.host == HostKind::Antigravity {
+        "hookEventName"
+    } else {
+        "hook_event_name"
+    };
+    let event = payload
+        .get(event_key)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let Some(dirs) = HookDirs::from_env() else {
+        return (event, PreFilterDecision::NeedsRuntime("no_home"));
+    };
+    let decision = evaluate_with_fs(opts.host, &payload, &dirs);
+    (event, decision)
+}
+
+fn evaluate_with_fs(host: HostKind, payload: &Value, dirs: &HookDirs) -> PreFilterDecision {
+    if host == HostKind::Antigravity {
+        return evaluate_antigravity_with_fs(payload, dirs);
+    }
+    let event = payload.get("hook_event_name").and_then(Value::as_str);
+    let tool_name = payload.get("tool_name").and_then(Value::as_str);
+    let session_id = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let agent_id = payload
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let agent_type = payload.get("agent_type").and_then(Value::as_str);
+    let tool_input = payload.get("tool_input");
+    let tool_response = payload.get("tool_response");
+    let cwd_raw = payload.get("cwd").and_then(Value::as_str);
+
+    match event {
+        Some("StopFailure") if host == HostKind::ClaudeCode => {
+            if agent_id.is_none() {
+                PreFilterDecision::FastAllow
+            } else {
+                PreFilterDecision::NeedsRuntime("subagent_stop_failure")
+            }
+        }
+        Some("PostToolUse") => {
+            let Some(tool) = tool_name else {
+                return PreFilterDecision::NeedsRuntime("no_tool_name");
+            };
+            if host == HostKind::Codex && cwd_raw.is_none() {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            }
+            if host == HostKind::ClaudeCode && tool == "TaskStop" {
+                let task_type = tool_response
+                    .and_then(|resp| resp.get("task_type"))
+                    .and_then(Value::as_str);
+                return if task_type == Some("local_agent") {
+                    PreFilterDecision::NeedsRuntime("local_agent_stop")
+                } else {
+                    PreFilterDecision::FastAllow
+                };
+            }
+            if host == HostKind::Codex && !is_codex_shell(Some(tool)) {
+                return PreFilterDecision::FastAllow;
+            }
+            let Some(command) = extract_command(host, tool_input) else {
+                return PreFilterDecision::NeedsRuntime("no_command");
+            };
+            if is_workit_call(&command) {
+                return PreFilterDecision::NeedsRuntime("drop_stamps");
+            }
+            classify_post_tool_shell(host, &command)
+        }
+        Some("PreToolUse") => {
+            let Some(tool) = tool_name else {
+                return PreFilterDecision::NeedsRuntime("no_tool_name");
+            };
+            if host == HostKind::Codex && cwd_raw.is_none() {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            }
+            let cwd = PathBuf::from(cwd_raw.unwrap_or("."));
+            let plugin_root = env::var_os("WORKIT_PLUGIN_ROOT")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            if host == HostKind::ClaudeCode
+                && agent_id.is_none()
+                && hook_state::stale_unannounced(&dirs.state, plugin_root.as_deref(), session_id)
+            {
+                return PreFilterDecision::NeedsRuntime("stale_plugin");
+            }
+            if let Some(input) = tool_input {
+                let serialized = input.to_string();
+                if mentions_guarded_text(&serialized)
+                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
+                {
+                    return PreFilterDecision::NeedsRuntime("guarded_mention");
+                }
+            }
+            if hook_state::standing_pending(&cwd, session_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("standing_pending");
+            }
+            if hook_state::proc_notice_pending(&dirs.state, session_id) {
+                return PreFilterDecision::NeedsRuntime("proc_notice");
+            }
+            if hook_state::stamped_idle(&dirs.state, session_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("stamped_idle");
+            }
+            if host == HostKind::ClaudeCode
+                && let Some(aid) = agent_id
+                && !hook_state::agent_placed(&dirs.state, session_id, aid)
+            {
+                return PreFilterDecision::NeedsRuntime("agent_unplaced");
+            }
+            match host {
+                HostKind::ClaudeCode => evaluate_claude_pre_tool(
+                    tool, tool_input, &cwd, dirs, session_id, agent_id, agent_type,
+                ),
+                HostKind::Codex => {
+                    evaluate_codex_pre_tool(tool, tool_input, &cwd, dirs, agent_id, agent_type)
+                }
+                HostKind::Antigravity => PreFilterDecision::NeedsRuntime("other_event"),
+            }
+        }
+        _ => PreFilterDecision::NeedsRuntime("other_event"),
+    }
+}
+
+fn evaluate_antigravity_with_fs(payload: &Value, dirs: &HookDirs) -> PreFilterDecision {
+    let event = payload.get("hookEventName").and_then(Value::as_str);
+    let cwd_raw = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let conversation_id = payload
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let root_id = env::var("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let is_t3_subagent = env::var("T3CODE_THREAD_ID")
+        .ok()
+        .is_some_and(|s| s.trim().starts_with("thread:delegated-task:"));
+    let (lead_id, agent_id) = match (root_id.as_deref(), conversation_id) {
+        (Some(root), Some(conv)) if root != conv => (Some(root), Some(conv)),
+        _ => {
+            let explicit_agent = payload
+                .get("agent_id")
+                .or_else(|| payload.get("agentId"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            (conversation_id, explicit_agent)
+        }
+    };
+    let agent_type = payload
+        .get("agent_type")
+        .or_else(|| payload.get("agentType"))
+        .and_then(Value::as_str);
+    let tool_call = payload.get("toolCall");
+    let tool_name = tool_call
+        .and_then(|tc| tc.get("name"))
+        .and_then(Value::as_str);
+    let tool_input = tool_call.and_then(|tc| tc.get("args"));
+
+    match event {
+        Some("PreInvocation") => {
+            let invocation_num = payload.get("invocationNum").and_then(Value::as_f64);
+            if !invocation_num.is_some_and(|n| n.is_finite() && n > 0.0) {
+                return PreFilterDecision::NeedsRuntime("pre_invocation");
+            }
+            if is_t3_subagent {
+                return PreFilterDecision::NeedsRuntime("t3_subagent");
+            }
+            if let Some(cwd) = cwd_raw
+                && lead_id.is_some()
+                && hook_state::standing_pending(Path::new(cwd), lead_id, agent_id)
+            {
+                return PreFilterDecision::NeedsRuntime("standing_pending");
+            }
+            if lead_id.is_some() && hook_state::proc_notice_pending(&dirs.state, lead_id) {
+                return PreFilterDecision::NeedsRuntime("proc_notice");
+            }
+            PreFilterDecision::FastAllow
+        }
+        Some("PostToolUse") => {
+            if cwd_raw.is_none() {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            }
+            let Some(tool) = tool_name else {
+                return PreFilterDecision::NeedsRuntime("no_tool_name");
+            };
+            if is_antigravity_always_runtime(tool) {
+                return PreFilterDecision::NeedsRuntime("runtime_tool");
+            }
+            if !is_antigravity_shell(Some(tool)) {
+                return PreFilterDecision::FastAllow;
+            }
+            let Some(command) = extract_command(HostKind::Antigravity, tool_input) else {
+                return PreFilterDecision::NeedsRuntime("no_command");
+            };
+            if is_workit_call(&command) {
+                return PreFilterDecision::NeedsRuntime("drop_stamps");
+            }
+            classify_post_tool_shell(HostKind::Antigravity, &command)
+        }
+        Some("PreToolUse") => {
+            let Some(cwd_str) = cwd_raw else {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            };
+            let Some(tool) = tool_name else {
+                return PreFilterDecision::NeedsRuntime("no_tool_name");
+            };
+            if lead_id.is_some() && hook_state::stamped_idle(&dirs.state, lead_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("stamped_idle");
+            }
+            if let Some(input) = tool_input {
+                let serialized = input.to_string();
+                if mentions_guarded_text(&serialized)
+                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
+                {
+                    return PreFilterDecision::NeedsRuntime("guarded_mention");
+                }
+            }
+            if is_antigravity_always_runtime(tool) {
+                return PreFilterDecision::NeedsRuntime("runtime_tool");
+            }
+            if is_antigravity_write(tool) {
+                return PreFilterDecision::NeedsRuntime("write_tool");
+            }
+            if !is_antigravity_shell(Some(tool)) {
+                return PreFilterDecision::FastAllow;
+            }
+            let Some(command) = extract_command(HostKind::Antigravity, tool_input) else {
+                return PreFilterDecision::NeedsRuntime("no_command");
+            };
+            if agent_id.is_some() || is_t3_subagent {
+                return PreFilterDecision::NeedsRuntime("subagent");
+            }
+            let cwd = Path::new(cwd_str);
+            let Some(patterns) = hook_state::extra_heavy_patterns(cwd, &dirs.state) else {
+                return PreFilterDecision::NeedsRuntime("heavy_config_error");
+            };
+            let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+            let has_store = hook_state::has_task_store(cwd, &dirs.state);
+            let pure = classify_pre_tool_shell(&ShellContext {
+                host: HostKind::Antigravity,
+                command: &command,
+                agent_id_present: false,
+                agent_type,
+                has_task_store: has_store,
+                is_windows: cfg!(windows),
+                is_powershell: false,
+                extra_heavy_patterns: &pattern_refs,
+            });
+            if pure != PreFilterDecision::FastAllow {
+                return pure;
+            }
+            if hook_state::may_reach_shell(&command, cwd, dirs) {
+                return PreFilterDecision::NeedsRuntime("write_reach");
+            }
+            PreFilterDecision::FastAllow
+        }
+        _ => PreFilterDecision::NeedsRuntime("other_event"),
+    }
+}
+
+fn evaluate_claude_pre_tool(
+    tool: &str,
+    tool_input: Option<&Value>,
+    cwd: &Path,
+    dirs: &HookDirs,
+    session_id: Option<&str>,
+    agent_id: Option<&str>,
+    agent_type: Option<&str>,
+) -> PreFilterDecision {
+    if matches!(tool, "Bash" | "PowerShell") {
+        let Some(command) = extract_command(HostKind::ClaudeCode, tool_input) else {
+            return PreFilterDecision::NeedsRuntime("no_command");
+        };
+        if is_workit_call(&command)
+            && (agent_id.is_some() || hook_state::agent_stamp_pending(&dirs.state, session_id))
+        {
+            return PreFilterDecision::NeedsRuntime("workit_call");
+        }
+        let Some(patterns) = hook_state::extra_heavy_patterns(cwd, &dirs.state) else {
+            return PreFilterDecision::NeedsRuntime("heavy_config_error");
+        };
+        let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+        let has_store = hook_state::has_task_store(cwd, &dirs.state);
+        let pure = classify_pre_tool_shell(&ShellContext {
+            host: HostKind::ClaudeCode,
+            command: &command,
+            agent_id_present: agent_id.is_some(),
+            agent_type,
+            has_task_store: has_store,
+            is_windows: cfg!(windows),
+            is_powershell: tool == "PowerShell",
+            extra_heavy_patterns: &pattern_refs,
+        });
+        if pure != PreFilterDecision::FastAllow {
+            return pure;
+        }
+        if hook_state::may_reach_shell(&command, cwd, dirs) {
+            return PreFilterDecision::NeedsRuntime("write_reach");
+        }
+        return PreFilterDecision::FastAllow;
+    }
+
+    if matches!(tool, "Agent" | "Task") {
+        if agent_id.is_some() {
+            return PreFilterDecision::NeedsRuntime("subagent_spawn_stamp");
+        }
+        let Some(spawn) = tool_input.and_then(Value::as_object) else {
+            return PreFilterDecision::NeedsRuntime("agent_model");
+        };
+        if spawn.get("isolation").is_some_and(|v| !v.is_null()) {
+            return PreFilterDecision::NeedsRuntime("spawn_isolation");
+        }
+        if hook_state::helper_waits(cwd) {
+            return PreFilterDecision::NeedsRuntime("helper_waits");
+        }
+        if spawn.get("subagent_type").and_then(Value::as_str) == Some("workit:implementer") {
+            let has_worktree = spawn
+                .get("prompt")
+                .and_then(Value::as_str)
+                .is_some_and(has_valid_worktree_line);
+            if !has_worktree {
+                return PreFilterDecision::NeedsRuntime("implementer_brief");
+            }
+        }
+        let has_model = spawn
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|m| !m.trim().is_empty());
+        if has_model && !hook_state::role_models_configured(&dirs.config) {
+            return PreFilterDecision::FastAllow;
+        }
+        return PreFilterDecision::NeedsRuntime("agent_model");
+    }
+
+    if matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit") {
+        let confined = matches!(
+            agent_type,
+            Some("workit:implementer" | "workit:verifier" | "workit:reviewer")
+        );
+        if confined || cfg!(windows) || hook_state::has_task_store(cwd, &dirs.state) {
+            return PreFilterDecision::NeedsRuntime("write_gate");
+        }
+        let files = tool_input.into_iter().flat_map(|input| {
+            ["file_path", "notebook_path"]
+                .into_iter()
+                .filter_map(|key| input.get(key).and_then(Value::as_str))
+                .filter(|path| !path.is_empty())
+        });
+        for file in files {
+            if hook_state::file_reaches(file, cwd, dirs)
+                || hook_state::may_reach_shell(file, cwd, dirs)
+            {
+                return PreFilterDecision::NeedsRuntime("write_reach");
+            }
+        }
+        return PreFilterDecision::FastAllow;
+    }
+
+    PreFilterDecision::NeedsRuntime("non_shell_tool")
+}
+
+fn evaluate_codex_pre_tool(
+    tool: &str,
+    tool_input: Option<&Value>,
+    cwd: &Path,
+    dirs: &HookDirs,
+    agent_id: Option<&str>,
+    agent_type: Option<&str>,
+) -> PreFilterDecision {
+    let normalized: String = tool
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-'))
+        .collect();
+    if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
+        return PreFilterDecision::NeedsRuntime("write_tool");
+    }
+    if matches!(
+        agent_type,
+        Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
+    ) {
+        return PreFilterDecision::NeedsRuntime("confined");
+    }
+    if !is_codex_shell(Some(tool)) {
+        return PreFilterDecision::FastAllow;
+    }
+    let Some(command) = extract_command(HostKind::Codex, tool_input) else {
+        return PreFilterDecision::NeedsRuntime("no_command");
+    };
+    let Some(patterns) = hook_state::extra_heavy_patterns(cwd, &dirs.state) else {
+        return PreFilterDecision::NeedsRuntime("heavy_config_error");
+    };
+    let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    let has_store = hook_state::has_task_store(cwd, &dirs.state);
+    let pure = classify_pre_tool_shell(&ShellContext {
+        host: HostKind::Codex,
+        command: &command,
+        agent_id_present: agent_id.is_some(),
+        agent_type,
+        has_task_store: has_store,
+        is_windows: cfg!(windows),
+        is_powershell: false,
+        extra_heavy_patterns: &pattern_refs,
+    });
+    if pure != PreFilterDecision::FastAllow {
+        return pure;
+    }
+    if hook_state::may_reach_shell(&command, cwd, dirs) {
+        return PreFilterDecision::NeedsRuntime("write_reach");
+    }
+    PreFilterDecision::FastAllow
+}
+
+fn has_valid_worktree_line(prompt: &str) -> bool {
+    for line in prompt.lines() {
+        let Some(rest) = line.strip_prefix("WORKTREE:") else {
+            continue;
+        };
+        let value = rest.trim_start_matches([' ', '\t']);
+        if !value.is_empty() && !value.contains("not made yet") {
+            return true;
+        }
+    }
+    false
+}
+
+fn handoff_to_fallback(
+    opts: &RunOptions,
+    raw: &[u8],
+    capped: bool,
+    event: Option<&str>,
+) -> ExitCode {
+    let Some((program, args)) = opts.fallback.split_first() else {
+        return ExitCode::from(NEEDS_RUNTIME);
+    };
+    let mut child = match Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("[workit] native hook fallback failed to start: {error}");
+            return emit_fast_allow(opts.host, false, event);
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let wrote = stdin.write_all(raw);
+        if wrote.is_ok() && capped {
+            if let Err(err) = io::copy(&mut io::stdin().lock(), &mut stdin)
+                && err.kind() != ErrorKind::BrokenPipe
+            {
+                eprintln!("[workit] native hook fallback stdin copy error: {err}");
+            }
+        } else if let Err(err) = wrote
+            && err.kind() != ErrorKind::BrokenPipe
+        {
+            eprintln!("[workit] native hook fallback stdin error: {err}");
+        }
+    }
+    match child.wait() {
+        Ok(status) => status
+            .code()
+            .and_then(|c| u8::try_from(c).ok())
+            .map_or(ExitCode::FAILURE, ExitCode::from),
+        Err(error) => {
+            eprintln!("[workit] native hook fallback wait failed: {error}");
+            emit_fast_allow(opts.host, false, event)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-fn evaluate(
+fn evaluate_pure(
     opts: Options,
     event: Option<&str>,
     tool_name: Option<&str>,
@@ -166,7 +734,10 @@ fn evaluate(
             }
         }
         Some("PostToolUse") => {
-            if opts.host == HostKind::ClaudeCode && tool_name == Some("TaskStop") {
+            let Some(tool) = tool_name else {
+                return PreFilterDecision::NeedsRuntime("no_tool_name");
+            };
+            if opts.host == HostKind::ClaudeCode && tool == "TaskStop" {
                 let task_type = tool_response
                     .and_then(|resp| resp.get("task_type"))
                     .and_then(Value::as_str);
@@ -177,31 +748,15 @@ fn evaluate(
                 };
             }
             if opts.host == HostKind::Antigravity {
-                let Some(tool) = tool_name else {
-                    return PreFilterDecision::NeedsRuntime("no_tool_name");
-                };
                 if is_antigravity_always_runtime(tool) {
                     return PreFilterDecision::NeedsRuntime("runtime_tool");
                 }
                 if !is_antigravity_shell(Some(tool)) {
                     return PreFilterDecision::FastAllow;
                 }
-                let Some(command) = extract_command(opts.host, tool_input) else {
-                    return PreFilterDecision::NeedsRuntime("no_command");
-                };
-                return classify_post_tool_shell(opts.host, &command);
             }
-            if opts.host == HostKind::Codex {
-                let Some(tool) = tool_name else {
-                    return PreFilterDecision::NeedsRuntime("no_tool_name");
-                };
-                if !is_codex_shell(Some(tool)) {
-                    return PreFilterDecision::FastAllow;
-                }
-                let Some(command) = extract_command(opts.host, tool_input) else {
-                    return PreFilterDecision::NeedsRuntime("no_command");
-                };
-                return classify_post_tool_shell(opts.host, &command);
+            if opts.host == HostKind::Codex && !is_codex_shell(Some(tool)) {
+                return PreFilterDecision::FastAllow;
             }
             let Some(command) = extract_command(opts.host, tool_input) else {
                 return PreFilterDecision::NeedsRuntime("no_command");
@@ -246,12 +801,10 @@ fn evaluate(
                     if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
                         return PreFilterDecision::NeedsRuntime("write_tool");
                     }
-                    if agent_type.is_some_and(|t| {
-                        matches!(
-                            t,
-                            "workit-implementer" | "workit-verifier" | "workit-reviewer"
-                        )
-                    }) {
+                    if matches!(
+                        agent_type,
+                        Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
+                    ) {
                         return PreFilterDecision::NeedsRuntime("confined");
                     }
                     if !is_codex_shell(Some(tool)) {
@@ -366,7 +919,7 @@ fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String>
     if matches!(host, HostKind::Codex | HostKind::Antigravity)
         && let Some(items) = command.as_array()
     {
-        let joined: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
+        let joined: Vec<&str> = items.iter().map(Value::as_str).collect::<Option<_>>()?;
         return Some(joined.join(" "));
     }
     None
@@ -408,8 +961,8 @@ fn host_name(host: HostKind) -> &'static str {
     }
 }
 
-fn emit_fast_allow(opts: Options, event: Option<&str>) -> ExitCode {
-    let output = match opts.host {
+fn emit_fast_allow(host: HostKind, as_json: bool, event: Option<&str>) -> ExitCode {
+    let output = match host {
         HostKind::ClaudeCode | HostKind::Antigravity => json!({}),
         HostKind::Codex => json!({
             "hookSpecificOutput": {
@@ -417,10 +970,10 @@ fn emit_fast_allow(opts: Options, event: Option<&str>) -> ExitCode {
             }
         }),
     };
-    if opts.as_json {
+    if as_json {
         let report = json!({
             "decision": "fast-allow",
-            "host": host_name(opts.host),
+            "host": host_name(host),
             "event": event,
             "output": output,
         });
@@ -431,11 +984,16 @@ fn emit_fast_allow(opts: Options, event: Option<&str>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn emit_needs_runtime(opts: Options, event: Option<&str>, reason: &str) -> ExitCode {
-    if opts.as_json {
+fn emit_needs_runtime(
+    host: HostKind,
+    as_json: bool,
+    event: Option<&str>,
+    reason: &str,
+) -> ExitCode {
+    if as_json {
         let report = json!({
             "decision": "needs-runtime",
-            "host": host_name(opts.host),
+            "host": host_name(host),
             "event": event,
             "reason": reason,
         });
@@ -444,8 +1002,8 @@ fn emit_needs_runtime(opts: Options, event: Option<&str>, reason: &str) -> ExitC
     ExitCode::from(NEEDS_RUNTIME)
 }
 
-fn emit_late_deny(opts: Options, event: Option<&str>) -> ExitCode {
-    let output = match opts.host {
+fn emit_late_deny(host: HostKind, as_json: bool, event: Option<&str>) -> ExitCode {
+    let output = match host {
         HostKind::Antigravity => json!({
             "decision": "deny",
             "reason": LATE_DENY_REASON,
@@ -458,10 +1016,10 @@ fn emit_late_deny(opts: Options, event: Option<&str>) -> ExitCode {
             }
         }),
     };
-    if opts.as_json {
+    if as_json {
         let report = json!({
             "decision": "late-deny",
-            "host": host_name(opts.host),
+            "host": host_name(host),
             "event": event,
             "output": output,
         });
@@ -504,6 +1062,53 @@ fn parse_options(args: &[&str]) -> Option<Options> {
             _ => return None,
         }
         i += 1;
+    }
+    Some(opts)
+}
+
+fn parse_run_options(args: &[OsString]) -> Option<RunOptions> {
+    let mut opts = RunOptions::default();
+    let mut i = 0;
+    while let Some(raw) = args.get(i) {
+        if raw == "--" {
+            let rest = args.get(i + 1..)?;
+            if rest.is_empty() {
+                return None;
+            }
+            opts.fallback = rest.to_vec();
+            break;
+        }
+        let arg = raw.to_str()?;
+        match arg {
+            "--check-only" => opts.check_only = true,
+            "--json" => opts.as_json = true,
+            "--host" => {
+                i += 1;
+                opts.host = parse_host(args.get(i)?.to_str()?)?;
+            }
+            "--max-bytes" => {
+                i += 1;
+                opts.max_bytes = args.get(i)?.to_str()?.parse().ok()?;
+            }
+            "--max-depth" => {
+                i += 1;
+                opts.max_depth = args.get(i)?.to_str()?.parse().ok()?;
+            }
+            _ if arg.starts_with("--host=") => {
+                opts.host = parse_host(arg.strip_prefix("--host=")?)?;
+            }
+            _ if arg.starts_with("--max-bytes=") => {
+                opts.max_bytes = arg.strip_prefix("--max-bytes=")?.parse().ok()?;
+            }
+            _ if arg.starts_with("--max-depth=") => {
+                opts.max_depth = arg.strip_prefix("--max-depth=")?.parse().ok()?;
+            }
+            _ => return None,
+        }
+        i += 1;
+    }
+    if opts.check_only && !opts.fallback.is_empty() {
+        return None;
     }
     Some(opts)
 }

@@ -80,7 +80,6 @@ test("Given wk-core's HEAVY_WORDS constant, When compared with core/heavy-words.
   expect(rustWords.length).toBeGreaterThan(0);
   expect(rustWords.toSorted()).toEqual([...HEAVY_WORDS].toSorted());
 });
-
 test("Given workit-native's Antigravity write tool list and envelopes, When compared with TypeScript Antigravity adapter, Then both agree", () => {
   const hookRs = readFileSync(path.join(ROOT, "crates/workit-native/src/hook.rs"), "utf8");
   const block =
