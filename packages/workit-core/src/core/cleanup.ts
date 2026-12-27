@@ -327,7 +327,8 @@ function statusOf(checkout: string, flags: readonly string[]): StatusEntry[] | n
 /**
  * Ignored paths under these directories are rebuilt by a tool; removing them
  * loses nothing. Only ignored paths are matched, so a tracked `bin/` of
- * scripts never is.
+ * scripts never is. User secrets (`.env*`), databases and custom ignored files
+ * are never listed here.
  */
 const REGENERABLE = new Set([
   "node_modules",
@@ -339,8 +340,27 @@ const REGENERABLE = new Set([
   "coverage",
   ".turbo",
   ".next",
+  ".nuxt",
+  ".output",
+  ".svelte-kit",
+  ".astro",
+  ".vite",
+  ".parcel-cache",
   ".cache",
+  ".wrangler",
+  "test-results",
+  "playwright-report",
 ]);
+
+/**
+ * Multi-segment regenerable directories (contiguous path segments), so
+ * `supabase/.temp` and `supabase/.branches` match at any depth without
+ * matching an arbitrary `.temp/` or `.branches/` elsewhere.
+ */
+const REGENERABLE_NESTED: readonly (readonly [string, string])[] = [
+  ["supabase", ".temp"],
+  ["supabase", ".branches"],
+];
 
 /**
  * The repo's `cleanup.regenerable` globs (.workit/checks.json, read from
@@ -353,12 +373,19 @@ export function repoRegenerable(cwd: string): string[] {
 
 /**
  * `file` (repo-relative, `/`-separated) is under a regenerable dir: one of its
- * segments is in the built-in list, or it or a parent dir matches a repo glob.
- * Anything nested under such a dir counts, a `.env` included.
+ * segments is in the built-in list, a contiguous pair matches a built-in
+ * nested dir, or it or a parent dir matches a repo glob. Anything nested under
+ * such a dir counts, a `.env` included.
  */
 const regenerablePath = (file: string, globs: readonly string[]): boolean => {
   const segments = file.replace(/\/+$/u, "").split("/");
   if (segments.some((segment) => REGENERABLE.has(segment))) return true;
+  if (
+    REGENERABLE_NESTED.some(([parent, child]) =>
+      segments.some((segment, index) => segment === parent && segments[index + 1] === child),
+    )
+  )
+    return true;
   return segments.some((_, index) => {
     const prefix = segments.slice(0, index + 1).join("/");
     return globs.some((glob) => matchWorkspace(glob, prefix));

@@ -116,7 +116,7 @@ import {
   untilText,
   inOwnWords,
 } from "@workit-dev/core/src/core/model-fallback";
-import { gitDirs } from "@workit-dev/core/src/git/facts";
+import { gitDirs, sourceCheckoutOf } from "@workit-dev/core/src/git/facts";
 import { roleModelIssues, whenUsedUp } from "@workit-dev/core/src/core/role-models";
 import {
   CLAUDE_MARKETPLACE_NAME,
@@ -2381,9 +2381,10 @@ export type IdentitySurface = { surface: string; login: string | null };
 
 export type IdentityProbes = {
   origin: (cwd: string) => string | null;
-  ghLogin: (env: NodeJS.ProcessEnv) => string | null;
-  glabLogin?: (env: NodeJS.ProcessEnv) => string | null;
+  ghLogin: (env: NodeJS.ProcessEnv, cwd?: string) => string | null;
+  glabLogin?: (env: NodeJS.ProcessEnv, cwd?: string) => string | null;
   sshLogin: (host: string) => string | null;
+  sourceCheckout?: (cwd: string) => string | null;
 };
 
 export const githubHostFromRemote = (remote: string): string | null => {
@@ -2477,11 +2478,13 @@ const defaultIdentityProbes = (env: NodeJS.ProcessEnv): IdentityProbes => ({
     const out = askGit(cwd, ["remote", "get-url", "origin"], { env });
     return out.ok ? out.stdout.trim() || null : null;
   },
-  ghLogin: (e) => {
+  ghLogin: (e, cwd) => {
     try {
       const out = spawnSync("gh", ["api", "user", "--jq", ".login"], {
+        ...(cwd ? { cwd } : {}),
         encoding: "utf8",
         env: e,
+        timeout: 5_000,
       });
       const login = (out.stdout ?? "").trim();
       return out.status === 0 && login ? login : null;
@@ -2489,11 +2492,13 @@ const defaultIdentityProbes = (env: NodeJS.ProcessEnv): IdentityProbes => ({
       return null;
     }
   },
-  glabLogin: (e) => {
+  glabLogin: (e, cwd) => {
     try {
       const out = spawnSync("glab", ["api", "user", "--jq", ".username"], {
+        ...(cwd ? { cwd } : {}),
         encoding: "utf8",
         env: e,
+        timeout: 5_000,
       });
       const login = (out.stdout ?? "").trim();
       return out.status === 0 && login ? login : null;
@@ -2509,6 +2514,7 @@ const defaultIdentityProbes = (env: NodeJS.ProcessEnv): IdentityProbes => ({
         {
           encoding: "utf8",
           env,
+          timeout: 8_000,
         },
       );
       const text = `${out.stdout ?? ""}${out.stderr ?? ""}`;
@@ -2518,7 +2524,27 @@ const defaultIdentityProbes = (env: NodeJS.ProcessEnv): IdentityProbes => ({
       return null;
     }
   },
+  sourceCheckout: sourceCheckoutOf,
 });
+
+const worktreeDivergenceFinding = (
+  provider: "github" | "gitlab",
+  source: string,
+  worktreeLogin: string | null,
+  sourceLogin: string | null,
+): DoctorCheck => {
+  const id: "github_identity" | "gitlab_identity" = `${provider}_identity`;
+  const bin = provider === "github" ? "gh" : "glab";
+  const label = provider === "github" ? "GitHub" : "GitLab";
+  const wtDesc = worktreeLogin ? `"${worktreeLogin}"` : "not authenticated";
+  const srcDesc = sourceLogin ? `"${sourceLogin}"` : "not authenticated";
+  return {
+    id,
+    status: "warn",
+    detail: `${label} identity in this worktree (${bin} CLI reports ${wtDesc}) differs from its source checkout ${source} (${bin} CLI reports ${srcDesc}). Folder-routed ${bin} credentials will pick the wrong account in managed worktrees.`,
+    fix: `Set vcs.account in workspaces.json, or update your folder-based ${bin} wrapper to resolve the source checkout via \`git rev-parse --path-format=absolute --git-common-dir\` (parent directory)`,
+  };
+};
 
 export const checkGithubIdentity = (
   res: Pick<Resolved, "cwd" | "configDir" | "env">,
@@ -2548,7 +2574,21 @@ export const checkGithubIdentity = (
       detail: "no GitHub remote configured",
     };
   const cliHost = String(vcsJson?.github?.host ?? "github.com").toLowerCase();
-  const cliLogin = probes.ghLogin({ ...res.env, GH_HOST: cliHost });
+  const ghEnv = { ...res.env, GH_HOST: cliHost };
+  const cliLogin = probes.ghLogin(ghEnv, res.cwd);
+  const source = (probes.sourceCheckout ?? sourceCheckoutOf)(res.cwd);
+  if (source) {
+    const sourceLogin = probes.ghLogin(ghEnv, source);
+    if (!cliLogin && !sourceLogin)
+      return {
+        id: "github_identity",
+        status: "fail",
+        detail: "gh CLI is not authenticated",
+        fix: "Run gh auth login",
+      };
+    if (!cliLogin || !sourceLogin || cliLogin.toLowerCase() !== sourceLogin.toLowerCase())
+      return worktreeDivergenceFinding("github", source, cliLogin, sourceLogin);
+  }
   if (!cliLogin)
     return {
       id: "github_identity",
@@ -2589,7 +2629,21 @@ export const checkGitLabIdentity = (
       detail: "no GitLab remote configured",
     };
   const cliHost = String(vcsJson?.gitlab?.host ?? "gitlab.com").toLowerCase();
-  const cliLogin = probes.glabLogin?.({ ...res.env, GITLAB_HOST: cliHost }) ?? null;
+  const glabEnv = { ...res.env, GITLAB_HOST: cliHost };
+  const cliLogin = probes.glabLogin?.(glabEnv, res.cwd) ?? null;
+  const source = (probes.sourceCheckout ?? sourceCheckoutOf)(res.cwd);
+  if (source) {
+    const sourceLogin = probes.glabLogin?.(glabEnv, source) ?? null;
+    if (!cliLogin && !sourceLogin)
+      return {
+        id: "gitlab_identity",
+        status: "fail",
+        detail: "glab CLI is not authenticated",
+        fix: "Run glab auth login",
+      };
+    if (!cliLogin || !sourceLogin || cliLogin.toLowerCase() !== sourceLogin.toLowerCase())
+      return worktreeDivergenceFinding("gitlab", source, cliLogin, sourceLogin);
+  }
   if (!cliLogin)
     return {
       id: "gitlab_identity",

@@ -1095,6 +1095,57 @@ test("doctor uses the default GitHub API host when the SSH alias has no host con
   }
 });
 
+test("Given a managed worktree whose gh login differs from its source checkout (#1168), When checkGithubIdentity runs, Then doctor warns naming both logins and how to fix it without suggesting gh auth switch", () => {
+  const dir = identityConfigDir();
+  const source = path.join(dir, "work", "repo");
+  const worktree = path.join(dir, "state", "worktrees", "repo", "slice");
+  mkdirSync(source, { recursive: true });
+  mkdirSync(worktree, { recursive: true });
+  try {
+    const divergent = checkGithubIdentity(
+      { cwd: worktree, configDir: dir, env: {} },
+      {
+        origin: () => "https://github.com/acme/repo.git",
+        ghLogin: (_env, cwd) => (cwd === source ? "alice-work" : "alice-personal"),
+        sshLogin: () => null,
+        sourceCheckout: () => source,
+      },
+    );
+    expect(divergent).toMatchObject({ id: "github_identity", status: "warn" });
+    expect(divergent.detail).toContain('"alice-personal"');
+    expect(divergent.detail).toContain('"alice-work"');
+    expect(divergent.detail).toContain(source);
+    expect(divergent.fix).toContain("--git-common-dir");
+    expect(divergent.fix).not.toContain("auth switch");
+
+    const missingInWorktree = checkGithubIdentity(
+      { cwd: worktree, configDir: dir, env: {} },
+      {
+        origin: () => "https://github.com/acme/repo.git",
+        ghLogin: (_env, cwd) => (cwd === source ? "alice-work" : null),
+        sshLogin: () => null,
+        sourceCheckout: () => source,
+      },
+    );
+    expect(missingInWorktree).toMatchObject({ id: "github_identity", status: "warn" });
+    expect(missingInWorktree.detail).toContain("not authenticated");
+    expect(missingInWorktree.detail).toContain('"alice-work"');
+
+    const aligned = checkGithubIdentity(
+      { cwd: worktree, configDir: dir, env: {} },
+      {
+        origin: () => "https://github.com/acme/repo.git",
+        ghLogin: () => "alice-work",
+        sshLogin: () => "alice-work",
+        sourceCheckout: () => source,
+      },
+    );
+    expect(aligned).toMatchObject({ id: "github_identity", status: "pass" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Workit 3 ships only the OpenCode V2 plugin entry: an OpenCode 1.x CLI fails
 // with the pin-to-2.x / upgrade fix; 2.x passes; no CLI skips.
 test.skipIf(process.platform === "win32")(

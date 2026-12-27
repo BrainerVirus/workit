@@ -69,10 +69,12 @@ Some things are always kept, and the merge output says why:
 - A worktree holding gitignored files that a tool cannot rebuild, such as a
   `.env` or a local config. The output names them. Ignored files under
   `node_modules`, `.workit-scratch`, `dist`, `build`, `bin`, `target`,
-  `coverage`, `.turbo`, `.next` or `.cache` are rebuilt by tools, so they never
-  keep a worktree, and neither does a `node_modules` symlink (the link goes, its
-  target stays). Only ignored files count: a committed `bin/` of scripts is
-  part of the branch and is never touched.
+  `coverage`, `.turbo`, `.next`, `.nuxt`, `.output`, `.svelte-kit`, `.astro`,
+  `.vite`, `.parcel-cache`, `.cache`, `.wrangler`, `test-results`,
+  `playwright-report`, `supabase/.temp` or `supabase/.branches` are rebuilt by
+  tools, so they never keep a worktree, and neither does a `node_modules`
+  symlink (the link goes, its target stays). Only ignored files count: a
+  committed `bin/` of scripts is part of the branch and is never touched.
   An old `.workit/` directory that an earlier Workit left in the checkout does
   not keep a worktree either, as long as every file in it is one of Workit's
   exact markers: the workspace marker that points at the shared store, the

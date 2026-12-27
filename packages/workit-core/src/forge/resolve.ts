@@ -25,11 +25,13 @@ import {
   pushUrl,
   pushUrls,
   remoteNames,
+  tokenSafeOrigin,
   type DerivedForge,
   type ForgeHosts,
+  type GitNetworkAuth,
   type SshConfig,
 } from "../git/rev";
-import { gitDirs } from "../git/facts";
+import { forgeCwdOf, gitDirs, sourceCheckoutOf } from "../git/facts";
 import { FORGE_TIMEOUTS, isNetworkError, systemRunner, type ForgeRunner } from "./exec";
 import { createGitHubForge } from "./github";
 import { createGitLabForge } from "./gitlab";
@@ -95,9 +97,13 @@ const memoScopes = new WeakMap<object, Map<string, { at: number; value: unknown 
 
 type MemoScope = { owner: object; key: string };
 
-const memoScope = (runner: ForgeRunner | undefined, env: NodeJS.ProcessEnv): MemoScope => ({
+const memoScope = (
+  runner: ForgeRunner | undefined,
+  env: NodeJS.ProcessEnv,
+  authCwd = "",
+): MemoScope => ({
   owner: runner ?? SYSTEM_SCOPE,
-  key: [env.GH_CONFIG_DIR, env.GLAB_CONFIG_DIR, env.XDG_CONFIG_HOME, env.HOME]
+  key: [env.GH_CONFIG_DIR, env.GLAB_CONFIG_DIR, env.XDG_CONFIG_HOME, env.HOME, authCwd]
     .map((value) => value ?? "")
     .join("|"),
 });
@@ -361,8 +367,9 @@ export function resolveForge(
   if (conflict) return failure("blocked", conflict.error, conflict.unblock);
   const derived = pushed.forge;
   const { kind, apiHost } = derived;
-  const base = options.runner ?? systemRunner(kind, apiHost, options.env ?? process.env);
-  const scope = memoScope(options.runner, options.env ?? process.env);
+  const authCwd = forgeCwdOf(cwd);
+  const base = options.runner ?? systemRunner(kind, apiHost, options.env ?? process.env, authCwd);
+  const scope = memoScope(options.runner, options.env ?? process.env, authCwd);
   const now = options.now ?? Date.now;
   const expectedAccount = workspace?.vcs?.account ?? null;
   // The deadline covers resolution too, so a verb's --timeout bounds it all.
@@ -554,9 +561,11 @@ export function checkPushIdentity(
   if (conflict) return skipped(derived.kind, conflict.error, conflict.unblock);
   if (!account) return success({ status: "no_account", forge: derived.kind, account, login: null });
 
+  const authCwd = forgeCwdOf(cwd);
   const base =
-    options.runner ?? systemRunner(derived.kind, derived.apiHost, options.env ?? process.env);
-  const scope = memoScope(options.runner, options.env ?? process.env);
+    options.runner ??
+    systemRunner(derived.kind, derived.apiHost, options.env ?? process.env, authCwd);
+  const scope = memoScope(options.runner, options.env ?? process.env, authCwd);
   const now = options.now ?? Date.now;
   const limits = { deadline: now() + (options.budgetMs ?? PUSH_IDENTITY_BUDGET_MS) };
   const credential = resolveCredential(workspace, derived, clampedRunner(base, limits, now), scope);
@@ -587,4 +596,126 @@ export function checkPushIdentity(
   if (identity.data.matches === null)
     return skipped(derived.kind, identity.data.note ?? "the credential cannot read /user");
   return success({ status: "verified", forge: derived.kind, account, login: identity.data.login });
+}
+
+/**
+ * Per-push HTTPS credential for `workit git push` (#1168). Precedence:
+ * 1. Workspace `vcs.tokenFile` or `vcs.account` (never switches active `gh` login).
+ * 2. In a linked/managed worktree without a workspace account, the GitHub token
+ *    resolved from the source checkout (`--git-common-dir` parent) so a folder-
+ *    routed `gh` wrapper selects the source checkout's account instead of the
+ *    worktree path's default. Bare-repo layouts have no parent checkout and fall
+ *    back to normal git credentials.
+ * Returns null for SSH/file remotes, unverified hosts, or when no token is
+ * available (fail open so git pushes as before). Never included in ledger rows
+ * or CLI output.
+ */
+export function resolvePushAuth(
+  cwd: string,
+  options: Omit<ResolveOptions, "deadline"> & { budgetMs?: number } = {},
+): GitNetworkAuth | null {
+  let workspace: ReturnType<typeof resolveRuntimeWorkspaceVcs>;
+  try {
+    workspace = resolveRuntimeWorkspaceVcs(cwd);
+  } catch (error) {
+    unlessStopped(error);
+    return null;
+  }
+  if (identityDenial(cwd, workspace)) return null;
+  const pushed = pushForge(cwd, {
+    branch: options.branch,
+    hosts: configuredHosts(),
+    sshConfig: options.sshConfig,
+  });
+  if (!pushed.ok || !tokenSafeOrigin(pushed.url)) return null;
+  const derived = pushed.forge;
+  if (forgeConflict(derived, workspace?.vcs?.provider)) return null;
+
+  const source = sourceCheckoutOf(cwd);
+  const env = options.env ?? process.env;
+  const authCwd = source ?? cwd;
+  const base = options.runner ?? systemRunner(derived.kind, derived.apiHost, env, authCwd);
+  const scope = memoScope(options.runner, env, authCwd);
+  const now = options.now ?? Date.now;
+  const limits = { deadline: now() + (options.budgetMs ?? PUSH_IDENTITY_BUDGET_MS) };
+  const clamped = clampedRunner(base, limits, now);
+
+  // Workspace config wins when it names a tokenFile or account.
+  const hasWorkspaceCred =
+    Boolean(workspace?.vcs?.account) ||
+    Boolean((workspace?.vcs as { tokenFile?: unknown } | undefined)?.tokenFile);
+  if (hasWorkspaceCred) {
+    const credential = resolveCredential(workspace, derived, clamped, scope);
+    if (credential.ok && credential.data.token)
+      return { token: credential.data.token, url: pushed.url, kind: derived.kind };
+    return null;
+  }
+
+  // Linked/managed worktree without a workspace account: ask `gh` from the
+  // source checkout so folder-routed wrappers pick the source account.
+  if (derived.kind !== "github" || !source) return null;
+  const token = memo(scope, `source_token ${derived.apiHost}`, () => {
+    const issued = clamped("gh", ["auth", "token", "--hostname", derived.apiHost], {
+      timeoutMs: FORGE_TIMEOUTS.api,
+    });
+    const value = issued.status === 0 ? issued.stdout.trim() : "";
+    return { keep: Boolean(value), value: value || null };
+  });
+  return token ? { token, url: pushed.url, kind: "github" } : null;
+}
+
+export type WorktreeIdentityMismatch = {
+  source: string;
+  worktreeLogin: string | null;
+  sourceLogin: string | null;
+  detail: string;
+  unblock: string;
+};
+
+/**
+ * Compare the GitHub CLI login resolved in a linked worktree against the one
+ * resolved in its source checkout (`--git-common-dir` parent) (#1168). Returns
+ * a finding only when `cwd` is a linked worktree with a parent checkout and
+ * the two logins disagree; fail-open (null) otherwise.
+ */
+export function worktreeIdentityMismatch(
+  cwd: string,
+  options: {
+    apiHost?: string;
+    env?: NodeJS.ProcessEnv;
+    probeLogin?: (dir: string, apiHost: string) => string | null;
+  } = {},
+): WorktreeIdentityMismatch | null {
+  const source = sourceCheckoutOf(cwd);
+  if (!source) return null;
+  const env = options.env ?? process.env;
+  const apiHost = options.apiHost ?? "github.com";
+  const readLogin =
+    options.probeLogin ??
+    ((dir: string, host: string): string | null => {
+      const run = systemRunner(
+        "github",
+        host,
+        env,
+        dir,
+      )("gh", ["api", "user", "--jq", ".login"], {
+        timeoutMs: 4_000,
+      });
+      const login = run.status === 0 ? run.stdout.trim() : "";
+      return login || null;
+    });
+  const worktreeLogin = readLogin(cwd, apiHost);
+  const sourceLogin = readLogin(source, apiHost);
+  if (!worktreeLogin && !sourceLogin) return null;
+  if (worktreeLogin && sourceLogin && worktreeLogin.toLowerCase() === sourceLogin.toLowerCase())
+    return null;
+  const wtDesc = worktreeLogin ? `"${worktreeLogin}"` : "no authenticated account";
+  const srcDesc = sourceLogin ? `"${sourceLogin}"` : "no authenticated account";
+  return {
+    source,
+    worktreeLogin,
+    sourceLogin,
+    detail: `worktree gh identity (${wtDesc}) differs from source checkout ${source} (${srcDesc})`,
+    unblock: `set vcs.account in ${configFilePath("workspaces.json")} (e.g. "${sourceLogin ?? worktreeLogin}"), or resolve the source checkout in your folder-based gh wrapper via \`git rev-parse --path-format=absolute --git-common-dir\``,
+  };
 }

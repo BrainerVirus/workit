@@ -3,13 +3,20 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hostPid, markerFile, type LiveMarker } from "@/packages/workit-core/src/core/live-session";
 import {
+  activeSession,
+  hostPid,
+  markerFile,
+  type LiveMarker,
+} from "@/packages/workit-core/src/core/live-session";
+import {
+  antigravityAdapter,
   claudeCodeAdapter,
   codexAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { readLedger } from "@/packages/workit-core/src/ledger";
+import { createV2Lifecycle } from "@/packages/workit-opencode/src/v2/lifecycle";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { fixture } from "./hooks/hook-fixtures";
 
@@ -390,3 +397,157 @@ test("G an owned worktree, W git reaches it through a variable set after a cd, o
   ])
     expect(decisionOf(claudeShell(other, command)), command).toBe("deny");
 });
+
+test("G another live session owns the checkout (#1169), W a second session writes Workit notes, handoffs, plans, retros or .workit-scratch, T allowed; tracked edits, ledger and traversal stay denied", () => {
+  const root = repo();
+  own(root);
+
+  // Direct write tool into .git/workit/{notes,handoffs,plans,retros} and .workit-scratch.
+  for (const file of [
+    path.join(root, ".git", "workit", "notes", "pr-body.md"),
+    path.join(root, ".git", "workit", "handoffs", "resume.md"),
+    path.join(root, ".git", "workit", "plans", "plan.md"),
+    path.join(root, ".git", "workit", "retros", "retro.md"),
+    path.join(root, ".workit-scratch", "probe.log"),
+  ]) {
+    const res = dispatchHook(
+      claudeCodeAdapter,
+      fixture("claude-code", "pre-tool-use-write", root, { tool_input: { file_path: file } }),
+      {},
+    ).json as ReturnType<typeof claudeShell>;
+    expect(decisionOf(res), file).not.toBe("deny");
+  }
+
+  // Shell redirects into .git/workit/notes and via `$(workit dir notes|handoffs)`.
+  for (const command of [
+    "mkdir -p .git/workit/notes && echo body > .git/workit/notes/pr-body.md",
+    'cat > "$(workit dir notes)/pr-body.md"',
+    'N=$(workit dir handoffs); echo resume > "$N/resume.md"',
+    "mkdir -p .workit-scratch && echo ok > .workit-scratch/probe.log",
+  ])
+    expect(decisionOf(claudeShell(root, command)), command).not.toBe("deny");
+
+  // Tracked-file edit, ledger write, .git/hooks write, traversal out of notes, and mixed scratch+tracked stay denied.
+  for (const command of [
+    "echo x > src/a.ts",
+    "echo x > .git/hooks/pre-commit",
+    "echo x > .git/workit/ledger/ledger.jsonl",
+    'echo x > "$(workit dir notes)/../../hooks/pre-commit"',
+    "mkdir -p .workit-scratch && echo x > a.ts",
+  ])
+    expect(decisionOf(claudeShell(root, command)), command).toBe("deny");
+});
+
+test("G another live session owns the checkout (#1169), W the advised workit fanout worktree create or git worktree add flow runs, T allowed", () => {
+  const root = repo();
+  own(root);
+  const mine = path.join(path.dirname(root), `${path.basename(root)}-mine-wt`);
+  for (const command of [
+    "workit fanout worktree create slice-a",
+    `git worktree add ${q(mine)} -b feature/mine`,
+    `git worktree add ${q(mine)} -b feature/mine && cd ${q(mine)} && echo x > a.ts`,
+  ])
+    expect(decisionOf(claudeShell(root, command)), command).not.toBe("deny");
+});
+
+test("G an Antigravity session owns a checkout under a shared host PID (#1169), W Stop fires with fullyIdle true, T the checkout is free at once; fullyIdle false keeps it held and a subagent Stop releases only its own worktree", () => {
+  const root = repo();
+  const wt = path.join(path.dirname(root), `${path.basename(root)}-agy-wt`);
+  roots.push(wt);
+  expect(git(root, "worktree", "add", "-q", wt, "-b", "feature/agy").status).toBe(0);
+  const wtReal = realpathSync(wt);
+
+  // Lead writes in root, subagent writes in wt.
+  const leadPre = dispatchHook(
+    antigravityAdapter,
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "agy-lead",
+      cwd: root,
+      toolCall: { id: "t1", name: "write_file", args: { Path: path.join(root, "src/a.ts") } },
+    },
+    {},
+  );
+  expect(leadPre.json).toEqual({});
+  const subPre = dispatchHook(
+    antigravityAdapter,
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "agy-sub",
+      cwd: wtReal,
+      toolCall: { id: "t2", name: "write_file", args: { Path: path.join(wtReal, "src/b.ts") } },
+    },
+    { ANTIGRAVITY_ROOT_CONVERSATION_ID: "agy-lead" },
+  );
+  expect(subPre.json).toEqual({});
+  expect(activeSession(root, "other-session", state)).not.toBeNull();
+  expect(activeSession(wtReal, "other-session", state)).not.toBeNull();
+
+  // Subagent stops: its worktree is immediately free, lead's checkout stays held.
+  dispatchHook(
+    antigravityAdapter,
+    {
+      hookEventName: "Stop",
+      conversationId: "agy-sub",
+      cwd: wtReal,
+      fullyIdle: true,
+    },
+    { ANTIGRAVITY_ROOT_CONVERSATION_ID: "agy-lead" },
+  );
+  expect(activeSession(wtReal, "other-session", state)).toBeNull();
+  expect(activeSession(root, "other-session", state)).not.toBeNull();
+
+  // Lead Stop with fullyIdle: false (background work running) keeps root held.
+  dispatchHook(
+    antigravityAdapter,
+    {
+      hookEventName: "Stop",
+      conversationId: "agy-lead",
+      cwd: root,
+      fullyIdle: false,
+    },
+    {},
+  );
+  expect(activeSession(root, "other-session", state)).not.toBeNull();
+
+  // Lead Stop with fullyIdle: true releases root immediately.
+  dispatchHook(
+    antigravityAdapter,
+    {
+      hookEventName: "Stop",
+      conversationId: "agy-lead",
+      cwd: root,
+      fullyIdle: true,
+    },
+    {},
+  );
+  expect(activeSession(root, "other-session", state)).toBeNull();
+  expect(decisionOf(claudeShell(root, "git commit -m x"))).not.toBe("deny");
+});
+
+for (const eventType of [
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.idle",
+  "session.deleted",
+] as const)
+  test(`G an OpenCode session owns a checkout under a shared server PID (#1169), W ${eventType} fires, T the checkout is free at once`, async () => {
+    const root = repo();
+    own(root, { host: "opencode", session: "ses-oc-1", leads: ["ses-oc-1"] });
+    expect(decisionOf(claudeShell(root, "git commit -m x"))).toBe("deny");
+    expect(activeSession(root, "claude-session-1", state)).not.toBeNull();
+
+    const lifecycle = createV2Lifecycle({
+      root,
+      getSession: async () => null,
+    });
+    await lifecycle.handleEvent({
+      type: eventType,
+      data: { sessionID: "ses-oc-1" },
+      location: { directory: root },
+    });
+
+    expect(activeSession(root, "claude-session-1", state)).toBeNull();
+    expect(decisionOf(claudeShell(root, "git commit -m x"))).not.toBe("deny");
+  });
