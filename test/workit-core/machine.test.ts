@@ -151,7 +151,7 @@ test("Given a repo with manifest, modeled/drifted/unmodeled files and ignored di
   );
   writeFileSync(
     path.join(dir, "test/drift.tla.ts"),
-    "let n = 0;\n/** Code: `oldLock` */\nexport const take = () => { if (n < 1) n += 1; };\nexport const small = () => n < 2;\n",
+    "let n = 0;\n/** Code: `oldLock` */\nexport const take = () => { if (n < 1) n += 1; };\nexport const extraStep = () => {};\nexport const small = () => n < 2;\n",
   );
   writeFileSync(
     path.join(dir, MACHINES_MANIFEST_PATH),
@@ -181,8 +181,11 @@ test("Given a repo with manifest, modeled/drifted/unmodeled files and ignored di
     ["src/covered.ts", "covered", 2],
     ["src/drifted.ts", "drifted", 2],
   ]);
-  expect(report.candidates.find((c) => c.file === "src/drifted.ts")?.driftDetails?.[0]).toContain(
-    "oldLock",
+  expect(report.candidates.find((c) => c.file === "src/drifted.ts")?.driftDetails).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining("oldLock"),
+      expect.stringContaining("unmapped exports (extraStep)"),
+    ]),
   );
   expect(report.notLookedAt.map((n) => n.category)).toEqual(
     expect.arrayContaining(["tests", "models"]),
@@ -250,6 +253,22 @@ test("Given a repo with .workit/machines.json, When checkMachines runs with --ch
   expect(drifted.status).toBe("failed");
   expect(drifted.results[0].status).toBe("drifted");
   expect(drifted.results[0].drift.missingSymbols).toEqual(["add"]);
+
+  // Unbounded model times out cleanly via SIGKILL instead of hanging
+  writeFileSync(
+    path.join(dir, "models/endless.tla.ts"),
+    [
+      "let list: number[] = [];",
+      "export const push = (item: 0 | 1 | 2 | 3) => { list.push(item); };",
+      "export const small = () => list.length >= 0;",
+    ].join("\n"),
+  );
+  const timedOut = await checkMachines(dir, {
+    targets: ["models/endless.tla.ts"],
+    limitMs: 3_000,
+  });
+  expect(timedOut.status).toBe("failed");
+  expect(timedOut.errors[0]).toContain("did not end within 3 s");
 });
 
 test("Given concurrencyDiffSignals and prMachineAdvisory, When an ordinary PR vs concurrency PR is inspected, Then ordinary PR is silent and concurrency/modeled PR emits concise advice", () => {
@@ -321,6 +340,30 @@ test("Given concurrencyDiffSignals and prMachineAdvisory, When an ordinary PR vs
     { id: "m1", file: "test/m1.tla.ts", matchedFiles: ["src/modeled.ts"] },
   ]);
   expect(modeled?.lines[0]).toContain("workit machine check --changed");
+
+  // Touching only .workit/machines.json names the manifest file (never empty parens)
+  git(dir, "checkout", "-qb", "feat/manifest-only", base);
+  writeFileSync(
+    path.join(dir, MACHINES_MANIFEST_PATH),
+    JSON.stringify(
+      {
+        version: 1,
+        machines: [
+          { id: "m1", file: "test/m1.tla.ts", sources: ["src/modeled.ts"], invariants: ["ok"] },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "chore: format machines manifest");
+  const manifestOnly = prMachineAdvisory(dir, base);
+  expect(manifestOnly?.affectedModels).toEqual([
+    { id: "m1", file: "test/m1.tla.ts", matchedFiles: [MACHINES_MANIFEST_PATH] },
+  ]);
+  expect(manifestOnly?.lines[0]).toContain(`(${MACHINES_MANIFEST_PATH})`);
+  expect(manifestOnly?.lines[0]).not.toContain("()");
 });
 
 test("Workit's own .workit/machines.json loads cleanly with zero drift on all 3 registered models", () => {

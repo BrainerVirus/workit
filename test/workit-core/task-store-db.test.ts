@@ -285,6 +285,17 @@ test("G a compacted task row stored at seq N, W a stale pre-compaction reader ca
       }),
     ).toBe(false);
 
+    // Equal logStart at equal seq is also rejected.
+    expect(
+      saveTask(store, taskId, "replace", staleEvents, {
+        seq: 5,
+        lastId: "ev-old-5",
+        logStart: 120,
+        snapshotSeq: 0,
+        state: { record: { id: taskId, version: "same-start" }, key: null, legacy: null },
+      }),
+    ).toBe(false);
+
     expect(readTaskRow(store, taskId)).toMatchObject({
       seq: 5,
       lastId: "ev-compacted-5",
@@ -314,5 +325,44 @@ test("G a compacted task row stored at seq N, W a stale pre-compaction reader ca
     expect(readTaskRow(store, taskId)?.seq).toBe(6);
   } finally {
     store.close();
+  }
+});
+
+test("G an imported task compacted by a files-only process (equal seq, smaller logStart), W the CLI reads it, T store.db heals to the compacted log while stale pre-compaction replaces are rejected", () => {
+  const root = fixtureRoot();
+  const store = withDb(root);
+  let task = start(store, "files-only compaction");
+  for (let index = 0; index < 60; index += 1) task = progress(store, task, `step ${index}`);
+  const beforeRow = (() => {
+    const db = openStoreDb(storeDirOf(root));
+    try {
+      return readTaskRow(db, task.id)!;
+    } finally {
+      db.close();
+    }
+  })();
+  expect(dbEvents(root, task.id)).toHaveLength(61);
+
+  // Files-only gc compacts events.jsonl without touching store.db (same seq, smaller logStart).
+  expect(filesOnly(root).collectGarbage({ compactAbove: 55 })).toMatchObject({ ok: true });
+  expect(fileEvents(root, task.id).length).toBeLessThan(61);
+
+  // Reading through withDb heals store.db at equal seq because compacted logStart is strictly smaller.
+  expect(withDb(root).readTask(task.id)).toMatchObject({
+    ok: true,
+    data: { progress: { summary: "step 59" } },
+  });
+  expect(dbEvents(root, task.id)).toEqual(fileEvents(root, task.id));
+
+  // A stale pre-compaction reader holding the old larger logStart at the same seq is rejected.
+  const db = openStoreDb(storeDirOf(root));
+  try {
+    const healed = readTaskRow(db, task.id)!;
+    expect(healed.seq).toBe(beforeRow.seq);
+    expect(healed.logStart).toBeLessThan(beforeRow.logStart);
+    expect(saveTask(db, task.id, "replace", [], beforeRow)).toBe(false);
+    expect(readTaskRow(db, task.id)?.logStart).toBe(healed.logStart);
+  } finally {
+    db.close();
   }
 });

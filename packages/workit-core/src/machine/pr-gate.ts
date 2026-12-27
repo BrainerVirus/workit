@@ -4,7 +4,7 @@
 // unmodeled concurrency/state-machine file.
 import { concurrencyDiffSignals, type ConcurrencyDiffReading } from "../core/policy/signals";
 import { diffNumstat, diffRaw, readBlobs, worktreeTop } from "../git/rev";
-import { loadMachinesManifest, machinesForFiles } from "./manifest";
+import { loadMachinesManifest, MACHINES_MANIFEST_PATH, machinesForFiles } from "./manifest";
 import type { MachineFamily } from "./scan";
 
 const TEST_OR_DOC =
@@ -58,6 +58,7 @@ export function prMachineAdvisory(cwd: string, fork: string | null): PrMachineAd
       const matchedFiles = [
         ...(changedSet.has(model.file) ? [model.file] : []),
         ...model.sources.filter((src) => changedSet.has(toPosix(src))),
+        ...(changedSet.has(MACHINES_MANIFEST_PATH) ? [MACHINES_MANIFEST_PATH] : []),
       ];
       affectedModels.push({ id: model.id, file: model.file, matchedFiles });
       for (const src of model.sources) coveredFiles.add(toPosix(src));
@@ -115,7 +116,8 @@ export function prMachineAdvisory(cwd: string, fork: string | null): PrMachineAd
   const lines: string[] = [];
   if (affectedModels.length > 0) {
     const names = affectedModels.map((model) => model.id).join(", ");
-    const files = [...new Set(affectedModels.flatMap((model) => model.matchedFiles))].slice(0, 3);
+    const matched = [...new Set(affectedModels.flatMap((model) => model.matchedFiles))].slice(0, 3);
+    const files = matched.length > 0 ? matched : [MACHINES_MANIFEST_PATH];
     lines.push(
       `machine: touches modeled source (${files.join(", ")}) for ${names}; run \`workit machine check --changed\``,
     );

@@ -7,7 +7,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
-import { actorFromEnv, appendObserved } from "@/packages/workit-core/src/ledger";
+import { actorFromEnv, appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import {
   fixture,
@@ -86,7 +86,7 @@ const makeSetup = (onBaseChecks: (repo: ForgeRepo) => void) => {
     },
     "CLI auth token --hostname github.com --user octo": "gho_token_for_octo_0000000000000000",
     "graphql find": fixture("github/find-pr.json"),
-    [GH_STATUS]: () => fixture("github/pr-passing.json"),
+    [GH_STATUS]: () => fixture(mergeCalled ? "github/pr-merged.json" : "github/pr-passing.json"),
     "PUT repos/o/r/pulls/12/merge": () => {
       mergeCalled = true;
       return JSON.stringify({ sha: "{{BASE}}", merged: true, message: "merged" });
@@ -187,4 +187,67 @@ test("Given an accepted verdict, When that verdict is voided during network fetc
   expect(merged.code, merged.stdout).toBe(3);
   expect(merged.json()).toMatchObject({ ok: false, data: { reason: "needs_verdict" } });
   expect(wasMerged()).toBe(false);
+});
+
+test("Given an accepted verdict and --unverified, When that verdict is voided during network fetches before pr.merge.intent, Then merge.unverified is recorded and pr.merge.intent clears the voided verdictId", async () => {
+  let verdictId = "";
+  const { repo, wasMerged, wasInjected } = makeSetup((target) => {
+    const user = actorFromEnv({ WORKIT_SESSION_ID: "user-terminal" });
+    appendObserved(target.cwd, {
+      type: "verdict.voided",
+      actor: user,
+      target: verdictId,
+      targetResult: "verified",
+      targetKind: "review",
+      reason: "voided while merge waited on network",
+    });
+  });
+
+  const okVerdict = await run(
+    [
+      "ledger",
+      "verdict",
+      "verified",
+      "--head",
+      repo.head,
+      "--how",
+      "initial review passed",
+      "--json",
+    ],
+    repo.cwd,
+    as("reviewer-1"),
+  );
+  expect(okVerdict.code, okVerdict.stdout).toBe(0);
+  verdictId = okVerdict.json().data.id as string;
+
+  const merged = await run(
+    ["pr", "merge", "--unverified", "--reason", "user approved bypass", "--json"],
+    repo.cwd,
+    as("author-1"),
+  );
+  expect(wasInjected()).toBe(true);
+  expect(merged.code, merged.stdout).toBe(0);
+  expect(wasMerged()).toBe(true);
+  expect(merged.json().data.verdict).toMatchObject({
+    required: false,
+    accepted: false,
+    verdictId: null,
+    review: "none",
+  });
+  expect(merged.json().data.unverified).toMatchObject({
+    reason: "user approved bypass",
+  });
+
+  const ledger = readLedger(repo.cwd);
+  expect(ledger.ok).toBe(true);
+  const rows = ledger.ok ? ledger.value.rows : [];
+  const bypassIdx = rows.findIndex((row) => row.type === "merge.unverified");
+  const intentIdx = rows.findIndex((row) => row.type === "pr.merge.intent");
+  expect(bypassIdx).toBeGreaterThan(-1);
+  expect(intentIdx).toBeGreaterThan(bypassIdx);
+  expect(rows[intentIdx]).toMatchObject({
+    verdictId: null,
+    review: "none",
+    unverified: rows[bypassIdx].id,
+  });
 });

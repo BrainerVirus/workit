@@ -528,6 +528,10 @@ export function scanRepositoryMachines(
             driftDetails.push(`${model.id}: missing files (${drift.missingFiles.join(", ")})`);
           if (drift.missingSymbols.length)
             driftDetails.push(`${model.id}: missing symbols (${drift.missingSymbols.join(", ")})`);
+          if (drift.unmappedExports.length)
+            driftDetails.push(
+              `${model.id}: unmapped exports (${drift.unmappedExports.join(", ")})`,
+            );
           if (drift.missingAwaits.length)
             driftDetails.push(`${model.id}: unmodeled awaits (${drift.missingAwaits.join(", ")})`);
           if (drift.extraAwaits.length)

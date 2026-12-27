@@ -901,12 +901,14 @@ export function reapLock(lock: string, observed: string | null): boolean {
   }
 }
 
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
 function releaseLock(lock: string, owner: LockOwner): void {
   const expected = JSON.stringify(owner);
   if (readOwner(lock).raw !== expected) return;
   const guard = `${lock}.reclaim`;
   let guarded = false;
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
       fs.mkdirSync(guard);
       guarded = true;
@@ -914,8 +916,10 @@ function releaseLock(lock: string, owner: LockOwner): void {
     } catch {
       clearAbandonedReclaimGuard(lock);
       if (readOwner(lock).raw !== expected) return;
+      Atomics.wait(SLEEP_BUFFER, 0, 0, 10);
     }
   }
+  if (!guarded) return;
   try {
     if (readOwner(lock).raw !== expected) return;
     const tomb = `${lock}.release-${randomBytes(6).toString("hex")}`;
@@ -926,10 +930,9 @@ function releaseLock(lock: string, owner: LockOwner): void {
       // someone reaped it
     }
   } finally {
-    if (guarded)
-      try {
-        fs.rmdirSync(guard);
-      } catch {}
+    try {
+      fs.rmdirSync(guard);
+    } catch {}
   }
 }
 

@@ -1566,6 +1566,27 @@ export async function mergePullRequest(
           : `an independent session verifies the head and runs: workit ledger verdict verified --head <commit judged> --how "<what was exercised>" --branch ${branch}${bypassHint}`,
       { reason: "needs_verdict", verdict: freshSummary },
     );
+  } else if (!freshCovered && bypass && !unverified) {
+    // Recorded before pr.merge.intent: a verdict voided after the initial check
+    // turns a covered merge into an unverified bypass that must be audited.
+    const reason = bypass.reason.trim();
+    const recorded = appendObserved(cwd, {
+      type: "merge.unverified",
+      actor: input.actor,
+      branch,
+      head,
+      pr: doc.number,
+      base: doc.base,
+      reason,
+      grant: grant.source,
+    });
+    if (!recorded.ok)
+      return failure(
+        "failed",
+        `unverified_unrecorded: the --unverified bypass could not be recorded (${recorded.error}); nothing was merged`,
+      );
+    verdict = { ...verdict, required: false, accepted: false, verdictId: null, review: "none" };
+    unverified = { reason, recorded: String(recorded.value.id) };
   }
   if (freshCovered && !unverified) {
     verdict = {

@@ -1,6 +1,8 @@
 // Runs `.tla.ts` model checks and source-to-model drift verification.
-// Loads `tla` dynamically from the target repo (or Workit's workspace) so
-// `workit-cli` never bundles the TypeScript compiler into `dist/index.js`.
+// Resolves `tla` dynamically from the target repo (or Workit's workspace) and
+// runs each search in an isolated child process with a hard SIGKILL timeout so
+// an unbounded model never hangs the CLI and `tla` is never bundled into dist/.
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -14,24 +16,7 @@ import {
   type MachineEntry,
 } from "./manifest";
 
-type TlaTraceStep = { label?: string; state: Record<string, unknown> };
-type TlaCheckResult = {
-  status: string;
-  distinctStates: number;
-  queuedStates: number;
-  violation?: { name: string; trace: TlaTraceStep[] };
-};
-type TlaCompiled = {
-  config: string;
-  notes?: unknown;
-  [key: string]: unknown;
-};
-type TlaModule = {
-  compile: (input: { source: string; fileName: string }) => Promise<TlaCompiled>;
-  parseConfig: (config: string) => { invariants: string[]; [key: string]: unknown };
-  check: (input: Record<string, unknown>) => Promise<TlaCheckResult>;
-  formatValue: (value: unknown) => string;
-};
+export const DEFAULT_SEARCH_LIMIT_MS = 90_000;
 
 export type MachineStep = { call: string; changed: string[] };
 export type MachineViolation = { invariant: string; trace: MachineStep[] };
@@ -93,20 +78,6 @@ export function withModelConstants(source: string, set: Record<string, string>):
   return out;
 }
 
-const stepsOf = (tla: TlaModule, trace: TlaTraceStep[]): MachineStep[] => {
-  let before: Record<string, string> = {};
-  return trace.map(({ label, state }) => {
-    const now = Object.fromEntries(
-      Object.entries(state).map(([name, value]) => [name, tla.formatValue(value)]),
-    );
-    const changed = Object.keys(now)
-      .filter((name) => now[name] !== before[name])
-      .map((name) => `${name} = ${now[name]}`);
-    before = now;
-    return { call: label?.replace(/ line \d.*$/su, "") ?? "start", changed };
-  });
-};
-
 /** Resolves the `tla` package from `repoRoot` first, then from Workit's own module path. */
 function resolveTlaEntry(repoRoot: string): string | null {
   const candidates = [path.join(repoRoot, "package.json"), import.meta.url];
@@ -121,55 +92,121 @@ function resolveTlaEntry(repoRoot: string): string | null {
   return null;
 }
 
-async function loadTla(repoRoot: string): Promise<TlaModule | null> {
-  const entry = resolveTlaEntry(repoRoot);
-  if (!entry) return null;
-  // Runtime URL string keeps `tla` (and its TypeScript compiler) out of the CLI bundle.
-  const url = pathToFileURL(entry).href;
-  return (await import(url)) as TlaModule;
-}
-
 /**
- * Exhaustively explores a `.tla.ts` model, failing when TLA-ts skips anything,
- * no invariant exists, or fewer than 2 states are explored.
+ * Self-contained worker script run in a child process (works on both Bun and
+ * Node 24+). Reads `{ tlaUrl, source, fileName, only }` from stdin and writes
+ * the JSON `MachineExploreOutcome` to stdout.
  */
-export async function exploreModel(
-  tla: TlaModule,
-  source: string,
-  fileName: string,
-  only?: readonly string[],
-): Promise<MachineExploreOutcome> {
+const EXPLORE_WORKER_SCRIPT = `
+const fs = require("node:fs");
+(async () => {
+  const { tlaUrl, source, fileName, only } = JSON.parse(fs.readFileSync(0, "utf8"));
+  const tla = await import(tlaUrl);
   const spec = await tla.compile({ source, fileName });
-  const { notes } = spec;
-  if (!Array.isArray(notes)) throw new Error("this TLA-ts version does not report skipped items");
-  if (notes.length > 0) throw new Error(`TLA-ts left something out:\n${notes.join("\n")}`);
+  if (!Array.isArray(spec.notes)) throw new Error("this TLA-ts version does not report skipped items");
+  if (spec.notes.length > 0) throw new Error("TLA-ts left something out:\\n" + spec.notes.join("\\n"));
   const config = tla.parseConfig(spec.config);
   const invariants = [...config.invariants];
   if (invariants.length === 0) throw new Error("the model has no invariant");
-  const lost = (only ?? []).filter((invariant) => !invariants.includes(invariant));
-  if (lost.length > 0) throw new Error(`the model has no invariant ${lost.join(", ")}`);
+  const lost = (only ?? []).filter((inv) => !invariants.includes(inv));
+  if (lost.length > 0) throw new Error("the model has no invariant " + lost.join(", "));
   config.invariants = [...(only ?? invariants)];
-  const violations: MachineViolation[] = [];
+  const stepsOf = (trace) => {
+    let before = {};
+    return trace.map(({ label, state }) => {
+      const now = Object.fromEntries(
+        Object.entries(state).map(([name, value]) => [name, tla.formatValue(value)]),
+      );
+      const changed = Object.keys(now)
+        .filter((name) => now[name] !== before[name])
+        .map((name) => name + " = " + now[name]);
+      before = now;
+      return { call: label ? label.replace(/ line \\d.*$/su, "") : "start", changed };
+    });
+  };
+  const violations = [];
   for (;;) {
-    const printed: string[] = [];
+    const printed = [];
     const result = await tla.check({
       ...spec,
       config,
-      onPrint: (line: string) => void printed.push(line),
+      onPrint: (line) => void printed.push(line),
     });
     const states = result.distinctStates;
     if (result.status === "invariant-violation" && result.violation) {
       const { name, trace } = result.violation;
-      violations.push({ invariant: name, trace: stepsOf(tla, trace) });
-      config.invariants = config.invariants.filter((invariant) => invariant !== name);
-      if (config.invariants.length === 0) return { invariants, states, violations };
+      violations.push({ invariant: name, trace: stepsOf(trace) });
+      config.invariants = config.invariants.filter((inv) => inv !== name);
+      if (config.invariants.length === 0) {
+        process.stdout.write(JSON.stringify({ invariants, states, violations }));
+        return;
+      }
       continue;
     }
     if (result.status !== "success" || result.queuedStates > 0)
-      throw new Error(`the check stopped: ${result.status}\n${printed.slice(-20).join("\n")}`);
-    if (states < 2) throw new Error(`the check explored ${states} states: no step ran`);
-    return { invariants, states, violations };
+      throw new Error("the check stopped: " + result.status + "\\n" + printed.slice(-20).join("\\n"));
+    if (states < 2) throw new Error("the check explored " + states + " states: no step ran");
+    process.stdout.write(JSON.stringify({ invariants, states, violations }));
+    return;
   }
+})().catch((err) => {
+  process.stderr.write(err && err.message ? String(err.message) : String(err));
+  process.exitCode = 1;
+});
+`;
+
+/**
+ * Runs one TLA-ts search in a child process bounded by `limitMs` (SIGKILL on
+ * timeout), so a non-terminating search can never hang the CLI.
+ */
+export function exploreModelWithin(
+  tlaUrl: string,
+  source: string,
+  fileName: string,
+  only?: readonly string[],
+  limitMs: number = DEFAULT_SEARCH_LIMIT_MS,
+): Promise<MachineExploreOutcome> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["-e", EXPLORE_WORKER_SCRIPT], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, limitMs);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (timedOut || signal === "SIGKILL") {
+        reject(new Error(`the search did not end within ${limitMs / 1000} s`));
+        return;
+      }
+      if (code !== 0) {
+        reject(new Error(stderr.trim() || `exit ${code ?? "unknown"}`));
+        return;
+      }
+      try {
+        resolve(JSON.parse(stdout) as MachineExploreOutcome);
+      } catch (err) {
+        reject(new Error(`cannot parse TLA-ts result: ${(err as Error).message}`));
+      }
+    });
+    child.stdin.end(JSON.stringify({ tlaUrl, source, fileName, only }));
+  });
 }
 
 function driftErrors(drift: MachineDriftResult): string[] {
@@ -188,11 +225,12 @@ function driftErrors(drift: MachineDriftResult): string[] {
   return errors;
 }
 
-/** Runs drift verification and TLA-ts exploration for a single manifest entry. */
+/** Runs drift verification and bounded TLA-ts exploration for a single manifest entry. */
 export async function runMachineEntry(
   repoRoot: string,
   entry: MachineEntry,
-  tla: TlaModule | null,
+  tlaUrl: string | null,
+  limitMs: number = DEFAULT_SEARCH_LIMIT_MS,
 ): Promise<MachineCheckEntryResult> {
   const started = performance.now();
   const drift = checkModelDrift(repoRoot, entry);
@@ -208,7 +246,7 @@ export async function runMachineEntry(
       durationMs: Math.round(performance.now() - started),
     };
   }
-  if (!tla) {
+  if (!tlaUrl) {
     return {
       id: entry.id,
       file: entry.file,
@@ -234,7 +272,13 @@ export async function runMachineEntry(
         : entry.id;
     try {
       const set = entry.parts && part !== undefined ? { [entry.parts.constant]: part } : {};
-      const outcome = await exploreModel(tla, withModelConstants(source, set), filePath);
+      const outcome = await exploreModelWithin(
+        tlaUrl,
+        withModelConstants(source, set),
+        filePath,
+        undefined,
+        limitMs,
+      );
       const lost = entry.invariants.filter((inv) => !outcome.invariants.includes(inv));
       if (lost.length > 0) {
         const msg = `${label}: TLA-ts did not check ${lost.join(", ")}`;
@@ -282,11 +326,12 @@ export async function runMachineEntry(
 
   for (const bug of entry.bugs ?? ([] as MachineBugSpec[])) {
     try {
-      const outcome = await exploreModel(
-        tla,
+      const outcome = await exploreModelWithin(
+        tlaUrl,
         withModelConstants(source, bug.set),
         filePath,
         bug.breaks,
+        limitMs,
       );
       const found = outcome.violations.map((v) => v.invariant);
       const missed = bug.breaks.filter((inv) => !found.includes(inv));
@@ -336,6 +381,7 @@ export async function checkMachines(
     all?: boolean;
     changed?: boolean;
     changedFiles?: readonly string[];
+    limitMs?: number;
   } = {},
 ): Promise<MachineCheckReport> {
   const started = performance.now();
@@ -440,10 +486,12 @@ export async function checkMachines(
     };
   }
 
-  const tla = await loadTla(repoRoot);
+  const resolved = resolveTlaEntry(repoRoot);
+  const tlaUrl = resolved ? pathToFileURL(resolved).href : null;
+  const limitMs = options.limitMs ?? DEFAULT_SEARCH_LIMIT_MS;
   const results: MachineCheckEntryResult[] = [];
   for (const entry of selected) {
-    results.push(await runMachineEntry(repoRoot, entry, tla));
+    results.push(await runMachineEntry(repoRoot, entry, tlaUrl, limitMs));
   }
 
   const errors = results.flatMap((res) => res.errors);
