@@ -38,7 +38,7 @@ import { lineCounts, loginPath, withPath } from "../install/login-path";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
 import { resolveInstallNode } from "../install/node";
 import { holdsFolder, planPath, type PathPlan, type Removal } from "../install/path-plan";
-import { installOwned, writeLaunchers } from "../install/owned";
+import { installOwned, isRegistryNotFound, writeLaunchers } from "../install/owned";
 import { pathResolvedWorkit } from "../install/verify";
 import { createProgress, type StepStatus } from "../progress";
 import { CODEX_INVENTORY_ARGS, codexInventory } from "./codex-inventory";
@@ -247,11 +247,6 @@ const opencodeOutcome = async (
   if (after) return { host: "opencode", status: "updated", reason: `now ${after}; ${live}` };
   return { host: "opencode", status: "updated", reason: `scoped update ran; ${live}` };
 };
-
-/** Whether command output reports an npm/registry 404 (tarball still propagating, #1423). */
-const isRegistryNotFound = (text: string): boolean =>
-  /\bE404\b/i.test(text) ||
-  /\b404\b[^\n]*(?:Not Found|\.tgz|tarball|registry|not in this registry)/i.test(text);
 
 /** Apply one plan entry; any thrown error stays this host's failure. */
 const applyEntry = async (

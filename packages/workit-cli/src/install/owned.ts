@@ -228,6 +228,11 @@ const activate = (
   return dir;
 };
 
+/** Whether command output reports an npm/registry 404 (tarball still propagating, #1423). */
+export const isRegistryNotFound = (text: string): boolean =>
+  /\bE404\b/i.test(text) ||
+  /\b404\b[^\n]*(?:Not Found|\.tgz|tarball|registry|not in this registry)/i.test(text);
+
 export type InstallResult =
   | { ok: true; dir: string; previous: string | null }
   | { ok: false; reason: string; previous: string | null; notFound?: boolean };
@@ -263,10 +268,7 @@ export const installOwned = async (
     rmSync(staging, { recursive: true, force: true });
     const rawStderr = install.stderr ?? "";
     const tail = rawStderr.trim().split(/\r?\n/).slice(-3).join(" | ");
-    const notFound =
-      install.status !== 0 &&
-      (/\bE404\b/i.test(rawStderr) ||
-        /\b404\b[^\n]*(?:Not Found|\.tgz|tarball|registry|not in this registry)/i.test(rawStderr));
+    const notFound = install.status !== 0 && isRegistryNotFound(rawStderr);
     return {
       ok: false,
       previous,

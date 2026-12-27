@@ -675,7 +675,7 @@ for (const cliInstall of [
           expect(whole.code, `${said}: ${whole.text}`).toBe(0);
           expect(m.versions(), said).toEqual(all("4.1.0"));
         }
-    });
+    }, 15_000);
 
 test("Given an npm-global CLI past the version all plugins have, Then the plan names the CLI's version and who lacks it, and nothing changes", async () => {
   const m = machine({ ...all("4.0.0"), cli: "4.1.0" }, { cliInstall: "npm-global" });

@@ -39,6 +39,10 @@ const NETWORK_ALLOWED = new Map([
     "workit-core/src/dashboard/page.ts",
     "the dashboard page fetches /api/stats from its own 127.0.0.1 server with that token",
   ],
+  [
+    "workit-cli/src/upgrade/probes.ts",
+    "sends an unauthenticated HTTP HEAD request to npm dist.tarball URLs to verify tarball availability (#1423)",
+  ],
 ]);
 
 // The forge's VCS token (forge/) is the only token file Workit reads.

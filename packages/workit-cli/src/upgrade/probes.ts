@@ -179,7 +179,10 @@ const probeTarballs = async (
         const exact = await settled(run, "npm", ["view", `${pkg}@${version}`, "dist.tarball"]);
         url = exact.status === 0 ? parseTarballUrl(exact.stdout) : null;
       }
-      if (!url) return;
+      if (!url) {
+        probes.delete(tarballProbeKey(part));
+        return;
+      }
       const status = await checkTarball(url);
       if (status !== null && status >= 200 && status < 300) {
         probes.set(tarballProbeKey(part), { status: 0, stdout: "ok" });
@@ -210,6 +213,27 @@ const probeHistories = async (probes: ProbeCache, run: AsyncRun): Promise<void> 
 /** How long `--wait` waits for a release to be complete, and how often it asks npm. */
 const WAIT_TIMEOUT_MS = 20 * 60_000;
 const WAIT_INTERVAL_MS = 30_000;
+
+const pollParts = async (
+  parts: Iterable<Part>,
+  probes: ProbeCache,
+  run: AsyncRun,
+  checkTarball: (url: string) => Promise<number | null>,
+): Promise<void> => {
+  const lookups = [...parts].flatMap((part) => {
+    const pkg = packageOf(part);
+    return [registry(pkg), tarballLookup(pkg)];
+  });
+  await Promise.all(
+    lookups.map(async ([command, args]) => {
+      const look = await settled(run, command, args);
+      // One look npm did not answer keeps the last reading.
+      if (look.status === 0) probes.set(probeKey(command, args), look);
+    }),
+  );
+  await probeTarballs(probes, run, checkTarball);
+  await probeHistories(probes, run);
+};
 
 /**
  * `workit upgrade --wait`: while a newer version is still being published,
@@ -253,18 +277,8 @@ const waitForRelease = async (
       );
     // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a bounded poll: each look decides whether to wait for the next one.
     await sleep(Math.min(intervalMs, Math.max(0, deadline - now())));
-    await Promise.all(
-      [...parts].flatMap((part) => {
-        const pkg = packageOf(part);
-        return [registry(pkg), tarballLookup(pkg)].map(async ([command, args]) => {
-          const look = await settled(run, command, args);
-          // One look npm did not answer keeps the last reading.
-          if (look.status === 0) probes.set(probeKey(command, args), look);
-        });
-      }),
-    );
-    await probeTarballs(probes, run, checkTarball);
-    await probeHistories(probes, run);
+    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a bounded poll: each look decides whether to wait for the next one.
+    await pollParts(parts, probes, run, checkTarball);
   }
 };
 

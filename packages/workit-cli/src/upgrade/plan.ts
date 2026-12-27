@@ -259,7 +259,12 @@ export function previewUpgrade(
     if (tarballStatus(probes, source.host) === "missing") {
       const targetVersion = plan.release?.latest[source.host];
       const installed = versions.get(source.host);
-      if (targetVersion && installed && versionAtLeast(installed, targetVersion)) {
+      if (
+        source.kind !== "repair" &&
+        targetVersion &&
+        installed &&
+        versionAtLeast(installed, targetVersion)
+      ) {
         plan.skipped.push({ host: source.host, reason: `already current (${installed})` });
       } else {
         plan.skipped.push({
