@@ -19,7 +19,7 @@ import {
   type TaskRecord,
   type WorkerBinding,
 } from "./task-contract";
-import { BINDING_PREFIX, decodeBinding } from "./worker-binding";
+import { BINDING_PREFIX, decodeBinding, unquoted } from "./worker-binding";
 
 export const ONLY_OWN_REPORT = "workers can submit only their own report";
 
@@ -46,7 +46,12 @@ export type Lineage =
   | { kind: "refused"; code: "permission_denied"; text: string };
 
 type Bound = Extract<Lineage, { kind: "worker" | "judge" }>;
-type Refused = Extract<Lineage, { kind: "refused" }>;
+export type BindingRefused = Extract<Lineage, { kind: "refused" }>;
+type Refused = BindingRefused;
+export type ParsedBinding = WorkerBinding | BindingRefused | null;
+
+export const isBindingRefused = (value: ParsedBinding): value is BindingRefused =>
+  value !== null && "kind" in value && value.kind === "refused";
 
 /**
  * The repository a store belongs to: a hash of the real path of the git
@@ -69,16 +74,26 @@ export function mintBinding(input: Omit<WorkerBinding, "v">): Result<WorkerBindi
     : failure("invalid_input", `worker binding is invalid: ${parsed.error.issues[0]?.message}`);
 }
 
-/** The one `BINDING:` line of a prompt; null when there is none, or two that differ. */
-export function parseBindingLine(prompt: string): WorkerBinding | null {
+/**
+ * The one unquoted `BINDING:` line of a prompt: fenced code blocks and `>`
+ * quotes are ignored so cited bindings cannot collide with a session's own.
+ * Returns null when absent or a single malformed line; fails closed with a
+ * refusal when multiple distinct `BINDING:` lines appear.
+ */
+export function parseBindingLine(prompt: string): ParsedBinding {
   const payloads = new Set(
-    prompt
+    unquoted(prompt)
       .split(/\r?\n/u)
       .map((line) => line.trim())
       .filter((line) => line.startsWith(BINDING_PREFIX))
       .map((line) => line.slice(BINDING_PREFIX.length).trim()),
   );
-  return payloads.size === 1 ? decodeBinding([...payloads][0]) : null;
+  if (payloads.size === 0) return null;
+  if (payloads.size > 1)
+    return refused(
+      `prompt carries ${payloads.size} distinct BINDING: lines; refusing to resolve lineage (a bound session must carry exactly one BINDING: line)`,
+    );
+  return decodeBinding([...payloads][0]);
 }
 
 const reportCommand = (workerId: string, taskId: string | null): string =>
@@ -125,7 +140,7 @@ export const bindingReaches = (
  * judge, whose worker id is synthetic until its first report records it.
  */
 export function resolveChild(input: {
-  binding: WorkerBinding | null;
+  binding: ParsedBinding;
   workerId: string | null;
   repo: string | null;
   task: TaskRecord;
@@ -134,6 +149,7 @@ export function resolveChild(input: {
   actor: string;
 }): Lineage {
   const { binding, workerId, task } = input;
+  if (isBindingRefused(binding)) return binding;
   if (binding === null) return workerId === null ? { kind: "lead" } : { kind: "helper", workerId };
   const refusal = bindingRefusal(binding, input.repo, task.id);
   if (refusal) return refusal;

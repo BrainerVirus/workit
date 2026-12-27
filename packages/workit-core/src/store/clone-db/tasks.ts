@@ -102,8 +102,11 @@ export const taskEvents = (store: ThreadsStore, taskId: string): StoreEvent[] =>
 /**
  * Stores `events` and `row` for `taskId` in one transaction. `after` is the
  * seq the stored row must have (null: no row yet); "replace" swaps every
- * stored event for `events` unless a newer row is already stored. Returns
- * false, storing nothing, when the stored row is not the one expected.
+ * stored event for `events` unless a newer seq is already stored, or a row at
+ * the same seq already has an equal or smaller `logStart` (so post-compaction
+ * logs with a strictly smaller `logStart` heal store.db while stale
+ * pre-compaction readers are rejected). Returns false, storing nothing, when
+ * the stored row is not the one expected.
  */
 export const saveTask = (
   store: ThreadsStore,
@@ -114,10 +117,14 @@ export const saveTask = (
 ): boolean => {
   const id = text(taskId);
   return store.write((db) => {
-    const current = db.get("SELECT seq FROM task WHERE id = $id", { id });
+    const current = db.get("SELECT seq, log_start FROM task WHERE id = $id", { id });
     const seq = current ? Number(current.seq) : null;
     if (after === "replace") {
-      if (seq !== null && seq > row.seq) return false;
+      if (
+        seq !== null &&
+        (seq > row.seq || (seq === row.seq && row.logStart >= Number(current?.log_start ?? 0)))
+      )
+        return false;
       db.run("DELETE FROM task_event WHERE task = $id", { id });
     } else if (seq !== after) return false;
     for (const event of events)

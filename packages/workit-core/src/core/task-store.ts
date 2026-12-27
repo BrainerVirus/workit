@@ -765,8 +765,8 @@ export class TaskStore extends TaskReader {
   /** Imports a task read from its files: every event of its log, in order. */
   private importStored(db: ThreadsStore, taskId: Id, loaded: Loaded) {
     const log = readLog(this.eventsPath(taskId), 0, null);
-    // A writer appended since the read: the next touch imports it.
-    if (log?.events.at(-1)?.id !== loaded.lastId) return;
+    // A writer appended or compacted since the read: the next touch imports it.
+    if (log?.events.at(-1)?.id !== loaded.lastId || log.lastStart !== loaded.lastStart) return;
     saveTask(db, taskId, "replace", log.events, {
       seq: loaded.seq,
       lastId: loaded.lastId,

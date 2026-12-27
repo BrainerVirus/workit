@@ -51,7 +51,12 @@ import {
   wrongBetween,
 } from "./core/changelog-sides";
 import { dropRef, pruneStale } from "./core/cleanup";
-import { classifyLockOwner, localLockHost, processStartOf } from "./core/store-lock";
+import {
+  classifyLockOwner,
+  clearAbandonedReclaimGuard,
+  localLockHost,
+  processStartOf,
+} from "./core/store-lock";
 import {
   baseTarget,
   forgeLogin,
@@ -840,39 +845,94 @@ function takeLock(lock: string): LockOwner | null {
     host: localLockHost(),
     nonce: randomBytes(8).toString("hex"),
   };
-  fs.writeFileSync(path.join(lock, OWNER), JSON.stringify(owner));
+  const ownerPath = path.join(lock, OWNER);
+  const tmpPath = `${ownerPath}.${owner.nonce}`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(owner));
+    fs.renameSync(tmpPath, ownerPath);
+  } catch (error) {
+    try {
+      fs.rmSync(lock, { recursive: true, force: true });
+    } catch {}
+    throw error;
+  }
   return owner;
 }
 
-/** Move a stale lock aside, only if it still holds what was judged stale. */
-function reapLock(lock: string, observed: string | null): boolean {
-  const tomb = `${lock}.reap-${randomBytes(6).toString("hex")}`;
+/**
+ * Remove a stale lock under a `.reclaim` mkdir guard, re-checking both owner
+ * bytes and staleness inside the guard before touching `lock`. A live peer's
+ * lock is never moved aside or deleted.
+ */
+export function reapLock(lock: string, observed: string | null): boolean {
+  const guard = `${lock}.reclaim`;
   try {
-    fs.renameSync(lock, tomb);
+    fs.mkdirSync(guard);
   } catch {
+    clearAbandonedReclaimGuard(lock);
     return false;
   }
-  if (readOwner(tomb).raw === observed) {
+  try {
+    const current = readOwner(lock);
+    if (current.raw !== observed) return false;
+    if (!stackLockStale(current.raw, current.age)) return false;
+    if (observed === null) {
+      // Only remove an empty ownerless dir; ENOTEMPTY protects a peer that just wrote OWNER.
+      try {
+        fs.rmdirSync(lock);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    if (readOwner(lock).raw !== observed) return false;
+    const tomb = `${lock}.reap-${randomBytes(6).toString("hex")}`;
+    try {
+      fs.renameSync(lock, tomb);
+    } catch {
+      return false;
+    }
     fs.rmSync(tomb, { recursive: true, force: true });
     return true;
+  } finally {
+    try {
+      fs.rmdirSync(guard);
+    } catch {}
   }
-  try {
-    fs.renameSync(tomb, lock);
-  } catch {
-    fs.rmSync(tomb, { recursive: true, force: true });
-  }
-  return false;
 }
 
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
 function releaseLock(lock: string, owner: LockOwner): void {
-  const { raw } = readOwner(lock);
-  if (raw !== JSON.stringify(owner)) return;
-  const tomb = `${lock}.release-${randomBytes(6).toString("hex")}`;
+  const expected = JSON.stringify(owner);
+  if (readOwner(lock).raw !== expected) return;
+  const guard = `${lock}.reclaim`;
+  let guarded = false;
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      fs.mkdirSync(guard);
+      guarded = true;
+      break;
+    } catch {
+      clearAbandonedReclaimGuard(lock);
+      if (readOwner(lock).raw !== expected) return;
+      Atomics.wait(SLEEP_BUFFER, 0, 0, 10);
+    }
+  }
+  if (!guarded) return;
   try {
-    fs.renameSync(lock, tomb);
-    fs.rmSync(tomb, { recursive: true, force: true });
-  } catch {
-    // someone reaped it
+    if (readOwner(lock).raw !== expected) return;
+    const tomb = `${lock}.release-${randomBytes(6).toString("hex")}`;
+    try {
+      fs.renameSync(lock, tomb);
+      fs.rmSync(tomb, { recursive: true, force: true });
+    } catch {
+      // someone reaped it
+    }
+  } finally {
+    try {
+      fs.rmdirSync(guard);
+    } catch {}
   }
 }
 

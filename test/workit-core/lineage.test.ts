@@ -12,7 +12,12 @@ import {
   type ContractResult,
   type OperationContext,
 } from "@/packages/workit-core/src/core";
-import { parseBindingLine, repoIdentity } from "@/packages/workit-core/src/core/lineage";
+import {
+  authorizeAction,
+  parseBindingLine,
+  repoIdentity,
+  resolveChild,
+} from "@/packages/workit-core/src/core/lineage";
 import {
   taskRecordSchema,
   type WorkerBinding,
@@ -425,7 +430,7 @@ test("lineage: given a ledger row written without a binding, when it is read, li
   expect(taskRecordSchema.safeParse(withBinding).success).toBe(false);
 });
 
-test("parseBindingLine: given a prompt with one BINDING line it round-trips; none, a malformed one or two that differ give null", () => {
+test("parseBindingLine: given a prompt with one BINDING line it round-trips; quoted/fenced citations are ignored; two distinct unquoted lines fail closed", () => {
   const one = binding({ workerId: "slice-a", taskKey: newId(), repo: "0123456789abcdef" });
   const two = binding({ workerId: "slice-b", repo: "0123456789abcdef" });
   expect(parseBindingLine(`WORKER: slice-a\n${bindingLine(one)}\nGOAL: x`)).toEqual(one);
@@ -433,5 +438,39 @@ test("parseBindingLine: given a prompt with one BINDING line it round-trips; non
   expect(parseBindingLine("WORKER: slice-a")).toBeNull();
   expect(parseBindingLine("BINDING: not-json")).toBeNull();
   expect(parseBindingLine(`BINDING: ${Buffer.from('{"v":2}').toString("base64url")}`)).toBeNull();
-  expect(parseBindingLine(`${bindingLine(one)}\n${bindingLine(two)}`)).toBeNull();
+
+  // Fenced code blocks and `>` quotes are ignored so cited bindings cannot spoil a real binding.
+  expect(
+    parseBindingLine(
+      `${bindingLine(one)}\n\n\`\`\`\n${bindingLine(two)}\n\`\`\`\n> ${bindingLine(two)}\n`,
+    ),
+  ).toEqual(one);
+  expect(parseBindingLine(`~~~\n${bindingLine(two)}\n~~~\n> ${bindingLine(one)}`)).toBeNull();
+
+  // Two distinct unquoted BINDING: lines fail closed (never null -> lead promotion).
+  const conflict = parseBindingLine(`${bindingLine(one)}\n${bindingLine(two)}`);
+  expect(conflict).toMatchObject({ kind: "refused", code: "permission_denied" });
+  const injectedGarbage = parseBindingLine(`${bindingLine(one)}\nBINDING: garbage`);
+  expect(injectedGarbage).toMatchObject({ kind: "refused", code: "permission_denied" });
+
+  // Passing a conflict binding to resolveChild with workerId: null refuses instead of promoting to lead.
+  const { main } = repository();
+  const store = new TaskStore(main);
+  const started = new WorkitCore(store, context(main)).task(
+    taskStartRequest({ expectedWorkspaceRevision: ok(store.readWorkspace())?.revision ?? null }),
+  );
+  const task = ok(store.readTask(idOf(started)));
+  const lineage = resolveChild({
+    binding: conflict,
+    workerId: null,
+    repo: repoIdentity(ok(store.location())),
+    task,
+    workspaceId: task.workspaceId,
+    actor: "judge-session",
+  });
+  expect(lineage).toMatchObject({ kind: "refused", code: "permission_denied" });
+  expect(authorizeAction(lineage, "task.close")).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+  });
 });
