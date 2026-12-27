@@ -174,7 +174,12 @@ fn given_shared_shell_words_fixture_when_compared_with_typescript_then_segments_
     }
 
     let oracle_results = ts_payload["oracle"].as_array().unwrap();
-    assert!(oracle_results.len() >= 90);
+    // Sanity floor on the shell-oracle allowlist (89 entries; shrinks as disagreements close).
+    assert!(
+        oracle_results.len() >= 80,
+        "expected >= 80 oracle entries, got {}",
+        oracle_results.len()
+    );
     for ts in oracle_results {
         let name = ts["name"].as_str().unwrap();
         let command = ts["command"].as_str().unwrap();
