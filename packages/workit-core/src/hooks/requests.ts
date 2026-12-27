@@ -39,7 +39,7 @@ import { personSession, typedByPerson, type PersonSession } from "./person-seen"
 import type { HookInput } from "./protocol";
 import { COMMAND } from "./requests-mod";
 import { looseUntil, PASTED, saidIn, titleFor } from "./requests-proof";
-import { ownWords } from "./skill-nudge";
+import { ownWords } from "./prompt-text";
 
 /** The cheap model of a provider, where one is known. Any other provider needs `requestsModels`. */
 const SMALL_MODELS: Readonly<Record<string, string>> = {

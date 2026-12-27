@@ -3,7 +3,7 @@
 // wrapped or spelled, must reach the runtime, which denies it naming the
 // `workit youtrack …` call or asks for a write no verb covers.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -19,12 +19,15 @@ const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-claude-ytrack-")))
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const repo = path.join(base, "repo");
 spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 20_000 });
+const configDir = path.join(base, "config");
+mkdirSync(configDir, { recursive: true });
+writeFileSync(path.join(configDir, "youtrack.json"), "{}\n");
 const env = {
   HOME: base,
   CLAUDE_CONFIG_DIR: path.join(base, ".claude"),
   CLAUDE_CODE_ENTRYPOINT: "cli",
   WORKIT_STATE_DIR: path.join(base, "state"),
-  WORKIT_CONFIG_DIR: path.join(base, "config"),
+  WORKIT_CONFIG_DIR: configDir,
 };
 
 const decide = (command: string) => {

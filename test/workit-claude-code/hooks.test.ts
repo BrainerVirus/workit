@@ -25,7 +25,6 @@ import {
 } from "@/test/workit-core/hooks/hook-fixtures";
 import { installedPlugin, outputProblem, PLUGIN_DIR, runHook } from "./plugin-helpers";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
-import { recordDecision } from "@/packages/workit-core/src/ledger";
 import { resolveStore } from "@/packages/workit-core/src/store/paths";
 import { legacyTask } from "@/test/workit-core/legacy-task";
 
@@ -157,11 +156,6 @@ for (const [label, plugin] of RUNTIMES) {
       );
       expect(ledger).toContain('"type":"commit.recorded"');
       expect(ledger).toContain('"observer":"host_hook"');
-      // A workit delivery verb passes the launcher fast path and names
-      // workit-ship until the Skill tool loads it; a prompt names its skill.
-      expect(bash("PreToolUse", "workit pr create --fill")?.additionalContext).toContain(
-        "`workit:ship`",
-      );
       const hook = (payload: Record<string, unknown>) =>
         runHook(plugin(), {
           ...fixture("claude-code", "pre-tool-use-bash", cwd),
@@ -172,9 +166,6 @@ for (const [label, plugin] of RUNTIMES) {
         prompt: "brainstorm the API",
       });
       expect(outputProblem("UserPromptSubmit", prompt.json)).toBeNull();
-      expect((prompt.json as Specific).hookSpecificOutput?.additionalContext).toContain(
-        "`workit:shape`",
-      );
       const skill = hook({
         tool_name: "Skill",
         tool_input: { skill: "workit:ship" },
@@ -225,13 +216,11 @@ for (const [label, plugin] of RUNTIMES) {
     });
   }, 30_000);
 
-  test(`[${label}] given an open product choice, code writes are denied with the unblock and plain shell commands take the fast path`, () => {
+  test(`[${label}] given a legacy task, code writes are no longer blocked by the removed before-write gate and plain shell commands take the fast path`, () => {
     const cwd = root();
     legacyTask(cwd);
     const write = runHook(plugin(), fixture("claude-code", "pre-tool-use-write", cwd));
-    const output = (write.json as Specific).hookSpecificOutput;
-    expect(output?.permissionDecision).toBe("deny");
-    expect(output?.permissionDecisionReason).toContain("workit ledger decision");
+    expect((write.json as Specific).hookSpecificOutput?.permissionDecision).toBeUndefined();
     const shell = (command: string) =>
       runHook(
         plugin(),
@@ -239,22 +228,8 @@ for (const [label, plugin] of RUNTIMES) {
           tool_input: { command },
         }),
       ).json as Specific;
-    expect(shell("echo x > src/a.ts").hookSpecificOutput?.permissionDecision).toBe("deny");
+    expect(shell("echo x > src/a.ts").hookSpecificOutput?.permissionDecision).toBeUndefined();
     expect(shell("ls -la")).toEqual({});
-    expect(
-      recordDecision(
-        {
-          cwd,
-          actor: {
-            host: "claude_code",
-            session: "claude-session-1",
-            agentId: null,
-          },
-        },
-        { what: "option A", why: "the user chose A" },
-      ).ok,
-    ).toBe(true);
-    expect(runHook(plugin(), fixture("claude-code", "pre-tool-use-write", cwd)).json).toEqual({});
   }, 30_000);
 }
 

@@ -195,7 +195,7 @@ test("Given a workspace with trailers: false, When doctor runs, Then it does not
 test("Given the contract every host loads, Then it tells agents to add trailers with --trailer instead of amending", () => {
   for (const text of [invariantBootstrap(), getWorkitBootstrap() ?? ""]) {
     expect(text).toMatch(
-      /Add Co-Authored-By via `workit git commit --trailer "K: v" -- <paths>`, never\s+an amend\./,
+      /Co-Authored-By: `workit git commit --trailer "K: v" -- <paths>`, never amend\./,
     );
     // The contract never tells agents to sweep in unrelated dirt.
     expect(text).not.toContain('--trailer "K: v" --all');

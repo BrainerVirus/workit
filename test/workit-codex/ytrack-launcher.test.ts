@@ -3,7 +3,7 @@
 // however it is wrapped or spelled, must reach the runtime, which denies it.
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FAST, POSIX_SHAPES, ROUTED_MENTIONS } from "../workit-core/hooks/ytrack-shapes";
@@ -13,14 +13,20 @@ const base = mkdtempSync(path.join(tmpdir(), "wk-codex-ytrack-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const home = path.join(base, "home");
 const root = path.join(base, "repo");
+const config = path.join(base, "config");
 mkdirSync(home, { recursive: true });
+mkdirSync(config, { recursive: true });
+writeFileSync(
+  path.join(config, "youtrack.json"),
+  JSON.stringify({ baseUrl: "https://acme.youtrack.cloud" }),
+);
 spawnSync("git", ["init", "-q", "-b", "feature/x", root], { timeout: 20_000 });
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   HOME: home,
   CODEX_HOME: path.join(home, ".codex"),
   WORKIT_STATE_DIR: path.join(base, "state"),
-  WORKIT_CONFIG_DIR: path.join(base, "config"),
+  WORKIT_CONFIG_DIR: config,
 };
 
 const run = (command: string) => {

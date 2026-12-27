@@ -16,7 +16,6 @@ import {
   rawGitPost,
   rawGitPre,
   shellGate,
-  shellNudge,
   shellPolicy,
   type HookInput,
 } from "@workit-dev/core/hooks";
@@ -152,7 +151,7 @@ export const observeShellResult = (
     if (!shell) return;
     const input = hookInput(root, String(event.sessionID), String(event.id), shell);
     rawGitPost(input, shell.command, callKey(String(event.id), shell.command));
-    const nudge = shellNudge(input, shell.command);
+    const nudge = rawGitPre(input, shell.command);
     const result = event.result;
     if (!result) return;
     const repeated = repeatedCliFailure(

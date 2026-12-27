@@ -24,7 +24,6 @@ import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
 import { observeShellBefore } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { main } from "@/packages/workit-cli/src/main";
-import { legacyTask } from "../legacy-task";
 
 const KEYS = [
   "PATH",
@@ -303,16 +302,29 @@ test("Given `workit check -- git checkout -b x`, When the hook runs, Then branch
   expect(opencode(root, "workit check -- git checkout -b x").effect).toBe("deny");
 });
 
-test("Given an open product choice, When a write runs inside the wrapper, Then the before-write gate denies it like raw touch", () => {
+test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plain, single-quoted, or escaped backticks), When the hook runs on any host, Then heavy_command never triggers; command substitutions and chained heavy commands stay gated", () => {
   const root = repo();
-  legacyTask(root);
   for (const command of [
-    "touch src/a.ts",
-    "workit check -- touch src/a.ts",
-    "workit check -- bash -c 'echo x > src/a.ts'",
+    'workit ledger verdict --branch feature/x --result verified --how "ran pytest and playwright"',
+    "workit ledger verdict --branch feature/x --result verified --how 'ran `pytest` and `playwright test`'",
+    'workit --cwd /tmp ledger verdict --result verified --how "ran \\`bun test\\` and \\`npm run build\\`"',
   ]) {
-    expect(claude(root, command)?.permissionDecisionReason, command).toContain("before-write gate");
-    expect(opencode(root, command).effect, command).toBe("deny");
+    expect(claude(root, command)?.permissionDecision, command).toBeUndefined();
+    expect(claude(root, command)?.updatedInput?.command ?? "", command).not.toContain(
+      "workit check --heavy",
+    );
+    expect(codex(root, command).permissionDecision, command).toBeUndefined();
+    expect(opencode(root, command).effect, command).toBe("allow");
+  }
+  // Real command substitutions and chained heavy commands are still caught.
+  for (const command of [
+    'workit ledger verdict --how "$(pytest)"',
+    'workit ledger verdict --how "ran `pytest`"',
+    'workit ledger verdict --how "ok" && pytest',
+    'pytest && workit ledger verdict --how "ran pytest"',
+  ]) {
+    expect(codex(root, command).permissionDecision, command).toBe("deny");
+    expect(claude(root, command)?.permissionDecision, command).toBe("deny");
   }
 });
 
