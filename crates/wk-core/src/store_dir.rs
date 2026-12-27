@@ -231,19 +231,35 @@ pub fn folder_slug(platform: Platform, canonical: &str) -> String {
     } else {
         basename
     };
-    let safe: String = basename
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
+    let mut safe = String::with_capacity(40);
+    for ch in basename.chars() {
+        if safe.len() >= 40 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+            safe.push(ch);
+        } else {
+            for _ in 0..ch.len_utf16() {
+                if safe.len() >= 40 {
+                    break;
+                }
+                safe.push('_');
             }
-        })
-        .take(40)
-        .collect();
+        }
+    }
     let label = if safe.is_empty() { "root" } else { &safe };
     let digest = crate::sha256::hex(key.as_bytes());
     let short = digest.get(..12).unwrap_or(&digest);
     format!("{label}-{short}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn given_root_paths_when_slugged_then_label_falls_back_to_root() {
+        assert_eq!(folder_slug(Platform::Linux, "/"), "root-8a5edab28263");
+        assert!(folder_slug(Platform::Windows, "C:\\").starts_with("root-"));
+    }
 }

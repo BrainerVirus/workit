@@ -275,10 +275,13 @@ fn evaluate_with_fs(host: HostKind, payload: &Value, dirs: &HookDirs) -> PreFilt
             {
                 return PreFilterDecision::NeedsRuntime("stale_plugin");
             }
-            if let Some(input) = tool_input
-                && mentions_guarded_text(&input.to_string())
-            {
-                return PreFilterDecision::NeedsRuntime("guarded_mention");
+            if let Some(input) = tool_input {
+                let serialized = input.to_string();
+                if mentions_guarded_text(&serialized)
+                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
+                {
+                    return PreFilterDecision::NeedsRuntime("guarded_mention");
+                }
             }
             if hook_state::standing_pending(&cwd, session_id, agent_id) {
                 return PreFilterDecision::NeedsRuntime("standing_pending");
@@ -499,7 +502,11 @@ fn handoff_to_fallback(
     if let Some(mut stdin) = child.stdin.take() {
         let wrote = stdin.write_all(raw);
         if wrote.is_ok() && capped {
-            let _ = io::copy(&mut io::stdin().lock(), &mut stdin);
+            if let Err(err) = io::copy(&mut io::stdin().lock(), &mut stdin)
+                && err.kind() != ErrorKind::BrokenPipe
+            {
+                eprintln!("[workit] native hook fallback stdin copy error: {err}");
+            }
         } else if let Err(err) = wrote
             && err.kind() != ErrorKind::BrokenPipe
         {

@@ -13,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
+use wk_core::hook::prefilter::is_js_whitespace;
 use wk_core::sha256;
 use wk_core::store_dir::{self, Platform};
 
@@ -389,6 +390,40 @@ pub fn stale_unannounced(
     false
 }
 
+/// Whether `text` names any resolved state/config directory (full path or its
+/// last two path segments), matching `mentionsGuarded` in `workit-hook.mjs` and
+/// `guarded` in `codex/hooks/launcher.ts`.
+pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
+    let flat = text.replace('\\', "/").to_ascii_lowercase();
+    let bare: String = text
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let needles: Vec<String> = std::iter::once(&dirs.state)
+        .chain(dirs.configs.iter())
+        .flat_map(|dir| {
+            let full = dir
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            let trimmed = full.trim_end_matches('/');
+            let mut parts = trimmed.rsplit('/');
+            let last = parts.next().unwrap_or("");
+            let prev = parts.next();
+            let tail = match prev {
+                Some(p) if !p.is_empty() => format!("{p}/{last}"),
+                _ => last.to_owned(),
+            };
+            [full, tail]
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    [flat.as_str(), bare.as_str()]
+        .into_iter()
+        .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
+}
+
 /// Whether editing `file` relative to `cwd` reaches a guarded path (`write-reach.ts` `fileReaches`).
 pub fn file_reaches(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     let target = canon(&cwd.join(file));
@@ -541,7 +576,10 @@ fn is_ledger_or_store_db(name: &str) -> bool {
 fn in_repo_ledger(file: &Path) -> bool {
     let text = file.to_string_lossy();
     let normalized = text.replace('\\', "/");
-    for (idx, _) in normalized.match_indices("/workit/") {
+    let mut start = 0;
+    while let Some(rel) = normalized.get(start..).and_then(|s| s.find("/workit/")) {
+        let idx = start + rel;
+        start = idx + 1;
         let Some(after) = normalized.get(idx + 8..) else {
             continue;
         };
@@ -577,7 +615,7 @@ fn resolve_lexical(path: &Path) -> PathBuf {
 }
 
 fn is_reach_break(c: char) -> bool {
-    c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>' | '=' | ':' | ',')
+    is_js_whitespace(c) || matches!(c, ';' | '&' | '|' | '(' | ')' | '<' | '>' | '=' | ':' | ',')
 }
 
 fn has_brace_list(bare: &str) -> bool {
@@ -593,7 +631,7 @@ fn has_brace_list(bare: &str) -> bool {
             && let Some(close) = rest.find('}')
             && let Some(inner) = rest.get(..close)
             && !inner.contains(['{', '}'])
-            && !inner.chars().any(char::is_whitespace)
+            && !inner.chars().any(is_js_whitespace)
             && inner.contains(',')
         {
             return true;

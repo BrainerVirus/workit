@@ -198,6 +198,45 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
 }
 
 #[test]
+fn given_custom_state_dir_or_bare_repo_named_workit_when_hook_run_evaluates_then_each_routes() {
+    let env = Env::new("custom-guarded");
+    let cd_state = format!("cd {} && echo x > verdicts/forged", env.state.display());
+    let out = env.run(
+        &["--check-only", "--json"],
+        &claude_bash(&env.repo, &cd_state),
+    );
+    assert_eq!(out.status.code(), Some(4));
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["reason"], "guarded_mention");
+
+    #[cfg(unix)]
+    {
+        let bare = env.root.join("workit");
+        fs::create_dir_all(bare.join("objects")).unwrap();
+        fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::create_dir_all(bare.join("workit").join("ledger")).unwrap();
+        let link = env.repo.join("bare-link.jsonl");
+        std::os::unix::fs::symlink(
+            bare.join("workit").join("ledger").join("ledger.jsonl"),
+            &link,
+        )
+        .unwrap();
+        let edit = json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "ses-1",
+            "cwd": env.repo.to_string_lossy(),
+            "tool_name": "Write",
+            "tool_input": { "file_path": link.to_string_lossy(), "content": "x" }
+        })
+        .to_string();
+        let out = env.run(&["--check-only", "--json"], edit.as_bytes());
+        assert_eq!(out.status.code(), Some(4));
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["reason"], "write_reach");
+    }
+}
+
+#[test]
 fn given_standing_notice_idle_and_unplaced_stamps_when_hook_run_evaluates_then_each_routes() {
     let env = Env::new("stamps");
 

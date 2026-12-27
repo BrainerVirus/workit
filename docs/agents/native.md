@@ -100,11 +100,14 @@ in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`, and
 - `workit-native hook run [--host claude-code|codex] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
   full fast-path hook launcher combining `hook::limits`, `hook::prefilter`, and
   filesystem state probes (`write-reach`, task stores, standing orders, process
-  notices, idle/placement stamps, custom heavy patterns, role models, stale
-  plugin checks). Fast-allow calls exit 0 directly without spawning Node/Bun;
-  other calls either exit 4 (`--check-only` or no fallback) or stream the full
-  stdin losslessly (even past `--max-bytes`) into `<fallback-cmd>`, failing open
-  with `{}` if the fallback cannot start.
+  notices, idle/placement stamps, custom heavy patterns, role models, and
+  `WORKIT_PLUGIN_ROOT` stale-plugin checks). Fast-allow calls exit 0 directly
+  without spawning Node/Bun; other calls either exit 4 (`--check-only` or no
+  fallback) or stream the full stdin losslessly (even past `--max-bytes`) into
+  `<fallback-cmd>`, failing open with `{}` if the fallback cannot start.
+  Limits in this slice: `HookDirs` reads `HOME`/`USERPROFILE`/`env::home_dir`
+  (OS account-record `getpwuid` lookup is not wired yet), and fast-allowed Codex
+  calls do not yet write a `hook-runs/` row.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).

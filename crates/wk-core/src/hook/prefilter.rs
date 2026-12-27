@@ -538,7 +538,8 @@ fn has_ytrack_word(text: &str) -> bool {
     false
 }
 
-fn is_js_whitespace(c: char) -> bool {
+#[must_use]
+pub fn is_js_whitespace(c: char) -> bool {
     c == '\u{FEFF}' || (c != '\u{0085}' && c.is_whitespace())
 }
 

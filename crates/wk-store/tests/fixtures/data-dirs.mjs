@@ -36,10 +36,10 @@ const answers = JSON.parse(readFileSync(fixture, "utf8")).map((entry) => {
 });
 
 const slugs = [
-  ["linux", "/tmp/workit-nonexistent/my project!"],
-  ["macos", "/Users/alice/workit"],
-  ["windows", "C:\\Users\\Alice\\My Repo"],
-  ["linux", "/"],
+  ["linux", "/workit-nonexistent-slug/my project!"],
+  ["macos", "/workit-nonexistent-slug/workit"],
+  ["windows", "Z:\\workit-nonexistent-slug\\My Repo"],
+  ["linux", "/workit-nonexistent-slug/a😀b"],
 ].map(([plat, dir]) => {
   const { basename } = plat === "windows" ? host.windows : host.posix;
   Object.assign(path, { basename });
