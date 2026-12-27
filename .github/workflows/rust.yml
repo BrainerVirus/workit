@@ -17,6 +17,7 @@ on:
       - "test/fixtures/store-dir.json"
       - "test/fixtures/hook-prefilter.json"
       - "test/fixtures/shell-words.json"
+      - "test/fixtures/delivery-verbs.json"
       - "test/workit-core/hooks/shell-oracle.allowlist.json"
       - "packages/workit-core/src/core/workit-paths.mjs"
       - "packages/workit-core/src/hooks/ytrack-word.ts"
@@ -62,7 +63,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           # Keep aligned with push.paths above (#1254).
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true
@@ -184,6 +185,9 @@ jobs:
           hook_words() {
             printf 'git status | grep modified > out.txt\n' | "$BINARY" hook words --spans
           }
+          hook_judge() {
+            printf 'workit git status && workit pr status\n' | "$BINARY" hook judge
+          }
           store_journal() {
             WORKIT_STORE_DIR="$RUNNER_TEMP/probe-store" "$BINARY" store journal --json
           }
@@ -194,6 +198,7 @@ jobs:
             report "hook prefilter" prefilter
             report "hook run" hook_run
             report "hook words" hook_words
+            report "hook judge" hook_judge
             # 3: no store yet, as on every runner.
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'

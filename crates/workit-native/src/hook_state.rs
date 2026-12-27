@@ -12,10 +12,11 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use wk_core::hook::prefilter::is_js_whitespace;
 use wk_core::sha256;
 use wk_core::store_dir::{self, Platform};
+use wk_store::account_home::account_home;
 
 const AGENT_STAMP_TTL: Duration = Duration::from_secs(120);
 const MAX_SYMLINK_HOPS: usize = 40;
@@ -57,6 +58,13 @@ impl HookDirs {
             && !configs.contains(&default_cfg)
         {
             configs.push(default_cfg);
+        }
+        if let Some(acct_home) = account_home()
+            && let Some(acct_cfg) =
+                store_dir::config_dir(Platform::CURRENT, |_| None, Some(acct_home.as_path()))
+            && !configs.contains(&acct_cfg)
+        {
+            configs.push(acct_cfg);
         }
         let state_canon = canon(&state);
         let configs_canon = configs.iter().map(|dir| canon(dir)).collect();
@@ -727,6 +735,244 @@ fn parse_semver_prefix(text: &str) -> Option<(u64, u64, u64)> {
     let digits: String = patch_raw.chars().take_while(char::is_ascii_digit).collect();
     let patch = digits.parse().ok()?;
     Some((major, minor, patch))
+}
+
+pub fn drop_post_tool_stamps(state_dir: &Path, session_id: &str, tool_use_id: &str) {
+    let ses_hash = sha256::hex(session_id.as_bytes());
+    let use_hash = sha256::hex(tool_use_id.as_bytes());
+    let Some(ses_part) = ses_hash.get(..32) else {
+        return;
+    };
+    let Some(use_part) = use_hash.get(..8) else {
+        return;
+    };
+    let dir = state_dir.join("agent-stamps").join(ses_part);
+    let tag = format!(".{use_part}-");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().contains(&tag) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+pub fn has_background_ampersand(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'&' {
+            continue;
+        }
+        let prev = i.checked_sub(1).and_then(|p| bytes.get(p).copied());
+        let next = bytes.get(i + 1).copied();
+        if !matches!(prev, Some(b'&' | b'<' | b'>')) && !matches!(next, Some(b'&' | b'>')) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn has_limit_hint(message: &str) -> bool {
+    if message.encode_utf16().count() > 1000 {
+        return false;
+    }
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("rate_limit") {
+        return true;
+    }
+    contains_word(&lower, "limit")
+        || contains_word(&lower, "quota")
+        || contains_word(&lower, "429")
+        || contains_word_phrase(&lower, &["out", "of", "usage"])
+        || contains_word_phrase(&lower, &["out", "of", "extra", "usage"])
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_word(lower: &str, needle: &str) -> bool {
+    let bytes = lower.as_bytes();
+    for (idx, _) in lower.match_indices(needle) {
+        let left_ok = idx
+            .checked_sub(1)
+            .and_then(|p| bytes.get(p))
+            .is_none_or(|&b| !is_word_byte(b));
+        let right_ok = bytes
+            .get(idx + needle.len())
+            .is_none_or(|&b| !is_word_byte(b));
+        if left_ok && right_ok {
+            return true;
+        }
+    }
+    false
+}
+
+fn contains_word_phrase(lower: &str, words: &[&str]) -> bool {
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    tokens.windows(words.len()).any(|win| win == words)
+}
+
+pub fn record_hook_run(state_dir: &Path, host: &str, event: &str) {
+    let safe = |part: &str| -> String {
+        part.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .take(64)
+            .collect()
+    };
+    let dir = state_dir.join("hook-runs");
+    let file = dir.join(format!("{}__{}.json", safe(host), safe(event)));
+    let prev_count = read_json(&file)
+        .and_then(|v| v.get("count").and_then(Value::as_u64))
+        .unwrap_or(0);
+    let body = json!({
+        "host": host,
+        "event": event,
+        "at": utc_iso_now(),
+        "count": prev_count + 1,
+    })
+    .to_string();
+    if fs::write(&file, &body).is_err() && fs::create_dir_all(&dir).is_ok() {
+        let _ = fs::write(&file, &body);
+    }
+}
+
+fn utc_iso_now() -> String {
+    let dur = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let total_secs = dur.as_secs();
+    let millis = dur.subsec_millis();
+    let days = i64::try_from(total_secs / 86_400).unwrap_or(0);
+    let rem = total_secs % 86_400;
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let second = rem % 60;
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = i64::try_from(yoe).unwrap_or(0) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (
+        year,
+        u32::try_from(m).unwrap_or(1),
+        u32::try_from(d).unwrap_or(1),
+    )
+}
+
+pub fn settle_judge(cwd: &Path, session_id: &str, agent_id: &str) {
+    let Ok(real_cwd) = fs::canonicalize(cwd) else {
+        return;
+    };
+    let Some(store) = git_store_dir(&real_cwd) else {
+        return;
+    };
+    let key_input = format!("claude_code\0{session_id}");
+    let key_hex = sha256::hex(key_input.as_bytes());
+    let Some(key) = key_hex.get(..32) else {
+        return;
+    };
+    let file = store.join("hooks").join(format!("skills-{key}.json"));
+    let temp = store
+        .join("hooks")
+        .join(format!("skills-{key}.json.{}.tmp", std::process::id()));
+    for attempt in 0..2 {
+        let Ok(before) = fs::read_to_string(&file) else {
+            return;
+        };
+        let Ok(mut marker) = serde_json::from_str::<Value>(&before) else {
+            return;
+        };
+        let Some(judges) = marker.get_mut("judges").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let orig_len = judges.len();
+        judges.retain(|item| item.as_str() != Some(agent_id));
+        if judges.len() == orig_len {
+            return;
+        }
+        let body = marker.to_string();
+        if fs::write(&temp, &body).is_err() {
+            let _ = fs::remove_file(&temp);
+            return;
+        }
+        if attempt == 0 && fs::read_to_string(&file).ok().as_deref() != Some(before.as_str()) {
+            let _ = fs::remove_file(&temp);
+            continue;
+        }
+        let _ = fs::rename(&temp, &file);
+        let _ = fs::remove_file(&temp);
+        return;
+    }
+}
+
+pub fn stamp_subagent_idle(
+    state_dir: &Path,
+    session_id: &str,
+    agent_id: &str,
+    background_tasks: Option<&[Value]>,
+) {
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let idle = format!("idle - whole {now_ms}\n");
+    let maybe_agent = format!("{agent_id}+maybe");
+    let maybe_path = activity_file(state_dir, session_id, Some(&maybe_agent));
+    let others: Vec<&Value> = background_tasks
+        .unwrap_or(&[])
+        .iter()
+        .filter(|task| task.get("id").and_then(Value::as_str) != Some(agent_id))
+        .collect();
+    let keep_maybe = others
+        .iter()
+        .any(|task| task.get("type").and_then(Value::as_str) != Some("subagent"))
+        || (!others.is_empty() && maybe_path.exists());
+    if keep_maybe {
+        write_stamp_file(&maybe_path, &idle);
+    } else {
+        let _ = fs::remove_file(&maybe_path);
+    }
+    let agent_path = activity_file(state_dir, session_id, Some(agent_id));
+    write_stamp_file(&agent_path, &idle);
+}
+
+pub fn stamp_subagent_maybe(state_dir: &Path, session_id: &str, agent_id: &str) {
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let maybe_agent = format!("{agent_id}+maybe");
+    let maybe_path = activity_file(state_dir, session_id, Some(&maybe_agent));
+    write_stamp_file(&maybe_path, &format!("idle - - {now_ms}\n"));
+}
+
+fn write_stamp_file(path: &Path, contents: &str) {
+    if fs::write(path, contents).is_err()
+        && let Some(parent) = path.parent()
+        && fs::create_dir_all(parent).is_ok()
+    {
+        let _ = fs::write(path, contents);
+    }
 }
 
 #[cfg(test)]
