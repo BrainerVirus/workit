@@ -49,17 +49,11 @@ test("Given every skill, Then its description says what and when within 250 char
   }
 });
 
-test("Given the skill frontmatter, Then exactly the opt-in skills are user-invoked and each route says so", () => {
+test("Given the skill frontmatter, Then exactly the opt-in skills are user-invoked", () => {
   const userInvoked = WORKIT_METHOD_SKILLS.filter((name) =>
     /^disable-model-invocation:\s*true\s*$/m.test(skillMd(name).split("\n---")[0]),
   );
   expect(userInvoked).toEqual(["workit-retro", "workit-architecture"]);
-  const lines = invariantBootstrap().split("\n");
-  for (const name of userInvoked)
-    expect(
-      lines.find((line) => line.endsWith(`: ${name}`)),
-      name,
-    ).toContain("(user-invoked; offer it)");
 });
 
 test("Given a user-invoked skill, Then Codex gets the same flag from agents/openai.yaml, and no other skill disables implicit invocation", () => {
@@ -90,16 +84,6 @@ test("Given the trigger lists, Then no trigger word routes to two skills", () =>
   expect(Object.keys(WORKIT_SKILL_TRIGGERS).toSorted()).toEqual(
     [...WORKIT_METHOD_SKILLS].toSorted(),
   );
-});
-
-test("Given the bootstrap routing table, Then each skill has one line naming all of its triggers", () => {
-  const lines = invariantBootstrap().split("\n");
-  for (const name of WORKIT_METHOD_SKILLS) {
-    const routes = lines.filter((line) => line.startsWith("- ") && line.endsWith(`: ${name}`));
-    expect(routes, name).toHaveLength(1);
-    for (const word of WORKIT_SKILL_TRIGGERS[name])
-      expect(has(routes[0], word), `${name} route lacks "${word}"`).toBe(true);
-  }
 });
 
 test("Given every skill body, Then it is short, shows one good and bad example, and ends on a runnable check", () => {

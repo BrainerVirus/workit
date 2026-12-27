@@ -24,6 +24,7 @@ import {
   type HookDeadline,
 } from "@workit-dev/core/src/hooks/deadline";
 import { recordHookRun } from "@workit-dev/core/src/hooks/hook-runs";
+import { preloadYtrackGate } from "@workit-dev/core/src/hooks/ytrack-loader";
 
 /** What only this plugin's own mod asks: each in a file of its own (scripts/build.ts), so no hook of the host loads it. */
 type ModStep = typeof catchUpStep | typeof requestsStep;
@@ -144,6 +145,7 @@ export async function runClaudeHook(
     isRecord(raw) ? text(raw.hook_event_name) || null : null,
     env,
   );
+  await preloadYtrackGate(raw, env);
   const result =
     input === null
       ? skippedHook(adapter, undefined, env, budget, "input")

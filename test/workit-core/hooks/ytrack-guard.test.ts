@@ -28,8 +28,16 @@ beforeEach(() => {
   process.env.WORKIT_CONFIG_DIR = config;
   process.env.WORKIT_STATE_DIR = path.join(base, "state");
   grantsHome.resolve = () => path.join(base, "account");
-  for (const dir of [config, account]) rmSync(path.join(dir, "workspaces.json"), { force: true });
+  for (const dir of [config, account]) {
+    rmSync(path.join(dir, "workspaces.json"), { force: true });
+    rmSync(path.join(dir, "youtrack.json"), { force: true });
+  }
   rmSync(path.join(account, "workspaces.json.seal"), { force: true });
+  // Configure YouTrack for the workspace so the gated ytrack-guard runs.
+  writeFileSync(
+    path.join(config, "youtrack.json"),
+    JSON.stringify({ baseUrl: "https://acme.youtrack.cloud" }),
+  );
 });
 afterEach(() => {
   grantsHome.resolve = savedResolve;
@@ -338,4 +346,15 @@ test("G a seal taken while writes asked, W the file is changed to auto, T every 
   }
   for (const [host, run] of Object.entries(HOSTS))
     expect(run("ytrack issue comment APP-1 hello").kind, host).not.toBe("pass");
+});
+
+test("G a non-YouTrack workspace (no youtrack.json and no workspace youtrack config), W a raw ytrack command runs, T ytrack-guard does not fire", () => {
+  rmSync(path.join(config, "youtrack.json"), { force: true });
+  for (const command of [
+    "ytrack issue comment X-1 --body hi",
+    "ytrack work-item add X-1 --duration 30m",
+    "ytrack issue delete X-1 --yes",
+  ])
+    for (const [host, run] of Object.entries(HOSTS))
+      expect(run(command).kind, `${host}: ${command}`).toBe("pass");
 });

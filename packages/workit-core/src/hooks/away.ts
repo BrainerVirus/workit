@@ -18,7 +18,7 @@ import { personSession, typedByPerson } from "./person-seen";
 import type { HookDecision, HookInput } from "./protocol";
 import { guardedBranch } from "./raw-git";
 import { sessionMarkerFile } from "./session-marker";
-import { ownWords } from "./skill-nudge";
+import { ownWords } from "./prompt-text";
 
 const minute = (at: string): string => `${at.slice(0, 16).replace("T", " ")} UTC`;
 

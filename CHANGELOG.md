@@ -18,6 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `workit deslop --rules` and `workit deslop --repo` audit agent instruction files and custom skills (bloat over 200 lines / 8 KB, dead repo paths, missing `package.json` scripts, dead skill references, broken skill stubs, dead host/hook paths, phantom MCP directives, cross-file rule duplication, and always-on prose walls) and tracked non-vendor/non-generated source files across the repository with `notLookedAt` accounting and prioritized top-N output (#1259)
 
+### Changed
+
+- Narrowed `ledger-guard` to literal `.git/workit` paths (allowing `rm`/`mv` on temp dirs and unresolved variables like `$TMP`/`$T` while still blocking `.git/workit`) and stopped `heavy_command` from false-firing on `workit ledger` prose arguments
+- Trimmed `<workit-contract>` session bootstrap by ~35% (dropping the redundant skill-routing table, zsh/echo trivia and feedback line while keeping all safety, grant, verification and autonomy invariants), deduplicated Antigravity's T3 Code orchestration rules between `rules/AGENTS.md` and `SessionStart`, narrowed Codex's `PreToolUse` hook matcher from `*` to mutating tools (`Bash|unified-exec|apply_patch|Edit|Write`), and gated/lazy-loaded `ytrack-guard` so non-YouTrack workspaces pay zero overhead (#1366)
+
+### Removed
+
+- Removed unused `workit dashboard` and `workit completion` CLI verbs (retaining legacy completion-file cleanup in `workit uninstall`) (#1255)
+- Removed high-friction nanny hooks: the `pgrep`/`pkill` self-match guard, the legacy before-write no-plan/open-choice gate, and prompt/command skill nudges (`skill-nudge.ts`; all 13 bundled skills and `skill.loaded` recording remain intact)
+
 ## [4.4.0] - 2026-12-26
 
 ### Added

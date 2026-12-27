@@ -352,9 +352,10 @@ const PINNED_BUN = (
 const sizeCheckApplies = Bun.version === PINNED_BUN;
 // The task store's write side: hooks only read (core/task-read.ts, #807). Classic zod and its
 // JSON Schema emitter: hook-loaded schemas import zod from core/zod-mini.ts. tree-sitter: the
-// shell-parser oracles are test-only (#1235; ~2 MB of wasm per dialect).
+// shell-parser oracles are test-only (#1235; ~2 MB of wasm per dialect). ytrack-guard: lazy-loaded
+// as its own chunk only on YouTrack-configured workspaces.
 const FORBIDDEN =
-  /\/(doctor|setup|setup-state|uninstall|host-install|init)\.ts$|\/src\/core\.ts$|\/core\/task-store\.ts$|\/zod\/v4\/(classic\/|core\/(to-json-schema|json-schema-processors|json-schema-generator)\.js$)|\/node_modules\/(web-tree-sitter|tree-sitter-[^/]+)\//;
+  /\/(doctor|setup|setup-state|uninstall|host-install|init)\.ts$|\/src\/core\.ts$|\/core\/task-store\.ts$|\/hooks\/ytrack-guard\.ts$|\/zod\/v4\/(classic\/|core\/(to-json-schema|json-schema-processors|json-schema-generator)\.js$)|\/node_modules\/(web-tree-sitter|tree-sitter-[^/]+)\//;
 
 // #1235: tree-sitter and its grammars are dev-only test oracles (shell-oracle.ts). No package
 // source imports them and no package depends on them, so no hook, plugin or CLI ships them.

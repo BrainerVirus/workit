@@ -54,7 +54,7 @@ import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } fr
 import type { HookInput } from "./protocol";
 import { saidOnce } from "./said-once";
 import { sessionMarkerFile } from "./session-marker";
-import { ownWords } from "./skill-nudge";
+import { ownWords } from "./prompt-text";
 
 const TEXT_MAX = 300;
 const RECOMMEND_MAX = 160;

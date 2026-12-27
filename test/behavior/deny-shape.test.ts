@@ -35,7 +35,7 @@ export const shapeError = (reason: string): string | null => {
 
 type HookCase = {
   id: string;
-  repo?: { branch?: string };
+  repo?: { branch?: string; workspaces?: Record<string, unknown>[] };
   hook?: { host: keyof typeof ADAPTERS; fixture: string; overrides?: Record<string, unknown> };
 };
 
@@ -91,6 +91,18 @@ const repo = (branch?: string): string => {
 const denyOf = (spec: HookCase): string | null => {
   if (!spec.hook) return null;
   const cwd = repo(spec.repo?.branch);
+  const configDir = process.env.WORKIT_CONFIG_DIR;
+  if (configDir) {
+    const wsFile = path.join(configDir, "workspaces.json");
+    if (spec.repo?.workspaces?.length) {
+      const bound = JSON.parse(
+        JSON.stringify(spec.repo.workspaces).replaceAll("__CWD__", cwd.replaceAll("\\", "/")),
+      ) as Record<string, unknown>[];
+      writeFileSync(wsFile, JSON.stringify({ workspaces: bound }));
+    } else {
+      rmSync(wsFile, { force: true });
+    }
+  }
   const adapter = ADAPTERS[spec.hook.host];
   const overrides = JSON.parse(
     JSON.stringify(spec.hook.overrides ?? {}).replaceAll("__CWD__", cwd),

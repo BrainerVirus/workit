@@ -186,30 +186,3 @@ and the launcher runs it when `current` is missing. The next install removes it.
 Workit starts npm and the hosts through the `.cmd` files of npm, classic Yarn and Volta. A
 `.cmd` of your own that starts something in another way is not followed: put the host's own
 program or its npm install on PATH before it.
-
-## Shell completion
-
-`workit setup` and `workit upgrade` install tab completion for the shell in
-`$SHELL`: verbs, subcommands and flags, plus configured check names
-(`workit check <Tab>`), fanout slice ids (`workit fanout worktree create <Tab>`)
-and workspace names. The values come from a hidden `__complete` verb, which reads
-only local files. No rc file is edited:
-
-| Shell | Installed to |
-| --- | --- |
-| zsh | `$XDG_DATA_HOME/zsh/site-functions/_workit` (`~/.local/share/zsh/site-functions/_workit`) |
-| bash | `$XDG_DATA_HOME/bash-completion/completions/workit` (loaded by bash-completion) |
-| fish | `$XDG_CONFIG_HOME/fish/completions/workit.fish` |
-| PowerShell | nothing; add `workit completion powershell \| Out-String \| Invoke-Expression` to `$PROFILE` |
-
-zsh loads `_workit` only from a directory on its `$fpath`. When that directory
-is missing from it, setup prints the lines to add to `~/.zshrc`, before any
-other `compinit`:
-
-```zsh
-fpath=("$HOME/.local/share/zsh/site-functions" $fpath)
-autoload -Uz compinit && compinit
-```
-
-`workit completion <shell>` prints the script for any other setup
-(`source <(workit completion zsh)`). Only a file Workit wrote is replaced.

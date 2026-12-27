@@ -4,6 +4,7 @@
 mod doctor;
 mod hook;
 mod hook_state;
+mod store_cli;
 mod store_doctor;
 mod store_probe;
 
@@ -23,6 +24,12 @@ const USAGE: &str = "usage: workit-native --version
                                         tokenize a shell command on stdin and print JSON segments
        workit-native store doctor [--json]
                                         the user's store: 0 healthy, 1 a problem, 3 none yet
+       workit-native store import [--repo <dir>] [--scope <name>] [--json]
+                                        incrementally import a checkout or ledger file into the store
+       workit-native store backup <dest> [--json]
+                                        copy the live store via VACUUM INTO without -wal/-shm
+       workit-native store journal [--json]
+                                        inspect and verify the append-only gate journal
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
 
 fn main() -> ExitCode {
@@ -42,6 +49,9 @@ fn main() -> ExitCode {
         (["hook", "words", rest @ ..], _) => hook::run_words(rest),
         (["store", "doctor"], _) => store_doctor::run(false),
         (["store", "doctor", "--json"], _) => store_doctor::run(true),
+        (["store", "import", ..], _) => store_cli::run_import(args.get(2..).unwrap_or_default()),
+        (["store", "backup", ..], _) => store_cli::run_backup(args.get(2..).unwrap_or_default()),
+        (["store", "journal", ..], _) => store_cli::run_journal(args.get(2..).unwrap_or_default()),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),
         ([store_probe::WRITER, _], Some(database)) => {
             store_probe::write_until_killed(Path::new(database)).map(|()| ExitCode::SUCCESS)

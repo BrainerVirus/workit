@@ -411,6 +411,36 @@ function serverBuiltIn(words: string[], depth = 0): string | null {
 }
 
 /**
+ * Whether `command` is a single top-level `workit ledger …` invocation (no
+ * chained commands and no shell command substitutions). Plain or single-quoted
+ * prose arguments like `--how "ran pytest and playwright"` or
+ * `--how 'ran \`pytest\`'` never run heavy commands, whereas `$(pytest)` or
+ * unescaped double-quoted backticks still execute and stay gated.
+ */
+export function isWorkitLedgerCall(command: string, dialect: ShellDialect = "posix"): boolean {
+  try {
+    const segments = segmentsOf(command, dialect);
+    if (segments.length !== 1 || segments[0].group || segments[0].pipe || segments[0].subs?.length)
+      return false;
+    const { words } = segments[0];
+    const { at } = unwrap(words);
+    const inner = words.slice(at);
+    if (!WORKIT.test(baseName(inner[0]))) return false;
+    let index = 1;
+    while (index < inner.length) {
+      const arg = inner[index];
+      if (arg === "--json") index += 1;
+      else if (arg === "--cwd" || arg === "--session") index += 2;
+      else if (arg.startsWith("--cwd=") || arg.startsWith("--session=")) index += 1;
+      else break;
+    }
+    return inner[index] === "ledger";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Does `command` start a dev server (#328)? The first command line that does,
  * or null. Fails open: a command the shell reader cannot analyze is none.
  */
@@ -418,6 +448,7 @@ export function serverCommand(
   command: string,
   dialect: ShellDialect = "posix",
 ): { line: string[]; reason: string } | null {
+  if (isWorkitLedgerCall(command, dialect)) return null;
   for (const line of linesOf(command, dialect) ?? []) {
     const reason = serverBuiltIn(line);
     if (reason) return { line, reason };
@@ -531,7 +562,9 @@ const linesOf = (command: string, dialect: ShellDialect): string[][] | null => {
  * analyze is not heavy.
  */
 export function heavyCommand(command: string, options: HeavyOptions): HeavyMatch | null {
-  const lines = linesOf(command, options.dialect ?? "posix");
+  const dialect = options.dialect ?? "posix";
+  if (isWorkitLedgerCall(command, dialect)) return null;
+  const lines = linesOf(command, dialect);
   return lines ? (heavyLines(lines, options)[0] ?? null) : null;
 }
 
@@ -759,7 +792,8 @@ const wholeLease = (command: string): string | null =>
  */
 export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
   const dialect = options.dialect ?? "posix";
-  if (dialect !== "posix" || !gitTop(options.cwd)) return { kind: "none" };
+  if (dialect !== "posix" || !gitTop(options.cwd) || isWorkitLedgerCall(command, dialect))
+    return { kind: "none" };
   const lines = linesOf(command, dialect);
   if (!lines) return { kind: "none" };
   const heavy = heavyLines(lines, options);
