@@ -25,6 +25,7 @@ import {
   pushUrl,
   pushUrls,
   remoteNames,
+  tokenSafeOrigin,
   type DerivedForge,
   type ForgeHosts,
   type GitNetworkAuth,
@@ -626,7 +627,7 @@ export function resolvePushAuth(
     hosts: configuredHosts(),
     sshConfig: options.sshConfig,
   });
-  if (!pushed.ok || !/^https?:/iu.test(pushed.url)) return null;
+  if (!pushed.ok || !tokenSafeOrigin(pushed.url)) return null;
   const derived = pushed.forge;
   if (forgeConflict(derived, workspace?.vcs?.provider)) return null;
 

@@ -77,6 +77,7 @@ import { appendObserved, type LedgerActor } from "../ledger";
 import {
   GIT_TIMEOUTS,
   currentBranch,
+  deriveForge,
   fetchRefs,
   gitNetwork,
   headSha,
@@ -1814,17 +1815,25 @@ export function executePush(
           text,
         )
       ) {
-        const host = parseRemoteUrl(plan.rawUrl)?.host ?? "github.com";
-        const mismatch = worktreeIdentityMismatch(cwd, {
-          apiHost: host,
-          probeLogin: input.probeAuthLogin,
-        });
-        if (mismatch)
-          return failure(
-            "failed",
-            `git push to ${plan.url} failed (${mismatch.detail}):\n${gitOutput(run)}`,
-            mismatch.unblock,
-          );
+        const derived = deriveForge(plan.rawUrl);
+        const forgeKind =
+          input.auth?.kind ??
+          (typeof input.identity?.forge === "string" ? input.identity.forge : null) ??
+          derived?.kind ??
+          null;
+        if (forgeKind === "github") {
+          const host = derived?.apiHost ?? parseRemoteUrl(plan.rawUrl)?.host ?? "github.com";
+          const mismatch = worktreeIdentityMismatch(cwd, {
+            apiHost: host,
+            probeLogin: input.probeAuthLogin,
+          });
+          if (mismatch)
+            return failure(
+              "failed",
+              `git push to ${plan.url} failed (${mismatch.detail}):\n${gitOutput(run)}`,
+              mismatch.unblock,
+            );
+        }
       }
       return failure("failed", `git push to ${plan.url} failed:\n${gitOutput(run)}`);
     }

@@ -9,7 +9,7 @@ import {
   worktreeIdentityMismatch,
 } from "@/packages/workit-core/src/forge/resolve";
 import { forgeCwdOf, forgetGitDirs, sourceCheckoutOf } from "@/packages/workit-core/src/git/facts";
-import { networkGitInvocation } from "@/packages/workit-core/src/git/rev";
+import { networkGitInvocation, tokenSafeOrigin } from "@/packages/workit-core/src/git/rev";
 
 // #1168: managed worktrees live outside folder-routed auth directories. Forge
 // calls and HTTPS `workit git push` route `gh` through the worktree's source
@@ -183,7 +183,7 @@ exit 1
   },
 );
 
-test("Given an HTTPS remote with resolved push auth, When networkGitInvocation builds the git call, Then credentials ride URL-scoped GIT_CONFIG_* env and never appear in argv; SSH and file remotes get none", () => {
+test("Given an HTTPS remote with resolved push auth, When networkGitInvocation builds the git call, Then credentials ride URL-scoped GIT_CONFIG_* env with WORKIT_GIT_PUSH_USER and never appear in argv; cleartext non-loopback http, SSH and file remotes get none", () => {
   const { worktree } = makeWorktreeSetup();
   const httpsInv = networkGitInvocation(worktree, ["push", "origin", "HEAD"], 30_000, {
     token: "gho_secret_never_in_argv",
@@ -191,14 +191,41 @@ test("Given an HTTPS remote with resolved push auth, When networkGitInvocation b
     kind: "github",
   });
   expect(httpsInv.args.join(" ")).not.toContain("gho_secret_never_in_argv");
+  expect(httpsInv.env.WORKIT_GIT_PUSH_USER).toBe("x-access-token");
   expect(httpsInv.env.WORKIT_GIT_PUSH_TOKEN).toBe("gho_secret_never_in_argv");
   const count = Number(httpsInv.env.GIT_CONFIG_COUNT);
   expect(count).toBeGreaterThanOrEqual(2);
   expect(httpsInv.env[`GIT_CONFIG_KEY_${count - 2}`]).toBe("credential.https://github.com.helper");
   expect(httpsInv.env[`GIT_CONFIG_VALUE_${count - 2}`]).toBe("");
   expect(httpsInv.env[`GIT_CONFIG_KEY_${count - 1}`]).toBe("credential.https://github.com.helper");
-  expect(httpsInv.env[`GIT_CONFIG_VALUE_${count - 1}`]).toContain("WORKIT_GIT_PUSH_TOKEN");
+  expect(httpsInv.env[`GIT_CONFIG_VALUE_${count - 1}`]).toContain("$WORKIT_GIT_PUSH_USER");
+  expect(httpsInv.env[`GIT_CONFIG_VALUE_${count - 1}`]).toContain("$WORKIT_GIT_PUSH_TOKEN");
+  expect(httpsInv.env[`GIT_CONFIG_VALUE_${count - 1}`]).not.toContain("x-access-token");
   expect(httpsInv.env[`GIT_CONFIG_VALUE_${count - 1}`]).not.toContain("gho_secret_never_in_argv");
+
+  // Cleartext non-loopback http:// must never carry bearer tokens.
+  const cleartextInv = networkGitInvocation(worktree, ["push", "origin", "HEAD"], 30_000, {
+    token: "gho_secret_never_in_argv",
+    url: "http://github.com/acme/repo.git",
+    kind: "github",
+  });
+  expect(cleartextInv.env.WORKIT_GIT_PUSH_TOKEN).toBeUndefined();
+  expect(cleartextInv.env.WORKIT_GIT_PUSH_USER).toBeUndefined();
+
+  // Loopback http:// (127.0.0.1, localhost, [::1]) stays allowed for local test servers.
+  for (const loopback of [
+    "http://127.0.0.1:8080/acme/repo.git",
+    "http://localhost:3000/acme/repo.git",
+    "http://[::1]:3000/acme/repo.git",
+  ]) {
+    expect(tokenSafeOrigin(loopback), loopback).not.toBeNull();
+    const inv = networkGitInvocation(worktree, ["push", "origin", "HEAD"], 30_000, {
+      token: "gho_local_test_token",
+      url: loopback,
+      kind: "github",
+    });
+    expect(inv.env.WORKIT_GIT_PUSH_TOKEN, loopback).toBe("gho_local_test_token");
+  }
 
   const sshInv = networkGitInvocation(worktree, ["push", "origin", "HEAD"], 30_000, {
     token: "gho_secret_never_in_argv",
@@ -206,6 +233,11 @@ test("Given an HTTPS remote with resolved push auth, When networkGitInvocation b
     kind: "github",
   });
   expect(sshInv.env.WORKIT_GIT_PUSH_TOKEN).toBeUndefined();
+});
+
+test("Given a cleartext non-loopback http:// remote in a managed worktree, When resolvePushAuth runs, Then it refuses to inject a bearer token", () => {
+  const { worktree } = makeWorktreeSetup("http://github.com/acme/repo.git");
+  expect(resolvePushAuth(worktree)).toBeNull();
 });
 
 test("Given an SSH remote in a managed worktree, When resolvePushAuth runs, Then it returns null", () => {

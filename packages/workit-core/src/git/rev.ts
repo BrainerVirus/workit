@@ -65,6 +65,26 @@ export type GitNetworkAuth = {
   username?: string;
 };
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/**
+ * The origin (`scheme://host[:port]`) of `rawUrl` when it is safe to send a
+ * bearer token over it: `https:` anywhere, or `http:` strictly to loopback
+ * (`127.0.0.1`, `localhost`, `[::1]`) for local test servers. Returns null for
+ * cleartext non-loopback `http:`, SSH, file paths, or unparseable URLs.
+ */
+export function tokenSafeOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:") return parsed.origin;
+    if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()))
+      return parsed.origin;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The exact invocation for a git call that may touch the network: git args
  * with HTTP stall limits, and an environment that can never prompt.
@@ -79,9 +99,10 @@ export type GitNetworkAuth = {
  *   (e.g. plink) is left alone because it may not accept `-o`.
  * - HTTPS aborts once the transfer stays below 1 B/s for the whole budget
  *   (http.lowSpeedLimit/lowSpeedTime).
- * - With `auth` on an HTTP(S) remote, supplies the resolved account token
- *   strictly to that remote's origin via `GIT_CONFIG_*` so managed worktrees
- *   use the workspace/source-checkout account without switching `gh` (#1168).
+ * - With `auth` on an HTTPS (or loopback HTTP) remote, supplies the resolved
+ *   account token strictly to that remote's origin via `GIT_CONFIG_*` so
+ *   managed worktrees use the workspace/source-checkout account without
+ *   switching `gh` (#1168).
  */
 export function networkGitInvocation(
   cwd: string,
@@ -106,13 +127,7 @@ export function networkGitInvocation(
   if (base)
     env.GIT_SSH_COMMAND = `${base} -o BatchMode=yes -o ConnectTimeout=${Math.min(10, seconds)}`;
   if (auth?.token) {
-    let origin: string | null = null;
-    try {
-      const parsed = new URL(auth.url);
-      if (parsed.protocol === "https:" || parsed.protocol === "http:") origin = parsed.origin;
-    } catch {
-      // Non-URL remote (SSH scp-like, local path): never attach HTTPS credential config.
-    }
+    const origin = tokenSafeOrigin(auth.url);
     if (origin) {
       const user = auth.username ?? (auth.kind === "gitlab" ? "oauth2" : "x-access-token");
       const existing = Number(env.GIT_CONFIG_COUNT);
@@ -121,8 +136,9 @@ export function networkGitInvocation(
       env[`GIT_CONFIG_VALUE_${count}`] = "";
       env[`GIT_CONFIG_KEY_${count + 1}`] = `credential.${origin}.helper`;
       env[`GIT_CONFIG_VALUE_${count + 1}`] =
-        `!f() { [ "$1" = get ] && printf "username=${user}\\npassword=%s\\n" "$WORKIT_GIT_PUSH_TOKEN"; }; f`;
+        '!f() { [ "$1" = get ] && printf "username=%s\\npassword=%s\\n" "$WORKIT_GIT_PUSH_USER" "$WORKIT_GIT_PUSH_TOKEN"; }; f';
       env.GIT_CONFIG_COUNT = String(count + 2);
+      env.WORKIT_GIT_PUSH_USER = user;
       env.WORKIT_GIT_PUSH_TOKEN = auth.token;
     }
   }
