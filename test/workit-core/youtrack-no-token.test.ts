@@ -31,6 +31,10 @@ const sources = (): Source[] => {
 const NETWORK = /\bfetch\(|Bearer |Authorization/;
 const NETWORK_ALLOWED = new Map([
   ["workit-core/src/core/logger.ts", "the log redactor names Authorization headers to scrub them"],
+  [
+    "workit-cli/src/upgrade/probes.ts",
+    "sends an unauthenticated HTTP HEAD request to npm dist.tarball URLs to verify tarball availability (#1423)",
+  ],
 ]);
 
 // The forge's VCS token (forge/) is the only token file Workit reads.
