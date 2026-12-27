@@ -256,7 +256,7 @@ if (import.meta.main) {
     const raw = process.env.AFFECTED_TESTS;
     let parsed: unknown;
     try {
-      parsed = raw ? JSON.parse(raw) : rest.slice(1);
+      parsed = raw !== undefined ? JSON.parse(raw) : rest.slice(1);
     } catch {
       console.error("AFFECTED_TESTS must be a JSON array of test file paths");
       process.exit(2);

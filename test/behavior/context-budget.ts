@@ -90,6 +90,8 @@ const withWorld = async <T>(
     "XDG_CONFIG_HOME",
     "WORKIT_HOST",
     "WORKIT_SESSION_ID",
+    "WORKIT_AGENT_ID",
+    "CLAUDE_CODE_ENTRYPOINT",
     "OPENCODE_SESSION_ID",
     "CODEX_THREAD_ID",
     "ANTIGRAVITY_CONVERSATION_ID",
@@ -116,6 +118,8 @@ const withWorld = async <T>(
     delete process.env.WORKIT_CONFIG;
     delete process.env.WORKIT_HOST;
     delete process.env.WORKIT_SESSION_ID;
+    delete process.env.WORKIT_AGENT_ID;
+    delete process.env.CLAUDE_CODE_ENTRYPOINT;
     delete process.env.OPENCODE_SESSION_ID;
     delete process.env.CODEX_THREAD_ID;
     delete process.env.ANTIGRAVITY_CONVERSATION_ID;

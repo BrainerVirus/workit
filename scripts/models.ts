@@ -503,8 +503,12 @@ export function selectModels(files: readonly string[]): readonly Model[] {
   if (files.length === 0) return MODELS;
   return files.map((file) => {
     const resolved = path.resolve(file);
+    const fromRepo = path.resolve(REPO, file);
     return (
-      MODELS.find((model) => path.resolve(REPO, model.file) === resolved) ?? {
+      MODELS.find((model) => {
+        const modelPath = path.resolve(REPO, model.file);
+        return modelPath === resolved || modelPath === fromRepo;
+      }) ?? {
         file: resolved,
         sources: [],
         invariants: [],
