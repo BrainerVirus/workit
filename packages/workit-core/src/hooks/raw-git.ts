@@ -679,7 +679,7 @@ function literalInvocations(
 
 /**
  * Every command line a shell command runs, for the readers that look for a
- * command name wherever it runs (heavy commands, ytrack, pgrep): through
+ * command name wherever it runs (heavy commands, ytrack, nesting depth): through
  * wrappers, known variables and loops, substitutions and nested scripts
  * (`bash -c '…'`, `flock f -c '…'`, `xargs`). The words after the prefixes,
  * outermost first. Throws ShellAnalysisError when it cannot be read.
@@ -3060,6 +3060,8 @@ export function rawGitPre(
       if (nudge && !nudges.has(nudgeKind(action))) nudges.set(nudgeKind(action), nudge);
     }
     if (prWrites.length) return deny(prWriteRefusal(prWrites, oneCall(command, dialect)));
+    // Enforce the shell-nesting cap across every host even when no git/forge word appears.
+    commandLines(command, dialect);
     if (options.nudge === false || !store || nudges.size === 0) return NONE;
     if (workitInvocations(command, dialect).length > 0) return NONE;
     const shown = unseenNudges(input, nudges, store);

@@ -33,10 +33,9 @@ const judged = () => {
 };
 
 test("Given a branch task with a legacy before-write requirement, When any host edits code, Then the removed before-write gate does not block it", () => {
-  const { root } = judged();
   const claudeOut = dispatchHook(
     claudeCodeAdapter,
-    fixture("claude-code", "pre-tool-use-write", root, {
+    fixture("claude-code", "pre-tool-use-write", judged().root, {
       tool_name: "Write",
       tool_input: { file_path: "src/a.ts", content: "x" },
     }),
@@ -45,7 +44,7 @@ test("Given a branch task with a legacy before-write requirement, When any host 
 
   const codexOut = dispatchHook(
     codexAdapter,
-    fixture("codex", "pre-tool-use-apply-patch", root, {}),
+    fixture("codex", "pre-tool-use-apply-patch", judged().root, {}),
     {},
   ).json as { hookSpecificOutput?: { permissionDecision?: string } };
   expect(codexOut.hookSpecificOutput?.permissionDecision).toBeUndefined();
@@ -56,7 +55,7 @@ test("Given a branch task with a legacy before-write requirement, When any host 
     effect: "allow",
     message: undefined as string | undefined,
   };
-  evaluateShellPermission(root, opencodeEvent);
+  evaluateShellPermission(judged().root, opencodeEvent);
   expect(opencodeEvent.effect).toBe("allow");
 });
 

@@ -314,19 +314,29 @@ test("Given youtrack.writes ask under OpenCode and a note text never shown, When
 test("Given an OpenCode session, When the agent runs a raw ytrack comment edit or delete or an issue description edit (#1196), Then OpenCode asks with the call and the text it posts; comment list is not asked", () => {
   const root = repo();
   writeFileSync(path.join(root, "desc.md"), "Workshop 4 scope:\n- two sessions of 60 minutes");
-  const asks: ApprovalAsks = new Map();
-  for (const command of [
-    "ytrack issue comment delete X-1 1-2 --yes",
-    "ytrack issue comment edit X-1 1-2 --body t",
-    "ytrack issue edit X-1 --description-file desc.md",
-  ]) {
-    const event = ask(root, command, asks);
-    expect(event.effect, command).toBe("ask");
-    expect(event.message, command).toContain(command);
+  const prevDir = process.env.WORKIT_CONFIG_DIR;
+  const ytConfig = path.join(base, "config", "youtrack.json");
+  writeFileSync(ytConfig, "{}\n");
+  process.env.WORKIT_CONFIG_DIR = path.join(base, "config");
+  try {
+    const asks: ApprovalAsks = new Map();
+    for (const command of [
+      "ytrack issue comment delete X-1 1-2 --yes",
+      "ytrack issue comment edit X-1 1-2 --body t",
+      "ytrack issue edit X-1 --description-file desc.md",
+    ]) {
+      const event = ask(root, command, asks);
+      expect(event.effect, command).toBe("ask");
+      expect(event.message, command).toContain(command);
+    }
+    const described = ask(root, "ytrack issue edit X-1 --description-file desc.md", asks);
+    expect(described.message).toContain("- two sessions of 60 minutes");
+    expect(ask(root, "ytrack issue comment list X-1", asks).effect).toBe("allow");
+  } finally {
+    rmSync(ytConfig, { force: true });
+    if (prevDir === undefined) delete process.env.WORKIT_CONFIG_DIR;
+    else process.env.WORKIT_CONFIG_DIR = prevDir;
   }
-  const described = ask(root, "ytrack issue edit X-1 --description-file desc.md", asks);
-  expect(described.message).toContain("- two sessions of 60 minutes");
-  expect(ask(root, "ytrack issue comment list X-1", asks).effect).toBe("allow");
 });
 
 test("Given an OpenCode session, When the agent runs a YouTrack write, Then OpenCode asks with the full text and a yes binds the ticket to that call in that session", async () => {
