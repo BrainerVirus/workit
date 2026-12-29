@@ -166,11 +166,13 @@ export class WkWasm {
   private writeScratch(bytes: Uint8Array): number {
     if (bytes.byteLength === 0) return 0;
     if (bytes.byteLength > this.scratchCap) {
+      const nextCap = Math.max(bytes.byteLength, this.scratchCap * 2, 4096);
       if (this.scratchPtr !== 0 && this.scratchCap > 0) {
         this.exports.wk_dealloc(this.scratchPtr, this.scratchCap);
+        this.scratchPtr = 0;
+        this.scratchCap = 0;
       }
-      const nextCap = Math.max(bytes.byteLength, this.scratchCap * 2, 4096);
-      const ptr = this.exports.wk_alloc(nextCap);
+      const ptr = this.exports.wk_alloc(nextCap) >>> 0;
       if (ptr === 0) throw new Error(`wk_alloc(${nextCap}) returned null`);
       this.scratchPtr = ptr;
       this.scratchCap = nextCap;
@@ -180,8 +182,8 @@ export class WkWasm {
   }
 
   private readOutput(outLen: number): unknown {
-    const outPtr = this.exports.wk_out_ptr();
-    const slice = new Uint8Array(this.exports.memory.buffer, outPtr, outLen);
+    const outPtr = this.exports.wk_out_ptr() >>> 0;
+    const slice = new Uint8Array(this.exports.memory.buffer, outPtr, outLen >>> 0);
     return JSON.parse(decoder.decode(slice));
   }
 
@@ -200,19 +202,21 @@ export class WkWasm {
     return this.callWithRecovery(() => {
       const bytes = typeof payload === "string" ? encoder.encode(payload) : payload;
       const ptr = this.writeScratch(bytes);
-      const hostId = HOST_IDS[options.host ?? "claude-code"];
+      const hostKey = options.host ?? "claude-code";
+      const hostId = Object.hasOwn(HOST_IDS, hostKey) ? HOST_IDS[hostKey] : 0xffffffff;
       let flags = 0;
       if (options.late) flags |= 1;
       if (options.hasTaskStore) flags |= 2;
       if (options.isWindows ?? process.platform === "win32") flags |= 4;
-      const outLen = this.exports.wk_prefilter(
-        hostId,
-        flags,
-        options.maxBytes ?? 0,
-        options.maxDepth ?? 0,
-        ptr,
-        bytes.byteLength,
-      );
+      const outLen =
+        this.exports.wk_prefilter(
+          hostId,
+          flags,
+          options.maxBytes ?? 0,
+          options.maxDepth ?? 0,
+          ptr,
+          bytes.byteLength,
+        ) >>> 0;
       return this.readOutput(outLen) as WasmPrefilterResult;
     });
   }
@@ -221,18 +225,22 @@ export class WkWasm {
     return this.callWithRecovery(() => {
       const bytes = typeof command === "string" ? encoder.encode(command) : command;
       const ptr = this.writeScratch(bytes);
-      const dialectId = DIALECT_IDS[options.dialect ?? "posix"];
+      const dialectKey = options.dialect ?? "posix";
+      const dialectId = Object.hasOwn(DIALECT_IDS, dialectKey)
+        ? DIALECT_IDS[dialectKey]
+        : 0xffffffff;
       let flags = 0;
       if (options.spans) flags |= 1;
       if (options.budget !== undefined) flags |= 2;
-      const outLen = this.exports.wk_words(
-        dialectId,
-        flags,
-        options.budget ?? 0,
-        options.maxBytes ?? 0,
-        ptr,
-        bytes.byteLength,
-      );
+      const outLen =
+        this.exports.wk_words(
+          dialectId,
+          flags,
+          options.budget ?? 0,
+          options.maxBytes ?? 0,
+          ptr,
+          bytes.byteLength,
+        ) >>> 0;
       return this.readOutput(outLen) as WasmSegment[];
     });
   }
@@ -254,15 +262,19 @@ export class WkWasm {
       );
       const cmdPtr = cmdBytes.byteLength === 0 ? 0 : basePtr;
       const homePtr = homeBytes.byteLength === 0 ? 0 : basePtr + cmdBytes.byteLength;
-      const dialectId = DIALECT_IDS[options.dialect ?? "posix"];
-      const outLen = this.exports.wk_judge(
-        dialectId,
-        options.maxBytes ?? 0,
-        cmdPtr,
-        cmdBytes.byteLength,
-        homePtr,
-        homeBytes.byteLength,
-      );
+      const dialectKey = options.dialect ?? "posix";
+      const dialectId = Object.hasOwn(DIALECT_IDS, dialectKey)
+        ? DIALECT_IDS[dialectKey]
+        : 0xffffffff;
+      const outLen =
+        this.exports.wk_judge(
+          dialectId,
+          options.maxBytes ?? 0,
+          cmdPtr,
+          cmdBytes.byteLength,
+          homePtr,
+          homeBytes.byteLength,
+        ) >>> 0;
       return this.readOutput(outLen) as WasmJudgeResult;
     });
   }

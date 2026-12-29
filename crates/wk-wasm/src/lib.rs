@@ -774,8 +774,8 @@ mod ffi {
         if len == 0 || ptr.is_null() {
             return &[];
         }
-        // SAFETY: Caller allocated `ptr` with `wk_alloc(len)` and wrote `len` initialized bytes
-        // into Wasm linear memory before calling this entry point.
+        // SAFETY: `ptr..ptr+len` lies within a single live `wk_alloc` allocation in Wasm linear
+        // memory populated by the caller before invoking this entry point.
         unsafe { slice::from_raw_parts(ptr, len) }
     }
 
