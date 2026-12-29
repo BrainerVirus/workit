@@ -131,6 +131,8 @@ export type WizardDraft = {
   mode: WizardMode;
   /** When true, finishing the jumped-to step returns straight to the summary screen. */
   returnToSummary: boolean;
+  /** Values snapshot taken when jumping from Change a step, restored if the user backs out. */
+  returnSnapshot?: SetupValues;
   values: SetupValues;
   errors: Record<string, string>;
   cancelled: boolean;
@@ -345,11 +347,18 @@ const findGitRoot = (start: string): string | null => {
   }
 };
 
+const isEntryDirectory = (
+  parent: string,
+  entry: { name: string; isDirectory(): boolean; isSymbolicLink(): boolean },
+): boolean =>
+  entry.isDirectory() || (entry.isSymbolicLink() && isDirectory(path.join(parent, entry.name)));
+
 const hasGitRepoChild = (dir: string): boolean => {
   try {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name.startsWith(".")) continue;
-      if (entry.isDirectory() && existsSync(path.join(dir, entry.name, ".git"))) return true;
+      if (isEntryDirectory(dir, entry) && existsSync(path.join(dir, entry.name, ".git")))
+        return true;
     }
   } catch {
     return false;
@@ -369,7 +378,7 @@ const COMMON_PROJECT_DIRS = [
 ] as const;
 
 const matchingSubdirs = (parent: string): string[] => {
-  let entries: { name: string; isDirectory(): boolean }[];
+  let entries: { name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[];
   try {
     entries = readdirSync(parent, { withFileTypes: true });
   } catch {
@@ -377,7 +386,7 @@ const matchingSubdirs = (parent: string): string[] => {
   }
   const byLower = new Map<string, string>();
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!isEntryDirectory(parent, entry)) continue;
     const lower = entry.name.toLowerCase();
     if (!byLower.has(lower)) byLower.set(lower, path.join(parent, entry.name));
   }
@@ -393,7 +402,7 @@ const commonHomeProjectDir = (home: string): string | null => {
   const candidates = matchingSubdirs(home);
   try {
     const docs = readdirSync(home, { withFileTypes: true }).find(
-      (entry) => entry.isDirectory() && entry.name.toLowerCase() === "documents",
+      (entry) => isEntryDirectory(home, entry) && entry.name.toLowerCase() === "documents",
     );
     if (docs) candidates.push(...matchingSubdirs(path.join(home, docs.name)));
   } catch {
@@ -406,7 +415,8 @@ const commonHomeProjectDir = (home: string): string | null => {
 /**
  * Derive a sensible default workspace root:
  * 1. Explicit `WORKIT_WORKSPACE_ROOT` env var (when non-whitespace).
- * 2. Parent of the current git repository when running inside one.
+ * 2. Parent of the current git repository when running inside one (ignoring
+ *    a dotfiles `~/.git` repo directly in `home` so we never climb to `/Users`).
  * 3. `cwd` itself when it directly holds git repositories.
  * 4. Common existing project directory under `home` (`~/projects`, `~/code`,
  *    `~/src`, `~/dev`, `~/workspace`, `~/Documents/projects`, …) when running
@@ -420,8 +430,10 @@ export function inferWorkspaceRoot(
   const fromEnv = env.WORKIT_WORKSPACE_ROOT?.trim();
   if (fromEnv) return fromEnv;
   const resolvedCwd = path.resolve(opts.cwd ?? process.cwd());
+  const rawHome = opts.home ?? env.HOME ?? env.USERPROFILE ?? os.homedir();
+  const resolvedHome = rawHome ? path.resolve(rawHome) : "";
   const gitRoot = findGitRoot(resolvedCwd);
-  if (gitRoot) {
+  if (gitRoot && (!resolvedHome || !samePath(gitRoot, resolvedHome))) {
     const parent = path.dirname(gitRoot);
     if (parent !== gitRoot && parent !== path.parse(parent).root && isDirectory(parent)) {
       return parent;
@@ -429,8 +441,6 @@ export function inferWorkspaceRoot(
     return gitRoot;
   }
   if (isDirectory(resolvedCwd) && hasGitRepoChild(resolvedCwd)) return resolvedCwd;
-  const rawHome = opts.home ?? env.HOME ?? env.USERPROFILE ?? os.homedir();
-  const resolvedHome = rawHome ? path.resolve(rawHome) : "";
   const isAtHomeOrRoot =
     (resolvedHome !== "" && samePath(resolvedCwd, resolvedHome)) ||
     resolvedCwd === path.parse(resolvedCwd).root;
@@ -775,14 +785,21 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
         ...draft,
         mode: action.mode,
         returnToSummary: false,
+        returnSnapshot: undefined,
         screen: action.mode === "defaults" ? "summary" : "platforms",
       };
     case "openChangeStep":
       return draft.screen === "summary"
-        ? { ...draft, screen: "changeStep", returnToSummary: false }
+        ? { ...draft, screen: "changeStep", returnToSummary: false, returnSnapshot: undefined }
         : draft;
     case "jumpToStep":
-      return { ...draft, screen: action.screen, returnToSummary: true, errors: {} };
+      return {
+        ...draft,
+        screen: action.screen,
+        returnToSummary: true,
+        returnSnapshot: draft.values,
+        errors: {},
+      };
     case "branchPolicyClear":
       return draft.values.branchPolicy === undefined
         ? draft
@@ -817,7 +834,7 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
         if (draft.screen === "issueTracker" && draft.values.issueTracker === "youtrack") {
           return { ...draft, screen: "youtrack" };
         }
-        return { ...draft, screen: "summary", returnToSummary: false };
+        return { ...draft, screen: "summary", returnToSummary: false, returnSnapshot: undefined };
       }
       return {
         ...draft,
@@ -842,7 +859,16 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
             ),
           };
         }
-        return { ...draft, screen: "changeStep", returnToSummary: false };
+        return {
+          ...draft,
+          screen: "changeStep",
+          returnToSummary: false,
+          returnSnapshot: undefined,
+          values: draft.returnSnapshot ?? draft.values,
+          errors: {},
+          workspaceDraft: null,
+          workspaceIndex: null,
+        };
       }
       if (draft.screen === "summary" && draft.mode === "defaults") {
         return { ...draft, screen: "start" };

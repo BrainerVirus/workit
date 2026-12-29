@@ -315,6 +315,32 @@ export function YtrackPathsLines({
   );
 }
 
+function ApplyBlockedSection({ preview }: { preview: SetupPreview }): JSX.Element {
+  const hasMalformedConfig = [
+    preview.state.config,
+    preview.state.youtrack,
+    preview.state.vcs,
+    preview.state.workspaces,
+  ].some((entry) => entry.status === "malformed");
+  return (
+    <Box flexDirection="column" gap={0}>
+      <Text bold color={inkColor("fail")}>
+        {hasMalformedConfig ? "Apply blocked — malformed configuration:" : "Apply blocked:"}
+      </Text>
+      {preview.blocked.map((b) => (
+        <Text key={b} color={inkColor("fail")}>
+          {b}
+        </Text>
+      ))}
+      <Text dimColor>
+        {hasMalformedConfig
+          ? "Fix or remove the blocked file above, then return here. Esc Cancel."
+          : "Fix the error above or press c to change a step. Esc Cancel."}
+      </Text>
+    </Box>
+  );
+}
+
 export function SummaryScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.Element {
   const policy = effectivePolicy(draft.values);
   // WZ-08: the summary renders the authoritative preview (read-only) — the
@@ -434,17 +460,7 @@ export function SummaryScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.El
           ))}
         </Box>
       ) : (
-        <Box flexDirection="column" gap={0}>
-          <Text bold color={inkColor("fail")}>
-            Apply blocked — malformed configuration:
-          </Text>
-          {preview.blocked.map((b) => (
-            <Text key={b} color={inkColor("fail")}>
-              {b}
-            </Text>
-          ))}
-          <Text dimColor>Fix or remove the blocked file above, then return here. Esc Cancel.</Text>
-        </Box>
+        <ApplyBlockedSection preview={preview} />
       )}
       {canApply && (
         <ConfirmInput

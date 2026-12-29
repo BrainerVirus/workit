@@ -1303,6 +1303,41 @@ test("Given a git repo, a repo parent, a common home folder, or a fresh HOME, Wh
     const customDir = path.join(dir, "custom");
     mkdirSync(customDir, { recursive: true });
     expect(inferWorkspaceRoot({ cwd: customDir, home, env: { HOME: home } })).toBe(customDir);
+
+    // 7. A dotfiles repo (~/.git) never climbs above HOME to /Users or /home.
+    const dotHome = path.join(dir, "dot-home");
+    const dotProjects = path.join(dotHome, "projects");
+    const dotSubdir = path.join(dotHome, "notes");
+    mkdirSync(path.join(dotHome, ".git"), { recursive: true });
+    mkdirSync(dotProjects, { recursive: true });
+    mkdirSync(dotSubdir, { recursive: true });
+    expect(inferWorkspaceRoot({ cwd: dotHome, home: dotHome, env: { HOME: dotHome } })).toBe(
+      dotProjects,
+    );
+    expect(inferWorkspaceRoot({ cwd: dotSubdir, home: dotHome, env: { HOME: dotHome } })).toBe(
+      dotSubdir,
+    );
+    // Without common project dirs, ~/.git falls back to HOME itself (never its parent dir).
+    rmSync(dotProjects, { recursive: true, force: true });
+    expect(inferWorkspaceRoot({ cwd: dotHome, home: dotHome, env: { HOME: dotHome } })).toBe(
+      dotHome,
+    );
+
+    // 8. Symlinks pointing to directories are followed in common dirs and repo-child detection.
+    const symHome = path.join(dir, "sym-home");
+    const realProjects = path.join(dir, "external-projects");
+    const realRepo = path.join(dir, "external-repo");
+    mkdirSync(symHome, { recursive: true });
+    mkdirSync(realProjects, { recursive: true });
+    mkdirSync(path.join(realRepo, ".git"), { recursive: true });
+    symlinkSync(realRepo, path.join(realProjects, "linked-repo"));
+    symlinkSync(realProjects, path.join(symHome, "projects"));
+    expect(inferWorkspaceRoot({ cwd: symHome, home: symHome, env: { HOME: symHome } })).toBe(
+      path.join(symHome, "projects"),
+    );
+    expect(inferWorkspaceRoot({ cwd: realProjects, home: symHome, env: { HOME: symHome } })).toBe(
+      realProjects,
+    );
   } finally {
     clean(dir);
   }
@@ -1541,6 +1576,90 @@ test("Given Change a step from Review, When earlier answers are modified and app
     else process.env.WORKIT_WORKSPACE_ROOT = prevRoot;
     if (prevCfg === undefined) delete process.env.WORKIT_CONFIG;
     else process.env.WORKIT_CONFIG = prevCfg;
+    clean(base);
+  }
+});
+
+test("Given Change a step from Review, When backing out after invalid or partial edits, Then the snapshot restores cleanly without bypassing validation", () => {
+  const base = realpathSync(tempDir());
+  const home = path.join(base, "home");
+  const rootA = path.join(base, "root-a");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(rootA, { recursive: true });
+  const prevRoot = process.env.WORKIT_WORKSPACE_ROOT;
+  delete process.env.WORKIT_WORKSPACE_ROOT;
+  try {
+    let d = createInitialDraft(config(), {
+      platforms: ["opencode"],
+      cwd: rootA,
+      home,
+      env: { HOME: home },
+    });
+    d = reducer(d, { type: "chooseMode", mode: "defaults" });
+    expect(d.screen).toBe("summary");
+
+    // 1. localeOther: invalid custom locale, Esc -> locale, b -> changeStep reverts locale & errors.
+    d = reducer(d, { type: "openChangeStep" });
+    d = reducer(d, { type: "jumpToStep", screen: "locale" });
+    d = reducer(d, { type: "pickOther" });
+    expect(d.screen).toBe("localeOther");
+    d = reducer(d, { type: "set", field: "locale", value: "en_US" });
+    expect(d.errors.locale).toBeDefined();
+    d = reducer(d, { type: "back" }); // localeOther -> locale
+    expect(d.screen).toBe("locale");
+    d = reducer(d, { type: "back" }); // locale -> changeStep (restores snapshot)
+    expect(d.screen).toBe("changeStep");
+    expect(d.values.locale).toBe("en");
+    expect(d.errors).toEqual({});
+
+    // 2. youtrack: invalid URL, Esc -> issueTracker, b -> changeStep reverts baseUrl & tracker.
+    d = reducer(d, { type: "jumpToStep", screen: "issueTracker" });
+    d = reducer(d, { type: "set", field: "issueTracker", value: "youtrack" });
+    d = reducer(d, { type: "next" }); // -> youtrack
+    expect(d.screen).toBe("youtrack");
+    d = reducer(d, { type: "set", field: "baseUrl", value: "http://insecure.example" });
+    expect(d.errors.baseUrl).toBeDefined();
+    d = reducer(d, { type: "back" }); // youtrack -> issueTracker
+    expect(d.screen).toBe("issueTracker");
+    d = reducer(d, { type: "back" }); // issueTracker -> changeStep (restores snapshot)
+    expect(d.screen).toBe("changeStep");
+    expect(d.values.baseUrl).toBe("");
+    expect(d.errors).toEqual({});
+
+    // 3. basePath: invalid path, Esc -> changeStep reverts basePath & errors.
+    d = reducer(d, { type: "jumpToStep", screen: "basePath" });
+    d = reducer(d, { type: "set", field: "basePath", value: "relative/not-valid" });
+    expect(d.errors.basePath).toBeDefined();
+    d = reducer(d, { type: "back" }); // basePath -> changeStep (restores snapshot)
+    expect(d.screen).toBe("changeStep");
+    expect(d.values.basePath).toBe(rootA);
+    expect(d.errors).toEqual({});
+
+    // 4. branchAllowed: switch to custom, clear allowed patterns, Esc -> branchPreset, b -> changeStep reverts preset & allowed.
+    d = reducer(d, { type: "jumpToStep", screen: "branchPreset" });
+    d = reducer(d, { type: "set", field: "branchPreset", value: "custom" });
+    d = reducer(d, { type: "next" }); // -> branchAllowed
+    expect(d.screen).toBe("branchAllowed");
+    d = reducer(d, { type: "set", field: "branchAllowed", value: "" });
+    expect(d.errors.branchAllowed).toBeDefined();
+    d = reducer(d, { type: "back" }); // branchAllowed -> branchPreset
+    expect(d.screen).toBe("branchPreset");
+    d = reducer(d, { type: "back" }); // branchPreset -> changeStep (restores snapshot)
+    expect(d.screen).toBe("changeStep");
+    expect(d.values.branchPreset).toBe("gitflow");
+    expect(d.values.branchAllowed).toContain("feature/*");
+    expect(d.errors).toEqual({});
+
+    // 5. platforms: clear all platforms, b -> changeStep reverts platforms.
+    d = reducer(d, { type: "jumpToStep", screen: "platforms" });
+    d = reducer(d, { type: "set", field: "platforms", value: [] });
+    d = reducer(d, { type: "back" }); // platforms -> changeStep (restores snapshot)
+    expect(d.screen).toBe("changeStep");
+    expect(d.values.platforms).toEqual(["opencode"]);
+    expect(d.errors).toEqual({});
+  } finally {
+    if (prevRoot === undefined) delete process.env.WORKIT_WORKSPACE_ROOT;
+    else process.env.WORKIT_WORKSPACE_ROOT = prevRoot;
     clean(base);
   }
 });

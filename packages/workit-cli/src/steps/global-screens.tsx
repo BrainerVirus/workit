@@ -3,7 +3,7 @@ import { Box, Text } from "ink";
 import type { JSX } from "react";
 import { emptyDetection } from "../admin/detect-hosts";
 import { SearchSelect } from "../search-select";
-import { resolveBasePath, type WizardMode } from "../wizard-state";
+import { resolveBasePath, type SetupValues, type WizardMode } from "../wizard-state";
 import { HostPicker } from "./host-picker";
 import { SelectList } from "./select-list";
 import type { ScreenProps } from "./screen-props";
@@ -29,21 +29,43 @@ const HOST_DISPLAY_NAMES: Record<string, string> = {
   antigravity: "Antigravity",
 };
 
-const formatPlatforms = (platforms: string[]): string =>
+const formatPlatforms = (platforms: string[], anyDetected: boolean): string =>
   platforms.length === 0
-    ? "none detected"
+    ? anyDetected
+      ? "none selected"
+      : "none detected"
     : platforms.map((id) => HOST_DISPLAY_NAMES[id] ?? id).join(", ");
 
-export function StartScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.Element {
+const formatIntegrations = (values: SetupValues): string => {
+  const parts: string[] = [];
+  if (values.issueTracker === "youtrack") {
+    if (values.baseUrl.trim()) parts.push(`YouTrack (${values.baseUrl.trim()})`);
+  } else if (values.issueTracker === "github") {
+    parts.push("GitHub Issues");
+  } else if (values.issueTracker === "gitlab") {
+    parts.push("GitLab Issues");
+  }
+  if (values.vcsProvider !== "skip") parts.push(`VCS ${values.vcsProvider}`);
+  return parts.length > 0 ? parts.join(" · ") : "trackers skipped";
+};
+
+export function StartScreen({
+  draft,
+  dispatch,
+  detection = emptyDetection(),
+  cliLine,
+}: ScreenProps): JSX.Element {
   const basePath = resolveBasePath(draft.values);
   const policy = effectivePolicy(draft.values);
   const workspacesCount = draft.values.workspaces.length;
+  const anyDetected = Object.values(detection).some((host) => host.detected);
   return (
     <Box flexDirection="column" gap={1}>
       <Text bold>Quick setup</Text>
       <Box flexDirection="column" gap={0}>
         <Text>
-          Hosts: <Text color={inkColor("ok")}>{formatPlatforms(draft.values.platforms)}</Text>
+          Hosts:{" "}
+          <Text color={inkColor("ok")}>{formatPlatforms(draft.values.platforms, anyDetected)}</Text>
           {cliLine ? " · installs workit CLI" : ""}
         </Text>
         <Text>
@@ -58,7 +80,8 @@ export function StartScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.Elem
           <Text color={inkColor("ok")}>
             {workspacesCount > 0 ? `${workspacesCount} existing kept` : "none yet"}
           </Text>{" "}
-          · trackers skipped · project files off
+          · {formatIntegrations(draft.values)} · project files{" "}
+          {draft.values.applyProject ? "on" : "off"}
         </Text>
         <Text>
           Autonomy &amp; checks:{" "}

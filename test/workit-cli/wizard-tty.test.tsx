@@ -1293,3 +1293,77 @@ test("Given Choose each step, When walking back from Review, Then every earlier 
     rmSync(base, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("Given StartScreen revisited via Back after edits, When rendered, Then it reflects live platforms, trackers, and project files", async () => {
+  await withNonGitRoot(async () => {
+    const cleanup = withSeedConfig(seedConfig);
+    try {
+      const tty = await renderInk(<Wizard onExit={noop} />, { columns: UNWRAPPED });
+      // Enter Choose each step -> platforms, clear all (DOWN SPACE), then walk back to start.
+      await tty.keys(DOWN, ENTER); // start -> platforms
+      await tty.keys(DOWN, SPACE); // Clear all (opencode was detected, now none selected)
+      await tty.key("b"); // back -> start
+      const afterClear = tty.lastFrame();
+      expect(afterClear).toContain("Hosts: none selected");
+      expect(afterClear).not.toContain("Hosts: none detected");
+
+      // Re-select OpenCode, switch tracker to GitHub Issues, VCS to github, project to yes, then return to start.
+      await tty.key(ENTER); // start -> platforms (mode is custom)
+      await tty.keys(SPACE, ENTER); // Select all available -> locale
+      await tty.keys(ENTER); // locale -> branchPreset
+      await tty.keys(ENTER); // branchPreset -> issueTracker
+      await tty.keys(DOWN, ENTER); // GitHub Issues -> vcs
+      await tty.keys(UP, ENTER); // github -> workspaces
+      await tty.keys(ENTER); // workspaces -> project
+      await tty.keys("y"); // project -> summary (applyProject: true)
+      // Walk back via Choose each step? Let's use Change a step or walk back to start via b!
+      // Faster: check Summary then walk back to start (project -> workspaces -> vcs -> issueTracker -> branchPreset -> locale(b searches so clear) -> platforms -> start)
+      await tty.keys("b", "b", "b", "b", "b"); // summary -> project -> workspaces -> vcs -> issueTracker -> branchPreset
+      await tty.key("b"); // branchPreset -> locale
+      await tty.keys("b", BACKSPACE, "b"); // clear search -> platforms
+      await tty.key("b"); // platforms -> start
+      const revisited = tty.lastFrame();
+      expect(revisited).toContain("Hosts: OpenCode");
+      expect(revisited).toContain("GitHub Issues");
+      expect(revisited).toContain("VCS github");
+      expect(revisited).toContain("project files on");
+      expect(revisited).not.toContain("trackers skipped");
+      tty.unmount();
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+test("Given a missing host CLI in Review, When SummaryScreen renders, Then it shows Apply blocked without blaming malformed configuration", async () => {
+  await withNonGitRoot(async () => {
+    const cleanup = withSeedConfig(seedConfig);
+    const prevPath = process.env.PATH;
+    const prevHome = process.env.HOME;
+    const emptyDir = mkdtempSync(path.join(os.tmpdir(), "workit-emptybin-"));
+    process.env.PATH = emptyDir;
+    process.env.HOME = emptyDir;
+    try {
+      const tty = await renderInk(
+        <Wizard
+          onExit={noop}
+          detection={{ ...emptyDetection(), codex: { detected: true, configured: false } }}
+        />,
+        { columns: UNWRAPPED },
+      );
+      await tty.key(ENTER); // Set up with the defaults -> summary (codex selected, CLI missing)
+      const frame = tty.lastFrame();
+      expect(frame).toContain("Apply blocked:");
+      expect(frame).not.toContain("malformed configuration");
+      expect(frame).toContain("press c to change a step");
+      tty.unmount();
+    } finally {
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      rmSync(emptyDir, { recursive: true, force: true });
+      cleanup();
+    }
+  });
+});
