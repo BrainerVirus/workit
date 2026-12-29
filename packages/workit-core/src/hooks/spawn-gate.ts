@@ -15,7 +15,7 @@
 // the first worktree it writes in (worktree-confine.ts).
 import fs from "node:fs";
 import path from "node:path";
-import { agentModelDecision, type SpawnChange } from "./agent-model";
+import { agentModelDecision, antigravityModelDecision, type SpawnChange } from "./agent-model";
 import type { HostDescriptor } from "./descriptor";
 import type { HookDecision } from "./protocol";
 import { workitRole } from "./steering";
@@ -118,9 +118,8 @@ export const spawnDecision = (
 ): HookDecision => {
   const checked = gate(descriptor, tool);
   if (checked.kind === "deny") return checked.decision;
-  // agentModelDecision rewrites Claude Code's `model` field; skip it for Antigravity/T3 spawns.
   if (descriptor.host === "antigravity_cli" || descriptor.host === "antigravity_t3")
-    return { kind: "none" };
+    return antigravityModelDecision(cwd, descriptor.host, checked.input, { session });
   return agentModelDecision(cwd, checked.input, {
     change: checked.change,
     permissionMode,
