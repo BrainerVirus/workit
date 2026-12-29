@@ -88,46 +88,41 @@ export interface NativeStoreDoctorReport {
   notes: string[];
 }
 
-export interface NativeStoreLedgerRow {
+export interface NativeStoreEventRow {
   seq: number;
-  id: string | null;
+  id: string;
   repo: string | null;
-  repoName: string | null;
   branch: string | null;
-  kind: string | null;
-  atMs: number | null;
+  type: string;
+  at: number | null;
   head: string | null;
   pr: number | null;
   fanout: string | null;
   mirrored: boolean;
-  line: unknown;
+  pruned: boolean;
+  event: unknown;
 }
 
-export interface NativeStoreLedgerReport {
-  exists: boolean;
+export interface NativeStoreListReport {
   store: string;
   repo: string | null;
-  all?: boolean;
-  count?: number;
-  rows: NativeStoreLedgerRow[];
+  events: NativeStoreEventRow[];
 }
 
 export interface NativeStoreVerdictRow {
   eventSeq: number;
-  id: string | null;
+  id: string;
   repo: string;
-  repoName: string | null;
+  at: number | null;
   branch: string | null;
+  pr: number | null;
   head: string;
   patchId: string | null;
-  pr: number | null;
-  atMs: number | null;
   result: string;
   lane: string | null;
   tier: string | null;
   model: string | null;
   verifier: string | null;
-  voided: boolean;
   voidedBy: number | null;
   journalMatch: boolean;
 }
@@ -141,17 +136,33 @@ export interface NativeStoreJournalSummary {
 }
 
 export interface NativeStoreVerdictsReport {
-  exists: boolean;
   store: string;
   repo: string | null;
-  all?: boolean;
-  count?: number;
   verdicts: NativeStoreVerdictRow[];
   journal: NativeStoreJournalSummary | null;
 }
 
+export interface NativeStoreSearchHit {
+  repo: string;
+  thread: string | null;
+  kind: string;
+  ref: string;
+  score: number;
+  text: string | null;
+  eventId: string | null;
+  at: number | null;
+  supersededBy: number | null;
+}
+
+export interface NativeStoreSearchReport {
+  store: string;
+  repo: string | null;
+  query: string;
+  hits: NativeStoreSearchHit[];
+}
+
 export interface NativeStoreStatsReport {
-  exists: boolean;
+  exists?: boolean;
   store: string;
   schemaVersion?: number | null;
   compatVersion?: number | null;
@@ -305,35 +316,42 @@ export const nativeStoreStats = (
 ): NativeStoreResult<NativeStoreStatsReport> =>
   runNativeStoreCommand<NativeStoreStatsReport>(["stats"], options);
 
-export interface NativeLedgerFilter {
+export interface NativeListFilter {
   repo?: string;
-  all?: boolean;
-  kind?: string;
+  repoId?: string;
+  type?: string;
   branch?: string;
   pr?: number;
-  last?: number;
+  fanout?: string;
+  head?: string;
+  all?: boolean;
+  limit?: number;
 }
 
-export const nativeStoreLedger = (
-  filter: NativeLedgerFilter = {},
+export const nativeStoreList = (
+  filter: NativeListFilter = {},
   options?: NativeStoreOptions,
-): NativeStoreResult<NativeStoreLedgerReport> => {
-  const args = ["ledger"];
-  if (filter.all) args.push("--all");
+): NativeStoreResult<NativeStoreListReport> => {
+  const args = ["list"];
+  if (filter.repoId) args.push("--repo-id", filter.repoId);
   else if (filter.repo) args.push("--repo", filter.repo);
-  if (filter.kind) args.push("--kind", filter.kind);
   if (filter.branch) args.push("--branch", filter.branch);
+  if (filter.type) args.push("--type", filter.type);
   if (filter.pr !== undefined) args.push("--pr", String(filter.pr));
-  if (filter.last !== undefined) args.push("--last", String(filter.last));
-  return runNativeStoreCommand<NativeStoreLedgerReport>(args, options);
+  if (filter.fanout) args.push("--fanout", filter.fanout);
+  if (filter.head) args.push("--head", filter.head);
+  if (filter.all) args.push("--all");
+  if (filter.limit !== undefined) args.push("--limit", String(filter.limit));
+  return runNativeStoreCommand<NativeStoreListReport>(args, options);
 };
 
 export interface NativeVerdictsFilter {
   repo?: string;
-  all?: boolean;
+  repoId?: string;
   head?: string;
-  pr?: number;
-  last?: number;
+  patchId?: string;
+  includeVoided?: boolean;
+  limit?: number;
 }
 
 export const nativeStoreVerdicts = (
@@ -341,10 +359,33 @@ export const nativeStoreVerdicts = (
   options?: NativeStoreOptions,
 ): NativeStoreResult<NativeStoreVerdictsReport> => {
   const args = ["verdicts"];
-  if (filter.all) args.push("--all");
+  if (filter.repoId) args.push("--repo-id", filter.repoId);
   else if (filter.repo) args.push("--repo", filter.repo);
   if (filter.head) args.push("--head", filter.head);
-  if (filter.pr !== undefined) args.push("--pr", String(filter.pr));
-  if (filter.last !== undefined) args.push("--last", String(filter.last));
+  if (filter.patchId) args.push("--patch-id", filter.patchId);
+  if (filter.includeVoided) args.push("--include-voided");
+  if (filter.limit !== undefined) args.push("--limit", String(filter.limit));
   return runNativeStoreCommand<NativeStoreVerdictsReport>(args, options);
+};
+
+export interface NativeSearchFilter {
+  repo?: string;
+  repoId?: string;
+  kind?: string;
+  fts?: boolean;
+  limit?: number;
+}
+
+export const nativeStoreSearch = (
+  query: string,
+  filter: NativeSearchFilter = {},
+  options?: NativeStoreOptions,
+): NativeStoreResult<NativeStoreSearchReport> => {
+  const args = ["search", query];
+  if (filter.repoId) args.push("--repo-id", filter.repoId);
+  else if (filter.repo) args.push("--repo", filter.repo);
+  if (filter.kind) args.push("--kind", filter.kind);
+  if (filter.fts) args.push("--fts");
+  if (filter.limit !== undefined) args.push("--limit", String(filter.limit));
+  return runNativeStoreCommand<NativeStoreSearchReport>(args, options);
 };

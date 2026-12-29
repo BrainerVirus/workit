@@ -6,7 +6,8 @@ import {
   STORE_DIR_ENV,
   isNativeStoreEnabled,
   nativeStoreDoctor,
-  nativeStoreLedger,
+  nativeStoreList,
+  nativeStoreSearch,
   nativeStoreStats,
   nativeStoreVerdicts,
   runNativeStoreCommand,
@@ -154,7 +155,7 @@ test("G missing binary, exit 0, exit 3 missing store, exit 1 problem, exit 2 usa
   expect(killed).toMatchObject({ ok: false, code: "broken" });
 });
 
-test("G ledger and verdict filter options, W nativeStoreLedger and nativeStoreVerdicts run, T flags map cleanly to CLI args", () => {
+test("G list, verdicts, and search filter options, W typed store helpers run, T flags map cleanly to CLI args", () => {
   const seen: (readonly string[])[] = [];
   const spawn = (_cmd: string, args: readonly string[]) => {
     seen.push(args);
@@ -162,11 +163,11 @@ test("G ledger and verdict filter options, W nativeStoreLedger and nativeStoreVe
       status: 0,
       signal: null,
       stdout: JSON.stringify({
-        exists: true,
         store: "/s/workit.db",
         repo: null,
-        rows: [],
+        events: [],
         verdicts: [],
+        hits: [],
         journal: null,
       }),
       stderr: "",
@@ -174,40 +175,58 @@ test("G ledger and verdict filter options, W nativeStoreLedger and nativeStoreVe
     };
   };
 
-  nativeStoreLedger(
-    { repo: "/repo/a", kind: "check", branch: "main", pr: 7, last: 10 },
+  nativeStoreList(
+    { repo: "/repo/a", type: "check", branch: "main", pr: 7, all: true, limit: 10 },
     { binaryPath: "/fake/workit-native", spawn },
   );
   nativeStoreVerdicts(
-    { all: true, head: "abcdef12", pr: 9, last: 5 },
+    { repoId: "repo-1", head: "abcdef12", includeVoided: true, limit: 5 },
+    { binaryPath: "/fake/workit-native", spawn },
+  );
+  nativeStoreSearch(
+    "sqlite",
+    { repo: "/repo/a", kind: "decision", limit: 3 },
     { binaryPath: "/fake/workit-native", spawn },
   );
 
   expect(seen[0]).toEqual([
     "store",
-    "ledger",
+    "list",
     "--repo",
     "/repo/a",
-    "--kind",
-    "check",
     "--branch",
     "main",
+    "--type",
+    "check",
     "--pr",
     "7",
-    "--last",
+    "--all",
+    "--limit",
     "10",
     "--json",
   ]);
   expect(seen[1]).toEqual([
     "store",
     "verdicts",
-    "--all",
+    "--repo-id",
+    "repo-1",
     "--head",
     "abcdef12",
-    "--pr",
-    "9",
-    "--last",
+    "--include-voided",
+    "--limit",
     "5",
+    "--json",
+  ]);
+  expect(seen[2]).toEqual([
+    "store",
+    "search",
+    "sqlite",
+    "--repo",
+    "/repo/a",
+    "--kind",
+    "decision",
+    "--limit",
+    "3",
     "--json",
   ]);
 });

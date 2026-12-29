@@ -64,6 +64,11 @@ impl Store {
         &self.db
     }
 
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Runs `body` in one write transaction: all of it, or nothing.
     ///
     /// # Errors

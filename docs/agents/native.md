@@ -57,7 +57,7 @@ native PR red, without a change of ours.
 | Path | What it holds |
 | --- | --- |
 | `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), and the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
-| `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity, incrementally imports ledger/mirror/set files with projections (`import`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
+| `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity (including read-only `find_repo`), incrementally imports ledger/mirror/set files with projections (`import`), serves indexed read-only queries, FTS5 search, and check retention pruning (`query`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
 | `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
@@ -142,26 +142,31 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   and transactional projections (`verdict`, `check_run`, `decision`, and FTS5
   `search`). Guards against truncated/rewritten histories and against importing
   an old repository's ledger after a clone changes `origin`.
+- `workit-native store repos [--json]`, `store list`, `store verdicts`,
+  `store checks`, `store decisions`, and `store search <query>`:
+  read-only indexed queries over `workit.db` (opening via `open_read_only`;
+  exit 3 when no store exists yet or on a standalone 0-byte file, exit 1 on a
+  foreign database). `store list` targets the partial indexes (`event_repo`,
+  `event_type`, `event_branch`, `event_head`, `event_pr`, `event_fanout`) and
+  hides `needs.asked`/`needs.settled`/`person.seen` unless `--all` is passed;
+  `store verdicts` reconciles each active verdict against the `gate_dir`
+  journal (`journalMatch`, plus `[journal]` / `[journal uncounted]` in text
+  mode); `store search` quotes plain-text tokens for FTS5 by default (or passes
+  raw FTS5 syntax with `--fts`).
+- `workit-native store prune --before-days <n> [--repo <dir> | --repo-id <id>] [--dry-run] [--json]`:
+  nulls out `event.line` for `type = 'check'` rows older than `<n>` days while
+  preserving row hashes, `check_run` projections, and all decisions/verdicts
+  (`--dry-run` opens read-only).
+- `workit-native store stats [--json]`: reports total and per-kind event counts,
+  indexed repositories/sources, projection counts, DB/WAL/SHM byte sizes, and
+  latest imported sequence/timestamp. Exits 0 on success, 3 when no store
+  exists yet, and 2 on invalid arguments.
 - `workit-native store backup <dest> [--json]`: copies the live database via
   `VACUUM INTO` without needing `-wal`/`-shm`, refusing symlinks and existing
   destinations (mode `0600` on Unix).
 - `workit-native store journal [--json]`: reads and verifies the hash-chained
   append-only gate journal under `gate_dir` (or `WORKIT_STORE_DIR` with
   `countedByGate: false`). Exit 0 when the chain is intact, 1 if damaged.
-- `workit-native store ledger [list] [--repo <dir>] [--all] [--kind <k>] [--branch <b>] [--pr <n>] [--last <n>] [--json]`:
-  queries indexed non-fault `event` rows newest-first via the `v1.sql` indexes
-  (`event_repo`, `event_type`, `event_branch`, `event_pr`) in O(log N + limit)
-  without scanning JSONL files. Exits 0 on success, 3 when no store exists yet,
-  and 2 on invalid arguments.
-- `workit-native store verdicts [--repo <dir>] [--all] [--head <sha>] [--pr <n>] [--last <n>] [--json]`:
-  queries projected `verdict` rows (matching exact 40/64-char SHAs via
-  `verdict_head` or hex prefixes) and reconciles each active verdict against
-  the `gate_dir` journal (`journalMatch`). Exits 0 on success, 3 when no store
-  exists yet, and 2 on invalid arguments.
-- `workit-native store stats [--json]`: reports total and per-kind event counts,
-  indexed repositories/sources, projection counts, DB/WAL/SHM byte sizes, and
-  latest imported sequence/timestamp. Exits 0 on success, 3 when no store
-  exists yet, and 2 on invalid arguments.
 - `workit-native store-probe <dir>`: two processes append to one WAL database.
   This one appends 1,000 rows, one transaction each, and kills the other after
   row 500. It then checks integrity, that no row the killed process reported is
@@ -281,7 +286,8 @@ It also provides `--version` probing, fallback telemetry reading
 `WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and Antigravity hook
 launchers with zero overhead when unset). `packages/workit-core/src/core/native-store.ts`
 provides the opt-in (`WORKIT_NATIVE_STORE=1`) typed CLI bridge to
-`workit-native store ... --json` (`doctor`, `stats`, `ledger`, `verdicts`), and
+`workit-native store ... --json` (`doctor`, `stats`, `list`, `verdicts`,
+`search`), and
 `workit doctor` (`native_runtime`) surfaces binary source/version, `store doctor`
 state, central `storeDir` sandbox write-grant readiness (`~/.local/share/workit/store`
 or `%LOCALAPPDATA%\workit\store`, overridable via `WORKIT_STORE_DIR`), and any
