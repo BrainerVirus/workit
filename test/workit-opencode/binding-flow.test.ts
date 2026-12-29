@@ -3,7 +3,7 @@
 // from that persisted binding, so a restarted plugin still knows it. A judge
 // launched without an assignment gets a reviewer binding on the lead's task.
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -569,4 +569,144 @@ test("Given a launch, a worker report and a judge verdict, Then the ledger ties 
   } finally {
     value.cleanup();
   }
+});
+
+test("Given a judge that reported, When its session calls a Workit tool again and When the lead continues it after a plugin restart, Then it keeps the exact same judge identity and no second binding is minted", async () => {
+  const value = await fixture();
+  try {
+    const input = {
+      description: "verify",
+      prompt: "verify the changes",
+      agent: "workit-verifier",
+    };
+    expect(await value.host.launch("call_judge", input)).toBeNull();
+    await value.host.started("call_judge", input, "ses_judge");
+    const judgeRow = value
+      .task()
+      .workers.find(
+        (entry) =>
+          entry.data.session?.kind === "host" && entry.data.session.handle === "ses_lead:ses_judge",
+      );
+    expect(judgeRow).toBeDefined();
+    const judgeId = judgeRow!.id;
+    const originalBinding = judgeRow!.data.binding;
+    expect(originalBinding).toMatchObject({
+      workerId: judgeId,
+      taskKey: value.taskId,
+      role: "reviewer",
+      lead: "ses_lead",
+    });
+
+    // Before reporting, the judge's pending stopped row is hidden in full task views.
+    const viewBefore = await value.host.call(
+      "workit_task",
+      { action: "inspect", taskId: value.taskId, view: "full" },
+      "ses_lead",
+    );
+    expect(viewBefore.ok).toBe(true);
+    expect(viewBefore.data.task.workers.some((entry: { id: string }) => entry.id === judgeId)).toBe(
+      false,
+    );
+
+    // Judge records a finding and submits its first report.
+    const firstFinding = await value.host.call(
+      "workit_finding",
+      review("missing edge case"),
+      "ses_judge",
+    );
+    expect(firstFinding.ok).toBe(true);
+    const firstReport = await value.host.call(
+      "workit_worker",
+      report("round 1 verified", [firstFinding.data.id]),
+      "ses_judge",
+    );
+    expect(firstReport).toMatchObject({ ok: true, data: { id: judgeId } });
+    // The judge row keeps its binding after reporting and now appears in full task views.
+    expect(value.worker(judgeId)?.data.binding).toEqual(originalBinding);
+    const viewAfter = await value.host.call(
+      "workit_task",
+      { action: "inspect", taskId: value.taskId, view: "full" },
+      "ses_lead",
+    );
+    expect(viewAfter.ok).toBe(true);
+    expect(viewAfter.data.task.workers.some((entry: { id: string }) => entry.id === judgeId)).toBe(
+      true,
+    );
+
+    // Calling Workit tools again right after reporting keeps the exact same judge identity.
+    const secondFinding = await value.host.call(
+      "workit_finding",
+      review("second edge case"),
+      "ses_judge",
+    );
+    expect(secondFinding).toMatchObject({
+      ok: true,
+      data: { provenance: { session: { handle: "ses_lead:ses_judge" }, workerId: null } },
+    });
+    const inspectAgain = await value.host.call("workit_task", { action: "inspect" }, "ses_judge");
+    expect(inspectAgain).toMatchObject({ ok: true, data: { id: value.taskId } });
+    const repeatReport = await value.host.call(
+      "workit_worker",
+      report("round 1 amended", [firstFinding.data.id, secondFinding.data.id]),
+      "ses_judge",
+    );
+    expect(repeatReport).toMatchObject({ ok: true, data: { id: judgeId } });
+    expect(value.worker(judgeId)?.data.binding).toEqual(originalBinding);
+
+    // After a plugin restart, the lead continues that judge; it succeeds, never mints a second binding, and cannot become an implementer.
+    const restarted = await value.restart();
+    try {
+      const asImpl = await restarted.launch("call_bad_impl", {
+        description: "turn into impl",
+        prompt: "edit files",
+        agent: "workit-implementer",
+        sessionID: "ses_judge",
+      });
+      expect(asImpl).toContain("delegation_lineage_denied");
+
+      const cont = { ...input, description: "Next round", sessionID: "ses_judge" };
+      expect(await restarted.launch("call_cont", cont)).toBeNull();
+      await restarted.started("call_cont", cont, "ses_judge");
+
+      // Still one judge row, exact same id and binding.
+      const judgeRows = value
+        .task()
+        .workers.filter(
+          (entry) =>
+            entry.data.session?.kind === "host" &&
+            entry.data.session.handle === "ses_lead:ses_judge",
+        );
+      expect(judgeRows).toHaveLength(1);
+      expect(judgeRows[0].id).toBe(judgeId);
+      expect(judgeRows[0].data.binding).toEqual(originalBinding);
+
+      // The continued judge calls Workit tools again and keeps its exact same judge identity.
+      const round2Report = await restarted.call(
+        "workit_worker",
+        report("round 2 verified", [firstFinding.data.id, secondFinding.data.id]),
+        "ses_judge",
+      );
+      expect(round2Report).toMatchObject({ ok: true, data: { id: judgeId } });
+      expect(value.worker(judgeId)?.data.binding).toEqual(originalBinding);
+      expect(value.worker(judgeId)?.data.report).toMatchObject({ summary: "round 2 verified" });
+    } finally {
+      restarted.cleanup();
+    }
+  } finally {
+    value.cleanup();
+  }
+});
+
+test("Given packages/workit-opencode/src, Then no source file calls TaskStore.mutateTask directly", () => {
+  const srcRoot = path.resolve(import.meta.dir, "../../packages/workit-opencode/src");
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return entry.name.endsWith(".ts") ? [full] : [];
+    });
+  const hits = walk(srcRoot).filter((file) =>
+    /\bmutateTask(?:AndWorkspace)?\b/u.test(readFileSync(file, "utf8")),
+  );
+  expect(hits).toEqual([]);
 });

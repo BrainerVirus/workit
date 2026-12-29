@@ -4,9 +4,11 @@ import {
   checkObservationSchema,
   failure,
   decisionDigest,
+  id as uuidSchema,
   newId,
   resolveIdRef,
   success,
+  workerBindingSchema,
   type Candidate,
   type Caller,
   type CheckObservation,
@@ -27,6 +29,7 @@ import {
   type Utc,
   type Provenance,
   type Worker,
+  type WorkerBinding,
   type WorkerReport,
   type OperationFamily,
   type WorkspaceRecord,
@@ -63,6 +66,7 @@ import {
 } from "./lineage";
 import {
   workerBlocksTransition,
+  type HostSession,
   type NativeWorkerObservation,
   type NativeWorkerVerification,
   type NativeWorkerVerifier,
@@ -106,7 +110,42 @@ const provenance = (
 /** A worker's report as sent. */
 type ReportInput = Omit<WorkerReport, "evidenceIds">;
 
-type WorkerBinding = {
+type WorkerRowPatch = {
+  state?: Worker["state"];
+  report?: WorkerReport | null;
+  scopeDescription?: string;
+  recordedAt?: Utc;
+};
+
+const hostHandleOf = (ref: Ref | null | undefined): string | null =>
+  ref?.kind === "host" ? ref.handle : null;
+
+const sameHostRef = (left: Ref | null | undefined, right: HostSession): boolean =>
+  left?.kind === "host" && left.host === right.host && left.handle === right.handle;
+
+/** Whether `entry` is a registered judge row (never an assigned worker). */
+const isRegisteredJudge = (entry: Entry<Worker>): boolean =>
+  entry.data.assignment.role === "reviewer" &&
+  entry.data.state === "stopped" &&
+  entry.data.session?.kind === "host" &&
+  entry.provenance.workerId === null;
+
+/**
+ * Whether worker session handle `workerHandle` corresponds to judge handle
+ * `judgeHandle` (equal, or `<lead>:<workerHandle>` for any known lead).
+ */
+const sameChildAsJudge = (
+  workerHandle: string,
+  judgeHandle: string,
+  leads: readonly (string | null | undefined)[],
+): boolean =>
+  workerHandle === judgeHandle ||
+  leads.some(
+    (lead) =>
+      typeof lead === "string" && lead.length > 0 && judgeHandle === `${lead}:${workerHandle}`,
+  );
+
+type NativeWorkerBinding = {
   owner: object;
   store: TaskStore;
   root: string;
@@ -156,7 +195,7 @@ const validNativeProvenance = (
 const verifyNativeWorker = (
   verifier: NativeWorkerVerifier | undefined,
   input: NativeWorkerVerification,
-  binding: WorkerBinding,
+  binding: NativeWorkerBinding,
 ): Result<VerifiedWorker> => {
   if (!verifier) return failure("permission_denied", "native worker verifier is unavailable");
   let result: Result<Provenance>;
@@ -186,7 +225,7 @@ const verifyNativeWorker = (
 
 const takeWorker = (
   token: VerifiedWorker,
-  binding: WorkerBinding,
+  binding: NativeWorkerBinding,
   expected: NativeWorkerObservation,
 ): WorkerAuthority | null => {
   const value = verifiedWorkers.get(token);
@@ -1516,6 +1555,9 @@ export class WorkitCore {
     const report: WorkerReport = { ...input.report, findingIds: findingIds.data, evidenceIds: [] };
     const host = this.context.caller.host;
     const update: TaskMutation = (current, mutation) => {
+      const currentExisting = current.workers.find(
+        (candidate) => candidate.id === lineage.workerId,
+      );
       const entry: Entry<Worker> = {
         id: lineage.workerId,
         recordedAt: mutation.now,
@@ -1536,16 +1578,399 @@ export class WorkitCore {
             ? {}
             : { coordinator: { kind: "host" as const, host, handle: lineage.binding.lead } }),
           report,
+          binding: currentExisting?.data.binding ?? lineage.binding,
         },
       };
       return success(mutation.revision, null, {
         ...current,
-        workers: existing
+        workers: currentExisting
           ? current.workers.map((candidate) => (candidate.id === entry.id ? entry : candidate))
           : [...current.workers, entry],
       });
     };
     return this.siblingReport(task.id, input, update);
+  }
+
+  /**
+   * Persist a host-attested binding on an existing worker row, enforcing all
+   * lineage invariants: a judge is never bound as an implementer's worker, a
+   * lead is never bound as its own worker, and a binding's role, repository
+   * and task must match the worker's assignment.
+   */
+  bindWorker(
+    taskId: string,
+    workerId: string,
+    binding: WorkerBinding,
+    options?: { scopeDescription?: string },
+  ): Result<Entry<Worker>> {
+    const root = this.contextRootError();
+    if (!root.ok) return root;
+    if (this.isDelegatedCaller())
+      return failure("permission_denied", "helpers cannot bind workers");
+    const parsed = workerBindingSchema.safeParse(binding);
+    if (!parsed.success)
+      return failure(
+        "invalid_input",
+        `worker binding is invalid: ${parsed.error.issues[0]?.message}`,
+      );
+    const validBinding = parsed.data;
+    if (validBinding.workerId !== workerId)
+      return failure("invalid_input", "worker binding workerId must match workerId");
+    const repo = this.repo();
+    const refusal = bindingRefusal(validBinding, repo, taskId);
+    if (refusal) return failure(refusal.code, refusal.text);
+    return retryFilledRevisions({ task: true, workspace: false }, () => {
+      const task = this.store.readTask(taskId);
+      if (!task.ok) return task;
+      if (task.data.status === "closed")
+        return failure("invalid_transition", "closed task cannot bind workers");
+      const entry = task.data.workers.find((candidate) => candidate.id === workerId);
+      if (!entry) return failure("not_found", "worker not found");
+      if (isRegisteredJudge(entry))
+        return failure(
+          "permission_denied",
+          `worker ${workerId} is a registered judge on task ${taskId} and cannot be bound as a worker`,
+        );
+      if (validBinding.role !== entry.data.assignment.role)
+        return failure(
+          "permission_denied",
+          `worker binding role ${validBinding.role} does not match worker ${workerId} assignment role ${entry.data.assignment.role}`,
+        );
+      const lead = validBinding.lead;
+      const coordinator = hostHandleOf(entry.data.coordinator);
+      if (lead !== null && coordinator !== null && coordinator !== lead)
+        return failure(
+          "permission_denied",
+          "worker binding lead does not match worker coordinator",
+        );
+      const workerHandle = hostHandleOf(entry.data.session);
+      if (
+        workerHandle !== null &&
+        ((lead !== null && workerHandle === lead) ||
+          (coordinator !== null && workerHandle === coordinator) ||
+          (entry.data.session?.kind === "host" &&
+            sameHostRef(task.data.intent.provenance.session, entry.data.session)))
+      )
+        return failure("permission_denied", "lead session cannot be bound as its own worker");
+      if (workerHandle !== null) {
+        const judgeCollision = task.data.workers.some((candidate) => {
+          if (candidate.id === workerId || !isRegisteredJudge(candidate)) return false;
+          const judgeHandle = hostHandleOf(candidate.data.session);
+          return (
+            judgeHandle !== null &&
+            sameChildAsJudge(workerHandle, judgeHandle, [
+              lead,
+              coordinator,
+              candidate.data.binding?.lead,
+              hostHandleOf(candidate.data.coordinator),
+              hostHandleOf(task.data.intent.provenance.session),
+            ])
+          );
+        });
+        if (judgeCollision)
+          return failure(
+            "permission_denied",
+            `session ${workerHandle} is a judge on task ${taskId} and cannot be bound as a worker`,
+          );
+      }
+      if (entry.data.binding && !sameValue(entry.data.binding, validBinding))
+        return failure("permission_denied", `worker ${workerId} already has a different binding`);
+      const workspace = this.store.readWorkspace();
+      if (!workspace.ok) return workspace;
+      const lineage = resolveChild({
+        binding: validBinding,
+        workerId,
+        repo,
+        task: task.data,
+        workspaceId: workspace.data?.id ?? null,
+        actor: workerHandle ?? this.context.caller.actor,
+      });
+      if (lineage.kind !== "worker")
+        return failure(
+          "permission_denied",
+          lineage.kind === "refused" ? lineage.text : "worker binding failed lineage validation",
+        );
+      const nextScope =
+        options?.scopeDescription !== undefined &&
+        options.scopeDescription !== entry.data.assignment.scope.description
+          ? { ...entry.data.assignment.scope, description: options.scopeDescription }
+          : entry.data.assignment.scope;
+      if (sameValue(entry.data.binding, validBinding) && nextScope === entry.data.assignment.scope)
+        return success(task.data.revision, null, entry);
+      const now = trustedNow(this.context);
+      const changed = this.store.mutateTask(
+        task.data.id,
+        task.data.revision,
+        (current, mutation) =>
+          success(mutation.revision, null, {
+            ...current,
+            workers: current.workers.map((candidate) =>
+              candidate.id === workerId
+                ? {
+                    ...candidate,
+                    data: {
+                      ...candidate.data,
+                      assignment:
+                        nextScope === entry.data.assignment.scope
+                          ? candidate.data.assignment
+                          : { ...candidate.data.assignment, scope: nextScope },
+                      binding: validBinding,
+                    },
+                  }
+                : candidate,
+            ),
+          }),
+        now,
+      );
+      if (!changed.ok) return changed;
+      const updated = changed.data.workers.find((candidate) => candidate.id === workerId);
+      return updated
+        ? success(changed.data.revision, null, updated)
+        : failure("recovery_required", "worker disappeared during binding");
+    });
+  }
+
+  /**
+   * Register a judge on an active task as a stopped reviewer row with a
+   * persisted binding, enforcing all lineage invariants: a lead never judges
+   * its own work and a judge never collides with an assigned worker.
+   * Idempotent when this judge session already holds a bound judge row on the
+   * task (including after it has reported).
+   */
+  registerJudge(
+    taskId: string,
+    binding: WorkerBinding,
+    session?: HostSession,
+  ): Result<Entry<Worker>> {
+    const root = this.contextRootError();
+    if (!root.ok) return root;
+    if (this.isDelegatedCaller())
+      return failure("permission_denied", "helpers cannot register judges");
+    const parsed = workerBindingSchema.safeParse(binding);
+    if (!parsed.success)
+      return failure(
+        "invalid_input",
+        `judge binding is invalid: ${parsed.error.issues[0]?.message}`,
+      );
+    const validBinding = parsed.data;
+    if (validBinding.role !== "reviewer")
+      return failure("permission_denied", "only a reviewer binding can be registered as a judge");
+    if (!uuidSchema.safeParse(validBinding.workerId).success)
+      return failure("invalid_input", "judge binding requires a UUID workerId");
+    const repo = this.repo();
+    const refusal = bindingRefusal(validBinding, repo, taskId);
+    if (refusal) return failure(refusal.code, refusal.text);
+    const host = this.context.caller.host;
+    const judgeSession: HostSession = session ?? {
+      kind: "host",
+      host,
+      handle: this.context.caller.actor,
+    };
+    if (judgeSession.kind !== "host" || !judgeSession.handle.trim())
+      return failure("invalid_input", "judge session must be a host session");
+    if (validBinding.lead !== null && judgeSession.handle === validBinding.lead)
+      return failure(
+        "permission_denied",
+        `session ${judgeSession.handle} is the lead of task ${taskId}, so it cannot judge its own work: spawn a reviewer or verifier subagent (workit-verifier, workit-reviewer) to judge and report`,
+      );
+    return retryFilledRevisions({ task: true, workspace: false }, () => {
+      const task = this.store.readTask(taskId);
+      if (!task.ok) return task;
+      if (task.data.status !== "active")
+        return failure("invalid_transition", "only an active task can register a judge");
+      if (sameHostRef(task.data.intent.provenance.session, judgeSession))
+        return failure(
+          "permission_denied",
+          `session ${judgeSession.handle} is the lead of task ${taskId}, so it cannot judge its own work: spawn a reviewer or verifier subagent (workit-verifier, workit-reviewer) to judge and report`,
+        );
+      // Idempotent when this judge session already holds a bound judge row on this task.
+      const existingBySession = task.data.workers.find(
+        (candidate) =>
+          isRegisteredJudge(candidate) &&
+          sameHostRef(candidate.data.session, judgeSession) &&
+          candidate.data.binding?.role === "reviewer" &&
+          candidate.data.binding.lead === validBinding.lead,
+      );
+      if (existingBySession) return success(task.data.revision, null, existingBySession);
+      const workerCollision = task.data.workers.some((candidate) => {
+        if (isRegisteredJudge(candidate)) return false;
+        const candidateHandle = hostHandleOf(candidate.data.session);
+        return (
+          candidateHandle !== null &&
+          sameChildAsJudge(candidateHandle, judgeSession.handle, [
+            validBinding.lead,
+            candidate.data.binding?.lead,
+            hostHandleOf(candidate.data.coordinator),
+            hostHandleOf(task.data.intent.provenance.session),
+          ])
+        );
+      });
+      if (workerCollision)
+        return failure(
+          "permission_denied",
+          `session ${judgeSession.handle} is already an assigned worker on task ${taskId}, not a judge`,
+        );
+      const existingById = task.data.workers.find(
+        (candidate) => candidate.id === validBinding.workerId,
+      );
+      if (existingById) {
+        if (
+          isRegisteredJudge(existingById) &&
+          sameHostRef(existingById.data.session, judgeSession) &&
+          sameValue(existingById.data.binding, validBinding)
+        )
+          return success(task.data.revision, null, existingById);
+        return failure(
+          "permission_denied",
+          `worker ${validBinding.workerId} is an assigned worker on task ${taskId}, not a judge`,
+        );
+      }
+      const workspace = this.store.readWorkspace();
+      if (!workspace.ok) return workspace;
+      const lineage = resolveChild({
+        binding: validBinding,
+        workerId: null,
+        repo,
+        task: task.data,
+        workspaceId: workspace.data?.id ?? null,
+        actor: judgeSession.handle,
+      });
+      if (lineage.kind !== "judge")
+        return failure(
+          "permission_denied",
+          lineage.kind === "refused" ? lineage.text : "judge binding failed lineage validation",
+        );
+      const now = trustedNow(this.context);
+      const changed = this.store.mutateTask(
+        task.data.id,
+        task.data.revision,
+        (current, mutation) => {
+          const entry: Entry<Worker> = {
+            id: validBinding.workerId,
+            recordedAt: mutation.now,
+            provenance: {
+              kind: this.context.provenanceKind ?? "host_observed",
+              host,
+              session: {
+                kind: "host",
+                host,
+                handle: validBinding.lead ?? this.context.caller.actor,
+              },
+              workerId: null,
+            },
+            data: {
+              assignment: {
+                role: "reviewer",
+                objective: "independent review of the lead's task",
+                scope: current.intent.data.scope,
+                decisionIds: [],
+                requirementIds: [],
+                candidateId: null,
+                stoppingCondition: "report the verdict",
+              },
+              state: "stopped",
+              session: judgeSession,
+              ...(validBinding.lead === null
+                ? {}
+                : { coordinator: { kind: "host" as const, host, handle: validBinding.lead } }),
+              report: null,
+              binding: validBinding,
+            },
+          };
+          return success(mutation.revision, null, {
+            ...current,
+            workers: [...current.workers, entry],
+          });
+        },
+        now,
+      );
+      if (!changed.ok) return changed;
+      const registered = changed.data.workers.find(
+        (candidate) => candidate.id === validBinding.workerId,
+      );
+      return registered
+        ? success(changed.data.revision, null, registered)
+        : failure("recovery_required", "judge disappeared during registration");
+    });
+  }
+
+  /**
+   * Update host-managed operational fields on an existing worker row (state,
+   * host-captured report, scope description holds/leases, recordedAt). Never
+   * adds/removes rows and never mutates worker identity, provenance, role,
+   * scope paths/exclusions, session, coordinator, or binding.
+   */
+  updateWorker(
+    taskId: string,
+    workerId: string,
+    patch:
+      | WorkerRowPatch
+      | ((row: Entry<Worker>, task: TaskRecord, now: Utc) => WorkerRowPatch | null),
+  ): Result<Entry<Worker>> {
+    const root = this.contextRootError();
+    if (!root.ok) return root;
+    if (this.isDelegatedCaller())
+      return failure("permission_denied", "helpers cannot update worker rows");
+    return retryFilledRevisions({ task: true, workspace: false }, () => {
+      const task = this.store.readTask(taskId);
+      if (!task.ok) return task;
+      const row = task.data.workers.find((candidate) => candidate.id === workerId);
+      if (!row) return failure("not_found", "worker not found");
+      const now = trustedNow(this.context);
+      const next = typeof patch === "function" ? patch(row, task.data, now) : patch;
+      if (next === null) return success(task.data.revision, null, row);
+      const nextScope =
+        next.scopeDescription !== undefined &&
+        next.scopeDescription !== row.data.assignment.scope.description
+          ? { ...row.data.assignment.scope, description: next.scopeDescription }
+          : row.data.assignment.scope;
+      const nextAssignment =
+        nextScope === row.data.assignment.scope
+          ? row.data.assignment
+          : { ...row.data.assignment, scope: nextScope };
+      const nextState = next.state ?? row.data.state;
+      if (isRegisteredJudge(row) && nextState !== "stopped")
+        return failure(
+          "permission_denied",
+          `worker ${workerId} is a registered judge on task ${taskId} and must remain stopped`,
+        );
+      const nextReport = next.report === undefined ? row.data.report : next.report;
+      const nextRecordedAt = next.recordedAt ?? row.recordedAt;
+      if (
+        nextAssignment === row.data.assignment &&
+        nextState === row.data.state &&
+        sameValue(nextReport, row.data.report) &&
+        nextRecordedAt === row.recordedAt
+      )
+        return success(task.data.revision, null, row);
+      const updatedRow: Entry<Worker> = {
+        ...row,
+        recordedAt: nextRecordedAt,
+        data: {
+          ...row.data,
+          assignment: nextAssignment,
+          state: nextState,
+          report: nextReport,
+        },
+      };
+      const changed = this.store.mutateTask(
+        task.data.id,
+        task.data.revision,
+        (current, mutation) =>
+          success(mutation.revision, null, {
+            ...current,
+            workers: current.workers.map((candidate) =>
+              candidate.id === workerId ? updatedRow : candidate,
+            ),
+          }),
+        now,
+      );
+      if (!changed.ok) return changed;
+      const updated = changed.data.workers.find((candidate) => candidate.id === workerId);
+      return updated
+        ? success(changed.data.revision, null, updated)
+        : failure("recovery_required", "worker disappeared during update");
+    });
   }
 
   observeWorkerLifecycle(input: NativeWorkerObservation): Result<Entry<Worker>> {
