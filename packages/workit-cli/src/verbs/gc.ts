@@ -490,10 +490,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
         unblock: "workit gc --prune-recovery --yes",
       }),
     );
-  const markers = pruneMarkers(stateDir(io.env), { dryRun });
-  const requestWords = endOld(io.env, { dryRun });
   const store = new TaskStore(workspaceRootFor({ cwd: io.cwd }));
   const location = store.location();
+  const markers = pruneMarkers(stateDir(io.env), {
+    dryRun,
+    storeDir: location.ok ? location.data.dir : undefined,
+  });
+  const requestWords = endOld(io.env, { dryRun });
   const logs = location.ok ? pruneCheckLogs(location.data.dir, { dryRun }) : null;
   const captures = location.ok ? pruneCaptures(location.data.dir, { dryRun }) : null;
   const result = progressFor(io).runSync(

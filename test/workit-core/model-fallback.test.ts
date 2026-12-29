@@ -941,3 +941,107 @@ test("G marks on a provider and on its Opus models, W models show runs, T each n
   clearExhausted("anthropic/opus");
   expect(marked(new Date())).toEqual(["anthropic"]);
 });
+
+test("G a limits log past its rotate size, W one claimant writes while rotation and a second claimant run, T the claim is granted only once", async () => {
+  const file = path.join(state, LIMITS_FILE);
+  const filler = `\n${"x".repeat(1000)}`.repeat(270);
+  writeFileSync(file, filler);
+  const gate = temp("wk-claim-rotate-");
+  const childB = path.join(gate, "b.ts");
+  const childA = path.join(gate, "a.ts");
+  // Process A tries to claim the same id after rotation has been triggered.
+  writeFileSync(
+    childA,
+    `import { firstSighting } from ${JSON.stringify(STORE_MODULE)};
+process.stdout.write(JSON.stringify(firstSighting("race-claim", new Date(), ${JSON.stringify(state)})));
+`,
+  );
+  // Process B starts claiming `race-claim`, intercepts its own append to open the pre-rotation inode,
+  // triggers a rotation attempt (via markExhausted) and launches Process A, then writes to the opened fd.
+  // Without serializing claim and rotation, B's write lands in `.old` after A wins on the new live file,
+  // and both A and B return true.
+  writeFileSync(
+    childB,
+    `import fs from "node:fs";
+import { spawn } from "node:child_process";
+import { firstSighting, markExhausted } from ${JSON.stringify(STORE_MODULE)};
+const target = ${JSON.stringify(file)};
+let hooked = false;
+let rival: ReturnType<typeof spawn> | null = null;
+let rivalOut = "";
+const realAppend = fs.appendFileSync;
+fs.appendFileSync = ((p: fs.PathOrFileDescriptor, data: string | Uint8Array, opts?: fs.WriteFileOptions) => {
+  if (!hooked && String(p) === target && String(data).includes("race-claim")) {
+    hooked = true;
+    const fd = fs.openSync(target, "a");
+    try {
+      // Trigger a rotation attempt while B has the file open for append.
+      markExhausted("trigger-rot", new Date(Date.now() + 3_600_000), "limit", new Date(), ${JSON.stringify(state)});
+      rival = spawn(process.execPath, [${JSON.stringify(childA)}], {
+        env: { ...process.env, PATH: process.env.PATH ?? "" },
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+      rival.stdout?.on("data", (chunk) => { rivalOut += String(chunk); });
+      // Give the rival process time to race if not blocked by the lock.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+      fs.writeSync(fd, data);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return;
+  }
+  return realAppend(p, data, opts);
+}) as typeof fs.appendFileSync;
+const wonB = firstSighting("race-claim", new Date(), ${JSON.stringify(state)});
+const wonA = await new Promise<boolean>((resolve, reject) => {
+  if (!rival) return resolve(false);
+  rival.on("close", (code) =>
+    code === 0 ? resolve(JSON.parse(rivalOut)) : reject(new Error("rival exit " + code)),
+  );
+});
+process.stdout.write(JSON.stringify({ hooked, wonA, wonB }));
+`,
+  );
+  const run = await new Promise<{ hooked: boolean; wonA: boolean; wonB: boolean }>(
+    (resolve, reject) => {
+      const proc = spawn(process.execPath, [childB], {
+        env: { ...process.env, PATH: process.env.PATH ?? "" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      let err = "";
+      proc.stdout.on("data", (chunk) => (out += chunk));
+      proc.stderr.on("data", (chunk) => (err += chunk));
+      proc.on("close", (code) =>
+        code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`exit ${code}: ${err}`)),
+      );
+    },
+  );
+  expect(run.hooked).toBe(true);
+  expect([run.wonA, run.wonB].filter(Boolean)).toHaveLength(1);
+}, 30_000);
+
+test("G thousands of exhausted and answered lines in model-limits.jsonl, W exhaustedProviders runs, T replay is linear and accurate", () => {
+  const file = path.join(state, LIMITS_FILE);
+  const base = Date.now();
+  const lines: string[] = [];
+  for (let i = 0; i < 4000; i++) {
+    lines.push(
+      JSON.stringify({
+        kind: "exhausted",
+        id: `prov-${i % 200}`,
+        until: new Date(base + HOUR).toISOString(),
+        since: new Date(base - 60_000 + i).toISOString(),
+        reason: "usage limit",
+      }),
+    );
+  }
+  for (let i = 0; i < 199; i++) {
+    lines.push(
+      JSON.stringify({ kind: "cleared", id: `prov-${i}`, at: new Date(base).toISOString() }),
+    );
+  }
+  writeFileSync(file, `${lines.join("\n")}\n`);
+  const left = exhaustedProviders(new Date(base));
+  expect(left.map((mark) => mark.provider)).toEqual(["prov-199"]);
+});

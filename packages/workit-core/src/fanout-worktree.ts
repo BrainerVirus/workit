@@ -285,10 +285,18 @@ const UNDERWAY =
   /^(?:MERGE_HEAD|MERGE_AUTOSTASH|CHERRY_PICK_HEAD|REVERT_HEAD|BISECT_LOG|BISECT_START|rebase-merge|rebase-apply|sequencer)$/u;
 
 /** The commit a detached worktree is on when no branch, tag or remote ref holds it; else null. */
-function looseCommit(cwd: string, admin: string, row: Row): string | null {
+function looseCommit(cwd: string, admin: string): string | null {
   const head = readText(path.join(admin, "HEAD"));
-  if (!head || !/^[0-9a-f]{40,64}$/u.test(head) || head === row.head) return null;
-  const refs = gitRun(cwd, ["for-each-ref", "--count=1", "--contains", head]);
+  if (!head || !/^[0-9a-f]{40,64}$/u.test(head)) return null;
+  const refs = gitRun(cwd, [
+    "for-each-ref",
+    "--count=1",
+    "--contains",
+    head,
+    "refs/heads",
+    "refs/tags",
+    "refs/remotes",
+  ]);
   return refs.ok && refs.stdout.trim() ? null : head;
 }
 
@@ -298,12 +306,12 @@ function looseCommit(cwd: string, admin: string, row: Row): string | null {
  * no operation under way, no submodule. The tree may have been moved with
  * `mv`, which nothing here can see.
  */
-function adminHolds(cwd: string, admin: string, row: Row): string | null {
+function adminHolds(cwd: string, admin: string): string | null {
   const names = namesIn(admin);
   const underway = names.find((name) => UNDERWAY.test(name));
   if (underway) return `an operation under way (${underway})`;
   if (namesIn(path.join(admin, "modules")).length) return "submodules";
-  const loose = looseCommit(cwd, admin, row);
+  const loose = looseCommit(cwd, admin);
   if (loose) return `the commit ${loose.slice(0, 12)}, which is on no branch`;
   if (!names.includes("index")) return null;
   const staged = gitRun(cwd, [`--git-dir=${admin}`, "diff-index", "--cached", "--quiet", "HEAD"]);
@@ -382,9 +390,11 @@ function removeOurs(
       const stop = late?.() ?? null;
       if (stop !== null) return stop;
       // As bytes: a name that is not UTF-8 would not be found again.
-      for (const name of fs.readdirSync(tree, { encoding: "buffer" }))
-        if (!name.equals(Buffer.from(".git")))
-          drop(Buffer.concat([Buffer.from(tree + path.sep), name]));
+      for (const name of fs.readdirSync(tree, { encoding: "buffer" })) {
+        const raw = Buffer.isBuffer(name) ? name : Buffer.from(name);
+        if (!raw.equals(Buffer.from(".git")))
+          drop(Buffer.concat([Buffer.from(tree + path.sep), raw]));
+      }
       for (const name of inOrder(proof.admin)) drop(path.join(proof.admin, name));
       proof = proveOurs(cwd, tree, token);
       if (!proof.ok) return `${tree} is now ${proof.what}`;
@@ -509,10 +519,10 @@ function stoppedHolds(
   stopped: Stopped,
   forced: boolean,
 ): FanoutError | null {
-  const { proof, admin, row } = stopped;
+  const { proof, admin } = stopped;
   if (!proof.ok && !proof.empty) return notOurs(slice, target, proof.what);
   if (!proof.ok || isBare(target)) {
-    const holds = adminHolds(cwd, admin, row);
+    const holds = adminHolds(cwd, admin);
     return holds
       ? fanoutFail(
           "blocked",
@@ -521,7 +531,7 @@ function stoppedHolds(
         )
       : null;
   }
-  const loose = looseCommit(cwd, admin, row);
+  const loose = looseCommit(cwd, admin);
   if (loose) return looseFail(target, slice, loose);
   if (forced) return null;
   const dirty = unsaved(stopped, target);
@@ -1290,12 +1300,14 @@ function makeSliceWorktree(
         `${target} is a worktree on ${existing.branch.replace(/^refs\/heads\//u, "")}, not ${slice.branch}`,
         `release it first, or set slice ${slice.id}'s worktree to another path`,
       );
-    if (!ownedBy(cwd, plan, slice, existing))
+    const owned = ownedBy(cwd, plan, slice, existing);
+    if (!owned)
       return fanoutFail(
         "blocked",
         `${target} is a worktree that workit fanout worktree create did not make for slice ${slice.id}`,
         `once you know what it holds, remove it yourself: ${removeByHand(cwd, target)}`,
       );
+    const loose = looseCommit(cwd, owned.admin);
     excludeScratch(cwd);
     const kept = ensureScratch(scratch);
     if (kept instanceof Error) return scratchBlocked(kept);
@@ -1321,6 +1333,11 @@ function makeSliceWorktree(
           deps.notes.length
             ? "the worktree already exists; only its missing dependencies were added"
             : "the worktree already exists; nothing was changed",
+          ...(loose
+            ? [
+                `${target} is on the commit ${loose.slice(0, 12)}, which is on no branch; keep it with git -C ${target} branch ${slice.branch}`,
+              ]
+            : []),
           ...deps.notes,
         ],
       },
@@ -1915,7 +1932,7 @@ async function releaseWorktree(
   out.unpushed = unpushedCount(cwd, slice.branch);
   if (!input.force && hasSubmodules(entry.path, admin))
     return submodulesFail(entry.path, { ...out });
-  const loose = looseCommit(cwd, admin, owned.row);
+  const loose = looseCommit(cwd, admin);
   if (loose) return looseFail(entry.path, slice, loose, { ...out });
   try {
     fs.accessSync(path.dirname(entry.path), fs.constants.W_OK);

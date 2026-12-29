@@ -838,3 +838,46 @@ const branchesOf = (at: World): string[] => {
   git(at.cwd, "branch", "feature/none");
   return ["feature/none"];
 };
+
+test("Given a detached slice whose branch was deleted at its created head, When release or create runs, Then release refuses naming the loose commit and create warns about it", async () => {
+  const at = await world();
+  // Create feature/a with an unpushed commit before `create` so `create` runs in resume mode
+  // and records `row.head === commit`.
+  git(at.cwd, "checkout", "-q", "-b", "feature/a");
+  writeFileSync(path.join(at.cwd, "work.txt"), "unpushed\n");
+  git(at.cwd, "add", "work.txt");
+  git(at.cwd, "commit", "-qm", "feat: unpushed slice work");
+  const commit = git(at.cwd, "rev-parse", "HEAD");
+  git(at.cwd, "checkout", "-q", "main");
+
+  await ok(create(at));
+  git(at.wt, "checkout", "-q", "--detach", commit);
+  git(at.cwd, "branch", "-D", "feature/a");
+
+  // Releasing must refuse even though HEAD equals the created row's head.
+  const released = await release(at);
+  expect(released.code, released.text).toBe(3);
+  expect(released.json().error).toContain(`commit ${commit.slice(0, 12)}, which is on no branch`);
+  expect(existsSync(path.join(at.wt, "work.txt"))).toBe(true);
+
+  // Even an expiring trash backup ref must not mask a loose commit on no branch/tag/remote.
+  const trashRef = `refs/workit/trash/${new Date().toISOString().slice(0, 10).replaceAll("-", "")}/feature/a`;
+  git(at.cwd, "update-ref", trashRef, commit);
+  const stillRefused = await release(at);
+  expect(stillRefused.code, stillRefused.text).toBe(3);
+  expect(stillRefused.json().error).toContain(
+    `commit ${commit.slice(0, 12)}, which is on no branch`,
+  );
+
+  // Re-running create on the existing detached worktree also warns about the loose commit.
+  const recreated = await create(at);
+  expect(recreated.code, recreated.text).toBe(0);
+  expect(recreated.json().data.notes.join("\n")).toContain(
+    `commit ${commit.slice(0, 12)}, which is on no branch`,
+  );
+
+  // Once a branch holds the commit again, release succeeds.
+  git(at.wt, "branch", "feature/a", commit);
+  await ok(release(at));
+  expectReleased(at);
+});
