@@ -512,3 +512,40 @@ test("Given two items that stand in one row, When the person says --user-does, T
   }
   expect(await theirs(person)).toEqual(["d1b2c3", "d2b2c3"]);
 });
+
+test("Given a finished branch with a commit and an untouched old branch, When catch-up runs in CLI plain and --agent modes, Then only the finished branch appears under Not landed and disappears when deleted", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-catch-up-not-landed-"));
+  dirs.push(root);
+  const git = (...args: string[]) =>
+    spawnSync(
+      "git",
+      ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  git("branch", "old/abandoned");
+  git("branch", "feat/finished-work");
+  appendHookObserved(root, {
+    type: "commit.recorded",
+    actor: { host: "claude_code", session: "s-a:helper-1", agentId: "helper-1" },
+    branch: "feat/finished-work",
+    subject: "feat: finished work",
+  });
+
+  const plain = await run(root, null, []);
+  expect(plain.code).toBe(0);
+  expect(plain.out).toContain("Not landed\n  feat/finished-work\n");
+  expect(plain.out).not.toContain("old/abandoned");
+
+  const agent = await run(root, null, ["--agent"]);
+  expect(agent.code).toBe(0);
+  expect(agent.out).toContain(
+    'not landed yet, as far as Workit saw:\n  feat/finished-work "finished work"\n',
+  );
+  expect(agent.out).not.toContain("old/abandoned");
+
+  git("branch", "-D", "feat/finished-work");
+  expect((await run(root, null, [])).out).not.toContain("Not landed");
+  expect((await run(root, null, ["--agent"])).out).not.toContain("not landed yet");
+});

@@ -228,6 +228,11 @@ Next       2.4.0, then the storage work
   titles; up to five new ones get a line each. `+` marks what came after you left.
 - **Running** has the checks that hold a lease, the registered background commands
   and the helpers that did something in the last half hour, the newest first.
+- **Not landed** lists recent branches with commits or an open PR that nobody is
+  actively running on (and not already shown under **Next** as ready to merge):
+  one short line per branch with its PR number if any, capped with a count of the
+  rest. A branch leaves once it is merged, closed or deleted; old branches that no
+  session worked on lately do not appear.
 - **Trouble** has the configured checks, reviews and PR checks whose newest run failed
   at the commit the branch still ends at. A later pass, a new commit or the merge clears
   it; on the trunk also a release. A check that fails inside a running piece counts after an hour.

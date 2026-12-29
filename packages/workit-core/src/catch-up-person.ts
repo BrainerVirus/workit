@@ -344,6 +344,41 @@ const troubleLine = (item: Trouble, now: string, words: Words): string =>
 
 const MAX_NEXT = 3;
 
+/** Finished work that has not landed: not currently running, and not already listed under Next as ready to merge. */
+const notLandedOf = (state: CatchUp): CatchUp["open"] => {
+  const busy = new Set(state.running.flatMap(({ branch }) => (branch ? [branch] : [])));
+  const ready = state.next ? new Set<string>() : new Set(state.ready.map(({ branch }) => branch));
+  return state.open.filter(
+    ({ branch, pr, commits }) =>
+      !busy.has(branch) && !ready.has(branch) && (pr !== null || commits > 0),
+  );
+};
+
+const branchLine = ({ branch, pr }: CatchUp["open"][number], max: number): string => {
+  const name = cut(
+    branch
+      .replaceAll(/[\s\p{Cc}]+/gu, " ")
+      .replaceAll("<", "‹")
+      .replaceAll(">", "›")
+      .trim(),
+    max,
+  );
+  return pr === null ? name : `${name} (#${pr})`;
+};
+
+const notLandedRows = (state: CatchUp, room: Room, words: Words): string[] => {
+  const items = notLandedOf(state);
+  if (!items.length) return [];
+  return [
+    "",
+    ...capped(
+      items.map((item) => branchLine(item, Math.min(MAX_NAME, room.text))),
+      room.items,
+      words,
+    ).map((line) => `  ${line}`),
+  ];
+};
+
 const nextLines = (state: CatchUp, room: Room, words: Words): string[] => {
   if (state.next) return [plain(state.next.text, room.text)];
   const lines = state.ready.map(({ pr, title }) => words.ready(plain(title, MAX_NAME), pr));
@@ -466,6 +501,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
   part(labels.done, doneLines(state, room, words), 2);
   const running = piecesOf(state.running).map((item) => runningLine(item, state.now, words));
   part(labels.running, running.length ? capped(running, room.items, words) : [words.nothing]);
+  part(words.notLanded, notLandedRows(state, room, words));
   if (state.trouble.length)
     part(
       labels.trouble,

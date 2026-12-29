@@ -89,6 +89,8 @@ type OpenPiece = {
   /** What the forge last said of the PR's checks. */
   checks: string | null;
   worktree: string | null;
+  /** Commits or pushes recorded on this branch in the window read. */
+  commits: number;
 };
 
 /** The piece a session worked on last, by its newest step, and how it stands as far as the ledger says. */
@@ -302,15 +304,19 @@ const mergesIn = (
 /** When each branch last ended: merged, closed, or its worktree given back. */
 const endings = (rows: readonly StoredRow[]): Map<string, string> => {
   const ended = new Map<string, string>();
-  for (const row of rows)
+  const prBranches = new Map<number, string>();
+  for (const row of rows) {
+    if (row.pr !== undefined && row.branch) prBranches.set(row.pr, row.branch);
+    const branch = row.branch ?? (row.pr !== undefined ? (prBranches.get(row.pr) ?? null) : null);
     if (
-      row.branch &&
+      branch &&
       (mergedPr(row) !== null ||
         (row.type === "pr.status" && row.state === "closed") ||
         row.type === "fanout.worktree.released" ||
         row.type === "cleanup.removed")
     )
-      ended.set(row.branch, row.at);
+      ended.set(branch, row.at);
+  }
   return ended;
 };
 
@@ -481,11 +487,12 @@ const piecesIn = (
   });
 };
 
-/** The open PRs and the worktrees of `rows`; `all`, also other sessions' rows, say how each PR stands. */
+/** The open PRs, worktrees and recently committed branches of `rows`; `all`, also other sessions' rows, say how each PR stands. */
 const openIn = (
   rows: readonly StoredRow[],
   all: readonly StoredRow[],
   over: (branch: string | null, at: string) => boolean,
+  gitTips: () => Map<string, string>,
 ): Omit<OpenPiece, "title">[] => {
   const states = new Map<number, StoredRow>();
   /** The PRs that were closed or merged when last seen; such a row may name no branch. */
@@ -498,6 +505,8 @@ const openIn = (
     else if (row.type === "pr.created" || row.type === "pr.status") gone.delete(row.pr);
   }
   const open = new Map<string, Omit<OpenPiece, "title">>();
+  const refExists = (branch: string): boolean => gitTips().has(branch);
+  const hasAnyRefs = (): boolean => gitTips().size > 0;
   for (const row of rows) {
     const { branch, pr, at } = row;
     if (!branch || over(branch, at)) continue;
@@ -506,14 +515,19 @@ const openIn = (
       pr !== undefined &&
       !gone.has(pr) &&
       (row.type === "pr.created" || (row.type === "pr.status" && row.state === "open"));
-    if (!isOpen && !(dir && fs.existsSync(dir))) continue;
+    const isWorktree = Boolean(dir && fs.existsSync(dir)) && (!hasAnyRefs() || refExists(branch));
+    const isCommit =
+      !TRUNK.test(branch) && (row.type === "commit.recorded" || row.type === "push.verified");
     const known = open.get(branch);
+    if (!isOpen && !isWorktree && !(isCommit && (known !== undefined || refExists(branch))))
+      continue;
     open.delete(branch);
     open.set(branch, {
       branch,
       pr: isOpen ? pr : (known?.pr ?? null),
       checks: isOpen ? str(states.get(pr)?.checks) : (known?.checks ?? null),
-      worktree: dir ?? known?.worktree ?? null,
+      worktree: dir && fs.existsSync(dir) ? dir : (known?.worktree ?? null),
+      commits: (known?.commits ?? 0) + (isCommit ? 1 : 0),
     });
   }
   return [...open.values()].toReversed();
@@ -675,9 +689,9 @@ const build = (
     else if (row.branch !== null) byBranch.set(row.branch, [row]);
   }
   let tips: Map<string, string> | null = null;
+  const gitTips = (): Map<string, string> => (tips ??= branchTips(cwd, until));
   /** Whether `branch` still ends at `head`; one that git does not have is gone. */
-  const tipOf = (branch: string): string | undefined =>
-    (tips ??= branchTips(cwd, until)).get(branch);
+  const tipOf = (branch: string): string | undefined => gitTips().get(branch);
   const atTip = (branch: string, head: string | null): boolean =>
     head !== null && tipOf(branch) === head;
   /** A piece in words; the branch's name is the last way. */
@@ -843,7 +857,10 @@ const build = (
     ready: readyIn(read.rows, byBranch, voided, now)
       .filter(({ branch, head }) => !inHand(branch) && atTip(branch, head))
       .map(({ pr, branch }) => ({ pr, branch, title: nameOf(branch) })),
-    open: openIn(rows, read.rows, over).map((each) => ({ ...each, title: nameOf(each.branch) })),
+    open: openIn(rows, read.rows, over, gitTips).map((each) => ({
+      ...each,
+      title: nameOf(each.branch),
+    })),
     ...ordersIn(rows, ended, confirmedIn(read.notes)),
     decided: rows
       .filter((row) => row.type === "decided" && (counted(row.at) || sinceLeft(row.at)))
