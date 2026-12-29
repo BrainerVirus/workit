@@ -7,6 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { denySpoolDir, denySpoolFile } from "../../hooks/deny-spool";
+import { handoffSpoolDir } from "../../hooks/handoff-spool";
+import type { ThreadsStore } from "../threads/store";
 import {
   CODE_IDS,
   HANDOFF_REASONS,
@@ -104,9 +106,93 @@ export const repoOf = (cwd: string): { repo: string | null; branch: string | nul
 
 type Denial = { at: number; host: number; rule: number };
 type BurstDenial = Denial & { source: string };
+type SpooledHandoff = { at: number; host: number; sessionHash: string; eventHash: string };
+
+const HEX16 = /^[0-9a-f]{16}$/u;
 
 /** Age past which an abandoned `.tmp-*` file from a crashed hook writer is pruned. */
 const STALE_TMP_MS = 60_000;
+
+/**
+ * Reads immutable per-burst `<ts>-<pid>-<rand>.jsonl` hand-off spool files in
+ * sorted order without renaming or unlinking them. Each row carries its own
+ * deterministic event hash, keyed into `agent_handoffs.dedup_key` for
+ * `INSERT OR IGNORE`, and files are unlinked only after SQLite `COMMIT`.
+ */
+const readHandoffSpool = (
+  env: NodeJS.ProcessEnv,
+): { files: string[]; handoffs: SpooledHandoff[] } | null => {
+  const dir = handoffSpoolDir(env);
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const files: string[] = [];
+  const handoffs: SpooledHandoff[] = [];
+  const now = Date.now();
+  for (const name of names.toSorted()) {
+    if (name.startsWith(".tmp-")) {
+      const tmp = path.join(dir, name);
+      try {
+        if (now - fs.statSync(tmp).mtimeMs > STALE_TMP_MS) fs.rmSync(tmp, { force: true });
+      } catch {
+        // Gone or unreadable.
+      }
+      continue;
+    }
+    if (name.startsWith(".") || !name.endsWith(".jsonl")) continue;
+    const file = path.join(dir, name);
+    const text = readText(file);
+    if (text === null) continue;
+    files.push(file);
+    for (const line of text.split("\n")) {
+      const parts = line.split(" ");
+      if (parts.length !== 4) continue;
+      const at = Number(parts[0]);
+      const host = Number(parts[1]);
+      const [, , sessionHash, eventHash] = parts;
+      if (
+        Number.isSafeInteger(at) &&
+        at >= 0 &&
+        Number.isSafeInteger(host) &&
+        host >= 0 &&
+        HEX16.test(sessionHash) &&
+        HEX16.test(eventHash)
+      )
+        handoffs.push({ at, host, sessionHash, eventHash });
+    }
+  }
+  return files.length > 0 ? { files, handoffs } : null;
+};
+
+/**
+ * Drains pending `<state>/agent-handoffs/*.jsonl` files into an already-open
+ * `workit.db` store. Skips taking a write lock when no spool files exist.
+ */
+export const drainHandoffSpool = (
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv = process.env,
+): void => {
+  const pending = readHandoffSpool(env);
+  if (!pending) return;
+  store.write((db) => {
+    const key = hashKey(store);
+    for (const item of pending.handoffs)
+      db.run(
+        "INSERT OR IGNORE INTO agent_handoffs (at, host, session, dedup_key) " +
+          "VALUES ($at, $host, $session, $dedupKey)",
+        {
+          at: item.at,
+          host: item.host,
+          session: keyedHash(key, `session:${item.host}:${item.sessionHash}`),
+          dedupKey: keyedHash(key, `handoff:${item.eventHash}`),
+        },
+      );
+  });
+  unlinkBurstSpool(pending.files);
+};
 
 /**
  * Reads immutable per-burst `<ts>-<pid>-<rand>.jsonl` spool files in sorted
@@ -260,11 +346,13 @@ const returnSpool = (files: readonly string[], env: NodeJS.ProcessEnv): void => 
 /** Writes one run; never throws. Returns whether the write committed. */
 export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env): boolean => {
   let burst: ReturnType<typeof readBurstSpool> = null;
+  let handoffSpool: ReturnType<typeof readHandoffSpool> = null;
   let spool: ReturnType<typeof takeSpool> = null;
   let store: ReturnType<typeof openEventsStore> | null = null;
   try {
     store = openEventsStore({ env, busyTimeoutMs: EVENT_BUSY_TIMEOUT_MS });
     burst = readBurstSpool(env);
+    handoffSpool = readHandoffSpool(env);
     spool = takeSpool(env);
     const { repo, branch } = repoOf(path.resolve(event.cwd, event.cwdFlag ?? "."));
     const reason = event.reason;
@@ -327,8 +415,20 @@ export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env)
         );
       for (const denial of spool?.denials ?? [])
         db.run("INSERT INTO hook_denials (at, host, rule) VALUES ($at, $host, $rule)", denial);
+      for (const item of handoffSpool?.handoffs ?? [])
+        db.run(
+          "INSERT OR IGNORE INTO agent_handoffs (at, host, session, dedup_key) " +
+            "VALUES ($at, $host, $session, $dedupKey)",
+          {
+            at: item.at,
+            host: item.host,
+            session: keyedHash(key, `session:${item.host}:${item.sessionHash}`),
+            dedupKey: keyedHash(key, `handoff:${item.eventHash}`),
+          },
+        );
     });
     if (burst) unlinkBurstSpool(burst.files);
+    if (handoffSpool) unlinkBurstSpool(handoffSpool.files);
     for (const file of spool?.files ?? []) discard(file);
     return true;
   } catch {

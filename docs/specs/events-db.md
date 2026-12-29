@@ -28,20 +28,23 @@ numbers, so a later `workit stats` can compare releases.
   64-bit `INTEGER`). The key never leaves the file, so a hash cannot be matched
   against a guess elsewhere.
 
-## Schema v2
+## Schema v4
 
-v1 made the event tables; v2 added `last_failures` ([CLI state](#cli-state)).
-v2 is additive, so `compat_version` is 1: a v1 build that knows
-`compat_version` keeps recording runs in a v2 file
+v1 made the event tables; v2 added `last_failures` ([CLI state](#cli-state));
+v3 added `hook_denials.dedup_key`; v4 added `agent_handoffs` (OpenCode lead
+assistant hand-off events, #1202) and `meta.handoffs_since`.
+v2–v4 are additive, so `compat_version` is 1: a v1 build that knows
+`compat_version` keeps recording runs in a v4 file
 ([migrations](threads.md#migrations)). 2.44 predates the rule and refuses it.
 
 | Table | Columns |
 | --- | --- |
-| `meta` | `key`, `value` (`schema_version`, `compat_version`, `hash_salt`) |
+| `meta` | `key`, `value` (`schema_version`, `compat_version`, `hash_salt`, `handoffs_since`) |
 | `runs` | `id`, `at` (epoch ms the run started), `verb`, `sub`, `code`, `reason`, `handoff` (0/1), `exit`, `duration_ms` (process start to the write), `repo`, `branch` |
 | `verdicts` | `run`, `at`, `result`, `repo`, `branch` |
 | `checks` | `run`, `at`, `name`, `exit`, `duration_ms`, `cpu_ms`, `max_rss_kb`, `repo` |
-| `hook_denials` | `at`, `host`, `rule` |
+| `hook_denials` | `at`, `host`, `rule`, `dedup_key` |
+| `agent_handoffs` | `at`, `host`, `session` (keyed hash), `dedup_key` (unique keyed hash) |
 | `last_failures` | `session` (keyed hash, primary key), `at`, `verb` (text), `exit`, `text` (text) |
 
 `repo` is the hash of the checkout's git common dir (a worktree and its main
@@ -137,8 +140,24 @@ counted).
 
 Only Workit writes these files: the write gate's ledger guard denies an
 agent's edit or shell write to `<state>/workit.db*`, `<state>/hook-denials/`,
-`<state>/hook-denials/*.jsonl`, and legacy `<state>/hook-denials.spool*` (and
-to the other per-user stores, `<state>/threads.db*` and `<state>/index.db*`).
+`<state>/hook-denials/*.jsonl`, legacy `<state>/hook-denials.spool*`, and
+`<state>/agent-handoffs/` (and to the other per-user stores,
+`<state>/threads.db*` and `<state>/index.db*`).
+
+## Agent hand-offs
+
+OpenCode's `opencode.db` `part` table is never scanned (`index-db.md`), so
+OpenCode's plugin (`packages/workit-opencode/src/v2/stop.ts`) inspects each
+finished lead run's assistant text blocks with the same hand-off matcher
+Claude Code's transcript reader uses (`hooks/handoff-spool.ts`,
+`isHandoffText`) and writes one `<at> <hostId> <sessionHash> <eventHash>` line
+per matching block into an immutable per-burst `O_EXCL` file under
+`<state>/agent-handoffs/`. Neither message text nor raw session ids are
+written. Both the CLI run write and `workit stats` drain pending files into
+`agent_handoffs` via `INSERT OR IGNORE` on the keyed `dedup_key` (preventing
+double-counting across duplicate plugin instances or crashes before unlink),
+and unlink them only after SQLite `COMMIT`. Past windows are never rewritten:
+`meta.handoffs_since` records when counting began.
 
 ## CLI state
 

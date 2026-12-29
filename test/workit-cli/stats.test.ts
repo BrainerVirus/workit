@@ -4,12 +4,22 @@
 // computed by hand in the comments.
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { HANDOFF_SPOOL_DIR } from "@/packages/workit-core/src/hooks/handoff-spool";
 import { CODE_IDS, REASON_IDS } from "@/packages/workit-core/src/store/events/enums";
 import { openEventsStore } from "@/packages/workit-core/src/store/events/store";
+import { createStopControl } from "@/packages/workit-opencode/src/v2/stop";
 
 const LEDGER = path.resolve(import.meta.dir, "../fixtures/stats/ledger.jsonl");
 const WINDOW = ["--since", "2026-11-02", "--until", "2026-11-08"];
@@ -342,6 +352,155 @@ test("Given one OpenCode subagent session and its Claude Code transcript copy, a
   expect(data.sessions).toEqual({ lead: 4, subagent: 2 });
   // Weighted 770 + 1000 once, over PRs 10 and 11 of the clone and 10 of its sibling.
   expect(data.tokens).toMatchObject({ prs: 3, siblingPrs: 1, weightedPerPr: 590 });
+});
+
+test("Given an OpenCode hand-off fixture where one lead hands a command to the user (delivered twice across plugin instances), another lead writes an ordinary reply, and a subagent hands off a command, When `workit stats` runs, Then only the lead hand-off counts once alongside Claude Code and both leads enter the denominator", async () => {
+  const { root, clone, env, write, opus } = setup();
+  const t1 = Date.parse("2026-11-04T10:00:00.000Z");
+  const t2 = Date.parse("2026-11-05T10:00:00.000Z");
+  const tOld = Date.parse("2026-10-20T10:00:00.000Z");
+
+  // OpenCode opencode.db fixture: two in-window leads, one subagent, one pre-window lead.
+  const opencode = path.join(root, "opencode-handoffs");
+  mkdirSync(opencode);
+  const db = new Database(path.join(opencode, "opencode.db"));
+  try {
+    const sql = readFileSync(
+      path.resolve(import.meta.dir, "../fixtures/index-db/opencode.sql"),
+      "utf8",
+    );
+    db.exec(sql.slice(0, sql.indexOf("INSERT INTO `session_v2`")));
+    const insert = db.query(
+      `INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, tokens_input, model,
+         time_created, time_updated) VALUES (?, 'p', ?, 's', ?, ?, '{"id":"opus"}', ?, ?)`,
+    );
+    insert.run("ses_oc_handoff", null, clone, 100, t1, t2);
+    insert.run("ses_oc_clean", null, clone, 100, t2, t2);
+    insert.run("ses_oc_child", "ses_oc_handoff", clone, 50, t1, t1);
+    insert.run("ses_oc_old", null, clone, 100, tOld, tOld);
+  } finally {
+    db.close();
+  }
+  // OpenCode's Claude Code harness twin must still be skipped so it is never double-counted.
+  write("twin-handoff.jsonl", {
+    id: "twin-handoff",
+    cwd: clone,
+    at: "2026-11-04T10:00:00.000Z",
+    model: opus,
+    usage: { input: 100, output: 0, cacheRead: 0, cacheWrite: 0 },
+    text: "Please run `workit grant set personal merge=true` in your own terminal.",
+    entrypoint: "opencode",
+  });
+
+  // Drive OpenCode's real stop controller against the fixture sessions.
+  const savedState = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = env.WORKIT_STATE_DIR;
+  try {
+    const histories: Record<string, unknown[]> = {
+      ses_oc_handoff: [
+        {
+          id: "msg_oc_1",
+          type: "assistant",
+          time: { created: t1 - 500, completed: t1 },
+          content: [
+            { type: "reasoning", text: "I should tell them: please run this in your terminal." },
+            { type: "text", text: "<workit-note>please run this yourself</workit-note>" },
+            {
+              type: "text",
+              text: "Please run `workit grant set personal merge=true` in your own terminal.",
+            },
+          ],
+        },
+      ],
+      ses_oc_clean: [
+        {
+          id: "msg_oc_clean_1",
+          type: "assistant",
+          time: { created: t2 - 500, completed: t2 },
+          content: [{ type: "text", text: "All checks passed and the commit is ready." }],
+        },
+      ],
+      ses_oc_child: [
+        {
+          id: "msg_oc_child_1",
+          type: "assistant",
+          time: { created: t1 - 500, completed: t1 },
+          content: [{ type: "text", text: "Please run this command in your own terminal." }],
+        },
+      ],
+    };
+    const busyTimes: Record<string, number> = {
+      ses_oc_handoff: t1 - 1000,
+      ses_oc_clean: t2 - 1000,
+      ses_oc_child: t1 - 1000,
+    };
+    const stop = createStopControl(clone, {
+      getSession: async (sessionID) => ({
+        id: sessionID,
+        ...(sessionID === "ses_oc_child" ? { parentID: "ses_oc_handoff" } : {}),
+        directory: clone,
+        outcome: "succeeded",
+        running: false,
+        busy: busyTimes[sessionID],
+      }),
+      childRuns: async () => false,
+      messages: async (sessionID) => histories[sessionID] ?? [],
+      resume: async () => {},
+    });
+    const endEvent = (sessionID: string, seq: number, created: number) => ({
+      type: "session.execution.succeeded",
+      created,
+      durable: { seq },
+      data: { sessionID },
+    });
+    // Deliver run 1 twice (two plugin instances seeing the same event) — must count once.
+    await stop.onEvent(endEvent("ses_oc_handoff", 1, t1));
+    await stop.onEvent(endEvent("ses_oc_handoff", 1, t1));
+    // Run 2 in the same session writes an ordinary reply — must not recount run 1.
+    histories.ses_oc_handoff.push(
+      { id: "msg_oc_u2", type: "user", time: { created: t2 - 2000 }, content: [] },
+      {
+        id: "msg_oc_2",
+        type: "assistant",
+        time: { created: t2 - 500, completed: t2 },
+        content: [{ type: "text", text: "Done! Everything is green." }],
+      },
+    );
+    busyTimes.ses_oc_handoff = t2 - 1000;
+    await stop.onEvent(endEvent("ses_oc_handoff", 2, t2));
+    await stop.onEvent(endEvent("ses_oc_clean", 3, t2));
+    await stop.onEvent(endEvent("ses_oc_child", 4, t1));
+  } finally {
+    if (savedState === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = savedState;
+  }
+
+  const runEnv = { ...env, WORKIT_OPENCODE_DATA_DIR: opencode };
+  const jsonRun = await cli(root, runEnv, ["stats", ...WINDOW, "--json"]);
+  expect(jsonRun.stderr).toBe("");
+  expect(jsonRun.code).toBe(0);
+  expect(Buffer.byteLength(jsonRun.stdout)).toBeLessThan(2000);
+  const { data } = JSON.parse(jsonRun.stdout) as { data: Record<string, unknown> };
+  // Claude Code: 2 hand-offs over 3 leads. OpenCode: 1 hand-off over 2 in-window leads (since 2026-11-04).
+  expect(data.handoffs).toEqual({
+    perWeek: 3,
+    total: 3,
+    n: 5,
+    byHost: {
+      "claude-code": { total: 2, n: 3 },
+      opencode: { total: 1, n: 2, since: "2026-11-04" },
+    },
+    limit: "claude-code and opencode; codex not counted",
+  });
+  // Spool was drained into workit.db during stats.
+  const spoolDir = path.join(env.WORKIT_STATE_DIR ?? "", HANDOFF_SPOOL_DIR);
+  expect(readdirSync(spoolDir)).toEqual([]);
+
+  const human = await cli(root, runEnv, ["stats", ...WINDOW]);
+  expect(human.code).toBe(0);
+  expect(human.stdout).toContain(
+    "hand-offs per week: 3 (3 over n 5 lead sessions; Claude Code + OpenCode since 2026-11-04; Codex keeps no hand-off counter)",
+  );
 });
 
 test("Given any window, When `workit stats --json` runs, Then stdout is one envelope under 2,000 bytes", async () => {

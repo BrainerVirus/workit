@@ -18,12 +18,14 @@ beforeAll(() => {
   process.env.WORKIT_STATE_DIR = state;
   home = useConfigHome("workit-events-guard-home-");
   mkdirSync(path.join(state, "hook-denials"), { recursive: true });
+  mkdirSync(path.join(state, "agent-handoffs"), { recursive: true });
   for (const name of [
     "workit.db",
     "workit.db-wal",
     "workit.db-shm",
     "hook-denials.spool",
     path.join("hook-denials", "0001765000000001-123-abcdef.jsonl"),
+    path.join("agent-handoffs", "0001765000000001-123-abcdef.jsonl"),
   ])
     writeFileSync(path.join(state, name), "");
   mkdirSync(path.join(root, ".git", "objects"), { recursive: true });
@@ -58,6 +60,8 @@ const TARGETS = [
   "hook-denials.spool",
   "hook-denials",
   path.join("hook-denials", "0001765000000001-123-abcdef.jsonl"),
+  "agent-handoffs",
+  path.join("agent-handoffs", "0001765000000001-123-abcdef.jsonl"),
 ].map((name) => path.join(state, name));
 
 test("G the event store and the denial spool, W Claude Code Edit/Write targets them, T denied by the ledger guard", () => {

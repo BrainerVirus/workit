@@ -6,7 +6,7 @@
 // non-author verdict at the merged head, with every miss by class.
 import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
 import { listSessions, syncIndex } from "@workit-dev/core/src/store/index-db/sync";
-import { eventStats, type EventStats } from "@workit-dev/core/src/stats/events";
+import { eventStats, recordedHandoffs, type EventStats } from "@workit-dev/core/src/stats/events";
 import { computeStats, type Stats, type StatsWindow } from "@workit-dev/core/src/stats/stats";
 import {
   computeAudit,
@@ -110,9 +110,13 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
     (model) =>
       `${model.model} ${model.rate === null ? "-" : `${(model.rate * 100).toFixed(1)}%`} (${model.refusals}/${model.workitCalls}, n ${model.n})`,
   );
+  const ocSince = handoffs.byHost.opencode.since;
+  const handoffScope = ocSince
+    ? `Claude Code + OpenCode since ${ocSince}; Codex keeps no hand-off counter`
+    : "Claude Code only (workit.db unreadable); Codex keeps no hand-off counter";
   return [
     `window ${data.window.since.slice(0, 10)}..${data.window.until.slice(0, 10)} (${data.window.days} days, until exclusive): ${data.sessions.lead} lead and ${data.sessions.subagent} subagent sessions`,
-    `hand-offs per week: ${count(handoffs.perWeek)} (${handoffs.total} over n ${handoffs.n} lead sessions; Claude Code only: OpenCode and Codex keep no hand-off counter)`,
+    `hand-offs per week: ${count(handoffs.perWeek)} (${handoffs.total} over n ${handoffs.n} lead sessions; ${handoffScope})`,
     `hook denials per 1k tool calls: ${denialLine("lead", hookDenials.lead)}, ${denialLine("subagent", hookDenials.subagent)}`,
     `refusal rate by model (refusals / workit calls): ${refusals.join("; ") || "-"}`,
     `per merged PR: ${count(tokens.weightedPerPr)} weighted tokens, ${count(tokens.rawPerPr)} raw (n ${tokens.prs} PRs)` +
@@ -196,7 +200,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       host.warning ? [host.warning] : [],
     );
     for (const warning of warnings) io.stderr(`workit: warning: ${warning}\n`);
-    const stats = computeStats(listSessions(store), window);
+    const recorded = recordedHandoffs(io.env, window);
+    const stats = computeStats(listSessions(store), window, recorded);
     const workit = eventStats(io.env, window);
     const envelope = {
       ...ok({ ...stats, workit, elapsedMs: Date.now() - started }),

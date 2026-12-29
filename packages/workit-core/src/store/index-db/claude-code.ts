@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { userHome } from "../../core/workit-paths.mjs";
+import { isHandoffText } from "../../hooks/handoff-spool";
 import type { SqlDb, SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
 import { hostId, REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
@@ -101,9 +102,6 @@ const emptyDelta = (lastMessage: number | null): Delta => ({
 });
 
 const WORKIT_COMMAND = /\bworkit\b/u;
-/** The direction review's hand-off test (2026-12-07): assistant text sending a command to the person. */
-const HANDOFF =
-  /(run (this|it|the following)? ?(command )?(in|from) your (own )?(terminal|shell)|outside the agent|in your (own )?terminal|^\s*!\s*\S|type `?!|run `?!|you(?:'ll| will)? need to run|please run|can you run|run this yourself|run it yourself)/imu;
 const HOOK_DENIAL = /hook error: workit [^:\n]+:/u;
 const CODE_PATTERN =
   /\b([a-z]+(?:_[a-z]+)*_(?:denied|refused|required|mismatch|moved|failed|conflict|unsatisfied|not_bound|input))\b/gu;
@@ -211,8 +209,7 @@ const readAssistant = (
   if (!Array.isArray(message.content)) return;
   for (const block of message.content) {
     if (isBlock(block) && block.type === "text") {
-      const said = text(block.text);
-      if (!said.startsWith("<") && HANDOFF.test(said)) delta.handoffs += 1;
+      if (isHandoffText(text(block.text))) delta.handoffs += 1;
       continue;
     }
     if (!isBlock(block) || block.type !== "tool_use") continue;

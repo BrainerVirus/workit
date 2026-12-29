@@ -18,6 +18,11 @@ import {
 } from "@workit-dev/core/hooks";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
 import {
+  isHandoffText,
+  spoolHandoffs,
+  type HandoffEvent,
+} from "@workit-dev/core/src/hooks/handoff-spool";
+import {
   readSessionMarker,
   sessionMarkerFile,
   takeRunEnd,
@@ -146,6 +151,34 @@ const answersOf = (messages: readonly unknown[], busy = Number.POSITIVE_INFINITY
   });
 };
 
+/**
+ * Assistant text blocks written in the run that began at `busy` that hand a
+ * command over to the user (same detector as Claude Code's transcript reader).
+ * Each hit carries a deterministic key so two plugin instances or a replayed
+ * event count it once.
+ */
+const handoffsOf = (
+  messages: readonly unknown[],
+  busy: number | undefined,
+  order: number,
+  fallbackAt: number,
+): HandoffEvent[] => {
+  const threshold = busy ?? Number.POSITIVE_INFINITY;
+  const assistant = messages.filter((message) => record(message).type === "assistant");
+  const last = assistant.length - 1;
+  return assistant.flatMap((message, msgIndex) => {
+    const { id, time } = record(message);
+    const { created, completed } = record(time);
+    const written = typeof created === "number" ? created : 0;
+    if (msgIndex < last && written < threshold) return [];
+    const at = typeof completed === "number" ? completed : written || fallbackAt;
+    const msgKey = typeof id === "string" && id ? `msg:${id}` : `ord:${order}:${msgIndex}`;
+    return textsOf(message).flatMap((text, blockIndex) =>
+      isHandoffText(text) ? [{ at, key: `${msgKey}:${blockIndex}` }] : [],
+    );
+  });
+};
+
 /** One stop controller per plugin: `onEvent` takes the host's event stream. */
 export const createStopControl = (root: string, port: StopPort) => {
   return {
@@ -166,15 +199,20 @@ export const createStopControl = (root: string, port: StopPort) => {
           event: { kind: "stop", lastMessage, stopHookActive },
         });
         const marker = sessionMarkerFile(input(null), sessionID);
-        if (!marker) return false;
         const order = orderOf(event);
-        const last = readSessionMarker(marker).runEnd;
-        if (order <= last.order) return false;
+        const last = marker ? readSessionMarker(marker).runEnd : null;
+        if (last && order <= last.order) return false;
         const finished =
           event.type === "session.execution.succeeded" &&
           session.outcome === "succeeded" &&
           !session.running;
         const messages = finished ? await port.messages(sessionID) : [];
+        if (finished) {
+          const fallbackAt = typeof event.created === "number" ? event.created : Date.now();
+          const handoffs = handoffsOf(messages, session.busy, order, fallbackAt);
+          if (handoffs.length > 0) spoolHandoffs("opencode", sessionID, handoffs);
+        }
+        if (!marker || !last) return false;
         const lastMessage = lastAssistantText(messages);
         recordRunAsks(input(lastMessage), answersOf(messages, session.busy));
         // The run a hold started: it ends freely, however it ended. While the user
