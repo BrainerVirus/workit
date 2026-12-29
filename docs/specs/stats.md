@@ -120,7 +120,8 @@ row recorded and checks three facts of that verdict row. Each PR gets one class:
 |---|---|
 | `outside_workit` | No `pr.merged` row: merged on the forge, not by `workit pr merge` or `stack land`. |
 | `exempt` | Lane `none`: no verdict was required. Not a miss. |
-| `unknown_pre_lane` | A row from before lanes (no `lane` field) whose verdict cannot be found: it may have been lane none. Not a miss. |
+| `unknown_pre_lane` | A ledger row from before lanes (no `lane` field) whose verdict cannot be found: it may have been lane none. Not a miss. |
+| `unknown_pre_status` | Under the forge commit-status source, a merged PR from before the first `workit/verdict` status existed (with none seen before the window): predates status posting. Not a miss. |
 | `no_verdict` | No `verdictId`, or no verdict row with that id (an `--unverified` merge). |
 | `self_only` | The verdict is the author's own (`self`), lane self included. |
 | `head_mismatch` | The verdict's head is not the forge's, and neither is the `pr.merged` head: the PR merged a head the gate never read (a push after the gate). |
@@ -133,15 +134,25 @@ row recorded and checks three facts of that verdict row. Each PR gets one class:
 `perf`); `overrides` counts the override rows in the window. When the forge
 list is cut at its page cap, `truncated` is true.
 
-When the forge cannot be read (no login, no network), the audit judges the
+The local ledger is the authoritative default whenever `<git common
+dir>/workit/ledger/ledger.jsonl` exists (`source: "ledger"`). When no local
+ledger exists (a CI runner) — or when `--source statuses` is passed — the audit
+falls back to reading the forge's `workit/verdict` commit statuses on each
+merged PR head (`source: "commit-statuses"`, printed as `source: forge commit
+statuses (attestation, not ledger proof)`). `--source ledger` forces the local
+ledger.
+
+When the forge cannot be read (no login, no network), a ledger audit judges the
 ledger's own `pr.merged` rows in the window against the head each recorded,
 prints that ledger-only rate, and sets `denominator: "unknown"` with
 `forgeError`: PRs merged outside Workit cannot be seen then.
 
 `--json` is one envelope (`repo`, `window`, `audit`) that lists every miss as
-a bare PR number: 80 merged PRs with 40 misses stay under 2 KB. Run it weekly
-and before a release ([release.md](../agents/release.md#weekly-verdict-audit));
-nothing schedules it.
+a bare PR number: 80 merged PRs with 40 misses stay under 2 KB. The Monday
+release train runs a separate, non-blocking, read-only `verdict-audit` job in
+`.github/workflows/ci.yml` that writes the status-based summary to the job
+summary; run `workit stats --audit` from a checkout with the local ledger for
+the authoritative audit ([release.md](../agents/release.md#weekly-verdict-audit)).
 
 ## Not in step 0
 

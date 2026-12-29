@@ -8,7 +8,14 @@ import path from "node:path";
 import type { CliRun, ForgeRunner } from "@/packages/workit-core/src/forge/exec";
 import { createGitHubForge } from "@/packages/workit-core/src/forge/github";
 import { createGitLabForge } from "@/packages/workit-core/src/forge/gitlab";
-import { computeAudit, scanAudit } from "@/packages/workit-core/src/stats/audit";
+import type { CommitStatus } from "@/packages/workit-core/src/forge/types";
+import { parseVerdictStatus } from "@/packages/workit-core/src/forge/verdict-status";
+import {
+  computeAudit,
+  computeAuditFromStatuses,
+  formatAuditLines,
+  scanAudit,
+} from "@/packages/workit-core/src/stats/audit";
 
 const WINDOW = {
   sinceMs: Date.parse("2026-12-01T00:00:00Z"),
@@ -163,6 +170,254 @@ describe("computeAudit", () => {
     expect(
       scanAudit(path.join(os.tmpdir(), "workit-audit-missing.jsonl"), WINDOW).merged.size,
     ).toBe(0);
+  });
+});
+
+const verdictStatus = (
+  description: string,
+  state: CommitStatus["state"] = "success",
+): CommitStatus => ({
+  context: "workit/verdict",
+  state,
+  description,
+});
+
+describe("parseVerdictStatus", () => {
+  test("Given a passing workit/verdict status, When parsed, Then verdict id, kind, lane, freshness and flags are extracted", () => {
+    expect(
+      parseVerdictStatus([
+        { context: "ci/tests", state: "success", description: "passed" },
+        verdictStatus("verdict v1 kind=live result=verified lane=full fresh"),
+      ]),
+    ).toEqual({
+      verdictId: "v1",
+      kind: "live",
+      result: "verified",
+      lane: "full",
+      freshness: "fresh",
+      self: false,
+      exempt: false,
+      unverified: false,
+      unreportedOk: false,
+    });
+
+    expect(
+      parseVerdictStatus([
+        verdictStatus(
+          "verdict v2 kind=review result=verified lane=self carried self unreported-ok",
+        ),
+      ]),
+    ).toEqual({
+      verdictId: "v2",
+      kind: "review",
+      result: "verified",
+      lane: "self",
+      freshness: "carried",
+      self: true,
+      exempt: false,
+      unverified: false,
+      unreportedOk: true,
+    });
+
+    expect(parseVerdictStatus([verdictStatus("verdict none lane=none exempt")])).toMatchObject({
+      verdictId: null,
+      lane: "none",
+      exempt: true,
+      unverified: false,
+    });
+
+    expect(
+      parseVerdictStatus([verdictStatus("verdict none lane=full unverified unreported-ok")]),
+    ).toMatchObject({
+      verdictId: null,
+      lane: "full",
+      exempt: false,
+      unverified: true,
+      unreportedOk: true,
+    });
+  });
+
+  test("Given a non-success, missing, or malformed workit/verdict status, When parsed, Then it returns null", () => {
+    expect(parseVerdictStatus([])).toBeNull();
+    expect(
+      parseVerdictStatus([verdictStatus("verdict v1 kind=unit lane=full fresh", "failure")]),
+    ).toBeNull();
+    expect(parseVerdictStatus([verdictStatus("not-a-verdict")])).toBeNull();
+  });
+});
+
+describe("computeAuditFromStatuses", () => {
+  const prAt = (number: number, head: string, mergedAt: string) => ({ number, head, mergedAt });
+
+  test("Given merged PRs spanning before and after the first workit/verdict status, When audited from statuses, Then pre-status PRs are unknown_pre_status and later uncovered PRs are outside_workit", () => {
+    const bySha = new Map<string, CommitStatus[]>([
+      ["s1", []],
+      ["s2", []],
+      ["s3", [verdictStatus("verdict v3 kind=live result=verified lane=full fresh")]],
+      ["s4", []],
+      ["s5", [verdictStatus("verdict v5 kind=unit result=tests-verified lane=focused carried")]],
+      ["s6", [verdictStatus("verdict v6 kind=review result=verified lane=self fresh self")]],
+      ["s7", [verdictStatus("verdict none lane=full unverified unreported-ok")]],
+      ["s8", [verdictStatus("verdict none lane=none exempt")]],
+    ]);
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [
+          prAt(1, "s1", "2026-12-01T08:00:00Z"),
+          prAt(2, "s2", "2026-12-02T08:00:00Z"),
+          prAt(3, "s3", "2026-12-03T08:00:00Z"),
+          prAt(4, "s4", "2026-12-04T08:00:00Z"),
+          prAt(5, "s5", "2026-12-05T08:00:00Z"),
+          prAt(6, "s6", "2026-12-06T08:00:00Z"),
+          prAt(7, "s7", "2026-12-06T12:00:00Z"),
+          prAt(8, "s8", "2026-12-07T08:00:00Z"),
+        ],
+        truncated: false,
+      },
+      { bySha },
+    );
+    expect(audit.source).toBe("commit-statuses");
+    expect(audit.denominator).toBe("forge");
+    expect(audit.unknownPreStatus).toEqual([1, 2]);
+    expect(audit.exempt).toEqual([8]);
+    expect(audit.misses).toEqual({
+      outside_workit: [4],
+      no_verdict: [7],
+      self_only: [6],
+      head_mismatch: [],
+    });
+    expect(audit.covered).toEqual({ total: 2, fresh: 1, carried: 1 });
+    expect(audit.rate).toBe(0.4);
+    expect(audit.kinds).toEqual({ live: 1, unit: 1 });
+    expect(audit.overrides).toEqual({
+      "merge.unverified": 1,
+      "merge.waived": 0,
+      "merge.unreported_ok": 1,
+    });
+  });
+
+  test("Given a workit/verdict status already existed before the window, When the earliest PR in the window has no status, Then it is outside_workit rather than unknown_pre_status", () => {
+    const bySha = new Map<string, CommitStatus[]>([
+      ["s1", []],
+      ["s2", [verdictStatus("verdict v2 kind=live result=verified lane=full fresh")]],
+    ]);
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [prAt(10, "s1", "2026-12-01T08:00:00Z"), prAt(11, "s2", "2026-12-02T08:00:00Z")],
+        truncated: false,
+      },
+      { bySha, seenBeforeWindow: true },
+    );
+    expect(audit.unknownPreStatus).toEqual([]);
+    expect(audit.misses.outside_workit).toEqual([10]);
+    expect(audit.covered).toEqual({ total: 1, fresh: 1, carried: 0 });
+    expect(audit.rate).toBe(0.5);
+  });
+
+  test("Given no workit/verdict status in the window or before it, When audited from statuses, Then all merged PRs are unknown_pre_status and rate is null", () => {
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [prAt(1, "s1", "2026-12-01T08:00:00Z"), prAt(2, "s2", "2026-12-02T08:00:00Z")],
+        truncated: false,
+      },
+      { bySha: new Map() },
+    );
+    expect(audit.unknownPreStatus).toEqual([1, 2]);
+    expect(audit.misses.outside_workit).toEqual([]);
+    expect(audit.rate).toBeNull();
+  });
+
+  test("Given a status-based audit, When formatted into human lines, Then line 1 prints verdict audit: n/m merged PRs covered, names commit statuses as attestation, and lists gaps", () => {
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [
+          prAt(1, "s1", "2026-12-01T08:00:00Z"),
+          prAt(2, "s2", "2026-12-02T08:00:00Z"),
+          prAt(3, "s3", "2026-12-03T08:00:00Z"),
+        ],
+        truncated: false,
+      },
+      {
+        bySha: new Map([
+          ["s1", []],
+          ["s2", [verdictStatus("verdict v2 kind=live result=verified lane=full fresh")]],
+          ["s3", []],
+        ]),
+      },
+    );
+    const lines = formatAuditLines({
+      repo: "acme/workit",
+      window: { since: "2026-12-01T00:00:00.000Z", until: "2026-12-08T00:00:00.000Z" },
+      audit,
+    });
+    expect(lines[0]).toBe("verdict audit: 1/2 merged PRs covered");
+    expect(lines).toContain("source: forge commit statuses (attestation, not ledger proof)");
+    expect(lines).toContain("  outside_workit 1: #3");
+    expect(lines).toContain("  unknown_pre_status 1: #1");
+  });
+
+  test("Given a mid-loop commitStatuses failure after firstStatusPr, When audited from statuses, Then failed/skipped PRs are unreadable rather than false outside_workit misses", () => {
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [
+          prAt(1, "s1", "2026-12-01T08:00:00Z"),
+          prAt(2, "s2", "2026-12-02T08:00:00Z"),
+          prAt(3, "s3", "2026-12-03T08:00:00Z"),
+          prAt(4, "s4", "2026-12-04T08:00:00Z"),
+        ],
+        truncated: false,
+      },
+      {
+        bySha: new Map([
+          ["s1", [verdictStatus("verdict v1 kind=live result=verified lane=full fresh")]],
+          ["s2", []],
+        ]),
+        unreadableShas: new Set(["s3", "s4"]),
+        error: "gh: API rate limit exceeded (HTTP 403)",
+      },
+    );
+    expect(audit.denominator).toBe("forge");
+    expect(audit.covered).toEqual({ total: 1, fresh: 1, carried: 0 });
+    expect(audit.misses.outside_workit).toEqual([2]);
+    expect(audit.unknownPreStatus).toEqual([]);
+    expect(audit.unreadable).toEqual([3, 4]);
+    expect(audit.rate).toBe(0.5);
+    const lines = formatAuditLines({
+      repo: "acme/workit",
+      window: { since: "2026-12-01T00:00:00.000Z", until: "2026-12-08T00:00:00.000Z" },
+      audit,
+    });
+    expect(lines[0]).toBe("verdict audit: 1/2 merged PRs covered");
+    expect(lines).toContain("status warning: gh: API rate limit exceeded (HTTP 403)");
+    expect(lines).toContain("  unreadable 2: #3, #4");
+  });
+
+  test("Given a total commitStatuses failure or unsupported forge like GitLab, When audited from statuses, Then all PRs are unreadable, denominator is unknown, and none are classified as unknown_pre_status or outside_workit", () => {
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [prAt(1, "s1", "2026-12-01T08:00:00Z"), prAt(2, "s2", "2026-12-02T08:00:00Z")],
+        truncated: false,
+      },
+      {
+        bySha: new Map(),
+        error: "gitlab does not expose commit statuses for workit/verdict",
+      },
+    );
+    expect(audit.denominator).toBe("unknown");
+    expect(audit.rate).toBeNull();
+    expect(audit.unreadable).toEqual([1, 2]);
+    expect(audit.unknownPreStatus).toEqual([]);
+    expect(audit.misses.outside_workit).toEqual([]);
+    const lines = formatAuditLines({
+      repo: "acme/workit",
+      window: { since: "2026-12-01T00:00:00.000Z", until: "2026-12-08T00:00:00.000Z" },
+      audit,
+    });
+    expect(lines[0]).toBe("verdict audit: 0/0 merged PRs covered");
+    expect(lines[1]).toContain(
+      "denominator unknown: commit statuses could not be read (gitlab does not expose commit statuses for workit/verdict; n 2 merged on the forge)",
+    );
+    expect(lines).toContain("  unreadable 2: #1, #2");
   });
 });
 
