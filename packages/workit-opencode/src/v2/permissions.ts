@@ -17,7 +17,7 @@ import {
   isNativeWasmEnabled,
   type WasmJudgeResult,
   type WkWasm,
-} from "@workit-dev/core/src/core/wk-wasm";
+} from "@workit-dev/core/src/core/wk-wasm-optin";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import {

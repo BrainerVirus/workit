@@ -20,7 +20,7 @@ import {
   getOptInWkWasm,
   resetWkWasmCache,
   resolveWkWasmPath,
-} from "@/packages/workit-core/src/core/wk-wasm";
+} from "@/packages/workit-core/src/core/wk-wasm-optin";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 
 const repoRoot = path.resolve(import.meta.dir, "../..");
