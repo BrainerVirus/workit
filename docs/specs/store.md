@@ -1,7 +1,8 @@
 # Store: one database per user
 
 Status: schema, repository identity (#1253), `store doctor`, incremental ledger
-import with projections, `gate_dir` gate journal, and `VACUUM INTO` backups
+import with projections, indexed read-only queries & FTS5 search, check
+retention pruning, `gate_dir` gate journal, and `VACUUM INTO` backups
 (including pre-migration backups) in Rust (`crates/wk-store`, #1254). No live
 CLI verb, hook or adapter switches to it yet, so the per-clone
 [store.db](store-db.md) and the ledger stay in use until cutover.
@@ -208,4 +209,4 @@ A folder outside git is refused; how it is named here is not decided.
 
 ## Not here yet
 
-The spool, retention pruning and the views for `workit sql`.
+The spool and the views for `workit sql`.

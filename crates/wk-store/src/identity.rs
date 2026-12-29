@@ -81,6 +81,47 @@ pub fn resolve(store: &mut Store, checkout: &Path, scope: &str) -> Result<Identi
     })
 }
 
+/// Looks up the repository id of `checkout` in `db` without mutating the store
+/// or writing `clone-id`. Returns `Ok(None)` when `checkout` has not yet been
+/// imported into `db`.
+///
+/// # Errors
+/// Fails when `checkout` is not a git repository or SQLite cannot be read.
+pub fn find_repo(db: &Connection, checkout: &Path) -> Result<Option<String>, Failure> {
+    let mut seen = Checkout::read(checkout)?;
+    if seen.origin_is_unknown(db)? {
+        seen.roots = seen.root_commits();
+    }
+    let Some(machine): Option<String> = db
+        .query_row("SELECT value FROM meta WHERE key = 'machine'", [], |row| {
+            row.get(0)
+        })
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let known = match &seen.clone_id {
+        None => seen.known_folder(db, &machine)?,
+        Some(id) => match seen.known_clone(db, &machine, id)? {
+            Pointer::Unknown => None,
+            Pointer::Known(known) => Some(known),
+            Pointer::Copied => seen.known_folder(db, &machine)?,
+        },
+    };
+    let named: Option<String> = db
+        .query_row(
+            "SELECT repo FROM repo_alias WHERE kind = 'remote' AND value = ?1",
+            [&seen.origin],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let known = match known {
+        Some(known) if seen.is_still(db, &known.repo, named.as_ref())? => Some(known),
+        _ => None,
+    };
+    Ok(known.map(|k| k.repo).or(named))
+}
+
 /// What git and the folder say.
 struct Checkout {
     /// Resolved: one spelling per folder.
