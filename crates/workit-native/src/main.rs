@@ -28,6 +28,20 @@ const USAGE: &str = "usage: workit-native --version
                                         the user's store: 0 healthy, 1 a problem, 3 none yet
        workit-native store import [--repo <dir>] [--scope <name>] [--json]
                                         incrementally import a checkout or ledger file into the store
+       workit-native store repos [--json]
+                                        list repositories known to the store
+       workit-native store list [--repo <dir> | --repo-id <id>] [--branch <name>] [--type <t>] [--pr <n>] [--fanout <id>] [--head <hex>] [--all] [--limit <n>] [--json]
+                                        query indexed ledger events newest first
+       workit-native store verdicts [--repo <dir> | --repo-id <id>] [--head <hex>] [--patch-id <hex>] [--include-voided] [--limit <n>] [--json]
+                                        query projected verdicts newest first
+       workit-native store checks [--repo <dir> | --repo-id <id>] [--tree <hex>] [--head <hex>] [--name <n>] [--limit <n>] [--json]
+                                        query projected check runs newest first
+       workit-native store decisions [--repo <dir> | --repo-id <id>] [--kind decision|ruling] [--include-superseded] [--limit <n>] [--json]
+                                        query projected decisions and rulings newest first
+       workit-native store search <query> [--repo <dir> | --repo-id <id>] [--kind <k>] [--fts] [--limit <n>] [--json]
+                                        full-text search indexed decisions and rulings
+       workit-native store prune --before-days <n> [--repo <dir> | --repo-id <id>] [--dry-run] [--json]
+                                        null out old check event payloads while preserving hash chains
        workit-native store backup <dest> [--json]
                                         copy the live store via VACUUM INTO without -wal/-shm
        workit-native store journal [--json]
@@ -53,6 +67,17 @@ fn main() -> ExitCode {
         (["store", "doctor"], _) => store_doctor::run(false),
         (["store", "doctor", "--json"], _) => store_doctor::run(true),
         (["store", "import", ..], _) => store_cli::run_import(args.get(2..).unwrap_or_default()),
+        (["store", "repos", ..], _) => store_cli::run_repos(args.get(2..).unwrap_or_default()),
+        (["store", "list", ..], _) => store_cli::run_list(args.get(2..).unwrap_or_default()),
+        (["store", "verdicts", ..], _) => {
+            store_cli::run_verdicts(args.get(2..).unwrap_or_default())
+        }
+        (["store", "checks", ..], _) => store_cli::run_checks(args.get(2..).unwrap_or_default()),
+        (["store", "decisions", ..], _) => {
+            store_cli::run_decisions(args.get(2..).unwrap_or_default())
+        }
+        (["store", "search", ..], _) => store_cli::run_search(args.get(2..).unwrap_or_default()),
+        (["store", "prune", ..], _) => store_cli::run_prune(args.get(2..).unwrap_or_default()),
         (["store", "backup", ..], _) => store_cli::run_backup(args.get(2..).unwrap_or_default()),
         (["store", "journal", ..], _) => store_cli::run_journal(args.get(2..).unwrap_or_default()),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),

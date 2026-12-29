@@ -1,20 +1,38 @@
-//! CLI subcommands for `workit-native store import`, `store backup`, and
-//! `store journal` (#1254 Slice 4).
+//! CLI subcommands for `workit-native store`: `import`, `repos`, `list`,
+//! `verdicts`, `checks`, `decisions`, `search`, `prune`, `backup`, and
+//! `journal` (#1253 / #1254).
 
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
-use wk_store::Store;
+use serde_json::{Value as Json, json};
+use wk_store::identity;
 use wk_store::import::{ImportReport, SourceKind, SourceSpec, import_checkout, import_file};
 use wk_store::journal::{read_journal, resolve_target};
+use wk_store::query::{
+    CheckFilter, DecisionFilter, EventFilter, SearchFilter, VerdictFilter, decode_hex, list_checks,
+    list_decisions, list_events, list_repos, list_verdicts, preview_prune_old_checks,
+    prune_old_checks, search_store,
+};
+use wk_store::{Store, Why, open_read_only};
 
 use crate::{Failure, doctor};
 
 const BAD_USAGE: u8 = 2;
+const MISSING_STORE: u8 = 3;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 const IMPORT_USAGE: &str = "usage: workit-native store import [--repo <dir>] [--scope <name>] [--json]\n       workit-native store import --file <path> --kind ledger|mirror|sets --place <id> [--repo-id <id>] [--json]";
+const REPOS_USAGE: &str = "usage: workit-native store repos [--json]";
+const LIST_USAGE: &str = "usage: workit-native store list [--repo <dir> | --repo-id <id>] [--branch <name>] [--type <t>] [--pr <n>] [--fanout <id>] [--head <hex>] [--all] [--limit <n>] [--json]";
+const VERDICTS_USAGE: &str = "usage: workit-native store verdicts [--repo <dir> | --repo-id <id>] [--head <hex>] [--patch-id <hex>] [--include-voided] [--limit <n>] [--json]";
+const CHECKS_USAGE: &str = "usage: workit-native store checks [--repo <dir> | --repo-id <id>] [--tree <hex>] [--head <hex>] [--name <n>] [--limit <n>] [--json]";
+const DECISIONS_USAGE: &str = "usage: workit-native store decisions [--repo <dir> | --repo-id <id>] [--kind decision|ruling] [--include-superseded] [--limit <n>] [--json]";
+const SEARCH_USAGE: &str = "usage: workit-native store search <query> [--repo <dir> | --repo-id <id>] [--kind <k>] [--fts] [--limit <n>] [--json]";
+const PRUNE_USAGE: &str = "usage: workit-native store prune --before-days <n> [--repo <dir> | --repo-id <id>] [--dry-run] [--json]";
 const BACKUP_USAGE: &str = "usage: workit-native store backup <dest> [--json]";
 const JOURNAL_USAGE: &str = "usage: workit-native store journal [--json]";
 
@@ -34,6 +52,97 @@ enum ImportMode {
 struct ImportOptions {
     mode: ImportMode,
     as_json: bool,
+}
+
+#[derive(Default)]
+enum RepoSelector {
+    #[default]
+    CurrentDir,
+    Dir(PathBuf),
+    Id(String),
+}
+
+enum ReadOpen {
+    Opened {
+        path: PathBuf,
+        db: rusqlite::Connection,
+    },
+    Missing,
+}
+
+fn open_ro_or_missing(dir: &Path) -> Result<ReadOpen, Failure> {
+    let path = Store::path_in(dir);
+    match open_read_only(dir) {
+        Ok(db) => Ok(ReadOpen::Opened { path, db }),
+        Err(err) => match &err.why {
+            Why::Io(io_err) if io_err.kind() == ErrorKind::NotFound => Ok(ReadOpen::Missing),
+            _ => Err(err.into()),
+        },
+    }
+}
+
+fn print_missing_store(path: &Path, as_json: bool) -> ExitCode {
+    if as_json {
+        println!(
+            "{}",
+            json!({
+                "error": "missing",
+                "store": path.to_string_lossy(),
+                "message": "no store database yet; run `workit-native store import` first",
+            })
+        );
+    } else {
+        eprintln!(
+            "workit-native: no store database at {} (run `workit-native store import` first)",
+            path.display()
+        );
+    }
+    ExitCode::from(MISSING_STORE)
+}
+
+fn resolve_repo_selector(
+    db: &rusqlite::Connection,
+    selector: &RepoSelector,
+) -> Result<Option<String>, Failure> {
+    match selector {
+        RepoSelector::Id(id) => Ok(Some(id.clone())),
+        RepoSelector::Dir(dir) => identity::find_repo(db, dir),
+        RepoSelector::CurrentDir => identity::find_repo(db, Path::new(".")),
+    }
+}
+
+fn parse_repo_flag(
+    args: &[OsString],
+    i: &mut usize,
+    selector: &mut RepoSelector,
+    explicit: &mut bool,
+) -> Option<bool> {
+    let arg = args.get(*i)?.to_str()?;
+    match arg {
+        "--repo" => {
+            if *explicit {
+                return None;
+            }
+            *i += 1;
+            *selector = RepoSelector::Dir(PathBuf::from(args.get(*i)?));
+            *explicit = true;
+            Some(true)
+        }
+        "--repo-id" => {
+            if *explicit {
+                return None;
+            }
+            *i += 1;
+            let id = args.get(*i)?.to_str()?;
+            if id.is_empty() {
+                return None;
+            }
+            *selector = RepoSelector::Id(id.to_owned());
+            *explicit = true;
+            Some(true)
+        }
+        _ => Some(false),
+    }
 }
 
 pub fn run_import(args: &[OsString]) -> Result<ExitCode, Failure> {
@@ -123,6 +232,946 @@ pub fn run_import(args: &[OsString]) -> Result<ExitCode, Failure> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_repos(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut as_json = false;
+    for raw in args {
+        if raw == "--json" {
+            as_json = true;
+        } else {
+            eprintln!("{REPOS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        }
+    }
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let repos = list_repos(&db)?;
+    if as_json {
+        let items: Vec<Json> = repos
+            .iter()
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "name": r.name,
+                    "scope": r.scope,
+                    "createdAt": r.created_at,
+                    "goneAt": r.gone_at,
+                    "remotes": r.remotes,
+                    "activeClones": r.active_clones,
+                    "events": r.events,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "repos": items,
+            })
+        );
+    } else if repos.is_empty() {
+        println!("no repositories in store");
+    } else {
+        for r in &repos {
+            println!(
+                "{}  {}  scope={}  clones={}  events={}",
+                r.id, r.name, r.scope, r.active_clones, r.events
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_list(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut selector = RepoSelector::CurrentDir;
+    let mut explicit_repo = false;
+    let mut branch: Option<String> = None;
+    let mut event_type: Option<String> = None;
+    let mut pr: Option<i64> = None;
+    let mut fanout: Option<String> = None;
+    let mut head: Option<Vec<u8>> = None;
+    let mut include_hidden = false;
+    let mut limit: Option<usize> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(consumed) = parse_repo_flag(args, &mut i, &mut selector, &mut explicit_repo)
+        else {
+            eprintln!("{LIST_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        if consumed {
+            i += 1;
+            continue;
+        }
+        let Some(arg) = args.get(i).and_then(|v| v.to_str()) else {
+            eprintln!("{LIST_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        match arg {
+            "--json" => as_json = true,
+            "--all" => include_hidden = true,
+            "--branch" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()) else {
+                    eprintln!("{LIST_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                branch = Some(val.to_owned());
+            }
+            "--type" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()) else {
+                    eprintln!("{LIST_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                event_type = Some(val.to_owned());
+            }
+            "--pr" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<i64>().ok())
+                else {
+                    eprintln!("{LIST_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                pr = Some(val);
+            }
+            "--fanout" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()) else {
+                    eprintln!("{LIST_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                fanout = Some(val.to_owned());
+            }
+            "--head" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()).and_then(decode_hex) else {
+                    eprintln!("{LIST_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                head = Some(val);
+            }
+            "--limit" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                else {
+                    eprintln!("{LIST_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                limit = Some(val);
+            }
+            _ => {
+                eprintln!("{LIST_USAGE}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        }
+        i += 1;
+    }
+
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let Some(repo_id) = resolve_repo_selector(&db, &selector)? else {
+        if as_json {
+            println!(
+                "{}",
+                json!({ "store": path.to_string_lossy(), "repo": null, "events": [] })
+            );
+        } else {
+            println!("repository not found in store");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let events = list_events(
+        &db,
+        &EventFilter {
+            repo: &repo_id,
+            branch: branch.as_deref(),
+            event_type: event_type.as_deref(),
+            pr,
+            fanout: fanout.as_deref(),
+            head: head.as_deref(),
+            include_hidden,
+            limit,
+        },
+    )?;
+
+    if as_json {
+        let items: Vec<Json> = events
+            .iter()
+            .map(|e| {
+                let parsed: Json = e
+                    .line
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Json>(raw).ok())
+                    .unwrap_or(Json::Null);
+                json!({
+                    "seq": e.seq,
+                    "id": e.id,
+                    "repo": e.repo,
+                    "branch": e.branch,
+                    "type": e.event_type,
+                    "at": e.at,
+                    "head": e.head,
+                    "pr": e.pr,
+                    "fanout": e.fanout,
+                    "mirrored": e.mirrored,
+                    "pruned": e.pruned,
+                    "event": parsed,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "repo": repo_id,
+                "events": items,
+            })
+        );
+    } else if events.is_empty() {
+        println!("no matching events");
+    } else {
+        for e in &events {
+            let branch_label = e.branch.as_deref().unwrap_or("-");
+            let pr_label = e.pr.map_or_else(|| "-".to_owned(), |n| format!("#{n}"));
+            let pruned_tag = if e.pruned { " [pruned]" } else { "" };
+            println!(
+                "#{}  {}  {}  {}  {}{}",
+                e.seq, e.event_type, e.id, branch_label, pr_label, pruned_tag
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_verdicts(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut selector = RepoSelector::CurrentDir;
+    let mut explicit_repo = false;
+    let mut head: Option<Vec<u8>> = None;
+    let mut patch_id: Option<Vec<u8>> = None;
+    let mut include_voided = false;
+    let mut limit: Option<usize> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(consumed) = parse_repo_flag(args, &mut i, &mut selector, &mut explicit_repo)
+        else {
+            eprintln!("{VERDICTS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        if consumed {
+            i += 1;
+            continue;
+        }
+        let Some(arg) = args.get(i).and_then(|v| v.to_str()) else {
+            eprintln!("{VERDICTS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        match arg {
+            "--json" => as_json = true,
+            "--include-voided" => include_voided = true,
+            "--head" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()).and_then(decode_hex) else {
+                    eprintln!("{VERDICTS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                head = Some(val);
+            }
+            "--patch-id" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()).and_then(decode_hex) else {
+                    eprintln!("{VERDICTS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                patch_id = Some(val);
+            }
+            "--limit" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                else {
+                    eprintln!("{VERDICTS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                limit = Some(val);
+            }
+            _ => {
+                eprintln!("{VERDICTS_USAGE}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        }
+        i += 1;
+    }
+
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let Some(repo_id) = resolve_repo_selector(&db, &selector)? else {
+        if as_json {
+            println!(
+                "{}",
+                json!({ "store": path.to_string_lossy(), "repo": null, "verdicts": [] })
+            );
+        } else {
+            println!("repository not found in store");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let verdicts = list_verdicts(
+        &db,
+        &VerdictFilter {
+            repo: &repo_id,
+            head: head.as_deref(),
+            patch_id: patch_id.as_deref(),
+            include_voided,
+            limit,
+        },
+    )?;
+
+    if as_json {
+        let items: Vec<Json> = verdicts
+            .iter()
+            .map(|v| {
+                json!({
+                    "eventSeq": v.event_seq,
+                    "id": v.id,
+                    "repo": v.repo,
+                    "at": v.at,
+                    "branch": v.branch,
+                    "pr": v.pr,
+                    "head": v.head,
+                    "patchId": v.patch_id,
+                    "result": v.result,
+                    "lane": v.lane,
+                    "tier": v.tier,
+                    "model": v.model,
+                    "verifier": v.verifier,
+                    "voidedBy": v.voided_by,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "repo": repo_id,
+                "verdicts": items,
+            })
+        );
+    } else if verdicts.is_empty() {
+        println!("no matching verdicts");
+    } else {
+        for v in &verdicts {
+            let short_head = v.head.get(..12).unwrap_or(&v.head);
+            let voided = if v.voided_by.is_some() {
+                " [voided]"
+            } else {
+                ""
+            };
+            println!(
+                "{}  {}  {}  {}{}",
+                v.id,
+                v.result,
+                short_head,
+                v.lane.as_deref().unwrap_or("-"),
+                voided
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_checks(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut selector = RepoSelector::CurrentDir;
+    let mut explicit_repo = false;
+    let mut tree: Option<Vec<u8>> = None;
+    let mut head: Option<Vec<u8>> = None;
+    let mut name: Option<String> = None;
+    let mut limit: Option<usize> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(consumed) = parse_repo_flag(args, &mut i, &mut selector, &mut explicit_repo)
+        else {
+            eprintln!("{CHECKS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        if consumed {
+            i += 1;
+            continue;
+        }
+        let Some(arg) = args.get(i).and_then(|v| v.to_str()) else {
+            eprintln!("{CHECKS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        match arg {
+            "--json" => as_json = true,
+            "--tree" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()).and_then(decode_hex) else {
+                    eprintln!("{CHECKS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                tree = Some(val);
+            }
+            "--head" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()).and_then(decode_hex) else {
+                    eprintln!("{CHECKS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                head = Some(val);
+            }
+            "--name" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()) else {
+                    eprintln!("{CHECKS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                name = Some(val.to_owned());
+            }
+            "--limit" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                else {
+                    eprintln!("{CHECKS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                limit = Some(val);
+            }
+            _ => {
+                eprintln!("{CHECKS_USAGE}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        }
+        i += 1;
+    }
+
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let Some(repo_id) = resolve_repo_selector(&db, &selector)? else {
+        if as_json {
+            println!(
+                "{}",
+                json!({ "store": path.to_string_lossy(), "repo": null, "checks": [] })
+            );
+        } else {
+            println!("repository not found in store");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let checks = list_checks(
+        &db,
+        &CheckFilter {
+            repo: &repo_id,
+            tree: tree.as_deref(),
+            head: head.as_deref(),
+            name: name.as_deref(),
+            limit,
+        },
+    )?;
+
+    if as_json {
+        let items: Vec<Json> = checks
+            .iter()
+            .map(|c| {
+                json!({
+                    "eventSeq": c.event_seq,
+                    "id": c.id,
+                    "repo": c.repo,
+                    "at": c.at,
+                    "branch": c.branch,
+                    "head": c.head,
+                    "tree": c.tree,
+                    "name": c.name,
+                    "exit": c.exit,
+                    "durationMs": c.duration_ms,
+                    "logDigest": c.log_digest,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "repo": repo_id,
+                "checks": items,
+            })
+        );
+    } else if checks.is_empty() {
+        println!("no matching check runs");
+    } else {
+        for c in &checks {
+            let exit_label = c
+                .exit
+                .map_or_else(|| "-".to_owned(), |code| format!("exit={code}"));
+            let dur_label = c
+                .duration_ms
+                .map_or_else(|| "-".to_owned(), |ms| format!("{ms}ms"));
+            println!("{}  {}  {}  {}", c.id, c.name, exit_label, dur_label);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_decisions(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut selector = RepoSelector::CurrentDir;
+    let mut explicit_repo = false;
+    let mut kind: Option<String> = None;
+    let mut include_superseded = false;
+    let mut limit: Option<usize> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(consumed) = parse_repo_flag(args, &mut i, &mut selector, &mut explicit_repo)
+        else {
+            eprintln!("{DECISIONS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        if consumed {
+            i += 1;
+            continue;
+        }
+        let Some(arg) = args.get(i).and_then(|v| v.to_str()) else {
+            eprintln!("{DECISIONS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        match arg {
+            "--json" => as_json = true,
+            "--include-superseded" => include_superseded = true,
+            "--kind" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .filter(|s| matches!(*s, "decision" | "ruling"))
+                else {
+                    eprintln!("{DECISIONS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                kind = Some(val.to_owned());
+            }
+            "--limit" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                else {
+                    eprintln!("{DECISIONS_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                limit = Some(val);
+            }
+            _ => {
+                eprintln!("{DECISIONS_USAGE}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        }
+        i += 1;
+    }
+
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let Some(repo_id) = resolve_repo_selector(&db, &selector)? else {
+        if as_json {
+            println!(
+                "{}",
+                json!({ "store": path.to_string_lossy(), "repo": null, "decisions": [] })
+            );
+        } else {
+            println!("repository not found in store");
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let decisions = list_decisions(
+        &db,
+        &DecisionFilter {
+            repo: &repo_id,
+            kind: kind.as_deref(),
+            include_superseded,
+            limit,
+        },
+    )?;
+
+    if as_json {
+        let items: Vec<Json> = decisions
+            .iter()
+            .map(|d| {
+                json!({
+                    "eventSeq": d.event_seq,
+                    "id": d.id,
+                    "repo": d.repo,
+                    "at": d.at,
+                    "branch": d.branch,
+                    "thread": d.thread,
+                    "kind": d.kind,
+                    "text": d.text,
+                    "supersededBy": d.superseded_by,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "repo": repo_id,
+                "decisions": items,
+            })
+        );
+    } else if decisions.is_empty() {
+        println!("no matching decisions");
+    } else {
+        for d in &decisions {
+            let sup = if d.superseded_by.is_some() {
+                " [superseded]"
+            } else {
+                ""
+            };
+            println!("{}  [{}]{}  {}", d.id, d.kind, sup, d.text);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_search(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut query: Option<String> = None;
+    let mut selector = RepoSelector::CurrentDir;
+    let mut explicit_repo = false;
+    let mut kind: Option<String> = None;
+    let mut raw_fts = false;
+    let mut limit: Option<usize> = None;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(consumed) = parse_repo_flag(args, &mut i, &mut selector, &mut explicit_repo)
+        else {
+            eprintln!("{SEARCH_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        if consumed {
+            i += 1;
+            continue;
+        }
+        let Some(arg) = args.get(i).and_then(|v| v.to_str()) else {
+            eprintln!("{SEARCH_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        match arg {
+            "--json" => as_json = true,
+            "--fts" => raw_fts = true,
+            "--kind" => {
+                i += 1;
+                let Some(val) = args.get(i).and_then(|v| v.to_str()) else {
+                    eprintln!("{SEARCH_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                kind = Some(val.to_owned());
+            }
+            "--limit" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .filter(|&n| n > 0)
+                else {
+                    eprintln!("{SEARCH_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                limit = Some(val);
+            }
+            other if !other.starts_with('-') && query.is_none() => {
+                query = Some(other.to_owned());
+            }
+            _ => {
+                eprintln!("{SEARCH_USAGE}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        }
+        i += 1;
+    }
+
+    let Some(query) = query else {
+        eprintln!("{SEARCH_USAGE}");
+        return Ok(ExitCode::from(BAD_USAGE));
+    };
+
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let repo_filter = if explicit_repo {
+        let Some(repo_id) = resolve_repo_selector(&db, &selector)? else {
+            if as_json {
+                println!(
+                    "{}",
+                    json!({ "store": path.to_string_lossy(), "query": query, "repo": null, "hits": [] })
+                );
+            } else {
+                println!("repository not found in store");
+            }
+            return Ok(ExitCode::SUCCESS);
+        };
+        Some(repo_id)
+    } else {
+        None
+    };
+
+    let hits = search_store(
+        &db,
+        &SearchFilter {
+            query: &query,
+            repo: repo_filter.as_deref(),
+            kind: kind.as_deref(),
+            raw_fts,
+            limit,
+        },
+    )?;
+
+    if as_json {
+        let items: Vec<Json> = hits
+            .iter()
+            .map(|h| {
+                json!({
+                    "repo": h.repo,
+                    "thread": h.thread,
+                    "kind": h.kind,
+                    "ref": h.reference,
+                    "score": h.score,
+                    "text": h.text,
+                    "eventId": h.event_id,
+                    "at": h.at,
+                    "supersededBy": h.superseded_by,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "query": query,
+                "repo": repo_filter,
+                "hits": items,
+            })
+        );
+    } else if hits.is_empty() {
+        println!("no search hits");
+    } else {
+        for h in &hits {
+            let label = h.event_id.as_deref().unwrap_or(&h.reference);
+            let body = h.text.as_deref().unwrap_or("");
+            println!("{label}  [{}]  {body}", h.kind);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub fn run_prune(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut before_days: Option<u64> = None;
+    let mut selector = RepoSelector::CurrentDir;
+    let mut explicit_repo = false;
+    let mut dry_run = false;
+    let mut as_json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let Some(consumed) = parse_repo_flag(args, &mut i, &mut selector, &mut explicit_repo)
+        else {
+            eprintln!("{PRUNE_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        if consumed {
+            i += 1;
+            continue;
+        }
+        let Some(arg) = args.get(i).and_then(|v| v.to_str()) else {
+            eprintln!("{PRUNE_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        };
+        match arg {
+            "--json" => as_json = true,
+            "--dry-run" => dry_run = true,
+            "--before-days" => {
+                i += 1;
+                let Some(val) = args
+                    .get(i)
+                    .and_then(|v| v.to_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+                else {
+                    eprintln!("{PRUNE_USAGE}");
+                    return Ok(ExitCode::from(BAD_USAGE));
+                };
+                before_days = Some(val);
+            }
+            _ => {
+                eprintln!("{PRUNE_USAGE}");
+                return Ok(ExitCode::from(BAD_USAGE));
+            }
+        }
+        i += 1;
+    }
+
+    let Some(days) = before_days else {
+        eprintln!("{PRUNE_USAGE}");
+        return Ok(ExitCode::from(BAD_USAGE));
+    };
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    let offset_ms = i64::try_from(days)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(DAY_MS);
+    let cutoff_ms = now_ms.saturating_sub(offset_ms);
+
+    let dir = doctor::store_dir()?;
+    if dry_run {
+        let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
+            return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+        };
+        let repo_filter = if explicit_repo {
+            let Some(id) = resolve_repo_selector(&db, &selector)? else {
+                if as_json {
+                    println!(
+                        "{}",
+                        json!({
+                            "store": path.to_string_lossy(),
+                            "repo": null,
+                            "dryRun": true,
+                            "beforeDays": days,
+                            "cutoffMs": cutoff_ms,
+                            "matchedRows": 0,
+                            "bytesReclaimed": 0,
+                        })
+                    );
+                } else {
+                    println!("repository not found in store");
+                }
+                return Ok(ExitCode::SUCCESS);
+            };
+            Some(id)
+        } else {
+            None
+        };
+        let report = preview_prune_old_checks(&db, repo_filter.as_deref(), cutoff_ms)?;
+        print_prune_report(
+            &path,
+            repo_filter.as_deref(),
+            days,
+            cutoff_ms,
+            report,
+            as_json,
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut store = Store::open(&dir)?;
+    let repo_filter = if explicit_repo {
+        let Some(id) = resolve_repo_selector(store.connection(), &selector)? else {
+            if as_json {
+                println!(
+                    "{}",
+                    json!({
+                        "store": store.path().to_string_lossy(),
+                        "repo": null,
+                        "dryRun": false,
+                        "beforeDays": days,
+                        "cutoffMs": cutoff_ms,
+                        "matchedRows": 0,
+                        "bytesReclaimed": 0,
+                    })
+                );
+            } else {
+                println!("repository not found in store");
+            }
+            return Ok(ExitCode::SUCCESS);
+        };
+        Some(id)
+    } else {
+        None
+    };
+    let report = prune_old_checks(&mut store, repo_filter.as_deref(), cutoff_ms, false)?;
+    print_prune_report(
+        store.path(),
+        repo_filter.as_deref(),
+        days,
+        cutoff_ms,
+        report,
+        as_json,
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn print_prune_report(
+    path: &Path,
+    repo: Option<&str>,
+    days: u64,
+    cutoff_ms: i64,
+    report: wk_store::query::PruneReport,
+    as_json: bool,
+) {
+    if as_json {
+        println!(
+            "{}",
+            json!({
+                "store": path.to_string_lossy(),
+                "repo": repo,
+                "dryRun": report.dry_run,
+                "beforeDays": days,
+                "cutoffMs": cutoff_ms,
+                "matchedRows": report.matched_rows,
+                "bytesReclaimed": report.bytes_reclaimed,
+            })
+        );
+    } else if report.dry_run {
+        println!(
+            "dry-run      {} check row(s) ({} bytes) older than {} day(s)",
+            report.matched_rows, report.bytes_reclaimed, days
+        );
+    } else {
+        println!(
+            "pruned       {} check row(s) ({} bytes) older than {} day(s)",
+            report.matched_rows, report.bytes_reclaimed, days
+        );
+    }
 }
 
 pub fn run_backup(args: &[OsString]) -> Result<ExitCode, Failure> {

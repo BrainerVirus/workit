@@ -12,6 +12,7 @@ pub mod import;
 pub mod inspect;
 pub mod journal;
 mod open;
+pub mod query;
 pub mod schema;
 
 pub use error::{StoreError, Why};
