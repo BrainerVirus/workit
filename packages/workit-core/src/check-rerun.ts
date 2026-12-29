@@ -31,7 +31,15 @@ const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 /** Package-manager flags that run a script somewhere else than here. */
 const ELSEWHERE = /^(?:-w|-C|-F|-r|--(?:workspaces?|prefix|dir|cwd|filter|recursive))(?:=|$)/u;
 /** Flags that take no value, so the word after one is a target. */
-const SWITCHES = new Set(["--test", "--ci", "--run", "--silent", "--verbose", "--isolate"]);
+const SWITCHES = new Set([
+  "--test",
+  "--ci",
+  "--run",
+  "--silent",
+  "--verbose",
+  "--isolate",
+  "--no-cov",
+]);
 for (const flag of ["--runInBand", "-i", "--runTestsByPath", "-q", "-v", "-s"]) SWITCHES.add(flag);
 /** Stands for an unquoted glob, which only a shell would expand. */
 const GLOB = "\0glob";
@@ -52,6 +60,112 @@ const readText = (file: string): string => {
     return "";
   }
 };
+
+/** Tokens from an INI/TOML `addopts` setting (single-line, TOML array, or indented INI continuation). */
+function pytestAddopts(text: string, format: "ini" | "toml"): string[] {
+  const lines = text.split(/\r?\n/u);
+  let inSection = false;
+  const collected: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const raw = lines[index];
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("#") || (format === "ini" && trimmed.startsWith(";")))
+      continue;
+    const section = /^\[([^\]]+)\]/u.exec(trimmed);
+    if (section) {
+      const name = section[1].trim();
+      inSection =
+        format === "toml"
+          ? name === "tool.pytest.ini_options"
+          : name === "pytest" || name === "tool:pytest";
+      continue;
+    }
+    if (!inSection) continue;
+    const match = /^addopts\s*=\s*(.*)$/u.exec(trimmed);
+    if (!match) continue;
+    let value = match[1].trim();
+    if (format === "toml") {
+      if (value.startsWith("[")) {
+        while (!value.includes("]") && index + 1 < lines.length) {
+          index += 1;
+          value += ` ${lines[index].replace(/#.*$/u, "").trim()}`;
+        }
+        for (const item of value.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)'/gu))
+          collected.push(...(item[1] ?? item[2] ?? "").split(/\s+/u));
+      } else if (value.startsWith('"""') || value.startsWith("'''")) {
+        const quote = value.slice(0, 3);
+        let body = value.slice(3);
+        while (!body.includes(quote) && index + 1 < lines.length) {
+          index += 1;
+          body += ` ${lines[index]}`;
+        }
+        body = body.slice(0, body.indexOf(quote) >= 0 ? body.indexOf(quote) : body.length);
+        const words = splitCommand(body);
+        collected.push(...(words instanceof Error ? body.split(/\s+/u) : words));
+      } else {
+        const stripped = value.replace(/\s+#.*$/u, "").trim();
+        const unquoted =
+          (stripped.startsWith('"') && stripped.endsWith('"')) ||
+          (stripped.startsWith("'") && stripped.endsWith("'"))
+            ? stripped.slice(1, -1)
+            : stripped;
+        const words = splitCommand(unquoted);
+        collected.push(...(words instanceof Error ? unquoted.split(/\s+/u) : words));
+      }
+    } else {
+      const parts = [value.replace(/\s+#.*$/u, "")];
+      while (index + 1 < lines.length && /^[ \t]+\S/u.test(lines[index + 1])) {
+        index += 1;
+        parts.push(lines[index].replace(/\s+#.*$/u, "").trim());
+      }
+      const joined = parts.join(" ");
+      const words = splitCommand(joined);
+      collected.push(...(words instanceof Error ? joined.split(/\s+/u) : words));
+    }
+  }
+  return collected.filter(Boolean);
+}
+
+const PYTEST_CONFIGS: ReadonlyArray<readonly [string, "ini" | "toml"]> = [
+  ["pytest.ini", "ini"],
+  [".pytest.ini", "ini"],
+  ["pyproject.toml", "toml"],
+  ["tox.ini", "ini"],
+  ["setup.cfg", "ini"],
+];
+
+/** True when pytest's config `addopts` (or PYTEST_ADDOPTS) enables coverage or file reports. */
+function pytestConfigUnsafe(cwd: string, argv: readonly string[]): boolean {
+  const noCov = argv.includes("--no-cov");
+  const isUnsafe = (word: string) =>
+    UNSAFE.test(word) && !(noCov && /^--cov(?:=|-|$)/iu.test(word));
+  const envOpts = process.env.PYTEST_ADDOPTS ?? "";
+  if (envOpts.trim()) {
+    const words = splitCommand(envOpts);
+    if ((words instanceof Error ? envOpts.split(/\s+/u) : words).some(isUnsafe)) return true;
+  }
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    for (const [name, format] of PYTEST_CONFIGS) {
+      const text = readText(path.join(dir, name));
+      if (!text) continue;
+      const opts = pytestAddopts(text, format);
+      if (opts.some(isUnsafe)) return true;
+    }
+    if (fs.existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
+  }
+  return false;
+}
+
+/** Bun under CI=true refuses new snapshots yet still writes a header-only `.snap` file. */
+const BUN_HEADER_ONLY_SNAP = /^\/\/ Bun Snapshot v1[^\n]*(?:\r?\n)*$/u;
+
+function bunSnapPaths(cwd: string, files: readonly string[]): Array<{ dir: string; file: string }> {
+  return files.map((file) => {
+    const abs = path.resolve(cwd, file);
+    const dir = path.join(path.dirname(abs), "__snapshots__");
+    return { dir, file: path.join(dir, `${path.basename(abs)}.snap`) };
+  });
+}
 
 function scriptsOf(cwd: string): Record<string, unknown> {
   try {
@@ -182,6 +296,8 @@ export function rerunCommand(
     /^\s*(?:coverage\s*=\s*true|junit\s*=)/mu.test(readText(path.join(cwd, "bunfig.toml")))
   )
     return null;
+  // pytest addopts can enable --cov or report files without any CLI flag.
+  if (runner === "pytest" && pytestConfigUnsafe(cwd, leaf.argv)) return null;
   const head = leaf.argv.slice(0, leaf.tail);
   const command = [
     ...head,
@@ -231,7 +347,30 @@ export async function rerunFailures(
   const { files, runner } = report;
   const command = rerunCommand(options.argv, options.cwd, runner, files);
   if (!command) return null;
-  const run = await options.run(command, files, Math.max(MIN_RERUN_MS, first.durationMs));
+  const missingSnaps =
+    runner === "bun"
+      ? bunSnapPaths(options.cwd, files)
+          .filter(({ file }) => !fs.existsSync(file))
+          .map(({ dir, file }) => ({ dir, file, dirExisted: fs.existsSync(dir) }))
+      : [];
+  let run: CheckRun | null;
+  try {
+    run = await options.run(command, files, Math.max(MIN_RERUN_MS, first.durationMs));
+  } finally {
+    for (const snap of missingSnaps) {
+      if (!fs.existsSync(snap.file)) continue;
+      if (BUN_HEADER_ONLY_SNAP.test(readText(snap.file))) {
+        fs.rmSync(snap.file, { force: true });
+        if (!snap.dirExisted) {
+          try {
+            fs.rmdirSync(snap.dir);
+          } catch {
+            // Non-empty directory: leave other files alone.
+          }
+        }
+      }
+    }
+  }
   if (!run) return null;
   if (run.timedOut || run.signal || run.spawnError) return { files, flaky: [], failed: [], run };
   if (run.exitCode === 0) return { files, flaky: files, failed: [], run };

@@ -37,10 +37,12 @@ import {
   type LinkedIssue,
 } from "@workit-dev/core/src/forge/issue-link";
 import {
+  closePullRequest,
   editPullRequest,
   listThreads,
   readyPullRequest,
   replyToThread,
+  type CloseOutcome,
   type EditOutcome,
   type ReadyOutcome,
   type ReplyOutcome,
@@ -551,8 +553,12 @@ export function shortenTitle(title: string, max: number): string {
   const header = title.split("\n", 1)[0] ?? "";
   if (header.length <= max) return header;
   const cut = header.slice(0, max + 1);
+  const colon = header.indexOf(": ");
+  const minSpace = colon >= 0 ? colon + 2 : 0;
   const space = cut.lastIndexOf(" ");
-  return (space > max / 2 ? cut.slice(0, space) : header.slice(0, max)).replace(/[\s,;:.-]+$/u, "");
+  const atWord = space > minSpace ? cut.slice(0, space).replace(/[\s,;:.-]+$/u, "") : "";
+  if (atWord.length > minSpace) return atWord;
+  return header.slice(0, max).replace(/[\s,;:.-]+$/u, "");
 }
 
 /** `workit pr <sub> <argv>` with `--<flag>` set to `value`, quoted for a POSIX shell. */
@@ -583,12 +589,14 @@ const READY_USAGE =
   "workit pr ready [<n> | --pr <n>] [--undo] [--others-pr --reason <why>] [--json]";
 const EDIT_USAGE =
   "workit pr edit [<n> | --pr <n>] [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>] [--json]";
+const CLOSE_USAGE =
+  "workit pr close [<n> | --pr <n>] [--comment <text> | --comment-file <f|->] [--others-pr --reason <why>] [--json]";
 const THREADS_USAGE = "workit pr threads [<n> | --pr <n>] [--json]";
 const REPLY_USAGE =
   "workit pr reply [<n> | --pr <n>] --thread <id> [--body-file <f|->] [--resolve] [--json]";
 const TEMPLATE_USAGE = "workit pr template [--json]";
 const USAGE =
-  "workit pr status|create|template|merge|land|ready|edit|threads|reply ... (workit help pr)";
+  "workit pr status|create|template|merge|land|ready|edit|close|threads|reply ... (workit help pr)";
 
 /**
  * The flags of a verb that acts on one PR, where a bare `<n>` means `--pr <n>`
@@ -2237,6 +2245,43 @@ async function reply(argv: string[], io: Io): Promise<number> {
   ]);
 }
 
+async function close(argv: string[], io: Io): Promise<number> {
+  const flags = parsePrFlags(argv, {
+    comment: "value",
+    "comment-file": "value",
+    "others-pr": "boolean",
+    reason: "value",
+  });
+  if (typeof flags === "string") return usage(io, flags, CLOSE_USAGE);
+  const picked = selector(flags);
+  if (typeof picked === "string") return usage(io, picked, CLOSE_USAGE);
+  const { pr } = picked;
+  const othersPr = othersPrFlag(flags);
+  if (typeof othersPr === "string") return usage(io, othersPr, CLOSE_USAGE);
+  if (flags.values.comment !== undefined && flags.values["comment-file"] !== undefined)
+    return usage(io, "pass --comment or --comment-file, not both", CLOSE_USAGE);
+  let comment = flags.values.comment;
+  if (flags.values["comment-file"] !== undefined) {
+    const read = readBodyFile(io, flags.values["comment-file"]);
+    if (typeof read === "string") return usage(io, read, CLOSE_USAGE);
+    comment = read.body;
+  }
+  const connected = connect(io);
+  if (!connected.ok) return forgeFail(io, connected);
+  const result = closePullRequest(io.cwd, connected.data, {
+    pr,
+    ...(comment !== undefined ? { comment } : {}),
+    othersPr,
+  });
+  if (!result.ok)
+    return result.code === "invalid_input"
+      ? usage(io, result.error, CLOSE_USAGE)
+      : forgeFail(io, result);
+  const kind = connected.data.forge.kind;
+  return emit(io, ok(result.data), (data: CloseOutcome) => [
+    `${prLabel(kind, data.number)} ${data.changed ? "is now closed" : "was already closed"}${data.commented ? " (comment posted)" : ""}: ${data.title}  ${data.url}`,
+  ]);
+}
 const SUBCOMMANDS = [
   "status",
   "create",
@@ -2245,6 +2290,7 @@ const SUBCOMMANDS = [
   "land",
   "ready",
   "edit",
+  "close",
   "threads",
   "reply",
 ];
@@ -2258,6 +2304,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (sub === "land") return land(rest, io, { squashHeader: squashHeaderCheck(io.cwd) });
   if (sub === "ready") return ready(rest, io);
   if (sub === "edit") return edit(rest, io);
+  if (sub === "close") return close(rest, io);
   if (sub === "threads") return threads(rest, io);
   if (sub === "reply") return reply(rest, io);
   if (!sub || sub.startsWith("-")) return usage(io, "missing pr subcommand", USAGE);

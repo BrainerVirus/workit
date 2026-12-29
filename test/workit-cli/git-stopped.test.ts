@@ -82,3 +82,25 @@ test("Given a git that never answers, When doctor runs, Then one row says so and
   expect(checks.length).toBeGreaterThan(5);
   expect(git.calls.length).toBeLessThanOrEqual(1);
 });
+
+test("Given WORKIT_WORKSPACE_NAME is set and git hangs during checkout probing, When workit git push runs, Then it exits 5 saying git did not answer instead of could not tell what checkout or grant_required", async () => {
+  const cwd = root();
+  hangGit();
+  let out = "";
+  let err = "";
+  const code = await main(["git", "push"], {
+    cwd,
+    env: {
+      ...process.env,
+      PATH: process.env.PATH ?? "",
+      WORKIT_WORKSPACE_NAME: "acme",
+    },
+    stdout: (text) => void (out += text),
+    stderr: (text) => void (err += text),
+  });
+  expect(code).toBe(5);
+  expect(err).toContain("git did not answer in time");
+  expect(err).not.toContain("could not tell what checkout");
+  expect(err).not.toContain("grant_required");
+  expect(out).toBe("");
+});

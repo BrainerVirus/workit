@@ -741,6 +741,13 @@ export const VERBS: readonly VerbEntry[] = [
           "Change the title, body, labels, reviewers or base (the default target or the stack parent)",
       },
       {
+        name: "close",
+        usage:
+          "workit pr close [<n> | --pr <n>] [--comment <text> | --comment-file <f|->] [--others-pr --reason <why>]",
+        summary:
+          "Close an open PR/MR without merging (optionally commenting first); verified after",
+      },
+      {
         name: "threads",
         usage: "workit pr threads [<n> | --pr <n>]",
         summary: "List unresolved review threads with their ids",

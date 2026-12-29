@@ -1,6 +1,14 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -178,5 +186,77 @@ posix(
     expect(switched.stdout).toContain("v24.9.0");
     expect(switched.stderr).toContain("running on Node 24.9.0: .node-version pins 24");
     expect(checkRows(root).at(-1)).toMatchObject({ node: { active: "22.23.4", ran: "24.9.0" } });
+  },
+);
+
+posix(
+  "Given a check that switches to another branch and switches back while running, When it finishes, Then HEAD reflog movement marks modifiedWorktree and dirty so it is not clean evidence",
+  async () => {
+    const { root } = setup([], {
+      bounce: ["sh", "-c", "git switch -q main && git switch -q feature/x"],
+    });
+    const checked = await run(root, ["check", "bounce"]);
+    expect(checked.code).toBe(0);
+    expect(checked.stderr).toContain("HEAD moved while check bounce ran");
+    expect(checked.stderr).toContain("not evidence for the current tree");
+    expect(checkRows(root).at(-1)).toMatchObject({
+      result: "passed",
+      modifiedWorktree: true,
+      dirty: true,
+    });
+  },
+);
+
+posix(
+  "Given a flaky rerun whose worktree changed during the run, When the check ends, Then stderr does not print contradicting Do-not-rerun advice",
+  async () => {
+    const { root } = setup([], { test: [BUN, "test"] });
+    const counter = path.join(temp("wk-flaky-out-"), "dirty-runs");
+    writeFileSync(
+      path.join(root, "flaky.test.ts"),
+      `import { expect, test } from "bun:test";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+test("flaky", () => {
+  appendFileSync(${JSON.stringify(counter)}, "1\\n");
+  const count = readFileSync(${JSON.stringify(counter)}, "utf8").trim().split("\\n").length;
+  writeFileSync("generated.tmp", "run " + count + "\\n");
+  if (count === 1) throw new Error("broke on run 1");
+  expect(count).toBe(2);
+});
+`,
+    );
+    git(root, "add", "flaky.test.ts");
+    git(root, "commit", "-qm", "flaky writes file");
+    const checked = await run(root, ["check", "test"]);
+    expect(checked.code).toBe(1);
+    expect(checked.stderr).toContain("the worktree changed while check test ran");
+    expect(checked.stderr).toContain("does not prove it is flaky");
+    expect(checked.stderr).not.toContain("Do not rerun the suite");
+  },
+);
+
+posix(
+  "Given a failing Bun snapshot test with no snapshot file yet, When the CI=true rerun runs, Then no header-only snapshot file is left behind",
+  async () => {
+    const { root } = setup([], { test: [BUN, "test"] });
+    const counter = path.join(temp("wk-flaky-out-"), "snap-runs");
+    writeFileSync(
+      path.join(root, "flaky.test.ts"),
+      `import { expect, test } from "bun:test";
+import { appendFileSync, readFileSync } from "node:fs";
+test("snap", () => {
+  appendFileSync(${JSON.stringify(counter)}, "1\\n");
+  const count = readFileSync(${JSON.stringify(counter)}, "utf8").trim().split("\\n").length;
+  if (count === 1) throw new Error("failed before snapshot");
+  expect({ ok: true }).toMatchSnapshot();
+});
+`,
+    );
+    git(root, "add", "flaky.test.ts");
+    git(root, "commit", "-qm", "snapshot test");
+    const checked = await run(root, ["check", "test"]);
+    expect(checked.code).toBe(1);
+    expect(existsSync(path.join(root, "__snapshots__", "flaky.test.ts.snap"))).toBe(false);
+    expect(existsSync(path.join(root, "__snapshots__"))).toBe(false);
   },
 );

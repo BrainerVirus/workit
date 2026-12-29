@@ -1386,11 +1386,14 @@ export async function mergePullRequest(
   } else if (!covered && check.head !== head) {
     // No local branch: the check read a tracking ref, which a fetch moves.
     const tracked = check.head !== null && resolveRef(cwd, `refs/heads/${branch}`) === null;
+    const protectedBranch = isProtectedTarget(cwd, branch);
     return refuse(
       `head_mismatch: the verdict check reads ${tracked ? `origin/${branch} (no local branch)` : branch} at ${check.head?.slice(0, 12) ?? "(missing)"} but ${label} is at ${head.slice(0, 12)}`,
-      tracked
-        ? `git fetch origin ${branch}  # then workit pr merge${prFlag} again`
-        : `git fetch && git switch ${branch} && git merge --ff-only @{u}  # then re-verify that head`,
+      protectedBranch
+        ? `do not merge a fork PR into local ${branch} (a protected branch); check out ${label} detached or on a topic branch instead of updating local ${branch}`
+        : tracked
+          ? `git fetch origin ${branch}  # then workit pr merge${prFlag} again`
+          : `git fetch && git switch ${branch} && git merge --ff-only @{u}  # then re-verify that head`,
       { reason: "head_mismatch", verdict: summary },
     );
   } else if (!covered && check.accepted.reasons.includes("ledger_tampered"))
@@ -1543,11 +1546,14 @@ export async function mergePullRequest(
   if (!freshCovered && !bypass) {
     if (freshCheck.head !== head) {
       const tracked = freshCheck.head !== null && resolveRef(cwd, `refs/heads/${branch}`) === null;
+      const protectedBranch = isProtectedTarget(cwd, branch);
       return refuse(
         `head_mismatch: the verdict check reads ${tracked ? `origin/${branch} (no local branch)` : branch} at ${freshCheck.head?.slice(0, 12) ?? "(missing)"} but ${label} is at ${head.slice(0, 12)}`,
-        tracked
-          ? `git fetch origin ${branch}  # then workit pr merge${prFlag} again`
-          : `git fetch && git switch ${branch} && git merge --ff-only @{u}  # then re-verify that head`,
+        protectedBranch
+          ? `do not merge a fork PR into local ${branch} (a protected branch); check out ${label} detached or on a topic branch instead of updating local ${branch}`
+          : tracked
+            ? `git fetch origin ${branch}  # then workit pr merge${prFlag} again`
+            : `git fetch && git switch ${branch} && git merge --ff-only @{u}  # then re-verify that head`,
         { reason: "head_mismatch", verdict: freshSummary },
       );
     }

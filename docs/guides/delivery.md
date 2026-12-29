@@ -581,6 +581,7 @@ workit pr template [--json]            # the PR template to fill (the repo's, el
 workit pr status [--pr <n> | --branch <b>] [--log-lines 60] [--json]   # checks, failing log tails, threads, behind-base, verdict, next, the command for it, babysit step
 workit pr ready [--undo] [--others-pr --reason <why>]   # mark the draft ready (or back to draft)
 workit pr edit [--title <t>] [--body-file <f|->] [--add-label <l>]… [--remove-label <l>]… [--add-reviewer <login>]… [--base <b>] [--others-pr --reason <why>]
+workit pr close [<n> | --pr <n>] [--comment <text> | --comment-file <f|->] [--others-pr --reason <why>]   # close an open PR/MR without merging
 workit pr threads                      # unresolved review threads, one line each with its id
 workit pr reply --thread <id> [--body-file <f|->] [--resolve]
 workit ci wait [--pr <n> | --branch <b> | --ref <b> | --tag <t>] [--head <sha>] [--timeout 20m] [--interval 30s]   # exit 0 green, 1 red, 3 conflicts/closed/another head, 4 still pending or another wait in flight
@@ -669,8 +670,9 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   (`echo body | workit pr edit --body-file -`).
 - `pr status` prints the command that clears `next` on a `do:` line
   (`nextHint` in `--json`), e.g. `workit pr ready --pr 12` for a draft.
-- `pr ready`, `pr edit` and `pr reply` need the `pr` grant and an open PR.
-  `pr ready` and `pr edit` on a PR another author opened (its author is not
+- `pr ready`, `pr edit`, `pr close` and `pr reply` need the `pr` grant and an open PR
+  (`pr close` is idempotent on an already closed PR and refuses a merged one).
+  `pr ready`, `pr edit` and `pr close` on a PR another author opened (its author is not
   the forge login) are refused with `others_pr`, as `pr merge` refuses it;
   pass `--others-pr --reason "<why>"` only when the user asks you to change
   that PR. A PR whose author or login cannot be read is refused as

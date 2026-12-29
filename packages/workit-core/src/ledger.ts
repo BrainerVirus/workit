@@ -2811,19 +2811,30 @@ export function commitLine(cwd: string, sha: string): { subject: string; at: num
 /** Whether a result passes, so the verdict must name its commit (`--head`): a failure is for the tip whatever it names. */
 export const passes = (result: string): boolean => PASSING.has(result);
 
-/** `head_moved`: a pass on `was`, which `tip` has left; a verdict row is always for the tip. */
+/** `head_moved`: a pass on `was`, which `tip` has left (or is behind); a verdict row is always for the tip. */
 function headMoved(
   cwd: string,
   branch: string,
   was: string,
   tip: string,
   files: readonly string[] = [],
+  behind = false,
 ): LedgerError {
-  const size = git(cwd, ["diff", "--shortstat", was, tip, "--"]) ?? "no file changed";
+  const size =
+    git(cwd, ["diff", "--shortstat", ...(behind ? [tip, was] : [was, tip]), "--"]) ??
+    "no file changed";
   const [read, now] = [was.slice(0, 12), tip.slice(0, 12)];
   const changed = files.length
     ? files
-    : (git(cwd, ["diff", "--name-only", was, tip, "--"]) ?? "").split("\n").filter(Boolean);
+    : (git(cwd, ["diff", "--name-only", ...(behind ? [tip, was] : [was, tip]), "--"]) ?? "")
+        .split("\n")
+        .filter(Boolean);
+  if (behind)
+    return err(
+      "blocked",
+      `head_moved: local ${branch} is at ${now}, behind the judged ${read}; ${size}${changed.length ? ` (${listPaths(changed)})` : ""}`,
+      `update ${branch} to ${read} (git switch ${branch} && git merge --ff-only ${read}), then record again with --head ${read}`,
+    );
   return err(
     "blocked",
     `head_moved: ${read} is not the tip of ${branch}; since then: ${size}${changed.length ? ` (${listPaths(changed)})` : ""}`,
@@ -2859,6 +2870,7 @@ export function namedHead(
   if (baseSha && within(sha, baseSha)) return null;
   const [was, now] = [sha.slice(0, 12), tip.slice(0, 12)];
   const older = within(sha, tip);
+  const behind = within(tip, sha);
   const drift = baseSha
     ? verdictDrift(cwd, { from: sha, to: tip, fromBase: baseSha, toBase: baseSha, kind: "review" })
     : null;
@@ -2870,7 +2882,7 @@ export function namedHead(
   if (!same && !older && !wasOn(cwd, branch, sha)) return null;
   if (!passes(input.result))
     return { ok: true, head: tip, note: `recorded for the tip ${now}; you read ${was}` };
-  if (!same) return headMoved(cwd, branch, sha, tip, drift?.files ?? []);
+  if (!same) return headMoved(cwd, branch, sha, tip, drift?.files ?? [], behind);
   return {
     ok: true,
     head: tip,
@@ -2878,10 +2890,11 @@ export function namedHead(
   };
 }
 
-/** Whether `sha` was once on `branch`: a reflog of it, or a ledger row, names it. */
+/** Whether `sha` was once on `branch`: a reflog of it, its remote tracking ref, or a ledger row names it. */
 const wasOn = (cwd: string, branch: string, sha: string): boolean => {
   const recorded = branchRecorded(cwd, branch, sha);
   if (recorded.ok && recorded.value) return true;
+  if (resolveCommit(cwd, `refs/remotes/origin/${branch}`) === sha) return true;
   return [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].some((ref) =>
     (git(cwd, ["log", "-g", "--format=%H", ref, "--"]) ?? "").split("\n").includes(sha),
   );

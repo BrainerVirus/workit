@@ -20,6 +20,7 @@ import type { ResolvedForge } from "./resolve";
 import {
   failure,
   success,
+  type ForgeErrorCode,
   type ForgeResult,
   type ForgeThread,
   type PrEdit,
@@ -40,7 +41,7 @@ export type OthersPr = { reason: string } | null;
 function othersPrGate(
   resolved: ResolvedForge,
   meta: PrMeta,
-  verb: "ready" | "edit",
+  verb: "ready" | "edit" | "close",
   pr: number | null,
   othersPr: OthersPr,
 ): ForgeResult<void> {
@@ -241,6 +242,78 @@ export function editPullRequest(
     title: after.data.title,
     base: after.data.base,
     changed,
+  });
+}
+
+export type CloseOutcome = {
+  number: number;
+  url: string;
+  title: string;
+  state: "closed";
+  changed: boolean;
+  commented: boolean;
+};
+
+/** Close an open PR/MR (optionally posting a comment first), verified afterwards. */
+export function closePullRequest(
+  cwd: string,
+  resolved: ResolvedForge,
+  input: { pr: number | null; comment?: string; othersPr?: OthersPr },
+): ForgeResult<CloseOutcome> {
+  if (input.comment !== undefined && !input.comment.trim())
+    return failure("invalid_input", "--comment must not be empty");
+  const grant = requireGrant(cwd, "pr", { target: baseTarget(resolved) });
+  if (!grant.allowed) return failure("blocked", grant.error, grant.unblock);
+  const number = selectPr(cwd, resolved, { pr: input.pr });
+  if (!number.ok) return number;
+  const meta = resolved.forge.prMeta(number.data);
+  if (!meta.ok) return meta;
+  if (meta.data.state === "merged")
+    return failure(
+      "blocked",
+      `merged: ${label(resolved, meta.data.number)} is already merged`,
+      `workit pr status --pr ${meta.data.number}`,
+    );
+  const mine = othersPrGate(resolved, meta.data, "close", input.pr, input.othersPr ?? null);
+  if (!mine.ok) return mine;
+  if (meta.data.state === "closed")
+    return success({
+      number: meta.data.number,
+      url: meta.data.url,
+      title: meta.data.title,
+      state: "closed",
+      changed: false,
+      commented: false,
+    });
+  const commented = input.comment !== undefined;
+  if (input.comment !== undefined) {
+    const posted = resolved.forge.commentPr(meta.data.number, input.comment);
+    if (!posted.ok) return posted;
+  }
+  const stillOpen = (code: ForgeErrorCode, error: string): ForgeResult<CloseOutcome> =>
+    commented
+      ? failure(
+          code,
+          `${error}; the comment was already posted and ${label(resolved, meta.data.number)} is still open`,
+          `workit pr close --pr ${meta.data.number}  # no --comment: it is already posted; or workit pr status --pr ${meta.data.number}`,
+        )
+      : failure(code, error, `workit pr status --pr ${meta.data.number}`);
+  const closed = resolved.forge.closePr(meta.data.number);
+  if (!closed.ok) return commented ? stillOpen(closed.code, closed.error) : closed;
+  const after = resolved.forge.prMeta(meta.data.number);
+  if (!after.ok) return after;
+  if (after.data.state !== "closed")
+    return stillOpen(
+      "failed",
+      `close_unverified: the forge accepted the close but ${label(resolved, meta.data.number)} still reads ${after.data.state}`,
+    );
+  return success({
+    number: after.data.number,
+    url: after.data.url,
+    title: after.data.title,
+    state: "closed",
+    changed: true,
+    commented,
   });
 }
 

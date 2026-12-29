@@ -95,7 +95,10 @@ async function writeUnlessSent(
 ): Promise<OnceOutcome> {
   // Asked before the read: a write that lands during it is one the read can miss.
   const other = claim ? null : readPending(pendingFile(marker));
-  const waiting = other && stillSending(other.entry);
+  const sibling = claim?.contentHash
+    ? inFlightPending(issueId, where, claim.contentHash, marker)
+    : null;
+  const waiting = (other && stillSending(other.entry)) || sibling;
   const before = await markerPresent(issueId, marker, where, backend);
   if (before === true) return { status: "already_done" };
   if (waiting) return notPosted(waiting);
@@ -192,6 +195,24 @@ export type Wanted =
   | { where: "comments"; text: string }
   | { where: "workItems"; text: string; minutes: number; date: string };
 
+/** Content fingerprint shared across verbs (e.g. `note` and `update`) for the same YouTrack write. */
+export const wantedContentHash = (wanted: Wanted): string =>
+  sha256(
+    wanted.where === "comments"
+      ? {
+          where: "comments",
+          text: wanted.text.trim(),
+          baseUrl: youTrackBaseUrl() ?? "ytrack:default",
+        }
+      : {
+          where: "workItems",
+          text: wanted.text.trim(),
+          minutes: wanted.minutes,
+          date: wanted.date,
+          baseUrl: youTrackBaseUrl() ?? "ytrack:default",
+        },
+  );
+
 const DAY = /^\d{4}-\d{2}-\d{2}$/u;
 
 /**
@@ -256,6 +277,8 @@ export type PendingWrite = {
   where: MarkerWhere;
   marker: string;
   at: string;
+  /** Content fingerprint so another verb (`update` after `note`) sees the same write in flight. */
+  contentHash?: string;
   /** The process sending it; null once it ended without an answer (at `at`). Absent on older records. */
   owner?: MetadataLock | null;
 };
@@ -282,9 +305,39 @@ type Claim = {
   nonce: string;
   /** The unsettled record of the same write that this one replaced. */
   earlier: PendingWrite | null;
+  contentHash?: string;
   sent: boolean;
 };
 const claimed = new Map<string, Claim>();
+
+/**
+ * Whether another in-flight or recently unknown pending write targets the same
+ * issue, target (`comments`/`workItems`) and content (e.g. `note` followed by
+ * `update` with the same markdown). Returns the wait reason, or null.
+ */
+export function inFlightPending(
+  issueId: string,
+  where: MarkerWhere,
+  contentHash: string,
+  excludeMarker?: string,
+): string | null {
+  let names: string[];
+  try {
+    names = readdirSync(pendingDir()).filter((name) => name.endsWith(".json"));
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    const entry = readPending(path.join(pendingDir(), name))?.entry;
+    if (!entry) continue;
+    if (excludeMarker !== undefined && entry.marker === excludeMarker) continue;
+    if (entry.issueId !== issueId || entry.where !== where) continue;
+    if (entry.contentHash !== contentHash) continue;
+    const waiting = stillSending(entry);
+    if (waiting) return waiting;
+  }
+  return null;
+}
 
 /** Why the write may still land, and how long to wait; null once its absence proves it did not. */
 const stillSending = ({ owner, at }: PendingWrite): string | null => {
@@ -344,7 +397,12 @@ export const rememberPending = (write: Omit<PendingWrite, "at" | "owner">): void
     if (earlier && stillSending(earlier)) return true;
     const owner = ownerRecord();
     writePending({ ...write, at: new Date().toISOString(), owner });
-    claimed.set(write.marker, { nonce: owner.nonce, earlier, sent: false });
+    claimed.set(write.marker, {
+      nonce: owner.nonce,
+      earlier,
+      ...(write.contentHash ? { contentHash: write.contentHash } : {}),
+      sent: false,
+    });
     return true;
   });
   if (!noted) throw new Error(`${file}.lock is held by another workit call; nothing was posted`);

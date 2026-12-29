@@ -262,7 +262,8 @@ export const youTrackWritesPolicy = (cwd: string): YouTrackWritesPolicy => {
       hosts: a === null ? b : b === null ? a : a.filter((host) => youTrackHostAllowed(b, host)),
       baseUrl: typeof base === "string" && base.trim() ? base.trim() : null,
     };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return ASK;
   }
 };
@@ -317,7 +318,8 @@ export const externalReposPolicy = (
       workspace,
       sealed: true,
     };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { repos: [], configured: [], workspace: null, sealed: false };
   }
 };
@@ -354,7 +356,8 @@ export const additiveRiskPathsPolicy = (cwd: string): AdditiveRiskPathsPolicy =>
       workspace = folder?.name ?? null;
       sealed = checkSeal(dir).state === "valid";
     }
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     // unreadable: none configured
   }
   return { paths: sealedAdditiveRiskPaths(cwd), configured, workspace, sealed };
@@ -370,7 +373,8 @@ export const sealedAdditiveRiskPaths = (cwd: string): string[] => {
     const name = process.env.WORKIT_WORKSPACE_NAME?.trim();
     const named = name ? additiveRiskPathsOf(resolveWorkspaceFrom(cwd, dir, name)) : own;
     return own.filter((glob) => named.includes(glob));
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return [];
   }
 };
@@ -744,6 +748,7 @@ function capAt(
     if (where instanceof Error) throw where;
     folder = autonomyOf(typeof where === "string" ? source.resolve(where) : where.entry);
   } catch (error) {
+    unlessStopped(error);
     // Its entries tie (the only resolver error once `named` resolved), or git
     // did not answer (`where`): nothing granted.
     none = (error as Error).message;
@@ -823,7 +828,8 @@ function accountAuthority(
   let sealed: Autonomy | null = autonomyOf(null);
   try {
     if (seal.sealed) sealed = resolveWith(sealedSource(seal.sealed), cwd, world, target);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     sealed = null;
   }
   return stricter(current, sealed, sealNote(seal)!, SEAL_UNBLOCK);
@@ -1156,7 +1162,8 @@ export function remoteFindings(
   let own: WorkspaceConfig | null = null;
   try {
     own = dir === null ? null : resolveWorkspaceFrom(cwd, dir);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { warnings: [], notes: [] };
   }
   // Doctor says when no glob covers this checkout and its origin picked the entry (#1018).

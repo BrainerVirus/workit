@@ -419,7 +419,7 @@ async function endAtStop(io: Io, run: (io: Io) => Promise<number>): Promise<numb
 
 /** The subcommands that send text out (or write it where it goes out later): outgoing.ts reads it first. */
 const POSTS_TEXT: Record<string, ReadonlySet<string> | string> = {
-  pr: new Set(["create", "edit", "reply", "merge"]),
+  pr: new Set(["create", "edit", "close", "reply", "merge"]),
   issue: new Set(["create", "comment", "close"]),
   youtrack: new Set(["create", "note", "time", "meeting", "update"]),
   git: new Set(["commit", "merge", "push"]),
@@ -456,7 +456,7 @@ function returnTo(dir: string): void {
 const GRANT_GATED: Record<string, ReadonlySet<string>> = {
   git: new Set(["push"]),
   release: new Set(["start", "finish", "publish"]),
-  pr: new Set(["create", "merge", "land", "ready", "edit"]),
+  pr: new Set(["create", "merge", "land", "ready", "edit", "close"]),
   stack: new Set(["sync", "restack", "land"]),
   ci: new Set(["rerun"]),
 };
