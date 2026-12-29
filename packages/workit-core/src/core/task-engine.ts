@@ -14,6 +14,7 @@ import {
   type Entry,
   type Evidence,
   type Finding,
+  type MergedPrProof,
   provenanceSchema,
   type Ref,
   type Result,
@@ -74,6 +75,7 @@ import {
   evaluateEvidence,
   verifyDecisionContentAtRoot,
 } from "./task-evaluation";
+import { mergedPrProofForFinding, staleCheckReason } from "./finding-pr";
 
 export type { OperationContext } from "./task-view";
 
@@ -1143,10 +1145,25 @@ export class WorkitCore {
         `finding resolution references an unknown decision: ${unknown.join(", ")}`,
       );
     const evidenceIds: string[] = [];
+    let mergedPr: MergedPrProof | undefined;
     if (input.disposition === "fixed") {
-      const check = this.passingCheck(task.data, finding);
-      if (!check.ok) return check;
-      evidenceIds.push(check.data);
+      const prProof = mergedPrProofForFinding(
+        this.store.root,
+        finding,
+        input.pr !== undefined ? { pr: input.pr } : {},
+      );
+      if (prProof) {
+        mergedPr = prProof;
+      } else if (input.pr !== undefined) {
+        return failure(
+          "permission_denied",
+          `PR #${input.pr} is not recorded as merged after this finding or is not linked to it: merge the PR first, or run \`workit check <name>\` on the fixed tree`,
+        );
+      } else {
+        const check = this.passingCheck(task.data, finding, input.reason);
+        if (!check.ok) return check;
+        evidenceIds.push(check.data);
+      }
     }
     const changed = this.store.mutateTask(
       task.data.id,
@@ -1171,6 +1188,7 @@ export class WorkitCore {
                   reason: input.reason,
                   evidenceIds,
                   decisionIds: decisionIds.data,
+                  ...(mergedPr ? { mergedPr } : {}),
                 },
               };
         const updated = { ...existing, data };
@@ -1202,22 +1220,33 @@ export class WorkitCore {
   }
 
   /** The newest check that passed after `finding` was recorded and still holds on this tree. */
-  private passingCheck(task: TaskRecord, finding: Entry<Finding>): Result<string> {
+  private passingCheck(
+    task: TaskRecord,
+    finding: Entry<Finding>,
+    reasonText: string,
+  ): Result<string> {
     const current = captureCandidate(this.store.root, task.intent.data.scope, environment());
     if (!current.ok) return current;
     const statuses = evaluateEvidence(task, current.data, treeFreshness(this.store.root));
-    const found = task.evidence.findLast(
-      (entry, index) =>
-        statuses[index].status === "passed" &&
-        (entry.data.kind === "check" || entry.data.kind === "review") &&
-        entry.recordedAt >= finding.recordedAt,
+    let stale: string | null = null;
+    for (let index = task.evidence.length - 1; index >= 0; index -= 1) {
+      const entry = task.evidence[index];
+      if (
+        statuses[index].status !== "passed" ||
+        (entry.data.kind !== "check" && entry.data.kind !== "review") ||
+        entry.recordedAt < finding.recordedAt
+      )
+        continue;
+      const checkHead = entry.data.observation?.head ?? current.data.head;
+      const older = staleCheckReason(this.store.root, finding, checkHead, reasonText);
+      if (!older) return success(null, null, entry.id);
+      stale ??= older;
+    }
+    return failure(
+      "permission_denied",
+      stale ??
+        "a fixed finding needs a check that passed after it was recorded and is current on this tree: run `workit check <name>`, then resolve it again",
     );
-    return found
-      ? success(null, null, found.id)
-      : failure(
-          "permission_denied",
-          "a fixed finding needs a check that passed after it was recorded and is current on this tree: run `workit check <name>`, then resolve it again",
-        );
   }
 
   worker(request: unknown): Result<Entry<Worker>> {

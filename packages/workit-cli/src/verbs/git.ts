@@ -10,6 +10,7 @@
 //   workit git push --release <main|develop|v-tag>…  (repeatable)
 //   workit git rebase [<base> | --onto <base>]  (git-rebase.ts)
 //   workit git merge [<base>] | --continue | --abort  (git-merge.ts)
+//   workit git sync [<remote>]  (git-sync.ts)
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
@@ -56,6 +57,7 @@ import {
 } from "./forge-common";
 import { rebase } from "./git-rebase";
 import { merge } from "./git-merge";
+import { sync } from "./git-sync";
 import { hold } from "./git-hold";
 import { liveHold } from "@workit-dev/core/src/ledger-queries";
 import { unlessStopped } from "@workit-dev/core/src/git/run";
@@ -71,7 +73,7 @@ const PUSH_USAGE =
 const REBASE_USAGE = "workit git rebase [<base> | --onto <base>] [--json]";
 const HOLD_USAGE = 'workit git hold --why "<the user\'s words>" | --clear [--json]';
 const USAGE =
-  "workit git branch|commit|stage|unstage|push|rebase|merge|hold|trailers ... (workit help git)";
+  "workit git branch|commit|stage|unstage|push|rebase|merge|sync|hold|trailers ... (workit help git)";
 
 const short = (sha: string | null): string => (sha ? sha.slice(0, 12) : "(none)");
 
@@ -751,6 +753,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (sub === "push") return push(rest, io);
   if (sub === "rebase") return rebaseCommand(rest, io);
   if (sub === "merge") return merge(rest, io);
+  if (sub === "sync") return sync(rest, io);
   if (sub === "hold") return holdCommand(rest, io);
   if (sub === "trailers") return trailers(rest, io);
   return usage(

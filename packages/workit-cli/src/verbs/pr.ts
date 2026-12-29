@@ -20,6 +20,7 @@ import {
   workitAt,
 } from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
+import type { ClosableFinding } from "@workit-dev/core/src/core/finding-pr";
 import { endpointMismatch, resolveAutonomy } from "@workit-dev/core/src/autonomy";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -2000,6 +2001,17 @@ async function merge(argv: string[], io: Io): Promise<number> {
               : null;
           },
         });
+  // #1428: offer to close open findings that name the merged PR or whose verdict lists them as gone.
+  let closableFindings: ClosableFinding[] = [];
+  try {
+    const { closableFindingsForMergedPr } = await import("@workit-dev/core/src/core/finding-pr");
+    closableFindings = closableFindingsForMergedPr(io.cwd, {
+      pr: result.data.number,
+      verdictId: result.data.verdict.verdictId,
+    });
+  } catch {
+    // Best effort: the merge already stands.
+  }
   // #1133: best effort; the merge stands, so a missed status only warns.
   const verdictStatus = result.data.verdictStatus;
   const statusWarning =
@@ -2009,7 +2021,12 @@ async function merge(argv: string[], io: Io): Promise<number> {
   return emit(
     io,
     {
-      ...ok({ ...result.data, waived: gated.forge.waived, localCleanup: cleanup }),
+      ...ok({
+        ...result.data,
+        waived: gated.forge.waived,
+        localCleanup: cleanup,
+        ...(closableFindings.length ? { closableFindings } : {}),
+      }),
       ...(statusWarning ? { warnings: [statusWarning] } : {}),
     },
     (data) => [
@@ -2042,6 +2059,15 @@ async function merge(argv: string[], io: Io): Promise<number> {
             ]
           : []),
       ...(data.localCleanup ? cleanupLines(data.localCleanup, data.branch) : []),
+      ...(closableFindings.length
+        ? [
+            `open findings linked to ${prLabel(connected.data.forge.kind, data.number)} (close with):`,
+            ...closableFindings.flatMap((finding) => [
+              `  ${finding.id.slice(0, 8)}${finding.branch ? ` [${finding.branch}]` : ""} (${finding.matchedBy === "verdict" ? "listed in verdict" : `names #${data.number}`}): ${finding.claim}`,
+              `    ${finding.command}`,
+            ]),
+          ]
+        : []),
       ...(statusWarning ? [statusWarning] : []),
       ...("error" in data.recorded ? [`ledger: not recorded (${data.recorded.error})`] : []),
       ...("error" in data.confirmed && !("error" in data.recorded)

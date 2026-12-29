@@ -109,7 +109,12 @@ type Run = GitStepRun;
 export const git = (
   cwd: string,
   args: string[],
-  options: { timeoutMs?: number; env?: NodeJS.ProcessEnv; input?: string } = {},
+  options: {
+    timeoutMs?: number;
+    env?: NodeJS.ProcessEnv;
+    input?: string;
+    mayCrash?: boolean;
+  } = {},
 ): Run =>
   gitStep(cwd, args, {
     ...options,
@@ -802,24 +807,29 @@ function withTrailers(cwd: string, message: string, trailers: readonly string[])
 }
 
 /** Short names (`main`, `develop`) of the refs that contain `sha`, local or remote. */
-function branchesContaining(cwd: string, sha: string): Set<string> {
-  const run = git(cwd, [
-    "for-each-ref",
-    "--format=%(refname)",
-    "--contains",
-    sha,
-    "refs/heads",
-    "refs/remotes",
-  ]);
+function branchesContaining(
+  cwd: string,
+  sha: string,
+): { ok: true; names: Set<string> } | { ok: false; error: string } {
+  const run = git(
+    cwd,
+    ["for-each-ref", "--format=%(refname)", "--contains", sha, "refs/heads", "refs/remotes"],
+    { mayCrash: true },
+  );
+  if (!run.ok)
+    return {
+      ok: false,
+      error: `git for-each-ref failed while checking whether ${sha.slice(0, 12)} is on a shared branch (${gitError(run)}); the repository may be damaged — run \`git fsck\``,
+    };
   const names = new Set<string>();
-  for (const ref of run.ok ? run.stdout.split("\n") : []) {
+  for (const ref of run.stdout.split("\n")) {
     if (ref.startsWith("refs/heads/")) names.add(ref.slice("refs/heads/".length));
     else if (ref.startsWith("refs/remotes/")) {
       const name = ref.split("/").slice(3).join("/");
       if (name && name !== "HEAD") names.add(name);
     }
   }
-  return names;
+  return { ok: true, names };
 }
 
 /**
@@ -827,7 +837,11 @@ function branchesContaining(cwd: string, sha: string): Set<string> {
  * contains `sha`: amending it would rewrite a commit that is not this
  * branch's own. Null when `sha` is the branch's own.
  */
-function sharedBranchContaining(cwd: string, sha: string, branch: string): string | null {
+function sharedBranchContaining(
+  cwd: string,
+  sha: string,
+  branch: string,
+): { ok: true; branch: string | null } | { ok: false; error: string } {
   const resolved = vcsConfig("resolve", cwd);
   const defaults = new Set(
     resolved.ok === false
@@ -836,9 +850,12 @@ function sharedBranchContaining(cwd: string, sha: string, branch: string): strin
           .map((value) => String(value ?? ""))
           .filter(Boolean),
   );
-  for (const name of branchesContaining(cwd, sha))
-    if (name !== branch && (defaults.has(name) || isProtectedTarget(cwd, name))) return name;
-  return null;
+  const found = branchesContaining(cwd, sha);
+  if (!found.ok) return found;
+  for (const name of found.names)
+    if (name !== branch && (defaults.has(name) || isProtectedTarget(cwd, name)))
+      return { ok: true, branch: name };
+  return { ok: true, branch: null };
 }
 
 const nothingToCommit = (what: string) =>
@@ -1093,10 +1110,16 @@ function commitInTurn(
     return failure("invalid_input", `nothing to amend: ${branch} has no commit yet`);
   if (previous) {
     const shared = sharedBranchContaining(cwd, previous, branch);
-    if (shared)
+    if (!shared.ok)
       return failure(
         "blocked",
-        `amend_shared_commit: ${previous.slice(0, 12)} is already on ${shared}, so it is not ${branch}'s own commit; workit never rewrites it`,
+        shared.error,
+        "git fsck  # inspect and repair the repository before amending",
+      );
+    if (shared.branch)
+      return failure(
+        "blocked",
+        `amend_shared_commit: ${previous.slice(0, 12)} is already on ${shared.branch}, so it is not ${branch}'s own commit; workit never rewrites it`,
         "workit git commit -m '<msg>' -- <paths>  # add a new commit instead",
       );
   }

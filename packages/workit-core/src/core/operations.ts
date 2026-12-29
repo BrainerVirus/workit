@@ -105,6 +105,7 @@ const findingOperations = {
     disposition: z.enum(["open", "fixed", "dismissed", "deferred"]),
     reason: text,
     decisionIds: z.array(idRef),
+    pr: z.optional(z.number().check(z.int(), z.gt(0))),
   }),
 };
 const decisionOperations = {

@@ -52,6 +52,7 @@ workit git rebase [<base> | --onto <base>]   # replay the branch onto its freshl
 workit git merge [<base>]   # merge the freshly fetched base (default origin/<trunk>) into the branch through the repo's hooks, when a rebase is unwanted or conflicts; history is kept, so the next workit git push needs no force
 workit git merge --continue [-m <msg>]   # after a conflict: stages the resolved paths (none may keep conflict markers, and a changelog both sides changed has to be right) and commits the merge (linted message, session trailer, every commit hook)
 workit git merge --abort   # drop the merge in progress; the branch is back at its tip
+workit git sync [<remote>]   # fast-forward the current branch (including a protected branch like main) to its freshly fetched remote (--ff-only); requires a clean working tree and refuses if the branch has local commits of its own
 workit git hold --why "<the user's words>" | --clear   # the user said not yet: the Stop hook stops asking to push or open a PR for this branch
 ```
 
