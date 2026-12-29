@@ -356,3 +356,74 @@ test("weekly verdict audit job is separate from release, non-blocking, and read-
   expect(script).toContain("stats --audit");
   expect(script).toContain("GITHUB_STEP_SUMMARY");
 });
+
+test("release.yml builds all six native targets and wk-wasm in a read-only job before release (#1254)", () => {
+  type ReleaseJob = {
+    needs?: string | string[];
+    permissions?: Record<string, string>;
+    strategy?: {
+      matrix?: {
+        include?: Array<{ name: string; runner: string; target: string }>;
+      };
+    };
+    env?: Record<string, string>;
+    steps?: Array<{
+      name?: string;
+      uses?: string;
+      run?: string;
+      with?: Record<string, unknown>;
+      env?: Record<string, string>;
+    }>;
+  };
+  const wf = Bun.YAML.parse(read(".github/workflows/release.yml")) as {
+    jobs: { native?: ReleaseJob; release: ReleaseJob };
+  };
+  const native = wf.jobs.native;
+  expect(native).toBeDefined();
+  expect(native?.permissions).toEqual({ contents: "read" });
+  expect(native?.permissions?.["id-token"]).toBeUndefined();
+
+  const include = native?.strategy?.matrix?.include ?? [];
+  expect(include.map((m) => m.name)).toEqual([
+    "linux-x64",
+    "linux-arm64",
+    "darwin-arm64",
+    "darwin-x64",
+    "win32-x64",
+    "win32-arm64",
+  ]);
+  expect(include.find((m) => m.name === "linux-x64")?.target).toBe("x86_64-unknown-linux-musl");
+  expect(include.find((m) => m.name === "linux-arm64")?.target).toBe("aarch64-unknown-linux-musl");
+  expect(native?.env?.CC_x86_64_unknown_linux_musl).toBe("musl-gcc");
+  expect(native?.env?.CC_aarch64_unknown_linux_musl).toBe("musl-gcc");
+
+  const nativeSteps = native?.steps ?? [];
+  expect(nativeSteps.some((s) => s.with?.name === "native-${{ matrix.name }}")).toBe(true);
+  expect(nativeSteps.some((s) => s.with?.name === "native-wk-wasm")).toBe(true);
+  expect(nativeSteps.some((s) => (s.run ?? "").includes("wasm32-unknown-unknown"))).toBe(true);
+
+  const releaseNeeds = Array.isArray(wf.jobs.release.needs)
+    ? wf.jobs.release.needs
+    : wf.jobs.release.needs
+      ? [wf.jobs.release.needs]
+      : [];
+  expect(releaseNeeds).toContain("native");
+
+  const releaseSteps = wf.jobs.release.steps ?? [];
+  const download = releaseSteps.find((s) =>
+    (s.uses ?? "").startsWith("actions/download-artifact@"),
+  );
+  expect(download).toBeDefined();
+  expect(download?.with?.pattern).toBe("native-*");
+  expect(download?.with?.path).toBe(".native-release");
+
+  for (const stepName of ["Build adapters", "Verify release candidate", "Release"]) {
+    const step = releaseSteps.find((s) => s.name === stepName);
+    expect(step?.env?.WORKIT_NATIVE_RELEASE_DIR, stepName).toBe(
+      "${{ github.workspace }}/.native-release",
+    );
+    expect(step?.env?.WORKIT_WASM_SOURCE, stepName).toBe(
+      "${{ github.workspace }}/.native-release/native-wk-wasm/wk_wasm.wasm",
+    );
+  }
+});
