@@ -204,7 +204,10 @@ try {
       }),
     );
     const fakeGh = path.join(fakeBin, "gh");
-    writeFileSync(fakeGh, `#!/bin/sh\ncat "${fakeResp}"\n`);
+    writeFileSync(
+      fakeGh,
+      `#!/bin/sh\ncase "$2" in\n  graphql) cat "${fakeResp}" ;;\n  repos/*/branches/*) echo '{"protection":{"required_status_checks":{"contexts":["ci"]}}}' ;;\n  repos/*/rules/*) echo '[]' ;;\n  *) exit 1 ;;\nesac\n`,
+    );
     chmodSync(fakeGh, 0o755);
     const ghEnv = { ...env, PATH: `${fakeBin}:${env.PATH}` };
     const prArgs = [

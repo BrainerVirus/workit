@@ -1,12 +1,11 @@
 //! Native `workit-native pr status` and `workit-native ci wait` (#1254 slice 16).
 //!
-//! Queries GitHub via bounded `gh api graphql` subprocesses, applies the pure
-//! `wk-core::forge` readiness/blocker/babysit rules, redacts thread bodies and
-//! URLs via `check_cli::redact_log`, and returns exit `4` (`needsRuntime: true`)
-//! for non-GitHub remotes or `--tag` waits so the opt-in CLI bridge hands off
-//! cleanly to TypeScript.
+//! Queries GitHub via bounded `gh api` subprocesses (GraphQL PR/branch checks +
+//! REST branch protection/rulesets), applies pure `wk-core::forge` rules,
+//! redacts thread bodies and URLs via `check_cli::redact_log`, and returns
+//! exit `4` (`needsRuntime: true`) for non-GitHub remotes or `--tag` waits.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use wk_core::forge::{
     BabysitAction, CheckState, ChecksRollupState, ForgeKind, Mergeable, NO_CHECKS_GRACE_MS,
-    NextAction, NextInput, PrState, ReadinessInput, ReportedChecks, UnreportedPolicy,
+    NextAction, NextInput, PUSH_LAG_MS, PrState, ReadinessInput, ReportedChecks, UnreportedPolicy,
     babysit_action, blockers_of, checks_state, parse_duration_ms, poll_delay, readiness,
 };
 use wk_core::remote::Address;
@@ -37,6 +36,34 @@ const FIND_PR_QUERY: &str = "query($owner: String!, $name: String!, $head: Strin
 
 const BRANCH_CHECKS_QUERY: &str = "query($owner: String!, $name: String!, $ref: String!, $contexts: String) { repository(owner: $owner, name: $name) { object(expression: $ref) { ... on Commit { oid statusCheckRollup { contexts(first: 100, after: $contexts) { pageInfo { hasNextPage endCursor } nodes { __typename ... on CheckRun { name status conclusion detailsUrl databaseId checkSuite { workflowRun { databaseId workflow { databaseId name } } } } ... on StatusContext { context state targetUrl } } } } } } } }";
 
+#[derive(Debug)]
+struct ForgeError {
+    transient: bool,
+    message: String,
+}
+
+impl ForgeError {
+    fn permanent(message: impl Into<String>) -> Self {
+        Self {
+            transient: false,
+            message: message.into(),
+        }
+    }
+
+    fn transient(message: impl Into<String>) -> Self {
+        Self {
+            transient: true,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<ForgeError> for Failure {
+    fn from(err: ForgeError) -> Self {
+        err.message.into()
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ForgeRepo {
     host: String,
@@ -53,6 +80,7 @@ impl ForgeRepo {
 #[derive(Debug, Clone)]
 struct ParsedCheck {
     name: String,
+    context: String,
     state: CheckState,
     conclusion: Option<String>,
     url: Option<String>,
@@ -68,6 +96,7 @@ struct ParsedThread {
     path: Option<String>,
     line: Option<i64>,
     author: Option<String>,
+    is_bot: bool,
     body: String,
     url: Option<String>,
     is_resolved: bool,
@@ -90,6 +119,7 @@ struct ParsedPr {
     head_sha: String,
     review_decision: Option<String>,
     checks: Vec<ParsedCheck>,
+    required_contexts: Option<Vec<String>>,
     threads: Vec<ParsedThread>,
     truncated: bool,
 }
@@ -150,16 +180,23 @@ pub fn run_pr_status(args: &[OsString]) -> Result<ExitCode, Failure> {
                 host_arg = Some(v.to_owned());
             }
             other if other.starts_with('-') => {
-                return Err(format!("unknown argument {other}").into());
+                eprintln!("workit-native pr status: unknown argument {other}");
+                return Ok(ExitCode::from(2));
             }
             other => {
                 if pr_number.is_some() {
-                    return Err(format!("unexpected positional argument {other}").into());
+                    eprintln!("workit-native pr status: unexpected positional argument {other}");
+                    return Ok(ExitCode::from(2));
                 }
                 pr_number = Some(parse_positive_u64(other, "pr number")?);
             }
         }
         i += 1;
+    }
+
+    if pr_number.is_some() && branch.is_some() {
+        eprintln!("workit-native pr status: pass --pr or --branch, not both");
+        return Ok(ExitCode::from(2));
     }
 
     let cwd = match cwd_arg {
@@ -179,7 +216,8 @@ pub fn run_pr_status(args: &[OsString]) -> Result<ExitCode, Failure> {
                 None => git_current_branch(&cwd)
                     .ok_or("HEAD is detached; pass --pr <n> or --branch <name>")?,
             };
-            match find_pr_for_branch(&repo, &target_branch)? {
+            let local_sha = local_branch_sha(&cwd, &target_branch);
+            match find_pr_for_branch(&repo, &target_branch, local_sha.as_deref())? {
                 Some(n) => n,
                 None => {
                     return Err(format!(
@@ -251,7 +289,11 @@ pub fn run_ci_wait(args: &[OsString]) -> Result<ExitCode, Failure> {
                     .get(i)
                     .and_then(|s| s.to_str())
                     .ok_or("--head takes a commit SHA")?;
-                head_arg = Some(v.to_owned());
+                if v.len() < 4 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    eprintln!("workit-native ci wait: invalid --head '{v}'");
+                    return Ok(ExitCode::from(2));
+                }
+                head_arg = Some(v.to_ascii_lowercase());
             }
             "--timeout" => {
                 i += 1;
@@ -302,10 +344,19 @@ pub fn run_ci_wait(args: &[OsString]) -> Result<ExitCode, Failure> {
                 host_arg = Some(v.to_owned());
             }
             other => {
-                return Err(format!("unknown argument {other}").into());
+                eprintln!("workit-native ci wait: unknown argument {other}");
+                return Ok(ExitCode::from(2));
             }
         }
         i += 1;
+    }
+
+    let selector_count = usize::from(pr_number.is_some())
+        + usize::from(branch.is_some())
+        + usize::from(tag.is_some());
+    if selector_count > 1 {
+        eprintln!("workit-native ci wait: pass one of --pr, --branch/--ref, or --tag");
+        return Ok(ExitCode::from(2));
     }
 
     if tag.is_some() {
@@ -329,7 +380,8 @@ pub fn run_ci_wait(args: &[OsString]) -> Result<ExitCode, Failure> {
                 None => git_current_branch(&cwd)
                     .ok_or("HEAD is detached; pass --pr <n> or --branch <name>")?,
             };
-            find_pr_for_branch(&repo, &target_branch)?
+            let local_sha = local_branch_sha(&cwd, &target_branch);
+            find_pr_for_branch(&repo, &target_branch, local_sha.as_deref())?
         }
     };
 
@@ -374,6 +426,7 @@ fn wait_on_pr(
     let deadline = started + Duration::from_millis(timeout_ms);
     let mut polls = 0u32;
     let mut errors = 0usize;
+    let mut seen_settling = false;
     let mut last_doc: Option<Value> = None;
     let mut last_state = "waiting";
     let mut last_reason = "no_checks_yet";
@@ -385,8 +438,17 @@ fn wait_on_pr(
                 errors = 0;
                 let elapsed_ms = started.elapsed().as_millis() as u64;
                 let doc = build_status_json(cwd, repo, &pr, false);
-                let (state, reason, blocked_msg) =
-                    evaluate_pr_wait(&pr, &doc, expected_head, elapsed_ms < grace_ms);
+                if doc.get("babysit").and_then(Value::as_str) == Some("wait-forge") {
+                    seen_settling = true;
+                }
+                let (state, reason, blocked_msg) = evaluate_pr_wait(
+                    &pr,
+                    &doc,
+                    expected_head,
+                    elapsed_ms,
+                    grace_ms,
+                    seen_settling,
+                );
                 last_doc = Some(doc);
                 last_state = state;
                 last_reason = reason;
@@ -405,9 +467,12 @@ fn wait_on_pr(
                 }
             }
             Err(err) => {
+                if !err.transient {
+                    return Err(err.into());
+                }
                 errors += 1;
                 if errors >= MAX_POLL_ERRORS {
-                    return Err(err);
+                    return Err(err.into());
                 }
             }
         }
@@ -437,9 +502,14 @@ fn evaluate_pr_wait(
     pr: &ParsedPr,
     doc: &Value,
     expected_head: Option<&str>,
-    in_grace: bool,
+    elapsed_ms: u64,
+    grace_ms: u64,
+    seen_settling: bool,
 ) -> (&'static str, &'static str, Option<String>) {
     if pr.state != PrState::Open {
+        if pr.state == PrState::Merged && seen_settling {
+            return ("ready", "merged", None);
+        }
         let reason = if pr.state == PrState::Merged {
             "pr_merged"
         } else {
@@ -471,7 +541,9 @@ fn evaluate_pr_wait(
             )),
         );
     }
-    let (gating, _) = select_gating_checks(&pr.checks);
+    let (gating, _) = select_gating_checks(&pr.checks, pr.required_contexts.as_deref());
+    let missing = missing_required_contexts(&pr.checks, pr.required_contexts.as_deref());
+    let missing_any = missing.as_ref().is_some_and(|m| !m.is_empty());
     let reported = ReportedChecks {
         failing: gating.iter().any(|c| c.state == CheckState::Failing),
         pending: pr.checks.iter().any(|c| c.state == CheckState::Pending),
@@ -480,7 +552,7 @@ fn evaluate_pr_wait(
     let forge_settling = doc.get("babysit").and_then(Value::as_str) == Some("wait-forge");
     let verdict = readiness(&ReadinessInput {
         reported,
-        missing_required: false,
+        missing_required: missing_any,
         ci: if pr.checks.is_empty() {
             None
         } else {
@@ -488,10 +560,25 @@ fn evaluate_pr_wait(
         },
         head_polled: expected_head,
         head_now: Some(pr.head_sha.as_str()),
-        grace: in_grace,
+        grace: elapsed_ms < grace_ms,
         unreported_policy: UnreportedPolicy::Wait,
         forge_settling,
     });
+    if verdict.state_str() == "waiting"
+        && verdict.reason() == "head_mismatch"
+        && elapsed_ms >= PUSH_LAG_MS
+    {
+        return (
+            "blocked",
+            "head_mismatch",
+            Some(format!(
+                "PR #{} head is {}, not {}",
+                pr.number,
+                pr.head_sha,
+                expected_head.unwrap_or("")
+            )),
+        );
+    }
     (verdict.state_str(), verdict.reason(), None)
 }
 
@@ -515,21 +602,31 @@ fn wait_on_branch(
     loop {
         polls += 1;
         match fetch_branch_checks(repo, branch) {
-            Ok((sha, checks)) => {
+            Ok(BranchChecks {
+                sha,
+                checks,
+                required_contexts,
+            }) => {
                 errors = 0;
                 let elapsed_ms = started.elapsed().as_millis() as u64;
+                let in_grace = elapsed_ms < grace_ms;
+                let missing = missing_required_contexts(&checks, required_contexts.as_deref());
+                let missing_any = in_grace && missing.as_ref().is_some_and(|m| !m.is_empty());
                 let reported = ReportedChecks {
-                    failing: checks.iter().any(|c| c.state == CheckState::Failing),
+                    failing: checks.iter().any(|c| {
+                        c.state == CheckState::Failing
+                            || (c.required == Some(true) && c.state == CheckState::Skipped)
+                    }),
                     pending: checks.iter().any(|c| c.state == CheckState::Pending),
                     passing: checks.iter().any(|c| c.state == CheckState::Passing),
                 };
                 let verdict = readiness(&ReadinessInput {
                     reported,
-                    missing_required: false,
+                    missing_required: missing_any,
                     ci: if checks.is_empty() { None } else { Some(true) },
                     head_polled: expected_head,
-                    head_now: sha.as_deref(),
-                    grace: elapsed_ms < grace_ms,
+                    head_now: Some(sha.as_str()),
+                    grace: in_grace,
                     unreported_policy: UnreportedPolicy::Wait,
                     forge_settling: false,
                 });
@@ -546,7 +643,8 @@ fn wait_on_branch(
                 last_payload = Some(json!({
                     "branch": branch,
                     "sha": sha,
-                    "checks": checks_json
+                    "checks": checks_json,
+                    "missingRequired": missing
                 }));
                 last_state = verdict.state_str();
                 last_reason = verdict.reason();
@@ -565,9 +663,12 @@ fn wait_on_branch(
                 }
             }
             Err(err) => {
+                if !err.transient {
+                    return Err(err.into());
+                }
                 errors += 1;
                 if errors >= MAX_POLL_ERRORS {
-                    return Err(err);
+                    return Err(err.into());
                 }
             }
         }
@@ -673,6 +774,11 @@ fn resolve_github_repo(
     repo_override: Option<&str>,
     host_override: Option<&str>,
 ) -> Result<Option<ForgeRepo>, Failure> {
+    let env_gh_host = std::env::var("GH_HOST")
+        .ok()
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty());
+
     if let Some(repo) = repo_override {
         let (owner, name) = repo
             .split_once('/')
@@ -680,11 +786,7 @@ fn resolve_github_repo(
             .ok_or_else(|| format!("invalid --repo '{repo}': expected owner/name"))?;
         let host = host_override
             .map(str::to_owned)
-            .or_else(|| {
-                std::env::var("GH_HOST")
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-            })
+            .or(env_gh_host)
             .unwrap_or_else(|| "github.com".to_owned());
         return Ok(Some(ForgeRepo {
             host,
@@ -693,16 +795,18 @@ fn resolve_github_repo(
         }));
     }
 
-    let url = git_remote_url(cwd, "origin")
-        .or_else(|| git_remote_url(cwd, "upstream"))
+    let url = git_remote_url(cwd, "upstream")
+        .or_else(|| git_remote_url(cwd, "origin"))
         .ok_or("cannot determine git remote URL; pass --repo <owner/name>")?;
     let addr =
         Address::parse(&url).ok_or_else(|| format!("cannot parse git remote URL '{url}'"))?;
     let host = host_override
-        .map(str::to_owned)
+        .map(|h| h.to_ascii_lowercase())
         .unwrap_or_else(|| addr.host());
-    let lower_host = host.to_ascii_lowercase();
-    if lower_host.contains("gitlab") || lower_host.contains("bitbucket") {
+    let is_known_github = host == "github.com"
+        || host_override.is_some()
+        || env_gh_host.as_deref() == Some(host.as_str());
+    if !is_known_github {
         return Ok(None);
     }
     let path = addr.repo_path();
@@ -758,6 +862,14 @@ fn git_rev_parse(cwd: &Path, rev: &str) -> Option<String> {
     if text.is_empty() { None } else { Some(text) }
 }
 
+fn local_branch_sha(cwd: &Path, branch: &str) -> Option<String> {
+    if git_current_branch(cwd).as_deref() == Some(branch) {
+        git_rev_parse(cwd, "HEAD")
+    } else {
+        git_rev_parse(cwd, &format!("refs/heads/{branch}"))
+    }
+}
+
 fn git_ahead_behind(cwd: &Path, base_sha: &str, head_sha: &str) -> Option<(u64, u64)> {
     let range = format!("{base_sha}...{head_sha}");
     let out = Command::new("git")
@@ -775,7 +887,7 @@ fn git_ahead_behind(cwd: &Path, base_sha: &str, head_sha: &str) -> Option<(u64, 
     Some((behind, ahead))
 }
 
-fn run_gh_graphql(repo: &ForgeRepo, args: &[String]) -> Result<Value, Failure> {
+fn run_gh_json(repo: &ForgeRepo, args: &[String]) -> Result<Value, ForgeError> {
     let mut cmd = Command::new("gh");
     cmd.args(args)
         .stdin(Stdio::null())
@@ -788,7 +900,7 @@ fn run_gh_graphql(repo: &ForgeRepo, args: &[String]) -> Result<Value, Failure> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|err| format!("cannot start gh CLI: {err}"))?;
+        .map_err(|err| ForgeError::permanent(format!("cannot start gh CLI: {err}")))?;
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let out_reader = thread::spawn(move || -> Vec<u8> {
@@ -807,13 +919,18 @@ fn run_gh_graphql(repo: &ForgeRepo, args: &[String]) -> Result<Value, Failure> {
     });
     let deadline = Instant::now() + Duration::from_millis(GH_TIMEOUT_MS);
     let status = loop {
-        if let Some(st) = child.try_wait()? {
+        if let Some(st) = child
+            .try_wait()
+            .map_err(|e| ForgeError::transient(e.to_string()))?
+        {
             break st;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!("gh api graphql timed out after {GH_TIMEOUT_MS} ms").into());
+            return Err(ForgeError::transient(format!(
+                "gh api timed out after {GH_TIMEOUT_MS} ms"
+            )));
         }
         thread::sleep(Duration::from_millis(15));
     };
@@ -822,59 +939,237 @@ fn run_gh_graphql(repo: &ForgeRepo, args: &[String]) -> Result<Value, Failure> {
     let stderr = err_reader.join().unwrap_or_default();
     if !status.success() {
         let err = String::from_utf8_lossy(&stderr).trim().to_owned();
-        return Err(format!(
-            "gh api graphql exited {:?}: {}",
-            status.code(),
-            redact_log(&err)
-        )
-        .into());
+        let lower = err.to_ascii_lowercase();
+        let non_transient = lower.contains("401")
+            || lower.contains("403")
+            || lower.contains("404")
+            || lower.contains("not found")
+            || lower.contains("not logged into");
+        let msg = format!("gh api exited {:?}: {}", status.code(), redact_log(&err));
+        return Err(if non_transient {
+            ForgeError::permanent(msg)
+        } else {
+            ForgeError::transient(msg)
+        });
     }
     let parsed: Value = serde_json::from_slice(&stdout)
-        .map_err(|err| format!("invalid JSON from gh api graphql: {err}"))?;
+        .map_err(|err| ForgeError::transient(format!("invalid JSON from gh api: {err}")))?;
     if let Some(errors) = parsed.get("errors").and_then(Value::as_array)
         && !errors.is_empty()
     {
+        let first_type = errors
+            .first()
+            .and_then(|e| e.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let first_msg = errors
             .first()
             .and_then(|e| e.get("message"))
             .and_then(Value::as_str)
             .unwrap_or("GraphQL error");
-        return Err(format!("GitHub GraphQL error: {}", redact_log(first_msg)).into());
+        let msg = format!("GitHub GraphQL error: {}", redact_log(first_msg));
+        return Err(if first_type == "NOT_FOUND" || first_type == "FORBIDDEN" {
+            ForgeError::permanent(msg)
+        } else {
+            ForgeError::transient(msg)
+        });
     }
     Ok(parsed)
 }
 
-fn find_pr_for_branch(repo: &ForgeRepo, branch: &str) -> Result<Option<u64>, Failure> {
-    let args = vec![
+fn fetch_required_contexts(repo: &ForgeRepo, branch: &str) -> Option<Vec<String>> {
+    let encoded_branch = encode_path_segment(branch);
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    let mut readable = false;
+
+    let branch_args = vec![
         "api".into(),
-        "graphql".into(),
-        "-f".into(),
-        format!("query={FIND_PR_QUERY}"),
-        "-f".into(),
-        format!("owner={}", repo.owner),
-        "-f".into(),
-        format!("name={}", repo.name),
-        "-f".into(),
-        format!("head={branch}"),
+        format!(
+            "repos/{}/{}/branches/{encoded_branch}",
+            repo.owner, repo.name
+        ),
     ];
-    let resp = run_gh_graphql(repo, &args)?;
-    let nodes = resp
-        .get("data")
-        .and_then(|d| d.get("repository"))
-        .and_then(|r| r.get("pullRequests"))
-        .and_then(|p| p.get("nodes"))
-        .and_then(Value::as_array);
-    let Some(list) = nodes else {
-        return Ok(None);
-    };
-    let open = list
-        .iter()
-        .find(|n| n.get("state").and_then(Value::as_str) == Some("OPEN"));
-    let chosen = open.or_else(|| list.first());
-    Ok(chosen.and_then(|n| n.get("number")).and_then(Value::as_u64))
+    if let Ok(val) = run_gh_json(repo, &branch_args)
+        && val.get("protection").is_some()
+    {
+        readable = true;
+        if let Some(rsc) = val
+            .get("protection")
+            .and_then(|p| p.get("required_status_checks"))
+        {
+            if let Some(arr) = rsc.get("contexts").and_then(Value::as_array) {
+                for item in arr {
+                    if let Some(s) = item.as_str()
+                        && !s.is_empty()
+                    {
+                        found.insert(s.to_owned());
+                    }
+                }
+            }
+            if let Some(arr) = rsc.get("checks").and_then(Value::as_array) {
+                for item in arr {
+                    if let Some(s) = item.get("context").and_then(Value::as_str)
+                        && !s.is_empty()
+                    {
+                        found.insert(s.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    let rules_args = vec![
+        "api".into(),
+        format!(
+            "repos/{}/{}/rules/branches/{encoded_branch}",
+            repo.owner, repo.name
+        ),
+    ];
+    if let Ok(Value::Array(rules)) = run_gh_json(repo, &rules_args) {
+        readable = true;
+        for rule in rules {
+            if rule.get("type").and_then(Value::as_str) == Some("required_status_checks")
+                && let Some(arr) = rule
+                    .get("parameters")
+                    .and_then(|p| p.get("required_status_checks"))
+                    .and_then(Value::as_array)
+            {
+                for item in arr {
+                    if let Some(s) = item.get("context").and_then(Value::as_str)
+                        && !s.is_empty()
+                    {
+                        found.insert(s.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    if readable {
+        Some(found.into_iter().collect())
+    } else {
+        None
+    }
 }
 
-fn fetch_pr_status(repo: &ForgeRepo, number: u64) -> Result<ParsedPr, Failure> {
+fn encode_path_segment(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn find_pr_for_branch(
+    repo: &ForgeRepo,
+    branch: &str,
+    local_sha: Option<&str>,
+) -> Result<Option<u64>, ForgeError> {
+    let mut cursor: Option<String> = None;
+    let mut open_matches: Vec<(u64, String)> = Vec::new();
+    let mut fallback_closed: Option<u64> = None;
+
+    for _ in 0..GITHUB_MAX_PAGES {
+        let mut args = vec![
+            "api".into(),
+            "graphql".into(),
+            "-f".into(),
+            format!("query={FIND_PR_QUERY}"),
+            "-f".into(),
+            format!("owner={}", repo.owner),
+            "-f".into(),
+            format!("name={}", repo.name),
+            "-f".into(),
+            format!("head={branch}"),
+        ];
+        if let Some(ref c) = cursor {
+            args.push("-f".into());
+            args.push(format!("after={c}"));
+        }
+        let resp = run_gh_json(repo, &args)?;
+        let prs = resp
+            .get("data")
+            .and_then(|d| d.get("repository"))
+            .and_then(|r| r.get("pullRequests"));
+        let Some(pr_conn) = prs else {
+            break;
+        };
+        if let Some(nodes) = pr_conn.get("nodes").and_then(Value::as_array) {
+            for node in nodes {
+                let head_ref = node
+                    .get("headRefName")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if head_ref != branch {
+                    continue;
+                }
+                let head_owner = node
+                    .get("headRepositoryOwner")
+                    .and_then(|o| o.get("login"))
+                    .and_then(Value::as_str);
+                let head_oid = node.get("headRefOid").and_then(Value::as_str);
+                let owner_match =
+                    head_owner.is_some_and(|login| login.eq_ignore_ascii_case(&repo.owner));
+                let sha_match = local_sha.is_some_and(|sha| head_oid == Some(sha));
+                if !owner_match && !sha_match {
+                    continue;
+                }
+                let Some(num) = node.get("number").and_then(Value::as_u64) else {
+                    continue;
+                };
+                let state = node.get("state").and_then(Value::as_str).unwrap_or("");
+                let base = node
+                    .get("baseRefName")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                if state == "OPEN" {
+                    open_matches.push((num, base));
+                } else if fallback_closed.is_none() {
+                    fallback_closed = Some(num);
+                }
+            }
+        }
+        let has_next = pr_conn
+            .get("pageInfo")
+            .and_then(|p| p.get("hasNextPage"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        cursor = if has_next {
+            pr_conn
+                .get("pageInfo")
+                .and_then(|p| p.get("endCursor"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        if cursor.is_none() {
+            break;
+        }
+    }
+
+    if open_matches.len() > 1 {
+        let bases: BTreeSet<&str> = open_matches.iter().map(|(_, b)| b.as_str()).collect();
+        if bases.len() > 1 {
+            let nums: Vec<String> = open_matches.iter().map(|(n, _)| format!("#{n}")).collect();
+            return Err(ForgeError::permanent(format!(
+                "multiple open PRs for branch {branch} into distinct bases ({}); pass --pr <n>",
+                nums.join(", ")
+            )));
+        }
+    }
+    if let Some((num, _)) = open_matches.first() {
+        return Ok(Some(*num));
+    }
+    Ok(fallback_closed)
+}
+
+fn fetch_pr_status(repo: &ForgeRepo, number: u64) -> Result<ParsedPr, ForgeError> {
     let mut threads_cursor: Option<String> = None;
     let mut contexts_cursor: Option<String> = None;
     let mut all_threads: Vec<ParsedThread> = Vec::new();
@@ -904,13 +1199,18 @@ fn fetch_pr_status(repo: &ForgeRepo, number: u64) -> Result<ParsedPr, Failure> {
             args.push(format!("contexts={cc}"));
         }
 
-        let resp = run_gh_graphql(repo, &args)?;
+        let resp = run_gh_json(repo, &args)?;
         let pr_node = resp
             .get("data")
             .and_then(|d| d.get("repository"))
             .and_then(|r| r.get("pullRequest"))
             .filter(|v| !v.is_null())
-            .ok_or_else(|| format!("pull request #{number} not found in {}", repo.full_name()))?;
+            .ok_or_else(|| {
+                ForgeError::permanent(format!(
+                    "pull request #{number} not found in {}",
+                    repo.full_name()
+                ))
+            })?;
 
         let head_sha = pr_node
             .get("headRefOid")
@@ -918,7 +1218,14 @@ fn fetch_pr_status(repo: &ForgeRepo, number: u64) -> Result<ParsedPr, Failure> {
             .unwrap_or("")
             .to_owned();
 
-        if base_pr.is_none() {
+        if let Some(ref existing) = base_pr {
+            if existing.head_sha != head_sha {
+                return Err(ForgeError::transient(format!(
+                    "pull request #{number} head moved while paging ({} -> {}); retry",
+                    existing.head_sha, head_sha
+                )));
+            }
+        } else {
             let state = match pr_node.get("state").and_then(Value::as_str) {
                 Some("MERGED") => PrState::Merged,
                 Some("CLOSED") => PrState::Closed,
@@ -978,6 +1285,7 @@ fn fetch_pr_status(repo: &ForgeRepo, number: u64) -> Result<ParsedPr, Failure> {
                     .and_then(Value::as_str)
                     .map(|s| s.to_ascii_lowercase()),
                 checks: Vec::new(),
+                required_contexts: None,
                 threads: Vec::new(),
                 truncated: false,
             });
@@ -1057,17 +1365,25 @@ fn fetch_pr_status(repo: &ForgeRepo, number: u64) -> Result<ParsedPr, Failure> {
         }
     }
 
-    let mut pr = base_pr.ok_or("empty pull request response")?;
+    let mut pr = base_pr.ok_or_else(|| ForgeError::transient("empty pull request response"))?;
     pr.checks = latest_per_name(all_checks);
+    pr.required_contexts = if !pr.base.is_empty() {
+        fetch_required_contexts(repo, &pr.base)
+    } else {
+        None
+    };
     pr.threads = all_threads;
     pr.truncated = truncated;
     Ok(pr)
 }
 
-fn fetch_branch_checks(
-    repo: &ForgeRepo,
-    branch: &str,
-) -> Result<(Option<String>, Vec<ParsedCheck>), Failure> {
+struct BranchChecks {
+    sha: String,
+    checks: Vec<ParsedCheck>,
+    required_contexts: Option<Vec<String>>,
+}
+
+fn fetch_branch_checks(repo: &ForgeRepo, branch: &str) -> Result<BranchChecks, ForgeError> {
     let ref_expr = format!("refs/heads/{branch}");
     let mut cursor: Option<String> = None;
     let mut sha: Option<String> = None;
@@ -1090,14 +1406,17 @@ fn fetch_branch_checks(
             args.push("-f".into());
             args.push(format!("contexts={c}"));
         }
-        let resp = run_gh_graphql(repo, &args)?;
+        let resp = run_gh_json(repo, &args)?;
         let obj = resp
             .get("data")
             .and_then(|d| d.get("repository"))
             .and_then(|r| r.get("object"))
             .filter(|v| !v.is_null());
         let Some(commit) = obj else {
-            return Ok((None, Vec::new()));
+            return Err(ForgeError::permanent(format!(
+                "branch {branch} was not found in {}",
+                repo.full_name()
+            )));
         };
         if sha.is_none() {
             sha = commit.get("oid").and_then(Value::as_str).map(str::to_owned);
@@ -1132,7 +1451,18 @@ fn fetch_branch_checks(
             break;
         }
     }
-    Ok((sha, latest_per_name(all_checks)))
+    let resolved_sha = sha.ok_or_else(|| {
+        ForgeError::permanent(format!(
+            "branch {branch} returned no commit SHA in {}",
+            repo.full_name()
+        ))
+    })?;
+    let required_contexts = fetch_required_contexts(repo, branch);
+    Ok(BranchChecks {
+        sha: resolved_sha,
+        checks: latest_per_name(all_checks),
+        required_contexts,
+    })
 }
 
 fn parse_check_context(node: &Value) -> Option<ParsedCheck> {
@@ -1155,7 +1485,8 @@ fn parse_check_context(node: &Value) -> Option<ParsedCheck> {
             .and_then(Value::as_str)
             .map(redact_log);
         return Some(ParsedCheck {
-            name: context,
+            name: context.clone(),
+            context,
             state,
             conclusion: Some(raw_state.to_ascii_lowercase()),
             url,
@@ -1226,6 +1557,7 @@ fn parse_check_context(node: &Value) -> Option<ParsedCheck> {
 
     Some(ParsedCheck {
         name: display_name,
+        context: raw_name.to_owned(),
         state,
         conclusion,
         url,
@@ -1273,11 +1605,16 @@ fn parse_thread(node: &Value) -> Option<ParsedThread> {
         .and_then(|c| c.get("nodes"))
         .and_then(Value::as_array)
         .and_then(|arr| arr.first());
-    let author = first_comment
-        .and_then(|c| c.get("author"))
+    let author_node = first_comment.and_then(|c| c.get("author"));
+    let author = author_node
         .and_then(|a| a.get("login"))
         .and_then(Value::as_str)
         .map(str::to_owned);
+    let is_bot = author_node
+        .and_then(|a| a.get("__typename"))
+        .and_then(Value::as_str)
+        == Some("Bot")
+        || author.as_deref().is_some_and(|l| l.ends_with("[bot]"));
     let raw_body = first_comment
         .and_then(|c| c.get("body"))
         .and_then(Value::as_str)
@@ -1302,6 +1639,7 @@ fn parse_thread(node: &Value) -> Option<ParsedThread> {
         path: node.get("path").and_then(Value::as_str).map(str::to_owned),
         line: node.get("line").and_then(Value::as_i64),
         author,
+        is_bot,
         body,
         url,
         is_resolved,
@@ -1309,13 +1647,31 @@ fn parse_thread(node: &Value) -> Option<ParsedThread> {
     })
 }
 
-fn select_gating_checks(checks: &[ParsedCheck]) -> (Vec<&ParsedCheck>, bool) {
+fn select_gating_checks<'a>(
+    checks: &'a [ParsedCheck],
+    required_contexts: Option<&[String]>,
+) -> (Vec<&'a ParsedCheck>, bool) {
     let required: Vec<&ParsedCheck> = checks.iter().filter(|c| c.required == Some(true)).collect();
-    if !required.is_empty() {
+    let protection_names_checks = required_contexts.is_some_and(|r| !r.is_empty());
+    if !required.is_empty() || protection_names_checks {
         (required, true)
     } else {
         (checks.iter().collect(), false)
     }
+}
+
+fn missing_required_contexts(
+    checks: &[ParsedCheck],
+    required_contexts: Option<&[String]>,
+) -> Option<Vec<String>> {
+    let required = required_contexts?;
+    let seen: BTreeSet<&str> = checks.iter().map(|c| c.context.as_str()).collect();
+    let missing: Vec<String> = required
+        .iter()
+        .filter(|ctx| !seen.contains(ctx.as_str()))
+        .cloned()
+        .collect();
+    Some(missing)
 }
 
 fn check_state_str(state: CheckState) -> &'static str {
@@ -1328,14 +1684,15 @@ fn check_state_str(state: CheckState) -> &'static str {
 }
 
 fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind: bool) -> Value {
-    let local_sha = git_rev_parse(cwd, &format!("refs/heads/{}", pr.head_branch))
-        .or_else(|| git_rev_parse(cwd, "HEAD"));
+    let local_sha = local_branch_sha(cwd, &pr.head_branch);
     let pushed = local_sha.as_deref().map(|s| s == pr.head_sha);
 
-    let (gating, protected) = select_gating_checks(&pr.checks);
+    let (gating, protected) = select_gating_checks(&pr.checks, pr.required_contexts.as_deref());
+    let missing = missing_required_contexts(&pr.checks, pr.required_contexts.as_deref());
+    let missing_count = missing.as_ref().map_or(0, Vec::len);
     let head_passed = pr.checks.iter().any(|c| c.state == CheckState::Passing);
     let gating_states: Vec<CheckState> = gating.iter().map(|c| c.state).collect();
-    let rollup = checks_state(&gating_states, 0, head_passed);
+    let rollup = checks_state(&gating_states, missing_count, head_passed);
     let effective_rollup = if rollup == ChecksRollupState::None && pr.checks.is_empty() {
         ChecksRollupState::Pending
     } else {
@@ -1351,7 +1708,7 @@ fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind
                     && !gating.is_empty()
                     && gating.iter().all(|c| c.state == CheckState::Skipped)),
         },
-        missing_required: false,
+        missing_required: missing_count > 0,
         ci: if pr.checks.is_empty() {
             None
         } else {
@@ -1364,11 +1721,7 @@ fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind
         forge_settling: false,
     });
 
-    let unresolved: Vec<&ParsedThread> = pr
-        .threads
-        .iter()
-        .filter(|t| !t.is_resolved && !t.is_outdated)
-        .collect();
+    let unresolved: Vec<&ParsedThread> = pr.threads.iter().filter(|t| !t.is_resolved).collect();
     let conflicts = pr.mergeable == Mergeable::No || pr.merge_state.as_deref() == Some("dirty");
     let rebase_required = pr.merge_state.as_deref() == Some("behind");
 
@@ -1413,7 +1766,8 @@ fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind
         Value::Null
     };
 
-    let failing_json: Vec<Value> = gating
+    let failing_json: Vec<Value> = pr
+        .checks
         .iter()
         .filter(|c| c.state == CheckState::Failing)
         .map(|c| {
@@ -1428,14 +1782,16 @@ fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind
             })
         })
         .collect();
-    let pending_names: Vec<&str> = gating
+    let pending_names: Vec<&str> = pr
+        .checks
         .iter()
         .filter(|c| c.state == CheckState::Pending)
         .map(|c| c.name.as_str())
         .collect();
-    let passing_count = gating
+    let passing_count = pr
+        .checks
         .iter()
-        .filter(|c| matches!(c.state, CheckState::Passing | CheckState::Skipped))
+        .filter(|c| c.state == CheckState::Passing)
         .count();
 
     let threads_json: Vec<Value> = unresolved
@@ -1446,13 +1802,19 @@ fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind
                 "path": t.path,
                 "line": t.line,
                 "author": t.author,
+                "isBot": t.is_bot,
+                "outdated": t.is_outdated,
                 "body": t.body,
                 "url": t.url
             })
         })
         .collect();
 
-    let blocker_reasons: Vec<&str> = blockers.iter().map(|b| b.reason.as_str()).collect();
+    let blocker_reasons: Vec<&str> = if pr.state == PrState::Open {
+        blockers.iter().map(|b| b.reason.as_str()).collect()
+    } else {
+        Vec::new()
+    };
     let mergeable_str = match pr.mergeable {
         Mergeable::Yes => "yes",
         Mergeable::No => "no",
@@ -1490,7 +1852,7 @@ fn build_status_json(cwd: &Path, repo: &ForgeRepo, pr: &ParsedPr, include_behind
             "failing": failing_json,
             "pending": pending_names,
             "passing": passing_count,
-            "missingRequired": Value::Null
+            "missingRequired": missing
         },
         "reviews": {
             "decision": pr.review_decision,

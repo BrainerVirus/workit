@@ -171,6 +171,7 @@ fn run_with_fake_gh(cwd: &Path, bin_dir: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(cwd)
         .env("PATH", new_path)
+        .env_remove("GH_HOST")
         .output()
         .expect("spawn workit-native")
 }
@@ -198,7 +199,7 @@ fn init_repo_with_remote(dir: &Path, remote_url: &str) {
 
 #[cfg(unix)]
 #[test]
-fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
+fn pr_status_handles_outdated_threads_missing_required_stale_rollup_local_sha_and_unknown_hosts() {
     let root = temp_dir("pr-status");
     let repo = root.join("repo");
     let bin_dir = root.join("bin");
@@ -233,7 +234,7 @@ fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
                     "baseRefName": "main",
                     "baseRefOid": head,
                     "baseRef": { "target": { "oid": head } },
-                    "headRefName": "feature/test",
+                    "headRefName": "feature/other",
                     "headRefOid": head,
                     "reviewDecision": "APPROVED",
                     "reviewThreads": {
@@ -242,7 +243,7 @@ fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
                             {
                                 "id": "t1",
                                 "isResolved": false,
-                                "isOutdated": false,
+                                "isOutdated": true,
                                 "path": "src/lib.rs",
                                 "line": 10,
                                 "comments": {
@@ -303,8 +304,21 @@ fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
         }
     });
     let resp_file = root.join("resp.json");
+    let prot_file = root.join("prot.json");
     fs::write(&resp_file, payload.to_string()).expect("write resp");
-    install_fake_gh(&bin_dir, &format!("cat \"{}\"", resp_file.display()));
+    fs::write(
+        &prot_file,
+        r#"{"protection":{"required_status_checks":{"contexts":["test","lint"]}}}"#,
+    )
+    .expect("write prot");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{resp}\" ;; repos/*/branches/*) cat \"{prot}\" ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            resp = resp_file.display(),
+            prot = prot_file.display(),
+        ),
+    );
 
     let out = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "42", "--json"]);
     assert_eq!(
@@ -316,14 +330,22 @@ fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
     let doc: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(doc["repo"], "acme/demo");
     assert_eq!(doc["number"], 42);
-    assert_eq!(doc["checks"]["state"], "passing");
+    assert_eq!(doc["head"]["localSha"], Value::Null);
+    assert_eq!(doc["head"]["pushed"], Value::Null);
+    assert_eq!(doc["checks"]["state"], "pending");
+    assert_eq!(doc["checks"]["missingRequired"][0], "lint");
     assert_eq!(doc["checks"]["passing"], 1);
-    assert_eq!(
-        doc["checks"]["failing"].as_array().expect("failing").len(),
-        0
-    );
     assert_eq!(doc["next"], "RESOLVE_THREADS");
     assert_eq!(doc["babysit"], "address-threads");
+    assert_eq!(
+        doc["reviews"]["unresolvedThreads"]
+            .as_array()
+            .expect("arr")
+            .len(),
+        1
+    );
+    assert_eq!(doc["reviews"]["unresolvedThreads"][0]["outdated"], true);
+    assert_eq!(doc["reviews"]["unresolvedThreads"][0]["isBot"], false);
     let thread_body = doc["reviews"]["unresolvedThreads"][0]["body"]
         .as_str()
         .expect("thread body");
@@ -334,26 +356,178 @@ fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
     stale["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["oid"] =
         Value::String("0000000000000000000000000000000000000000".into());
     fs::write(&resp_file, stale.to_string()).expect("write stale");
+    fs::write(
+        &prot_file,
+        r#"{"protection":{"required_status_checks":{"contexts":[]}}}"#,
+    )
+    .expect("write empty prot");
     let stale_out = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "42", "--json"]);
     assert_eq!(stale_out.status.code(), Some(0));
     let stale_doc: Value = serde_json::from_slice(&stale_out.stdout).expect("json");
     assert_eq!(stale_doc["checks"]["state"], "pending");
 
-    let gl_repo = root.join("gitlab-repo");
-    fs::create_dir_all(&gl_repo).expect("mkdir gl");
-    init_repo_with_remote(&gl_repo, "git@gitlab.com:acme/demo.git");
-    let gl_out = run_with_fake_gh(&gl_repo, &bin_dir, &["pr", "status", "--pr", "7", "--json"]);
-    assert_eq!(gl_out.status.code(), Some(4));
-    let gl_json: Value = serde_json::from_slice(&gl_out.stdout).expect("json");
-    assert_eq!(gl_json["needsRuntime"], true);
-    assert_eq!(gl_json["reason"], "non_github_forge");
+    let custom_repo = root.join("custom-host");
+    fs::create_dir_all(&custom_repo).expect("mkdir custom");
+    init_repo_with_remote(&custom_repo, "git@git.corp.example:acme/demo.git");
+    let custom_out = run_with_fake_gh(
+        &custom_repo,
+        &bin_dir,
+        &["pr", "status", "--pr", "7", "--json"],
+    );
+    assert_eq!(custom_out.status.code(), Some(4));
+    let custom_json: Value = serde_json::from_slice(&custom_out.stdout).expect("json");
+    assert_eq!(custom_json["needsRuntime"], true);
+    assert_eq!(custom_json["reason"], "non_github_forge");
 
     let _ = fs::remove_dir_all(&root);
 }
 
 #[cfg(unix)]
 #[test]
-fn ci_wait_polls_pending_to_pass_fails_fast_blocks_conflicts_and_waits_on_branch() {
+fn pr_status_rejects_mid_pagination_head_movement_and_filters_fork_prs() {
+    let root = temp_dir("pr-paging-find");
+    let repo = root.join("repo");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    init_repo_with_remote(&repo, "https://github.com/acme/demo.git");
+
+    let page1 = serde_json::json!({
+        "data": { "repository": { "pullRequest": {
+            "number": 55, "title": "move", "url": "https://github.com/acme/demo/pull/55",
+            "state": "OPEN", "isDraft": false, "isInMergeQueue": false,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "baseRefName": "main", "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "headRefName": "feature/test", "headRefOid": "1111111111111111111111111111111111111111",
+            "reviewDecision": null,
+            "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+            "commits": { "nodes": [{ "commit": {
+                "oid": "1111111111111111111111111111111111111111",
+                "statusCheckRollup": { "state": "PENDING", "contexts": {
+                    "pageInfo": { "hasNextPage": true, "endCursor": "c1" },
+                    "nodes": []
+                }}
+            }}]}
+        }}}
+    });
+    let page2 = serde_json::json!({
+        "data": { "repository": { "pullRequest": {
+            "number": 55, "title": "move", "url": "https://github.com/acme/demo/pull/55",
+            "state": "OPEN", "isDraft": false, "isInMergeQueue": false,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "baseRefName": "main", "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "headRefName": "feature/test", "headRefOid": "2222222222222222222222222222222222222222",
+            "reviewDecision": null,
+            "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+            "commits": { "nodes": [{ "commit": {
+                "oid": "2222222222222222222222222222222222222222",
+                "statusCheckRollup": { "state": "SUCCESS", "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": []
+                }}
+            }}]}
+        }}}
+    });
+    let p1 = root.join("p1.json");
+    let p2 = root.join("p2.json");
+    let cnt = root.join("cnt");
+    fs::write(&p1, page1.to_string()).expect("w1");
+    fs::write(&p2, page2.to_string()).expect("w2");
+    fs::write(&cnt, "0").expect("wc");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "c=$(cat \"{c}\"); c=$((c+1)); echo \"$c\" > \"{c}\"; if [ \"$c\" -eq 1 ]; then cat \"{p1}\"; else cat \"{p2}\"; fi",
+            c = cnt.display(),
+            p1 = p1.display(),
+            p2 = p2.display(),
+        ),
+    );
+    let moved = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "55", "--json"]);
+    assert_ne!(moved.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&moved.stderr).contains("head moved while paging"),
+        "stderr: {}",
+        String::from_utf8_lossy(&moved.stderr)
+    );
+
+    let find_resp = serde_json::json!({
+        "data": { "repository": { "pullRequests": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [
+                {
+                    "number": 99,
+                    "url": "https://github.com/acme/demo/pull/99",
+                    "state": "OPEN",
+                    "baseRefName": "main",
+                    "headRefName": "feature/test",
+                    "headRefOid": "9999999999999999999999999999999999999999",
+                    "headRepositoryOwner": { "login": "random-fork" }
+                },
+                {
+                    "number": 77,
+                    "url": "https://github.com/acme/demo/pull/77",
+                    "state": "OPEN",
+                    "baseRefName": "main",
+                    "headRefName": "feature/test",
+                    "headRefOid": "7777777777777777777777777777777777777777",
+                    "headRepositoryOwner": { "login": "Acme" }
+                }
+            ]
+        }}}
+    });
+    let pr77 = serde_json::json!({
+        "data": { "repository": { "pullRequest": {
+            "number": 77, "title": "ours", "url": "https://github.com/acme/demo/pull/77",
+            "state": "OPEN", "isDraft": false, "isInMergeQueue": false,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "baseRefName": "main", "baseRefOid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "headRefName": "feature/test", "headRefOid": "7777777777777777777777777777777777777777",
+            "reviewDecision": "APPROVED",
+            "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+            "commits": { "nodes": [{ "commit": {
+                "oid": "7777777777777777777777777777777777777777",
+                "statusCheckRollup": { "state": "SUCCESS", "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [{
+                        "__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                        "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/demo/runs/77",
+                        "databaseId": 77, "isRequired": true,
+                        "checkSuite": { "workflowRun": { "databaseId": 7, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    }]
+                }}
+            }}]}
+        }}}
+    });
+    let f_file = root.join("find.json");
+    let p77_file = root.join("p77.json");
+    fs::write(&f_file, find_resp.to_string()).expect("wf");
+    fs::write(&p77_file, pr77.to_string()).expect("w77");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$*\" in *pullRequests*) cat \"{f}\" ;; *pullRequest\\(number*) cat \"{p77}\" ;; *branches*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; *rules*) echo '[]' ;; *) exit 1 ;; esac",
+            f = f_file.display(),
+            p77 = p77_file.display(),
+        ),
+    );
+    let found_out = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--json"]);
+    assert_eq!(
+        found_out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&found_out.stderr)
+    );
+    let found_doc: Value = serde_json::from_slice(&found_out.stdout).expect("json");
+    assert_eq!(found_doc["number"], 77);
+    assert_eq!(found_doc["next"], "READY");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_wait_polls_pr_and_branch_and_aborts_on_missing_branch() {
     let root = temp_dir("ci-wait");
     let repo = root.join("repo");
     let bin_dir = root.join("bin");
@@ -435,7 +609,7 @@ fn ci_wait_polls_pending_to_pass_fails_fast_blocks_conflicts_and_waits_on_branch
     install_fake_gh(
         &bin_dir,
         &format!(
-            "c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then cat \"{p1}\"; else cat \"{p2}\"; fi",
+            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then cat \"{p1}\"; else cat \"{p2}\"; fi ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
             cf = count_file.display(),
             p1 = poll1.display(),
             p2 = poll2.display(),
@@ -474,7 +648,13 @@ fn ci_wait_polls_pending_to_pass_fails_fast_blocks_conflicts_and_waits_on_branch
         ),
     )
     .expect("wf");
-    install_fake_gh(&bin_dir, &format!("cat \"{}\"", fail_resp.display()));
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{f}\" ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            f = fail_resp.display()
+        ),
+    );
     let fail = run_with_fake_gh(
         &repo,
         &bin_dir,
@@ -500,7 +680,13 @@ fn ci_wait_polls_pending_to_pass_fails_fast_blocks_conflicts_and_waits_on_branch
         make_pr("IN_PROGRESS", Value::Null, "CONFLICTING", "OPEN"),
     )
     .expect("wcon");
-    install_fake_gh(&bin_dir, &format!("cat \"{}\"", conflict_resp.display()));
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{c}\" ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            c = conflict_resp.display()
+        ),
+    );
     let blocked = run_with_fake_gh(
         &repo,
         &bin_dir,
@@ -519,6 +705,79 @@ fn ci_wait_polls_pending_to_pass_fails_fast_blocks_conflicts_and_waits_on_branch
     assert_eq!(blocked.status.code(), Some(3));
     let blocked_json: Value = serde_json::from_slice(&blocked.stdout).expect("json");
     assert_eq!(blocked_json["data"]["reason"], "conflicts");
+
+    let branch_ok = serde_json::json!({
+        "data": { "repository": { "object": {
+            "oid": head,
+            "statusCheckRollup": { "contexts": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [{
+                    "__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                    "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/demo/runs/1",
+                    "databaseId": 1,
+                    "checkSuite": { "workflowRun": { "databaseId": 10, "workflow": { "databaseId": 1, "name": "CI" } } }
+                }]
+            }}
+        }}}
+    });
+    let no_prs = r#"{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}"#;
+    let b_ok_file = root.join("branch_ok.json");
+    fs::write(&b_ok_file, branch_ok.to_string()).expect("wb");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) cat \"{b}\" ;; *branches*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *rules*) echo '[]' ;; *) exit 1 ;; esac",
+            b = b_ok_file.display(),
+        ),
+    );
+    let br_pass = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--branch",
+            "main",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "2s",
+            "--json",
+        ],
+    );
+    assert_eq!(br_pass.status.code(), Some(0));
+    let br_json: Value = serde_json::from_slice(&br_pass.stdout).expect("json");
+    assert_eq!(br_json["data"]["target"], "branch");
+    assert_eq!(br_json["data"]["state"], "ready");
+
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) echo '{{\"data\":{{\"repository\":{{\"object\":null}}}}}}' ;; *) exit 1 ;; esac"
+        ),
+    );
+    let start = std::time::Instant::now();
+    let br_missing = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--branch",
+            "no-such-branch",
+            "--interval",
+            "5s",
+            "--timeout",
+            "30s",
+            "--json",
+        ],
+    );
+    assert_ne!(br_missing.status.code(), Some(0));
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(3),
+        "missing branch should abort immediately without polling"
+    );
+    assert!(String::from_utf8_lossy(&br_missing.stderr).contains("was not found"));
 
     let tag_out = run_with_fake_gh(
         &repo,
