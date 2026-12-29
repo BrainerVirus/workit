@@ -14,6 +14,7 @@ import {
   buildLoopPrompt,
   checkLoopWorktree,
   runSessionsLoop,
+  spawnHeadlessHost,
   type LoopCheckResult,
   type LoopHostRunInput,
 } from "@/packages/workit-core/src/sessions/loop";
@@ -145,12 +146,14 @@ test("Given an outer host env, When buildLoopChildEnv runs, Then worker session 
   expect(child.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined();
 });
 
-test("Given main checkout, non-git dir, protected branch and linked worktree, When checkLoopWorktree runs, Then only a non-protected linked worktree passes", () => {
+test("Given main checkout, non-git dir, .git/worktrees admin dir, and linked worktree, When checkLoopWorktree runs, Then only a non-protected linked worktree passes", () => {
   const { root, mainDir, worktreeDir } = setupWorktree("feature/safe");
   const plainDir = path.join(root, "plain");
   mkdirSync(plainDir);
+  const adminDir = path.join(mainDir, ".git", "worktrees", "wt");
   expect(checkLoopWorktree(plainDir)).toMatchObject({ ok: false, code: "blocked" });
   expect(checkLoopWorktree(mainDir)).toMatchObject({ ok: false, code: "blocked" });
+  expect(checkLoopWorktree(adminDir)).toMatchObject({ ok: false, code: "blocked" });
   expect(checkLoopWorktree(worktreeDir)).toEqual({
     ok: true,
     worktree: worktreeDir,
@@ -281,6 +284,72 @@ test("Given a check that never passes, When runSessionsLoop runs with default ma
   if (!ledger.ok) throw new Error(ledger.error);
   expect(ledger.value.integrity?.unverified).toEqual([]);
   expect(ledger.value.rows.filter((row) => row.type === "sessions.loop.round")).toHaveLength(3);
+});
+
+test("Given an interrupted check (SIGINT/SIGTERM), When runSessionsLoop runs, Then it stops immediately without launching another round", async () => {
+  const { worktreeDir, env } = setupWorktree("feature/interrupted");
+  let hostCalls = 0;
+  const outcome = await runSessionsLoop(
+    {
+      worktree: worktreeDir,
+      branch: "feature/interrupted",
+      host: "claude-code",
+      brief: "fix long suite",
+      checks: ["test"],
+      maxRounds: 3,
+      env,
+      loopId: "loop-int01",
+    },
+    {
+      runHost: async () => {
+        hostCalls += 1;
+        return { exitCode: 0, timedOut: false, signal: null, output: "", durationMs: 5 };
+      },
+      runCheck: async () => ({
+        name: "test",
+        passed: false,
+        exitCode: 130,
+        timedOut: false,
+        interrupted: "SIGINT",
+        code: "failed",
+        error: "interrupted by SIGINT",
+        durationMs: 20,
+        ledgerRowId: "chk-int",
+        logPath: null,
+        output: "",
+      }),
+    },
+  );
+  expect(hostCalls).toBe(1);
+  expect(outcome.ok).toBe(false);
+  expect(outcome.status).toBe("blocked");
+  expect(outcome.roundsRun).toBe(1);
+  expect(outcome.rounds[0]).toMatchObject({ round: 1, status: "check_interrupted" });
+  expect(outcome.error).toContain("interrupted by SIGINT");
+
+  const ledger = readLedger(worktreeDir, { integrity: true });
+  expect(ledger.ok).toBe(true);
+  if (!ledger.ok) throw new Error(ledger.error);
+  expect(ledger.value.integrity?.unverified).toEqual([]);
+  const rows = ledger.value.rows.filter((row) => row.type === "sessions.loop.round");
+  expect(rows).toHaveLength(1);
+  expect(rows[0].status).toBe("check_interrupted");
+});
+
+test("Given a missing binary, When spawnHeadlessHost runs, Then it resolves with spawnError instead of throwing", async () => {
+  const { worktreeDir, env } = setupWorktree("feature/spawn-err");
+  const res = await spawnHeadlessHost({
+    host: "claude-code",
+    argv: ["workit-nonexistent-host-binary-1138", "-p", "hi"],
+    cwd: worktreeDir,
+    env,
+    prompt: "hi",
+    round: 1,
+    maxRounds: 1,
+    timeoutMs: 5_000,
+  });
+  expect(res.exitCode).toBeNull();
+  expect(res.spawnError).toBeTruthy();
 });
 
 test("Given a loop prompt seen by the prompt hook, Then no person.seen row is recorded", () => {

@@ -61,11 +61,12 @@ test("Given each host and an optional model, When headlessArgv runs, Then it bui
     "anthropic/sonnet",
     "fix bug",
   ]);
+  expect(headlessArgv("antigravity", "fix bug")).toEqual(["agy", "-p", "fix bug"]);
   expect(headlessArgv("antigravity", "fix bug", "pro")).toEqual([
     "agy",
-    "-p",
     "--model",
     "pro",
+    "-p",
     "fix bug",
   ]);
   for (const bad of ["", "   ", "-x", "--model"])

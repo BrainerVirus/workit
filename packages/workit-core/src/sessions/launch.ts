@@ -32,7 +32,7 @@ const HEADLESS: Record<SessionHost, (prompt: string, model?: string) => string[]
   "claude-code": (prompt, model) => ["claude", "-p", ...(model ? ["--model", model] : []), prompt],
   codex: (prompt, model) => ["codex", "exec", ...(model ? ["--model", model] : []), prompt],
   opencode: (prompt, model) => ["opencode", "run", ...(model ? ["--model", model] : []), prompt],
-  antigravity: (prompt, model) => ["agy", "-p", ...(model ? ["--model", model] : []), prompt],
+  antigravity: (prompt, model) => ["agy", ...(model ? ["--model", model] : []), "-p", prompt],
 };
 
 /** The argv that resumes session `id` in its own host; throws on an id that could be read as an option. */

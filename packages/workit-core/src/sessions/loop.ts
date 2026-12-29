@@ -3,11 +3,12 @@
 // checks after each round, records every round in the ledger, feeds a bounded
 // failing log tail into the next round's prompt, and stops as soon as all
 // checks pass or a host/budget boundary is hit. Never merges or loosens grants.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { redactLog, TailBuffer, tailLines } from "../checks";
+import { StringDecoder } from "node:string_decoder";
+import { planSpawn, redactLog, StreamRedactor, TailBuffer, tailLines } from "../checks";
 import { isProtectedTarget } from "../core/branch";
 import { gitDirs } from "../git/facts";
 import { currentBranch } from "../git/rev";
@@ -22,7 +23,10 @@ export const DEFAULT_TIMEOUT_MS = 600_000;
 export const LOOP_PROMPT_PREFIX = "Workit sessions loop ";
 
 const MAX_HOST_OUTPUT_BYTES = 256 * 1024;
-const KILL_GRACE_MS = 3_000;
+const DRAIN_MS = 250;
+const KILL_GRACE_MS = 2_000;
+const TASKKILL_MS = 5_000;
+const FORWARDED_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 export type LoopWorktreeCheck =
   | { ok: true; worktree: string; branch: string | null }
@@ -54,6 +58,7 @@ export type LoopCheckResult = {
   passed: boolean;
   exitCode: number;
   timedOut: boolean;
+  interrupted?: string | null;
   code: string;
   error?: string;
   durationMs: number;
@@ -66,6 +71,7 @@ export type LoopRoundStatus =
   | "passed"
   | "check_failed"
   | "check_blocked"
+  | "check_interrupted"
   | "host_failed"
   | "host_timed_out";
 
@@ -158,26 +164,31 @@ const realOrNull = (file: string): string | null => {
   }
 };
 
+const samePath = (left: string, right: string): boolean =>
+  process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+
 /**
  * `workit sessions loop` edits code through a headless host, so it runs only
  * inside a linked git worktree on a non-protected branch (never in the main
- * checkout or on `main`).
+ * checkout, inside a `.git` admin dir, or on `main`).
  */
 export function checkLoopWorktree(cwd: string): LoopWorktreeCheck {
   const dirs = gitDirs(cwd);
-  if (!dirs) {
+  if (!dirs || !dirs.top) {
     return {
       ok: false,
       code: "blocked",
-      error: "not inside a git repository; sessions loop requires a linked git worktree",
+      error: dirs
+        ? "not inside a working tree (inside a git admin or bare directory); sessions loop requires a linked git worktree"
+        : "not inside a git repository; sessions loop requires a linked git worktree",
       unblock:
         "workit fanout worktree create <slice>  # or git worktree add -b feature/<slug> <dir> origin/main, then rerun with --cwd <worktree>",
     };
   }
   const gitDir = realOrNull(dirs.gitDir) ?? path.resolve(dirs.gitDir);
   const commonDir = realOrNull(dirs.commonDir) ?? path.resolve(dirs.commonDir);
-  const worktree = dirs.top ?? path.resolve(cwd);
-  if (gitDir === commonDir) {
+  const worktree = realOrNull(dirs.top) ?? path.resolve(dirs.top);
+  if (samePath(gitDir, commonDir)) {
     return {
       ok: false,
       code: "blocked",
@@ -297,84 +308,194 @@ export function buildLoopChildEnv(
   return env;
 }
 
-/** Runs the headless host binary directly as an argv array (no shell), bounded by `timeoutMs`. */
+/**
+ * Runs the headless host binary directly as an argv array (no shell), bounded
+ * by `timeoutMs`. Mirrors `runCheckCommand` (checks.ts): resolves `.cmd`/`.bat`
+ * shims on Windows via `planSpawn`, kills the entire process tree on timeout
+ * or exit, forwards `SIGINT`/`SIGTERM`/`SIGHUP` on POSIX, and decodes/redacts
+ * streams with `StringDecoder` + `StreamRedactor`.
+ */
 export function spawnHeadlessHost(input: LoopHostRunInput): Promise<LoopHostRunResult> {
+  const started = Date.now();
+  const windows = process.platform === "win32";
+  const buffer = new TailBuffer(MAX_HOST_OUTPUT_BYTES);
+  const redactor = new StreamRedactor((text) => buffer.push(text));
+  const env: NodeJS.ProcessEnv = {
+    ...input.env,
+    PATH: input.env.PATH ?? "",
+    PWD: path.resolve(input.cwd),
+  };
+  const plan = planSpawn(input.argv, {
+    platform: process.platform,
+    env,
+    cwd: input.cwd,
+    shell: false,
+  });
   return new Promise((resolve) => {
-    const started = Date.now();
-    const [command, ...rest] = input.argv;
-    const buffer = new TailBuffer(MAX_HOST_OUTPUT_BYTES);
-    const useGroup = process.platform !== "win32";
-    let timedOut = false;
     let settled = false;
+    let exited = false;
+    let timedOut = false;
+    let openPipes = 0;
+    let child: ReturnType<typeof spawn> | undefined;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let killTimer: ReturnType<typeof setTimeout> | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let drain: ReturnType<typeof setTimeout> | null = null;
+    const flushDecoders: Array<() => void> = [];
+    const forwarders = new Map<NodeJS.Signals, () => void>();
 
-    const finish = (result: Omit<LoopHostRunResult, "durationMs">) => {
+    const killTree = (signal: NodeJS.Signals) => {
+      if (!child?.pid) return;
+      if (windows) {
+        spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+          timeout: TASKKILL_MS,
+        });
+        return;
+      }
+      try {
+        process.kill(-child.pid, signal);
+      } catch {
+        if (!exited && child.exitCode === null && child.signalCode === null)
+          try {
+            process.kill(child.pid, signal);
+          } catch {
+            // Already gone.
+          }
+      }
+    };
+
+    const finish = (result: Omit<LoopHostRunResult, "durationMs" | "output">) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       if (killTimer) clearTimeout(killTimer);
-      resolve({ ...result, durationMs: Date.now() - started });
+      if (settleTimer) clearTimeout(settleTimer);
+      if (drain) clearTimeout(drain);
+      for (const [name, handler] of forwarders) process.off(name, handler);
+      for (const flush of flushDecoders) flush();
+      child?.stdout?.destroy();
+      child?.stderr?.destroy();
+      child?.unref();
+      redactor.end();
+      resolve({ ...result, output: buffer.text(), durationMs: Date.now() - started });
     };
 
-    const child = spawn(command, rest, {
-      cwd: input.cwd,
-      env: { ...input.env, PATH: input.env.PATH ?? "" },
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: useGroup,
-    });
+    try {
+      child = spawn(plan.file, plan.args, {
+        cwd: input.cwd,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        detached: !windows,
+        windowsVerbatimArguments: plan.verbatim,
+        shell: plan.shell,
+      });
+    } catch (error) {
+      finish({
+        exitCode: null,
+        timedOut: false,
+        signal: null,
+        spawnError: (error as NodeJS.ErrnoException).code ?? (error as Error).message,
+      });
+      return;
+    }
 
-    const killTree = (signal: NodeJS.Signals) => {
-      if (useGroup && child.pid) {
-        try {
-          process.kill(-child.pid, signal);
-          return;
-        } catch {
-          // Process group may already be gone; fall back to the child itself.
-        }
+    if (!windows) {
+      for (const name of FORWARDED_SIGNALS) {
+        const handler = () => {
+          if (child?.pid)
+            try {
+              process.kill(-child.pid, name);
+            } catch {
+              // Already gone.
+            }
+        };
+        forwarders.set(name, handler);
+        process.on(name, handler);
       }
-      try {
-        child.kill(signal);
-      } catch {
-        // Process may have exited already.
-      }
+    }
+
+    const forward = (name: string, stream: NodeJS.ReadableStream | null) => {
+      if (!stream) return;
+      const decoder = new StringDecoder("utf8");
+      stream.on("data", (chunk: Buffer) => redactor.write(name, decoder.write(chunk)));
+      const flush = () => {
+        const rest = decoder.end();
+        if (rest) redactor.write(name, rest);
+      };
+      flushDecoders.push(flush);
+      stream.on("end", flush);
+      stream.on("error", () => {
+        // Destroyed pipe after drain; captured output stands.
+      });
     };
-
-    child.stdout?.on("data", (chunk: Buffer | string) =>
-      buffer.push(redactLog(typeof chunk === "string" ? chunk : chunk.toString("utf8"))),
-    );
-    child.stderr?.on("data", (chunk: Buffer | string) =>
-      buffer.push(redactLog(typeof chunk === "string" ? chunk : chunk.toString("utf8"))),
-    );
+    forward("stdout", child.stdout);
+    forward("stderr", child.stderr);
 
     if (input.timeoutMs > 0) {
       timer = setTimeout(() => {
+        if (exited) return;
         timedOut = true;
         killTree("SIGTERM");
-        killTimer = setTimeout(() => killTree("SIGKILL"), KILL_GRACE_MS);
+        killTimer = setTimeout(() => {
+          killTree("SIGKILL");
+          settleTimer = setTimeout(() => {
+            finish({
+              exitCode: child?.exitCode ?? null,
+              timedOut: true,
+              signal: child?.signalCode ?? (child?.exitCode === null ? "SIGKILL" : null),
+            });
+          }, KILL_GRACE_MS);
+          settleTimer.unref?.();
+        }, KILL_GRACE_MS);
         killTimer.unref?.();
       }, input.timeoutMs);
       timer.unref?.();
     }
 
-    child.on("error", (error) =>
+    const pipeClosed = () => {
+      openPipes = Math.max(0, openPipes - 1);
+      if (exited && openPipes === 0 && !settled)
+        finish({
+          exitCode: child?.exitCode ?? null,
+          timedOut,
+          signal: child?.signalCode ?? null,
+        });
+    };
+    for (const stream of [child.stdout, child.stderr]) {
+      if (stream && !stream.closed) {
+        openPipes += 1;
+        stream.on("close", pipeClosed);
+      }
+    }
+
+    const ended = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exited || settled) return;
+      if (!windows) killTree("SIGKILL");
+      exited = true;
+      if (openPipes === 0) {
+        finish({ exitCode: code, timedOut, signal });
+        return;
+      }
+      drain = setTimeout(() => finish({ exitCode: code, timedOut, signal }), DRAIN_MS);
+      drain.unref?.();
+    };
+
+    child.on("error", (error: NodeJS.ErrnoException) =>
       finish({
         exitCode: null,
         timedOut: false,
         signal: null,
-        spawnError: error.message,
-        output: buffer.text(),
+        spawnError: error.code ?? error.message,
       }),
     );
+    child.on("exit", ended);
+    child.on("close", (code, signal) => finish({ exitCode: code, timedOut, signal }));
 
-    child.on("close", (code, signal) =>
-      finish({
-        exitCode: code,
-        timedOut,
-        signal,
-        output: buffer.text(),
-      }),
-    );
+    if (child.pid && (child.exitCode !== null || child.signalCode !== null))
+      ended(child.exitCode, child.signalCode);
   });
 }
 
@@ -604,8 +725,13 @@ export async function runSessionsLoop(options: LoopOptions, deps: LoopDeps): Pro
       };
     }
 
+    const interruptedSignal = failedCheck.interrupted ?? null;
     const blockedCheck = failedCheck.code === "busy" || failedCheck.code === "unavailable";
-    const roundStatus: LoopRoundStatus = blockedCheck ? "check_blocked" : "check_failed";
+    const roundStatus: LoopRoundStatus = interruptedSignal
+      ? "check_interrupted"
+      : blockedCheck
+        ? "check_blocked"
+        : "check_failed";
     const ledgerRowId = recordRoundLedger(options.worktree, options.env, {
       loopId,
       round,
@@ -643,9 +769,10 @@ export async function runSessionsLoop(options: LoopOptions, deps: LoopDeps): Pro
     rounds.push(record);
     deps.onRoundEnd?.(record);
 
-    const checkMessage =
-      failedCheck.error ??
-      `check "${failedCheck.name}" exited ${failedCheck.exitCode}${failedCheck.timedOut ? " (timed out)" : ""}`;
+    const checkMessage = interruptedSignal
+      ? `check "${failedCheck.name}" interrupted by ${interruptedSignal} (exit ${failedCheck.exitCode})`
+      : (failedCheck.error ??
+        `check "${failedCheck.name}" exited ${failedCheck.exitCode}${failedCheck.timedOut ? " (timed out)" : ""}`);
     lastFailure = {
       kind: "check",
       round,
@@ -655,6 +782,25 @@ export async function runSessionsLoop(options: LoopOptions, deps: LoopDeps): Pro
       logPath: failedCheck.logPath,
       message: checkMessage,
     };
+
+    if (interruptedSignal) {
+      return {
+        ok: false,
+        status: "blocked",
+        loopId,
+        host: options.host,
+        model: options.model ?? null,
+        worktree: options.worktree,
+        branch: options.branch,
+        checks: [...options.checks],
+        maxRounds,
+        roundsRun: round,
+        rounds,
+        lastFailure,
+        nextStep: `rerun workit sessions loop when ready (background long checks if a tool timeout interrupted it), or ${DECIDER_NEXT_STEP}`,
+        error: `loop ${loopId} interrupted in round ${round}/${maxRounds}: ${checkMessage}`,
+      };
+    }
 
     if (blockedCheck) {
       return {

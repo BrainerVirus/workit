@@ -117,7 +117,7 @@ function parseLoopArgs(argv: string[], cwd: string): ParsedLoopArgs | { bad: str
       const seconds = Number(value);
       if (!Number.isFinite(seconds) || seconds <= 0)
         return { bad: `--timeout takes a positive number of seconds, got ${value}` };
-      parsed.timeoutMs = Math.round(seconds * 1000);
+      parsed.timeoutMs = Math.max(1, Math.round(seconds * 1000));
     }
   }
   return parsed;
@@ -211,6 +211,7 @@ type CheckEnvelope = {
   data?: {
     exitCode?: number;
     timedOut?: boolean;
+    interrupted?: string | null;
     durationMs?: number;
     ledgerRowId?: string | null;
     logPath?: string | null;
@@ -276,6 +277,7 @@ async function runConfiguredCheck(
     passed: exitCode === 0 && envelope?.ok === true,
     exitCode: typeof data?.exitCode === "number" ? data.exitCode : exitCode,
     timedOut: data?.timedOut === true,
+    interrupted: typeof data?.interrupted === "string" ? data.interrupted : null,
     code,
     error: envelope?.error,
     durationMs: typeof data?.durationMs === "number" ? data.durationMs : elapsed,
