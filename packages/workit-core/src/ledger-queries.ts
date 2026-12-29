@@ -9,7 +9,16 @@
 import fs from "node:fs";
 import { remoteKey } from "./core/remotes";
 import { redactRemote } from "./git/rev";
-import { newestRows, selectRows, type LedgerIndex, type Place, type Want } from "./ledger-file";
+import {
+  newestRows,
+  readLedgerTail,
+  selectRows,
+  tailListAt,
+  type LedgerIndex,
+  type Place,
+  type TailListResult,
+  type Want,
+} from "./ledger-file";
 import {
   HOLD_DECIDERS,
   PR_ROW_TYPES,
@@ -171,14 +180,14 @@ export const branchRecorded = (
   branch: string,
   head?: string,
 ): LedgerResult<boolean> => {
-  let recorded = false;
-  const read = select(cwd, ({ places }) => {
-    recorded = places.some(
-      (place) => place.branch === branch && (head === undefined || place.head === head),
-    );
-    return [];
+  const file = ledgerPath(cwd);
+  if (!file.ok) return file;
+  const read = readLedgerTail(file.value, {
+    branch,
+    ...(head === undefined ? {} : { heads: [head] }),
+    limit: 1,
   });
-  return read.ok ? { ok: true, value: recorded } : read;
+  return read.ok ? { ok: true, value: read.value.length > 0 } : read;
 };
 
 // ---------------------------------------------------------------------------
@@ -426,11 +435,10 @@ export const commentedBefore = (
 
 /** This repository's `release.*` rows, oldest first; none when the ledger cannot be read. */
 export const releaseRows = (cwd: string): StoredRow[] => {
-  const read = select(
-    cwd,
-    where((place) => place.type.startsWith("release.")),
-  );
-  return read.ok ? read.value.rows : [];
+  const file = ledgerPath(cwd);
+  if (!file.ok) return [];
+  const read = readLedgerTail(file.value, { typePrefix: "release." });
+  return read.ok ? read.value : [];
 };
 
 /** The newest `released` row of a release tag: the one that counts after a retag. */
@@ -592,16 +600,6 @@ export const noteRows = (cwd: string, session: string | null): LedgerResult<Stor
   return read.ok ? { ok: true, value: read.value.toReversed() } : read;
 };
 
-/** How many rows `ledger list` leaves out unless it is asked for their type. */
-export const hiddenRowCount = (cwd: string): number => {
-  let count = 0;
-  select(cwd, ({ places }) => {
-    count = places.filter((place) => !isStep(place)).length;
-    return [];
-  });
-  return count;
-};
-
 /** The same of every session, with the merges and releases that settle an ask by themselves. */
 export const askRows = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, { types: [...ASK_TYPES, ...FACT_TYPES] });
@@ -695,6 +693,8 @@ const rowIn = (line: string): StoredRow | null => {
 };
 
 const TYPE = '"type":"';
+const TYPE_BUF = Buffer.from(TYPE);
+const MERGED_BUF = Buffer.from('"merged"');
 
 /**
  * The steps of the work, from the end of the file back to the time `wanted`
@@ -825,26 +825,59 @@ const olderRows = (
       continue;
     }
     const block = read.subarray(0, last);
-    const take = (part: string): (LinePlace & { row: StoredRow })[] =>
-      linesWith(block, `${TYPE}${part}`).flatMap(({ start, end: stop }) => {
-        const row = rowIn(block.toString("utf8", start, stop));
-        return row && (ASKED.has(row.type) || NOTED.has(row.type)) && row.via !== "text"
-          ? [{ start, end: stop, row }]
-          : [];
-      });
-    const found = take("needs.");
-    facts ||= found.some(({ row }) => row.type === "needs.asked" && byFact(row));
-    if (facts) found.push(...FACT_TYPES.flatMap((type) => take(`${type}"`)));
-    found.push(...take("record."));
-    if (person) found.push(...take('person.seen"'));
-    // No row for it: how often they wrote decides what is still open, and counts only from the steps on.
-    for (const { start, end: stop } of linesWith(block, `${TYPE}person.seen"`)) {
-      const head = block.toString("latin1", start, Math.min(stop, start + 400));
-      const time = Date.parse(/"at":"([^"]+)"/u.exec(head)?.[1] ?? "");
-      const session = /"session":"([^"]+)"/u.exec(head)?.[1];
-      if (session && time > (typed.get(session) ?? 0)) typed.set(session, time);
+    // Single pass over the block: check the first byte after `"type":"` so
+    // `check` / `commit.recorded` / `verdict` / etc. skip with one byte read.
+    for (let hit = block.indexOf(TYPE_BUF); hit >= 0;) {
+      const next = block.indexOf(0x0a, hit);
+      const stop = next < 0 ? block.length : next;
+      const named = hit + TYPE_BUF.length;
+      const first = block[named];
+      // Only 'n' (needs.*), 'r' (record.*, released), 'p' (person.seen, pr.*), 'd' (delivery.verified).
+      if (first === 0x6e || first === 0x72 || first === 0x70 || first === 0x64) {
+        const endQuote = block.indexOf(0x22, named);
+        if (endQuote > named && endQuote < stop) {
+          const type = block.toString("latin1", named, endQuote);
+          const start = block.lastIndexOf(0x0a, hit) + 1;
+          if (type === "person.seen") {
+            if (person) {
+              const row = rowIn(block.toString("utf8", start, stop));
+              if (row && row.type === "person.seen" && row.via !== "text") {
+                rows.push(row);
+                const time = Date.parse(row.at);
+                const session = row.actor.session;
+                if (session && time > (typed.get(session) ?? 0)) typed.set(session, time);
+              }
+            } else {
+              const head = block.toString("latin1", start, Math.min(stop, start + 400));
+              const time = Date.parse(/"at":"([^"]+)"/u.exec(head)?.[1] ?? "");
+              const session = /"session":"([^"]+)"/u.exec(head)?.[1];
+              if (session && time > (typed.get(session) ?? 0)) typed.set(session, time);
+            }
+          } else if (
+            type === "needs.asked" ||
+            type === "needs.settled" ||
+            type === "record.kept" ||
+            type === "record.dropped"
+          ) {
+            const row = rowIn(block.toString("utf8", start, stop));
+            if (row && (ASKED.has(row.type) || NOTED.has(row.type)) && row.via !== "text") {
+              rows.push(row);
+              if (!facts && row.type === "needs.asked" && byFact(row)) facts = true;
+            }
+          } else if (
+            facts &&
+            (type === "pr.merged" ||
+              type === "released" ||
+              ((type === "pr.status" || type === "delivery.verified") &&
+                block.subarray(start, stop).includes(MERGED_BUF)))
+          ) {
+            const row = rowIn(block.toString("utf8", start, stop));
+            if (row && ASKED.has(row.type) && row.via !== "text") rows.push(row);
+          }
+        }
+      }
+      hit = next < 0 ? -1 : block.indexOf(TYPE_BUF, stop);
     }
-    rows.push(...found.toSorted((a, b) => a.start - b.start).map(({ row }) => row));
     at += last;
   }
   return rows;
@@ -968,6 +1001,19 @@ export const listedRows = (
         (filter.type === undefined ? isStep(place) : place.type === filter.type),
     )(index).slice(-filter.last),
   );
+
+/**
+ * Tail-reading version of `listedRows` for `workit ledger list`: reads backwards
+ * from EOF in chunks so `--last N` on a large ledger stops as soon as `N`
+ * matching rows are found, collecting voids and supersede links in the same pass.
+ */
+export const tailListedRows = (
+  cwd: string,
+  filter: { branch?: string; pr?: number; type?: string; last: number },
+): LedgerResult<TailListResult> => {
+  const file = ledgerPath(cwd);
+  return file.ok ? tailListAt(cwd, file.value, filter, (type) => !NO_STEP.has(type)) : file;
+};
 
 /**
  * What a handoff brief reads: every row on `branch`, the newest `last` rows of

@@ -9,6 +9,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { readSshConfig, redactRemote, resolveSshHost, type SshConfig } from "../git/rev";
 import { accountHome } from "./account-home";
+import { callMemo } from "../git/facts";
 import { askGit, type GitAnswer } from "../git/run";
 
 const FORGE_SCHEMES = new Set(["ssh", "git", "http", "https", "git+ssh", "ssh+git"]);
@@ -239,36 +240,37 @@ export type CheckoutRemote = { name: string; url: string; key: string };
  * (`insteadOf` and `pushurl` applied); [] outside a repository. An Error when
  * git did not answer or a URL cannot be read: callers fail closed.
  */
-export const checkoutRemotes = (cwd: string): CheckoutRemote[] | Error => {
-  const env = { ...process.env };
-  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"])
-    delete env[name];
-  const git = (args: string[]) => askGit(cwd, args, { env });
-  const listed = git(["remote", "-v"]);
-  if (listed.status !== 0) {
-    if (/not a git repository/iu.test(listed.stderr ?? "")) return [];
-    return Error(`git could not list the remotes of ${cwd}`);
-  }
-  let top: string | undefined;
-  const base = (): string => {
-    if (top === undefined) {
-      const run = git(["rev-parse", "--show-toplevel"]);
-      top = run.status === 0 && run.stdout.trim() ? run.stdout.trim() : cwd;
+export const checkoutRemotes = (cwd: string): CheckoutRemote[] | Error =>
+  callMemo("checkoutRemotes", path.resolve(cwd), () => {
+    const env = { ...process.env };
+    for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"])
+      delete env[name];
+    const git = (args: string[]) => askGit(cwd, args, { env });
+    const listed = git(["remote", "-v"]);
+    if (listed.status !== 0) {
+      if (/not a git repository/iu.test(listed.stderr ?? "")) return [];
+      return Error(`git could not list the remotes of ${cwd}`);
     }
-    return top;
-  };
-  const out: CheckoutRemote[] = [];
-  for (const line of listed.stdout.split(/\r?\n/u)) {
-    const match = /^([^\t]+)\t(.*) \((?:fetch|push)\)$/u.exec(line);
-    if (!match) continue;
-    const [, name, url] = match;
-    const key = remoteKey(url, base);
-    if (key === null)
-      return Error(`remote ${name} of ${cwd} has a URL workit cannot read: ${redactRemote(url)}`);
-    if (!out.some((item) => item.key === key)) out.push({ name, url: redactRemote(url), key });
-  }
-  return out;
-};
+    let top: string | undefined;
+    const base = (): string => {
+      if (top === undefined) {
+        const run = git(["rev-parse", "--show-toplevel"]);
+        top = run.status === 0 && run.stdout.trim() ? run.stdout.trim() : cwd;
+      }
+      return top;
+    };
+    const out: CheckoutRemote[] = [];
+    for (const line of listed.stdout.split(/\r?\n/u)) {
+      const match = /^([^\t]+)\t(.*) \((?:fetch|push)\)$/u.exec(line);
+      if (!match) continue;
+      const [, name, url] = match;
+      const key = remoteKey(url, base);
+      if (key === null)
+        return Error(`remote ${name} of ${cwd} has a URL workit cannot read: ${redactRemote(url)}`);
+      if (!out.some((item) => item.key === key)) out.push({ name, url: redactRemote(url), key });
+    }
+    return out;
+  });
 
 /**
  * What a grant-gated action targets (#549 forks): the push URLs of the remote
