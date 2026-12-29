@@ -319,6 +319,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wk-wasm"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "wk-core",
+]
+
+[[package]]
 name = "workit-native"
 version = "0.0.0"
 dependencies = [

@@ -21,6 +21,7 @@ on:
       - "test/fixtures/raw-git.json"
       - "test/workit-core/hooks/shell-oracle.allowlist.json"
       - "packages/workit-core/src/core/workit-paths.mjs"
+      - "packages/workit-core/src/core/wk-wasm.ts"
       - "packages/workit-core/src/hooks/ytrack-word.ts"
       - "packages/workit-core/src/hooks/deadline-class.ts"
       - "packages/workit-core/src/hooks/shell-words.ts"
@@ -64,7 +65,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           # Keep aligned with push.paths above (#1254).
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/workit-paths\.mjs|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true
@@ -145,6 +146,26 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check --locked --target wasm32-unknown-unknown -p wk-core
+          cargo rustc --locked --release --target wasm32-unknown-unknown -p wk-wasm --crate-type cdylib
+          wasm=target/wasm32-unknown-unknown/release/wk_wasm.wasm
+          raw_bytes=$(wc -c < "$wasm" | tr -d ' ')
+          gz_bytes=$(gzip -9c "$wasm" | wc -c | tr -d ' ')
+          conformance=$(node crates/wk-wasm/scripts/wasm-conformance.mjs "$wasm")
+          {
+            echo "## wk-wasm (wasm32-unknown-unknown)"
+            echo
+            echo "| artifact | bytes | gzip -9 bytes |"
+            echo "| --- | --- | --- |"
+            echo "| \`wk_wasm.wasm\` | $raw_bytes | $gz_bytes |"
+            echo
+            echo "\`\`\`json"
+            echo "$conformance"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if (( gz_bytes > 262144 )); then
+            echo "wk_wasm.wasm gzip size $gz_bytes exceeded 256 KiB budget (262144)" >&2
+            exit 1
+          fi
 
       - name: Clippy
         run: cargo clippy --locked --target "$TARGET" --all-targets -- -D warnings

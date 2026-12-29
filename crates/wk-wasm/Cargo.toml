@@ -1,0 +1,19 @@
+[package]
+name = "wk-wasm"
+description = "WebAssembly boundary for wk-core pure hook judges (#1254)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# Native builds use rlib so musl targets emit no cdylib warning (#1254).
+crate-type = ["rlib"]
+
+[dependencies]
+serde_json.workspace = true
+wk-core.workspace = true
+
+[lints]
+workspace = true
