@@ -308,10 +308,12 @@ test("Given `workit check <name>` runs a configured check, When it ends, Then a 
     timeout: spawnHeavyTimeout(),
   });
   mkdirSync(path.join(root, ".workit"));
+  // Burn CPU time measured by process.cpuUsage() rather than wall time so
+  // runner load/preemption cannot leave cpu_ms short of the threshold (#1443).
   const busy = [
     BUN,
     "-e",
-    "const keep = Buffer.alloc(64 * 1024 * 1024, 1); const end = Date.now() + 700; let n = 0; while (Date.now() < end) n += keep[n % keep.length]; console.log(n > 0);",
+    "const keep = Buffer.alloc(64 * 1024 * 1024, 1); const start = process.cpuUsage(); let n = 0; while (true) { for (let i = 0; i < 100_000; i++) n += keep[(n + i) % keep.length]; const u = process.cpuUsage(start); if (u.user + u.system >= 450_000) break; } console.log(n > 0);",
   ];
   writeFileSync(path.join(root, ".workit", "checks.json"), JSON.stringify({ checks: { busy } }));
   const state = temp("wk-events-check-state-");
@@ -331,7 +333,7 @@ test("Given `workit check <name>` runs a configured check, When it ends, Then a 
   expect(check.name).toBe(keyedHash(state, "busy"));
   expect(check.exit).toBe(0n);
   expect(check.verb).toBe(n(VERB_IDS.indexOf("check")));
-  expect(Number(check.duration_ms)).toBeGreaterThanOrEqual(700);
+  expect(Number(check.duration_ms)).toBeGreaterThanOrEqual(350);
   if (process.platform === "linux") {
     expect(Number(check.cpu_ms)).toBeGreaterThanOrEqual(300);
     expect(Number(check.max_rss_kb)).toBeGreaterThanOrEqual(64 * 1024);

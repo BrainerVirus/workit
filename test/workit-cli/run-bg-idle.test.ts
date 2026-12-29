@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { runDeps } from "@/packages/workit-cli/src/verbs/run";
+import { browserDeps } from "@/packages/workit-core/src/core/browsers";
 import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
 import { ensureWatcher, idleDeps, watcherArgv } from "@/packages/workit-core/src/core/procs-idle";
 import { procTree } from "@/packages/workit-core/src/core/proc-tree";
@@ -28,14 +29,20 @@ const STEP = 300; // a look stands for 5 minutes
 const DUE = 25; // looks: 2 hours after the first
 const saved = { ...runDeps };
 const savedIdle = { ...idleDeps };
+const savedProcesses = browserDeps.processes;
 const dirs: string[] = [];
 const groups: number[] = [];
 
 beforeAll(() => {
   runDeps.supervisor = () => [process.execPath, MAIN, "run"];
   runDeps.hostPid = () => process.pid;
+  // Never scan host automation browsers of other sessions during `ps`.
+  browserDeps.processes = () => [];
 });
-afterAll(() => void Object.assign(runDeps, saved));
+afterAll(() => {
+  Object.assign(runDeps, saved);
+  browserDeps.processes = savedProcesses;
+});
 afterEach(() => {
   runDeps.hostPid = () => process.pid;
   Object.assign(idleDeps, savedIdle);

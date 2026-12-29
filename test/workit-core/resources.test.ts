@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -27,6 +27,10 @@ import {
   updateLease,
   type LeaseRecord,
 } from "@/packages/workit-core/src/core/resources";
+
+import { spawnHeavyTimeout } from "../shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 // Issue #282 slice 1: the machine lease and the systemd scope for heavy checks.
 
@@ -423,7 +427,6 @@ test.skipIf(!userSystemd)(
     });
     expect(shell.log.trim()).toEndWith(`/${unit}-sh.scope`);
   },
-  20_000,
 );
 
 // Review mv812c6d: SIGKILL overlap, non-Linux reclaim, forged WORKIT_LEASE, mutants.

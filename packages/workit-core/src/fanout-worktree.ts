@@ -398,9 +398,9 @@ function removeOurs(
       for (const name of inOrder(proof.admin)) drop(path.join(proof.admin, name));
       proof = proveOurs(cwd, tree, token);
       if (!proof.ok) return `${tree} is now ${proof.what}`;
-      fs.unlinkSync(path.join(tree, ".git"));
+      removeTree(path.join(tree, ".git"), { rm: (file) => fs.unlinkSync(file) });
     }
-    if (fs.existsSync(tree)) fs.rmdirSync(tree);
+    if (fs.existsSync(tree)) removeTree(tree, { rm: (dir) => fs.rmdirSync(dir) });
     const admin = registered(cwd, tree, token);
     if (!admin) return null;
     const drained = (name: string) => {
@@ -411,7 +411,7 @@ function removeOurs(
     };
     for (const name of inOrder(admin)) drained(name);
     for (const name of ["gitdir", "locked"]) drained(name);
-    fs.rmdirSync(admin);
+    removeTree(admin, { rm: (dir) => fs.rmdirSync(dir) });
     return null;
   } catch (error) {
     return (error as Error).message;

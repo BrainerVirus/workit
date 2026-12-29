@@ -1,6 +1,6 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -9,16 +9,25 @@ import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { fixture, replayRunner } from "@/test/shared/helpers/forge-replay";
 import { judgingTip } from "@/test/shared/helpers/judging-tip";
+import { removeDir } from "@/test/shared/helpers/remove-dir";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 // S13 verbs (design §2.1): `workit ledger …` and the bare `workit handoff`.
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeDir(dir);
 });
 
 const git = (cwd: string, ...args: string[]): string => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: spawnHeavyTimeout(),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout.trim();
 };

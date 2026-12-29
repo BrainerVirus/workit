@@ -4,7 +4,15 @@
 // create or release, and a release that stopped goes on where it was. What
 // Workit did not make is never touched. The package manager is a fake `bun`.
 import "@/test/shared/state-isolation";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs, {
   chmodSync,
@@ -23,11 +31,14 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
+import { removeDir } from "../shared/helpers/remove-dir";
+import { spawnHeavyTimeout, windowsScaled } from "../shared/timeouts";
 
 const MAIN = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
 const posix = process.platform !== "win32";
 const root = process.getuid?.() === 0;
-const SLOW = 120_000;
+const SLOW = spawnHeavyTimeout();
+setDefaultTimeout(SLOW);
 
 let configHome: ConfigHome;
 beforeAll(() => {
@@ -54,7 +65,7 @@ afterEach(() => {
         // It ended.
       }
   process.env.WORKIT_STATE_DIR = previousState;
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) removeDir(dir);
 });
 
 const tempDir = (prefix: string): string => {
@@ -67,7 +78,7 @@ const git = (cwd: string, ...args: string[]): string => {
   const result = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    timeout: 30_000,
+    timeout: windowsScaled(30_000),
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);

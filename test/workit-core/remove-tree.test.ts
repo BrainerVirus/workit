@@ -38,6 +38,12 @@ test("Given an rm that keeps failing ENOTEMPTY, When the attempts run out, Then 
   expect(calls).toHaveLength(3);
 });
 
+test("Given an rm that fails EBUSY three times, When removeTree runs with its default attempts, Then the fourth try removes it", () => {
+  const { rm, calls } = flakyRm(["EBUSY", "EBUSY", "EBUSY"]);
+  removeTree("/nowhere", { delayMs: 1, rm });
+  expect(calls).toHaveLength(4);
+});
+
 test("Given a real nested tree, When removeTree runs with the default rm, Then the tree is gone and a missing dir is no error", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "remove-tree-"));
   mkdirSync(path.join(root, "a", "b"), { recursive: true });

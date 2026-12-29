@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MODELS, runModel, selectModels, withConstants, type Model } from "@/scripts/models";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
-import { modelTimeout } from "@/test/shared/timeouts";
+import { modelTimeout, spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 // `bun run models` checks the models themselves (the `models` CI job). These
 // tests hold them to the code, and the runner to failing when it checked nothing.
@@ -104,7 +104,7 @@ test("CI finds every source file of the models in scripts/models.ts", () => {
   const found = spawnSync("bash", ["-c", command?.[1] ?? "false"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
-    timeout: 10_000,
+    timeout: spawnHeavyTimeout(),
   });
   expect(found.stdout.trim().split("\n").toSorted()).toEqual(
     MODELS.flatMap(({ sources }) => sources).toSorted(),
