@@ -1052,7 +1052,7 @@ test("Given an entry that somebody removed and whose name a new worktree took, W
   expect(existsSync(hit)).toBe(true);
   expect(run.status, run.stderr).toBe(0);
   expect(git(fresh, "status", "--porcelain")).toBe("A  new.txt");
-  expect(gitDir(fresh)).toBe(path.join(world.main, ".git", "worktrees", "x"));
+  expect(path.resolve(gitDir(fresh))).toBe(path.resolve(world.main, ".git", "worktrees", "x"));
 });
 
 test("Given a purge whose git has deleted the claim and the record and not yet the rest, When a keep comes, Then it is too late", () => {

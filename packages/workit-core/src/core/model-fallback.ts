@@ -24,6 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { withLedgerLock } from "../ledger";
 import { resolveStateDir } from "./logger";
+import { hostAwareLockTimeout } from "./store-lock";
 import { hostFamily, modelSources } from "./workspaces";
 
 export const LIMITS_FILE = "model-limits.jsonl";
@@ -191,6 +192,11 @@ const claimed = (kind: ClaimKind, id: string, now: Date, stateDir?: string): Lin
   );
 };
 
+/** Max time `claim()` waits across short lock slices before giving up. */
+const CLAIM_WAIT_MS = 10_000;
+/** Short lock slice so waiting claimants re-check the log lock-free once a peer finishes. */
+const CLAIM_SLICE_MS = 50;
+
 /**
  * Claim `id` once among all processes: serialized with set-aside rotation on
  * the store lock so a concurrent rename never splits two claimants across
@@ -202,20 +208,30 @@ const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boole
   const file = storePath(stateDir);
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const won = withLedgerLock(file, () => {
+    const deadline = Date.now() + hostAwareLockTimeout(CLAIM_WAIT_MS);
+    for (;;) {
       if (holder()) return false;
-      const mine: Line = { kind, id, at: now.toISOString(), by: randomUUID() };
-      if (!appendRaw(file, mine)) return true;
-      const first = holder();
-      const result = !first || (first.kind === kind && first.by === mine.by);
-      try {
-        rotateLocked(file);
-      } catch {
-        // The next record tries again.
-      }
-      return result;
-    });
-    return won ?? false;
+      const remaining = Math.max(0, deadline - Date.now());
+      const won = withLedgerLock(
+        file,
+        () => {
+          if (holder()) return false;
+          const mine: Line = { kind, id, at: now.toISOString(), by: randomUUID() };
+          if (!appendRaw(file, mine)) return true;
+          const first = holder();
+          const result = !first || (first.kind === kind && first.by === mine.by);
+          try {
+            rotateLocked(file);
+          } catch {
+            // The next record tries again.
+          }
+          return result;
+        },
+        Math.min(CLAIM_SLICE_MS, remaining),
+      );
+      if (won !== null) return won;
+      if (Date.now() >= deadline) return false;
+    }
   } catch {
     // Read-only state dir: fail open like append.
     return true;
