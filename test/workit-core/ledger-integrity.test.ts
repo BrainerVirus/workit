@@ -343,6 +343,15 @@ test("Given 20 alternating same-session failed/verified rows on distinct heads, 
   for (let index = 0; index < 10; index += 1) {
     commit(root, "feature.txt", `feature ${index}\n`, `step ${index}`);
     value(recordVerdict(as(root, "v1"), { result: "failed", how: `bug ${index}` }));
+    if (index % 2 === 1) {
+      value(
+        recordDecision(as(root, "decider"), {
+          what: `continue past round ${index}`,
+          why: "ruling",
+          by: "decider",
+        }),
+      );
+    }
     commit(root, "feature.txt", `feature ${index} fixed\n`, `fix ${index}`);
     value(recordVerdict(as(root, "v1"), { result: "verified", how: `fixed ${index}` }));
   }
