@@ -684,7 +684,9 @@ export function withLedgerLock<T>(
     const age = lockAgeMs(lock);
     if (age !== null && age > LOCK_STALE_MS) {
       const observed = lockToken(lock);
-      if (ledgerLock.reap(lock, observed)) continue;
+      const ageAfter = lockAgeMs(lock);
+      if (ageAfter !== null && ageAfter > LOCK_STALE_MS && ledgerLock.reap(lock, observed))
+        continue;
     }
     if (Date.now() >= deadline) return null;
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
