@@ -1,0 +1,494 @@
+// Issue #1141: opt-in nested delegation (delegation.maxDepth: 2) on OpenCode,
+// conditional worker-order rule, depth-2 read-only confinement, depth-3 refusal
+// ("solve it yourself"), and <lead>:<worker>:<helper> shell/verdict lineage.
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
+import { worktreeLine } from "@/packages/workit-core/src/core/worker-binding";
+import { hostSessionFromEnv, sessionClaimRefusal } from "@/packages/workit-core/src/host-session";
+import { FANOUT_TOKEN_FILE } from "@/packages/workit-core/src/hooks/worktree-confine";
+import {
+  NESTED_DELEGATION_ORDER,
+  WORKER_ORDERS,
+  workerOrders,
+} from "@/packages/workit-core/src/worker-orders";
+import { injectAgentContext, type SystemPart } from "@/packages/workit-opencode/src/v2/injection";
+import { createV2Lifecycle, type V2SessionInfo } from "@/packages/workit-opencode/src/v2/lifecycle";
+import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { useConfigHome } from "@/test/shared/grant-home";
+import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
+
+const git = (cwd: string, args: string[]) =>
+  spawnSync("git", args, { cwd, encoding: "utf8", timeout: 10_000 });
+
+const writeDelegationConfig = (configDir: string, maxDepth?: 1 | 2) => {
+  const doc = maxDepth === undefined ? {} : { delegation: { maxDepth } };
+  writeFileSync(path.join(configDir, "config.json"), JSON.stringify(doc));
+};
+
+const setupLifecycle = () => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "workit-nested-1141-")));
+  const root = path.join(base, "repo");
+  const wt = path.join(base, "wt-slice-a");
+  const otherWt = path.join(base, "wt-slice-b");
+  mkdirSync(root, { recursive: true });
+  for (const args of [
+    ["init", "-q", "-b", "main"],
+    ["config", "user.email", "test@example.invalid"],
+    ["config", "user.name", "Workit Test"],
+  ])
+    git(root, args);
+  writeFileSync(path.join(root, "base.txt"), "base\n");
+  git(root, ["add", "base.txt"]);
+  git(root, ["commit", "-qm", "base"]);
+  git(root, ["checkout", "-qb", "feature/nested"]);
+  git(root, ["worktree", "add", "-q", "-b", "feature/slice-a", wt]);
+  git(root, ["worktree", "add", "-q", "-b", "feature/slice-b", otherWt]);
+  for (const dir of [wt, otherWt]) {
+    const admin = git(dir, ["rev-parse", "--git-dir"]).stdout.trim();
+    writeFileSync(path.resolve(dir, admin, FANOUT_TOKEN_FILE), "fanout\n");
+  }
+
+  const store = new TaskStore(root);
+  const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const core = new WorkitCore(store, {
+    root,
+    caller: { host: "opencode", actor: "ses_lead" },
+    capabilities: [],
+    constraints: [],
+    now,
+  });
+  const started = core.task(
+    taskStartRequest({
+      intent: { objective: "nested test", scope: scope({ paths: ["."] }), authorityRefs: [] },
+    }),
+  );
+  if (!started.ok) throw new Error(started.error);
+  const taskId = (started.data as { id: string }).id;
+  const assigned = core.worker({
+    schemaVersion: 1,
+    action: "assign",
+    taskId,
+    assignment: {
+      role: "implementer",
+      objective: "slice-a: build parser",
+      scope: {
+        description: worktreeLine(wt),
+        paths: ["packages/parser", "test/parser"],
+        exclusions: [],
+      },
+      decisionIds: [],
+      requirementIds: [],
+      candidateId: null,
+      stoppingCondition: "report when done",
+    },
+  });
+  if (!assigned.ok) throw new Error(assigned.error);
+  const workerId = assigned.data.id;
+
+  const sessions = new Map<string, V2SessionInfo>([
+    ["ses_lead", { id: "ses_lead", directory: root }],
+    [
+      "ses_worker",
+      { id: "ses_worker", parentID: "ses_lead", directory: root, agent: "workit-implementer" },
+    ],
+    ["ses_helper", { id: "ses_helper", parentID: "ses_worker", directory: root, agent: "explore" }],
+  ]);
+  const lifecycle = createV2Lifecycle({
+    root,
+    getSession: async (sessionID) => sessions.get(sessionID) ?? null,
+  });
+  // Bind ses_worker to the assigned implementer row via the coordinator launch flow.
+  const bindWorker = async () => {
+    await lifecycle.executeBefore({
+      tool: "subagent",
+      sessionID: "ses_lead",
+      id: "call_lead_worker",
+      input: {
+        agent: "workit-implementer",
+        description: "slice-a",
+        prompt: `${worktreeLine(wt)}\nWORKER: ${workerId}\nImplement parser.`,
+      },
+    });
+    await lifecycle.executeAfter({
+      tool: "subagent",
+      sessionID: "ses_lead",
+      id: "call_lead_worker",
+      input: {
+        agent: "workit-implementer",
+        description: "slice-a",
+        prompt: `${worktreeLine(wt)}\nWORKER: ${workerId}\nImplement parser.`,
+      },
+      status: "completed",
+      result: { metadata: { sessionID: "ses_worker" } },
+    });
+  };
+
+  return {
+    root,
+    wt,
+    otherWt,
+    store,
+    taskId,
+    workerId,
+    sessions,
+    lifecycle,
+    bindWorker,
+    cleanup: () => rmSync(base, { recursive: true, force: true }),
+  };
+};
+
+describe("workerOrders conditional nested rule (#1141)", () => {
+  test("Given delegation.maxDepth unset or 1, When workerOrders runs, Then it omits the nested rule; When maxDepth is 2, Then it appends the one-line spawner rule", () => {
+    const home = useConfigHome("workit-orders-depth-");
+    try {
+      expect(workerOrders(null)).toBe(WORKER_ORDERS);
+      writeDelegationConfig(home.configDir, 1);
+      expect(workerOrders(null)).toBe(WORKER_ORDERS);
+      writeDelegationConfig(home.configDir, 2);
+      const depth2 = workerOrders("/tmp/wt-a");
+      expect(depth2).toContain(NESTED_DELEGATION_ORDER);
+      expect(depth2).toContain("/tmp/wt-a");
+      expect(depth2.split("\n")[0]).toBe(WORKER_ORDERS.split("\n")[0]);
+      // Explicit override to 1 (used for depth-2 children themselves) omits the rule even when config is 2.
+      expect(workerOrders(null, { maxDepth: 1 })).toBe(WORKER_ORDERS);
+    } finally {
+      home.restore();
+    }
+  });
+});
+
+describe("OpenCode nested delegation lifecycle (#1141)", () => {
+  test("Given delegation.maxDepth unset or 1, When a depth-1 worker tries to launch explore, Then delegation_lineage_denied refuses it unchanged", async () => {
+    const home = useConfigHome("workit-nested-default-");
+    const env = setupLifecycle();
+    try {
+      for (const maxDepth of [undefined, 1 as const]) {
+        writeDelegationConfig(home.configDir, maxDepth);
+        await expect(
+          env.lifecycle.executeBefore({
+            tool: "subagent",
+            sessionID: "ses_worker",
+            id: `call_d1_${maxDepth ?? "unset"}`,
+            input: { agent: "explore", description: "read parser", prompt: "Find AST nodes." },
+          }),
+        ).rejects.toThrow(
+          /delegation_lineage_denied: .*this session is itself a subagent.*#1141.*your own read, grep and glob tools/,
+        );
+      }
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test("Given delegation.maxDepth 2, When a depth-1 worker launches a read-only explore helper, Then it succeeds with worker orders on line 1, inherits parent worktree/scope, and creates no new worker row", async () => {
+    const home = useConfigHome("workit-nested-d2-ok-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      await env.bindWorker();
+      const beforeCount = env.store.readTask(env.taskId);
+      expect(beforeCount.ok).toBe(true);
+      const workersBefore = beforeCount.ok ? beforeCount.data.workers.length : 0;
+
+      const input = {
+        agent: "explore",
+        description: "scan ast",
+        prompt: "Locate every call site of parseExpr.",
+      };
+      await env.lifecycle.executeBefore({
+        tool: "subagent",
+        sessionID: "ses_worker",
+        id: "call_helper_1",
+        input,
+      });
+
+      const lines = input.prompt.split("\n");
+      expect(lines[0]).toBe(WORKER_ORDERS.split("\n")[0]);
+      expect(input.prompt).toContain(env.wt);
+      expect(input.prompt).toContain(`WORKTREE: ${env.wt}`);
+      expect(input.prompt).toContain("SCOPE: packages/parser, test/parser");
+      expect(input.prompt).toContain("Locate every call site of parseExpr.");
+      // Depth-2 child itself does not get the spawner line for depth 3.
+      expect(input.prompt).not.toContain(NESTED_DELEGATION_ORDER);
+
+      await env.lifecycle.executeAfter({
+        tool: "subagent",
+        sessionID: "ses_worker",
+        id: "call_helper_1",
+        input,
+        status: "completed",
+        result: { metadata: { sessionID: "ses_helper" } },
+      });
+
+      // No new worker row was created in TaskStore.
+      const afterCount = env.store.readTask(env.taskId);
+      expect(afterCount.ok && afterCount.data.workers.length).toBe(workersBefore);
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test("Given delegation.maxDepth 2, When a depth-1 worker tries to target another worktree for its depth-2 helper, Then it is refused", async () => {
+    const home = useConfigHome("workit-nested-d2-wt-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      await env.bindWorker();
+      await expect(
+        env.lifecycle.executeBefore({
+          tool: "subagent",
+          sessionID: "ses_worker",
+          id: "call_other_wt",
+          input: {
+            agent: "explore",
+            description: "wrong wt",
+            prompt: `${worktreeLine(env.otherWt)}\nRead files there.`,
+          },
+        }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*parent worker's worktree/);
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test("Given delegation.maxDepth 2, When a depth-1 worker tries to launch a write-capable agent or a judge at depth 2, Then each is refused", async () => {
+    const home = useConfigHome("workit-nested-d2-refuse-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      await env.bindWorker();
+      for (const input of [
+        { agent: "workit-implementer", prompt: "Edit files." },
+        { agent: "workit-babysitter", prompt: "Watch CI." },
+        { agent: "general", prompt: "Run commands and edit." },
+        { prompt: "Unnamed default agent." },
+        { agent: "explore", prompt: "ROLE: implementer\nEdit files." },
+      ]) {
+        await expect(
+          env.lifecycle.executeBefore({
+            tool: "subagent",
+            sessionID: "ses_worker",
+            id: `call_write_${String(input.agent ?? "none")}`,
+            input,
+          }),
+        ).rejects.toThrow(/delegation_lineage_denied: .*read-only helper/);
+      }
+      for (const input of [
+        { agent: "workit-verifier", prompt: "Verify my changes." },
+        { agent: "workit-reviewer", prompt: "Review my changes." },
+        { agent: "workit-decider", prompt: "Decide." },
+        { agent: "explore", prompt: "ROLE: verifier\nVerify my changes." },
+      ]) {
+        await expect(
+          env.lifecycle.executeBefore({
+            tool: "subagent",
+            sessionID: "ses_worker",
+            id: `call_judge_${input.agent}`,
+            input,
+          }),
+        ).rejects.toThrow(/delegation_lineage_denied: .*cannot spawn a judge.*independent/);
+      }
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test('Given delegation.maxDepth 2, When a depth-2 helper attempts to spawn a depth-3 child, Then it is refused with "solve it yourself"', async () => {
+    const home = useConfigHome("workit-nested-d3-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      await expect(
+        env.lifecycle.executeBefore({
+          tool: "subagent",
+          sessionID: "ses_helper",
+          id: "call_d3_fresh",
+          input: { agent: "explore", description: "go deeper", prompt: "Read more." },
+        }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*solve it yourself/i);
+      await expect(
+        env.lifecycle.executeBefore({
+          tool: "subagent",
+          sessionID: "ses_helper",
+          id: "call_d3_cont",
+          input: { sessionID: "ses_d3", agent: "explore", prompt: "Continue." },
+        }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*solve it yourself/i);
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test("Given delegation.maxDepth 2, When a depth-1 worker continues its own depth-2 explore helper, Then explore passes while switching agent to implementer or verifier is refused", async () => {
+    const home = useConfigHome("workit-nested-cont-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      await env.lifecycle.executeBefore({
+        tool: "subagent",
+        sessionID: "ses_worker",
+        id: "call_cont_ok",
+        input: { sessionID: "ses_helper", agent: "explore", prompt: "One more grep." },
+      });
+      await expect(
+        env.lifecycle.executeBefore({
+          tool: "subagent",
+          sessionID: "ses_worker",
+          id: "call_cont_impl",
+          input: { sessionID: "ses_helper", agent: "workit-implementer", prompt: "Now edit." },
+        }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*read-only helper/);
+      await expect(
+        env.lifecycle.executeBefore({
+          tool: "subagent",
+          sessionID: "ses_worker",
+          id: "call_cont_judge",
+          input: { sessionID: "ses_helper", agent: "workit-verifier", prompt: "Verify it." },
+        }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*cannot spawn a judge/);
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+});
+
+describe("OpenCode depth-2 context injection and shell lineage (#1141)", () => {
+  test("Given a depth-2 nested child, When injectAgentContext runs, Then it omits the verdict line and delivers plain worker orders while a depth-1 child gets the nested spawner rule under maxDepth 2", () => {
+    const home = useConfigHome("workit-nested-inject-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      const directChildren = new Map<string, string>([
+        ["ses_worker", "ses_lead"],
+        ["ses_helper", "ses_worker"],
+      ]);
+      const d1System: SystemPart[] = [];
+      injectAgentContext(
+        env.root,
+        { id: "ses_worker", parentID: "ses_lead", directory: env.root },
+        directChildren,
+        d1System,
+      );
+      const d1Text = d1System.map((p) => String(p.text)).join("\n");
+      expect(d1Text).toContain(NESTED_DELEGATION_ORDER);
+
+      const d2System: SystemPart[] = [];
+      injectAgentContext(
+        env.root,
+        { id: "ses_helper", parentID: "ses_worker", directory: env.root, nested: true },
+        directChildren,
+        d2System,
+      );
+      const d2Text = d2System.map((p) => String(p.text)).join("\n");
+      expect(d2Text).toContain(WORKER_ORDERS);
+      expect(d2Text).not.toContain(NESTED_DELEGATION_ORDER);
+      expect(d2Text).not.toContain("<workit-verdict-line>");
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test("Given a depth-2 helper shell in OpenCode V2, When shell.create.before runs, Then WORKIT_SESSION_ID preserves the full <lead>:<worker>:<helper> lineage", async () => {
+    const env = setupLifecycle();
+    const toolHooks = new Map<string, (event: any) => Promise<void>>();
+    const shellHooks = new Map<string, (event: any) => Promise<void> | void>();
+    const noop = async () => ({ dispose: async () => {} });
+    const ctx = {
+      location: { directory: env.root },
+      session: {
+        get: async ({ sessionID }: { sessionID: string }) => {
+          const s = env.sessions.get(sessionID);
+          return s
+            ? {
+                id: s.id,
+                ...(s.parentID ? { parentID: s.parentID } : {}),
+                location: { directory: s.directory ?? env.root },
+              }
+            : null;
+        },
+        hook: noop,
+        context: async () => [],
+        synthetic: async () => {},
+      },
+      skill: {
+        list: async () => ({ data: [] }),
+        transform: async (fn: (editor: unknown) => void) =>
+          fn({
+            list: () => [],
+            add: () => {},
+            get: () => undefined,
+            update: () => {},
+            remove: () => {},
+          }),
+      },
+      command: {
+        list: async () => ({ data: [] }),
+        transform: async (fn: (editor: unknown) => void) => fn({ add: () => {} }),
+      },
+      permission: { hook: noop },
+      shell: {
+        hook: async (name: string, fn: (event: any) => Promise<void> | void) => {
+          shellHooks.set(name, fn);
+        },
+      },
+      tool: {
+        transform: async (fn: (editor: unknown) => void) => {
+          fn({ add: () => {} });
+          return { dispose: async () => {} };
+        },
+        hook: async (name: string, fn: (event: any) => Promise<void>) => {
+          toolHooks.set(name, fn);
+        },
+      },
+      event: {
+        subscribe: ({ signal }: { signal: AbortSignal }) => ({
+          [Symbol.asyncIterator]: () => ({
+            next: async () => {
+              while (!signal.aborted) await Bun.sleep(5);
+              return { done: true, value: undefined };
+            },
+          }),
+        }),
+      },
+    };
+    const teardown = await definition.setup(ctx as never);
+    try {
+      const command = "workit ledger check";
+      await toolHooks.get("execute.before")!({
+        tool: "shell",
+        sessionID: "ses_helper",
+        id: "call_sh",
+        input: { command },
+      });
+      const event = {
+        command,
+        cwd: env.root,
+        timeout: 0,
+        shell: "bash",
+        env: {} as Record<string, string | undefined>,
+      };
+      await shellHooks.get("create.before")!(event);
+      const shellEnv: NodeJS.ProcessEnv = { ...event.env, OPENCODE_SESSION_ID: "ses_helper" };
+      expect(shellEnv.WORKIT_SESSION_ID).toBe("ses_lead:ses_worker:ses_helper");
+      expect(hostSessionFromEnv(shellEnv)).toEqual({
+        host: "opencode",
+        session: "ses_lead:ses_worker:ses_helper",
+      });
+      expect(sessionClaimRefusal(shellEnv, "ses_lead:ses_worker:ses_helper")).toBeNull();
+    } finally {
+      if (typeof teardown === "function") void teardown();
+      env.cleanup();
+    }
+  });
+});

@@ -99,7 +99,7 @@ import {
 } from "./worktree-confine";
 import { agentSteering, judgeChecksLine, workitRole, type WorkitRole } from "./steering";
 import type { HookDecision, HookEventKind, HookInput, HostAdapter, RenderedHook } from "./protocol";
-import { WORKER_ORDERS } from "../worker-orders";
+import { workerOrders } from "../worker-orders";
 
 export type HookDeps = {
   descriptor: HostDescriptor;
@@ -239,7 +239,7 @@ const subagentStartText = (
   const text =
     whenAnswered(() => roleStartText(input, descriptor, event)) ??
     "[workit diagnostic: git did not answer, so what this worker may do here and its session are not told]";
-  return workitRole(descriptor, event.agentType) ? `${WORKER_ORDERS}\n${text}` : text;
+  return workitRole(descriptor, event.agentType) ? `${workerOrders(null)}\n${text}` : text;
 };
 
 const roleStartText = (

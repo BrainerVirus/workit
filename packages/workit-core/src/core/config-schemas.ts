@@ -405,6 +405,18 @@ const configFileSchema = z
       .describe(
         "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       ),
+    delegation: z
+      .object({
+        maxDepth: z
+          .union([z.literal(1), z.literal(2)])
+          .optional()
+          .describe(
+            "Maximum subagent delegation depth: 1 (default, direct children of the lead only) or 2 (opt-in: a depth-1 worker may spawn a read-only helper child within its worktree and scope; depth 3 is refused).",
+          ),
+      })
+      .strict()
+      .optional()
+      .describe("Nested subagent delegation settings (opt-in; default maxDepth 1)."),
   })
   .strict();
 

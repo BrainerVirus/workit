@@ -7,6 +7,7 @@ import path from "node:path";
 import Ajv from "ajv";
 import {
   CONFIG_KEYS,
+  delegationMaxDepth,
   mergeConfigValues,
   readConfig,
   writeConfig,
@@ -272,6 +273,7 @@ test("Given every key the config.json schema knows, When a setting is written, T
         catchUp: "off",
         requests: "silent",
         requestsModels: { openai: "small" },
+        delegation: { maxDepth: 2 },
       }),
     );
     writeConfig(mergeConfigValues({ locale: "es-CL" }, readConfig()));
@@ -282,8 +284,47 @@ test("Given every key the config.json schema knows, When a setting is written, T
       catchUp: "off",
       requests: "silent",
       requestsModels: { openai: "small" },
+      delegation: { maxDepth: 2 },
     });
   } finally {
     home.restore();
   }
+});
+
+describe("delegation config (#1141)", () => {
+  test("Given config.json delegation.maxDepth, When validated against the schema, Then 1, 2 and empty object pass while 0, 3 and unknown keys fail", () => {
+    expect(configSchemaIssues("config.json", { delegation: {} })).toEqual([]);
+    expect(configSchemaIssues("config.json", { delegation: { maxDepth: 1 } })).toEqual([]);
+    expect(configSchemaIssues("config.json", { delegation: { maxDepth: 2 } })).toEqual([]);
+    expect(
+      configSchemaIssues("config.json", { delegation: { maxDepth: 3 } }).map((i) => i.path),
+    ).toEqual(["delegation.maxDepth"]);
+    expect(
+      configSchemaIssues("config.json", { delegation: { maxDepth: 0 } }).map((i) => i.path),
+    ).toEqual(["delegation.maxDepth"]);
+    expect(
+      configSchemaIssues("config.json", { delegation: { maxDepth: 2, extra: true } }).map(
+        (i) => i.path,
+      ),
+    ).toEqual(["delegation.extra"]);
+  });
+
+  test("Given missing, valid or invalid delegation config, When delegationMaxDepth reads it, Then only maxDepth 2 returns 2 and everything else defaults to 1", () => {
+    const home = useConfigHome("workit-delegation-depth-");
+    try {
+      const file = path.join(home.configDir, "config.json");
+      expect(delegationMaxDepth()).toBe(1);
+      writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 2 } }));
+      expect(delegationMaxDepth()).toBe(2);
+      expect(readConfig().delegation).toEqual({ maxDepth: 2 });
+      writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 1 } }));
+      expect(delegationMaxDepth()).toBe(1);
+      writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 3 } }));
+      expect(delegationMaxDepth()).toBe(1);
+      writeFileSync(file, "not json");
+      expect(delegationMaxDepth()).toBe(1);
+    } finally {
+      home.restore();
+    }
+  });
 });

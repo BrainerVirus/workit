@@ -1001,3 +1001,88 @@ test("lock release never moves a lock it does not own, even when the token chang
   }
   expect(ledgerLock.token(lock)).toBe("other-holder");
 });
+
+test("Given a branch authored by <lead>:<worker>, When the lead, the worker, its bare id, or its depth-2 helper <lead>:<worker>:<helper> records a non-author verdict, Then all are refused while a sibling verifier <lead>:<verifier> is accepted (#1141)", () => {
+  const root = featureRepo();
+  seedAuthor(root, "commit.recorded", "ses_lead:ses_worker");
+  for (const lineageMember of [
+    "ses_lead",
+    "ses_lead:ses_worker",
+    "ses_worker",
+    "ses_lead:ses_worker:ses_helper",
+    "ses_lead:ses_worker:ses_helper:ses_d3",
+  ]) {
+    const refused = recordVerdict(
+      { cwd: root, actor: actor(lineageMember) },
+      { result: "verified", how: "checked" },
+    );
+    expect(refused.ok, lineageMember).toBe(false);
+    if (!refused.ok) expect(refused.error, lineageMember).toContain("author_verdict");
+  }
+  // A pre-existing verdict from the depth-2 helper or lead is rejected by checkVerdicts too.
+  const preRoot = featureRepo();
+  value(
+    recordVerdict(
+      { cwd: preRoot, actor: actor("ses_lead:ses_worker:ses_helper") },
+      { result: "verified", how: "early helper check" },
+    ),
+  );
+  seedAuthor(preRoot, "commit.recorded", "ses_lead:ses_worker");
+  const checkPre = checkVerdicts(preRoot, "feature/x", read(preRoot).rows);
+  expect(checkPre.accepted.accepted).toBe(false);
+  expect(checkPre.accepted.reasons).toContain("author_session");
+
+  // A separate depth-1 verifier spawned by the lead IS independent and accepted.
+  value(
+    recordVerdict(
+      { cwd: root, actor: actor("ses_lead:ses_verifier") },
+      { result: "verified", how: "independent review" },
+    ),
+  );
+  expect(checkVerdicts(root, "feature/x", read(root).rows).accepted.accepted).toBe(true);
+});
+
+test("Given a branch authored by <lead>:<worker>:<helper>, When any member of that lineage attempts a verdict, Then all are refused while a sibling verifier <lead>:<verifier> is accepted (#1141)", () => {
+  const root = featureRepo();
+  seedAuthor(root, "commit.recorded", "ses_lead:ses_worker:ses_helper");
+  for (const lineageMember of [
+    "ses_lead",
+    "ses_lead:ses_worker",
+    "ses_lead:ses_worker:ses_helper",
+    "ses_lead:ses_worker:ses_other_helper",
+    "ses_worker",
+    "ses_helper",
+  ]) {
+    const refused = recordVerdict(
+      { cwd: root, actor: actor(lineageMember) },
+      { result: "verified", how: "checked" },
+    );
+    expect(refused.ok, lineageMember).toBe(false);
+    if (!refused.ok) expect(refused.error, lineageMember).toContain("author_verdict");
+  }
+  value(
+    recordVerdict(
+      { cwd: root, actor: actor("ses_lead:ses_verifier") },
+      { result: "verified", how: "independent review" },
+    ),
+  );
+  expect(checkVerdicts(root, "feature/x", read(root).rows).accepted.accepted).toBe(true);
+});
+
+test("Given a branch authored directly by <lead>, When a depth-2 grandchild <lead>:<worker>:<helper> attempts a verdict, Then it is refused while a direct depth-1 verifier <lead>:<verifier> is accepted (#1141)", () => {
+  const root = featureRepo();
+  seedAuthor(root, "commit.recorded", "ses_lead");
+  const grandchild = recordVerdict(
+    { cwd: root, actor: actor("ses_lead:ses_worker:ses_helper") },
+    { result: "verified", how: "grandchild check" },
+  );
+  expect(grandchild.ok).toBe(false);
+  if (!grandchild.ok) expect(grandchild.error).toContain("author_verdict");
+  value(
+    recordVerdict(
+      { cwd: root, actor: actor("ses_lead:ses_verifier") },
+      { result: "verified", how: "direct verifier" },
+    ),
+  );
+  expect(checkVerdicts(root, "feature/x", read(root).rows).accepted.accepted).toBe(true);
+});

@@ -1438,20 +1438,51 @@ export const unboundRecovery = (session: string | null, branch: string | null): 
 const HOST_DERIVED_SESSIONS =
   "Claude Code and Codex: `--session <lead>:<agent id>` from the SubagentStart hook; OpenCode child sessions: WORKIT_SESSION_ID=<lead>:<child> already set in their shell";
 
-/** Whether `derived` is a host-derived `<lead>:<bare>` id for the bare host session `bare`. */
-const derivesFrom = (derived: string, bare: string): boolean =>
-  !bare.includes(":") && derived.endsWith(`:${bare}`);
+/**
+ * Whether `derived` is a host-derived `<lead>:<bare>` (or deeper
+ * `<lead>:…:<bare>:…`) lineage containing the bare host session `bare` as a
+ * non-lead segment.
+ */
+const hasBareMember = (derived: string, bare: string): boolean =>
+  !bare.includes(":") && derived.includes(":") && derived.split(":").slice(1).includes(bare);
+
+/** The `<lead>:<worker>` depth-1 root of a depth-2+ session (`<lead>:<worker>:<helper>…`), else null. */
+const workerRootOf = (session: string): string | null => {
+  const first = session.indexOf(":");
+  if (first <= 0) return null;
+  const second = session.indexOf(":", first + 1);
+  return second > first ? session.slice(0, second) : null;
+};
 
 /**
- * Whether `session` is one of the authors: the same id, or one is a bare host
- * session and the other its derived `<lead>:<session>` form (an OpenCode
- * child that committed as `<lead>:<child>` and judges as `<child>` is still
- * the author). Two derived ids never match on a shared last segment.
+ * Whether `session` belongs to `author`'s lineage (#1141):
+ *   - exact match;
+ *   - bare host session vs derived `<lead>:<session>` / `<lead>:<session>:<helper>` form;
+ *   - `session` is an ancestor of `author` (`<lead>` or `<lead>:<worker>` when
+ *     `<lead>:<worker>` or `<lead>:<worker>:<helper>` authored);
+ *   - `session` is a descendant of an authoring worker (`<lead>:<worker>:…`),
+ *     or a depth-2+ descendant (`<lead>:<worker>:<helper>`) of an authoring
+ *     lead (never a direct depth-1 `<lead>:<verifier>` spawned by a bare lead);
+ *   - both are depth-2+ helpers under the same `<lead>:<worker>` root.
+ * Two derived ids from different leads that only share a last segment never match.
+ */
+const sameAuthorLineage = (author: string, session: string): boolean => {
+  if (author === session) return true;
+  if (hasBareMember(author, session) || hasBareMember(session, author)) return true;
+  if (author.startsWith(`${session}:`)) return true;
+  if (session.startsWith(`${author}:`))
+    return author.includes(":") || session.slice(author.length + 1).includes(":");
+  const authorRoot = workerRootOf(author);
+  return authorRoot !== null && authorRoot === workerRootOf(session);
+};
+
+/**
+ * Whether `session` is one of the authors: the same id, a bare/derived form
+ * of it, or part of the same `<lead>:<child>…` author lineage (#1141).
  */
 export const authoredBy = (authors: Set<string>, session: string): boolean => {
   if (authors.has(session)) return true;
-  for (const author of authors)
-    if (derivesFrom(author, session) || derivesFrom(session, author)) return true;
+  for (const author of authors) if (sameAuthorLineage(author, session)) return true;
   return false;
 };
 

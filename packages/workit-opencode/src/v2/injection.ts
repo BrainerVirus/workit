@@ -3,7 +3,11 @@ import { childSessionId, judgeBranch, verdictCommand } from "@workit-dev/core/sr
 import type { HookInput } from "@workit-dev/core/hooks";
 import { saidOnce } from "@workit-dev/core/src/hooks/said-once";
 import { standingSinceStart } from "@workit-dev/core/src/hooks/standing";
-import { WORKER_ORDERS } from "@workit-dev/core/src/worker-orders";
+import {
+  NESTED_DELEGATION_ORDER,
+  WORKER_ORDERS,
+  workerOrders,
+} from "@workit-dev/core/src/worker-orders";
 import { getWorkitBootstrap } from "../bootstrap";
 import { compactContextFor, unfinishedTaskOfferFor, workerContextFor } from "../runtime";
 import { sameWorkspace } from "../shared/session";
@@ -15,6 +19,8 @@ export type InjectionSession = {
   id: string;
   parentID?: string;
   directory?: string;
+  /** True for depth-2+ nested helper children (never judges, never spawn depth 3). */
+  nested?: boolean;
 };
 
 /** The session as a core hook reads it; a child has no agent id here, only its parent. */
@@ -61,12 +67,18 @@ export const injectAgentContext = (
     system.unshift(textPart(`<workit-task-context>${taskContext}</workit-task-context>`));
   if (workerContext && !hasMarker(system, "<workit-worker-context>"))
     system.unshift(textPart(`<workit-worker-context>${workerContext}</workit-worker-context>`));
-  const verdict = session.parentID ? judgeVerdictText(root, session, workerContext) : null;
+  const isNested =
+    session.nested === true ||
+    (session.parentID !== undefined && directChildren.has(session.parentID));
+  const verdict =
+    session.parentID && !isNested ? judgeVerdictText(root, session, workerContext) : null;
   if (verdict && !hasMarker(system, "<workit-verdict-line>"))
     system.push(textPart(`<workit-verdict-line>${verdict}</workit-verdict-line>`));
   // OpenCode names no child's agent type here: every child of the lead gets the worker orders.
   const standing = session.parentID
-    ? [WORKER_ORDERS, standingFor(root, session)].filter(Boolean).join("\n")
+    ? [workerOrders(null, isNested ? { maxDepth: 1 } : undefined), standingFor(root, session)]
+        .filter(Boolean)
+        .join("\n")
     : null;
   if (standing && !hasMarker(system, "<workit-standing>"))
     system.push(textPart(`<workit-standing>${standing}</workit-standing>`));
@@ -202,10 +214,15 @@ const texts = (parts: SystemPart[]): string[] =>
   parts.map((part) => part.text).filter((text): text is string => typeof text === "string");
 
 /** A state block as an update message carries it: the worker orders stay in the frozen copy. */
-const asUpdate = (text: string): string =>
-  text === block("workit-standing", WORKER_ORDERS)
-    ? block("workit-standing", "Nothing beyond your worker orders stands now.")
-    : text.replace(`${WORKER_ORDERS}\n`, "");
+const asUpdate = (text: string): string => {
+  const withNested = `${WORKER_ORDERS}\n${NESTED_DELEGATION_ORDER}`;
+  if (
+    text === block("workit-standing", withNested) ||
+    text === block("workit-standing", WORKER_ORDERS)
+  )
+    return block("workit-standing", "Nothing beyond your worker orders stands now.");
+  return text.replace(`${withNested}\n`, "").replace(`${WORKER_ORDERS}\n`, "");
+};
 
 /** State blocks by marker, in the form an update carries. */
 type Blocks = Map<string, string>;

@@ -1,3 +1,5 @@
+import { delegationMaxDepth, type DelegationMaxDepth } from "./core/config";
+
 // The worker orders every spawned Workit worker reads first, on every host:
 // the first block of `workit fanout brief`, the opening lines of the
 // SubagentStart text for a Workit role (Claude Code, Codex) and OpenCode's
@@ -13,6 +15,20 @@ export const WORKER_ORDERS = [
   "  - Before you end with the REPORT, wait for or stop every background command you started.",
 ].join("\n");
 
-/** The orders with `<worktree>` replaced by the slice's absolute worktree path, when made. */
-export const workerOrders = (worktree: string | null): string =>
-  worktree ? WORKER_ORDERS.replaceAll("<worktree>", worktree) : WORKER_ORDERS;
+/** Added only when opt-in nested delegation (`delegation.maxDepth === 2`) is enabled (#1141). */
+export const NESTED_DELEGATION_ORDER =
+  "  - When spawning a read-only helper child, pass WORKER ORDERS as its first line and keep it inside your worktree and scope (no depth-3 spawns).";
+
+/**
+ * The orders with `<worktree>` replaced by the slice's absolute worktree path,
+ * when made, plus the nested-delegation line only when `maxDepth >= 2`
+ * (defaults to `delegationMaxDepth()` so default sessions pay zero extra tokens).
+ */
+export const workerOrders = (
+  worktree: string | null,
+  options?: { maxDepth?: DelegationMaxDepth },
+): string => {
+  const depth = options?.maxDepth ?? delegationMaxDepth();
+  const base = depth >= 2 ? `${WORKER_ORDERS}\n${NESTED_DELEGATION_ORDER}` : WORKER_ORDERS;
+  return worktree ? base.replaceAll("<worktree>", worktree) : base;
+};
