@@ -85,20 +85,6 @@ pub fn resolve_readonly(db: &Connection, checkout: &Path) -> Result<Option<Strin
     {
         return Ok(Some(known.repo));
     }
-    let by_place: Option<String> = db
-        .query_row(
-            "SELECT repo FROM clone
-             WHERE machine = ?1 AND common_dir = ?2 AND gone_at IS NULL
-             ORDER BY seen_at DESC LIMIT 1",
-            params![machine, seen.place],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(repo) = by_place
-        && seen.is_still(db, &repo, None)?
-    {
-        return Ok(Some(repo));
-    }
     Ok(None)
 }
 

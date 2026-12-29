@@ -13,7 +13,8 @@ use wk_store::query::{
     DEFAULT_LIMIT, LedgerQuery, VerdictQuery, query_ledger, query_verdicts, resolve_repo_target,
     store_stats,
 };
-use wk_store::{Store, Why, open_read_only};
+use wk_store::schema::Versions;
+use wk_store::{Store, StoreError, Why, open_read_only};
 
 use crate::{Failure, doctor};
 
@@ -329,10 +330,24 @@ struct VerdictsOptions {
 }
 
 fn open_store_ro(dir: &Path) -> Result<Option<rusqlite::Connection>, Failure> {
-    match open_read_only(dir) {
-        Ok(db) => Ok(Some(db)),
-        Err(err) if matches!(&err.why, Why::Io(io) if io.kind() == ErrorKind::NotFound) => Ok(None),
-        Err(err) => Err(Box::new(err)),
+    let db = match open_read_only(dir) {
+        Ok(db) => db,
+        Err(err) if matches!(&err.why, Why::Io(io) if io.kind() == ErrorKind::NotFound) => {
+            return Ok(None);
+        }
+        Err(err) => return Err(Box::new(err)),
+    };
+    let path = Store::path_in(dir);
+    match Versions::read(&db).map_err(|err| StoreError {
+        path: path.clone(),
+        why: err.into(),
+    })? {
+        None => Err(Box::new(StoreError {
+            path,
+            why: Why::NotWorkit,
+        })),
+        Some(versions) if versions.schema == 0 => Ok(None),
+        Some(_) => Ok(Some(db)),
     }
 }
 
@@ -559,18 +574,25 @@ pub fn run_verdicts(args: &[OsString]) -> Result<ExitCode, Failure> {
     } else if report.verdicts.is_empty() {
         println!("no matching verdicts");
     } else {
+        let counted = journal_target.as_ref().is_some_and(|t| t.counted_by_gate);
         println!(
-            "{:<8} {:<12} {:<10} {:<10} {:<8} {:<8} ID",
+            "{:<8} {:<12} {:<10} {:<10} {:<8} {:<18} ID",
             "SEQ", "RESULT", "HEAD", "LANE", "VOIDED", "JOURNAL"
         );
         for v in &report.verdicts {
             let head = v.head.get(..8).unwrap_or(&v.head);
             let lane = v.lane.as_deref().unwrap_or("-");
             let voided = if v.voided_by.is_some() { "yes" } else { "no" };
-            let journal = if v.journal_match { "match" } else { "no" };
+            let journal = if !v.journal_match {
+                "no"
+            } else if counted {
+                "match"
+            } else {
+                "match (uncounted)"
+            };
             let id = v.id.as_deref().unwrap_or("-");
             println!(
-                "{:<8} {:<12} {:<10} {:<10} {:<8} {:<8} {}",
+                "{:<8} {:<12} {:<10} {:<10} {:<8} {:<18} {}",
                 v.event_seq, v.result, head, lane, voided, journal, id
             );
         }

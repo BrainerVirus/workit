@@ -6,11 +6,14 @@
 mod common;
 
 use std::ffi::OsString;
+use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use common::Temp;
 use rusqlite::params;
 use wk_core::store_dir::Platform;
+use wk_store::identity;
 use wk_store::import::{SourceKind, SourceSpec, import_bytes};
 use wk_store::journal::{GateRecord, append_entry, read_journal, resolve_target_with};
 use wk_store::query::{LedgerQuery, VerdictQuery, query_ledger, query_verdicts, store_stats};
@@ -365,4 +368,58 @@ fn given_verdicts_and_gate_journal_when_queried_then_matching_voided_and_tampere
 
     // Silence unused import warning if params isn't needed directly.
     let _ = params![];
+}
+
+#[test]
+fn given_deleted_and_recreated_local_repo_at_same_path_when_resolve_readonly_runs_then_returns_none()
+ {
+    let temp = Temp::new("recreated-path");
+    let store_dir = temp.join("store");
+    let repo_dir = temp.join("repo");
+
+    let git = |dir: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    fs::create_dir_all(&repo_dir).unwrap();
+    git(&repo_dir, &["init", "-b", "main"]);
+    fs::write(repo_dir.join("a.txt"), "first\n").unwrap();
+    git(&repo_dir, &["add", "."]);
+    git(&repo_dir, &["commit", "-m", "init 1"]);
+
+    let mut store = Store::open(&store_dir).unwrap();
+    let first = identity::resolve(&mut store, &repo_dir, "work").unwrap();
+    assert_eq!(
+        identity::resolve_readonly(store.connection(), &repo_dir).unwrap(),
+        Some(first.repo.clone())
+    );
+    drop(store);
+
+    // Delete the repo and create a brand-new local repository at the exact same path.
+    fs::remove_dir_all(&repo_dir).unwrap();
+    fs::create_dir_all(&repo_dir).unwrap();
+    git(&repo_dir, &["init", "-b", "main"]);
+    fs::write(repo_dir.join("b.txt"), "second\n").unwrap();
+    git(&repo_dir, &["add", "."]);
+    git(&repo_dir, &["commit", "-m", "init 2"]);
+
+    let db = open_read_only(&store_dir).unwrap();
+    assert_eq!(
+        identity::resolve_readonly(&db, &repo_dir).unwrap(),
+        None,
+        "a new repository created at a previously seen path must never inherit the old repo id"
+    );
 }

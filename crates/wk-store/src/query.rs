@@ -306,7 +306,9 @@ pub fn query_verdicts(
             Some(j) if j.chain_ok && voided_by.is_none() => {
                 j.active_verdict(&repo, &head).is_some_and(|entry| {
                     entry.record.result.as_deref() == Some(result.as_str())
-                        && id.as_deref().is_none_or(|row_id| entry.record.id == row_id)
+                        && id
+                            .as_deref()
+                            .is_some_and(|row_id| entry.record.id == row_id)
                 })
             }
             _ => false,

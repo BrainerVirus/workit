@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runDoctor, type DoctorCheck } from "@/packages/workit-cli/src/admin/doctor";
+import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import {
   NATIVE_BIN_ENV,
   NATIVE_HOOK_ENV,
@@ -161,3 +162,106 @@ exit 2
     expect(row.fix).toContain(storePath);
   },
 );
+
+test("Given WORKIT_STORE_DIR points to a regular file or under one, When doctor runs, Then native_runtime does not report it writable", () => {
+  const filePath = path.join(scratch, "not-a-dir");
+  writeFileSync(filePath, "blocker\n");
+
+  const direct = nativeRow({
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+    [STORE_DIR_ENV]: filePath,
+  });
+  expect(direct.status).toBe("info");
+  expect(direct.detail).toContain("is not writable");
+
+  const nested = nativeRow({
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+    [STORE_DIR_ENV]: path.join(filePath, "child-store"),
+  });
+  expect(nested.status).toBe("info");
+  expect(nested.detail).toContain("is not writable");
+});
+
+test("Given an installed hook launcher that records native_fallback before succeeding in JS, When doctor runs, Then readHookRuns ignores native_fallback and hook_node passes", () => {
+  const dir = path.join(scratch, "hook-fallback-pass");
+  const home = path.join(dir, "home");
+  const state = path.join(dir, "state");
+  const pluginDir = path.join(dir, "claude-plugin");
+  mkdirSync(path.join(home, ".claude", "plugins"), { recursive: true });
+  mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
+  mkdirSync(path.join(pluginDir, "bin"), { recursive: true });
+
+  writeFileSync(
+    path.join(pluginDir, ".claude-plugin", "plugin.json"),
+    JSON.stringify({
+      name: "workit",
+      version: "4.4.1",
+      repository: "https://github.com/BrainerVirus/workit",
+    }),
+  );
+
+  // Register a Claude Code plugin whose launcher writes a native_fallback record
+  // (as WORKIT_NATIVE_HOOK=1 does when workit-native is absent) then answers `{}`.
+  writeFileSync(
+    path.join(home, ".claude", "plugins", "installed_plugins.json"),
+    JSON.stringify({
+      version: 2,
+      plugins: {
+        "workit@workit": [
+          {
+            scope: "user",
+            installPath: pluginDir,
+            version: "4.4.1",
+          },
+        ],
+      },
+    }),
+  );
+  writeFileSync(
+    path.join(pluginDir, "bin", "workit-hook.mjs"),
+    `import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const dir = path.join(process.env.WORKIT_STATE_DIR, "hook-runs");
+mkdirSync(dir, { recursive: true });
+writeFileSync(
+  path.join(dir, "claude_code__native_fallback__failed.json"),
+  JSON.stringify({
+    host: "claude_code",
+    event: "native_fallback",
+    at: new Date().toISOString(),
+    count: 1,
+    failure: "workit-native binary not found",
+  }),
+);
+process.stdout.write("{}\\n");
+`,
+  );
+
+  // Verify readHookRuns itself excludes native_fallback directly.
+  recordNativeFallback("codex_cli", "workit-native binary not found", { WORKIT_STATE_DIR: state });
+  expect(readHookRuns(state)).toEqual([]);
+
+  const report = runDoctor({
+    host: "cli",
+    home,
+    cwd: dir,
+    configDir: path.join(dir, "config"),
+    stateDir: state,
+    dev: path.join(dir, "no-dev"),
+    env: {
+      HOME: home,
+      PATH: process.env.PATH ?? "",
+      [NATIVE_HOOK_ENV]: "1",
+      [NATIVE_BIN_ENV]: path.join(dir, "absent-native"),
+    },
+    scopeProbe: () => ({
+      effective: false,
+      supported: false,
+      reason: "test",
+      delegate: null,
+    }),
+  });
+  const hookNode = report.checks.find((c) => c.id === "hook_node")!;
+  expect(hookNode.status).not.toBe("fail");
+  expect(hookNode.detail).toContain("installed hooks ran: claude_code");
+});

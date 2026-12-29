@@ -3983,7 +3983,7 @@ const HOOK_RUN_BASELINE = ["SessionStart", "PreToolUse"];
  * look the same, but the row at least shows what did run.
  */
 const checkHookRuns = (res: Resolved): DoctorCheck => {
-  const all = readHookRuns(res.hookStateDir).filter((run) => run.event !== "native_fallback");
+  const all = readHookRuns(res.hookStateDir);
   const runs = all.filter((run) => run.failure === undefined);
   const lastAt = (rows: HookRun[]) => Math.max(...rows.map((row) => Date.parse(row.at)), 0);
   // A host whose newest record is a failure is off now (the launchers fail open).
@@ -4078,6 +4078,7 @@ const isDirWritable = (dir: string): boolean => {
   const existing = nearestExistingDir(dir);
   if (!existing) return false;
   try {
+    if (!statSync(existing).isDirectory()) return false;
     accessSync(existing, fsConstants.W_OK);
     return true;
   } catch {

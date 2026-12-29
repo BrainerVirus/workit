@@ -242,6 +242,35 @@ fn given_imported_store_when_ledger_verdicts_and_stats_run_then_json_and_tables_
     assert_eq!(verdicts_table.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&verdicts_table.stdout).contains("RESULT"));
 
+    // Write a matching uncounted gate-journal entry under WORKIT_STORE_DIR and verify text mode notes `(uncounted)`.
+    let v_id = verdicts_body["verdicts"][0]["id"].as_str().unwrap();
+    let v_head = verdicts_body["verdicts"][0]["head"].as_str().unwrap();
+    let v_res = verdicts_body["verdicts"][0]["result"].as_str().unwrap();
+    let target = wk_store::journal::JournalTarget {
+        dir: env.store.clone(),
+        counted_by_gate: false,
+    };
+    wk_store::journal::append_entry(
+        &target,
+        &wk_store::journal::GateRecord {
+            kind: "verdict".to_owned(),
+            id: v_id.to_owned(),
+            at: "2026-01-05T00:00:01.000Z".to_owned(),
+            repo: Some(repo_id.clone()),
+            head: Some(v_head.to_owned()),
+            result: Some(v_res.to_owned()),
+            target: None,
+        },
+    )
+    .unwrap();
+    let verdicts_matched_text = env.run(&["store", "verdicts", "--repo", &repo_str]);
+    assert_eq!(verdicts_matched_text.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&verdicts_matched_text.stdout).contains("match (uncounted)"),
+        "expected uncounted marker in text output: {}",
+        String::from_utf8_lossy(&verdicts_matched_text.stdout)
+    );
+
     // `store stats` reports counts and file sizes.
     let stats = env.run(&["store", "stats", "--json"]);
     assert_eq!(stats.status.code(), Some(0));
@@ -257,6 +286,51 @@ fn given_imported_store_when_ledger_verdicts_and_stats_run_then_json_and_tables_
     let stats_text = env.run(&["store", "stats"]);
     assert_eq!(stats_text.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&stats_text.stdout).contains("projections"));
+
+    // Standalone 0-byte workit.db maps to missing (exit 3); foreign SQLite DB maps to exit 1.
+    let empty_store = env.root.join("empty-store");
+    fs::create_dir_all(&empty_store).unwrap();
+    fs::write(empty_store.join("workit.db"), b"").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            empty_store.join("workit.db"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    let empty_stats = Command::new(BIN)
+        .args(["store", "stats", "--json"])
+        .env("WORKIT_STORE_DIR", &empty_store)
+        .output()
+        .unwrap();
+    assert_eq!(
+        empty_stats.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&empty_stats.stderr)
+    );
+
+    let foreign_store = env.root.join("foreign-store");
+    fs::create_dir_all(&foreign_store).unwrap();
+    let foreign_db = foreign_store.join("workit.db");
+    {
+        let conn = rusqlite::Connection::open(&foreign_db).unwrap();
+        conn.execute("CREATE TABLE unrelated (x INTEGER)", [])
+            .unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&foreign_db, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let foreign_stats = Command::new(BIN)
+        .args(["store", "stats", "--json"])
+        .env("WORKIT_STORE_DIR", &foreign_store)
+        .output()
+        .unwrap();
+    assert_eq!(foreign_stats.status.code(), Some(1));
 
     // Bad CLI invocations exit 2.
     assert_eq!(
