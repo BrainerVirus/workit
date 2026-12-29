@@ -1,0 +1,1355 @@
+{
+  "cases": [
+    {
+      "name": "git commit basic",
+      "dialect": "posix",
+      "command": "git commit -m \"feat: add thing\"",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["commit", "-m", "feat: add thing"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "commit",
+          "amend": false
+        }
+      ]
+    },
+    {
+      "name": "git commit amend",
+      "dialect": "posix",
+      "command": "git commit --amend --no-edit",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["commit", "--amend", "--no-edit"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "commit",
+          "amend": true
+        }
+      ]
+    },
+    {
+      "name": "git commit help ignored",
+      "dialect": "posix",
+      "command": "git commit --help",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["commit", "--help"]
+        }
+      ],
+      "actions": [null]
+    },
+    {
+      "name": "git cherry-pick",
+      "dialect": "posix",
+      "command": "git cherry-pick abc1234",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["cherry-pick", "abc1234"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "verb": "cherry-pick"
+        }
+      ]
+    },
+    {
+      "name": "git revert",
+      "dialect": "posix",
+      "command": "git revert abc1234",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["revert", "abc1234"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "verb": "revert"
+        }
+      ]
+    },
+    {
+      "name": "git merge branch",
+      "dialect": "posix",
+      "command": "git merge feature/x",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["merge", "feature/x"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "verb": "merge"
+        }
+      ]
+    },
+    {
+      "name": "git merge abort ignored",
+      "dialect": "posix",
+      "command": "git merge --abort",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["merge", "--abort"]
+        }
+      ],
+      "actions": [null]
+    },
+    {
+      "name": "git am patch",
+      "dialect": "posix",
+      "command": "git am 0001.patch",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["am", "0001.patch"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "verb": "am"
+        }
+      ]
+    },
+    {
+      "name": "git am continue ignored",
+      "dialect": "posix",
+      "command": "git am --continue",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["am", "--continue"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "history",
+          "verb": "am"
+        }
+      ]
+    },
+    {
+      "name": "git push implicit",
+      "dialect": "posix",
+      "command": "git push",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [null],
+          "blindForce": false,
+          "remote": null,
+          "implicit": true
+        }
+      ]
+    },
+    {
+      "name": "git push origin main",
+      "dialect": "posix",
+      "command": "git push origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "git push blind force short",
+      "dialect": "posix",
+      "command": "git push -f origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "-f", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": true,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "git push force-with-lease",
+      "dialect": "posix",
+      "command": "git push --force-with-lease origin feat",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "--force-with-lease", "origin", "feat"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["feat"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "git push plus refspec force",
+      "dialect": "posix",
+      "command": "git push origin +HEAD:main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "+HEAD:main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": true,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "git push delete flag",
+      "dialect": "posix",
+      "command": "git push origin --delete feat",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "--delete", "feat"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["feat"],
+          "blindForce": false,
+          "remote": "origin",
+          "deletes": true
+        }
+      ]
+    },
+    {
+      "name": "git push colon delete",
+      "dialect": "posix",
+      "command": "git push origin :chore/old",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", ":chore/old"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["chore/old"],
+          "blindForce": false,
+          "remote": "origin",
+          "deleted": ["chore/old"]
+        }
+      ]
+    },
+    {
+      "name": "git push all tags",
+      "dialect": "posix",
+      "command": "git push origin --tags",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "--tags"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [],
+          "blindForce": false,
+          "remote": "origin",
+          "allTags": true
+        }
+      ]
+    },
+    {
+      "name": "git push specific tag",
+      "dialect": "posix",
+      "command": "git push origin refs/tags/v1.2.3",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "refs/tags/v1.2.3"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [],
+          "blindForce": false,
+          "remote": "origin",
+          "tags": ["v1.2.3"]
+        }
+      ]
+    },
+    {
+      "name": "git push all branches",
+      "dialect": "posix",
+      "command": "git push origin --all",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "--all"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [],
+          "blindForce": false,
+          "remote": "origin",
+          "allBranches": true
+        }
+      ]
+    },
+    {
+      "name": "git push mirror",
+      "dialect": "posix",
+      "command": "git push origin --mirror",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "--mirror"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [],
+          "blindForce": false,
+          "remote": "origin",
+          "mirror": true
+        }
+      ]
+    },
+    {
+      "name": "git push matching colon",
+      "dialect": "posix",
+      "command": "git push origin :",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", ":"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [],
+          "blindForce": false,
+          "remote": "origin",
+          "matching": true
+        }
+      ]
+    },
+    {
+      "name": "git push follow tags",
+      "dialect": "posix",
+      "command": "git push --follow-tags origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "--follow-tags", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin",
+          "followTags": true
+        }
+      ]
+    },
+    {
+      "name": "git push receive-pack transport",
+      "dialect": "posix",
+      "command": "git push --receive-pack=evil origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "--receive-pack=evil", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin",
+          "transport": true
+        }
+      ]
+    },
+    {
+      "name": "git push glob refspec",
+      "dialect": "posix",
+      "command": "git push origin 'refs/heads/*:refs/heads/*'",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "refs/heads/*:refs/heads/*"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [],
+          "blindForce": false,
+          "remote": "origin",
+          "globs": [
+            {
+              "source": "refs/heads/*",
+              "destination": "refs/heads/*"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "git push dry-run ignored",
+      "dialect": "posix",
+      "command": "git push --dry-run origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "--dry-run", "origin", "main"]
+        }
+      ],
+      "actions": [null]
+    },
+    {
+      "name": "git push current branch subshell",
+      "dialect": "posix",
+      "command": "git push origin $(git branch --show-current)",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "$(git branch --show-current)"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [null],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "git send-pack",
+      "dialect": "posix",
+      "command": "git send-pack https://example.com/repo.git refs/heads/main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["send-pack", "https://example.com/repo.git", "refs/heads/main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "https://example.com/repo.git"
+        }
+      ]
+    },
+    {
+      "name": "git subtree push",
+      "dialect": "posix",
+      "command": "git subtree push --prefix=packages/a origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["subtree", "push", "--prefix=packages/a", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "git global -C and -c",
+      "dialect": "posix",
+      "command": "git -C sub -c push.default=matching push",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": "sub",
+          "args": ["push"],
+          "config": ["-c", "push.default=matching"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": [null],
+          "blindForce": false,
+          "remote": null,
+          "implicit": true
+        }
+      ]
+    },
+    {
+      "name": "git env GIT_DIR",
+      "dialect": "posix",
+      "command": "GIT_DIR=/tmp/x/.git git commit -m ok",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": "/tmp/x",
+          "args": ["commit", "-m", "ok"],
+          "env": {
+            "GIT_DIR": "/tmp/x/.git"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "kind": "commit",
+          "amend": false
+        }
+      ]
+    },
+    {
+      "name": "cd tracking and subshell restore",
+      "dialect": "posix",
+      "command": "(cd a && git push origin main) && cd b && git commit -m ok",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": "a",
+          "args": ["push", "origin", "main"]
+        },
+        {
+          "tool": "git",
+          "dir": "b",
+          "args": ["commit", "-m", "ok"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin"
+        },
+        {
+          "kind": "commit",
+          "amend": false
+        }
+      ]
+    },
+    {
+      "name": "pushd and popd tracking",
+      "dialect": "posix",
+      "command": "pushd sub && git commit -m in && popd && git commit -m out",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": "sub",
+          "args": ["commit", "-m", "in"]
+        },
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["commit", "-m", "out"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "commit",
+          "amend": false
+        },
+        {
+          "kind": "commit",
+          "amend": false
+        }
+      ]
+    },
+    {
+      "name": "cd unknown variable",
+      "dialect": "posix",
+      "command": "cd \"$TARGET\" && git push origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "args": ["push", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "variable assignment expansion",
+      "dialect": "posix",
+      "command": "R=owner/repo; gh pr merge 12 -R \"$R\"",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["pr", "merge", "12", "-R", "owner/repo"],
+          "expanded": [4]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "repo": "owner/repo"
+        }
+      ]
+    },
+    {
+      "name": "variable rebind clears value",
+      "dialect": "posix",
+      "command": "B=main; for B in feat; do git push origin \"$B\"; done",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "$B"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["$B"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "bash -c inner push",
+      "dialect": "posix",
+      "command": "bash -c 'git push origin main'",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "workit check --cwd wraps git",
+      "dialect": "posix",
+      "command": "workit check --cwd sub -- git push origin main",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": "sub",
+          "args": ["push", "origin", "main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["main"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "env wrapper passes config",
+      "dialect": "posix",
+      "command": "env GIT_CONFIG_COUNT=1 git commit -m wrapped",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["commit", "-m", "wrapped"],
+          "env": {
+            "GIT_CONFIG_COUNT": "1"
+          }
+        }
+      ],
+      "actions": [
+        {
+          "kind": "commit",
+          "amend": false
+        }
+      ]
+    },
+    {
+      "name": "gh pr merge",
+      "dialect": "posix",
+      "command": "gh pr merge 42 --squash -R owner/repo",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["pr", "merge", "42", "--squash", "-R", "owner/repo"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "repo": "owner/repo"
+        }
+      ]
+    },
+    {
+      "name": "gh pr create",
+      "dialect": "posix",
+      "command": "gh pr create --title hi --body ok",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["pr", "create", "--title", "hi", "--body", "ok"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "pr-create",
+          "forge": "gh"
+        }
+      ]
+    },
+    {
+      "name": "gh pr edit",
+      "dialect": "posix",
+      "command": "gh pr edit 42 --title new",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["pr", "edit", "42", "--title", "new"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "pr"
+        }
+      ]
+    },
+    {
+      "name": "gh pr ready",
+      "dialect": "posix",
+      "command": "gh pr ready 42",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["pr", "ready", "42"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "pr"
+        }
+      ]
+    },
+    {
+      "name": "gh pr view read",
+      "dialect": "posix",
+      "command": "gh pr view 42",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["pr", "view", "42"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "pr-read",
+          "forge": "gh"
+        }
+      ]
+    },
+    {
+      "name": "gh release create",
+      "dialect": "posix",
+      "command": "gh release create v1.0.0 -R owner/repo",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["release", "create", "v1.0.0", "-R", "owner/repo"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "release",
+          "repo": "owner/repo"
+        }
+      ]
+    },
+    {
+      "name": "gh release delete",
+      "dialect": "posix",
+      "command": "gh release delete v1.0.0",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["release", "delete", "v1.0.0"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "release"
+        }
+      ]
+    },
+    {
+      "name": "glab mr merge",
+      "dialect": "posix",
+      "command": "glab mr merge 5 -R group/proj",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["mr", "merge", "5", "-R", "group/proj"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "glab",
+          "repo": "group/proj"
+        }
+      ]
+    },
+    {
+      "name": "glab mr create",
+      "dialect": "posix",
+      "command": "glab mr create --title hi",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["mr", "create", "--title", "hi"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "pr-create",
+          "forge": "glab"
+        }
+      ]
+    },
+    {
+      "name": "glab mr update",
+      "dialect": "posix",
+      "command": "glab mr update 5 --title new",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["mr", "update", "5", "--title", "new"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "glab",
+          "grant": "pr"
+        }
+      ]
+    },
+    {
+      "name": "glab mr view read",
+      "dialect": "posix",
+      "command": "glab mr view 5",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["mr", "view", "5"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "pr-read",
+          "forge": "glab"
+        }
+      ]
+    },
+    {
+      "name": "glab release create",
+      "dialect": "posix",
+      "command": "glab release create v1.0.0",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["release", "create", "v1.0.0"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "glab",
+          "grant": "release"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST merge",
+      "dialect": "posix",
+      "command": "gh api -X PUT repos/o/r/pulls/1/merge",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PUT", "repos/o/r/pulls/1/merge"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "via": "api",
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST create tag ref",
+      "dialect": "posix",
+      "command": "gh api repos/o/r/git/refs -f ref=refs/tags/v1.0.0 -f sha=abc",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "repos/o/r/git/refs", "-f", "ref=refs/tags/v1.0.0", "-f", "sha=abc"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": true,
+          "branch": false,
+          "ref": "refs/tags/v1.0.0",
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST update branch ref",
+      "dialect": "posix",
+      "command": "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PATCH", "repos/o/r/git/refs/heads/main", "-f", "sha=abc"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": false,
+          "branch": true,
+          "ref": "refs/heads/main",
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST branch protection",
+      "dialect": "posix",
+      "command": "gh api -X PUT repos/o/r/branches/main/protection",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PUT", "repos/o/r/branches/main/protection"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": false,
+          "branch": true,
+          "setting": true,
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST pr create",
+      "dialect": "posix",
+      "command": "gh api repos/o/r/pulls -f title=hi -f head=feat -f base=main",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "repos/o/r/pulls", "-f", "title=hi", "-f", "head=feat", "-f", "base=main"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "pr",
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST pr edit",
+      "dialect": "posix",
+      "command": "gh api -X PATCH repos/o/r/pulls/1 -f state=closed",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PATCH", "repos/o/r/pulls/1", "-f", "state=closed"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "pr",
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST release create",
+      "dialect": "posix",
+      "command": "gh api repos/o/r/releases -f tag_name=v1.0.0",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "repos/o/r/releases", "-f", "tag_name=v1.0.0"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "forge",
+          "forge": "gh",
+          "grant": "release",
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST read ignored",
+      "dialect": "posix",
+      "command": "gh api repos/o/r/pulls/1",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "repos/o/r/pulls/1"]
+        }
+      ],
+      "actions": [null]
+    },
+    {
+      "name": "glab api REST merge",
+      "dialect": "posix",
+      "command": "glab api -X PUT projects/group%2Fproj/merge_requests/5/merge",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["api", "-X", "PUT", "projects/group%2Fproj/merge_requests/5/merge"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "glab",
+          "via": "api",
+          "repo": "group/proj"
+        }
+      ]
+    },
+    {
+      "name": "glab api REST tag create",
+      "dialect": "posix",
+      "command": "glab api projects/group%2Fproj/repository/tags -f tag_name=v1.0.0 -f ref=main",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": [
+            "api",
+            "projects/group%2Fproj/repository/tags",
+            "-f",
+            "tag_name=v1.0.0",
+            "-f",
+            "ref=main"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "glab",
+          "tag": true,
+          "branch": false,
+          "repo": "group/proj"
+        }
+      ]
+    },
+    {
+      "name": "glab api REST protected branch",
+      "dialect": "posix",
+      "command": "glab api -X POST projects/group%2Fproj/protected_branches -f name=main",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": [
+            "api",
+            "-X",
+            "POST",
+            "projects/group%2Fproj/protected_branches",
+            "-f",
+            "name=main"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "glab",
+          "tag": false,
+          "branch": true,
+          "setting": true,
+          "repo": "group/proj"
+        }
+      ]
+    },
+    {
+      "name": "gh api graphql mergePullRequest",
+      "dialect": "posix",
+      "command": "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"1\"}) { pullRequest { id } } }'",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": [
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation { mergePullRequest(input: {pullRequestId: \"1\"}) { pullRequest { id } } }"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "via": "api"
+        }
+      ]
+    },
+    {
+      "name": "gh api graphql createRef tag",
+      "dialect": "posix",
+      "command": "gh api graphql -f query='mutation { createRef(input: {repositoryId: \"1\", name: \"refs/tags/v2.0.0\", oid: \"abc\"}) { ref { id } } }'",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": [
+            "api",
+            "graphql",
+            "-f",
+            "query=mutation { createRef(input: {repositoryId: \"1\", name: \"refs/tags/v2.0.0\", oid: \"abc\"}) { ref { id } } }"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": true,
+          "branch": false,
+          "ref": "refs/tags/v2.0.0"
+        }
+      ]
+    },
+    {
+      "name": "gh api graphql query read",
+      "dialect": "posix",
+      "command": "gh api graphql -f query='query { viewer { login } }'",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "graphql", "-f", "query=query { viewer { login } }"]
+        }
+      ],
+      "actions": [null]
+    },
+    {
+      "name": "gh api graphql unread file",
+      "dialect": "posix",
+      "command": "gh api graphql -F query=@mutation.graphql",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "graphql", "-F", "query=@mutation.graphql"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": true,
+          "branch": true,
+          "unread": true
+        }
+      ]
+    },
+    {
+      "name": "gh api graphql stdin json",
+      "dialect": "posix",
+      "command": "echo '{\"query\":\"mutation { mergePullRequest(input: {}) { clientMutationId } }\"}' | gh api graphql --input -",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "graphql", "--input", "-"],
+          "stdin": "{\"query\":\"mutation { mergePullRequest(input: {}) { clientMutationId } }\"}"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "via": "api"
+        }
+      ]
+    },
+    {
+      "name": "powershell assignment git commit",
+      "dialect": "powershell",
+      "command": "$out = git commit -m \"hi\"",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["commit", "-m", "hi"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "commit",
+          "amend": false
+        }
+      ]
+    },
+    {
+      "name": "deeply nested substitution analysis error",
+      "dialect": "posix",
+      "command": "$($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($($(echo x))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "analysisError": true,
+      "invocations": [],
+      "actions": []
+    }
+  ]
+}
