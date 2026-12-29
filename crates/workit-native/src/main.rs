@@ -3,6 +3,7 @@
 
 mod check_cli;
 mod doctor;
+mod forge_cli;
 mod gc_cli;
 mod hook;
 mod hook_state;
@@ -60,6 +61,10 @@ const USAGE: &str = "usage: workit-native --version
        workit-native check --list [--cwd <dir>] [--json]
        workit-native check <name> | [--name <n>] [--shell] [--no-lease --reason <why>] [--timeout <s>] [--no-record] [--full] [--json] -- <cmd...>
                                         load check config or run light/ad-hoc checks with redacted log & ledger recording (exit 4 for heavy lease)
+       workit-native pr status [--pr <n> | --branch <b>] [--cwd <dir>] [--repo <owner/name>] [--no-behind] [--json]
+                                        query GitHub PR status, checks, threads, blockers, next, and babysit (exit 4 for non-GitHub)
+       workit-native ci wait [--pr <n> | --branch <b> | --ref <b>] [--head <sha>] [--timeout <dur>] [--interval <dur>] [--grace <dur>] [--json]
+                                        poll GitHub PR or branch checks with deterministic backoff (0 pass, 1 fail, 3 blocked, 4 pending/runtime)
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
 
 fn main() -> ExitCode {
@@ -99,6 +104,8 @@ fn main() -> ExitCode {
         (["stop", ..], _) => procs_cli::run_stop(args.get(1..).unwrap_or_default()),
         (["gc", ..], _) => gc_cli::run(args.get(1..).unwrap_or_default()),
         (["check", ..], _) => check_cli::run(args.get(1..).unwrap_or_default()),
+        (["pr", "status", ..], _) => forge_cli::run_pr_status(args.get(2..).unwrap_or_default()),
+        (["ci", "wait", ..], _) => forge_cli::run_ci_wait(args.get(2..).unwrap_or_default()),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),
         ([store_probe::WRITER, _], Some(database)) => {
             store_probe::write_until_killed(Path::new(database)).map(|()| ExitCode::SUCCESS)

@@ -19,6 +19,7 @@ on:
       - "test/fixtures/shell-words.json"
       - "test/fixtures/delivery-verbs.json"
       - "test/fixtures/raw-git.json"
+      - "test/fixtures/forge-readiness.json"
       - "test/workit-core/hooks/shell-oracle.allowlist.json"
       - "packages/workit-core/src/core/workit-paths.mjs"
       - "packages/workit-core/src/core/wk-wasm.ts"
@@ -65,7 +66,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           # Keep aligned with push.paths above (#1254).
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git|forge-readiness)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true

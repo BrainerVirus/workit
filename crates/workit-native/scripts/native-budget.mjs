@@ -6,7 +6,7 @@
 //
 // Usage: node crates/workit-native/scripts/native-budget.mjs <binary> <wasm>
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -24,6 +24,7 @@ const BUDGETS = {
   storeListP50Ms: 150,
   psP50Ms: 60,
   checkOverheadP50Ms: 200,
+  prStatusP50Ms: 200,
   wasmJudgeP50Ms: 1.5,
   maxRssKb: 61_440,
 };
@@ -138,6 +139,93 @@ try {
     { env },
   );
 
+  let prStatus = null;
+  let prStatusRssKb = null;
+  if (process.platform !== "win32") {
+    const fakeBin = path.join(tmp, "fake-bin");
+    mkdirSync(fakeBin, { recursive: true });
+    const fakeResp = path.join(tmp, "pr-status.json");
+    writeFileSync(
+      fakeResp,
+      JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: {
+              number: 1,
+              title: "budget",
+              url: "https://github.com/acme/demo/pull/1",
+              state: "OPEN",
+              isDraft: false,
+              isInMergeQueue: false,
+              mergeable: "MERGEABLE",
+              mergeStateStatus: "CLEAN",
+              baseRefName: "main",
+              baseRefOid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              baseRef: { target: { oid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } },
+              headRefName: "feature/budget",
+              headRefOid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              reviewDecision: "APPROVED",
+              reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                      statusCheckRollup: {
+                        state: "SUCCESS",
+                        contexts: {
+                          pageInfo: { hasNextPage: false, endCursor: null },
+                          nodes: [
+                            {
+                              __typename: "CheckRun",
+                              name: "ci",
+                              status: "COMPLETED",
+                              conclusion: "SUCCESS",
+                              detailsUrl: "https://github.com/acme/demo/runs/1",
+                              databaseId: 1,
+                              isRequired: true,
+                              checkSuite: {
+                                workflowRun: {
+                                  databaseId: 10,
+                                  workflow: { databaseId: 1, name: "CI" },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    );
+    const fakeGh = path.join(fakeBin, "gh");
+    writeFileSync(
+      fakeGh,
+      `#!/bin/sh\ncase "$2" in\n  graphql) cat "${fakeResp}" ;;\n  repos/*/branches/*) echo '{"protection":{"required_status_checks":{"contexts":["ci"]}}}' ;;\n  repos/*/rules/*) echo '[]' ;;\n  *) exit 1 ;;\nesac\n`,
+    );
+    chmodSync(fakeGh, 0o755);
+    const ghEnv = { ...env, PATH: `${fakeBin}:${env.PATH}` };
+    const prArgs = [
+      "pr",
+      "status",
+      "--pr",
+      "1",
+      "--repo",
+      "acme/demo",
+      "--cwd",
+      repoDir,
+      "--no-behind",
+      "--json",
+    ];
+    prStatus = benchSpawn(prArgs, { env: ghEnv });
+    prStatusRssKb = measureRssKb(prArgs, { env: ghEnv });
+  }
+
   const wasm = loadWkWasmFromFile(wasmPath);
   const wasmTimes = [];
   try {
@@ -163,6 +251,8 @@ try {
       storeListRssKb,
       ps: psBench,
       checkOverhead,
+      prStatus,
+      prStatusRssKb,
       wasmJudge,
     },
   };
@@ -183,6 +273,10 @@ try {
     violations.push(
       `check overhead p50 ${checkOverhead.p50Ms}ms > ${BUDGETS.checkOverheadP50Ms}ms`,
     );
+  if (prStatus !== null && prStatus.p50Ms > BUDGETS.prStatusP50Ms)
+    violations.push(`pr status p50 ${prStatus.p50Ms}ms > ${BUDGETS.prStatusP50Ms}ms`);
+  if (prStatusRssKb !== null && prStatusRssKb > BUDGETS.maxRssKb)
+    violations.push(`pr status RSS ${prStatusRssKb} KB > ${BUDGETS.maxRssKb} KB`);
   if (wasmJudge.p50Ms > BUDGETS.wasmJudgeP50Ms)
     violations.push(`wasm judge p50 ${wasmJudge.p50Ms}ms > ${BUDGETS.wasmJudgeP50Ms}ms`);
   if (storeListRssKb !== null && storeListRssKb > BUDGETS.maxRssKb)
