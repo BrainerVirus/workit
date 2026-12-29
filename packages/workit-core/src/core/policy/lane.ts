@@ -124,15 +124,17 @@ export const RISK_TOKENS: ReadonlySet<string> = new Set([
   ...SOFT_RISK_TOKENS,
 ]);
 
-/** UI component files, UI page folders, and custom React `use*` hooks (#1261). */
+/** UI component files, UI page folders (not Next.js `pages/api/`), and custom React `use*` hooks (#1261). */
 const UI_COMPONENT_EXT = /\.(?:tsx|jsx|vue|svelte)$/iu;
 const UI_COMPONENT_DIR = /(?:^|\/)(?:components|pages|views|screens|layouts)\//iu;
+const NEXT_API_ROUTE = /(?:^|\/)pages\/api\//iu;
 const REACT_HOOK_NAME = /^use(?:[A-Z]|[-_][a-zA-Z]).*\.[cm]?[jt]sx?$/u;
 
 const isUiOrReactHookPath = (file: string): boolean =>
-  UI_COMPONENT_EXT.test(file) ||
-  UI_COMPONENT_DIR.test(file) ||
-  REACT_HOOK_NAME.test(basename(file));
+  !NEXT_API_ROUTE.test(file) &&
+  (UI_COMPONENT_EXT.test(file) ||
+    UI_COMPONENT_DIR.test(file) ||
+    REACT_HOOK_NAME.test(basename(file)));
 
 /** Exact repo paths (CI definitions, the lane's own inputs) that are risk paths. */
 const RISK_FILES = new Set([
@@ -302,7 +304,10 @@ export function isRiskPath(file: string, extra: readonly string[] = []): boolean
       index === all.length - 1 ? segment.replace(/\.[^.]+$/u, "") : segment,
     )
     .some((segment) =>
-      (uiOrHook ? segment.replace(/([a-z\d])([A-Z])/gu, "$1-$2") : segment)
+      (uiOrHook
+        ? segment.replace(/([A-Z]+)([A-Z][a-z])/gu, "$1-$2").replace(/([a-z\d])([A-Z])/gu, "$1-$2")
+        : segment
+      )
         .toLowerCase()
         .split(/[-_.]/u)
         .some((token) => allowed.has(token)),
@@ -878,7 +883,7 @@ export const escalateJudgeTier = (tier: JudgeTier): JudgeTier =>
 
 const HARD_SIGNAL_KINDS: ReadonlySet<string> = new Set(["auth", "crypto"]);
 
-export type JudgeTierInput = {
+type JudgeTierInput = {
   lane: Pick<LaneAssessment, "lane" | "riskFiles" | "signals" | "reasons">;
   riskTier?: "trivial" | "normal" | "high" | null;
   /** Tier of the last failed round on the branch: a recheck never drops below it. */

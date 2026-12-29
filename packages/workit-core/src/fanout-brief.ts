@@ -264,17 +264,19 @@ function skillsVerify(root: string, scope: readonly string[], verify: readonly s
  * name: a check run ad hoc leaves it missing on the verdict (retro 2026-11-07
  * R5).
  */
-/** True when every path in `scope` is docs or a PNG asset off risk paths (#1261). */
-function isDocsOrAssetsScope(
-  root: string,
-  scope: readonly string[],
-  riskPaths: readonly string[],
-): boolean {
+/** True when every path in `scope` explicitly names a doc file or PNG asset off risk paths (#1261). */
+function isDocsOrAssetsScope(scope: readonly string[], riskPaths: readonly string[]): boolean {
   if (!scope.length) return false;
   return scope.every((entry) => {
-    const sample = entry.replace(/\/\*\*$/u, "/README.md").replace(/\/\*$/u, "/README.md");
-    if (isRiskPath(sample, riskPaths) || isRiskPath(entry, riskPaths)) return false;
-    if (/\.png$/iu.test(entry)) return true;
+    if (isRiskPath(entry, riskPaths)) return false;
+    // Open directory globs (`src/**`, `docs/*`) map to extensionless `file` and fail closed.
+    const sample = entry
+      .replace(/\/\*\*$/u, "/file")
+      .replace(/\/\*$/u, "/file")
+      .replace(/\*\*/gu, "dir")
+      .replace(/\*/gu, "file");
+    if (isRiskPath(sample, riskPaths)) return false;
+    if (/\.png$/iu.test(sample)) return true;
     return kindOf({ path: sample, added: 1, deleted: 0 }) === "doc";
   });
 }
@@ -285,7 +287,7 @@ function configuredVerify(
   lines: readonly string[],
   riskPaths: readonly string[] = [],
 ): string[] {
-  if (isDocsOrAssetsScope(root, scope, riskPaths)) return [];
+  if (isDocsOrAssetsScope(scope, riskPaths)) return [];
   const config = loadCheckConfig(root);
   if (config.error) return [];
   const named = new Set(

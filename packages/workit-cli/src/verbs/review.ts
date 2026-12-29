@@ -168,6 +168,13 @@ async function plan(argv: string[], io: Io): Promise<number> {
     } else {
       branch = flags.values.branch;
       head = branchHead(io.cwd, branch);
+      if (head === null)
+        return emit(
+          io,
+          fail("not_found", `branch "${branch}" does not exist or has no commits`, {
+            unblock: "pass an existing branch with --branch <branch> or --branch HEAD",
+          }),
+        );
     }
   } else {
     branch = currentBranch(io.cwd);

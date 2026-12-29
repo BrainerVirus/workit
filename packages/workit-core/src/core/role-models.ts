@@ -180,6 +180,7 @@ const isJudgeTierObject = (value: unknown): value is Record<string, unknown> =>
 /** Fallback chain for a missing judge tier: next higher tier (`light -> standard -> hard`). */
 const judgeTierChain = (tier: AnyRoleTier | undefined): ReviewTier[] => {
   if (tier === "hard") return ["hard"];
+  if (tier === "standard") return ["standard", "hard"];
   if (tier === "light" || tier === "mundane") return ["light", "standard", "hard"];
   return ["standard", "hard", "light"];
 };
@@ -492,8 +493,10 @@ const roleLabel = (selector: RoleSelector): string => {
   return `${selector.role} ${selector.tier}${read}`;
 };
 
-const unknownTierText = (word: string): string =>
-  `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${MODEL_TIERS.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
+const unknownTierText = (word: string, role?: ModelRole): string => {
+  const valid = role && JUDGE_ROLES.has(role) ? REVIEW_TIERS : MODEL_TIERS;
+  return `workit spawn gate: TIER: ${word.slice(0, 40)} is not a tier; the tiers are ${valid.join(", ")}.\nRetry as: \`TIER: standard\` (or another of them) in place of that line, then spawn again.`;
+};
 
 /** The model each session answers with, where the host's events say it (OpenCode). */
 const sessionModels = new Map<string, string>();
@@ -569,7 +572,7 @@ export const chooseSpawnModel = (
   const givenModel = name(given.model);
   const yields = enforceMode(cwd, dir) === "advise" || leadOverrideAllowed(cwd, dir);
   if (selector.unknownTier && !(givenModel && yields))
-    return { ...none, refusal: unknownTierText(selector.unknownTier) };
+    return { ...none, refusal: unknownTierText(selector.unknownTier, selector.role) };
   let all = resolveRoleModels(cwd, selector, host, dir);
   // A mapped word (`TIER: high`) must not free a spawn that `standard` would hold.
   if (selector.tierWord && !yields && !all.some((one) => one.source !== "built-in")) {
@@ -884,14 +887,14 @@ const JUDGE_TIER_WORDS: Record<string, ReviewTier> = {
   complex: "hard",
   difficult: "hard",
 };
-/** The judge tier of a prompt when a recognized TIER: line is present; empty otherwise. */
-const judgeTierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord"> => {
+/** The judge tier of a prompt when a TIER: line is present; unknown words are refused (#1266 parity). */
+const judgeTierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord" | "unknownTier"> => {
   const named = JUDGE_TIER_NAME.exec(text)?.[1].toLowerCase();
   if (named) return { tier: named as ReviewTier };
   const words = tierWords(text);
   if (!words.length) return {};
   const mapped = words.find((word) => Object.hasOwn(JUDGE_TIER_WORDS, word));
-  return mapped ? { tier: JUDGE_TIER_WORDS[mapped], tierWord: mapped } : {};
+  return mapped ? { tier: JUDGE_TIER_WORDS[mapped], tierWord: mapped } : { unknownTier: words[0] };
 };
 
 export const roleForAgentType = (agentType: unknown, prompt?: unknown): RoleSelector | null => {

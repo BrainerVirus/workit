@@ -139,9 +139,9 @@ import {
   verdictEvidence,
   type CheckEvidenceDoc,
 } from "@workit-dev/core/src/core/policy/check-evidence";
-import { branchLane, computeJudgeTier, JUDGE_TIERS } from "@workit-dev/core/src/core/policy/lane";
+import { branchLane, JUDGE_TIERS } from "@workit-dev/core/src/core/policy/lane";
 import { recordedCi } from "@workit-dev/core/src/core/policy/pr-lane";
-import { currentJudgment } from "@workit-dev/core/src/core/policy/current-judgment";
+import { planReview } from "@workit-dev/core/src/core/policy/review-plan";
 import { keepDecisions, underKeeps } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
@@ -1220,18 +1220,18 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
             : item,
         )
       : (evidence?.needed ?? []);
-  // Auto-tag judge tier on non-self verdicts when --tier is omitted (#1261).
+  // Auto-tag judge tier on non-self verdicts when --tier is omitted (#1261),
+  // matching `planReview` (sealed risk overrides, history escalations, verification mode).
   let verdictTier = values.tier;
   if (verdictTier === undefined && values.self !== true && verdictBranch !== null) {
     const headForTier = commit?.ok ? commit.head : (checkHead ?? branchHead(io.cwd, verdictBranch));
     if (headForTier) {
-      const judgment = currentBranch(io.cwd) === verdictBranch ? currentJudgment(io.cwd) : null;
-      const assessed = branchLane(io.cwd, {
-        base: values.base ?? null,
+      verdictTier = planReview(io.cwd, {
+        branch: verdictBranch,
         head: headForTier,
-        judgment,
-      });
-      verdictTier = computeJudgeTier({ lane: assessed, riskTier: judgment?.riskTier ?? null });
+        base: values.base ?? null,
+        lightweight: true,
+      }).tier;
     }
   }
   // Bound: the id's own subagent presented the token its hook gave it.

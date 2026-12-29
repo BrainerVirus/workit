@@ -27,8 +27,8 @@ import {
 import { recordedCi } from "./pr-lane";
 import { MAX_REVIEW_ROUNDS, reviewHistoryFromRows, type ReviewHistory } from "./review-rounds";
 
-export type ReviewScope = { kind: "full" } | DeltaScope;
-export type ReviewRefusal = "ci_red" | "rounds_exhausted";
+type ReviewScope = { kind: "full" } | DeltaScope;
+type ReviewRefusal = "ci_red" | "rounds_exhausted";
 
 export type ReviewPlan = {
   branch: string;
@@ -54,7 +54,7 @@ export type ReviewPlan = {
 };
 
 /** Read the branch's review history from the repository ledger. */
-export function branchReviewHistory(
+function branchReviewHistory(
   cwd: string,
   branch: string,
   rows?: readonly ReadRow[],
@@ -156,6 +156,8 @@ export function planReview(
     lane?: BranchLane;
     findings?: readonly RecheckFinding[];
     rows?: readonly ReadRow[];
+    /** Skip delta caller grep, check config and model resolution (for hook/ledger hot paths). */
+    lightweight?: boolean;
   },
 ): ReviewPlan {
   const head = options.head ?? branchHead(cwd, options.branch) ?? headSha(cwd);
@@ -170,11 +172,12 @@ export function planReview(
   const verification = resolveAutonomy(cwd).verification;
   const history = branchReviewHistory(cwd, options.branch, options.rows);
   const ci = options.ci !== undefined ? options.ci : head ? recordedCi(cwd, head) : null;
-  const configured = gateCheckNames(loadCheckConfig(cwd), "verification");
-  const checks = neededChecks(lane.lane, configured);
+  const checks = options.lightweight
+    ? []
+    : neededChecks(lane.lane, gateCheckNames(loadCheckConfig(cwd), "verification"));
 
   let delta: DeltaScope | null = null;
-  if (history.lastFailed?.head && head) {
+  if (!options.lightweight && history.lastFailed?.head && head) {
     const baseRef = options.base ?? lane.base ?? defaultBase(cwd);
     const toBase = baseRef ? resolveRef(cwd, baseRef) : null;
     const fromBase = history.lastFailed.baseSha ?? toBase;
@@ -202,7 +205,7 @@ export function planReview(
     checks,
   });
 
-  if (prelim.tier === "none" || !prelim.role) return prelim;
+  if (options.lightweight || prelim.tier === "none" || !prelim.role) return prelim;
 
   const host = options.host ?? "claude_code";
   const resolved = resolveAvailableRoleModel(cwd, { role: prelim.role, tier: prelim.tier }, host);

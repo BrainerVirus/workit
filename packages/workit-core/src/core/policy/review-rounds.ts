@@ -6,7 +6,7 @@ import { JUDGE_TIERS, type JudgeTier } from "./lane";
 /** Maximum failed review rounds on a branch before a decider ruling is required (#1261). */
 export const MAX_REVIEW_ROUNDS = 2;
 
-export type ReviewHistoryRow = {
+type ReviewHistoryRow = {
   id: string;
   at: string;
   type: string;
@@ -25,7 +25,7 @@ export type ReviewHistoryRow = {
   escalate?: unknown;
 };
 
-export type FailedVerdictSummary = {
+type FailedVerdictSummary = {
   id: string;
   head: string | null;
   base: string | null;
@@ -106,6 +106,9 @@ export function reviewHistoryFromRows(
     } else if (result === "blocked" && row.escalate === true) {
       escalatedFrom = asJudgeTier(row.tier) ?? escalatedFrom ?? "light";
     } else if (result === "verified" || result === "tests-verified") {
+      // A passing verdict clears pending recheck/escalation state while preserving
+      // `failedCount` for the branch-wide round cap.
+      lastFailed = null;
       escalatedFrom = null;
     }
   }

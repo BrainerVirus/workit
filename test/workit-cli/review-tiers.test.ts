@@ -586,3 +586,158 @@ test("Given a fanout slice with tier mundane whose scope touches a risk path, Wh
   expect(brief.json().data.tier).toBe("hard");
   expect(brief.json().data.text).toContain("TIER: hard");
 });
+
+// ---------------------------------------------------------------------------
+// Regression tests for independent review findings (#1261)
+
+test("Given configured checks, When fanout brief renders for open directory glob vs explicit docs/png scope, Then open globs keep configured checks and explicit docs/png scope exempts them", async () => {
+  const root = repo();
+  write(
+    root,
+    ".workit/checks.json",
+    JSON.stringify({ checks: { test: "bun test", lint: "bun run lint" } }),
+  );
+  write(root, "docs/guide.md", "# guide\n");
+  write(root, "docs/img.png", "png");
+  git(root, "checkout", "-q", "main");
+  write(
+    root,
+    ".workit/checks.json",
+    JSON.stringify({ checks: { test: "bun test", lint: "bun run lint" } }),
+  );
+  write(root, "src/app/index.ts", "export const ok = true;\n");
+  write(root, "docs/guide.md", "# guide\n");
+  write(root, "docs/img.png", "png");
+  git(root, "add", "-A");
+  git(root, "commit", "-qm", "add checks and docs");
+
+  const planFile = path.join(path.dirname(root), `${path.basename(root)}-checks-plan.json`);
+  roots.push(planFile);
+  writeFileSync(
+    planFile,
+    JSON.stringify({
+      name: "checks-scope",
+      trunk: "main",
+      slices: [
+        {
+          id: "code-glob",
+          branch: "feature/code-glob",
+          tier: "standard",
+          reason: "parallel",
+          scope: ["src/app/**"],
+          goal: "update app",
+          acceptance: ["Given app, When run, Then ok"],
+          verify: ["workit check test"],
+          forbidden: ["no edits outside SCOPE"],
+        },
+        {
+          id: "docs-only",
+          branch: "feature/docs-only",
+          tier: "mundane",
+          reason: "parallel",
+          scope: ["docs/**/*.md", "docs/img.png"],
+          goal: "update docs",
+          acceptance: ["Given docs, When read, Then clear"],
+          verify: ["read docs/guide.md"],
+          forbidden: ["no edits outside SCOPE"],
+        },
+      ],
+    }),
+  );
+  const planned = await runCli(root, ["fanout", "plan", planFile, "--json"], "lead-1");
+  expect(planned.code, planned.stderr + planned.stdout).toBe(0);
+
+  // Open directory glob `src/app/**` MUST keep missing configured checks (`workit check lint`).
+  const codeBrief = await runCli(
+    root,
+    ["fanout", "brief", "code-glob", "--name", "checks-scope", "--json"],
+    "lead-1",
+  );
+  expect(codeBrief.code, codeBrief.stderr + codeBrief.stdout).toBe(0);
+  expect(codeBrief.json().data.text).toContain("workit check lint");
+
+  // Explicit docs/png scope exempts unrelated configured checks.
+  const docsBrief = await runCli(
+    root,
+    ["fanout", "brief", "docs-only", "--name", "checks-scope", "--json"],
+    "lead-1",
+  );
+  expect(docsBrief.code, docsBrief.stderr + docsBrief.stdout).toBe(0);
+  expect(docsBrief.json().data.text).not.toContain("workit check lint");
+  expect(docsBrief.json().data.text).not.toContain("workit check test");
+});
+
+test("Given a non-existent --branch, When `workit review plan` runs, Then it returns not_found instead of falling back to HEAD", async () => {
+  const root = repo();
+  const missing = await runCli(root, ["review", "plan", "--branch", "does-not-exist", "--json"]);
+  expect(missing.code).toBe(1);
+  expect(missing.json()).toMatchObject({ ok: false, code: "not_found" });
+});
+
+test("Given a lead on main spawning a verifier with WORKTREE pointing at a red-CI worktree, or with CLAUDE_CODE_SUBAGENT_MODEL_FORCE set, Then judgeSpawnGuard still denies with ci_red", () => {
+  const root = repo();
+  const wt = path.join(path.dirname(root), `${path.basename(root)}-wt`);
+  roots.push(wt);
+  git(root, "checkout", "-q", "main");
+  git(root, "worktree", "add", "-q", wt, "feature/x");
+  const featureHead = git(wt, "rev-parse", "HEAD");
+  appendObserved(wt, {
+    type: "pr.status",
+    actor: { host: "cli", session: "s-lead", agentId: null },
+    branch: "feature/x",
+    head: featureHead,
+    pr: 99,
+    checks: "failing",
+  });
+
+  // Lead cwd is `root` (on main), prompt names `WORKTREE: <wt>` (on red-CI feature/x).
+  const byWorktree = agentModelDecision(root, {
+    subagent_type: "workit:verifier",
+    prompt: `WORKTREE: ${wt}\nVerify feature/x`,
+  });
+  expect(byWorktree.kind).toBe("deny");
+  if (byWorktree.kind === "deny") expect(byWorktree.reason).toContain("ci_red");
+
+  // Even when CLAUDE_CODE_SUBAGENT_MODEL_FORCE is set, ci_red refusal still fires.
+  const forced = agentModelDecision(
+    wt,
+    { subagent_type: "workit:verifier", prompt: "verify" },
+    {
+      env: {
+        ...process.env,
+        PATH: process.env.PATH ?? "",
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "sonnet",
+      },
+    },
+  );
+  expect(forced.kind).toBe("deny");
+  if (forced.kind === "deny") expect(forced.reason).toContain("ci_red");
+});
+
+test("Given a blocked --escalate verdict at light, When the next verdict omits --tier, Then auto-tagging records the escalated tier standard", async () => {
+  const root = repo();
+  const head = git(root, "rev-parse", "HEAD");
+  expect(
+    (
+      await runCli(root, [
+        "ledger",
+        "verdict",
+        "blocked",
+        "--tier",
+        "light",
+        "--escalate",
+        "--how",
+        "need standard tier",
+        "--json",
+      ])
+    ).code,
+  ).toBe(0);
+
+  const next = await runCli(
+    root,
+    ["ledger", "verdict", "verified", "--head", head, "--how", "verified at standard", "--json"],
+    "judge-session-2",
+  );
+  expect(next.code, next.stderr + next.stdout).toBe(0);
+  expect(next.json().data.tier).toBe("standard");
+});

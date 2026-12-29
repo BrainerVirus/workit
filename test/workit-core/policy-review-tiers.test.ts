@@ -19,10 +19,13 @@ import {
 } from "@/packages/workit-core/src/core/policy/lane";
 import { computeReviewPlan, planReview } from "@/packages/workit-core/src/core/policy/review-plan";
 import {
+  chooseSpawnModel,
   resolveRoleModel,
   roleForAgentType,
   roleModelIssues,
 } from "@/packages/workit-core/src/core/role-models";
+import { reviewHistoryFromRows } from "@/packages/workit-core/src/core/policy/review-rounds";
+import { applySpawnModel, type SpawnNotes } from "@/packages/workit-opencode/src/v2/spawn-model";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 const roots: string[] = [];
@@ -111,12 +114,16 @@ test("Given a custom React hook or a release/policy UI page with no other signal
   }
 });
 
-test("Given a UI component or React hook touching auth/security/secret/crypto/permission or .workit/risk-paths, Then it stays full and hard", () => {
+test("Given a UI component or React hook touching auth/security/secret/crypto/permission, acronym names, Next.js pages/api routes or .workit/risk-paths, Then it stays full and hard", () => {
   for (const risky of [
     "src/hooks/useAuth.ts",
     "src/hooks/use-permissions.ts",
     "src/components/AuthLoginForm.tsx",
+    "src/components/UIAuthModal.tsx",
+    "src/components/APISecretInput.tsx",
     "src/pages/permissions/RoleEditor.tsx",
+    "src/pages/api/release.ts",
+    "pages/api/hooks.ts",
     "src/components/SecretInput.tsx",
     "src/components/CryptoSigner.tsx",
     "src/hooks/stop.ts",
@@ -289,32 +296,111 @@ test("Given old flat/per-host and new tiered reviewer/verifier configs, Then bot
     },
   );
 
-  // Judge prompts can carry TIER: light|standard|hard.
+  // Judge prompts can carry TIER: light|standard|hard; unknown words are refused naming judge tiers.
   expect(roleForAgentType("workit:verifier", "TIER: hard")).toEqual({
     role: "verifier",
     tier: "hard",
   });
+  const badJudge = roleForAgentType("workit:verifier", "TIER: banana");
+  expect(badJudge).toEqual({ role: "verifier", unknownTier: "banana" });
+  const refusal = chooseSpawnModel(configCwd, badJudge!, "claude_code", {}, (m) => m).refusal;
+  expect(refusal).toContain("light, standard, hard");
+
+  // Missing `standard` never falls DOWN to `light` (only up to `hard`).
+  withModelsConfig({ roles: { reviewer: { light: "openai/gpt-5-mini" } } }, () => {
+    expect(
+      resolveRoleModel(configCwd, { role: "reviewer", tier: "light" }, "opencode")?.model,
+    ).toBe("openai/gpt-5-mini");
+    expect(
+      resolveRoleModel(configCwd, { role: "reviewer", tier: "standard" }, "opencode"),
+    ).toBeNull();
+    expect(resolveRoleModel(configCwd, { role: "reviewer", tier: "hard" }, "opencode")).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// OpenCode applySpawnModel tiered judge override (#1261)
+
+test("Given OpenCode verifier.hard !== verifier.standard on a risk-path diff, When applySpawnModel runs on workit-verifier, Then fields.model is set to verifier.hard", () => {
+  const root = repoWith({ "src/auth/login.ts": "export const login = () => true;\n" });
+  write(root, "src/auth/login.ts", "export const login = () => false;\n");
+  commitAll(root, "touch auth");
+  withModelsConfig(
+    {
+      roles: {
+        verifier: {
+          standard: "anthropic/claude-sonnet-4",
+          hard: "anthropic/claude-opus-4",
+        },
+      },
+    },
+    () => {
+      const notes: SpawnNotes = new Map();
+      const input: Record<string, unknown> = { agent: "workit-verifier", prompt: "verify auth" };
+      applySpawnModel(root, { sessionID: "ses-lead", input }, notes);
+      expect(input.model).toBe("anthropic/claude-opus-4");
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Review history clears stale lastFailed on passing verdict (#1261)
+
+test("Given a failed verdict followed by a passing verdict, When reviewHistoryFromRows runs, Then lastFailed is cleared while failedCount stays counted for the branch cap", () => {
+  const rows = [
+    {
+      id: "v-1",
+      at: "2026-12-01T00:00:00Z",
+      type: "verdict",
+      branch: "feature/x",
+      head: "1111111",
+      base: "main",
+      baseSha: "0000000",
+      result: "failed",
+      how: "bug 1",
+      tier: "light",
+      self: false,
+      integrity: "verified",
+    },
+    {
+      id: "v-2",
+      at: "2026-12-01T01:00:00Z",
+      type: "verdict",
+      branch: "feature/x",
+      head: "2222222",
+      base: "main",
+      baseSha: "0000000",
+      result: "verified",
+      how: "fixed",
+      tier: "light",
+      self: false,
+      integrity: "verified",
+    },
+  ];
+  const history = reviewHistoryFromRows(rows, () => true, new Map());
+  expect(history.failedCount).toBe(1);
+  expect(history.lastFailed).toBeNull();
 });
 
 // ---------------------------------------------------------------------------
 // Delta recheck scope (#1261 Done-When #5 & Slice 4)
 
-test("Given a failed verdict at H1 and a fix commit at H2 changing only one file, When recheckDelta runs, Then scope names only that changed file, its direct caller and earlier findings", () => {
+test("Given a failed verdict at H1 and a fix commit at H2 changing only one file, When recheckDelta runs, Then scope names only that changed file, its direct caller (including paths containing 'n') and earlier findings", () => {
   const root = repoWith({
     "src/a.ts": "export const a = 1;\n",
-    "src/tax.ts": "export const computeTax = (n: number) => n;\n",
+    "src/components/tax.ts": "export const computeTax = (n: number) => n;\n",
     "src/c.ts": "export const c = 1;\n",
     "src/caller.ts":
-      'import { computeTax } from "./tax";\nexport const total = () => computeTax(10);\n',
+      'import { computeTax } from "./components/tax";\nexport const total = () => computeTax(10);\n',
   });
   // Round 1 touches a, tax, c.
   write(root, "src/a.ts", "export const a = 2;\n");
-  write(root, "src/tax.ts", "export const computeTax = (n: number) => n * 0;\n");
+  write(root, "src/components/tax.ts", "export const computeTax = (n: number) => n * 0;\n");
   write(root, "src/c.ts", "export const c = 2;\n");
   const failedHead = commitAll(root, "round 1");
 
-  // Fix commit touches only src/tax.ts.
-  write(root, "src/tax.ts", "export const computeTax = (n: number) => n * 1.1;\n");
+  // Fix commit touches only src/components/tax.ts.
+  write(root, "src/components/tax.ts", "export const computeTax = (n: number) => n * 1.1;\n");
   const fixHead = commitAll(root, "fix tax");
 
   const mainSha = git(root, "rev-parse", "main");
@@ -329,17 +415,43 @@ test("Given a failed verdict at H1 and a fix commit at H2 changing only one file
   expect(delta).toEqual({
     kind: "delta",
     since: failedHead,
-    files: ["src/tax.ts"],
+    files: ["src/components/tax.ts"],
     callers: ["src/caller.ts"],
     findings: [{ id: "f-1", claim: "computeTax always returned 0", source: "finding" }],
   });
 
-  // Verify pure computeReviewPlan surfaces delta and refusal cleanly.
+  // Null base refs still compute the plain `since..to` delta rather than empty `since..since`.
+  expect(
+    recheckDelta(root, {
+      since: failedHead,
+      to: fixHead,
+      fromBase: null,
+      toBase: null,
+    }),
+  ).toEqual({
+    kind: "delta",
+    since: failedHead,
+    files: ["src/components/tax.ts"],
+    callers: ["src/caller.ts"],
+    findings: [],
+  });
+
+  // Missing / GC'd `since` returns null so computeReviewPlan fails closed to `full`.
+  expect(
+    recheckDelta(root, {
+      since: "0".repeat(40),
+      to: fixHead,
+      fromBase: mainSha,
+      toBase: mainSha,
+    }),
+  ).toBeNull();
+
+  // Verify pure computeReviewPlan surfaces delta and falls back to full when delta is null.
   const plan = computeReviewPlan({
     branch: "feature/x",
     head: fixHead,
     base: "main",
-    lane: computeLane({ files: [file("src/tax.ts", 120)] }),
+    lane: computeLane({ files: [file("src/components/tax.ts", 120)] }),
     verification: "proportional",
     history: {
       failedCount: 1,
@@ -362,6 +474,6 @@ test("Given a failed verdict at H1 and a fix commit at H2 changing only one file
   });
   expect(plan.tier).toBe("standard");
   expect(plan.round).toBe(2);
-  expect(plan.scope).toEqual(delta);
+  expect(plan.scope).toEqual(delta!);
   expect(plan.refuse).toBeUndefined();
 });

@@ -171,7 +171,7 @@ function directCallers(cwd: string, changedFiles: readonly string[]): string[] {
   if (!stems.length) return [];
   const callers = new Set<string>();
   const escaped = stems.map((stem) => stem.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"));
-  const pattern = `(import|require|from)[^;\\n]*(/|\\.)(${escaped.join("|")})(['"\`]|\\.[a-z]+['"\`])`;
+  const pattern = `(import|require|from)[^;]*(/|\\.)(${escaped.join("|")})(['"\`]|\\.[a-z]+['"\`])`;
   const run = gitStep(cwd, ["grep", "-l", "-E", pattern, "--"], {
     timeoutMs: GIT_TIMEOUTS.worktree,
     env: {
@@ -196,6 +196,8 @@ function directCallers(cwd: string, changedFiles: readonly string[]): string[] {
 /**
  * Compute the delta recheck scope between a failed verdict's head (`since`)
  * and the current branch head (`to`), rebases stripped via `replayTree`.
+ * Returns `null` when the diff cannot be read (e.g. missing/GC'd `since`), so
+ * callers fail closed to a full review scope.
  */
 export function recheckDelta(
   cwd: string,
@@ -207,7 +209,7 @@ export function recheckDelta(
     findings?: readonly RecheckFinding[];
     failedVerdict?: { id: string; how: string } | null;
   },
-): DeltaScope {
+): DeltaScope | null {
   const findings: RecheckFinding[] = input.findings?.length
     ? [...input.findings]
     : input.failedVerdict?.how.trim()
@@ -216,8 +218,8 @@ export function recheckDelta(
   if (input.since === input.to) {
     return { kind: "delta", since: input.since, files: [], callers: [], findings };
   }
-  const fromFork = input.fromBase ? mergeBase(cwd, input.fromBase, input.since) : input.since;
-  const toFork = input.toBase ? mergeBase(cwd, input.toBase, input.to) : input.to;
+  const fromFork = input.fromBase ? mergeBase(cwd, input.fromBase, input.since) : null;
+  const toFork = input.toBase ? mergeBase(cwd, input.toBase, input.to) : null;
   let files: ChangedFile[] | null = null;
   if (fromFork && toFork) {
     const range = { from: input.since, to: input.to, fromFork, toFork };
@@ -230,7 +232,8 @@ export function recheckDelta(
   } else {
     files = laneFiles(cwd, input.since, input.to, input.since);
   }
-  const changed = (files ?? []).map((entry) => entry.path).toSorted();
+  if (files === null) return null;
+  const changed = files.map((entry) => entry.path).toSorted();
   const callers = changed.length ? directCallers(cwd, changed) : [];
   return {
     kind: "delta",
