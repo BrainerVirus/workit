@@ -104,15 +104,28 @@ type CachedWasmEntry = { ok: true; wasm: WkWasm } | { ok: false };
 
 const optInCache = new Map<string, CachedWasmEntry>();
 
-const wasmCacheKey = (env: NodeJS.ProcessEnv, options: OptInWkWasmOptions): string =>
-  [
+const wasmCacheKey = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  options: OptInWkWasmOptions,
+): string => {
+  const ownedRoot = (() => {
+    try {
+      return installRoot(env, platform);
+    } catch {
+      return "";
+    }
+  })();
+  return [
     options.hostLabel ?? "opencode_wasm",
+    platform,
     env[NATIVE_WASM_PATH_ENV]?.trim() ?? "",
     env.WORKIT_PLUGIN_ROOT?.trim() ?? "",
-    env.WORKIT_INSTALL_ROOT?.trim() ?? "",
+    ownedRoot,
     options.checkoutRoot ?? "",
     (options.pluginRoots ?? []).join("\0"),
   ].join("\n");
+};
 
 /** Disposes cached opt-in `WkWasm` instances and clears the lookup cache. */
 export function resetWkWasmCache(): void {
@@ -137,8 +150,9 @@ export function getOptInWkWasm(options: OptInWkWasmOptions = {}): WkWasm | null 
   const env = options.env ?? process.env;
   if (!isNativeWasmEnabled(env)) return null;
 
+  const platform = options.platform ?? process.platform;
   const useCache = !options.exists;
-  const key = useCache ? wasmCacheKey(env, options) : "";
+  const key = useCache ? wasmCacheKey(env, platform, options) : "";
   if (useCache) {
     const cached = optInCache.get(key);
     if (cached) return cached.ok ? cached.wasm : null;
