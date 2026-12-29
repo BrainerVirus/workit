@@ -760,11 +760,19 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "Merge when READY, verified by a non-author and granted; --subject/--body set the squash message",
       },
+      {
+        name: "land",
+        usage:
+          "workit pr land <n…> [--after <n|pr:dep>…] [--verdict-wait 30m] [--ci-timeout 30m] [--interval 30s] [--squash|--merge|--rebase | --method squash|merge|rebase] [--delete-branch | --keep-branch] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--dry-run]",
+        summary:
+          "Land several verified PRs in order: update behind-base branches (rebase, falling back to merge when an earlier merge was resolved), wait for CI (joining an active wait), wait up to --verdict-wait for a missing verdict, merge through pr merge's gate, skip failures (and --after dependents) with reasons, and summarize on the last line",
+      },
     ],
     examples: [
       "workit pr template",
       'workit pr create --title "fix(cli): answer help flags first" --body-file pr.md',
       "workit pr merge --method squash --delete-branch",
+      "workit pr land 10 11 12 --after 12:11 --verdict-wait 30m",
     ],
     load: () => import("./pr"),
   }),

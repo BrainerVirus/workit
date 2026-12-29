@@ -591,6 +591,7 @@ workit ci wait --tag v1.2.3            # the runs a pushed tag started (GitHub A
 workit ci rerun --run <id> --reason flake|infra   # the failed jobs of one workflow run (a tag's release run), once per head
 workit ci logs --failed                # each failing check of the PR head with its job log's last 60 lines
 workit pr merge [--pr <n>] [--squash | --merge | --rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>]
+workit pr land <n…> [--after <n|pr:dep>…] [--verdict-wait 30m] [--ci-timeout 30m] [--interval 30s] [--squash | --merge | --rebase | --method squash|merge|rebase] [--delete-branch | --keep-branch] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--dry-run]   # land verified PRs one after the other; last line names what landed, what was skipped and why
 workit verify-delivery [push|pr|merge|release] [--expect pushed|pr|merged|released] [--pr <n> | --branch <b>] [--sha <sha>] [--tag <t> [--published]] [--package <name[@version]>]  # exit 1 when it did not land
 workit verify-delivery release --tag v1.2.3 --published   # also the tag's forge release is published (a draft does not count)
 ```
@@ -604,6 +605,20 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   <img alt="CI readiness: asked in order, a head mismatch waits (ci wait on a PR ends on it), a failing check fails at once, a pending check waits, passing with no required check missing is ready, an empty set past the grace where the forge says no CI runs is ready (no_ci), the override (pr merge --unreported-ok or unreportedChecks: allow) is ready, a missing required check waits, and an empty set waits (no_checks_yet inside the grace, checks_not_registered after it); in ci wait a ready head whose forge is still settling waits; ci wait exits 0 ready, 1 failed, 3 on conflicts or a closed PR, and while waiting polls with a growing delay until the timeout, then exits 4" src="../assets/diagrams/ci-readiness.svg">
 </picture>
 
+- `pr land <n…>` lands several independent verified PRs in order under the same
+  grants as `pr merge` (no extra permission). For each PR: if behind its base,
+  it updates the branch in its own clean worktree or a temporary store worktree
+  (never moving your checkout) by rebasing onto `origin/<base>` and pushing
+  with `--force-with-lease`, falling back to merging `origin/<base>` when a
+  rebase conflicts on a branch that already resolved an earlier merge of the
+  base; waits for CI (joining an already-running `ci wait` on the same head and
+  continuing up to `--ci-timeout` if checks are still pending); merges through
+  the exact `pr merge` gate (an old-head verdict never counts when the head
+  changes unless `pr merge`'s own carry rules accept it), waiting up to
+  `--verdict-wait` (default `30m`) for a missing verdict. A PR that fails is
+  skipped (naming any conflicting files), `--after <n>` / `--after <pr>:<dep>`
+  skips dependents of a skipped PR, and the last line summarizes what landed,
+  what was skipped, and why.
 - `pr create` requires the branch to be pushed and checks the forge reports
   that SHA as the PR head. It ends with a `next:` line (`next` in `--json`):
   a non-author verifies the head, then what the effective endpoint does

@@ -168,3 +168,40 @@ test("given no rerun grant, when ci rerun --run, then it is blocked and nothing 
   expect(result.code).toBe(3);
   expect(posts(runner.calls)).toEqual([]);
 });
+
+test("given a 64-bit GitHub Actions run ID exceeding 2^31-1, when ci rerun --run 52056863034, then it is accepted and rerun; unsafe integers are still rejected", async () => {
+  const largeRunId = 52056863034;
+  const { repo, runner } = setup({
+    [`GET repos/o/r/actions/runs/${largeRunId}`]: JSON.stringify({
+      id: largeRunId,
+      name: "Release",
+      head_sha: TAG_HEAD,
+      head_branch: "v1.2.3",
+      status: "completed",
+      conclusion: "failure",
+      html_url: `https://github.com/o/r/actions/runs/${largeRunId}`,
+    }),
+    [`POST repos/o/r/actions/runs/${largeRunId}/rerun-failed-jobs`]: "",
+  });
+  const result = await run(
+    ["ci", "rerun", "--run", String(largeRunId), "--reason", "flake", "--json"],
+    repo.cwd,
+  );
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(result.json().data).toMatchObject({
+    pr: null,
+    head: TAG_HEAD,
+    reason: "flake",
+    rerun: [{ name: "Release", runId: largeRunId, jobId: null }],
+    recorded: true,
+  });
+  expect(posts(runner.calls)).toEqual([`repos/o/r/actions/runs/${largeRunId}/rerun-failed-jobs`]);
+
+  // Numbers beyond Number.MAX_SAFE_INTEGER and non-positive values are still rejected.
+  const tooLarge = await run(
+    ["ci", "rerun", "--run", "9007199254740992", "--reason", "flake", "--json"],
+    repo.cwd,
+  );
+  expect(tooLarge.code).toBe(2);
+  expect(tooLarge.json().error).toContain("--run must be a positive integer");
+});

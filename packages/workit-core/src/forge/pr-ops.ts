@@ -706,7 +706,7 @@ type Borrowed = { ok: true; release: () => void } | { ok: false; error: string }
  * forge's head for the gate only, fetching the commit if it is missing, and
  * remove it on release: the user never gains a ref.
  */
-function borrowForgeHead(
+export function borrowForgeHead(
   cwd: string,
   resolved: ResolvedForge,
   pr: { branch: string; head: string; number: number },

@@ -138,7 +138,9 @@ export function selector(
 
 export function positiveInt(value: string | undefined, flag: string): number | null | string {
   if (value === undefined) return null;
-  return /^[1-9]\d{0,8}$/u.test(value) ? Number(value) : `${flag} must be a positive integer`;
+  if (!/^[1-9]\d*$/u.test(value)) return `${flag} must be a positive integer`;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : `${flag} must be a positive integer`;
 }
 
 /**

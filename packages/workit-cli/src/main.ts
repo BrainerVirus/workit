@@ -456,7 +456,7 @@ function returnTo(dir: string): void {
 const GRANT_GATED: Record<string, ReadonlySet<string>> = {
   git: new Set(["push"]),
   release: new Set(["start", "finish", "publish"]),
-  pr: new Set(["create", "merge", "ready", "edit"]),
+  pr: new Set(["create", "merge", "land", "ready", "edit"]),
   stack: new Set(["sync", "restack", "land"]),
   ci: new Set(["rerun"]),
 };
@@ -472,6 +472,7 @@ const gatedVerb = (entry: VerbEntry, args: readonly string[]): string | null => 
 /** What a delivery verb's non-zero exit did not do, said on its last line (#533). */
 const OUTCOMES: Record<string, string> = {
   "pr merge": "PR not merged",
+  "pr land": "PRs not landed",
   "pr create": "PR not created",
   "stack land": "stack not landed",
   "git push": "not pushed",
