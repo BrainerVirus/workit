@@ -33,9 +33,11 @@ import {
 } from "@/packages/workit-cli/src/logic";
 import {
   createInitialDraft,
+  inferWorkspaceRoot,
   reducer,
   resolveBasePath,
 } from "@/packages/workit-cli/src/wizard-state";
+import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { LOCALE_LANGUAGE_MAP, filterOptions } from "@/packages/workit-cli/src/search-select";
 import {
   BRANCH_PRESET_DESCRIPTIONS,
@@ -649,7 +651,7 @@ test("LOCALE_LANGUAGE_MAP covers every core localeOptions default exactly once",
 test("selecting a mapped row commits its BCP-47 locale through the reducer", () => {
   const row = LOCALE_LANGUAGE_MAP.find((entry) => entry.locale === "es-419");
   expect(row).toBeDefined();
-  let d = createInitialDraft(config());
+  let d = reducer(createInitialDraft(config()), { type: "chooseMode", mode: "custom" });
   d = reducer(d, { type: "set", field: "platforms", value: ["opencode"] });
   d = reducer(d, { type: "next" }); // -> locale
   d = reducer(d, { type: "set", field: "locale", value: row!.locale });
@@ -660,7 +662,7 @@ test("selecting a mapped row commits its BCP-47 locale through the reducer", () 
 });
 
 test("Given the setup wizard, When locale is committed, Then it goes straight to the branch preset with no timezone step", () => {
-  let d = createInitialDraft(config());
+  let d = reducer(createInitialDraft(config()), { type: "chooseMode", mode: "custom" });
   d = reducer(d, { type: "set", field: "platforms", value: ["opencode"] });
   d = reducer(d, { type: "next" }); // -> locale
   d = reducer(d, { type: "next" });
@@ -677,8 +679,9 @@ test("Given the setup wizard, When locale is committed, Then it goes straight to
 
 // Custom preset so every branch screen is visited on the way to issueTracker.
 const startCustom = (): ReturnType<typeof createInitialDraft> => {
-  let d = createInitialDraft(
-    config({ preset: "custom", allowed: ["feature/*"], protected: ["main"] }),
+  let d = reducer(
+    createInitialDraft(config({ preset: "custom", allowed: ["feature/*"], protected: ["main"] })),
+    { type: "chooseMode", mode: "custom" },
   );
   d = reducer(d, { type: "set", field: "platforms", value: ["opencode"] });
   d = reducer(d, { type: "next" }); // -> locale
@@ -710,7 +713,7 @@ test("issueTracker defaults to youtrack and sits between branchProtected and you
 
 test("none/github skip the youtrack screen in both directions; non-custom presets reach issueTracker", () => {
   // gitflow preset: branch screens skip straight to the new select screen
-  let g = createInitialDraft(config());
+  let g = reducer(createInitialDraft(config()), { type: "chooseMode", mode: "custom" });
   g = reducer(g, { type: "set", field: "platforms", value: ["opencode"] });
   g = reducer(g, { type: "next" }); // -> locale
   g = reducer(g, { type: "next" }); // -> branchPreset
@@ -846,10 +849,10 @@ test("youtrack mode stays byte-identical: preview equals the legacy literal inpu
 // workspace-preview and hygiene-target code path.
 // ---------------------------------------------------------------------------
 
-// gitflow preset walk to the vcs screen: platforms → locale → branchPreset →
-// issueTracker → youtrack → vcs (five `next`s after platforms).
+// gitflow preset walk to the vcs screen: start (custom) → platforms → locale →
+// branchPreset → issueTracker → youtrack → vcs (five `next`s after platforms).
 const walkToVcs = (): ReturnType<typeof createInitialDraft> => {
-  let d = createInitialDraft(config());
+  let d = reducer(createInitialDraft(config()), { type: "chooseMode", mode: "custom" });
   d = reducer(d, { type: "set", field: "platforms", value: ["opencode"] });
   for (let i = 0; i < 5; i++) d = reducer(d, { type: "next" });
   return d;
@@ -873,14 +876,19 @@ test("D-06: WORKIT_WORKSPACE_ROOT beats the prompted path and seeds the initial 
   }
 });
 
-test("D-06: without env the basePath prompt gates advancement with field errors", () => {
+test("D-06: without env the basePath prompt has an inferred default, gates invalid edits, and stays reachable on Back", () => {
   const prev = process.env.WORKIT_WORKSPACE_ROOT;
   delete process.env.WORKIT_WORKSPACE_ROOT;
   try {
     let d = walkToVcs();
     d = reducer(d, { type: "next" }); // vcs -> basePath prompt (no env)
     expect(d.screen).toBe("basePath");
-    d = reducer(d, { type: "next" }); // empty input refuses to advance
+    // Pre-seeded with a valid inferred existing directory.
+    expect(path.isAbsolute(d.values.basePath)).toBe(true);
+    expect(statSync(d.values.basePath).isDirectory()).toBe(true);
+    // Clearing it refuses to advance.
+    d = reducer(d, { type: "set", field: "basePath", value: "" });
+    d = reducer(d, { type: "next" });
     expect(d.screen).toBe("basePath");
     expect(d.errors.basePath).toContain("required");
     d = reducer(d, { type: "set", field: "basePath", value: "relative/path" });
@@ -897,8 +905,10 @@ test("D-06: without env the basePath prompt gates advancement with field errors"
       d = reducer(d, { type: "set", field: "basePath", value: real });
       d = reducer(d, { type: "next" });
       expect(d.screen).toBe("workspaces");
-      // answered once — walking back skips the prompt (mirrors youtrack gating)
-      expect(reducer(d, { type: "back" }).screen).toBe("vcs");
+      // Issue #1385: walking back from workspaces revisits basePath so it can be changed.
+      const backToBase = reducer(d, { type: "back" });
+      expect(backToBase.screen).toBe("basePath");
+      expect(reducer(backToBase, { type: "back" }).screen).toBe("vcs");
     } finally {
       rmSync(real, { recursive: true, force: true });
     }
@@ -948,6 +958,8 @@ test("a whitespace-only WORKIT_WORKSPACE_ROOT seed is treated as unset", () => {
     let d = walkToVcs();
     d = reducer(d, { type: "next" });
     expect(d.screen).toBe("basePath"); // prompt appears, never silently skipped
+    expect(resolveBasePath(d.values)).toBe(d.values.basePath);
+    d = reducer(d, { type: "set", field: "basePath", value: "" });
     expect(resolveBasePath(d.values)).toBe("");
     const real = mkdtempSync(path.join(os.tmpdir(), "wk-t6-ws-"));
     try {
@@ -1115,17 +1127,20 @@ test("runInit apply resolves its cwd from the base path, never the process cwd",
     };
 
     const ENTER = "\r";
+    const DOWN = "\u001b[B";
     const { runInit } = await import("@/packages/workit-cli/src/index");
     const flush = async (): Promise<void> => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       await new Promise((resolve) => setImmediate(resolve));
     };
-    const running = runInit();
+    const running = runInit({
+      detection: { ...emptyDetection(), opencode: { detected: true, configured: false } },
+    });
     running.catch(() => {});
     await flush();
-    // OpenCode is preselected from the fixture executable; continue through
-    // setup with the env root set (no basePath prompt appears).
-    for (const key of [ENTER, ...Array(7).fill(ENTER), "y", "y"] as string[]) {
+    // Choose each step (DOWN, ENTER), then continue through setup with the env
+    // root set (no basePath prompt appears) and accept project setup.
+    for (const key of [DOWN, ENTER, ENTER, ...Array(7).fill(ENTER), "y", "y"] as string[]) {
       process.stdin.push(key);
       await flush();
     }
@@ -1237,5 +1252,295 @@ test("Given a matching seal, When the wizard writes workspaces.json, Then it res
     } finally {
       home.restore();
     }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Issue #1385: inferred default workspace root + one-key newcomer setup
+// ---------------------------------------------------------------------------
+
+test("Given a git repo, a repo parent, a common home folder, or a fresh HOME, When inferWorkspaceRoot runs, Then it picks the expected root", () => {
+  const dir = realpathSync(tempDir());
+  try {
+    const home = path.join(dir, "home");
+    mkdirSync(home, { recursive: true });
+
+    // 1. Explicit WORKIT_WORKSPACE_ROOT wins over everything.
+    expect(
+      inferWorkspaceRoot({
+        cwd: home,
+        home,
+        env: { HOME: home, WORKIT_WORKSPACE_ROOT: "/explicit/root" },
+      }),
+    ).toBe("/explicit/root");
+
+    // 2. Fresh empty HOME falls back to cwd (home).
+    expect(inferWorkspaceRoot({ cwd: home, home, env: { HOME: home } })).toBe(home);
+
+    // 3. Common project directory under HOME (preferring one that holds a git repo).
+    const emptyProjects = path.join(home, "projects");
+    const codeDir = path.join(home, "Code");
+    const repoInCode = path.join(codeDir, "app");
+    mkdirSync(emptyProjects, { recursive: true });
+    mkdirSync(path.join(repoInCode, ".git"), { recursive: true });
+    expect(inferWorkspaceRoot({ cwd: home, home, env: { HOME: home } })).toBe(codeDir);
+
+    // Without repos in either, priority order picks projects over Code.
+    rmSync(path.join(repoInCode, ".git"), { recursive: true, force: true });
+    expect(inferWorkspaceRoot({ cwd: home, home, env: { HOME: home } })).toBe(emptyProjects);
+
+    // 4. Inside a git repo (including a nested subdir) returns the repo's parent directory.
+    const nested = path.join(repoInCode, "packages", "web");
+    mkdirSync(path.join(repoInCode, ".git"), { recursive: true });
+    mkdirSync(nested, { recursive: true });
+    expect(inferWorkspaceRoot({ cwd: repoInCode, home, env: { HOME: home } })).toBe(codeDir);
+    expect(inferWorkspaceRoot({ cwd: nested, home, env: { HOME: home } })).toBe(codeDir);
+
+    // 5. A folder directly holding git repos returns itself.
+    expect(inferWorkspaceRoot({ cwd: codeDir, home, env: { HOME: home } })).toBe(codeDir);
+
+    // 6. A custom non-home directory with no repos returns itself rather than leaking HOME.
+    const customDir = path.join(dir, "custom");
+    mkdirSync(customDir, { recursive: true });
+    expect(inferWorkspaceRoot({ cwd: customDir, home, env: { HOME: home } })).toBe(customDir);
+  } finally {
+    clean(dir);
+  }
+});
+
+test("Given a fresh HOME, When a newcomer presses one key (Enter) at the first screen and confirms, Then setup completes cleanly and workit doctor reports no failures", async () => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-newcomer-")));
+  const home = path.join(base, "home");
+  const configDir = path.join(home, ".config", "workit");
+  const bin = path.join(base, "bin");
+  const stateDir = path.join(base, "state");
+  for (const dir of [home, bin, stateDir]) mkdirSync(dir, { recursive: true });
+  const nodeBin = process.env.PATH?.split(path.delimiter)
+    .map((entry) => path.join(entry, "node"))
+    .find(existsSync);
+  const gitBin = process.env.PATH?.split(path.delimiter)
+    .map((entry) => path.join(entry, "git"))
+    .find(existsSync);
+  const bunBin = process.env.PATH?.split(path.delimiter)
+    .map((entry) => path.join(entry, "bun"))
+    .find(existsSync);
+  if (!nodeBin || !gitBin || !bunBin)
+    throw new Error("node, git, and bun must be on PATH for newcomer fixture");
+  symlinkSync(nodeBin, path.join(bin, "node"));
+  symlinkSync(gitBin, path.join(bin, "git"));
+  symlinkSync(bunBin, path.join(bin, "bun"));
+  writeFileSync(path.join(bin, "opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+  const prevRoot = process.env.WORKIT_WORKSPACE_ROOT;
+  const prevCfg = process.env.WORKIT_CONFIG;
+  const prevDev = process.env.WORKIT_DEV;
+  const prevHome = process.env.HOME;
+  const prevPath = process.env.PATH;
+  const prevState = process.env.WORKIT_STATE_DIR;
+  const prevCwd = process.cwd();
+  const prevExit = process.exit;
+  const prevLog = console.log;
+  const prevStdin = process.stdin;
+  const prevWrite = process.stdout.write;
+  const prevStdoutIsTTY = (process.stdout as { isTTY?: boolean }).isTTY;
+  const prevStdoutColumns = (process.stdout as { columns?: number }).columns;
+  const prevStdoutRows = (process.stdout as { rows?: number }).rows;
+  const chunks: string[] = [];
+  let exitCode: number | undefined;
+
+  try {
+    delete process.env.WORKIT_WORKSPACE_ROOT;
+    process.env.WORKIT_CONFIG = configDir;
+    process.env.WORKIT_DEV = REPO_ROOT;
+    process.env.WORKIT_STATE_DIR = stateDir;
+    process.env.HOME = home;
+    process.env.PATH = bin;
+    process.chdir(home);
+
+    const fakeStdin = new PassThrough() as PassThrough & {
+      isTTY: boolean;
+      ref(): void;
+      unref(): void;
+      setRawMode(enabled: boolean): void;
+    };
+    fakeStdin.isTTY = true;
+    fakeStdin.ref = () => {};
+    fakeStdin.unref = () => {};
+    fakeStdin.setRawMode = () => {};
+
+    process.stdin = fakeStdin as unknown as typeof process.stdin;
+    (process.stdout as { isTTY: boolean }).isTTY = true;
+    (process.stdout as { columns: number }).columns = 120;
+    (process.stdout as { rows: number }).rows = 40;
+    process.stdout.write = ((chunk: unknown, cb?: () => void) => {
+      chunks.push(String(chunk));
+      cb?.();
+      return true;
+    }) as typeof process.stdout.write;
+    console.log = (...args: unknown[]) => {
+      chunks.push(`${args.map(String).join(" ")}\n`);
+    };
+    process.exit = (code?: number) => {
+      throw new ExitSentinel(code);
+    };
+
+    const { runInit } = await import("@/packages/workit-cli/src/index");
+    const flush = async (): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    const running = runInit({
+      withCli: false,
+      detection: { ...emptyDetection(), opencode: { detected: true, configured: false } },
+    });
+    running.catch(() => {});
+    await flush();
+
+    // One key at the first screen (Enter = "Set up with the defaults") -> Review, then "y" to confirm.
+    process.stdin.push("\r");
+    await flush();
+    process.stdin.push("y");
+    await flush();
+
+    try {
+      await running;
+    } catch (err) {
+      if (!(err instanceof ExitSentinel)) throw err;
+      exitCode = err.code;
+    }
+
+    expect(exitCode, chunks.join("")).toBe(0);
+    expect(existsSync(path.join(configDir, "config.json"))).toBe(true);
+    expect(existsSync(path.join(home, ".config", "opencode", "opencode.json"))).toBe(true);
+
+    // Run doctor against the freshly set up HOME — zero failures.
+    const report = runDoctor({
+      host: "opencode",
+      home,
+      configDir,
+      cwd: home,
+      dev: REPO_ROOT,
+      env: {
+        HOME: home,
+        PATH: bin,
+        WORKIT_CONFIG: configDir,
+        WORKIT_DEV: REPO_ROOT,
+        WORKIT_STATE_DIR: stateDir,
+        WORKIT_NO_YTRACK: "1",
+        WORKIT_NO_PRESSURE_GATE: "1",
+      },
+    });
+    expect(report.summary.failed, JSON.stringify(report.checks, null, 2)).toBe(0);
+    expect(report.ok, JSON.stringify(report.checks, null, 2)).toBe(true);
+  } finally {
+    cleanupLiveInkInstances();
+    if (prevRoot === undefined) delete process.env.WORKIT_WORKSPACE_ROOT;
+    else process.env.WORKIT_WORKSPACE_ROOT = prevRoot;
+    if (prevCfg === undefined) delete process.env.WORKIT_CONFIG;
+    else process.env.WORKIT_CONFIG = prevCfg;
+    if (prevDev === undefined) delete process.env.WORKIT_DEV;
+    else process.env.WORKIT_DEV = prevDev;
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
+    if (prevState === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = prevState;
+    process.chdir(prevCwd);
+    process.exit = prevExit;
+    console.log = prevLog;
+    process.stdin = prevStdin;
+    process.stdout.write = prevWrite;
+    (process.stdout as { isTTY?: boolean }).isTTY = prevStdoutIsTTY;
+    (process.stdout as { columns?: number }).columns = prevStdoutColumns;
+    (process.stdout as { rows?: number }).rows = prevStdoutRows;
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("Given Change a step from Review, When earlier answers are modified and applied, Then the changed values are written to disk", () => {
+  const base = realpathSync(tempDir());
+  const home = path.join(base, "home");
+  const configDir = path.join(base, "config");
+  const rootA = path.join(base, "root-a");
+  const rootB = path.join(base, "root-b");
+  for (const dir of [home, configDir, rootA, rootB]) mkdirSync(dir, { recursive: true });
+  const prevRoot = process.env.WORKIT_WORKSPACE_ROOT;
+  const prevCfg = process.env.WORKIT_CONFIG;
+  delete process.env.WORKIT_WORKSPACE_ROOT;
+  process.env.WORKIT_CONFIG = configDir;
+  try {
+    let d = createInitialDraft(config(), {
+      platforms: ["opencode"],
+      cwd: rootA,
+      home,
+      env: { HOME: home },
+    });
+    expect(d.screen).toBe("start");
+    expect(d.values.basePath).toBe(rootA);
+
+    // Jump straight to summary via defaults, then open Change a step.
+    d = reducer(d, { type: "chooseMode", mode: "defaults" });
+    expect(d.screen).toBe("summary");
+
+    // Change locale -> returns to summary.
+    d = reducer(d, { type: "openChangeStep" });
+    expect(d.screen).toBe("changeStep");
+    d = reducer(d, { type: "jumpToStep", screen: "locale" });
+    expect(d.screen).toBe("locale");
+    d = reducer(d, { type: "set", field: "locale", value: "es-CL" });
+    d = reducer(d, { type: "next" });
+    expect(d.screen).toBe("summary");
+
+    // Change branchPreset -> returns to summary.
+    d = reducer(d, { type: "openChangeStep" });
+    d = reducer(d, { type: "jumpToStep", screen: "branchPreset" });
+    d = reducer(d, { type: "set", field: "branchPreset", value: "github-flow" });
+    d = reducer(d, { type: "next" });
+    expect(d.screen).toBe("summary");
+
+    // Change vcsProvider -> returns to summary.
+    d = reducer(d, { type: "openChangeStep" });
+    d = reducer(d, { type: "jumpToStep", screen: "vcs" });
+    d = reducer(d, { type: "set", field: "vcsProvider", value: "github" });
+    d = reducer(d, { type: "next" });
+    expect(d.screen).toBe("summary");
+
+    // Change basePath -> returns to summary.
+    d = reducer(d, { type: "openChangeStep" });
+    d = reducer(d, { type: "jumpToStep", screen: "basePath" });
+    d = reducer(d, { type: "set", field: "basePath", value: rootB });
+    d = reducer(d, { type: "next" });
+    expect(d.screen).toBe("summary");
+
+    // Apply and verify the changed values are written to disk.
+    d = reducer(d, { type: "apply" });
+    expect(d.screen).toBe("exit");
+    expect(d.cancelled).toBe(false);
+
+    const preview = buildSetupPreview(
+      { ...d.values, platforms: [] },
+      { dir: configDir, cwd: resolveBasePath(d.values, {}), env: {} },
+    );
+    expect(preview.ok).toBe(true);
+    const result = applySetupPreview(preview, {
+      configDir,
+      home,
+      cwd: resolveBasePath(d.values, {}),
+      env: {},
+    });
+    expect(result.ok).toBe(true);
+
+    const writtenConfig = JSON.parse(readFileSync(path.join(configDir, "config.json"), "utf8"));
+    expect(writtenConfig.locale).toBe("es-CL");
+    expect(writtenConfig.branchPolicy.preset).toBe("github-flow");
+    const writtenVcs = JSON.parse(readFileSync(path.join(configDir, "vcs.json"), "utf8"));
+    expect(writtenVcs.provider).toBe("github");
+  } finally {
+    if (prevRoot === undefined) delete process.env.WORKIT_WORKSPACE_ROOT;
+    else process.env.WORKIT_WORKSPACE_ROOT = prevRoot;
+    if (prevCfg === undefined) delete process.env.WORKIT_CONFIG;
+    else process.env.WORKIT_CONFIG = prevCfg;
+    clean(base);
   }
 });

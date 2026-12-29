@@ -3,6 +3,7 @@ import { Box, Text } from "ink";
 import type { JSX } from "react";
 import { emptyDetection } from "../admin/detect-hosts";
 import { SearchSelect } from "../search-select";
+import { resolveBasePath, type WizardMode } from "../wizard-state";
 import { HostPicker } from "./host-picker";
 import { SelectList } from "./select-list";
 import type { ScreenProps } from "./screen-props";
@@ -15,6 +16,65 @@ import {
   SCREEN_PLACEHOLDERS,
   VCS_PROVIDERS,
 } from "./options";
+
+const START_OPTIONS: { label: string; value: WizardMode }[] = [
+  { label: "Set up with the defaults", value: "defaults" },
+  { label: "Choose each step", value: "custom" },
+];
+
+const HOST_DISPLAY_NAMES: Record<string, string> = {
+  opencode: "OpenCode",
+  codex: "Codex",
+  "claude-code": "Claude Code",
+  antigravity: "Antigravity",
+};
+
+const formatPlatforms = (platforms: string[]): string =>
+  platforms.length === 0
+    ? "none detected"
+    : platforms.map((id) => HOST_DISPLAY_NAMES[id] ?? id).join(", ");
+
+export function StartScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.Element {
+  const basePath = resolveBasePath(draft.values);
+  const policy = effectivePolicy(draft.values);
+  const workspacesCount = draft.values.workspaces.length;
+  return (
+    <Box flexDirection="column" gap={1}>
+      <Text bold>Quick setup</Text>
+      <Box flexDirection="column" gap={0}>
+        <Text>
+          Hosts: <Text color={inkColor("ok")}>{formatPlatforms(draft.values.platforms)}</Text>
+          {cliLine ? " · installs workit CLI" : ""}
+        </Text>
+        <Text>
+          Workspace root: <Text color={inkColor("ok")}>{basePath || "—"}</Text>
+        </Text>
+        <Text>
+          Config: <Text color={inkColor("ok")}>locale {draft.values.locale}</Text> · {policy.preset}{" "}
+          · {draft.values.commitPolicy.preset} commits
+        </Text>
+        <Text>
+          Workspaces &amp; integrations:{" "}
+          <Text color={inkColor("ok")}>
+            {workspacesCount > 0 ? `${workspacesCount} existing kept` : "none yet"}
+          </Text>{" "}
+          · trackers skipped · project files off
+        </Text>
+        <Text>
+          Autonomy &amp; checks:{" "}
+          <Text color={inkColor("ok")}>safe defaults (local commits only)</Text> · host hooks &amp;
+          doctor verify
+        </Text>
+      </Box>
+      <SelectList
+        options={START_OPTIONS}
+        value={draft.mode}
+        onSelect={(mode) => dispatch({ type: "chooseMode", mode })}
+      />
+      <Text dimColor>Enter to continue · Esc Cancel</Text>
+    </Box>
+  );
+}
 
 export function PlatformsScreen({
   draft,
@@ -36,7 +96,7 @@ export function PlatformsScreen({
         }}
       />
       {draft.errors.platforms && <Text color={inkColor("fail")}>{draft.errors.platforms}</Text>}
-      <Text dimColor>Enter to continue · Esc Cancel</Text>
+      <Text dimColor>Enter to continue · b Back · Esc Cancel</Text>
     </Box>
   );
 }

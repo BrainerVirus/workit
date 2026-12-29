@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import React from "react";
@@ -97,12 +97,15 @@ function withSeedConfig(config: ToolkitConfig): () => void {
 }
 
 function draft(preset: BranchPreset): WizardDraft {
-  return createInitialDraft({
-    locale: "en",
-    localeOptions: ["en", "es-CL"],
-    branchPolicy: { preset, allowed: [], protected: [] },
-    commitPolicy: { preset: "conventional" },
-  });
+  return reducer(
+    createInitialDraft({
+      locale: "en",
+      localeOptions: ["en", "es-CL"],
+      branchPolicy: { preset, allowed: [], protected: [] },
+      commitPolicy: { preset: "conventional" },
+    }),
+    { type: "chooseMode", mode: "custom" },
+  );
 }
 
 function at(preset: BranchPreset, screen: WizardScreen): WizardDraft {
@@ -450,6 +453,7 @@ test("idle platform screen settles after a toggle (no update-depth loop)", async
         <Wizard onExit={noop} />
       </React.Profiler>,
     );
+    await tty.keys(DOWN, ENTER); // Choose each step -> platforms
     await tty.key(SPACE); // toggle the first platform; deliberately no ENTER
     for (let i = 0; i < 25; i++) await new Promise((resolve) => setImmediate(resolve));
     const settledCommits = commits.length;
@@ -475,6 +479,8 @@ test("exactly one input control is mounted on every screen", async () => {
     try {
       const tty = await renderInk(<Wizard onExit={noop} />);
       // Ink tab-navigation listener + wizard nav handler + the screen control
+      expect(tty.inputListenerCount()).toBe(3); // start
+      await tty.keys(DOWN, ENTER); // start (Choose each step) -> platforms
       expect(tty.inputListenerCount()).toBe(3);
       await tty.keys(ENTER); // platforms -> locale
       // SearchSelect owns its input handling; its display-only TextInput is
@@ -504,7 +510,7 @@ test("locale goes straight to the branch policy (no timezone step); revisiting s
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // Choose each step -> platforms -> locale
     const localeFrame = tty.lastFrame();
     expect(localeFrame).toContain("Locale");
     expect(localeFrame).not.toContain("Timezone");
@@ -527,7 +533,7 @@ test("a custom Other value is validated before advancing", async () => {
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("other", ENTER); // query isolates Other… -> custom text screen
     expect(tty.lastFrame()).toContain(SCREEN_PLACEHOLDERS.localeOther); // CA-09 wiring
     await tty.keys("en_US", ENTER); // invalid BCP-47
@@ -547,7 +553,7 @@ test("branch policy screen shows the resolved policy, not the raw preset", async
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER, ENTER); // -> branchPreset
+    await tty.keys(DOWN, ENTER, ENTER, ENTER); // -> branchPreset
     const gitflow = tty.lastFrame();
     expect(gitflow).toContain("feature/*");
     expect(gitflow).toContain("main");
@@ -568,7 +574,7 @@ test("custom branch policy requires nonempty allowed and protected patterns", as
   });
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER, ENTER); // -> branchPreset (custom)
+    await tty.keys(DOWN, ENTER, ENTER, ENTER); // -> branchPreset (custom)
     await tty.keys(ENTER); // -> branchAllowed
     expect(tty.lastFrame()).toContain("Allowed branch patterns");
     expect(tty.lastFrame()).toContain(SCREEN_PLACEHOLDERS.branchAllowed); // CA-09 wiring
@@ -594,7 +600,7 @@ test("Back preserves the draft values entered so far", async () => {
     const cleanup = withSeedConfig(seedConfig);
     try {
       const tty = await renderInk(<Wizard onExit={noop} />);
-      await tty.keys(ENTER); // -> locale
+      await tty.keys(DOWN, ENTER, ENTER); // -> locale
       await tty.keys("mx", ENTER); // search narrows to Español (México) -> branchPreset
       await tty.keys(DOWN, ENTER); // github-flow -> issueTracker
       await tty.keys(ENTER); // YouTrack -> youtrack
@@ -628,7 +634,7 @@ test("Escape cancels without writing anything", async () => {
   try {
     const exitCalls: boolean[] = [];
     const tty = await renderInk(<Wizard onExit={(complete) => exitCalls.push(complete)} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("mx", ENTER); // -> branchPreset (searched pick)
     await tty.burst(ESC); // cancel (select screen): single chunk, no pending-byte race
     expect(exitCalls).toEqual([false]);
@@ -646,9 +652,9 @@ test("no competing Enter/provider race — one submit path per screen", async ()
     const cleanup = withSeedConfig(seedConfig);
     try {
       const tty = await renderInk(<Wizard onExit={noop} />);
-      // platforms, locale, branchPreset walks to issueTracker
+      // start Choose each step, platforms, locale, branchPreset walks to issueTracker
       // (custom screens skipped for the gitflow seed).
-      await tty.keys(ENTER, ENTER, ENTER); // -> issueTracker
+      await tty.keys(DOWN, ENTER, ENTER, ENTER, ENTER); // -> issueTracker
       expect(tty.lastFrame()).toContain("Issue tracker");
       await tty.keys(ENTER); // issueTracker (YouTrack) -> youtrack
       expect(tty.lastFrame()).toContain(SCREEN_PLACEHOLDERS.youtrack); // CA-09 wiring
@@ -784,6 +790,7 @@ test("Given two detected hosts, When both are toggled off in one stdin chunk and
       }}
     />,
   );
+  await tty.keys(DOWN, ENTER); // Choose each step -> platforms
   expect(tty.lastFrame()).toContain("[✓] OpenCode · detected");
   expect(tty.lastFrame()).toContain("[✓] Codex · detected");
   await tty.burst(DOWN, DOWN, SPACE, DOWN, SPACE);
@@ -817,7 +824,7 @@ test("Ctrl+C cancels from a text screen instead of walking back (Task 12 advisor
     const tty = await renderInk(<Wizard onExit={(complete) => exitCalls.push(complete)} />, {
       exitOnCtrlC: false,
     });
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("other", ENTER); // -> Other (text screen)
     await tty.key("\x03"); // ctrl+c must cancel, never walk back
     expect(exitCalls).toEqual([false]);
@@ -831,7 +838,7 @@ test("backspace-to-empty custom locale surfaces the block on the select screen",
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("other", ENTER); // -> Other
     await tty.keys("en_US"); // invalid BCP-47 stored while editing
     for (let i = 0; i < "en_US".length; i++) await tty.key(BACKSPACE);
@@ -885,7 +892,7 @@ test("outside a git repository the project step refuses and plans no project fil
     const cleanup = withSeedConfig(seedConfig);
     const tty = await renderInk(<Wizard onExit={noop} />, { columns: UNWRAPPED });
     try {
-      await tty.keys(ENTER, ENTER, DOWN, ENTER, ENTER, ENTER, ENTER, ENTER);
+      await tty.keys(DOWN, ENTER, ENTER, ENTER, DOWN, ENTER, ENTER, ENTER, ENTER, ENTER);
       expect(tty.lastFrame()).toContain("Step 6 — Project setup");
       expect(tty.lastFrame()).toContain("is not a git repository");
       expect(tty.lastFrame()).toContain("cd <repo>");
@@ -910,7 +917,7 @@ test("typing narrows the locale picker's visible rows", async () => {
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     const full = tty.lastFrame();
     expect(full).toContain("❯ English");
     expect(full).toContain("Español (Argentina)");
@@ -930,7 +937,7 @@ test("arrows move within the filtered set and Enter commits the highlighted row"
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("es"); // the five Español rows
     await tty.keys(DOWN, DOWN); // highlight Español (Chile)
     expect(tty.lastFrame()).toContain("❯ Español (Chile)");
@@ -948,7 +955,7 @@ test("'Other…' routes to the existing validated custom-locale flow (CA-03)", a
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("other", ENTER); // query isolates Other… -> pickOther flow
     expect(tty.lastFrame()).toContain("custom");
     await tty.keys("es-419", ENTER); // 3-digit region subtag validates via LOCALE_RE
@@ -963,7 +970,7 @@ test("empty result renders 'No matches'; arrows clamp at both ends of a one-row 
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys("qqzz");
     expect(tty.lastFrame()).toContain("No matches"); // empty-state copy
     for (let i = 0; i < 4; i++) await tty.key(BACKSPACE);
@@ -983,7 +990,7 @@ test("'b' starts a search instead of walking back; once cleared it navigates bac
   const cleanup = withSeedConfig(seedConfig);
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.key("b"); // first search character must reach the query
     const searching = tty.lastFrame();
     expect(searching).toContain("Locale"); // still the picker…
@@ -1010,7 +1017,7 @@ test("the develop-branch editor carries its example placeholder (CA-09 wiring)",
   process.env.WORKIT_WORKSPACE_ROOT = REPO_ROOT;
   try {
     const tty = await renderInk(<Wizard onExit={noop} />);
-    await tty.keys(ENTER); // -> locale
+    await tty.keys(DOWN, ENTER, ENTER); // -> locale
     await tty.keys(ENTER, ENTER, ENTER, ENTER, ENTER); // -> workspaces
     await tty.keys(ENTER); // Done -> branchPolicy (repo is git)
     expect(tty.lastFrame()).toContain("Step 5 — Branch policy");
@@ -1049,6 +1056,7 @@ test("summary shows the authoritative preview and Apply completes with it", asyn
       );
       const exitCalls: boolean[] = [];
       const tty = await renderInk(<Wizard onExit={(ok) => exitCalls.push(ok)} />);
+      await tty.keys(DOWN, ENTER); // Choose each step -> platforms
       await tty.keys(ENTER); // -> locale
       await tty.keys(ENTER); // -> branchPreset
       await tty.keys(ENTER); // -> issueTracker
@@ -1097,6 +1105,7 @@ test("malformed configuration blocks Apply in the TTY flow (WZ-06)", async () =>
       writeFileSync(path.join(configPath, "youtrack.json"), "{ not json", "utf8");
       const exitCalls: boolean[] = [];
       const tty = await renderInk(<Wizard onExit={(ok) => exitCalls.push(ok)} />);
+      await tty.keys(DOWN, ENTER); // Choose each step -> platforms
       await tty.keys(ENTER); // -> locale
       await tty.keys(ENTER); // -> branchPreset
       await tty.keys(ENTER); // -> issueTracker
@@ -1135,6 +1144,7 @@ test("platforms screen preselects detected hosts and tags configured ones", asyn
         }}
       />,
     );
+    await tty.keys(DOWN, ENTER); // Choose each step -> platforms
     const first = tty.lastFrame();
     expect(first).toContain("already configured");
     expect(first).toContain("OpenCode · already configured");
@@ -1149,3 +1159,137 @@ test("platforms screen preselects detected hosts and tags configured ones", asyn
     cleanup();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Issue #1385: one-key defaults start screen + revisit/change any earlier step
+// ---------------------------------------------------------------------------
+
+test("Given the start screen, When Enter is pressed once, Then it jumps straight to the final Review confirmation", async () => {
+  await withNonGitRoot(async () => {
+    const cleanup = withSeedConfig(seedConfig);
+    try {
+      const exits: Array<{ complete: boolean; values?: WizardDraft["values"] }> = [];
+      const tty = await renderInk(
+        <Wizard onExit={(complete, values) => exits.push({ complete, values })} />,
+        { columns: UNWRAPPED },
+      );
+      const start = tty.lastFrame();
+      expect(start).toContain("Quick setup");
+      expect(start).toContain("Hosts: OpenCode");
+      expect(start).toContain("Workspace root:");
+      expect(start).toContain("Config: locale en");
+      expect(start).toContain("Autonomy & checks:");
+      expect(start).toContain("❯ Set up with the defaults");
+      expect(start).toContain("Choose each step");
+
+      // One key (Enter) goes straight to Review.
+      await tty.key(ENTER);
+      const review = tty.lastFrame();
+      expect(review).toContain("Review");
+      expect(review).toContain("Will apply:");
+      expect(review).toContain("c Change a step");
+
+      // Back from Review in defaults mode returns to Quick setup.
+      await tty.key("b");
+      expect(tty.lastFrame()).toContain("Quick setup");
+
+      // Enter again -> Review -> y confirms and completes.
+      await tty.key(ENTER);
+      await tty.key("y");
+      expect(exits).toHaveLength(1);
+      expect(exits[0].complete).toBe(true);
+      expect(exits[0].values?.platforms).toEqual(["opencode"]);
+      tty.unmount();
+    } finally {
+      cleanup();
+    }
+  });
+});
+
+test("Given Choose each step, When walking back from Review, Then every earlier screen including Workspace root can be revisited and changed", async () => {
+  const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "workit-revisit-")));
+  const rootA = path.join(base, "root-a");
+  const rootB = path.join(base, "root-b");
+  const configPath = path.join(base, "config");
+  mkdirSync(rootA, { recursive: true });
+  mkdirSync(rootB, { recursive: true });
+  mkdirSync(configPath, { recursive: true });
+  writeFileSync(path.join(configPath, "config.json"), JSON.stringify(seedConfig), "utf8");
+  const prevCwd = process.cwd();
+  const prevCfg = process.env.WORKIT_CONFIG;
+  const prevRoot = process.env.WORKIT_WORKSPACE_ROOT;
+  delete process.env.WORKIT_WORKSPACE_ROOT;
+  process.env.WORKIT_CONFIG = configPath;
+  process.chdir(rootA);
+  try {
+    const exits: Array<{ complete: boolean; values?: WizardDraft["values"] }> = [];
+    const tty = await renderInk(
+      <Wizard onExit={(complete, values) => exits.push({ complete, values })} />,
+      { columns: UNWRAPPED },
+    );
+    // Choose each step and walk forward accepting defaults through every screen.
+    await tty.keys(DOWN, ENTER); // start -> platforms
+    await tty.keys(ENTER); // platforms -> locale
+    await tty.keys(ENTER); // locale -> branchPreset
+    await tty.keys(ENTER); // branchPreset -> issueTracker
+    await tty.keys(ENTER); // issueTracker -> youtrack
+    await tty.keys(ENTER); // youtrack -> vcs
+    await tty.keys(ENTER); // vcs -> basePath (pre-filled with rootA)
+    expect(tty.lastFrame()).toContain("Step 5 — Workspace root");
+    expect(tty.lastFrame()).toContain(rootA);
+    await tty.keys(ENTER); // basePath -> workspaces
+    await tty.keys(ENTER); // workspaces -> project
+    await tty.keys("n"); // project -> summary
+    expect(tty.lastFrame()).toContain("Review");
+
+    // Walk back from Review to Workspace root and change it to rootB.
+    await tty.keys("b"); // summary -> project
+    expect(tty.lastFrame()).toContain("Step 6 — Project setup");
+    await tty.keys("b"); // project -> workspaces
+    expect(tty.lastFrame()).toContain("Step 5 — Workspaces");
+    await tty.keys("b"); // workspaces -> basePath (no longer skipped!)
+    expect(tty.lastFrame()).toContain("Step 5 — Workspace root");
+    for (let i = 0; i < rootA.length; i++) await tty.key(BACKSPACE);
+    await tty.keys(rootB, ENTER); // basePath -> workspaces
+    expect(tty.lastFrame()).toContain(rootB);
+    await tty.keys(ENTER); // workspaces -> project
+    await tty.keys("n"); // project -> summary
+    expect(tty.lastFrame()).toContain(`Sample checkout: ${rootB}`);
+
+    // Use 'c' (Change a step) from Review to jump directly to Branch policy and VCS.
+    await tty.key("c");
+    expect(tty.lastFrame()).toContain("Change a step");
+    expect(tty.lastFrame()).toContain("Workspace root");
+    // Platforms(0), Locale(1), Branch policy(2)
+    await tty.keys(DOWN, DOWN, ENTER); // -> branchPreset
+    expect(tty.lastFrame()).toContain("Step 2 — Global config · Branch policy");
+    await tty.keys(DOWN, ENTER); // github-flow -> returns straight to Review
+    expect(tty.lastFrame()).toContain("Review");
+    expect(tty.lastFrame()).toContain("Branch policy: github-flow");
+
+    // Jump to VCS provider and switch from skip to github.
+    await tty.key("c");
+    // Platforms(0), Locale(1), Branch policy(2), Issue tracker(3), Version control(4)
+    await tty.keys(DOWN, DOWN, DOWN, DOWN, ENTER);
+    expect(tty.lastFrame()).toContain("Step 4 — Version control");
+    await tty.keys(UP, ENTER); // skip -> github -> returns straight to Review
+    expect(tty.lastFrame()).toContain("Review");
+    expect(tty.lastFrame()).toContain("VCS provider: github");
+
+    // Confirm and verify every changed answer lands in onExit values.
+    await tty.key("y");
+    expect(exits).toHaveLength(1);
+    expect(exits[0].complete).toBe(true);
+    expect(exits[0].values?.basePath).toBe(rootB);
+    expect(exits[0].values?.branchPreset).toBe("github-flow");
+    expect(exits[0].values?.vcsProvider).toBe("github");
+    tty.unmount();
+  } finally {
+    process.chdir(prevCwd);
+    if (prevCfg === undefined) delete process.env.WORKIT_CONFIG;
+    else process.env.WORKIT_CONFIG = prevCfg;
+    if (prevRoot === undefined) delete process.env.WORKIT_WORKSPACE_ROOT;
+    else process.env.WORKIT_WORKSPACE_ROOT = prevRoot;
+    rmSync(base, { recursive: true, force: true });
+  }
+}, 20_000);

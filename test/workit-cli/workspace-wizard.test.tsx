@@ -124,6 +124,8 @@ function withConfigDir(configDir: string, workspaces?: WorkspaceConfig[]): void 
 function draftWith(workspaces: WorkspaceConfig[]): WizardDraft {
   return {
     screen: "workspaces",
+    mode: "custom",
+    returnToSummary: false,
     values: {
       platforms: [],
       locale: "en",
@@ -165,10 +167,10 @@ const previewValues = (over: Partial<SetupPreviewInput> = {}): SetupPreviewInput
 });
 
 async function gotoWorkspaces(tty: Awaited<ReturnType<typeof renderInk>>) {
-  // platforms SPACE+ENTER, locale ENTER, branchPreset ENTER (gitflow
-  // skips the custom screens), issueTracker ENTER (YouTrack default),
-  // youtrack ENTER on the empty base URL.
-  await tty.keys(SPACE, ENTER, ENTER, ENTER, ENTER, ENTER, ENTER);
+  // start (Choose each step: DOWN+ENTER), platforms SPACE+ENTER, locale ENTER,
+  // branchPreset ENTER (gitflow skips the custom screens), issueTracker ENTER
+  // (YouTrack default), youtrack ENTER on the empty base URL.
+  await tty.keys(DOWN, ENTER, SPACE, ENTER, ENTER, ENTER, ENTER, ENTER, ENTER);
   expect(tty.lastFrame()).toContain("Step 5 — Workspaces");
 }
 
@@ -677,6 +679,7 @@ test("host picker disables absent hosts and supports all, clear, and manual sele
   try {
     withConfigDir(dir, []);
     const tty = await renderInk(<Wizard onExit={noop} detection={detection} />);
+    await tty.keys(DOWN, ENTER); // Choose each step -> platforms
     expect(tty.lastFrame()).toContain("OpenCode · unavailable");
     expect(tty.lastFrame()).toContain("Codex · unavailable");
     expect(tty.lastFrame()).toContain("[✓] Claude Code · detected");
@@ -1063,7 +1066,7 @@ test("choosing None skips the baseUrl screen: summary shows — and applies no y
     const tty = await renderInk(
       <Wizard onExit={(ok) => exitCalls.push(ok)} detection={availableHosts} />,
     );
-    await tty.keys(SPACE, ENTER, ENTER, ENTER); // -> issueTracker
+    await tty.keys(DOWN, ENTER, SPACE, ENTER, ENTER, ENTER); // -> issueTracker
     await tty.keys(DOWN, DOWN, DOWN, ENTER); // None -> vcs (youtrack skipped)
     await tty.keys(ENTER); // gitlab -> workspaces
     await tty.keys(ENTER); // Done -> project
@@ -1109,7 +1112,7 @@ test("choosing GitHub Issues defaults new workspaces to github with issues linke
         }}
       />,
     );
-    await tty.keys(SPACE, ENTER, ENTER, ENTER); // -> issueTracker
+    await tty.keys(DOWN, ENTER, SPACE, ENTER, ENTER, ENTER); // -> issueTracker
     await tty.keys(DOWN, ENTER); // GitHub Issues -> vcs
     await tty.keys(DOWN, ENTER); // github provider -> workspaces
     await tty.keys(UP, ENTER); // Use current project -> entry added
@@ -1149,7 +1152,7 @@ test(
   "without env the wizard prompts for the workspace root and blocks invalid input",
   async () => {
     const configDir = tmp("wk-ws-root-cfg-");
-    const project = tmp("wk-ws-root-proj-");
+    const project = realpathSync(tmp("wk-ws-root-proj-"));
     const previous = process.cwd();
     const prevRoot = process.env.WORKIT_WORKSPACE_ROOT;
     delete process.env.WORKIT_WORKSPACE_ROOT;
@@ -1159,10 +1162,13 @@ test(
       const tty = await renderInk(<Wizard onExit={noop} detection={availableHosts} />, {
         columns: UNWRAPPED,
       });
-      // platforms SPACE+ENTER, then ENTERs to vcs (locale/preset/tracker/youtrack)
-      await tty.keys(SPACE, ENTER, ENTER, ENTER, ENTER, ENTER); // -> vcs
+      // start Choose each step (DOWN+ENTER), platforms SPACE+ENTER, then ENTERs to vcs
+      await tty.keys(DOWN, ENTER, SPACE, ENTER, ENTER, ENTER, ENTER, ENTER); // -> vcs
       await tty.keys(ENTER); // vcs -> base-path prompt (env unset)
       expect(tty.lastFrame()).toContain("Workspace root");
+      // Inferred default is pre-filled with the current project directory.
+      expect(tty.lastFrame()).toContain(project);
+      for (let i = 0; i < project.length; i++) await tty.key(BACKSPACE);
       await tty.keys(ENTER); // empty submit refuses to advance
       expect(tty.lastFrame()).toContain("required");
       await tty.keys("relative/path", ENTER);

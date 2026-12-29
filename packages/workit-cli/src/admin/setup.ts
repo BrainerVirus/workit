@@ -303,7 +303,13 @@ export function buildSetupPreview(
         ...resolveSetupPaths(opts, state.configDir),
         dev: opts.dev ?? env.WORKIT_DEV ?? null,
       };
-      for (const platform of platforms) mutations.push(...platformMutations(platform, res));
+      for (const platform of platforms) {
+        try {
+          mutations.push(...platformMutations(platform, res));
+        } catch (error) {
+          blocked.push(error instanceof Error ? error.message : String(error));
+        }
+      }
     }
 
     const target = values.applyProject ? projectTarget(opts.cwd ?? process.cwd()) : null;

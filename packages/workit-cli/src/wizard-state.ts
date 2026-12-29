@@ -1,4 +1,5 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -38,7 +39,21 @@ import {
 // application is deliberately absent: nothing is written before Apply, and
 // Apply itself only produces a draft for later application (Tasks 13-14).
 
+export type WizardMode = "defaults" | "custom";
+
+export type EditableStepScreen =
+  | "platforms"
+  | "locale"
+  | "branchPreset"
+  | "issueTracker"
+  | "vcs"
+  | "basePath"
+  | "workspaces"
+  | "branchPolicy"
+  | "project";
+
 export type WizardScreen =
+  | "start"
   | "platforms"
   | "locale"
   | "localeOther"
@@ -61,6 +76,7 @@ export type WizardScreen =
   | "branchPolicyDevelop"
   | "project"
   | "summary"
+  | "changeStep"
   | "exit";
 
 // Shape of detectBranchPolicy's return (branch-policy.ts): a proposal the
@@ -111,6 +127,10 @@ export type SetupValues = {
 
 export type WizardDraft = {
   screen: WizardScreen;
+  /** Whether the user took the one-key default path or chose step-by-step setup. */
+  mode: WizardMode;
+  /** When true, finishing the jumped-to step returns straight to the summary screen. */
+  returnToSummary: boolean;
   values: SetupValues;
   errors: Record<string, string>;
   cancelled: boolean;
@@ -181,6 +201,10 @@ export type WizardAction =
       field: TrackEditorField;
       value: string;
     }
+  | { type: "chooseMode"; mode: WizardMode }
+  | { type: "openChangeStep" }
+  | { type: "jumpToStep"; screen: EditableStepScreen }
+  | { type: "branchPolicyClear" }
   | { type: "workspaceSave" }
   | { type: "branchPolicyEditDevelop" }
   | { type: "next" }
@@ -189,6 +213,7 @@ export type WizardAction =
   | { type: "apply" };
 
 const NEXT: Record<WizardScreen, WizardScreen | null> = {
+  start: "platforms",
   platforms: "locale",
   locale: "branchPreset",
   localeOther: "branchPreset",
@@ -211,11 +236,13 @@ const NEXT: Record<WizardScreen, WizardScreen | null> = {
   branchPolicyDevelop: "branchPolicy",
   project: "summary",
   summary: null,
+  changeStep: null,
   exit: null,
 };
 
 const PREV: Record<WizardScreen, WizardScreen | null> = {
-  platforms: null,
+  start: null,
+  platforms: "start",
   locale: "platforms",
   localeOther: "locale",
   branchPreset: "locale",
@@ -237,8 +264,31 @@ const PREV: Record<WizardScreen, WizardScreen | null> = {
   branchPolicyDevelop: "branchPolicy",
   project: "branchPolicy",
   summary: "project",
+  changeStep: "summary",
   exit: null,
 };
+
+const CONTINUE_IN_STEP: ReadonlySet<WizardScreen> = new Set([
+  "branchAllowed",
+  "workspaceName",
+  "workspaceGlob",
+  "branchPolicyDevelop",
+]);
+
+const SUB_SCREENS: ReadonlySet<WizardScreen> = new Set([
+  "localeOther",
+  "branchAllowed",
+  "branchProtected",
+  "youtrack",
+  "workspaceName",
+  "workspaceGlob",
+  "workspaceProvider",
+  "workspaceAdvanced",
+  "workspaceAdvancedValue",
+  "globalCommitPolicy",
+  "globalCommitPattern",
+  "branchPolicyDevelop",
+]);
 
 const skipsCustomBranch = (screen: WizardScreen, preset: BranchPreset): boolean =>
   (screen === "branchAllowed" || screen === "branchProtected") && preset !== "custom";
@@ -249,15 +299,14 @@ const skipsCustomBranch = (screen: WizardScreen, preset: BranchPreset): boolean 
 const skipsYoutrack = (screen: WizardScreen, tracker: IssueTracker): boolean =>
   screen === "youtrack" && tracker !== "youtrack";
 
-// D-06: the base-path prompt only exists when no resolution root is known yet.
-// An env-seeded or already-answered basePath skips it in both directions —
-// the same shape as skipsYoutrack.
-const skipsBasePath = (screen: WizardScreen, basePath: string): boolean =>
-  screen === "basePath" && basePath !== "";
+// D-06: skip the basePath screen only when WORKIT_WORKSPACE_ROOT pins it from
+// the environment. When unset, the screen stays reachable in both directions so
+// the user can inspect or change the inferred workspace root before applying.
+const skipsBasePath = (screen: WizardScreen, env: NodeJS.ProcessEnv = process.env): boolean =>
+  screen === "basePath" && Boolean(env.WORKIT_WORKSPACE_ROOT?.trim());
 
 // D-06 resolution order (CA-06): WORKIT_WORKSPACE_ROOT env wins, then the
-// prompted path. Every former process.cwd() call-site routes through this one
-// helper so the wizard can never drift back to the process cwd.
+// prompted/inferred path.
 export function resolveBasePath(
   values: Pick<SetupValues, "basePath">,
   env: NodeJS.ProcessEnv = process.env,
@@ -275,6 +324,124 @@ const isDirectory = (p: string): boolean => {
     return false;
   }
 };
+
+const safeRealpath = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+
+const samePath = (a: string, b: string): boolean => a === b || safeRealpath(a) === safeRealpath(b);
+
+const findGitRoot = (start: string): string | null => {
+  let dir = path.resolve(start);
+  while (true) {
+    if (existsSync(path.join(dir, ".git"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+};
+
+const hasGitRepoChild = (dir: string): boolean => {
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      if (entry.isDirectory() && existsSync(path.join(dir, entry.name, ".git"))) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+const COMMON_PROJECT_DIRS = [
+  "projects",
+  "code",
+  "src",
+  "dev",
+  "workspace",
+  "workspaces",
+  "work",
+  "repos",
+] as const;
+
+const matchingSubdirs = (parent: string): string[] => {
+  let entries: { name: string; isDirectory(): boolean }[];
+  try {
+    entries = readdirSync(parent, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const byLower = new Map<string, string>();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const lower = entry.name.toLowerCase();
+    if (!byLower.has(lower)) byLower.set(lower, path.join(parent, entry.name));
+  }
+  const found: string[] = [];
+  for (const name of COMMON_PROJECT_DIRS) {
+    const match = byLower.get(name);
+    if (match) found.push(match);
+  }
+  return found;
+};
+
+const commonHomeProjectDir = (home: string): string | null => {
+  const candidates = matchingSubdirs(home);
+  try {
+    const docs = readdirSync(home, { withFileTypes: true }).find(
+      (entry) => entry.isDirectory() && entry.name.toLowerCase() === "documents",
+    );
+    if (docs) candidates.push(...matchingSubdirs(path.join(home, docs.name)));
+  } catch {
+    // Home unreadable — fall back below.
+  }
+  if (candidates.length === 0) return null;
+  return candidates.find(hasGitRepoChild) ?? candidates[0];
+};
+
+/**
+ * Derive a sensible default workspace root:
+ * 1. Explicit `WORKIT_WORKSPACE_ROOT` env var (when non-whitespace).
+ * 2. Parent of the current git repository when running inside one.
+ * 3. `cwd` itself when it directly holds git repositories.
+ * 4. Common existing project directory under `home` (`~/projects`, `~/code`,
+ *    `~/src`, `~/dev`, `~/workspace`, `~/Documents/projects`, …) when running
+ *    from `home` or the filesystem root, preferring one with git repos.
+ * 5. `cwd` (if an existing directory), else `home`.
+ */
+export function inferWorkspaceRoot(
+  opts: { cwd?: string; home?: string; env?: NodeJS.ProcessEnv } = {},
+): string {
+  const env = opts.env ?? process.env;
+  const fromEnv = env.WORKIT_WORKSPACE_ROOT?.trim();
+  if (fromEnv) return fromEnv;
+  const resolvedCwd = path.resolve(opts.cwd ?? process.cwd());
+  const gitRoot = findGitRoot(resolvedCwd);
+  if (gitRoot) {
+    const parent = path.dirname(gitRoot);
+    if (parent !== gitRoot && parent !== path.parse(parent).root && isDirectory(parent)) {
+      return parent;
+    }
+    return gitRoot;
+  }
+  if (isDirectory(resolvedCwd) && hasGitRepoChild(resolvedCwd)) return resolvedCwd;
+  const rawHome = opts.home ?? env.HOME ?? env.USERPROFILE ?? os.homedir();
+  const resolvedHome = rawHome ? path.resolve(rawHome) : "";
+  const isAtHomeOrRoot =
+    (resolvedHome !== "" && samePath(resolvedCwd, resolvedHome)) ||
+    resolvedCwd === path.parse(resolvedCwd).root;
+  if (isAtHomeOrRoot && resolvedHome && isDirectory(resolvedHome)) {
+    const common = commonHomeProjectDir(resolvedHome);
+    if (common) return common;
+  }
+  if (isDirectory(resolvedCwd)) return resolvedCwd;
+  if (resolvedHome && isDirectory(resolvedHome)) return resolvedHome;
+  return "";
+}
 
 const basePathMessage = (value: string): string | null => {
   const p = value.trim();
@@ -305,7 +472,7 @@ function nextScreen(
     (skipsCustomBranch(next, preset) ||
       skipsBranchPolicy(next, basePath) ||
       skipsYoutrack(next, tracker) ||
-      skipsBasePath(next, basePath))
+      skipsBasePath(next))
   )
     next = NEXT[next];
   return next ?? screen;
@@ -323,7 +490,7 @@ function prevScreen(
     (skipsCustomBranch(prev, preset) ||
       skipsBranchPolicy(prev, basePath) ||
       skipsYoutrack(prev, tracker) ||
-      skipsBasePath(prev, basePath))
+      skipsBasePath(prev))
   )
     prev = PREV[prev];
   return prev ?? screen;
@@ -439,21 +606,32 @@ function setTextValue(
   const errors = { ...draft.errors };
   if (message) errors[field] = message;
   else delete errors[field];
-  return { ...draft, values: { ...draft.values, [field]: value }, errors };
+  const values: SetupValues =
+    field === "basePath" && draft.values.basePath !== value
+      ? {
+          ...draft.values,
+          basePath: value,
+          branchPolicyDetected: undefined,
+          branchPolicy: undefined,
+        }
+      : { ...draft.values, [field]: value };
+  return { ...draft, values, errors };
 }
 
 export function createInitialDraft(
   config: ToolkitConfig = readConfig(),
   // Auto-detect seeding: runInit passes the detected platforms so the
-  // platforms screen opens preselected; empty by default keeps tests hermetic.
-  opts: { platforms?: string[] } = {},
+  // start and platforms screens open preselected; empty by default keeps tests hermetic.
+  opts: { platforms?: string[]; cwd?: string; home?: string; env?: NodeJS.ProcessEnv } = {},
 ): WizardDraft {
   // RL-02/CA-23: the draft's allowed/protected values always derive from the
   // preset (one shared merge), never from divergent persisted values.
   const policy = mergePreset(config.branchPolicy.preset, {}, config);
   const workspaces = readWorkspacesResult();
   return {
-    screen: "platforms",
+    screen: "start",
+    mode: "defaults",
+    returnToSummary: false,
     values: {
       platforms: opts.platforms ?? [],
       locale: config.locale,
@@ -464,9 +642,9 @@ export function createInitialDraft(
       // WZ-04/CA-14: no organization-specific default base URL — empty means
       // the YouTrack integration is not selected.
       baseUrl: "",
-      // D-06: the env root pre-seeds the resolution; empty makes the basePath
-      // prompt gate the flow instead of silently inheriting process.cwd().
-      basePath: process.env.WORKIT_WORKSPACE_ROOT ?? "",
+      // D-06: env root wins; otherwise infer a sensible default workspace root
+      // so one-key defaults and the workspace root prompt start ready.
+      basePath: inferWorkspaceRoot({ cwd: opts.cwd, home: opts.home, env: opts.env }),
       issueTracker: "youtrack",
       // No silent provider default: "skip" is an explicit configure-later
       // choice, never an assumed host.
@@ -592,6 +770,23 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
         default:
           return setTextValue(draft, action.field, action.value);
       }
+    case "chooseMode":
+      return {
+        ...draft,
+        mode: action.mode,
+        returnToSummary: false,
+        screen: action.mode === "defaults" ? "summary" : "platforms",
+      };
+    case "openChangeStep":
+      return draft.screen === "summary"
+        ? { ...draft, screen: "changeStep", returnToSummary: false }
+        : draft;
+    case "jumpToStep":
+      return { ...draft, screen: action.screen, returnToSummary: true, errors: {} };
+    case "branchPolicyClear":
+      return draft.values.branchPolicy === undefined
+        ? draft
+        : { ...draft, values: { ...draft.values, branchPolicy: undefined } };
     case "pickOther":
       if (draft.screen === "locale") return { ...draft, screen: "localeOther" };
       return draft;
@@ -604,6 +799,26 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
           ...draft,
           errors: { ...draft.errors, [invalid.field]: invalid.message },
         };
+      if (draft.returnToSummary) {
+        if (CONTINUE_IN_STEP.has(draft.screen)) {
+          return {
+            ...draft,
+            screen: nextScreen(
+              draft.screen,
+              draft.values.branchPreset,
+              draft.values.issueTracker,
+              resolveBasePath(draft.values),
+            ),
+          };
+        }
+        if (draft.screen === "branchPreset" && draft.values.branchPreset === "custom") {
+          return { ...draft, screen: "branchAllowed" };
+        }
+        if (draft.screen === "issueTracker" && draft.values.issueTracker === "youtrack") {
+          return { ...draft, screen: "youtrack" };
+        }
+        return { ...draft, screen: "summary", returnToSummary: false };
+      }
       return {
         ...draft,
         screen: nextScreen(
@@ -614,7 +829,24 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
         ),
       };
     }
-    case "back":
+    case "back": {
+      if (draft.returnToSummary) {
+        if (SUB_SCREENS.has(draft.screen)) {
+          return {
+            ...draft,
+            screen: prevScreen(
+              draft.screen,
+              draft.values.branchPreset,
+              draft.values.issueTracker,
+              resolveBasePath(draft.values),
+            ),
+          };
+        }
+        return { ...draft, screen: "changeStep", returnToSummary: false };
+      }
+      if (draft.screen === "summary" && draft.mode === "defaults") {
+        return { ...draft, screen: "start" };
+      }
       return {
         ...draft,
         screen: prevScreen(
@@ -624,6 +856,7 @@ export function reducer(draft: WizardDraft, action: WizardAction): WizardDraft {
           resolveBasePath(draft.values),
         ),
       };
+    }
     case "cancel":
       return { ...draft, screen: "exit", cancelled: true };
     case "apply":

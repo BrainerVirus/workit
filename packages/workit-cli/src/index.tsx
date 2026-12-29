@@ -11,7 +11,7 @@ import {
   setupCompletionGuidance,
   type SetupResult,
 } from "./admin/setup";
-import { detectHosts } from "./admin/detect-hosts";
+import { detectHosts, type HostDetection, type HostId } from "./admin/detect-hosts";
 import { readSetupState, type SetupState } from "./admin/setup-state";
 import {
   applyUninstall,
@@ -79,7 +79,10 @@ function printMalformedBlocked(state: SetupState): void {
   }
 }
 
-export async function runInit({ withCli = true }: { withCli?: boolean } = {}) {
+export async function runInit({
+  withCli = true,
+  detection,
+}: { withCli?: boolean; detection?: Record<HostId, HostDetection> } = {}) {
   // RL-01: a malformed config.json used to throw inside the wizard's initial
   // draft (createInitialDraft -> readConfig) and die via the
   // unhandledRejection/uncaughtException handler. Detect it before render and
@@ -116,7 +119,7 @@ export async function runInit({ withCli = true }: { withCli?: boolean } = {}) {
     <Wizard
       // Live auto-detect: installed hosts preselect, registered ones are
       // tagged.
-      detection={progress.runSync("Detecting installed hosts", () => detectHosts())}
+      detection={detection ?? progress.runSync("Detecting installed hosts", () => detectHosts())}
       cliLine={cli?.line}
       onExit={(complete, values) => {
         exits.push({ complete, values });
