@@ -1,0 +1,285 @@
+{
+  "readiness": [
+    {
+      "name": "passing head ready",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": true },
+        "missingRequired": false,
+        "ci": true,
+        "headPolled": "abc123",
+        "headNow": "abc123456789",
+        "grace": false,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "ready", "reason": "passing" }
+    },
+    {
+      "name": "ready but forge settling waits",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": true },
+        "missingRequired": false,
+        "ci": true,
+        "headPolled": "abc123",
+        "headNow": "abc123456789",
+        "grace": false,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": true
+      },
+      "expected": { "state": "waiting", "reason": "forge_settling" }
+    },
+    {
+      "name": "head mismatch waits",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": true },
+        "missingRequired": false,
+        "ci": true,
+        "headPolled": "abc123",
+        "headNow": "def999000",
+        "grace": false,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "waiting", "reason": "head_mismatch" }
+    },
+    {
+      "name": "failing check fails fast even while pending",
+      "input": {
+        "reported": { "failing": true, "pending": true, "passing": false },
+        "missingRequired": true,
+        "ci": true,
+        "headPolled": null,
+        "headNow": "abc123",
+        "grace": true,
+        "policy": { "unreported": "allow" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "failed", "reason": "checks_failing" }
+    },
+    {
+      "name": "missing required waits as checks_pending",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": true },
+        "missingRequired": true,
+        "ci": true,
+        "headPolled": null,
+        "headNow": "abc123",
+        "grace": false,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "waiting", "reason": "checks_pending" }
+    },
+    {
+      "name": "empty past grace with no CI is ready no_ci",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": false },
+        "missingRequired": false,
+        "ci": false,
+        "headPolled": null,
+        "headNow": "abc123",
+        "grace": false,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "ready", "reason": "no_ci" }
+    },
+    {
+      "name": "empty inside grace waits no_checks_yet",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": false },
+        "missingRequired": false,
+        "ci": false,
+        "headPolled": null,
+        "headNow": "abc123",
+        "grace": true,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "waiting", "reason": "no_checks_yet" }
+    },
+    {
+      "name": "empty past grace with unknown CI waits checks_not_registered",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": false },
+        "missingRequired": false,
+        "ci": null,
+        "headPolled": null,
+        "headNow": "abc123",
+        "grace": false,
+        "policy": { "unreported": "wait" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "waiting", "reason": "checks_not_registered" }
+    },
+    {
+      "name": "empty past grace with allow policy is unreported_override",
+      "input": {
+        "reported": { "failing": false, "pending": false, "passing": false },
+        "missingRequired": false,
+        "ci": true,
+        "headPolled": null,
+        "headNow": "abc123",
+        "grace": false,
+        "policy": { "unreported": "allow" },
+        "forgeSettling": false
+      },
+      "expected": { "state": "ready", "reason": "unreported_override" }
+    }
+  ],
+  "next": [
+    {
+      "name": "merged PR",
+      "input": {
+        "forge": "github",
+        "state": "merged",
+        "draft": false,
+        "conflicts": false,
+        "rebaseRequired": false,
+        "mergeable": "yes",
+        "mergeState": "clean",
+        "inMergeQueue": false,
+        "reviewDecision": null,
+        "threads": 0,
+        "ci": { "state": "ready", "reason": "passing" },
+        "checksRequired": false
+      },
+      "expectedNext": "MERGED",
+      "expectedBabysit": "merged",
+      "expectedReasons": ["merged"]
+    },
+    {
+      "name": "closed PR",
+      "input": {
+        "forge": "github",
+        "state": "closed",
+        "draft": false,
+        "conflicts": false,
+        "rebaseRequired": false,
+        "mergeable": "no",
+        "mergeState": "dirty",
+        "inMergeQueue": false,
+        "reviewDecision": null,
+        "threads": 0,
+        "ci": { "state": "ready", "reason": "passing" },
+        "checksRequired": false
+      },
+      "expectedNext": "CLOSED",
+      "expectedBabysit": null,
+      "expectedReasons": ["closed"]
+    },
+    {
+      "name": "conflicts outrank threads and failing CI",
+      "input": {
+        "forge": "github",
+        "state": "open",
+        "draft": false,
+        "conflicts": true,
+        "rebaseRequired": false,
+        "mergeable": "no",
+        "mergeState": "dirty",
+        "inMergeQueue": false,
+        "reviewDecision": "changes_requested",
+        "threads": 2,
+        "ci": { "state": "failed", "reason": "checks_failing" },
+        "checksRequired": true
+      },
+      "expectedNext": "RESOLVE_CONFLICTS",
+      "expectedBabysit": "update-branch",
+      "expectedReasons": [
+        "conflicts",
+        "unresolved_threads",
+        "required_checks_failing",
+        "changes_requested"
+      ]
+    },
+    {
+      "name": "behind base required triggers REBASE",
+      "input": {
+        "forge": "github",
+        "state": "open",
+        "draft": false,
+        "conflicts": false,
+        "rebaseRequired": true,
+        "mergeable": "yes",
+        "mergeState": "behind",
+        "inMergeQueue": false,
+        "reviewDecision": null,
+        "threads": 0,
+        "ci": { "state": "ready", "reason": "passing" },
+        "checksRequired": false
+      },
+      "expectedNext": "REBASE",
+      "expectedBabysit": "update-branch",
+      "expectedReasons": ["behind_base_required"]
+    },
+    {
+      "name": "draft PR with review pending still babysits mark-ready",
+      "input": {
+        "forge": "github",
+        "state": "open",
+        "draft": true,
+        "conflicts": false,
+        "rebaseRequired": false,
+        "mergeable": "yes",
+        "mergeState": "draft",
+        "inMergeQueue": false,
+        "reviewDecision": "review_required",
+        "threads": 0,
+        "ci": { "state": "ready", "reason": "passing" },
+        "checksRequired": false
+      },
+      "expectedNext": "REVIEW",
+      "expectedBabysit": "mark-ready",
+      "expectedReasons": ["review_required", "draft"]
+    },
+    {
+      "name": "mergeability unknown triggers wait-forge",
+      "input": {
+        "forge": "github",
+        "state": "open",
+        "draft": false,
+        "conflicts": false,
+        "rebaseRequired": false,
+        "mergeable": "unknown",
+        "mergeState": "unknown",
+        "inMergeQueue": false,
+        "reviewDecision": null,
+        "threads": 0,
+        "ci": { "state": "ready", "reason": "passing" },
+        "checksRequired": false
+      },
+      "expectedNext": "NOT_MERGEABLE",
+      "expectedBabysit": "wait-forge",
+      "expectedReasons": ["mergeability_unknown"]
+    },
+    {
+      "name": "clean open PR is READY",
+      "input": {
+        "forge": "github",
+        "state": "open",
+        "draft": false,
+        "conflicts": false,
+        "rebaseRequired": false,
+        "mergeable": "yes",
+        "mergeState": "clean",
+        "inMergeQueue": false,
+        "reviewDecision": "approved",
+        "threads": 0,
+        "ci": { "state": "ready", "reason": "passing" },
+        "checksRequired": true
+      },
+      "expectedNext": "READY",
+      "expectedBabysit": "ready",
+      "expectedReasons": []
+    }
+  ],
+  "pollDelay": [
+    { "intervalMs": 30000, "poll": 0, "expected": 30000 },
+    { "intervalMs": 30000, "poll": 1, "expected": 45000 },
+    { "intervalMs": 30000, "poll": 2, "expected": 67500 },
+    { "intervalMs": 30000, "poll": 3, "expected": 101250 },
+    { "intervalMs": 30000, "poll": 4, "expected": 120000 },
+    { "intervalMs": 180000, "poll": 2, "expected": 180000 }
+  ]
+}

@@ -38,6 +38,22 @@ impl Address {
         Some(parsed)
     }
 
+    #[must_use]
+    pub fn host(&self) -> String {
+        let lower = self.host.to_lowercase();
+        let trimmed = lower.strip_suffix('.').unwrap_or(&lower);
+        match trimmed {
+            "ssh.github.com" => "github.com".to_owned(),
+            "altssh.gitlab.com" => "gitlab.com".to_owned(),
+            other => other.to_owned(),
+        }
+    }
+
+    #[must_use]
+    pub fn repo_path(&self) -> &str {
+        self.path.trim_start_matches('/')
+    }
+
     /// `host[:port]/path` without scheme and password: the same for the ssh
     /// and the https address of a repository on a forge.
     #[must_use]

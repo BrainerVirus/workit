@@ -19,6 +19,9 @@ const STOP_DEFAULT_GRACE_MS = 10_000;
 const STOP_TIMEOUT_HEADROOM_MS = 15_000;
 const CHECK_DEFAULT_TIMEOUT_MS = 600_000;
 const CHECK_TIMEOUT_HEADROOM_MS = 15_000;
+const PR_STATUS_DEFAULT_TIMEOUT_MS = 45_000;
+const CI_WAIT_DEFAULT_TIMEOUT_MS = 20 * 60_000;
+const CI_WAIT_TIMEOUT_HEADROOM_MS = 30_000;
 
 /** Returns true when opt-in native operational CLI verbs (`ps`, `stop`, `gc`, `check`) are enabled. */
 export const isNativeOpsEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
@@ -105,6 +108,79 @@ export interface NativeCheckListReport {
   groups: Record<string, string[]>;
   error: string | null;
   note?: string;
+}
+
+export interface NativePrStatusReport {
+  forge: "github";
+  repo: string;
+  number: number;
+  title: string;
+  url: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  base: string;
+  head: { branch: string; sha: string; localSha: string | null; pushed: boolean | null };
+  mergeable: "yes" | "no" | "unknown";
+  mergeState: string | null;
+  conflicts: boolean;
+  rebaseRequired: boolean;
+  inMergeQueue: boolean;
+  behindBase: {
+    behind: number | null;
+    ahead: number | null;
+    baseSha: string | null;
+    upToDate: boolean | null;
+  } | null;
+  checks: {
+    state: "failing" | "pending" | "passing" | "none";
+    failing: {
+      name: string;
+      url: string | null;
+      runId: number | null;
+      jobId: number | null;
+      conclusion: string | null;
+      required: boolean | null;
+      logTail: string[];
+    }[];
+    pending: string[];
+    passing: number;
+    missingRequired: string[] | null;
+  };
+  reviews: {
+    decision: string | null;
+    unresolvedThreads: {
+      id: string;
+      path: string | null;
+      line: number | null;
+      author: string | null;
+      body: string;
+      url: string | null;
+    }[];
+  };
+  blockers: string[];
+  truncated: boolean;
+  next: string;
+  babysit: string | null;
+}
+
+export interface NativeCiWaitReport {
+  ok: boolean;
+  code: string;
+  error?: string;
+  data: {
+    state: string;
+    reason: string;
+    target: "pr" | "branch";
+    polls: number;
+    elapsedMs: number;
+    timeoutMs: number;
+    pr?: NativePrStatusReport;
+    ref?: {
+      branch: string;
+      sha: string | null;
+      checks: { name: string; state: string; url: string | null }[];
+    };
+  };
 }
 
 export interface NativeCheckRunReport {
@@ -322,6 +398,49 @@ export const nativeCheckList = (
     ["check", "--list", ...(options.cwd ? ["--cwd", options.cwd] : []), "--json"],
     options,
   );
+
+function parseFlagDurationMs(args: readonly string[], flag: string): number | null {
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--") break;
+    if (args[i] === flag) {
+      const raw = (args[i + 1] ?? "").trim();
+      if (!raw) return null;
+      const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/u.exec(raw);
+      if (!match) return null;
+      const num = Number(match[1]);
+      const unit = match[2] ?? "s";
+      const mult = unit === "ms" ? 1 : unit === "m" ? 60_000 : unit === "h" ? 3_600_000 : 1_000;
+      return Math.ceil(num * mult);
+    }
+  }
+  return null;
+}
+
+export const nativePrStatus = (
+  args: readonly string[] = [],
+  options: NativeOpsOptions = {},
+): NativeOpsResult<NativePrStatusReport> =>
+  runNativeOps<NativePrStatusReport>(
+    ["pr", "status", ...args, ...(options.cwd ? ["--cwd", options.cwd] : []), "--json"],
+    {
+      ...options,
+      timeoutMs: options.timeoutMs ?? PR_STATUS_DEFAULT_TIMEOUT_MS,
+    },
+  );
+
+export const nativeCiWait = (
+  args: readonly string[] = [],
+  options: NativeOpsOptions = {},
+): NativeOpsResult<NativeCiWaitReport> => {
+  const waitMs = parseFlagDurationMs(args, "--timeout") ?? CI_WAIT_DEFAULT_TIMEOUT_MS;
+  return runNativeOps<NativeCiWaitReport>(
+    ["ci", "wait", ...args, ...(options.cwd ? ["--cwd", options.cwd] : []), "--json"],
+    {
+      ...options,
+      timeoutMs: options.timeoutMs ?? waitMs + CI_WAIT_TIMEOUT_HEADROOM_MS,
+    },
+  );
+};
 
 export const nativeCheckRun = (
   args: readonly string[],

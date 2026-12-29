@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod filesystem;
+pub mod forge;
 pub mod hook;
 pub mod remote;
 pub mod sha256;

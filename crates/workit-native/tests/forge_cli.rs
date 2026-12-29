@@ -1,0 +1,534 @@
+#![recursion_limit = "256"]
+#![allow(clippy::expect_used, clippy::indexing_slicing)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::process::{Command, Output};
+#[cfg(unix)]
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::Value;
+use wk_core::forge::{
+    ForgeKind, Mergeable, NextInput, PrState, Readiness, ReadinessInput, ReportedChecks,
+    UnreportedPolicy, babysit_action, blockers_of, next_action, poll_delay, readiness,
+};
+
+#[cfg(unix)]
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_workit-native")
+}
+
+fn fixture_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("test/fixtures/forge-readiness.json")
+}
+
+#[cfg(unix)]
+fn temp_dir(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "workit-forge-cli-{name}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).expect("mkdir");
+    dir
+}
+
+#[test]
+fn forge_readiness_fixture_matches_wk_core_rules() {
+    let raw = fs::read_to_string(fixture_path()).expect("read fixture");
+    let doc: Value = serde_json::from_str(&raw).expect("parse fixture");
+
+    for case in doc["readiness"].as_array().expect("readiness array") {
+        let name = case["name"].as_str().expect("name");
+        let inp = &case["input"];
+        let actual = readiness(&ReadinessInput {
+            reported: ReportedChecks {
+                failing: inp["reported"]["failing"].as_bool().expect("failing"),
+                pending: inp["reported"]["pending"].as_bool().expect("pending"),
+                passing: inp["reported"]["passing"].as_bool().expect("passing"),
+            },
+            missing_required: inp["missingRequired"].as_bool().expect("missingRequired"),
+            ci: inp["ci"].as_bool(),
+            head_polled: inp["headPolled"].as_str(),
+            head_now: inp["headNow"].as_str(),
+            grace: inp["grace"].as_bool().expect("grace"),
+            unreported_policy: match inp["policy"]["unreported"].as_str().expect("policy") {
+                "allow" => UnreportedPolicy::Allow,
+                _ => UnreportedPolicy::Wait,
+            },
+            forge_settling: inp["forgeSettling"].as_bool().expect("forgeSettling"),
+        });
+        assert_eq!(
+            actual.state_str(),
+            case["expected"]["state"].as_str().expect("state"),
+            "{name}"
+        );
+        assert_eq!(
+            actual.reason(),
+            case["expected"]["reason"].as_str().expect("reason"),
+            "{name}"
+        );
+    }
+
+    for case in doc["next"].as_array().expect("next array") {
+        let name = case["name"].as_str().expect("name");
+        let inp = &case["input"];
+        let ci_reason: &'static str = match inp["ci"]["reason"].as_str().expect("ci reason") {
+            "passing" => "passing",
+            "checks_failing" => "checks_failing",
+            "checks_pending" => "checks_pending",
+            "no_ci" => "no_ci",
+            _ => "checks_not_registered",
+        };
+        let ci = match inp["ci"]["state"].as_str().expect("ci state") {
+            "ready" => Readiness::Ready {
+                head: None,
+                reason: ci_reason,
+            },
+            "failed" => Readiness::Failed { reason: ci_reason },
+            _ => Readiness::Waiting { reason: ci_reason },
+        };
+        let next_input = NextInput {
+            forge: match inp["forge"].as_str().expect("forge") {
+                "gitlab" => ForgeKind::Gitlab,
+                _ => ForgeKind::Github,
+            },
+            state: match inp["state"].as_str().expect("state") {
+                "merged" => PrState::Merged,
+                "closed" => PrState::Closed,
+                _ => PrState::Open,
+            },
+            draft: inp["draft"].as_bool().expect("draft"),
+            conflicts: inp["conflicts"].as_bool().expect("conflicts"),
+            rebase_required: inp["rebaseRequired"].as_bool().expect("rebaseRequired"),
+            mergeable: match inp["mergeable"].as_str().expect("mergeable") {
+                "yes" => Mergeable::Yes,
+                "no" => Mergeable::No,
+                _ => Mergeable::Unknown,
+            },
+            merge_state: inp["mergeState"].as_str(),
+            in_merge_queue: inp["inMergeQueue"].as_bool().expect("inMergeQueue"),
+            review_decision: inp["reviewDecision"].as_str(),
+            threads: inp["threads"].as_u64().expect("threads") as usize,
+            ci,
+            checks_required: inp["checksRequired"].as_bool().expect("checksRequired"),
+        };
+        let blockers = blockers_of(&next_input);
+        let reasons: Vec<&str> = blockers.iter().map(|b| b.reason.as_str()).collect();
+        let expected_reasons: Vec<&str> = case["expectedReasons"]
+            .as_array()
+            .expect("expectedReasons")
+            .iter()
+            .map(|v| v.as_str().expect("reason str"))
+            .collect();
+        assert_eq!(reasons, expected_reasons, "{name}");
+
+        let next = next_action(&next_input);
+        assert_eq!(
+            next.as_str(),
+            case["expectedNext"].as_str().expect("expectedNext"),
+            "{name}"
+        );
+        let babysit = babysit_action(
+            next,
+            blockers.first().map(|b| b.reason.as_str()),
+            next_input.draft,
+        );
+        assert_eq!(
+            babysit.map(|b| b.as_str()),
+            case["expectedBabysit"].as_str(),
+            "{name}"
+        );
+    }
+
+    for case in doc["pollDelay"].as_array().expect("pollDelay array") {
+        let interval = case["intervalMs"].as_u64().expect("intervalMs");
+        let poll = case["poll"].as_u64().expect("poll") as u32;
+        let expected = case["expected"].as_u64().expect("expected");
+        assert_eq!(poll_delay(interval, poll), expected);
+    }
+}
+
+#[cfg(unix)]
+fn install_fake_gh(bin_dir: &Path, script_body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let gh = bin_dir.join("gh");
+    fs::write(&gh, format!("#!/bin/sh\n{script_body}\n")).expect("write fake gh");
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("chmod fake gh");
+}
+
+#[cfg(unix)]
+fn run_with_fake_gh(cwd: &Path, bin_dir: &Path, args: &[&str]) -> Output {
+    let existing_path = std::env::var("PATH").unwrap_or_default();
+    let new_path = format!("{}:{existing_path}", bin_dir.display());
+    Command::new(bin())
+        .args(args)
+        .current_dir(cwd)
+        .env("PATH", new_path)
+        .output()
+        .expect("spawn workit-native")
+}
+
+#[cfg(unix)]
+fn init_repo_with_remote(dir: &Path, remote_url: &str) {
+    let git = |args: &[&str]| {
+        let st = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status()
+            .expect("git");
+        assert!(st.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "feature/test"]);
+    fs::write(dir.join("a.txt"), "hello\n").expect("write file");
+    git(&["add", "a.txt"]);
+    git(&["commit", "-q", "-m", "init"]);
+    git(&["remote", "add", "origin", remote_url]);
+}
+
+#[cfg(unix)]
+#[test]
+fn pr_status_parses_checks_threads_redacts_secrets_and_guards_stale_rollup() {
+    let root = temp_dir("pr-status");
+    let repo = root.join("repo");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    init_repo_with_remote(&repo, "git@github.com:acme/demo.git");
+
+    let head = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&repo)
+            .output()
+            .expect("rev-parse")
+            .stdout,
+    )
+    .expect("utf8")
+    .trim()
+    .to_owned();
+
+    let payload = serde_json::json!({
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "number": 42,
+                    "title": "feat: native pr status",
+                    "url": "https://github.com/acme/demo/pull/42",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "isInMergeQueue": false,
+                    "mergeable": "MERGEABLE",
+                    "mergeStateStatus": "CLEAN",
+                    "baseRefName": "main",
+                    "baseRefOid": head,
+                    "baseRef": { "target": { "oid": head } },
+                    "headRefName": "feature/test",
+                    "headRefOid": head,
+                    "reviewDecision": "APPROVED",
+                    "reviewThreads": {
+                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                        "nodes": [
+                            {
+                                "id": "t1",
+                                "isResolved": false,
+                                "isOutdated": false,
+                                "path": "src/lib.rs",
+                                "line": 10,
+                                "comments": {
+                                    "nodes": [{
+                                        "author": { "login": "rev", "__typename": "User" },
+                                        "body": "leak token=ghp_1234567890abcdef123456",
+                                        "url": "https://github.com/acme/demo/pull/42#discussion_r1"
+                                    }]
+                                }
+                            },
+                            {
+                                "id": "t2",
+                                "isResolved": true,
+                                "isOutdated": false,
+                                "path": "src/lib.rs",
+                                "line": 12,
+                                "comments": { "nodes": [] }
+                            }
+                        ]
+                    },
+                    "commits": {
+                        "nodes": [{
+                            "commit": {
+                                "oid": head,
+                                "statusCheckRollup": {
+                                    "state": "SUCCESS",
+                                    "contexts": {
+                                        "pageInfo": { "hasNextPage": false, "endCursor": null },
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "test",
+                                                "status": "COMPLETED",
+                                                "conclusion": "FAILURE",
+                                                "detailsUrl": "https://github.com/acme/demo/runs/1",
+                                                "databaseId": 10,
+                                                "isRequired": true,
+                                                "checkSuite": { "workflowRun": { "databaseId": 100, "workflow": { "databaseId": 1, "name": "CI" } } }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "name": "test",
+                                                "status": "COMPLETED",
+                                                "conclusion": "SUCCESS",
+                                                "detailsUrl": "https://github.com/acme/demo/runs/2",
+                                                "databaseId": 20,
+                                                "isRequired": true,
+                                                "checkSuite": { "workflowRun": { "databaseId": 101, "workflow": { "databaseId": 1, "name": "CI" } } }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }]
+                    }
+                }
+            }
+        }
+    });
+    let resp_file = root.join("resp.json");
+    fs::write(&resp_file, payload.to_string()).expect("write resp");
+    install_fake_gh(&bin_dir, &format!("cat \"{}\"", resp_file.display()));
+
+    let out = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "42", "--json"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(doc["repo"], "acme/demo");
+    assert_eq!(doc["number"], 42);
+    assert_eq!(doc["checks"]["state"], "passing");
+    assert_eq!(doc["checks"]["passing"], 1);
+    assert_eq!(
+        doc["checks"]["failing"].as_array().expect("failing").len(),
+        0
+    );
+    assert_eq!(doc["next"], "RESOLVE_THREADS");
+    assert_eq!(doc["babysit"], "address-threads");
+    let thread_body = doc["reviews"]["unresolvedThreads"][0]["body"]
+        .as_str()
+        .expect("thread body");
+    assert!(!thread_body.contains("ghp_1234567890abcdef123456"));
+    assert!(thread_body.contains("[REDACTED]"));
+
+    let mut stale = payload.clone();
+    stale["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]["oid"] =
+        Value::String("0000000000000000000000000000000000000000".into());
+    fs::write(&resp_file, stale.to_string()).expect("write stale");
+    let stale_out = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "42", "--json"]);
+    assert_eq!(stale_out.status.code(), Some(0));
+    let stale_doc: Value = serde_json::from_slice(&stale_out.stdout).expect("json");
+    assert_eq!(stale_doc["checks"]["state"], "pending");
+
+    let gl_repo = root.join("gitlab-repo");
+    fs::create_dir_all(&gl_repo).expect("mkdir gl");
+    init_repo_with_remote(&gl_repo, "git@gitlab.com:acme/demo.git");
+    let gl_out = run_with_fake_gh(&gl_repo, &bin_dir, &["pr", "status", "--pr", "7", "--json"]);
+    assert_eq!(gl_out.status.code(), Some(4));
+    let gl_json: Value = serde_json::from_slice(&gl_out.stdout).expect("json");
+    assert_eq!(gl_json["needsRuntime"], true);
+    assert_eq!(gl_json["reason"], "non_github_forge");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_wait_polls_pending_to_pass_fails_fast_blocks_conflicts_and_waits_on_branch() {
+    let root = temp_dir("ci-wait");
+    let repo = root.join("repo");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    init_repo_with_remote(&repo, "https://github.com/acme/demo.git");
+
+    let head = "1111111111111111111111111111111111111111";
+    let make_pr = |status: &str, conclusion: Value, mergeable: &str, pr_state: &str| {
+        serde_json::json!({
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "number": 9,
+                        "title": "wait test",
+                        "url": "https://github.com/acme/demo/pull/9",
+                        "state": pr_state,
+                        "isDraft": false,
+                        "isInMergeQueue": false,
+                        "mergeable": mergeable,
+                        "mergeStateStatus": if mergeable == "CONFLICTING" { "DIRTY" } else { "CLEAN" },
+                        "baseRefName": "main",
+                        "baseRefOid": head,
+                        "baseRef": { "target": { "oid": head } },
+                        "headRefName": "feature/test",
+                        "headRefOid": head,
+                        "reviewDecision": "APPROVED",
+                        "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                        "commits": {
+                            "nodes": [{
+                                "commit": {
+                                    "oid": head,
+                                    "statusCheckRollup": {
+                                        "state": "PENDING",
+                                        "contexts": {
+                                            "pageInfo": { "hasNextPage": false, "endCursor": null },
+                                            "nodes": [{
+                                                "__typename": "CheckRun",
+                                                "name": "ci",
+                                                "status": status,
+                                                "conclusion": conclusion,
+                                                "detailsUrl": "https://github.com/acme/demo/runs/9",
+                                                "databaseId": 9,
+                                                "isRequired": true,
+                                                "checkSuite": { "workflowRun": { "databaseId": 90, "workflow": { "databaseId": 1, "name": "CI" } } }
+                                            }]
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        })
+        .to_string()
+    };
+
+    let poll1 = root.join("poll1.json");
+    let poll2 = root.join("poll2.json");
+    let count_file = root.join("count");
+    fs::write(
+        &poll1,
+        make_pr("IN_PROGRESS", Value::Null, "MERGEABLE", "OPEN"),
+    )
+    .expect("w1");
+    fs::write(
+        &poll2,
+        make_pr(
+            "COMPLETED",
+            Value::String("SUCCESS".into()),
+            "MERGEABLE",
+            "OPEN",
+        ),
+    )
+    .expect("w2");
+    fs::write(&count_file, "0").expect("wc");
+
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then cat \"{p1}\"; else cat \"{p2}\"; fi",
+            cf = count_file.display(),
+            p1 = poll1.display(),
+            p2 = poll2.display(),
+        ),
+    );
+
+    let pass = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "9",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "5s",
+            "--json",
+        ],
+    );
+    assert_eq!(pass.status.code(), Some(0));
+    let pass_json: Value = serde_json::from_slice(&pass.stdout).expect("json");
+    assert_eq!(pass_json["ok"], true);
+    assert_eq!(pass_json["data"]["state"], "ready");
+    assert_eq!(pass_json["data"]["polls"], 2);
+
+    let fail_resp = root.join("fail.json");
+    fs::write(
+        &fail_resp,
+        make_pr(
+            "COMPLETED",
+            Value::String("FAILURE".into()),
+            "MERGEABLE",
+            "OPEN",
+        ),
+    )
+    .expect("wf");
+    install_fake_gh(&bin_dir, &format!("cat \"{}\"", fail_resp.display()));
+    let fail = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "9",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "2s",
+            "--json",
+        ],
+    );
+    assert_eq!(fail.status.code(), Some(1));
+    let fail_json: Value = serde_json::from_slice(&fail.stdout).expect("json");
+    assert_eq!(fail_json["data"]["reason"], "checks_failing");
+
+    let conflict_resp = root.join("conflict.json");
+    fs::write(
+        &conflict_resp,
+        make_pr("IN_PROGRESS", Value::Null, "CONFLICTING", "OPEN"),
+    )
+    .expect("wcon");
+    install_fake_gh(&bin_dir, &format!("cat \"{}\"", conflict_resp.display()));
+    let blocked = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "9",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "2s",
+            "--json",
+        ],
+    );
+    assert_eq!(blocked.status.code(), Some(3));
+    let blocked_json: Value = serde_json::from_slice(&blocked.stdout).expect("json");
+    assert_eq!(blocked_json["data"]["reason"], "conflicts");
+
+    let tag_out = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &["ci", "wait", "--tag", "v1.0.0", "--json"],
+    );
+    assert_eq!(tag_out.status.code(), Some(4));
+    let tag_json: Value = serde_json::from_slice(&tag_out.stdout).expect("json");
+    assert_eq!(tag_json["needsRuntime"], true);
+    assert_eq!(tag_json["reason"], "tag_wait_needs_runtime");
+
+    let _ = fs::remove_dir_all(&root);
+}
