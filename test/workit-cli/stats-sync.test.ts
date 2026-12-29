@@ -424,6 +424,7 @@ test("Given two distinct machines syncing to a shared folder destination, When b
       runs: { total: number; refusals: number; handoffs: number };
       hookDenials: { total: number };
       checks: { n: number };
+      ledgerChecks: { n: number };
       sessions: { lead: number };
       tokens: { prs: number };
     };
@@ -437,8 +438,9 @@ test("Given two distinct machines syncing to a shared folder destination, When b
   expect(data.runs.handoffs).toBe(2);
   // Machine A: 2 normal denials, Machine B: 2 normal denials => 4 total (probe bursts ignored).
   expect(data.hookDenials.total).toBe(4);
-  // Machine A: 1 workit.db check + 1 ledger check, Machine B: 1 + 1 => 4 checks total.
-  expect(data.checks.n).toBe(4);
+  // workit.db checks and ledger checks stay separate (no double-counting): 1 per machine each => 2 and 2.
+  expect(data.checks.n).toBe(2);
+  expect(data.ledgerChecks.n).toBe(2);
   expect(data.sessions.lead).toBe(2);
   expect(data.tokens.prs).toBe(2);
 });
@@ -459,7 +461,7 @@ test("Given no destination, WORKIT_TELEMETRY=0, or DO_NOT_TRACK=1, When `workit 
   expect(JSON.parse(none.stdout).data).toMatchObject({ synced: false, reason: "not_configured" });
   expect(runnerCalls).toBe(0);
 
-  // 2. WORKIT_TELEMETRY=0 (even with --setup and --yes)
+  // 2. WORKIT_TELEMETRY=0 (even with --setup and --yes) -> writes neither config.json nor sync files
   const envWt0 = makeEnv(root, { WORKIT_TELEMETRY: "0" });
   const wt0 = await cli(root, envWt0, [
     "stats",
@@ -472,9 +474,10 @@ test("Given no destination, WORKIT_TELEMETRY=0, or DO_NOT_TRACK=1, When `workit 
   expect(wt0.code).toBe(0);
   expect(JSON.parse(wt0.stdout).data).toMatchObject({ synced: false, reason: "opt_out" });
   expect(existsSync(path.join(dest, "m"))).toBe(false);
+  expect(existsSync(path.join(envWt0.WORKIT_CONFIG_DIR!, "config.json"))).toBe(false);
   expect(runnerCalls).toBe(0);
 
-  // 3. DO_NOT_TRACK=1 (even against github destination)
+  // 3. DO_NOT_TRACK=1 (even against github destination) -> writes neither config.json nor remote
   const envDnt = makeEnv(root, { DO_NOT_TRACK: "1" });
   const dnt = await cli(root, envDnt, [
     "stats",
@@ -488,6 +491,7 @@ test("Given no destination, WORKIT_TELEMETRY=0, or DO_NOT_TRACK=1, When `workit 
   ]);
   expect(dnt.code).toBe(0);
   expect(JSON.parse(dnt.stdout).data).toMatchObject({ synced: false, reason: "opt_out" });
+  expect(existsSync(path.join(envDnt.WORKIT_CONFIG_DIR!, "config.json"))).toBe(false);
   expect(runnerCalls).toBe(0);
 });
 
@@ -692,4 +696,208 @@ test("Given synced rollups across versions and OSes, When `workit stats --compar
   expect(cmpHuman.code).toBe(0);
   expect(cmpHuman.stdout).toContain("[REGRESSION]");
   expect(cmpHuman.stdout).toContain("ledger_check.duration_ms");
+});
+
+test("Given rows dated today and no --until flag, When `workit stats --all --since <today>` and `workit stats --compare ... --since <today>` run, Then today's rows are included rather than dropped", async () => {
+  const root = temp("wk-today-");
+  const dest = temp("wk-today-dest-");
+  const env = makeEnv(root);
+
+  const now = new Date();
+  const todayIso = now.toISOString().slice(0, 10);
+  const todayMonth = todayIso.slice(0, 7);
+  const todayInt = Number(todayIso.replaceAll("-", ""));
+  const row = (
+    metric: (typeof TELEMETRY_METRICS)[number],
+    a: number,
+    b: number,
+    count: number,
+    sum: number,
+    buckets: readonly number[] = Array.from({ length: HISTOGRAM_BUCKET_COUNT }, () => 0),
+  ): TelemetryRow =>
+    [todayInt, TELEMETRY_METRICS.indexOf(metric), a, b, count, sum, ...buckets] as TelemetryRow;
+
+  const writeSynced = (payload: TelemetryPayload) => {
+    const dir = path.join(dest, "m", payload.machine);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${todayMonth}.json`), `${JSON.stringify(payload)}\n`);
+  };
+
+  writeSynced({
+    schemaVersion: TELEMETRY_SCHEMA_VERSION,
+    machine: "10101010101010101010101010101010",
+    os: TELEMETRY_OS.indexOf("linux"),
+    arch: 1,
+    version: [4, 3, 0],
+    hosts: [[1, 0, 0]],
+    rows: [row("run", 2, 2, 35, 3_500, [35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+  });
+  writeSynced({
+    schemaVersion: TELEMETRY_SCHEMA_VERSION,
+    machine: "20202020202020202020202020202020",
+    os: TELEMETRY_OS.indexOf("linux"),
+    arch: 1,
+    version: [4, 4, 0],
+    hosts: [[1, 0, 0]],
+    rows: [row("run", 2, 2, 35, 7_000, [0, 35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+  });
+
+  mkdirSync(env.WORKIT_CONFIG_DIR!, { recursive: true });
+  writeFileSync(
+    path.join(env.WORKIT_CONFIG_DIR!, "config.json"),
+    JSON.stringify({ telemetry: { dir: dest } }),
+  );
+
+  const allToday = await cli(root, env, ["stats", "--all", "--since", todayIso, "--json"]);
+  expect(allToday.code, allToday.stderr).toBe(0);
+  expect(JSON.parse(allToday.stdout).data.runs.total).toBe(70);
+
+  const cmpToday = await cli(root, env, [
+    "stats",
+    "--compare",
+    "4.3.0",
+    "4.4.0",
+    "--since",
+    todayIso,
+    "--json",
+  ]);
+  expect(cmpToday.code, cmpToday.stderr).toBe(0);
+  const cmpData = JSON.parse(cmpToday.stdout).data as {
+    metrics: Array<{ metric: string; oldN: number; newN: number; regression: boolean }>;
+  };
+  expect(cmpData.metrics.find((m) => m.metric === "run.duration_ms")).toMatchObject({
+    oldN: 35,
+    newN: 35,
+    regression: true,
+  });
+});
+
+test("Given a synced historical older-version month for the local machine, When `workit stats --compare` runs with --since/--until (with either empty or populated local store), Then the synced older-version month is preserved and never clobbered", async () => {
+  const root = temp("wk-hist-ver-");
+  const dest = temp("wk-hist-dest-");
+  const env = makeEnv(root);
+
+  // Pin this machine's own id.
+  const localMachine = "30303030303030303030303030303030";
+  mkdirSync(env.WORKIT_STATE_DIR!, { recursive: true });
+  writeFileSync(path.join(env.WORKIT_STATE_DIR!, "telemetry-machine-id"), `${localMachine}\n`);
+
+  const row = (
+    dayInt: number,
+    count: number,
+    sum: number,
+    buckets: readonly number[],
+  ): TelemetryRow =>
+    [dayInt, TELEMETRY_METRICS.indexOf("run"), 2, 2, count, sum, ...buckets] as TelemetryRow;
+
+  const writeSynced = (payload: TelemetryPayload, month: string) => {
+    const dir = path.join(dest, "m", payload.machine);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `${month}.json`), `${JSON.stringify(payload)}\n`);
+  };
+
+  // Historical month (2026-10) synced by THIS machine under older version 4.2.0.
+  writeSynced(
+    {
+      schemaVersion: TELEMETRY_SCHEMA_VERSION,
+      machine: localMachine,
+      os: TELEMETRY_OS.indexOf("linux"),
+      arch: 1,
+      version: [4, 2, 0],
+      hosts: [[1, 0, 0]],
+      rows: [row(20261015, 40, 4_000, [40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+    },
+    "2026-10",
+  );
+  // Newer month (2026-11) synced under version 4.3.0.
+  writeSynced(
+    {
+      schemaVersion: TELEMETRY_SCHEMA_VERSION,
+      machine: "40404040404040404040404040404040",
+      os: TELEMETRY_OS.indexOf("linux"),
+      arch: 1,
+      version: [4, 3, 0],
+      hosts: [[1, 0, 0]],
+      rows: [row(20261115, 40, 8_000, [0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+    },
+    "2026-11",
+  );
+
+  mkdirSync(env.WORKIT_CONFIG_DIR!, { recursive: true });
+  writeFileSync(
+    path.join(env.WORKIT_CONFIG_DIR!, "config.json"),
+    JSON.stringify({ telemetry: { dir: dest } }),
+  );
+
+  // Case A: empty local workit.db must NOT wipe the synced 2026-10 file.
+  const cmpEmpty = await cli(root, env, [
+    "stats",
+    "--compare",
+    "4.2.0",
+    "4.3.0",
+    "--since",
+    "2026-10-01",
+    "--until",
+    "2026-11-30",
+    "--json",
+  ]);
+  expect(cmpEmpty.code, cmpEmpty.stderr).toBe(0);
+  expect(
+    (JSON.parse(cmpEmpty.stdout).data.metrics as Array<{ metric: string }>).find(
+      (m) => m.metric === "run.duration_ms",
+    ),
+  ).toMatchObject({ oldN: 40, newN: 40, regression: true });
+
+  // Case B: populated local workit.db in 2026-10 (rebuilt with current version 4.4.x) must NOT
+  // overwrite the historical 4.2.0 synced file.
+  seedMachineData(root, env, {
+    day: "2026-10-15",
+    repoName: "repo-hist",
+    branchName: "feature/hist",
+    model: "claude-opus-4-5",
+    checkName: "test",
+    promptText: "hist",
+    secret: "none",
+    ticketId: "ACME-10",
+    runs: 2,
+    checkMs: 100,
+    ledgerCheckMs: 100,
+    prNumber: 10,
+    mergeSha: "sha-hist",
+  });
+  const cmpPopulated = await cli(root, env, [
+    "stats",
+    "--compare",
+    "4.2.0",
+    "4.3.0",
+    "--since",
+    "2026-10-01",
+    "--until",
+    "2026-11-30",
+    "--json",
+  ]);
+  expect(cmpPopulated.code, cmpPopulated.stderr).toBe(0);
+  expect(
+    (JSON.parse(cmpPopulated.stdout).data.metrics as Array<{ metric: string }>).find(
+      (m) => m.metric === "run.duration_ms",
+    ),
+  ).toMatchObject({ oldN: 40, newN: 40, regression: true });
+});
+
+test("Given dot-segment GitHub repo names like github:alice/. or github:alice/.., When `workit stats sync --setup` runs, Then they are rejected as invalid_input", async () => {
+  const root = temp("wk-bad-gh-");
+  const env = makeEnv(root);
+  for (const dest of ["github:alice/.", "github:alice/.."]) {
+    const res = await cli(root, env, [
+      "stats",
+      "sync",
+      "--setup",
+      dest,
+      "--account",
+      "alice",
+      "--json",
+    ]);
+    expect(res.code, dest).toBe(2);
+    expect(JSON.parse(res.stdout).code).toBe("invalid_input");
+  }
 });

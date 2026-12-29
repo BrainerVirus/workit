@@ -154,6 +154,7 @@ test("Given two machine payloads and one invalid payload, When mergeTelemetryPay
     machine: "11111111111111111111111111111111",
     rows: [
       makeRow(20261103, "check_event", 1, 0, 3, 6_000, [0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0]),
+      makeRow(20261103, "ledger_check", 1, 0, 3, 6_000, [0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0]),
       makeRow(20261103, "run", 2, 2, 4, 400, [2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     ],
   });
@@ -161,6 +162,7 @@ test("Given two machine payloads and one invalid payload, When mergeTelemetryPay
     machine: "22222222222222222222222222222222",
     rows: [
       makeRow(20261103, "check_event", 1, 0, 2, 15_000, [0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]),
+      makeRow(20261103, "ledger_check", 1, 0, 2, 15_000, [0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0]),
       makeRow(20261103, "run", 2, 2, 6, 900, [1, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     ],
   });
@@ -171,8 +173,11 @@ test("Given two machine payloads and one invalid payload, When mergeTelemetryPay
   expect(merged.files).toBe(2);
   expect(merged.invalidFiles).toBe(1);
   expect(merged.runs.total).toBe(10);
+  // check_event and ledger_check stay separate (5 each, never double-counted as 10).
   expect(merged.checks.n).toBe(5);
   expect(merged.checks.meanMs).toBe(4_200);
+  expect(merged.ledgerChecks.n).toBe(5);
+  expect(merged.ledgerChecks.meanMs).toBe(4_200);
   const checkRow = merged.mergedRows.find((r) => r[1] === metricId("check_event"));
   expect(checkRow).toEqual([
     20261103,

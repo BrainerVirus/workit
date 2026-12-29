@@ -215,7 +215,9 @@ and clone ledgers:
   recover cleanly on a later sync with zero cross-machine conflicts.
 - `workit stats --all [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]`:
   merges local + all synced valid machine files (`m/<machine>/*.json`), summing
-  counts, sums and all 12 histogram buckets cleanly.
+  counts, sums and all 12 histogram buckets cleanly while keeping `workit.db`
+  `checks` and `ledgerChecks` separate so check runs recorded in both stores are
+  never double-counted.
 - `workit stats --compare <oldVer> <newVer> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]`:
   compares two Workit versions across synced rollups, emitting only metrics with
   `n >= 30` on the same OS and flagging regressions worse by more than 25%.

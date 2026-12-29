@@ -421,6 +421,9 @@ const humanMerged = (data: MergedTelemetryStats & { destination: string | null }
   const classes = Object.entries(data.checks.byClass).map(
     ([cls, info]) => `${cls} n ${info.n} (p95 ${seconds(info.p95Ms)})`,
   );
+  const ledgerClasses = Object.entries(data.ledgerChecks.byClass).map(
+    ([cls, info]) => `${cls} n ${info.n} (p95 ${seconds(info.p95Ms)})`,
+  );
   const families = Object.entries(data.tokens.byFamily).map(([fam, tok]) => `${fam} ${count(tok)}`);
   return [
     `merged across ${data.machines} machine(s) (${data.files} file(s)${data.invalidFiles ? `, ${data.invalidFiles} invalid dropped` : ""})${data.destination ? ` from ${data.destination}` : ""}`,
@@ -428,6 +431,11 @@ const humanMerged = (data: MergedTelemetryStats & { destination: string | null }
     `runs: ${count(data.runs.total)}, ${data.runs.refusalRate === null ? "-" : percent(data.runs.refusalRate)} refused (${count(data.runs.refusals)}), ${count(data.runs.handoffs)} CLI hand-offs; p95 ${seconds(data.runs.p95Ms)}`,
     `hook denials: ${count(data.hookDenials.total)}${hosts.length ? ` (${hosts.join(", ")})` : ""}`,
     `checks: n ${count(data.checks.n)} (${count(data.checks.failed)} failed), p50 ${seconds(data.checks.p50Ms)}, p95 ${seconds(data.checks.p95Ms)}${classes.length ? ` [${classes.join("; ")}]` : ""}`,
+    ...(data.ledgerChecks.n > 0
+      ? [
+          `ledger checks: n ${count(data.ledgerChecks.n)} (${count(data.ledgerChecks.failed)} failed), p50 ${seconds(data.ledgerChecks.p50Ms)}, p95 ${seconds(data.ledgerChecks.p95Ms)}${ledgerClasses.length ? ` [${ledgerClasses.join("; ")}]` : ""}`,
+        ]
+      : []),
     `sessions: ${count(data.sessions.lead)} lead, ${count(data.sessions.subagent)} subagent (${count(data.sessions.toolCalls)} tool calls); hand-offs ${count(data.handoffs.total)} (n ${count(data.handoffs.n)})`,
     `tokens: ${count(data.tokens.totalWeighted)} weighted${families.length ? ` (${families.join(", ")})` : ""}; ${count(data.tokens.prs)} PRs (${count(data.tokens.weightedPerPr)} weighted/PR)`,
   ];
@@ -562,6 +570,10 @@ const runSync = (io: Io, parsed: ParsedSync): number => {
   );
 };
 
+/** Exclusive UTC YYYYMMDD after the last millisecond covered by `untilMs`. */
+const exclusiveUntilDayInt = (untilMs: number): number =>
+  utcDayInt(Math.floor((untilMs - 1) / DAY_MS) * DAY_MS + DAY_MS);
+
 const runAll = (io: Io, parsed: ParsedShow): number => {
   const loaded = loadSyncedPayloads({
     env: io.env,
@@ -572,7 +584,7 @@ const runAll = (io: Io, parsed: ParsedShow): number => {
   const filter: DayRangeFilter = parsed.explicitRange
     ? {
         sinceDayInt: utcDayInt(parsed.window.sinceMs),
-        untilDayInt: utcDayInt(parsed.window.untilMs),
+        untilDayInt: exclusiveUntilDayInt(parsed.window.untilMs),
       }
     : {};
   const merged = mergeTelemetryPayloads(loaded.payloads, filter);
@@ -595,7 +607,7 @@ const runCompare = (io: Io, parsed: ParsedShow, versions: [string, string]): num
   const filter: DayRangeFilter = parsed.explicitRange
     ? {
         sinceDayInt: utcDayInt(parsed.window.sinceMs),
-        untilDayInt: utcDayInt(parsed.window.untilMs),
+        untilDayInt: exclusiveUntilDayInt(parsed.window.untilMs),
       }
     : {};
   const comparison = compareTelemetryVersions(loaded.payloads, versions[0], versions[1], filter);

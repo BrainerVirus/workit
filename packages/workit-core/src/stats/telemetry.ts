@@ -33,8 +33,9 @@ export const TELEMETRY_CONSENT_FILE = "telemetry-consent.json";
 const TELEMETRY_CACHE_DIR = "telemetry-cache";
 const MACHINE_ID_RE = /^[0-9a-f]{16,64}$/u;
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/u;
-const GITHUB_DEST_RE = /^github:([A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+)$/u;
+const GITHUB_DEST_RE = /^github:([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)$/u;
 const ACCOUNT_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/u;
+const isValidGitHubRepoName = (name: string): boolean => name !== "." && name !== "..";
 const VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/u;
 const TIMEOUT_MS = 20_000;
 const API_HOST = "github.com";
@@ -521,20 +522,21 @@ const parseTelemetryDestination = (
     return { ok: true, destination: { kind: "dir", dir: resolved, key: `dir:${resolved}` } };
   }
   const gh = GITHUB_DEST_RE.exec(trimmed);
-  if (gh) {
+  if (gh && isValidGitHubRepoName(gh[2])) {
     const login = account?.trim();
     if (!login || !ACCOUNT_RE.test(login))
       return {
         ok: false,
         error: "github:<owner>/<repo> requires --account <login> (a valid GitHub login)",
       };
+    const repo = `${gh[1]}/${gh[2]}`;
     return {
       ok: true,
       destination: {
         kind: "github",
-        repo: gh[1],
+        repo,
         account: login,
-        key: `github:${gh[1]}:${login}`,
+        key: `github:${repo}:${login}`,
       },
     };
   }
@@ -550,12 +552,14 @@ const destinationFromConfig = (config: TelemetryConfig | null): TelemetryDestina
     const resolved = path.resolve(config.dir);
     return { kind: "dir", dir: resolved, key: `dir:${resolved}` };
   }
-  if (config.github && config.account && GITHUB_DEST_RE.test(`github:${config.github}`)) {
+  const gh = config.github ? GITHUB_DEST_RE.exec(`github:${config.github}`) : null;
+  if (gh && isValidGitHubRepoName(gh[2]) && config.account && ACCOUNT_RE.test(config.account)) {
+    const repo = `${gh[1]}/${gh[2]}`;
     return {
       kind: "github",
-      repo: config.github,
+      repo,
       account: config.account,
-      key: `github:${config.github}:${config.account}`,
+      key: `github:${repo}:${config.account}`,
     };
   }
   return null;
@@ -1191,7 +1195,18 @@ export type TelemetrySyncResult =
     };
 
 export const syncTelemetry = (options: SyncTelemetryOptions): TelemetrySyncResult => {
-  // 1. Setup config persistence (if requested) — validate first.
+  // 1. Opt-out env vars ALWAYS win before any config or remote write.
+  const optOut = telemetryOptOutReason(options.env);
+  if (optOut) {
+    return {
+      ok: true,
+      synced: false,
+      reason: "opt_out",
+      detail: `telemetry sync is disabled by ${optOut}; nothing was written or sent`,
+    };
+  }
+
+  // 2. Setup config persistence (if requested) — validate first.
   let destination: TelemetryDestination | null = null;
   if (options.setup !== undefined) {
     const parsed = parseTelemetryDestination(options.setup, options.account);
@@ -1202,17 +1217,6 @@ export const syncTelemetry = (options: SyncTelemetryOptions): TelemetrySyncResul
         ? { dir: destination.dir }
         : { github: destination.repo, account: destination.account };
     writeTelemetryConfig(cfg, options.env);
-  }
-
-  // 2. Opt-out env vars ALWAYS win: guaranteed zero network / zero remote writes.
-  const optOut = telemetryOptOutReason(options.env);
-  if (optOut) {
-    return {
-      ok: true,
-      synced: false,
-      reason: "opt_out",
-      detail: `telemetry sync is disabled by ${optOut}; nothing was written or sent`,
-    };
   }
 
   // 3. Resolve configured destination.
@@ -1464,11 +1468,16 @@ type LoadSyncedOptions = {
   syncIndexDb?: boolean;
 };
 
+const sameVersion = (
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): boolean => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
 /**
  * Loads all valid synced machine payloads from the configured destination
  * (folder or GitHub + local cache), cleanly dropping invalid files, and
  * optionally overlays the local machine's latest unsynced month(s) without
- * double-counting.
+ * double-counting or overwriting historical versioned months.
  */
 export const loadSyncedPayloads = (
   options: LoadSyncedOptions,
@@ -1516,8 +1525,11 @@ export const loadSyncedPayloads = (
           arch: options.arch,
           syncIndexDb: options.syncIndexDb,
         });
+        if (built.payload.rows.length === 0) continue;
         const key = `${built.payload.machine}/${month}`;
-        if (built.payload.rows.length > 0 || byKey.has(key)) byKey.set(key, built.payload);
+        const synced = byKey.get(key);
+        if (synced && !sameVersion(synced.version, built.payload.version)) continue;
+        byKey.set(key, built.payload);
       } catch {
         // Best-effort local overlay.
       }
@@ -1534,6 +1546,18 @@ export const loadSyncedPayloads = (
 
 export type DayRangeFilter = { sinceDayInt?: number; untilDayInt?: number };
 
+type MergedCheckSummary = {
+  n: number;
+  failed: number;
+  meanMs: number | null;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  byClass: Record<
+    string,
+    { n: number; failed: number; meanMs: number | null; p95Ms: number | null }
+  >;
+};
+
 export type MergedTelemetryStats = {
   machines: number;
   files: number;
@@ -1548,19 +1572,11 @@ export type MergedTelemetryStats = {
     p95Ms: number | null;
   };
   hookDenials: { total: number; byHost: Record<string, number> };
-  checks: {
-    n: number;
-    failed: number;
-    meanMs: number | null;
-    p50Ms: number | null;
-    p95Ms: number | null;
+  checks: MergedCheckSummary & {
     cpuP95Ms: number | null;
     rssP95Kb: number | null;
-    byClass: Record<
-      string,
-      { n: number; failed: number; meanMs: number | null; p95Ms: number | null }
-    >;
   };
+  ledgerChecks: MergedCheckSummary;
   sessions: { lead: number; subagent: number; toolCalls: number };
   handoffs: { total: number; n: number };
   modelRefusals: Array<{
@@ -1640,16 +1656,61 @@ export const mergeTelemetryPayloads = (
   let hookDenialsTotal = 0;
   const hookDenialsByHost = new Map<string, number>();
 
-  let checksN = 0;
-  let checksFailed = 0;
-  let checksSumMs = 0;
-  const checksBuckets = zeroBuckets();
+  const emptyChecksAcc = () => ({
+    n: 0,
+    failed: 0,
+    sumMs: 0,
+    buckets: zeroBuckets(),
+    byClass: new Map<string, { n: number; failed: number; sumMs: number; buckets: number[] }>(),
+  });
+  const recordCheck = (
+    target: ReturnType<typeof emptyChecksAcc>,
+    classId: number,
+    failedFlag: number,
+    count: number,
+    sum: number,
+    row: TelemetryRow,
+  ) => {
+    target.n += count;
+    if (failedFlag === 1) target.failed += count;
+    target.sumMs += sum;
+    addBuckets(target.buckets, row);
+    const cls = CHECK_CLASSES[classId] ?? "other";
+    const entry = target.byClass.get(cls) ?? {
+      n: 0,
+      failed: 0,
+      sumMs: 0,
+      buckets: zeroBuckets(),
+    };
+    entry.n += count;
+    if (failedFlag === 1) entry.failed += count;
+    entry.sumMs += sum;
+    addBuckets(entry.buckets, row);
+    target.byClass.set(cls, entry);
+  };
+  const summarizeChecks = (target: ReturnType<typeof emptyChecksAcc>): MergedCheckSummary => ({
+    n: target.n,
+    failed: target.failed,
+    meanMs: target.n > 0 ? Math.round(target.sumMs / target.n) : null,
+    p50Ms: histogramPercentile(target.buckets, DURATION_BUCKETS_MS, 0.5),
+    p95Ms: histogramPercentile(target.buckets, DURATION_BUCKETS_MS, 0.95),
+    byClass: Object.fromEntries(
+      [...target.byClass].map(([cls, entry]) => [
+        cls,
+        {
+          n: entry.n,
+          failed: entry.failed,
+          meanMs: entry.n > 0 ? Math.round(entry.sumMs / entry.n) : null,
+          p95Ms: histogramPercentile(entry.buckets, DURATION_BUCKETS_MS, 0.95),
+        },
+      ]),
+    ),
+  });
+
+  const checksAcc = emptyChecksAcc();
+  const ledgerChecksAcc = emptyChecksAcc();
   const cpuBuckets = zeroBuckets();
   const rssBuckets = zeroBuckets();
-  const checksByClass = new Map<
-    string,
-    { n: number; failed: number; sumMs: number; buckets: number[] }
-  >();
 
   let leadSessions = 0;
   let subagentSessions = 0;
@@ -1684,25 +1745,11 @@ export const mergeTelemetryPayloads = (
         break;
       }
       case "check_event":
-      case "ledger_check": {
-        checksN += count;
-        if (b === 1) checksFailed += count;
-        checksSumMs += sum;
-        addBuckets(checksBuckets, row);
-        const cls = CHECK_CLASSES[a] ?? "other";
-        const entry = checksByClass.get(cls) ?? {
-          n: 0,
-          failed: 0,
-          sumMs: 0,
-          buckets: zeroBuckets(),
-        };
-        entry.n += count;
-        if (b === 1) entry.failed += count;
-        entry.sumMs += sum;
-        addBuckets(entry.buckets, row);
-        checksByClass.set(cls, entry);
+        recordCheck(checksAcc, a, b, count, sum, row);
         break;
-      }
+      case "ledger_check":
+        recordCheck(ledgerChecksAcc, a, b, count, sum, row);
+        break;
       case "check_cpu":
         addBuckets(cpuBuckets, row);
         break;
@@ -1770,25 +1817,11 @@ export const mergeTelemetryPayloads = (
       byHost: Object.fromEntries([...hookDenialsByHost].toSorted((x, y) => y[1] - x[1])),
     },
     checks: {
-      n: checksN,
-      failed: checksFailed,
-      meanMs: checksN > 0 ? Math.round(checksSumMs / checksN) : null,
-      p50Ms: histogramPercentile(checksBuckets, DURATION_BUCKETS_MS, 0.5),
-      p95Ms: histogramPercentile(checksBuckets, DURATION_BUCKETS_MS, 0.95),
+      ...summarizeChecks(checksAcc),
       cpuP95Ms: histogramPercentile(cpuBuckets, DURATION_BUCKETS_MS, 0.95),
       rssP95Kb: histogramPercentile(rssBuckets, RSS_BUCKETS_KB, 0.95),
-      byClass: Object.fromEntries(
-        [...checksByClass].map(([cls, entry]) => [
-          cls,
-          {
-            n: entry.n,
-            failed: entry.failed,
-            meanMs: entry.n > 0 ? Math.round(entry.sumMs / entry.n) : null,
-            p95Ms: histogramPercentile(entry.buckets, DURATION_BUCKETS_MS, 0.95),
-          },
-        ]),
-      ),
     },
+    ledgerChecks: summarizeChecks(ledgerChecksAcc),
     sessions: { lead: leadSessions, subagent: subagentSessions, toolCalls: sessionToolCalls },
     handoffs: { total: agentHandoffsTotal, n: agentHandoffsN },
     modelRefusals: [...modelRefusalMap]
@@ -1958,11 +1991,6 @@ export type VersionComparison = {
   regressions: VersionMetricDiff[];
   omitted: { lowN: number; unmatchedOs: number };
 };
-
-const sameVersion = (
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-): boolean => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
 type MetricExtractor = {
   name: string;
