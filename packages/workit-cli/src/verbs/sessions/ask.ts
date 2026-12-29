@@ -3,20 +3,12 @@
 // session, from the session's cwd. The prompt is the question plus the resume
 // brief's pointers (source host, id, transcript path, git and ledger state);
 // the host reads the transcript itself. Workit never writes a host format.
-import type { SessionHost } from "@workit-dev/core/src/store/index-db/schema";
+import { headlessArgv } from "@workit-dev/core/src/sessions/launch";
 import { emit, fail, type Io } from "../../output";
 import { launchFrom, resumeBrief } from "./resume";
 import type { SessionsArgs } from "./shared";
 
 export const USAGE = "workit sessions ask <id|prefix> <question> [--host <host>] [--print]";
-
-/** Each host's one-shot, non-interactive form: it prints the answer and exits. */
-const HEADLESS: Record<SessionHost, (prompt: string) => string[]> = {
-  "claude-code": (prompt) => ["claude", "-p", prompt],
-  codex: (prompt) => ["codex", "exec", prompt],
-  opencode: (prompt) => ["opencode", "run", prompt],
-  antigravity: (prompt) => ["agy", "-p", prompt],
-};
 
 export const ask = (args: SessionsArgs, io: Io): Promise<number> | number => {
   const [prefix, ...words] = args.words;
@@ -36,7 +28,7 @@ export const ask = (args: SessionsArgs, io: Io): Promise<number> | number => {
       );
       const prompt = `${brief}\n\nQuestion: ${question}`;
       const { host: from, id, cwd } = session;
-      return { host, id, cwd, argv: HEADLESS[host](prompt), from, prompt };
+      return { host, id, cwd, argv: headlessArgv(host, prompt), from, prompt };
     },
     (data) =>
       `asking ${data.host} (${data.argv.slice(0, 2).join(" ")}): the question and the session's brief go to that host`,

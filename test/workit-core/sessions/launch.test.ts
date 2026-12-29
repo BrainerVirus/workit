@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  headlessArgv,
   resumeArgv,
   startArgv,
   transcriptPointer,
@@ -35,6 +36,41 @@ test("Given a brief, When startArgv runs, Then the brief is one argv word, the f
   const brief = "line one\nit's $HOME `x`";
   expect(startArgv("opencode", brief)).toEqual(["opencode", "--prompt", brief]);
   expect(startArgv("codex", brief)).toEqual(["codex", brief]);
+});
+
+test("Given each host and an optional model, When headlessArgv runs, Then it builds that host's headless argv and rejects bad model names", () => {
+  expect(headlessArgv("claude-code", "fix bug")).toEqual(["claude", "-p", "fix bug"]);
+  expect(headlessArgv("claude-code", "fix bug", "sonnet")).toEqual([
+    "claude",
+    "-p",
+    "--model",
+    "sonnet",
+    "fix bug",
+  ]);
+  expect(headlessArgv("codex", "fix bug", "o4-mini")).toEqual([
+    "codex",
+    "exec",
+    "--model",
+    "o4-mini",
+    "fix bug",
+  ]);
+  expect(headlessArgv("opencode", "fix bug", "anthropic/sonnet")).toEqual([
+    "opencode",
+    "run",
+    "--model",
+    "anthropic/sonnet",
+    "fix bug",
+  ]);
+  expect(headlessArgv("antigravity", "fix bug")).toEqual(["agy", "-p", "fix bug"]);
+  expect(headlessArgv("antigravity", "fix bug", "pro")).toEqual([
+    "agy",
+    "--model",
+    "pro",
+    "-p",
+    "fix bug",
+  ]);
+  for (const bad of ["", "   ", "-x", "--model"])
+    expect(() => headlessArgv("claude-code", "fix bug", bad)).toThrow("invalid model name");
 });
 
 test("Given words with shell characters, When shellLine runs, Then each one pastes back as the same word", () => {

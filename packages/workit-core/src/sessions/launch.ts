@@ -27,6 +27,14 @@ const START: Record<SessionHost, (prompt: string) => string[]> = {
   antigravity: (prompt) => ["agy", "-i", prompt],
 };
 
+/** Each host's one-shot, non-interactive form: it runs the prompt and exits. */
+const HEADLESS: Record<SessionHost, (prompt: string, model?: string) => string[]> = {
+  "claude-code": (prompt, model) => ["claude", "-p", ...(model ? ["--model", model] : []), prompt],
+  codex: (prompt, model) => ["codex", "exec", ...(model ? ["--model", model] : []), prompt],
+  opencode: (prompt, model) => ["opencode", "run", ...(model ? ["--model", model] : []), prompt],
+  antigravity: (prompt, model) => ["agy", ...(model ? ["--model", model] : []), "-p", prompt],
+};
+
 /** The argv that resumes session `id` in its own host; throws on an id that could be read as an option. */
 export const resumeArgv = (host: SessionHost, id: string): string[] => {
   if (!SESSION_ID.test(id)) throw new Error(`not a session id: ${id}`);
@@ -35,6 +43,16 @@ export const resumeArgv = (host: SessionHost, id: string): string[] => {
 
 /** The argv that starts a new `host` session with `prompt` as its first message. */
 export const startArgv = (host: SessionHost, prompt: string): string[] => START[host](prompt);
+
+/** The argv that runs `host` headless on `prompt` (optional `--model`); throws on a bad model name. */
+export const headlessArgv = (host: SessionHost, prompt: string, model?: string): string[] => {
+  if (model !== undefined) {
+    const trimmed = model.trim();
+    if (!trimmed || trimmed.startsWith("-")) throw new Error(`invalid model name: ${model}`);
+    return HEADLESS[host](prompt, trimmed);
+  }
+  return HEADLESS[host](prompt);
+};
 
 const codexRollout = (env: NodeJS.ProcessEnv, id: string): string | null => {
   const file = newestState(codexDir(env));

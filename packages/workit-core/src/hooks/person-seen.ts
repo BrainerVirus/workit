@@ -27,6 +27,8 @@ const HOST_BLOCK = /^\s*<[a-z]+[-_][\w-]+[\s>]/;
  */
 const WORKIT_BRIEF =
   /^(?:Answer a question about|Continue the work of) [\w-]+ session [^]{1,2000}?\nsource: [\w-]+ session /;
+/** The prompt `workit sessions loop` sends to a headless host round. */
+const WORKIT_LOOP_PROMPT = /^Workit sessions loop [a-z0-9-]+ \(round \d+\/\d+\)\nworktree: /;
 /** A slash command (`/review 12`), never a path (`/tmp/x`). */
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
@@ -42,6 +44,7 @@ const typed = (host: HookInput["host"], prompt: string): boolean => {
     prompt.trim() !== "" &&
     !HOST_BLOCK.test(own) &&
     !WORKIT_BRIEF.test(prompt) &&
+    !WORKIT_LOOP_PROMPT.test(prompt) &&
     !relayedMessage(own) &&
     (host === "opencode" || !COMMAND.test(prompt))
   );
