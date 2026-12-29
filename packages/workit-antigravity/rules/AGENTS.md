@@ -8,7 +8,7 @@ When `t3-code` MCP tools are available (`T3CODE_THREAD_ID` is set):
 
 1. **Cross-Provider Subagents (`orchestrator_capabilities` + `delegate_task`):**
    - Call `orchestrator_capabilities` once per thread before delegating.
-   - Route Workit roles (`implementer`, `reviewer`, `verifier`, `decider`) to the best available provider/model via `delegate_task`.
+   - Follow Workit's configured role models (`workit models show --role <role>`) when spawning Workit roles (`implementer`, `reviewer`, `verifier`, `decider`) via `delegate_task` (`target.model` + `target.options`); never override a strict configured model unasked.
    - For Workit fanout slices (`workit fanout worktree create <slice>`), pass `isolation: "shared"` and put `WORKTREE: <path>` first in `task` so linked `node_modules` and the ledger stay intact; use `isolation: "worktree"` only for standalone checkouts.
 2. **Pull Requests & Reactive CI:**
    - Open and merge PRs via `workit pr create` / `workit pr merge` (respecting grants and verdicts).

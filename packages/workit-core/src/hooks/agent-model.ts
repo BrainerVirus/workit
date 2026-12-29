@@ -18,6 +18,8 @@ import {
   chooseSpawnModel,
   claudeAgentModel,
   enforceMode,
+  leadOverrideAllowed,
+  resolveAvailableRoleModel,
   roleForAgentType,
 } from "../core/role-models";
 import { scanClaudeTranscripts } from "./model-limit";
@@ -172,4 +174,82 @@ export const agentModelDecision = (
     change.dropped,
     limits,
   );
+};
+
+const effortOptionKey = (model: string): "effort" | "thought_level" =>
+  /^(?:claude-|gpt-|o[134]-|codex)/iu.test(model) ? "effort" : "thought_level";
+
+/**
+ * Enforces configured role models on Antigravity / T3 Code spawns
+ * (`delegate_task` and `invoke_subagent`). Under `models.enforce: "strict"`
+ * (without `allowLeadOverride`), a spawn that omits or overrides its
+ * configured model or effort is denied with the exact target arguments to
+ * retry; under `"advise"`, it runs as written.
+ */
+export const antigravityModelDecision = (
+  cwd: string,
+  host: "antigravity_cli" | "antigravity_t3",
+  tool: Record<string, unknown>,
+  options: { session?: string | null; dir?: string } = {},
+): HookDecision => {
+  const selector = roleForAgentType(tool.subagent_type, tool.prompt);
+  if (!selector) return { kind: "none" };
+  const accept = (value: string): string | null => value.trim() || null;
+  const choice = chooseSpawnModel(cwd, selector, host, tool, accept, {
+    dir: options.dir,
+    session: options.session,
+  });
+  if (choice.refusal)
+    return {
+      kind: "deny",
+      reason: choice.refusal,
+      unblock: "TIER: standard",
+    };
+  if (enforceMode(cwd, options.dir) !== "strict" || leadOverrideAllowed(cwd, options.dir))
+    return { kind: "none" };
+  const now = new Date();
+  const resolved =
+    resolveAvailableRoleModel(cwd, selector, host, now, options.dir) ??
+    (selector.tierWord
+      ? resolveAvailableRoleModel(
+          cwd,
+          { role: selector.role, tier: "standard" },
+          host,
+          now,
+          options.dir,
+        )
+      : null);
+  if (!resolved || resolved.source === "built-in") return { kind: "none" };
+  const targetModel = accept(resolved.model);
+  if (!targetModel) return { kind: "none" };
+  const givenModel = given(tool.model) ? String(tool.model).trim() : null;
+  const givenEffort = given(tool.effort) ? String(tool.effort).trim() : null;
+  const isDelegate = tool.spawn_tool !== "invoke_subagent";
+  const targetEffort = isDelegate ? (resolved.effort?.trim() ?? null) : null;
+  const modelMismatch = givenModel !== targetModel;
+  const effortMismatch =
+    targetEffort !== null &&
+    (givenEffort === null || givenEffort.toLowerCase() !== targetEffort.toLowerCase());
+  if (!modelMismatch && !effortMismatch) return { kind: "none" };
+
+  const needs = [
+    modelMismatch ? `model ${targetModel}` : null,
+    effortMismatch && targetEffort ? `effort ${targetEffort}` : null,
+  ].filter(Boolean);
+  const replaced = modelMismatch && givenModel ? `, not ${givenModel}` : "";
+  const optKey = effortOptionKey(targetModel);
+  const retry = isDelegate
+    ? `Retry with target: { model: ${JSON.stringify(targetModel)}${
+        targetEffort ? `, options: { ${optKey}: ${JSON.stringify(targetEffort)} }` : ""
+      } } (check \`workit models show --role ${selector.role}\`).`
+    : `Retry with Model: ${JSON.stringify(targetModel)} (check \`workit models show --role ${selector.role}\`).`;
+  const basis = choice.basis ?? `role ${selector.role}, ${resolved.source}`;
+  return {
+    kind: "deny",
+    reason: [
+      `workit spawn model: ${needs.join(" and ")} required (${basis}, models.enforce strict)${replaced}.`,
+      retry,
+    ].join("\n"),
+    unblock: `workit models show --role ${selector.role}`,
+  };
 };

@@ -3,13 +3,18 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  antigravitySpawnTable,
   chooseSpawnModel,
   claudeSpawnTable,
   roleEnforcement,
   roleForAgentType,
   roleModelIssues,
 } from "@/packages/workit-core/src/core/role-models";
-import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import {
+  antigravityAdapter,
+  claudeCodeAdapter,
+  dispatchHook,
+} from "@/packages/workit-core/src/hooks/index";
 import { applySpawnModel } from "@/packages/workit-opencode/src/v2/spawn-model";
 import { fixture } from "./hooks/hook-fixtures";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
@@ -143,10 +148,12 @@ test("G each host, W roleEnforcement reads a role, T it names agent file, spawn 
   expect(of("decider", "codex")).toBe("agent file");
   expect(of("default", "opencode")).toBe("spawn fill");
   expect(of("default", "codex")).toBe("advisory");
+  expect(of("verifier", "antigravity_t3")).toBe("advisory");
   expect(roleEnforcement(cwd, "lead", "claude_code")).toBe("advisory");
   withConfig({ roles: { verifier: "opus", explore: "haiku" } }, () => {
     expect(of("verifier", "claude_code")).toBe("spawn fill");
     expect(of("explore", "claude_code")).toBe("spawn fill");
+    expect(of("verifier", "antigravity_t3")).toBe("spawn fill");
     // OpenCode's registered agent takes only provider/model: "opus" is the lead's to pass.
     expect(of("verifier", "opencode")).toBe("advisory");
   });
@@ -289,5 +296,91 @@ test("G an OpenCode implementer spawn, W its prompt says TIER: high, T it runs o
     expect((notes.get("ses_lead") ?? []).map(({ text }) => text).join("\n")).toContain(
       "TIER: high read as hard",
     );
+  });
+});
+
+test("G Antigravity/T3 strict models.roles config, W delegate_task or invoke_subagent runs, T wrong or missing model/effort is denied with exact retry args and SessionStart lists configured models", () => {
+  expect(antigravitySpawnTable(cwd, "antigravity_t3")).toBeNull();
+  const roles = {
+    reviewer: { antigravity_t3: { model: "gemini-4-neon", effort: "high" } },
+    verifier: { antigravity_t3: { model: "gemini-helium", effort: "high" } },
+  };
+  const env = { T3CODE_THREAD_ID: "thr-lead" };
+  const spawn = (args: Record<string, unknown>, toolName = "mcp_t3-code_delegate_task") =>
+    dispatchHook(
+      antigravityAdapter,
+      {
+        hookEventName: "PreToolUse",
+        conversationId: "conv-lead",
+        cwd,
+        toolCall: { id: "call-1", name: toolName, args },
+      },
+      env,
+    ).json;
+
+  withConfig({ enforce: "strict", roles }, () => {
+    const start = dispatchHook(
+      antigravityAdapter,
+      { hookEventName: "SessionStart", conversationId: "conv-lead", cwd },
+      env,
+    ).json as { injectSteps?: Array<{ systemMessage?: { systemMessage?: string } }> };
+    const startText = start.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+    expect(startText).toContain("reviewer gemini-4-neon/high");
+    expect(startText).toContain("verifier gemini-helium/high");
+
+    const wrongModel = spawn({
+      role: "review",
+      task: "Review PR #1",
+      target: { model: "claude-opus-5-6", options: { effort: "medium" } },
+    });
+    expect(wrongModel).toMatchObject({ decision: "deny" });
+    expect(String(wrongModel.reason)).toContain("gemini-4-neon");
+    expect(String(wrongModel.reason)).toContain('thought_level: "high"');
+    expect(String(wrongModel.reason)).toContain("workit models show --role reviewer");
+
+    const missingEffort = spawn({
+      role: "review",
+      task: "Review PR #1",
+      target: { model: "gemini-4-neon" },
+    });
+    expect(missingEffort).toMatchObject({ decision: "deny" });
+    expect(String(missingEffort.reason)).toContain("effort high");
+
+    const wrongEffort = spawn({
+      role: "review",
+      task: "Review PR #1",
+      target: { model: "gemini-4-neon", options: { thought_level: "low" } },
+    });
+    expect(wrongEffort).toMatchObject({ decision: "deny" });
+    expect(String(wrongEffort.reason)).toContain('thought_level: "high"');
+
+    const matchingDelegate = spawn({
+      role: "review",
+      task: "Review PR #1",
+      target: { model: "gemini-4-neon", options: { thought_level: "high" } },
+    });
+    expect(matchingDelegate).toEqual({});
+
+    const wrongNative = spawn(
+      { Role: "workit-reviewer", TypeName: "self", Model: "flash", Prompt: "Review PR #1" },
+      "invoke_subagent",
+    );
+    expect(wrongNative).toMatchObject({ decision: "deny" });
+    expect(String(wrongNative.reason)).toContain('Model: "gemini-4-neon"');
+
+    const matchingNative = spawn(
+      { Role: "workit-reviewer", TypeName: "self", Model: "gemini-4-neon", Prompt: "Review PR #1" },
+      "invoke_subagent",
+    );
+    expect(matchingNative).toEqual({});
+  });
+
+  withConfig({ enforce: "advise", roles }, () => {
+    const advised = spawn({
+      role: "review",
+      task: "Review PR #1",
+      target: { model: "claude-opus-5-6", options: { effort: "medium" } },
+    });
+    expect(advised).toEqual({});
   });
 });

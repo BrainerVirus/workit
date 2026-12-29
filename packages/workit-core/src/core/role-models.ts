@@ -398,6 +398,10 @@ export const roleEnforcement = (
     return !want || /^[^\s/#]+\/[^\s#]+(?:#\S+)?$/u.test(want.model) ? "agent file" : "advisory";
   }
   if (family === "codex") return FILE_ROLES.has(role) || uniform ? "agent file" : "advisory";
+  if (family === "antigravity") {
+    const want = resolveRoleModel(cwd, selector, host, dir);
+    return want && want.source !== "built-in" ? "spawn fill" : "advisory";
+  }
   return "advisory";
 };
 
@@ -623,6 +627,23 @@ export const claudeSpawnTable = (cwd: string, dir?: string): string => {
       : [];
   });
   return `Spawn Workit roles by name (workit:implementer, workit:verifier, workit:reviewer, workit:decider, workit:babysitter; search: Explore), workers with run_in_background: true, and pass no model or effort unless the user named one${rows.length ? `; configured here (pass them): ${rows.join(", ")}` : ""}. Implementer prompt: \`workit fanout brief <slice>\` after \`workit fanout worktree create <slice>\`, even for one slice.`;
+};
+
+/**
+ * The SessionStart role-model line for Antigravity / T3 Code: names every
+ * configured role model and effort so delegated spawns pass them on the first
+ * call; returns null when no role models are configured for the host.
+ */
+export const antigravitySpawnTable = (cwd: string, host: string, dir?: string): string | null => {
+  const rows = ROLE_SELECTORS.flatMap((selector) => {
+    const want = resolveRoleModel(cwd, selector, host, dir);
+    if (!want || want.source === "built-in") return [];
+    const label = selector.tier ? `${selector.role}:${selector.tier}` : selector.role;
+    return [`${label} ${want.model}${want.effort ? `/${want.effort}` : ""}`];
+  });
+  if (!rows.length) return null;
+  const mode = enforceMode(cwd, dir);
+  return `Configured role models (${mode}; \`workit models show --role <role>\`): ${rows.join(", ")}. Pass matching \`target.model\` and \`target.options\` on \`delegate_task\` (or \`Model\` on \`invoke_subagent\`).`;
 };
 
 /**
