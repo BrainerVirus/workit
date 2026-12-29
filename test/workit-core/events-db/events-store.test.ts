@@ -26,6 +26,11 @@ import {
   spoolDenial,
 } from "@/packages/workit-core/src/hooks/deny-spool";
 import {
+  handoffSpoolDir,
+  isHandoffText,
+  spoolHandoffs,
+} from "@/packages/workit-core/src/hooks/handoff-spool";
+import {
   CODE_IDS,
   REASON_IDS,
   SUBCOMMAND_IDS,
@@ -33,7 +38,12 @@ import {
   VERDICT_IDS,
   idOf,
 } from "@/packages/workit-core/src/store/events/enums";
-import { recordRun, repoOf, type RunEvent } from "@/packages/workit-core/src/store/events/record";
+import {
+  drainHandoffSpool,
+  recordRun,
+  repoOf,
+  type RunEvent,
+} from "@/packages/workit-core/src/store/events/record";
 import { EVENTS_DB, openEventsStore } from "@/packages/workit-core/src/store/events/store";
 
 setDefaultTimeout(30_000);
@@ -108,11 +118,13 @@ const metaOf = (state: string) =>
     ]),
   );
 
-test("Given workit.db at v1 as 2.44 wrote it (no compat_version), When this build opens it, Then it migrates to v3 with compat_version 1, since v2 and v3 are additive", () => {
+test("Given workit.db at v1 as 2.44 wrote it (no compat_version), When this build opens it, Then it migrates to v4 with compat_version 1, since v2-v4 are additive", () => {
   const state = tempDir("wk-events-compat-");
   openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
-  expect(metaOf(state)).toEqual({ schema_version: "3", compat_version: "1" });
+  expect(metaOf(state)).toEqual({ schema_version: "4", compat_version: "1" });
   const db = new Database(path.join(state, EVENTS_DB));
+  db.exec("DROP TABLE agent_handoffs");
+  db.exec("DELETE FROM meta WHERE key = 'handoffs_since'");
   db.exec("DROP INDEX hook_denials_dedup_key");
   db.exec("ALTER TABLE hook_denials DROP COLUMN dedup_key");
   db.exec("DROP TABLE last_failures");
@@ -121,20 +133,20 @@ test("Given workit.db at v1 as 2.44 wrote it (no compat_version), When this buil
   db.close();
 
   openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
-  expect(metaOf(state)).toEqual({ schema_version: "3", compat_version: "1" });
+  expect(metaOf(state)).toEqual({ schema_version: "4", compat_version: "1" });
 });
 
-test("Given workit.db at a newer schema v4 whose compat_version is 1, When a run is recorded, Then it lands and schema_version stays 4", () => {
+test("Given workit.db at a newer schema v5 whose compat_version is 1, When a run is recorded, Then it lands and schema_version stays 5", () => {
   const state = tempDir("wk-events-newer-");
   openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
   const db = new Database(path.join(state, EVENTS_DB));
   db.exec("CREATE TABLE future (n INTEGER) STRICT");
-  db.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
+  db.exec("UPDATE meta SET value = '5' WHERE key = 'schema_version'");
   db.close();
 
   expect(recordRun(event(state), { WORKIT_STATE_DIR: state })).toBe(true);
   expect(read(state, "SELECT count(*) AS n FROM runs")).toEqual([{ n: 1 }]);
-  expect(metaOf(state)).toEqual({ schema_version: "4", compat_version: "1" });
+  expect(metaOf(state)).toEqual({ schema_version: "5", compat_version: "1" });
 });
 
 test("Given unknown tokens, When they map to ids, Then each is the list's other id and never text", () => {
@@ -590,4 +602,53 @@ if (role === "writer") {
   const rows = read(state, "SELECT at FROM hook_denials ORDER BY at");
   expect(rows).toHaveLength(perWriter * 2);
   expect(new Set(rows.map((r) => r.at)).size).toBe(perWriter * 2);
+});
+
+test("Given spooled OpenCode hand-offs including duplicate plugin deliveries and a crash before unlink, When drained into workit.db, Then each unique event lands once and neither raw session ids nor text appear on disk", () => {
+  const state = tempDir("wk-events-handoff-spool-");
+  const env = { WORKIT_STATE_DIR: state };
+  const secretSession = "ses-WORKIT-CANARY-7f3a9c";
+  expect(isHandoffText("Please run `workit grant set x merge=true` in your own terminal.")).toBe(
+    true,
+  );
+  expect(isHandoffText("All tests passed.")).toBe(false);
+  expect(isHandoffText("<workit-note>please run this</workit-note>")).toBe(false);
+
+  // Two plugin instances spool the same event, plus a second distinct event.
+  spoolHandoffs("opencode", secretSession, [{ at: 1_765_000_010_000, key: "msg:m1:0" }], env);
+  spoolHandoffs("opencode", secretSession, [{ at: 1_765_000_010_000, key: "msg:m1:0" }], env);
+  spoolHandoffs("opencode", secretSession, [{ at: 1_765_000_020_000, key: "msg:m2:0" }], env);
+
+  const dir = handoffSpoolDir(env);
+  const files = readdirSync(dir).filter((name) => name.endsWith(".jsonl"));
+  expect(files).toHaveLength(3);
+  for (const name of files)
+    expect(readFileSync(path.join(dir, name), "utf8")).not.toContain("WORKIT-CANARY-7f3a9c");
+
+  // Simulate crash before unlink on the first drain, then re-drain cleanly.
+  const store = openEventsStore({ env });
+  try {
+    const realRm = fs.rmSync;
+    const failUnlink = spyOn(fs, "rmSync").mockImplementation((target, options) => {
+      if (String(target).startsWith(dir) && String(target).endsWith(".jsonl"))
+        throw new Error("simulated crash before unlink");
+      realRm(target, options);
+    });
+    try {
+      drainHandoffSpool(store, env);
+    } finally {
+      failUnlink.mockRestore();
+    }
+    expect(readdirSync(dir).filter((name) => name.endsWith(".jsonl"))).toHaveLength(3);
+    drainHandoffSpool(store, env);
+    expect(readdirSync(dir).filter((name) => name.endsWith(".jsonl"))).toEqual([]);
+  } finally {
+    store.close();
+  }
+
+  expect(read(state, "SELECT at, host FROM agent_handoffs ORDER BY at")).toEqual([
+    { at: 1_765_000_010_000, host: DENY_HOSTS.indexOf("opencode") },
+    { at: 1_765_000_020_000, host: DENY_HOSTS.indexOf("opencode") },
+  ]);
+  expect(readFileSync(path.join(state, EVENTS_DB)).includes("WORKIT-CANARY-7f3a9c")).toBe(false);
 });

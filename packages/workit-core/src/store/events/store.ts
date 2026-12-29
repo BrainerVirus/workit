@@ -76,6 +76,22 @@ const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE hook_denials ADD COLUMN dedup_key INTEGER;
    CREATE UNIQUE INDEX hook_denials_dedup_key ON hook_denials (dedup_key);`,
   },
+  // v4: agent hand-off events recorded from host plugins (e.g. OpenCode) via
+  // `<state>/agent-handoffs/` per-burst spool files (#1202). Every column is an
+  // integer or keyed hash; `handoffs_since` records when counting began without
+  // rewriting past numbers. Additive: v1-v3 builds ignore it (compat_version 1).
+  {
+    change: "additive",
+    sql: `CREATE TABLE agent_handoffs (
+     at INTEGER NOT NULL,
+     host INTEGER NOT NULL,
+     session INTEGER NOT NULL,
+     dedup_key INTEGER NOT NULL UNIQUE
+   ) STRICT;
+   CREATE INDEX agent_handoffs_at ON agent_handoffs (at);
+   INSERT OR IGNORE INTO meta (key, value)
+     VALUES ('handoffs_since', CAST(strftime('%s', 'now') AS TEXT) || '000');`,
+  },
 ];
 
 /** `<state>/workit.db` for `env`. */

@@ -3,6 +3,7 @@
 // ledgers of the clones those sessions ran in and of the repos beside them. Each metric carries its n, so a
 // reader sees the denominator. Numbers only; no price table.
 import type { SessionSummary } from "../store/index-db/sync";
+import type { RecordedHandoffs } from "./events";
 import { cloneResolver, scanLedger, siblingClones, type CheckRun, type Clone } from "./ledgers";
 
 /** [sinceMs, untilMs) in epoch ms. */
@@ -14,8 +15,8 @@ const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 } as con
 /** Models, repos and check names the JSON names; the rest count in the totals or `(other)`. */
 const TOP = 3;
 const HOUR_MS = 3_600_000;
-/** The hosts the hand-off counter covers (OpenCode and Codex keep none). */
-const HANDOFF_LIMIT = "claude-code only";
+/** The hosts the hand-off counter covers (Codex keeps no hand-off counter). */
+const HANDOFF_LIMIT = "claude-code and opencode; codex not counted";
 
 const round = (value: number, digits: number): number => {
   const scale = 10 ** digits;
@@ -262,7 +263,11 @@ const perMergedPr = (
 };
 
 /** The step-0 baseline metrics of `window` over `sessions` (every indexed session; filtered here). */
-export const computeStats = (sessions: readonly SessionSummary[], window: StatsWindow) => {
+export const computeStats = (
+  sessions: readonly SessionSummary[],
+  window: StatsWindow,
+  recorded: RecordedHandoffs | null = null,
+) => {
   const inWindow = sessions.filter(
     (session) =>
       session.updatedMs !== null &&
@@ -275,10 +280,24 @@ export const computeStats = (sessions: readonly SessionSummary[], window: StatsW
     sessions.map((session) => [`${session.host}:${session.id}`, session.cwd]),
   );
   const leads = inWindow.filter((session) => !session.subagent);
-  const counted = leads.filter(
+  const claudeLeads = leads.filter(
     (session) => session.host === "claude-code" && session.handoffs !== null,
   );
-  const handoffs = counted.reduce((total, session) => total + (session.handoffs ?? 0), 0);
+  const claudeHandoffs = claudeLeads.reduce((total, session) => total + (session.handoffs ?? 0), 0);
+  const opencodeSinceMs = recorded?.sinceMs ?? null;
+  const opencodeHandoffs = recorded?.opencode ?? 0;
+  const indexedOpencodeLeads =
+    opencodeSinceMs === null
+      ? 0
+      : leads.filter(
+          (session) =>
+            session.host === "opencode" &&
+            session.updatedMs !== null &&
+            session.updatedMs >= opencodeSinceMs,
+        ).length;
+  const opencodeLeads = Math.max(indexedOpencodeLeads, recorded?.opencodeSessions ?? 0);
+  const handoffs = claudeHandoffs + opencodeHandoffs;
+  const handoffSessions = claudeLeads.length + opencodeLeads;
   const { tokens, checks } = perMergedPr(inWindow, window, (session) =>
     session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
   );
@@ -292,7 +311,16 @@ export const computeStats = (sessions: readonly SessionSummary[], window: StatsW
     handoffs: {
       perWeek: days > 0 ? round((handoffs * 7) / days, 2) : null,
       total: handoffs,
-      n: counted.length,
+      n: handoffSessions,
+      byHost: {
+        "claude-code": { total: claudeHandoffs, n: claudeLeads.length },
+        opencode: {
+          total: opencodeHandoffs,
+          n: opencodeLeads,
+          since:
+            opencodeSinceMs === null ? null : new Date(opencodeSinceMs).toISOString().slice(0, 10),
+        },
+      },
       limit: HANDOFF_LIMIT,
     },
     hookDenials: {

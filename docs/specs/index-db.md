@@ -51,8 +51,9 @@ SQL built from template interpolations, same-file `const`s and `+` joins.
   host records a cost: OpenCode), and the transcript counters `tool_calls`,
   `workit_calls`, `hook_denials`, `refusals`, `handoffs` (assistant text that
   asks the person to run something themselves, matched with the direction
-  review's pattern; Claude Code only, since OpenCode keeps message text in
-  `part`, which is never scanned). A counter a host does not give is NULL,
+  review's pattern; Claude Code in `index.db`, since OpenCode keeps message
+  text in `part`, which is never scanned — OpenCode hand-offs are recorded by
+  the plugin into `workit.db` instead, see [events-db.md](events-db.md#agent-handoffs)). A counter a host does not give is NULL,
   never 0.
 - `session_refusals (session_id, code, count)`: refusal counts per code. The
   code is the index (from 1) into the closed list `REFUSAL_CODES` in

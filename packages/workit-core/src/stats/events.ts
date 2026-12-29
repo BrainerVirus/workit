@@ -4,6 +4,7 @@
 // names its first row: a window before it has n 0, not a zero rate.
 import { DENY_HOSTS } from "../hooks/deny-spool";
 import { REASON_IDS } from "../store/events/enums";
+import { drainHandoffSpool } from "../store/events/record";
 import { openEventsStore } from "../store/events/store";
 import type { StatsWindow } from "./stats";
 
@@ -34,6 +35,71 @@ export type EventStats = {
   /** `hosts`: the top hosts by denials: name -> denials. */
   hookDenials: { total: number; hosts: Record<string, number> };
   checks: { n: number; p95Ms: number | null; cpuP95Ms: number | null; rssP95Kb: number | null };
+};
+
+export type RecordedHandoffs = {
+  /** Epoch ms from which OpenCode hand-offs have been recorded, or null when unavailable. */
+  sinceMs: number | null;
+  /** Recorded OpenCode hand-off count in the window. */
+  opencode: number;
+  /** Distinct OpenCode lead sessions with at least one recorded hand-off in the window. */
+  opencodeSessions: number;
+};
+
+const OPENCODE_HOST_ID = DENY_HOSTS.indexOf("opencode");
+
+/**
+ * OpenCode agent hand-offs recorded in `<state>/workit.db` for `window`
+ * (#1202), draining any pending `<state>/agent-handoffs/*.jsonl` files first
+ * so `workit stats` sees hand-offs immediately without waiting for another CLI
+ * run. Returns null when `workit.db` cannot be opened.
+ */
+export const recordedHandoffs = (
+  env: NodeJS.ProcessEnv,
+  window: StatsWindow,
+): RecordedHandoffs | null => {
+  let store;
+  try {
+    store = openEventsStore({ env, busyTimeoutMs: 250 });
+  } catch {
+    return null;
+  }
+  try {
+    try {
+      drainHandoffSpool(store, env);
+    } catch {
+      // Best effort: a read-only or busy db still answers from committed rows.
+    }
+    const db = store.db;
+    const metaRow = db.get("SELECT value FROM meta WHERE key = 'handoffs_since'");
+    const metaSince =
+      metaRow?.value !== undefined && metaRow.value !== null && /^\d+$/u.test(String(metaRow.value))
+        ? Number(metaRow.value)
+        : null;
+    const firstRow = db.get("SELECT min(at) AS at FROM agent_handoffs WHERE host = $host", {
+      host: OPENCODE_HOST_ID,
+    });
+    const firstAt = firstRow?.at !== undefined && firstRow.at !== null ? Number(firstRow.at) : null;
+    const sinceMs =
+      metaSince !== null && firstAt !== null
+        ? Math.min(metaSince, firstAt)
+        : (firstAt ?? metaSince);
+    const counts = db.get(
+      `SELECT count(*) AS total, count(DISTINCT session) AS sessions
+       FROM agent_handoffs
+       WHERE host = $host AND at >= $since AND at < $until`,
+      { host: OPENCODE_HOST_ID, since: window.sinceMs, until: window.untilMs },
+    );
+    return {
+      sinceMs,
+      opencode: Number(counts?.total ?? 0),
+      opencodeSessions: Number(counts?.sessions ?? 0),
+    };
+  } catch {
+    return null;
+  } finally {
+    store.close();
+  }
 };
 
 /** The window's numbers from `<state>/workit.db`; null when it cannot be opened. */

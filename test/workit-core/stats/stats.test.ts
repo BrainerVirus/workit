@@ -372,3 +372,73 @@ test("Given lead and subagent sessions on two models outside any clone, When sta
   expect(five.tokens.byModel.at(-1)).toEqual({ model: "(other)", weighted: 300, share: 0.2 });
   expect(five.tokens.byModel.map((entry) => entry.model)).toEqual(["m0", "m1", "m2", "(other)"]);
 });
+
+test("Given recorded OpenCode hand-offs from a cutoff date, When stats are computed, Then only OpenCode leads updated at or after sinceMs enter the denominator and unindexed sessions with hand-offs floor n", () => {
+  const cutoff = Date.parse("2026-11-05T00:00:00Z");
+  const stats = computeStats(
+    [
+      session({
+        id: "cc",
+        host: "claude-code",
+        handoffs: 2,
+        updatedMs: Date.parse("2026-11-03T00:00:00Z"),
+      }),
+      session({
+        id: "oc-before",
+        host: "opencode",
+        handoffs: null,
+        updatedMs: Date.parse("2026-11-04T00:00:00Z"),
+      }),
+      session({ id: "oc-after-1", host: "opencode", handoffs: null, updatedMs: cutoff }),
+      session({
+        id: "oc-after-2",
+        host: "opencode",
+        handoffs: null,
+        updatedMs: Date.parse("2026-11-06T00:00:00Z"),
+      }),
+      session({
+        id: "oc-sub",
+        host: "opencode",
+        lead: "oc-after-1",
+        subagent: true,
+        handoffs: null,
+        updatedMs: cutoff,
+      }),
+      session({ id: "codex-1", host: "codex", handoffs: null, updatedMs: cutoff }),
+    ],
+    { sinceMs: SINCE, untilMs: UNTIL },
+    { sinceMs: cutoff, opencode: 1, opencodeSessions: 1 },
+  );
+  // 2 Claude Code + 1 OpenCode = 3 over 1 Claude Code + 2 post-cutoff OpenCode leads (oc-before, oc-sub and codex excluded).
+  expect(stats.handoffs).toEqual({
+    perWeek: 3,
+    total: 3,
+    n: 3,
+    byHost: {
+      "claude-code": { total: 2, n: 1 },
+      opencode: { total: 1, n: 2, since: "2026-11-05" },
+    },
+    limit: "claude-code and opencode; codex not counted",
+  });
+
+  // When opencode.db wasn't indexed, recorded sessions still floor n so total > 0 never divides by n = 0.
+  const unindexed = computeStats(
+    [],
+    { sinceMs: SINCE, untilMs: UNTIL },
+    {
+      sinceMs: cutoff,
+      opencode: 2,
+      opencodeSessions: 1,
+    },
+  );
+  expect(unindexed.handoffs).toEqual({
+    perWeek: 2,
+    total: 2,
+    n: 1,
+    byHost: {
+      "claude-code": { total: 0, n: 0 },
+      opencode: { total: 2, n: 1, since: "2026-11-05" },
+    },
+    limit: "claude-code and opencode; codex not counted",
+  });
+});

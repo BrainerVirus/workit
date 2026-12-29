@@ -335,6 +335,7 @@ const EVENT_FILES = new Set([
   "workit.db-shm",
   "hook-denials",
   "hook-denials.spool",
+  "agent-handoffs",
 ]);
 
 const snapshot = (dir: string): Map<string, string> => {

@@ -4,9 +4,18 @@
 // The events go through the registered plugin's own subscription.
 import { afterAll, afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
+import { HANDOFF_SPOOL_DIR } from "@/packages/workit-core/src/hooks/handoff-spool";
 import { appendHookObserved, appendObserved } from "@/packages/workit-core/src/ledger";
 import { settleAsk, waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -377,6 +386,52 @@ test("Given a repository Workit does not manage, When a run ends in it, Then not
   const plugin = await boot(root, { ses_main: { outcome: "succeeded" } });
   expect(await plugin.ended("ses_main")).toEqual([]);
   expect(existsSync(path.join(root, ".git", "workit", "hooks"))).toBe(false);
+});
+
+test("Given an OpenCode lead run whose answer hands a command over to the user, When session.execution.succeeded arrives (also in an unmanaged repo), Then a hand-off marker is spooled; ordinary answers, subagents and interrupted runs spool nothing", async () => {
+  const state = tempRoot("workit-oc-handoff-state-");
+  roots.push(state);
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  const spoolDir = path.join(state, HANDOFF_SPOOL_DIR);
+  const spoolLines = () =>
+    existsSync(spoolDir)
+      ? readdirSync(spoolDir)
+          .filter((name) => !name.startsWith(".") && name.endsWith(".jsonl"))
+          .flatMap((name) =>
+            readFileSync(path.join(spoolDir, name), "utf8").split("\n").filter(Boolean),
+          )
+      : [];
+  try {
+    const root = tempRoot("workit-oc-stop-handoff-");
+    roots.push(root);
+    git(root, "init", "-q", "-b", "main");
+    const done: Facts = { outcome: "succeeded" };
+    const plugin = await boot(root, {
+      ses_main: done,
+      ses_child: { ...done, parentID: "ses_main" },
+      ses_interrupted: { outcome: "interrupted" },
+    });
+    // Ordinary answer spools nothing.
+    plugin.host.last = "Committed the change.";
+    await plugin.ended("ses_main");
+    expect(spoolLines()).toEqual([]);
+
+    // Subagent and interrupted runs spool nothing even with hand-off wording.
+    plugin.host.last = "Please run `workit grant set w merge=true` in your own terminal.";
+    await plugin.ended("ses_child");
+    await plugin.ended("ses_interrupted", "interrupted", { reason: "user" });
+    expect(spoolLines()).toEqual([]);
+
+    // Lead run handing a command to the user spools one numeric/hashed line, without touching the unmanaged repo.
+    await plugin.ended("ses_main");
+    expect(spoolLines()).toHaveLength(1);
+    expect(spoolLines()[0]).toMatch(/^\d+ 2 [0-9a-f]{16} [0-9a-f]{16}$/u);
+    expect(existsSync(path.join(root, ".git", "workit"))).toBe(false);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+  }
 });
 
 const waiting = (root: string) => {
