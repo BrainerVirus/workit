@@ -29,6 +29,8 @@ packages/workit-claude-code/assets/
 packages/workit-codex/skills/
 packages/workit-antigravity/skills/
 packages/workit-opencode/assets/skills/
+packages/workit-opencode/assets/wk_wasm.wasm
 
-# Rust build output (docs/agents/native.md)
+# Rust build output and release-downloaded native artifacts (docs/agents/native.md)
 /target/
+/.native-release/

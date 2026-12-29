@@ -250,7 +250,8 @@ Publisher, GitHub Actions):
 | Environment name     | (empty)              |
 | Allowed actions      | publish and dist-tag |
 
-Add it to each of the seven packages:
+Add it to each of the thirteen packages (the seven workspace packages plus the
+six optional native platform packages):
 
 - `@workit-dev/core`
 - `@workit-dev/mcp`
@@ -259,16 +260,47 @@ Add it to each of the seven packages:
 - `@workit-dev/codex`
 - `@workit-dev/claude-code`
 - `@workit-dev/antigravity`
+- `@workit-dev/native-linux-x64`
+- `@workit-dev/native-linux-arm64`
+- `@workit-dev/native-darwin-arm64`
+- `@workit-dev/native-darwin-x64`
+- `@workit-dev/native-win32-x64`
+- `@workit-dev/native-win32-arm64`
 
 Then set each package's Publishing access to require 2FA and disallow
 tokens, and delete the `NPMJS` repository secret and its npm token. npm also
 checks that `repository.url` in each `package.json` names this repo:
 `git+https://github.com/BrainerVirus/workit.git`, with `directory` set to
-`packages/<pkg>` (`test/artifacts/release-orchestration.test.ts` pins it).
+`packages/<pkg>` for the workspace packages (`test/artifacts/release-orchestration.test.ts`
+pins it) and `crates/workit-native` for the six `@workit-dev/native-*`
+packages (`crates/workit-native/scripts/pack-native-package.mjs`).
 
 Trusted publishing cannot create a package. A new `@workit-dev` name must be
 published once by hand (`npm publish --access public` from its tag, logged in
 with 2FA) before its trusted publisher can be added.
+
+### Native binaries and OpenCode Wasm in releases
+
+Before `release`, `.github/workflows/release.yml` runs a read-only `native`
+matrix job (zero OIDC permissions) that builds all six `workit-native`
+targets (static musl Linux binaries via `musl-gcc`, macOS arm64/x64, Windows
+x64/arm64) plus `wk_wasm.wasm` (`wasm32-unknown-unknown --release`) and uploads
+seven artifacts (`native-<target>` and `native-wk-wasm`). The `release` job
+downloads them into `.native-release/` and sets `WORKIT_NATIVE_RELEASE_DIR` and
+`WORKIT_WASM_SOURCE` for the build, candidate verification, and publish steps:
+
+- `packages/workit-opencode/scripts/build.ts` copies `WORKIT_WASM_SOURCE`
+  (failing loudly if missing) into `assets/wk_wasm.wasm` inside `@workit-dev/opencode`.
+- `packages/workit-core/scripts/rewrite-workspace-deps.ts` stamps exact semver
+  `optionalDependencies` for all six `@workit-dev/native-<target>` packages onto
+  `packages/workit-cli/package.json` in the release checkout only, keeping
+  `main` clean so `bun install --frozen-lockfile` works before or between
+  native releases.
+- `packages/workit-core/scripts/publish-changed-packages.ts` validates all six
+  binaries exist, stages each `@workit-dev/native-<target>@<version>` package
+  with `crates/workit-native/scripts/pack-native-package.mjs`, and publishes
+  all six before `@workit-dev/cli` (reusing the same retry, `onRegistry`
+  recovery, provenance, and visibility-wait path).
 
 ### What each release publishes
 

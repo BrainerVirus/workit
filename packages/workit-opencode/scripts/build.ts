@@ -4,7 +4,7 @@
 // Runs from the repo (where workspace deps resolve); target dir defaults to the
 // package dir and can be overridden for the pack sandbox.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,8 +16,17 @@ import {
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(scriptDir, "..");
+const repoRoot = path.resolve(pkgDir, "..", "..");
 const coreDir = path.resolve(pkgDir, "..", "workit-core");
 const target = process.argv[2] ? path.resolve(process.argv[2]) : pkgDir;
+
+const isRegularFile = (file: string): boolean => {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
 const sourceNames = skillManifestNames(path.join(coreDir, "skills"));
 const missingSource = WORKIT_METHOD_SKILLS.filter((name) => !sourceNames.includes(name));
 if (missingSource.length)
@@ -68,6 +77,37 @@ const packagedWorkitError = validateSkillManifests(
   "opencode Workit packaged skills",
 );
 if (packagedWorkitError) throw new Error(packagedWorkitError);
+
+// Bundle wk_wasm.wasm into assets/wk_wasm.wasm when supplied by release CI
+// (WORKIT_WASM_SOURCE — fails hard if empty or missing so a release never
+// ships without Wasm) or automatically when a local release Wasm artifact
+// exists.
+let bundledWasm = false;
+if (process.env.WORKIT_WASM_SOURCE !== undefined) {
+  const envWasmSource = process.env.WORKIT_WASM_SOURCE.trim();
+  if (!envWasmSource) {
+    throw new Error("WORKIT_WASM_SOURCE is set but empty");
+  }
+  const resolvedWasm = path.resolve(envWasmSource);
+  if (!isRegularFile(resolvedWasm)) {
+    throw new Error(`WORKIT_WASM_SOURCE is not a regular file: ${resolvedWasm}`);
+  }
+  copyFileSync(resolvedWasm, path.join(assets, "wk_wasm.wasm"));
+  bundledWasm = true;
+} else {
+  const checkoutWasm = path.join(
+    repoRoot,
+    "target",
+    "wasm32-unknown-unknown",
+    "release",
+    "wk_wasm.wasm",
+  );
+  if (isRegularFile(checkoutWasm)) {
+    copyFileSync(checkoutWasm, path.join(assets, "wk_wasm.wasm"));
+    bundledWasm = true;
+  }
+}
+
 console.log(
-  `opencode: built dist/plugin.js + ${WORKIT_METHOD_SKILLS.length} method skills (${target})`,
+  `opencode: built dist/plugin.js + ${WORKIT_METHOD_SKILLS.length} method skills${bundledWasm ? " + assets/wk_wasm.wasm" : ""} (${target})`,
 );

@@ -8,10 +8,12 @@
 // reach the repo (semantic-release does not commit back).
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { NATIVE_TARGETS } from "../../../crates/workit-native/scripts/pack-native-package.mjs";
 
 const root = process.argv[2]
   ? resolve(process.argv[2])
   : resolve(import.meta.dir, "..", "..", "..");
+const nativeReleaseDir = process.env.WORKIT_NATIVE_RELEASE_DIR?.trim() ?? "";
 const core = JSON.parse(readFileSync(resolve(root, "packages/workit-core/package.json"), "utf8"));
 if (!core.version || typeof core.version !== "string") {
   throw new Error(
@@ -32,11 +34,23 @@ for (const pkg of [
   // dist/, so they are build-time only (N19) and npm never installs them, but
   // a published manifest must still never carry workspace:*.
   const groups = [data.dependencies, data.devDependencies].filter(Boolean);
-  if (groups.length === 0) continue;
+  let touched = groups.length > 0;
   for (const deps of groups)
     for (const name of Object.keys(deps)) {
       if (name.startsWith("@workit-dev/")) deps[name] = `^${core.version}`;
     }
+  // Release-only stamping: main stays free of unpublished @workit-dev/native-*
+  // deps so `bun install --frozen-lockfile` succeeds in dev/CI. At release time
+  // WORKIT_NATIVE_RELEASE_DIR is set and workit-cli carries exact semver pins
+  // for all six optional platform packages.
+  if (nativeReleaseDir && pkg === "workit-cli") {
+    data.optionalDependencies ??= {};
+    for (const target of Object.keys(NATIVE_TARGETS)) {
+      data.optionalDependencies[`@workit-dev/native-${target}`] = core.version;
+    }
+    touched = true;
+  }
+  if (!touched) continue;
   writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`);
 }
 // The root marketplace index carries no release version; only the package

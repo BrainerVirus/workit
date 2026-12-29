@@ -331,4 +331,52 @@ describe("analyzeReleaseScope", () => {
       r.cleanup();
     }
   });
+
+  test("Rust-only changes in workit-native or wk-store trigger a release for workit-cli", () => {
+    const r = repo();
+    r.tag("workit-dev-v0.8.11");
+    try {
+      r.commit("fix(native): tighten prefilter", {
+        "crates/workit-native/src/main.rs": "fn main() {}\n",
+      });
+      expect(analyzeReleaseScope(r.root)).toEqual({
+        level: "patch",
+        productPkgs: ["workit-cli"],
+      });
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("Wasm-only changes in wk-wasm trigger a release for workit-opencode", () => {
+    const r = repo();
+    r.tag("workit-dev-v0.8.11");
+    try {
+      r.commit("feat(wasm): expose judge helper", {
+        "crates/wk-wasm/src/lib.rs": "pub fn judge() {}\n",
+      });
+      expect(analyzeReleaseScope(r.root)).toEqual({
+        level: "minor",
+        productPkgs: ["workit-opencode"],
+      });
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  test("shared Rust inputs (wk-core, Cargo.lock) trigger releases for both workit-cli and workit-opencode", () => {
+    const r = repo();
+    r.tag("workit-dev-v0.8.11");
+    try {
+      r.commit("fix(native): shared parser fix", {
+        "crates/wk-core/src/lib.rs": "pub fn parse() {}\n",
+      });
+      expect(analyzeReleaseScope(r.root)).toEqual({
+        level: "patch",
+        productPkgs: ["workit-cli", "workit-opencode"],
+      });
+    } finally {
+      r.cleanup();
+    }
+  });
 });

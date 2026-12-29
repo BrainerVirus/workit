@@ -4,8 +4,13 @@
 // unchanged package so release logs answer "what shipped?" without leaving the
 // terminal.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
 import { resolve } from "node:path";
+import {
+  NATIVE_TARGETS,
+  stageNativePackage,
+} from "../../../crates/workit-native/scripts/pack-native-package.mjs";
 import {
   latestTag,
   lockChangedPackages,
@@ -119,14 +124,54 @@ export function releaseTagAtHead(root: string): string | null {
   );
 }
 
+const NATIVE_PACKAGE_PREFIX = "@workit-dev/native-";
+
+type NativeTargetName = keyof typeof NATIVE_TARGETS;
+
+const NATIVE_TARGET_NAMES = Object.keys(NATIVE_TARGETS) as NativeTargetName[];
+
+const isRegularFile = (file: string): boolean => {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+};
+
+function resolveNativeReleaseBinaries(
+  nativeReleaseDir: string,
+): Array<{ target: NativeTargetName; binary: string }> {
+  const dir = resolve(nativeReleaseDir);
+  const resolved: Array<{ target: NativeTargetName; binary: string }> = [];
+  const missing: string[] = [];
+  for (const target of NATIVE_TARGET_NAMES) {
+    const spec = NATIVE_TARGETS[target];
+    const binary = resolve(dir, `native-${target}`, spec.exe);
+    if (isRegularFile(binary)) resolved.push({ target, binary });
+    else missing.push(`${target} (${binary})`);
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `WORKIT_NATIVE_RELEASE_DIR is missing ${missing.length} native binary artifact(s): ${missing.join(", ")}`,
+    );
+  }
+  return resolved;
+}
+
 /**
  * Every place a published package carries the release version must say
  * `tag` (AR-15, W2.34): each release package.json, each host plugin.json and
- * each internal dependency range (`^<version>`, never `workspace:*`). The
- * working tree is read on purpose: the release job writes these values in its
- * own checkout and never commits them, so main keeps its last-synced version.
+ * each internal dependency range (`^<version>`, never `workspace:*`;
+ * `@workit-dev/native-*` in `optionalDependencies` requires exact `<version>`).
+ * The working tree is read on purpose: the release job writes these values in
+ * its own checkout and never commits them, so main keeps its last-synced
+ * version.
  */
-export function releaseVersionProblems(root: string, tag: string): string[] {
+export function releaseVersionProblems(
+  root: string,
+  tag: string,
+  opts: { nativeReleaseDir?: string } = {},
+): string[] {
   const match = RELEASE_TAG.exec(tag);
   if (!match) return [`${tag} is not a ${TAG_PREFIX}<semver> release tag`];
   const version = match[1];
@@ -138,9 +183,23 @@ export function releaseVersionProblems(root: string, tag: string): string[] {
     if (manifest.version !== version)
       problems.push(`${rel} version ${manifest.version} != ${version}`);
     for (const group of [...INSTALLED_GROUPS, "devDependencies"] as const)
-      for (const [name, range] of Object.entries(manifest[group] ?? {}))
-        if (name.startsWith("@workit-dev/") && range !== `^${version}`)
-          problems.push(`${rel} ${group}.${name} is ${range}, not ^${version}`);
+      for (const [name, range] of Object.entries(manifest[group] ?? {})) {
+        if (!name.startsWith("@workit-dev/")) continue;
+        const expected =
+          group === "optionalDependencies" && name.startsWith(NATIVE_PACKAGE_PREFIX)
+            ? version
+            : `^${version}`;
+        if (range !== expected)
+          problems.push(`${rel} ${group}.${name} is ${range}, not ${expected}`);
+      }
+    if (opts.nativeReleaseDir?.trim() && pkg === CLI) {
+      for (const target of NATIVE_TARGET_NAMES) {
+        const name = `${NATIVE_PACKAGE_PREFIX}${target}`;
+        if (manifest.optionalDependencies?.[name] === undefined) {
+          problems.push(`${rel} missing optionalDependencies.${name} (${version})`);
+        }
+      }
+    }
   }
   for (const rel of HOST_PLUGIN_MANIFESTS) {
     const plugin = read(rel) as { version?: string };
@@ -173,6 +232,18 @@ const PLACEHOLDER_VERSION = "0.0.1";
 
 const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 
+function registryPackageBaseTag(root: string, fullNpmName: string, run: Run): string | null {
+  let version: string;
+  try {
+    version = String(run("npm", ["view", fullNpmName, "version"], { cwd: root }) ?? "").trim();
+  } catch {
+    return null;
+  }
+  if (!SEMVER.test(version) || version === PLACEHOLDER_VERSION) return null;
+  const tag = `${TAG_PREFIX}${version}`;
+  return git(root, ["tag", "--list", tag]) === tag ? tag : null;
+}
+
 /**
  * The release tag to diff `pkg` from: the tag of the version the registry
  * serves as `latest`. Null means ship it: the name is not on the registry, it
@@ -181,15 +252,7 @@ const SEMVER = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
  * part-way therefore ships the missed packages next time, whatever changed.
  */
 export function registryBaseTag(root: string, pkg: string, run: Run): string | null {
-  let version: string;
-  try {
-    version = String(run("npm", ["view", npmName(pkg), "version"], { cwd: root }) ?? "").trim();
-  } catch {
-    return null;
-  }
-  if (!SEMVER.test(version) || version === PLACEHOLDER_VERSION) return null;
-  const tag = `${TAG_PREFIX}${version}`;
-  return git(root, ["tag", "--list", tag]) === tag ? tag : null;
+  return registryPackageBaseTag(root, npmName(pkg), run);
 }
 
 /**
@@ -227,10 +290,12 @@ function publishOne(run: Run, cwd: string, pause: (ms: number) => void): "publis
 const VISIBILITY_TIMEOUT_MS = 15 * 60_000;
 const VISIBILITY_INTERVAL_MS = 15_000;
 
+type VisibilityTarget = { label: string; name: string; version: string };
+
 /**
  * Waits until `npm view <name>@<version> version` answers for every package
- * in `pkgs`, polling every `intervalMs` for at most `timeoutMs`. Returns the
- * ones still missing. A finished `npm publish` is not a visible package: npm
+ * in `targets`, polling every `intervalMs` for at most `timeoutMs`. Returns the
+ * labels still missing. A finished `npm publish` is not a visible package: npm
  * prints "Your package is being processed" and served v1.9.1's OpenCode
  * package 7 minutes after it and 4 after the CLI (#792 item 57), so an
  * upgrade in that window installed the CLI with the previous host package.
@@ -238,30 +303,24 @@ const VISIBILITY_INTERVAL_MS = 15_000;
 function waitUntilVisible(
   run: Run,
   root: string,
-  pkgs: readonly string[],
+  targets: readonly VisibilityTarget[],
   pause: (ms: number) => void,
   bound: { timeoutMs?: number; intervalMs?: number } = {},
 ): string[] {
   const timeoutMs = bound.timeoutMs ?? VISIBILITY_TIMEOUT_MS;
   const intervalMs = bound.intervalMs ?? VISIBILITY_INTERVAL_MS;
-  const versionOf = (pkg: string): string =>
-    (
-      JSON.parse(readFileSync(resolve(root, "packages", pkg, "package.json"), "utf8")) as {
-        version: string;
-      }
-    ).version;
-  const specOf = (pkg: string) => `${npmName(pkg)}@${versionOf(pkg)}`;
-  let missing = [...pkgs];
+  const specOf = (target: VisibilityTarget) => `${target.name}@${target.version}`;
+  let missing = [...targets];
   const polls = 1 + Math.floor(timeoutMs / intervalMs);
   for (let poll = 1; missing.length > 0 && poll <= polls; poll++) {
     if (poll > 1) pause(intervalMs);
-    missing = missing.filter((pkg) => !onRegistry(run, root, specOf(pkg), versionOf(pkg)));
+    missing = missing.filter((target) => !onRegistry(run, root, specOf(target), target.version));
     if (missing.length > 0 && poll === 1)
       console.log(
         `waiting up to ${timeoutMs / 60_000} min for the registry to serve ${missing.map(specOf).join(", ")} before the CLI`,
       );
   }
-  return missing;
+  return missing.map((target) => target.label);
 }
 
 /**
@@ -319,6 +378,8 @@ export function publishChanged(opts: {
   registryBaseline?: boolean;
   /** Ship every package whatever changed (PUBLISH_ALL=1 or `--all`). */
   all?: boolean;
+  /** Directory holding the six `native-<target>/<exe>` release artifacts. */
+  nativeReleaseDir?: string;
   run?: Run;
   /** Wait before each publish retry and between visibility polls. Default: a blocking sleep. */
   pause?: (ms: number) => void;
@@ -326,6 +387,10 @@ export function publishChanged(opts: {
   visibility?: { timeoutMs?: number; intervalMs?: number };
 }): { published: string[]; skipped: string[]; tag: string | null } {
   const { root, dryRun = false } = opts;
+  const nativeReleaseDir = opts.nativeReleaseDir?.trim() || "";
+  // Validate every native binary BEFORE staging or publishing anything so a
+  // missing platform artifact fails fast with zero packages published.
+  const nativeBinaries = nativeReleaseDir ? resolveNativeReleaseBinaries(nativeReleaseDir) : [];
   // stdout is captured so `npm view` can be read; stderr (npm's progress and
   // errors) stays on the release log.
   const run =
@@ -350,54 +415,153 @@ export function publishChanged(opts: {
     registryBaseline: opts.registryBaseline === true,
     run,
   });
+  // When WORKIT_NATIVE_RELEASE_DIR is set and registryBaseline is enabled,
+  // check every `@workit-dev/native-<target>` against the registry: if any is
+  // absent, holds the 0.0.1 placeholder, or lags behind the CLI's published
+  // release tag, force `workit-cli` into `changed` so the initial native
+  // launch or partial-failure recovery ships the CLI and all six native
+  // packages together.
+  if (nativeBinaries.length > 0 && opts.registryBaseline === true && !changed.has(CLI)) {
+    const cliBase = baseOf.get(CLI) ?? null;
+    const needsNativeRecovery = NATIVE_TARGET_NAMES.some((target) => {
+      const nativeBase = registryPackageBaseTag(root, `${NATIVE_PACKAGE_PREFIX}${target}`, run);
+      return nativeBase === null || (cliBase !== null && nativeBase !== cliBase);
+    });
+    if (needsNativeRecovery) {
+      changed.add(CLI);
+      const queue = [CLI];
+      for (let pkg = queue.pop(); pkg !== undefined; pkg = queue.pop())
+        for (const dep of internalDependencies(root, pkg))
+          if (!changed.has(dep)) {
+            changed.add(dep);
+            queue.push(dep);
+          }
+    }
+  }
   const published: string[] = [];
+  const visibilityTargets: VisibilityTarget[] = [];
   const skipped: string[] = [];
   const failed: Array<{ pkg: string; error: string }> = [];
-  // Every changed package is attempted even after a failure: one package that
-  // cannot publish (e.g. a new npm name with no trusted publisher yet) must
-  // not leave the others unreleased. Failures throw at the end.
-  // The exception is a package that installs a failed one: its ^<version>
-  // range would not resolve (ETARGET), so it is held back as failed too.
-  for (const pkg of publishOrder(root)) {
-    if (!changed.has(pkg)) {
-      skipped.push(pkg);
-      console.log(`skip ${pkg} (no payload change since ${baseOf.get(pkg) ?? tag})`);
-      continue;
-    }
-    // The CLI installs every host package @latest: any failure before it holds it back.
-    const blockedBy =
-      pkg === CLI
-        ? failed.map((f) => f.pkg)
-        : internalDependencies(root, pkg).filter((dep) => failed.some((f) => f.pkg === dep));
-    if (blockedBy.length > 0) {
-      const error = `not published: ${pkg === CLI ? "the host package" : "its dependency"} ${blockedBy.join(", ")} failed to publish`;
-      failed.push({ pkg, error });
-      console.log(`publish failed ${pkg}: ${error}`);
-      continue;
-    }
-    if (pkg === CLI && !dryRun) {
-      const missing = waitUntilVisible(run, root, published, pause, opts.visibility);
-      if (missing.length > 0)
-        console.log(
-          `::warning::the registry does not serve ${missing.join(", ")} yet; publishing the CLI anyway, so an upgrade before they appear installs their previous release`,
+  let nativeStageRoot: string | null = null;
+  try {
+    // Gate `@workit-dev/native-*` publishing on `changed.has(CLI)`: non-CLI
+    // releases never publish orphan native packages, while every CLI release
+    // publishes all six `@workit-dev/native-<target>@<version>` packages
+    // BEFORE `@workit-dev/cli` (and ahead of workspace packages so npm gets
+    // extra indexing time before the CLI visibility wait).
+    if (nativeBinaries.length > 0 && !changed.has(CLI)) {
+      const since = baseOf.get(CLI) ?? tag;
+      for (const { target } of nativeBinaries) {
+        const nativeName = `${NATIVE_PACKAGE_PREFIX}${target}`;
+        skipped.push(nativeName);
+        console.log(`skip ${nativeName} (workit-cli unchanged since ${since})`);
+      }
+    } else if (nativeBinaries.length > 0) {
+      const coreManifest = JSON.parse(
+        readFileSync(resolve(root, "packages", "workit-core", "package.json"), "utf8"),
+      ) as { version?: string };
+      if (!coreManifest.version || typeof coreManifest.version !== "string") {
+        throw new Error(
+          `workit-core version missing in ${resolve(root, "packages", "workit-core", "package.json")}`,
         );
+      }
+      const releaseVersion = coreManifest.version;
+      nativeStageRoot = mkdtempSync(resolve(os.tmpdir(), "workit-native-publish-"));
+      const stagedPackages = nativeBinaries.map(({ target, binary }) =>
+        stageNativePackage({
+          target,
+          binary,
+          version: releaseVersion,
+          outDir: nativeStageRoot as string,
+        }),
+      );
+      for (const staged of stagedPackages) {
+        let outcome: "published" | "present" = "published";
+        try {
+          if (!dryRun) outcome = publishOne(run, staged.stageDir, pause);
+        } catch (e) {
+          const error = message(e);
+          failed.push({ pkg: staged.name, error });
+          console.log(`publish failed ${staged.name}: ${error}`);
+          continue;
+        }
+        published.push(staged.name);
+        visibilityTargets.push({
+          label: staged.name,
+          name: staged.name,
+          version: staged.manifest.version,
+        });
+        console.log(
+          outcome === "present"
+            ? `published ${staged.name} @ ${staged.stageDir} (already on the registry)`
+            : `published ${staged.name} @ ${staged.stageDir}`,
+        );
+      }
     }
-    const cwd = resolve(root, "packages", pkg);
-    let outcome: "published" | "present" = "published";
-    try {
-      if (!dryRun) outcome = publishOne(run, cwd, pause);
-    } catch (e) {
-      const error = message(e);
-      failed.push({ pkg, error });
-      console.log(`publish failed ${pkg}: ${error}`);
-      continue;
+    // Every changed package is attempted even after a failure: one package that
+    // cannot publish (e.g. a new npm name with no trusted publisher yet) must
+    // not leave the others unreleased. Failures throw at the end.
+    // The exception is a package that installs a failed one: its ^<version>
+    // range would not resolve (ETARGET), so it is held back as failed too.
+    for (const pkg of publishOrder(root)) {
+      if (!changed.has(pkg)) {
+        skipped.push(pkg);
+        console.log(`skip ${pkg} (no payload change since ${baseOf.get(pkg) ?? tag})`);
+        continue;
+      }
+      // The CLI installs every host package @latest (and optional native packages
+      // at exact version): any failure before it holds it back.
+      const blockedBy =
+        pkg === CLI
+          ? failed.map((f) => f.pkg)
+          : internalDependencies(root, pkg).filter((dep) => failed.some((f) => f.pkg === dep));
+      if (blockedBy.length > 0) {
+        const hasNative = blockedBy.some((name) => name.startsWith(NATIVE_PACKAGE_PREFIX));
+        const allNative =
+          hasNative && blockedBy.every((name) => name.startsWith(NATIVE_PACKAGE_PREFIX));
+        const blockerKind =
+          pkg !== CLI
+            ? "its dependency"
+            : allNative
+              ? "the native package"
+              : hasNative
+                ? "the dependency"
+                : "the host package";
+        const error = `not published: ${blockerKind} ${blockedBy.join(", ")} failed to publish`;
+        failed.push({ pkg, error });
+        console.log(`publish failed ${pkg}: ${error}`);
+        continue;
+      }
+      if (pkg === CLI && !dryRun) {
+        const missing = waitUntilVisible(run, root, visibilityTargets, pause, opts.visibility);
+        if (missing.length > 0)
+          console.log(
+            `::warning::the registry does not serve ${missing.join(", ")} yet; publishing the CLI anyway, so an upgrade before they appear installs their previous release`,
+          );
+      }
+      const cwd = resolve(root, "packages", pkg);
+      let outcome: "published" | "present" = "published";
+      try {
+        if (!dryRun) outcome = publishOne(run, cwd, pause);
+      } catch (e) {
+        const error = message(e);
+        failed.push({ pkg, error });
+        console.log(`publish failed ${pkg}: ${error}`);
+        continue;
+      }
+      published.push(pkg);
+      const manifestVersion = (
+        JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8")) as { version: string }
+      ).version;
+      visibilityTargets.push({ label: pkg, name: npmName(pkg), version: manifestVersion });
+      console.log(
+        outcome === "present"
+          ? `published ${pkg} @ ${cwd} (already on the registry)`
+          : `published ${pkg} @ ${cwd}`,
+      );
     }
-    published.push(pkg);
-    console.log(
-      outcome === "present"
-        ? `published ${pkg} @ ${cwd} (already on the registry)`
-        : `published ${pkg} @ ${cwd}`,
-    );
+  } finally {
+    if (nativeStageRoot) rmSync(nativeStageRoot, { recursive: true, force: true });
   }
   if (failed.length > 0) {
     const summary = `publish failed for ${failed.length} package(s): ${failed.map((f) => f.pkg).join(", ")}; published: ${published.join(", ") || "none"}. Trusted publishing cannot create a package: publish a new @workit-dev name once by hand, then add its trusted publisher (docs/agents/release.md).`;
@@ -420,12 +584,20 @@ export function publishChanged(opts: {
 export function cliOptions(
   argv: readonly string[],
   env: Record<string, string | undefined>,
-): { fromTag: string; all: boolean; dryRun: boolean; registryBaseline: true } {
+): {
+  fromTag: string;
+  all: boolean;
+  dryRun: boolean;
+  registryBaseline: true;
+  nativeReleaseDir?: string;
+} {
+  const nativeReleaseDir = env.WORKIT_NATIVE_RELEASE_DIR?.trim();
   return {
     fromTag: argv.find((arg) => !arg.startsWith("--")) ?? "",
     all: argv.includes("--all") || env.PUBLISH_ALL === "1",
     dryRun: env.PUBLISH_DRY_RUN === "1",
     registryBaseline: true,
+    ...(nativeReleaseDir ? { nativeReleaseDir } : {}),
   };
 }
 
@@ -445,7 +617,9 @@ if (import.meta.main) {
       );
     console.log(`dry run: no ${TAG_GLOB} release tag on HEAD, version check skipped`);
   } else {
-    const problems = releaseVersionProblems(root, releaseTag);
+    const problems = releaseVersionProblems(root, releaseTag, {
+      nativeReleaseDir: options.nativeReleaseDir,
+    });
     if (problems.length > 0)
       throw new Error(`release ${releaseTag} manifests disagree:\n  ${problems.join("\n  ")}`);
     console.log(`every published manifest carries ${releaseTag}`);

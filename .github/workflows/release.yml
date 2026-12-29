@@ -22,7 +22,83 @@ permissions: {}
 # checkout only, and main gets that split from the PR of
 # `bun run after-release`, which the job summary names.
 jobs:
+  native:
+    name: native ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: darwin-arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { name: darwin-x64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { name: win32-x64, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: win32-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      NAME: ${{ matrix.name }}
+      TARGET: ${{ matrix.target }}
+      # Both Linux targets: SQLite's C code must meet musl's headers.
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Reads rust-toolchain.toml.
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Install the musl C compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
+
+      - name: Build the release binary
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --target "$TARGET" -p workit-native
+          exe=workit-native
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=workit-native.exe; fi
+          mkdir -p dist
+          cp "target/$TARGET/release/$exe" dist/
+          echo "BINARY=dist/$exe" >> "$GITHUB_ENV"
+
+      - name: Upload native binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.name }}
+          path: ${{ env.BINARY }}
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Build wk-wasm
+        if: matrix.name == 'linux-x64'
+        run: |
+          set -euo pipefail
+          rustup target add wasm32-unknown-unknown
+          cargo rustc --locked --release --target wasm32-unknown-unknown -p wk-wasm --crate-type cdylib
+
+      - name: Upload wk-wasm
+        if: matrix.name == 'linux-x64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-wk-wasm
+          path: target/wasm32-unknown-unknown/release/wk_wasm.wasm
+          if-no-files-found: error
+          retention-days: 1
+
   release:
+    needs: [native]
     runs-on: ubuntu-latest
     # Two quick merges must not race on tags.
     concurrency:
@@ -37,6 +113,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Download native release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: .native-release
+          merge-multiple: false
 
       - uses: actions/setup-node@v7
         with:
@@ -70,17 +153,25 @@ jobs:
       # must be built here — before the gate and before any publish path runs.
       - name: Build adapters
         run: bun run build
+        env:
+          WORKIT_NATIVE_RELEASE_DIR: ${{ github.workspace }}/.native-release
+          WORKIT_WASM_SOURCE: ${{ github.workspace }}/.native-release/native-wk-wasm/wk_wasm.wasm
 
       # AR-01/CA-33: the pack-only candidate gate (no registry, tag, or
       # marketplace op) must pass before semantic-release can publish.
       - name: Verify release candidate
         run: bun run verify:release-candidate
+        env:
+          WORKIT_NATIVE_RELEASE_DIR: ${{ github.workspace }}/.native-release
+          WORKIT_WASM_SOURCE: ${{ github.workspace }}/.native-release/native-wk-wasm/wk_wasm.wasm
 
       # semantic-release is the pinned devDependency from bun.lock, not a
       # version resolved from the registry at run time.
       - name: Release
         run: bun run release
         env:
+          WORKIT_NATIVE_RELEASE_DIR: ${{ github.workspace }}/.native-release
+          WORKIT_WASM_SOURCE: ${{ github.workspace }}/.native-release/native-wk-wasm/wk_wasm.wasm
           # npm publish (publish-changed-packages.ts) authenticates through
           # the job's OIDC token (trusted publishing) and attaches a
           # provenance attestation. Nothing here sets an npm token, and the

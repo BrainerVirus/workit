@@ -35,11 +35,27 @@ const MCP = ["packages/workit-mcp/src/", "packages/workit-mcp/package.json"];
 // The bundled CLI inlines its sources, package.json (`workit --version`) and
 // its third-party dependencies.
 const CLI = ["packages/workit-cli/src/", "packages/workit-cli/package.json"];
+// Shared Rust workspace inputs compiled into both workit-native (shipped via
+// @workit-dev/cli's release optionalDependencies) and wk-wasm (bundled into
+// @workit-dev/opencode's assets/wk_wasm.wasm).
+const RUST_SHARED = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  ".cargo/",
+  "crates/wk-core/",
+] as const;
 export const BUNDLED_SOURCES: Partial<Record<ReleasePackage, readonly string[]>> = {
   "workit-mcp": [CORE],
-  "workit-cli": [CORE],
-  // The plugin inlines the canonical Claude Code agent bodies (src/v2/agents.ts).
-  "workit-opencode": [CORE, "packages/workit-claude-code/agents/"],
+  "workit-cli": [CORE, ...RUST_SHARED, "crates/wk-store/", "crates/workit-native/"],
+  // The plugin inlines the canonical Claude Code agent bodies (src/v2/agents.ts)
+  // and bundles assets/wk_wasm.wasm compiled from wk-wasm.
+  "workit-opencode": [
+    CORE,
+    "packages/workit-claude-code/agents/",
+    ...RUST_SHARED,
+    "crates/wk-wasm/",
+  ],
   "workit-codex": [CORE, ...MCP],
   "workit-antigravity": [CORE, ...MCP],
   "workit-claude-code": [CORE, ...CLI],
@@ -168,6 +184,9 @@ const commitsSince = (
   }));
 };
 
+const matchesPayloadPath = (file: string, prefix: string): boolean =>
+  prefix.endsWith("/") ? file.startsWith(prefix) : file === prefix;
+
 export function analyzeReleaseScope(root = process.cwd()): {
   level: Level | null;
   productPkgs: string[];
@@ -184,7 +203,7 @@ export function analyzeReleaseScope(root = process.cwd()): {
     const subject = (message.split("\n")[0] ?? "").trim();
     if (RELEASE_SYNC.test(subject)) continue;
     const touched = files.filter((f) =>
-      RELEASE_PACKAGES.some((p) => payloadPaths(p).some((prefix) => f.startsWith(prefix))),
+      RELEASE_PACKAGES.some((p) => payloadPaths(p).some((prefix) => matchesPayloadPath(f, prefix))),
     );
     // A lockfile edit counts only for packages whose inlined deps moved.
     const relocked = files.includes(LOCKFILE) ? lockChangedPackages(root, `${hash}^`, hash) : [];
@@ -195,7 +214,7 @@ export function analyzeReleaseScope(root = process.cwd()): {
     for (const pkg of RELEASE_PACKAGES)
       if (
         relocked.includes(pkg) ||
-        touched.some((f) => payloadPaths(pkg).some((prefix) => f.startsWith(prefix)))
+        touched.some((f) => payloadPaths(pkg).some((prefix) => matchesPayloadPath(f, prefix)))
       )
         pkgs.add(pkg);
   }

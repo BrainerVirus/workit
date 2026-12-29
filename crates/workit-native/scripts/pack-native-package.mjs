@@ -62,7 +62,7 @@ export function stageNativePackage({ target, binary, version, outDir }) {
     license: "MIT",
     repository: {
       type: "git",
-      url: "https://github.com/BrainerVirus/workit.git",
+      url: "git+https://github.com/BrainerVirus/workit.git",
       directory: "crates/workit-native",
     },
     os: [spec.os],
