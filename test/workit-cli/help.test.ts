@@ -77,6 +77,7 @@ const PARSERS: Record<string, string[]> = {
   fanout: ["verbs/fanout.ts"],
   ledger: ["verbs/ledger.ts"],
   "test-audit": ["verbs/test-audit.ts"],
+  "test-affected": ["verbs/test-affected.ts"],
   deslop: ["verbs/deslop.ts"],
   machine: ["verbs/machine.ts"],
   knowledge: ["verbs/knowledge.ts"],

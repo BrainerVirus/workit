@@ -1316,3 +1316,6 @@ Queue order, stuck holders, exit codes, `workit lock status` and every
 `resources` field with its default and what a repo may change are in
 [the heavy-check lease](checks.md#the-heavy-check-lease); the weighted
 budget's keys are under [heavy-check budget](#heavy-check-budget) above.
+To speed up the inner test loop in Vitest, Jest or Bun repositories, configure
+`"test-affected": ["workit", "test-affected"]` in `.workit/checks.json`
+([affected tests](checks.md#affected-tests-for-user-repositories)).

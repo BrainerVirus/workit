@@ -1267,6 +1267,24 @@ export const VERBS: readonly VerbEntry[] = [
       "Flag tautological and low-value tests with a suggested independent oracle; --mutate checks changed lines with diff-scoped mutation",
     load: () => import("./test-audit"),
   },
+  {
+    name: "test-affected",
+    group: "delivery",
+    usage:
+      "workit test-affected [--base <ref>] [--runner auto|vitest|jest|bun] [--dry-run] [-- <runner args…>]",
+    summary:
+      "Run only the tests affected by changed modules (Vitest, Jest, Bun); falls back to the full suite and says why when a change cannot be mapped",
+    examples: [
+      "workit test-affected",
+      "workit test-affected --base origin/main --dry-run",
+      "workit test-affected --runner vitest",
+    ],
+    notes: [
+      'Configure `"test-affected": ["workit", "test-affected"]` in `.workit/checks.json` to run it as `workit check test-affected`.',
+      "Unmappable changes (package.json, lockfiles, tsconfig, test configs, .env files, shared setup/mocks, deleted source modules, non-code assets, or an unsupported runner) run the full test suite and print why. The full `test` check remains the evidence verdicts require.",
+    ],
+    load: () => import("./test-affected"),
+  },
   withSubcommands(
     {
       name: "deslop",
