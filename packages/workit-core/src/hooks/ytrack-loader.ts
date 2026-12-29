@@ -26,9 +26,12 @@ type YtrackGateFn = (
 
 const RELOCATES = /(?<![$\w])YTRACK_CONFIG_DIR\b/;
 
+/** Whether `command` names `YTRACK_CONFIG_DIR` (config relocation). */
+export const relocatesYtrackConfig = (command: string): boolean => RELOCATES.test(command);
+
 /** Cheap pre-check: could `command` invoke `ytrack` or relocate its config? */
 export const mayTouchYtrack = (command: string): boolean =>
-  namesYtrack(command) || RELOCATES.test(command);
+  namesYtrack(command) || relocatesYtrackConfig(command);
 
 const hasWorkspaceYouTrack = (cwd: string, dir: string): boolean => {
   try {
