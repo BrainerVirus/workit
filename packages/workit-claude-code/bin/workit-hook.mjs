@@ -247,12 +247,25 @@ if (nativeAnswer === null && process.env.WORKIT_NATIVE_HOOK === "1") {
       env: { ...process.env, PATH: process.env.PATH ?? "", WORKIT_PLUGIN_ROOT: root },
     });
     if (!run.error && !run.signal && run.status === 0) {
-      try {
-        const trimmed = (run.stdout ?? "").trim();
-        JSON.parse(trimmed);
-        nativeAnswer = `${trimmed}\n`;
-      } catch {
-        recordFailure("native_fallback", "workit-native returned invalid JSON on exit 0");
+      const trimmed = (run.stdout ?? "").trim();
+      let silentCompact = false;
+      if (trimmed === "") {
+        try {
+          const eventName = JSON.parse(payload)?.hook_event_name;
+          silentCompact = eventName === "PreCompact" || eventName === "PostCompact";
+        } catch {
+          //
+        }
+      }
+      if (silentCompact) {
+        nativeAnswer = "";
+      } else {
+        try {
+          JSON.parse(trimmed);
+          nativeAnswer = `${trimmed}\n`;
+        } catch {
+          recordFailure("native_fallback", "workit-native returned invalid JSON on exit 0");
+        }
       }
     } else if (run.error || run.signal || run.status !== 4) {
       recordFailure(

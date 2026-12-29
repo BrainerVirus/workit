@@ -366,6 +366,16 @@ export const runNativeHookFastPath = (
   }
   if (run.status === 0) {
     const out = (run.stdout ?? "").trim();
+    if (out === "" && host === "claude-code") {
+      try {
+        const parsed = JSON.parse(payload) as { hook_event_name?: unknown };
+        if (parsed.hook_event_name === "PreCompact" || parsed.hook_event_name === "PostCompact") {
+          return { handled: true, stdout: "", exitCode: 0 };
+        }
+      } catch {
+        //
+      }
+    }
     try {
       JSON.parse(out);
       return { handled: true, stdout: `${out}\n`, exitCode: 0 };

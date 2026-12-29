@@ -19,6 +19,7 @@ use wk_core::store_dir::{self, Platform};
 use wk_store::account_home::account_home;
 
 const AGENT_STAMP_TTL: Duration = Duration::from_secs(120);
+const AUTO_GC_INTERVAL_MS: u128 = 10 * 60_000;
 const MAX_SYMLINK_HOPS: usize = 40;
 const MAX_REACH_WORDS: usize = 64;
 
@@ -909,14 +910,219 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     )
 }
 
+/// Whether a pending auto-gc one-line notice waits in `<state>/gc/pending-notice.json`.
+pub fn auto_gc_notice_pending(state_dir: &Path) -> bool {
+    state_dir.join("gc").join("pending-notice.json").exists()
+}
+
+/// Whether `workit gc --auto` is due (`WORKIT_AUTO_GC != "0"` and neither
+/// `auto.stamp` nor `auto-trigger.stamp` is younger than 10 minutes).
+pub fn auto_gc_due(state_dir: &Path) -> bool {
+    if env::var("WORKIT_AUTO_GC").ok().as_deref() == Some("0") {
+        return false;
+    }
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let gc_dir = state_dir.join("gc");
+    for name in ["auto.stamp", "auto-trigger.stamp"] {
+        if let Ok(text) = fs::read_to_string(gc_dir.join(name))
+            && let Ok(last) = text.trim().parse::<u128>()
+            && last <= now_ms
+            && now_ms.saturating_sub(last) < AUTO_GC_INTERVAL_MS
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `away.json` is active or a session-specific `.away` file exists
+/// (meaning `awayNote`, `awayShown`, or the "user is back" line may fire).
+pub fn away_pending(
+    state_dir: &Path,
+    cwd: Option<&Path>,
+    host_name: &str,
+    session: Option<&str>,
+    agent_id: Option<&str>,
+) -> bool {
+    if state_dir.join("away.json").exists() {
+        return true;
+    }
+    let (Some(cwd), Some(ses)) = (cwd, session.filter(|s| !s.is_empty())) else {
+        return false;
+    };
+    let Some(store) = git_store_dir(cwd) else {
+        return false;
+    };
+    let key_input = format!("{host_name}\0{ses}\0{}", agent_id.unwrap_or(""));
+    let digest = sha256::hex(key_input.as_bytes());
+    let Some(key) = digest.get(..32) else {
+        return true;
+    };
+    store
+        .join("hooks")
+        .join(format!("skills-{key}.json.away"))
+        .exists()
+}
+
+/// Whether `<state>/approvals/inline` has any pending inline approval ticket files.
+pub fn has_pending_inline_asks(state_dir: &Path) -> bool {
+    let dir = state_dir.join("approvals").join("inline");
+    match fs::read_dir(&dir) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(err) if err.kind() == ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
+/// Whether a pending compaction mark awaits `PostCompact` in `<store>/hooks/skills-<hash>.json.compact`.
+/// Fails conservatively (`true`) on unexpected I/O errors.
+pub fn has_compact_mark(cwd: &Path, host_name: &str, session: Option<&str>) -> bool {
+    let Some(ses) = session.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(store) = git_store_dir(cwd) else {
+        return false;
+    };
+    let key_input = format!("{host_name}\0{ses}");
+    let digest = sha256::hex(key_input.as_bytes());
+    let Some(key) = digest.get(..32) else {
+        return true;
+    };
+    let file = store
+        .join("hooks")
+        .join(format!("skills-{key}.json.compact"));
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(err) if err.kind() == ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v.get("mark").and_then(Value::as_str).map(|s| !s.is_empty()))
+        .unwrap_or(false)
+}
+
+/// Whether any subagent activity stamp (`a-*`) exists under `<state>/procs/idle/sessions/<lead>/`.
+pub fn has_helper_agents_at_work(state_dir: &Path, session: Option<&str>) -> bool {
+    let Some(ses) = session.filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(dir) = activity_file(state_dir, ses, None)
+        .parent()
+        .map(Path::to_path_buf)
+    else {
+        return false;
+    };
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("a-"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// `<lead session>:<agent id>`, matching `handle.ts` `subagentSession`.
+pub fn subagent_session_id(session: &str, agent_id: &str) -> String {
+    let combined = if session.is_empty() {
+        agent_id.to_owned()
+    } else {
+        format!("{session}:{agent_id}")
+    };
+    session_safe(&combined).chars().take(128).collect()
+}
+
+fn session_safe(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '@' | '/' | '+' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// Marks every `<state>/live-sessions/*.json` marker owned by `session` as ended (`endedAt`),
+/// matching `core/live-session.ts` `endLiveSession`. Never throws or alters other sessions.
+pub fn end_live_session(state_dir: &Path, session: &str) {
+    let trimmed = session.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let safe = session_safe(trimmed);
+    let dir = state_dir.join("live-sessions");
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    let ended_at = utc_iso_now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(mut val) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(obj) = val.as_object_mut() else {
+            continue;
+        };
+        if obj.get("session").and_then(Value::as_str) != Some(safe.as_str()) {
+            continue;
+        }
+        if obj
+            .get("endedAt")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
+        {
+            continue;
+        }
+        obj.insert("endedAt".to_owned(), Value::String(ended_at.clone()));
+        let mut temp_os = path.as_os_str().to_os_string();
+        temp_os.push(format!(".{}.tmp", std::process::id()));
+        let temp = PathBuf::from(temp_os);
+        if fs::write(&temp, val.to_string()).is_ok() {
+            let _ = fs::rename(&temp, &path);
+        }
+        let _ = fs::remove_file(&temp);
+    }
+}
+
+pub fn stamp_lead_idle(state_dir: &Path, session_id: &str) {
+    let now_ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let path = activity_file(state_dir, session_id, None);
+    write_stamp_file(&path, &format!("idle - whole {now_ms}\n"));
+}
+
 pub fn settle_judge(cwd: &Path, session_id: &str, agent_id: &str) {
+    settle_judge_for_host(cwd, "claude_code", session_id, agent_id);
+}
+
+pub fn settle_judge_for_host(cwd: &Path, host_name: &str, session_id: &str, agent_id: &str) {
     let Ok(real_cwd) = fs::canonicalize(cwd) else {
         return;
     };
     let Some(store) = git_store_dir(&real_cwd) else {
         return;
     };
-    let key_input = format!("claude_code\0{session_id}");
+    let key_input = format!("{host_name}\0{session_id}");
     let key_hex = sha256::hex(key_input.as_bytes());
     let Some(key) = key_hex.get(..32) else {
         return;

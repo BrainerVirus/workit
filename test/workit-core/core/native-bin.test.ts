@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -284,6 +285,46 @@ test("G disabled, missing, broken, fast-allow, and needs-runtime cases, W runNat
     });
     expect(crashed).toMatchObject({ handled: false, reason: "broken" });
     expect(JSON.parse(readFileSync(fallbackFile, "utf8")).count).toBe(2);
+
+    const silentCompact = runNativeHookFastPath(
+      "claude-code",
+      '{"hook_event_name":"PreCompact","session_id":"s1"}',
+      {
+        env: {
+          [NATIVE_HOOK_ENV]: "1",
+          [NATIVE_BIN_ENV]: fakeBin,
+          WORKIT_STATE_DIR: state,
+        },
+        spawn: () => ({
+          status: 0,
+          signal: null,
+          stdout: "",
+          stderr: "",
+          error: undefined,
+        }),
+      },
+    );
+    expect(silentCompact).toEqual({ handled: true, stdout: "", exitCode: 0 });
+
+    const emptyNonCompact = runNativeHookFastPath(
+      "claude-code",
+      '{"hook_event_name":"PreToolUse","session_id":"s1"}',
+      {
+        env: {
+          [NATIVE_HOOK_ENV]: "1",
+          [NATIVE_BIN_ENV]: fakeBin,
+          WORKIT_STATE_DIR: state,
+        },
+        spawn: () => ({
+          status: 0,
+          signal: null,
+          stdout: "",
+          stderr: "",
+          error: undefined,
+        }),
+      },
+    );
+    expect(emptyNonCompact).toMatchObject({ handled: false, reason: "broken" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -306,3 +347,48 @@ test("G a missing or non-version binary, W probeNativeBinary runs, T it reports 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "G Claude Code workit-hook.mjs under WORKIT_NATIVE_HOOK=1, W workit-native exits 0 with empty stdout on PreCompact/PostCompact, T launcher exits 0 silently with zero native_fallback records",
+  () => {
+    const dir = makeTempDir("claude-compact-launcher");
+    try {
+      const state = path.join(dir, "state");
+      const config = path.join(dir, "config");
+      const stub = path.join(dir, "workit-native");
+      mkdirSync(state, { recursive: true });
+      mkdirSync(config, { recursive: true });
+      writeFileSync(stub, "#!/bin/sh\ncat >/dev/null\nexit 0\n");
+      chmodSync(stub, 0o755);
+
+      const launcher = path.resolve(
+        import.meta.dir,
+        "../../../packages/workit-claude-code/bin/workit-hook.mjs",
+      );
+      for (const eventName of ["PreCompact", "PostCompact"] as const) {
+        const res = spawnSync("node", [launcher], {
+          input: JSON.stringify({
+            hook_event_name: eventName,
+            session_id: "s-compact",
+            cwd: dir,
+          }),
+          encoding: "utf8",
+          timeout: 15_000,
+          env: {
+            ...process.env,
+            PATH: process.env.PATH ?? "",
+            WORKIT_NATIVE_HOOK: "1",
+            WORKIT_NATIVE_BIN: stub,
+            WORKIT_STATE_DIR: state,
+            WORKIT_CONFIG_DIR: config,
+          },
+        });
+        expect(res.status, eventName).toBe(0);
+        expect(res.stdout, eventName).toBe("");
+      }
+      expect(readNativeFallbacks(process.env, state)).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
