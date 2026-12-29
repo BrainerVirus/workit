@@ -23,6 +23,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   constants as fsConstants,
   existsSync,
   lstatSync,
@@ -143,6 +144,19 @@ import {
   type BackupFileState,
 } from "@workit-dev/core/src/git/unstaged-backups";
 import { readHookRuns, type HookRun } from "@workit-dev/core/src/hooks/hook-runs";
+import {
+  NATIVE_BIN_ENV,
+  NATIVE_HOOK_ENV,
+  nativePlatformPackage,
+  probeNativeBinary,
+  readNativeFallbacks,
+  resolveNativeBinary,
+} from "@workit-dev/core/src/core/native-bin";
+import {
+  NATIVE_STORE_ENV,
+  nativeStoreDoctor,
+  storeDir as workitStoreDir,
+} from "@workit-dev/core/src/core/native-store";
 import { issueTrackerOf } from "@workit-dev/core/src/core/vcs-config";
 import {
   YTRACK_INSTALL,
@@ -264,6 +278,7 @@ type DoctorCheckId =
   | "claude_permissions"
   | "codex_permissions"
   | "native_deny"
+  | "native_runtime"
   | "git_answers"
   | "unstaged_backups";
 
@@ -3968,7 +3983,7 @@ const HOOK_RUN_BASELINE = ["SessionStart", "PreToolUse"];
  * look the same, but the row at least shows what did run.
  */
 const checkHookRuns = (res: Resolved): DoctorCheck => {
-  const all = readHookRuns(res.hookStateDir);
+  const all = readHookRuns(res.hookStateDir).filter((run) => run.event !== "native_fallback");
   const runs = all.filter((run) => run.failure === undefined);
   const lastAt = (rows: HookRun[]) => Math.max(...rows.map((row) => Date.parse(row.at)), 0);
   // A host whose newest record is a failure is off now (the launchers fail open).
@@ -4049,9 +4064,155 @@ const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
   };
 };
 
+const nearestExistingDir = (dir: string): string | null => {
+  let current = path.resolve(dir);
+  while (true) {
+    if (existsSync(current)) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+};
+
+const isDirWritable = (dir: string): boolean => {
+  const existing = nearestExistingDir(dir);
+  if (!existing) return false;
+  try {
+    accessSync(existing, fsConstants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Native Rust runtime (`workit-native`, #1253/#1254): binary discovery,
+ * `--version` health probe, `store doctor` status, central `storeDir`
+ * sandbox writability prep, and recorded native-to-JS hook fallback telemetry.
+ * Stays informational (never fails `workit doctor`) when no binary is installed
+ * and opt-in flags are off.
+ */
+const checkNativeRuntime = (res: Resolved): DoctorCheck => {
+  const nativeEnv: NodeJS.ProcessEnv = {
+    ...res.env,
+    HOME: res.home,
+    PATH: res.env.PATH ?? "",
+  };
+  const fallbacks = readNativeFallbacks(nativeEnv, res.stateDir);
+  const hookOptIn = nativeEnv[NATIVE_HOOK_ENV] === "1";
+  const storeOptIn = nativeEnv[NATIVE_STORE_ENV] === "1";
+  const targetStoreDir = workitStoreDir(nativeEnv, res.platform);
+  const pkg = nativePlatformPackage(res.platform, process.arch);
+  const resolved = resolveNativeBinary({
+    env: nativeEnv,
+    platform: res.platform,
+    checkoutRoot: res.dev,
+  });
+  const fallbackSummary = fallbacks
+    .map((f) => `${f.host}: ${f.count} fallback${f.count === 1 ? "" : "s"} (${f.failure})`)
+    .join("; ");
+
+  if (!resolved) {
+    if (fallbacks.length > 0) {
+      return {
+        id: "native_runtime",
+        status: "warn",
+        detail: `workit-native not installed; native hook fallbacks recorded (${fallbackSummary}); storeDir ${targetStoreDir}`,
+        fix: `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}, or unset ${NATIVE_HOOK_ENV}`,
+      };
+    }
+    if (hookOptIn || storeOptIn) {
+      const flags = [
+        hookOptIn ? `${NATIVE_HOOK_ENV}=1` : "",
+        storeOptIn ? `${NATIVE_STORE_ENV}=1` : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const writableNote = isDirWritable(targetStoreDir)
+        ? `storeDir ${targetStoreDir} writable`
+        : `storeDir ${targetStoreDir} not writable (grant sandbox write access)`;
+      return {
+        id: "native_runtime",
+        status: "warn",
+        detail: `workit-native not found while ${flags} is set (${writableNote})`,
+        fix: `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}, or unset ${flags}`,
+      };
+    }
+    const writable = isDirWritable(targetStoreDir);
+    return {
+      id: "native_runtime",
+      status: "info",
+      detail: writable
+        ? `workit-native not installed (optional; JS runtime active; storeDir ${targetStoreDir} writable)`
+        : `workit-native not installed (optional; JS runtime active); storeDir ${targetStoreDir} is not writable in this sandbox (sandbox write grant needed for native store)`,
+    };
+  }
+
+  const probe = probeNativeBinary(resolved.path, { env: nativeEnv });
+  if (!probe.ok) {
+    return {
+      id: "native_runtime",
+      status: "warn",
+      detail: `workit-native (${resolved.source}: ${resolved.path}) failed probe: ${probe.reason}${fallbackSummary ? `; fallbacks: ${fallbackSummary}` : ""}`,
+      fix: `Reinstall ${pkg ?? "workit-native"} or unset ${NATIVE_BIN_ENV}`,
+    };
+  }
+
+  const storeCheck = nativeStoreDoctor({
+    env: nativeEnv,
+    platform: res.platform,
+    binaryPath: resolved.path,
+    binarySource: resolved.source,
+  });
+  let storeState: string;
+  let storeProblem: string | null = null;
+  if (storeCheck.ok) {
+    storeState = storeCheck.data.state;
+  } else if (storeCheck.code === "failed" && storeCheck.data) {
+    storeState = storeCheck.data.state;
+    storeProblem = storeCheck.data.problems[0]?.message ?? storeCheck.error;
+  } else {
+    storeState = "error";
+    storeProblem = storeCheck.error;
+  }
+
+  const fallbackSuffix = fallbackSummary ? `; fallbacks: ${fallbackSummary}` : "";
+
+  if (storeState === "read-only") {
+    return {
+      id: "native_runtime",
+      status: storeOptIn ? "fail" : "warn",
+      detail: `${probe.version} (${resolved.source}); store read-only at ${targetStoreDir} (${storeProblem ?? "not writable"}) — grant sandbox write access to storeDir${fallbackSuffix}`,
+      fix: `Grant write access to ${targetStoreDir} in your host sandbox or set WORKIT_STORE_DIR to a writable local directory`,
+    };
+  }
+  if (storeState !== "healthy" && storeState !== "missing") {
+    return {
+      id: "native_runtime",
+      status: storeOptIn ? "fail" : "warn",
+      detail: `${probe.version} (${resolved.source}); store ${storeState} (${storeProblem ?? "problem"})${fallbackSuffix}`,
+      fix: `Run \`workit-native store doctor\` to inspect ${targetStoreDir}`,
+    };
+  }
+  if (fallbacks.length > 0) {
+    return {
+      id: "native_runtime",
+      status: "warn",
+      detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir}); fallbacks: ${fallbackSummary}`,
+      fix: `Inspect native hook fallback logs in ${path.join(res.stateDir, "hook-runs")} or unset ${NATIVE_HOOK_ENV}`,
+    };
+  }
+  return {
+    id: "native_runtime",
+    status: "pass",
+    detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir})`,
+  };
+};
+
 const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkRuntime,
   checkHookNode,
+  checkNativeRuntime,
   checkLegacyDirs,
   checkVersions,
   checkCodexPin,

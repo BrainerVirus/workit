@@ -1,0 +1,163 @@
+// workit doctor `native_runtime` (#1253, #1254): binary discovery, --version
+// probe, `store doctor` wiring, central `storeDir` sandbox writability, and
+// native-to-JS fallback telemetry.
+import { afterAll, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runDoctor, type DoctorCheck } from "@/packages/workit-cli/src/admin/doctor";
+import {
+  NATIVE_BIN_ENV,
+  NATIVE_HOOK_ENV,
+  recordNativeFallback,
+} from "@/packages/workit-core/src/core/native-bin";
+import { NATIVE_STORE_ENV, STORE_DIR_ENV } from "@/packages/workit-core/src/core/native-store";
+
+const scratch = mkdtempSync(path.join(tmpdir(), "workit-doctor-native-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+const emptyBin = path.join(scratch, "empty-bin");
+mkdirSync(emptyBin, { recursive: true });
+
+let caseNum = 0;
+const nativeRow = (extraEnv: Record<string, string> = {}, stateDir?: string): DoctorCheck => {
+  const dir = path.join(scratch, `case-${++caseNum}`);
+  const home = path.join(dir, "home");
+  const configDir = path.join(dir, "config");
+  const state = stateDir ?? path.join(dir, "state");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(configDir, { recursive: true });
+  return runDoctor({
+    host: "cli",
+    home,
+    cwd: dir,
+    configDir,
+    stateDir: state,
+    dev: path.join(dir, "no-dev"),
+    env: { HOME: home, PATH: emptyBin, ...extraEnv },
+    scopeProbe: () => ({
+      effective: false,
+      supported: false,
+      reason: "test",
+      delegate: null,
+    }),
+  }).checks.find((check) => check.id === "native_runtime")!;
+};
+
+test("Given no native binary and opt-in off, When doctor runs, Then native_runtime is informational and never fails", () => {
+  const row = nativeRow({ [NATIVE_BIN_ENV]: path.join(scratch, "absent-native") });
+  expect(row.status).toBe("info");
+  expect(row.detail).toContain("workit-native not installed");
+});
+
+test("Given WORKIT_NATIVE_STORE=1 without a binary, When doctor runs, Then native_runtime warns with actionable fix", () => {
+  const row = nativeRow({
+    [NATIVE_STORE_ENV]: "1",
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+  });
+  expect(row.status).toBe("warn");
+  expect(row.detail).toContain("WORKIT_NATIVE_STORE=1");
+  expect(row.fix).toContain("WORKIT_NATIVE_BIN");
+});
+
+test("Given native fallback records exist, When doctor runs, Then native_runtime warns with host, count, and last cause while hook_runs ignores native_fallback", () => {
+  const state = path.join(scratch, "fallback-state");
+  recordNativeFallback("codex_cli", "killed by signal SIGSEGV", { WORKIT_STATE_DIR: state });
+  recordNativeFallback("codex_cli", "killed by signal SIGSEGV", { WORKIT_STATE_DIR: state });
+
+  const home = path.join(scratch, "fallback-home");
+  mkdirSync(home, { recursive: true });
+  const report = runDoctor({
+    host: "cli",
+    home,
+    cwd: home,
+    configDir: path.join(scratch, "fallback-config"),
+    stateDir: state,
+    dev: path.join(scratch, "no-dev"),
+    env: {
+      HOME: home,
+      PATH: emptyBin,
+      [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+    },
+    scopeProbe: () => ({
+      effective: false,
+      supported: false,
+      reason: "test",
+      delegate: null,
+    }),
+  });
+  const nativeCheck = report.checks.find((c) => c.id === "native_runtime")!;
+  expect(nativeCheck.status).toBe("warn");
+  expect(nativeCheck.detail).toContain("codex_cli: 2 fallbacks (killed by signal SIGSEGV)");
+
+  // hook_runs must not misreport native_fallback as a JS hook outage.
+  const hookRuns = report.checks.find((c) => c.id === "hook_runs")!;
+  expect(hookRuns.status).toBe("info");
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given a healthy stub workit-native binary, When doctor runs, Then native_runtime reports version, source, and store doctor state",
+  () => {
+    const stubDir = path.join(scratch, "stub-ok");
+    mkdirSync(stubDir, { recursive: true });
+    const bin = path.join(stubDir, "workit-native");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "workit-native 0.0.0"
+  exit 0
+fi
+if [ "$1" = "store" ] && [ "$2" = "doctor" ]; then
+  echo '{"state":"missing","path":"/tmp/workit.db","problems":[],"notes":[]}'
+  exit 3
+fi
+exit 2
+`,
+    );
+    chmodSync(bin, 0o755);
+
+    const row = nativeRow({
+      [NATIVE_BIN_ENV]: bin,
+      [STORE_DIR_ENV]: path.join(stubDir, "store"),
+    });
+    expect(row.status).toBe("pass");
+    expect(row.detail).toContain("workit-native 0.0.0 (env)");
+    expect(row.detail).toContain("store missing");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given a read-only store reported by workit-native store doctor with WORKIT_NATIVE_STORE=1, When doctor runs, Then native_runtime fails naming the sandbox storeDir grant",
+  () => {
+    const stubDir = path.join(scratch, "stub-ro");
+    mkdirSync(stubDir, { recursive: true });
+    const bin = path.join(stubDir, "workit-native");
+    const storePath = path.join(stubDir, "locked-store");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "workit-native 0.0.0"
+  exit 0
+fi
+if [ "$1" = "store" ] && [ "$2" = "doctor" ]; then
+  echo '{"state":"read-only","path":"${storePath}/workit.db","problems":[{"name":"read-only","message":"permission denied"}],"notes":[]}'
+  exit 1
+fi
+exit 2
+`,
+    );
+    chmodSync(bin, 0o755);
+
+    const row = nativeRow({
+      [NATIVE_BIN_ENV]: bin,
+      [NATIVE_STORE_ENV]: "1",
+      [NATIVE_HOOK_ENV]: "1",
+      [STORE_DIR_ENV]: storePath,
+    });
+    expect(row.status).toBe("fail");
+    expect(row.detail).toContain("store read-only");
+    expect(row.detail).toContain("grant sandbox write access");
+    expect(row.fix).toContain(storePath);
+  },
+);

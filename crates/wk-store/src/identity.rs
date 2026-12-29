@@ -43,6 +43,65 @@ pub struct Identity {
     pub pointer: io::Result<()>,
 }
 
+/// Finds the repository id of `checkout` in `db` without creating rows or
+/// writing `clone-id` pointers. Returns `Ok(None)` when `checkout` is a valid
+/// git repository that has not been imported into the store yet.
+///
+/// # Errors
+/// Fails when `checkout` is not inside a git repository or SQLite returns an
+/// error.
+pub fn resolve_readonly(db: &Connection, checkout: &Path) -> Result<Option<String>, Failure> {
+    let mut seen = Checkout::read(checkout)?;
+    if seen.origin_is_unknown(db)? {
+        seen.roots = seen.root_commits();
+    }
+    let machine: String =
+        db.query_row("SELECT value FROM meta WHERE key = 'machine'", [], |row| {
+            row.get(0)
+        })?;
+    let named: Option<String> = match &seen.origin {
+        Some(origin) => db
+            .query_row(
+                "SELECT repo FROM repo_alias WHERE kind = 'remote' AND value = ?1",
+                [origin],
+                |row| row.get(0),
+            )
+            .optional()?,
+        None => None,
+    };
+    if let Some(repo) = named {
+        return Ok(Some(repo));
+    }
+    let known = match &seen.clone_id {
+        None => seen.known_folder(db, &machine)?,
+        Some(id) => match seen.known_clone(db, &machine, id)? {
+            Pointer::Unknown => None,
+            Pointer::Known(known) => Some(known),
+            Pointer::Copied => seen.known_folder(db, &machine)?,
+        },
+    };
+    if let Some(known) = known
+        && seen.is_still(db, &known.repo, None)?
+    {
+        return Ok(Some(known.repo));
+    }
+    let by_place: Option<String> = db
+        .query_row(
+            "SELECT repo FROM clone
+             WHERE machine = ?1 AND common_dir = ?2 AND gone_at IS NULL
+             ORDER BY seen_at DESC LIMIT 1",
+            params![machine, seen.place],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(repo) = by_place
+        && seen.is_still(db, &repo, None)?
+    {
+        return Ok(Some(repo));
+    }
+    Ok(None)
+}
+
 /// Finds the repository of `checkout`, or adds it with the workspace `scope`.
 /// An existing repository keeps its scope.
 ///

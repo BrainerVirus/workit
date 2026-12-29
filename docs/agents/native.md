@@ -148,6 +148,20 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
 - `workit-native store journal [--json]`: reads and verifies the hash-chained
   append-only gate journal under `gate_dir` (or `WORKIT_STORE_DIR` with
   `countedByGate: false`). Exit 0 when the chain is intact, 1 if damaged.
+- `workit-native store ledger [list] [--repo <dir>] [--all] [--kind <k>] [--branch <b>] [--pr <n>] [--last <n>] [--json]`:
+  queries indexed non-fault `event` rows newest-first via the `v1.sql` indexes
+  (`event_repo`, `event_type`, `event_branch`, `event_pr`) in O(log N + limit)
+  without scanning JSONL files. Exits 0 on success, 3 when no store exists yet,
+  and 2 on invalid arguments.
+- `workit-native store verdicts [--repo <dir>] [--all] [--head <sha>] [--pr <n>] [--last <n>] [--json]`:
+  queries projected `verdict` rows (matching exact 40/64-char SHAs via
+  `verdict_head` or hex prefixes) and reconciles each active verdict against
+  the `gate_dir` journal (`journalMatch`). Exits 0 on success, 3 when no store
+  exists yet, and 2 on invalid arguments.
+- `workit-native store stats [--json]`: reports total and per-kind event counts,
+  indexed repositories/sources, projection counts, DB/WAL/SHM byte sizes, and
+  latest imported sequence/timestamp. Exits 0 on success, 3 when no store
+  exists yet, and 2 on invalid arguments.
 - `workit-native store-probe <dir>`: two processes append to one WAL database.
   This one appends 1,000 rows, one transaction each, and kills the other after
   row 500. It then checks integrity, that no row the killed process reported is
@@ -255,11 +269,24 @@ So never put a script of the same name beside the `.exe` on Windows. Name the
 ## A missing or broken binary
 
 `packages/workit-core/src/core/native-bin.ts` implements opt-in binary discovery
-(`WORKIT_NATIVE_BIN` → `<installRoot>/bin/workit-native[.exe]` → local checkout
-`target/{release,debug}`), `--version` probing, and opt-in hook fast-path
-execution behind `WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and
-Antigravity hook launchers with zero overhead when unset). **Measured** through
-Node's `spawnSync`:
+in deterministic order:
+1. `WORKIT_NATIVE_BIN` env override (never falls through when set and missing);
+2. Installed platform optional package `@workit-dev/native-<os>-<cpu>/bin/workit-native[.exe]`;
+3. Bundled host plugin / install root binary (`bin/<os>-<cpu>/workit-native[.exe]`
+   for multi-platform plugin tarballs, then `bin/workit-native[.exe]`);
+4. Local monorepo checkout `target/{release,debug}/workit-native[.exe]`.
+
+It also provides `--version` probing, fallback telemetry reading
+(`readNativeFallbacks`), and opt-in hook fast-path execution behind
+`WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and Antigravity hook
+launchers with zero overhead when unset). `packages/workit-core/src/core/native-store.ts`
+provides the opt-in (`WORKIT_NATIVE_STORE=1`) typed CLI bridge to
+`workit-native store ... --json` (`doctor`, `stats`, `ledger`, `verdicts`), and
+`workit doctor` (`native_runtime`) surfaces binary source/version, `store doctor`
+state, central `storeDir` sandbox write-grant readiness (`~/.local/share/workit/store`
+or `%LOCALAPPDATA%\workit\store`, overridable via `WORKIT_STORE_DIR`), and any
+recorded `native_fallback` warnings while staying informational when no binary
+is installed and opt-in flags are off. **Measured** through Node's `spawnSync`:
 
 | Case | Linux | macOS | Windows |
 | --- | --- | --- | --- |

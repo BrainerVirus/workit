@@ -164,3 +164,119 @@ fn given_checkout_and_sets_file_when_store_import_backup_and_journal_run_then_al
         Some(2)
     );
 }
+
+#[test]
+fn given_imported_store_when_ledger_verdicts_and_stats_run_then_json_and_tables_succeed() {
+    let env = Env::new("queries");
+    let repo_str = env.repo.to_string_lossy().into_owned();
+
+    // Missing store exits 3 for ledger, verdicts, and stats.
+    assert_eq!(
+        env.run(&["store", "stats", "--json"]).status.code(),
+        Some(3)
+    );
+    assert_eq!(
+        env.run(&["store", "ledger", "--all", "--json"])
+            .status
+            .code(),
+        Some(3)
+    );
+    assert_eq!(
+        env.run(&["store", "verdicts", "--all", "--json"])
+            .status
+            .code(),
+        Some(3)
+    );
+
+    let ledger_path = env
+        .repo
+        .join(".git")
+        .join("workit")
+        .join("ledger")
+        .join("ledger.jsonl");
+    write_fixture(&ledger_path, "other");
+
+    let imported = env.run(&[
+        "store", "import", "--repo", &repo_str, "--scope", "work", "--json",
+    ]);
+    assert_eq!(imported.status.code(), Some(0));
+    let imported_body: Value = serde_json::from_slice(&imported.stdout).unwrap();
+    let repo_id = imported_body["repo"].as_str().unwrap().to_owned();
+
+    // `store ledger list` and `store ledger` both work.
+    let ledger_list = env.run(&[
+        "store", "ledger", "list", "--repo", &repo_str, "--last", "2", "--json",
+    ]);
+    assert_eq!(
+        ledger_list.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&ledger_list.stderr)
+    );
+    let ledger_body: Value = serde_json::from_slice(&ledger_list.stdout).unwrap();
+    assert_eq!(ledger_body["exists"], true);
+    assert_eq!(ledger_body["repo"], repo_id);
+    assert_eq!(ledger_body["count"], 2);
+    assert_eq!(ledger_body["rows"].as_array().unwrap().len(), 2);
+
+    let ledger_kind = env.run(&["store", "ledger", "--all", "--kind", "verdict", "--json"]);
+    assert_eq!(ledger_kind.status.code(), Some(0));
+    let kind_body: Value = serde_json::from_slice(&ledger_kind.stdout).unwrap();
+    assert_eq!(kind_body["count"], 1);
+    assert_eq!(kind_body["rows"][0]["kind"], "verdict");
+
+    let ledger_table = env.run(&["store", "ledger", "--repo", &repo_str]);
+    assert_eq!(ledger_table.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&ledger_table.stdout).contains("SEQ"));
+
+    // `store verdicts` with exact repo lookup and journal check.
+    let verdicts = env.run(&["store", "verdicts", "--repo", &repo_str, "--json"]);
+    assert_eq!(verdicts.status.code(), Some(0));
+    let verdicts_body: Value = serde_json::from_slice(&verdicts.stdout).unwrap();
+    assert_eq!(verdicts_body["exists"], true);
+    assert_eq!(verdicts_body["count"], 1);
+    assert_eq!(verdicts_body["verdicts"][0]["journalMatch"], false);
+    assert_eq!(verdicts_body["journal"]["chainOk"], true);
+
+    let verdicts_table = env.run(&["store", "verdicts", "--all"]);
+    assert_eq!(verdicts_table.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&verdicts_table.stdout).contains("RESULT"));
+
+    // `store stats` reports counts and file sizes.
+    let stats = env.run(&["store", "stats", "--json"]);
+    assert_eq!(stats.status.code(), Some(0));
+    let stats_body: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(stats_body["exists"], true);
+    assert_eq!(stats_body["reposIndexed"], 1);
+    assert_eq!(stats_body["totalEvents"], 3);
+    assert_eq!(stats_body["projections"]["verdicts"], 1);
+    assert_eq!(stats_body["projections"]["checkRuns"], 1);
+    assert!(stats_body["files"]["dbBytes"].as_u64().unwrap() > 0);
+    assert!(stats_body["latestSeq"].as_i64().unwrap() >= 3);
+
+    let stats_text = env.run(&["store", "stats"]);
+    assert_eq!(stats_text.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&stats_text.stdout).contains("projections"));
+
+    // Bad CLI invocations exit 2.
+    assert_eq!(
+        env.run(&["store", "ledger", "--all", "--repo", &repo_str])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        env.run(&["store", "ledger", "--last", "0"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(
+        env.run(&["store", "verdicts", "--all", "--repo", &repo_str])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(
+        env.run(&["store", "stats", "--bogus"]).status.code(),
+        Some(2)
+    );
+}

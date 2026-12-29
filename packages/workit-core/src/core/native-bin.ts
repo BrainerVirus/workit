@@ -1,11 +1,12 @@
-// Discovery, health probing, and opt-in fast-path execution for the native Rust
-// binary (`workit-native`, #1254; docs/agents/native.md).
+// Discovery, health probing, fallback telemetry, and opt-in fast-path execution
+// for the native Rust binary (`workit-native`, #1254; docs/agents/native.md).
 //
 // Dependency-light on purpose (node: builtins only) so host hook launchers can
 // import it lazily only when `WORKIT_NATIVE_HOOK=1` is set without adding
 // startup overhead to the default JS path.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { installRoot } from "./cli-locate";
 import { stateDir } from "./workit-paths.mjs";
@@ -17,6 +18,7 @@ export const NATIVE_NEEDS_RUNTIME_EXIT = 4;
 const VERSION_PATTERN = /^workit-native \d+\.\d+\.\d+/u;
 const PROBE_TIMEOUT_MS = 1500;
 const HOOK_TIMEOUT_MS = 2000;
+const FALLBACK_SUFFIX = "__native_fallback__failed.json";
 
 export type NativeHostArg =
   | "claude-code"
@@ -27,7 +29,7 @@ export type NativeHostArg =
   | "antigravity_cli"
   | "antigravity_t3";
 
-export type NativeBinarySource = "env" | "owned" | "checkout";
+export type NativeBinarySource = "env" | "optional-package" | "bundled" | "checkout";
 
 export interface ResolvedNativeBinary {
   path: string;
@@ -37,12 +39,28 @@ export interface ResolvedNativeBinary {
 export interface ResolveNativeOptions {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
+  arch?: string;
+  /** Additional host plugin root directories (`bin/<os>-<cpu>/` then `bin/`). */
+  pluginRoots?: readonly string[];
   /** Optional monorepo checkout root (`target/release` then `target/debug`). */
   checkoutRoot?: string | null;
+  /** Optional file URL or path anchor for `createRequire` package resolution. */
+  packageAnchor?: string;
+  /** Test seam for resolving `@workit-dev/native-<os>-<cpu>/package.json`. */
+  resolvePackage?: (specifier: string) => string | null;
   exists?: (file: string) => boolean;
 }
 
 export type ProbeResult = { ok: true; version: string } | { ok: false; reason: string };
+
+export interface NativeFallbackRecord {
+  host: string;
+  event: "native_fallback";
+  at: string;
+  count: number;
+  failure: string;
+  file: string;
+}
 
 export type NativeHookFastPathResult =
   | { handled: true; stdout: string; exitCode: 0 }
@@ -65,15 +83,24 @@ export interface NativeHookOptions extends ResolveNativeOptions {
 export const nativeBinaryName = (platform: NodeJS.Platform = process.platform): string =>
   platform === "win32" ? "workit-native.exe" : "workit-native";
 
-/** Optional platform package name matching the six CI targets, or null when unsupported. */
-export const nativePlatformPackage = (
+/** Platform-architecture tuple matching the six CI targets, or null when unsupported. */
+export const nativePlatformTarget = (
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string | null => {
   if (arch !== "x64" && arch !== "arm64") return null;
   if (platform === "linux" || platform === "darwin" || platform === "win32")
-    return `@workit-dev/native-${platform}-${arch}`;
+    return `${platform}-${arch}`;
   return null;
+};
+
+/** Optional platform package name matching the six CI targets, or null when unsupported. */
+export const nativePlatformPackage = (
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | null => {
+  const target = nativePlatformTarget(platform, arch);
+  return target ? `@workit-dev/native-${target}` : null;
 };
 
 const isRegularFile = (file: string): boolean => {
@@ -84,30 +111,89 @@ const isRegularFile = (file: string): boolean => {
   }
 };
 
+const defaultResolvePackage = (specifier: string, anchor?: string): string | null => {
+  try {
+    const req = createRequire(anchor ?? import.meta.url);
+    return req.resolve(specifier);
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Resolves `workit-native` in deterministic order:
  *   1. `WORKIT_NATIVE_BIN` (if set, never falls through when absent);
- *   2. `<installRoot>/bin/workit-native[.exe]`;
- *   3. `<checkoutRoot>/target/{release,debug}/workit-native[.exe]`.
+ *   2. Installed optional platform package `@workit-dev/native-<os>-<cpu>/bin/workit-native[.exe]`;
+ *   3. Bundled host plugin / install root `bin/<os>-<cpu>/workit-native[.exe]` or `bin/workit-native[.exe]`;
+ *   4. `<checkoutRoot>/target/{release,debug}/workit-native[.exe]`.
  */
 export const resolveNativeBinary = (
   options: ResolveNativeOptions = {},
 ): ResolvedNativeBinary | null => {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
   const exists = options.exists ?? isRegularFile;
   const exe = nativeBinaryName(platform);
 
+  // 1. Explicit env override (never falls through when set but absent).
   const explicit = env[NATIVE_BIN_ENV]?.trim();
   if (explicit) return exists(explicit) ? { path: explicit, source: "env" } : null;
 
-  try {
-    const owned = path.join(installRoot(env, platform), "bin", exe);
-    if (exists(owned)) return { path: owned, source: "owned" };
-  } catch {
-    //
+  // 2. Installed platform optional package `@workit-dev/native-<os>-<cpu>`.
+  const target = nativePlatformTarget(platform, arch);
+  const pkgName = target ? `@workit-dev/native-${target}` : null;
+  const ownedRoot = (() => {
+    try {
+      return installRoot(env, platform);
+    } catch {
+      return null;
+    }
+  })();
+
+  if (pkgName) {
+    const resolvePkg =
+      options.resolvePackage ??
+      ((spec: string) => defaultResolvePackage(spec, options.packageAnchor));
+    const pkgJson = resolvePkg(`${pkgName}/package.json`);
+    if (pkgJson) {
+      const pkgBin = path.join(path.dirname(pkgJson), "bin", exe);
+      if (exists(pkgBin)) return { path: pkgBin, source: "optional-package" };
+    }
+    if (ownedRoot) {
+      const ownedPkgBin = path.join(
+        ownedRoot,
+        "current",
+        "node_modules",
+        ...pkgName.split("/"),
+        "bin",
+        exe,
+      );
+      if (exists(ownedPkgBin)) return { path: ownedPkgBin, source: "optional-package" };
+    }
   }
 
+  // 3. Bundled host plugin binary (`bin/<os>-<cpu>/` for multi-platform tarballs, then `bin/`).
+  const bundledRoots: string[] = [];
+  const addRoot = (root: string | null | undefined) => {
+    const trimmed = root?.trim();
+    if (trimmed && !bundledRoots.includes(trimmed)) bundledRoots.push(trimmed);
+  };
+  for (const root of options.pluginRoots ?? []) addRoot(root);
+  addRoot(env.WORKIT_PLUGIN_ROOT);
+  addRoot(env.CLAUDE_PLUGIN_ROOT);
+  addRoot(ownedRoot);
+
+  for (const root of bundledRoots) {
+    if (target) {
+      const multiArch = path.join(root, "bin", target, exe);
+      if (exists(multiArch)) return { path: multiArch, source: "bundled" };
+    }
+    const singleArch = path.join(root, "bin", exe);
+    if (exists(singleArch)) return { path: singleArch, source: "bundled" };
+  }
+
+  // 4. Local monorepo checkout (`target/release` then `target/debug`).
   if (options.checkoutRoot) {
     for (const profile of ["release", "debug"] as const) {
       const candidate = path.join(options.checkoutRoot, "target", profile, exe);
@@ -151,7 +237,7 @@ export const recordNativeFallback = (
 ): void => {
   try {
     const dir = path.join(stateDir(env), "hook-runs");
-    const file = path.join(dir, `${safeFilePart(hostLabel)}__native_fallback__failed.json`);
+    const file = path.join(dir, `${safeFilePart(hostLabel)}${FALLBACK_SUFFIX}`);
     let count = 0;
     try {
       if (existsSync(file)) {
@@ -175,6 +261,60 @@ export const recordNativeFallback = (
   } catch {
     //
   }
+};
+
+/**
+ * Reads recorded native-to-JS fallback telemetry from
+ * `<state>/hook-runs/*__native_fallback__failed.json` for `workit doctor`.
+ * Skips unreadable or malformed files and never throws.
+ */
+export const readNativeFallbacks = (
+  env: NodeJS.ProcessEnv = process.env,
+  stateDirOverride?: string,
+): NativeFallbackRecord[] => {
+  let dir: string;
+  try {
+    dir = path.join(stateDirOverride ?? stateDir(env), "hook-runs");
+  } catch {
+    return [];
+  }
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const records: NativeFallbackRecord[] = [];
+  for (const name of names) {
+    if (!name.endsWith(FALLBACK_SUFFIX)) continue;
+    const file = path.join(dir, name);
+    try {
+      const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      if (
+        typeof parsed.host === "string" &&
+        parsed.event === "native_fallback" &&
+        typeof parsed.at === "string" &&
+        typeof parsed.count === "number" &&
+        Number.isFinite(parsed.count) &&
+        typeof parsed.failure === "string"
+      ) {
+        records.push({
+          host: parsed.host,
+          event: "native_fallback",
+          at: parsed.at,
+          count: parsed.count,
+          failure: parsed.failure,
+          file,
+        });
+      }
+    } catch {
+      // Ignore malformed or torn files.
+    }
+  }
+  return records.toSorted((a, b) => {
+    const diff = Date.parse(b.at) - Date.parse(a.at);
+    return Number.isFinite(diff) && diff !== 0 ? diff : a.host.localeCompare(b.host);
+  });
 };
 
 /**

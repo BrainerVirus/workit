@@ -32,6 +32,12 @@ const USAGE: &str = "usage: workit-native --version
                                         copy the live store via VACUUM INTO without -wal/-shm
        workit-native store journal [--json]
                                         inspect and verify the append-only gate journal
+       workit-native store ledger [list] [--repo <dir>] [--all] [--kind <k>] [--branch <b>] [--pr <n>] [--last <n>] [--json]
+                                        query indexed ledger events newest-first
+       workit-native store verdicts [--repo <dir>] [--all] [--head <sha>] [--pr <n>] [--last <n>] [--json]
+                                        query projected verdicts and gate-journal matches
+       workit-native store stats [--json]
+                                        report indexed counts, file sizes, and latest imported row
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
 
 fn main() -> ExitCode {
@@ -55,6 +61,11 @@ fn main() -> ExitCode {
         (["store", "import", ..], _) => store_cli::run_import(args.get(2..).unwrap_or_default()),
         (["store", "backup", ..], _) => store_cli::run_backup(args.get(2..).unwrap_or_default()),
         (["store", "journal", ..], _) => store_cli::run_journal(args.get(2..).unwrap_or_default()),
+        (["store", "ledger", ..], _) => store_cli::run_ledger(args.get(2..).unwrap_or_default()),
+        (["store", "verdicts", ..], _) => {
+            store_cli::run_verdicts(args.get(2..).unwrap_or_default())
+        }
+        (["store", "stats", ..], _) => store_cli::run_stats(args.get(2..).unwrap_or_default()),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),
         ([store_probe::WRITER, _], Some(database)) => {
             store_probe::write_until_killed(Path::new(database)).map(|()| ExitCode::SUCCESS)
