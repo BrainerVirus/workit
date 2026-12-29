@@ -46,7 +46,6 @@
   },
   "spawn-timeout": {
     "packages/workit-claude-code/scripts/build.ts": 1,
-    "packages/workit-cli/scripts/build.ts": 1,
     "packages/workit-cli/src/update-check.ts": 1,
     "packages/workit-cli/src/upgrade.ts": 2,
     "packages/workit-codex/scripts/build.ts": 1,

@@ -8,10 +8,8 @@ import {
   SLOW_TEST_TIMEOUT_MS,
 } from "@/test/shared/helpers/packages";
 
-// Task 7 package-content gate: every adapter tarball ships ONE package-local JS
-// entry plus deterministic package-local assets, and carries NO raw TypeScript,
-// workspace protocols, core source-subpath imports, split CLI chunks, checkout
-// paths, active vendored shell, or undeclared dependency resolution.
+// Package-content gate (PT-08 / PT-10 / RR-08 / #1254): adapter tarballs ship
+// package-local JS + assets with no raw TS, core subpaths, or checkout paths.
 
 const CORE = "@workit-dev/core";
 const OPENCODE = "@workit-dev/opencode";
@@ -92,14 +90,49 @@ test(
 );
 
 test(
-  "cli tarball ships a single nonsplitting dist entry plus bin (PT-10)",
+  "cli tarball ships a code-split dist/index.js entry plus lazy chunks and bin (PT-10)",
   () => {
     const packs = packWorkspacePackages();
     const tarball = byName(packs, CLI).tarball;
-    const entries = listTarball(tarball);
 
-    expect(entries).toContain("dist/index.js");
-    expect(distJs(tarball)).toEqual(["dist/index.js"]);
+    const jsEntries = distJs(tarball);
+    expect(jsEntries).toContain("dist/index.js");
+    expect(jsEntries.length).toBeGreaterThan(1);
+    for (const file of jsEntries) {
+      expect(
+        file === "dist/index.js" || /^dist\/chunk-[a-z0-9]+\.js$/u.test(file),
+        `unexpected CLI dist file ${file}`,
+      ).toBe(true);
+    }
+
+    const entryJs = readTarballFile(tarball, "dist/index.js");
+    expect(entryJs.startsWith("#!/usr/bin/env node\n")).toBe(true);
+    expect(Buffer.byteLength(entryJs, "utf8")).toBeLessThanOrEqual(64 * 1024);
+
+    // Walk static imports from dist/index.js to prove cold startup never loads zod or ink.
+    const seen = new Set<string>();
+    const queue = ["dist/index.js"];
+    let eagerBytes = 0;
+    while (queue.length > 0) {
+      const current = queue.shift() as string;
+      if (seen.has(current)) continue;
+      seen.add(current);
+      const body = readTarballFile(tarball, current);
+      eagerBytes += Buffer.byteLength(body, "utf8");
+      expect(body, `${current} must not pull zod onto cold CLI startup`).not.toContain(
+        "// node_modules/zod/",
+      );
+      expect(body, `${current} must not pull ink onto cold CLI startup`).not.toContain(
+        "// node_modules/ink/",
+      );
+      for (const m of body.matchAll(
+        /^(?:import|export)(?:\s+[\s\S]*?\s+from)?\s*["']\.\/([^"']+\.js)["']/gmu,
+      )) {
+        queue.push(`dist/${m[1]}`);
+      }
+    }
+    expect(eagerBytes).toBeLessThanOrEqual(256 * 1024);
+
     const pkg = JSON.parse(readTarballFile(tarball, "package.json"));
     expect(pkg.bin.workit).toBe("dist/index.js");
     expect(tsEntries(tarball)).toEqual([]);

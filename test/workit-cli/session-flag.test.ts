@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main, parseGlobals } from "@/packages/workit-cli/src/main";
+import { noteAgentStamps } from "@/packages/workit-core/src/agent-stamp";
+import { stampDir } from "@/packages/workit-core/src/hooks/stamp-hint";
 
 // `workit --session <id> …`: the global form of WORKIT_SESSION_ID, for hosts
 // (Cursor) whose allowlist cannot match a command that starts with an env
@@ -148,4 +150,26 @@ test("G a host whose session is checked (Claude Code, OpenCode), W --session nam
   ]);
   expect(refused.code).not.toBe(0);
   expect(refused.stderr).toContain("forged_session");
+});
+
+test("G a stamping host shell passing global --session, W a verb runs, T claimAgentStamp hashes the original host session rather than the --session override", async () => {
+  const root = repo();
+  const stateDir = mkdtempSync(path.join(os.tmpdir(), "wk-session-stamp-"));
+  dirs.push(stateDir);
+  const thread = "codex-thread-1";
+  const codexEnv = shell({ CODEX_THREAD_ID: thread, WORKIT_STATE_DIR: stateDir });
+  const argv = ["--session", `lead:${thread}`, "check", "--json", "--", "true"];
+
+  noteAgentStamps(codexEnv, thread, null, `workit ${argv.join(" ")}`);
+  const dir = stampDir(codexEnv, thread);
+  expect(readdirSync(dir)).toHaveLength(1);
+
+  const ran = await run(root, codexEnv, argv);
+  expect(ran.code).toBe(0);
+  expect(readdirSync(dir)).toHaveLength(0);
+
+  const listed = await run(root, codexEnv, ["ledger", "list", "--type", "check", "--json"]);
+  const row = listed.json().data.rows[0];
+  expect(row.actor.session).toBe(`lead:${thread}`);
+  expect(row.agentFrom).toBe("stamp");
 });

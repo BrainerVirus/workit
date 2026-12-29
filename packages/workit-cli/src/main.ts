@@ -4,7 +4,6 @@
 // only `init`/`uninstall` ever load ink/react (through index.tsx).
 import path from "node:path";
 import { gitRedirectRefusal, gitRedirectsIn } from "@workit-dev/core/src/git/env-redirect";
-import { configFilePath } from "@workit-dev/core/src/core/config";
 import { createLogger } from "@workit-dev/core/src/core/logger";
 import {
   migrateLegacyDirs,
@@ -12,8 +11,6 @@ import {
   userHome,
 } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
-import { sessionClaimRefusal } from "@workit-dev/core/src/host-session";
-import { claimAgentStamp, agentIdFromHostOnly } from "@workit-dev/core/src/agent-stamp";
 import pkg from "../package.json" with { type: "json" };
 import {
   checkFlags,
@@ -201,23 +198,13 @@ export async function main(
       moved,
     );
   if (parsed.error) return emit(io, fail("invalid_input", parsed.error));
-  // The calling subagent, as the host hook stamped this call (#883). Under a
-  // host, an exported WORKIT_AGENT_ID never stands in for the stamp; a check
-  // row records which of the two named its agent (#972).
-  if (agentIdFromHostOnly(io.env)) {
-    const claimed = claimAgentStamp(io.env, argv);
-    const agent = claimed?.agentId ?? undefined;
-    io.env = { ...io.env, WORKIT_AGENT_ID: agent };
-    io.agentFrom = claimed ? "stamp" : "none";
-    if (overrides.env === undefined)
-      if (agent) process.env.WORKIT_AGENT_ID = agent;
-      else delete process.env.WORKIT_AGENT_ID;
-  } else io.agentFrom = "env";
+  const stampEnv = parsed.session !== undefined ? { ...io.env } : io.env;
   if (parsed.session !== undefined) {
     // The same gate the env var meets (verdicts, commits): where the host's
     // session is checked, the flag cannot name another one.
     // An issued id needs its token here too (#975): the verb's --token or WORKIT_SESSION_TOKEN.
     const token = tokenArg(parsed.rest) ?? io.env.WORKIT_SESSION_TOKEN ?? null;
+    const { sessionClaimRefusal } = await import("@workit-dev/core/src/host-session");
     const refusal = sessionClaimRefusal(io.env, parsed.session, cwd, { token });
     if (refusal)
       return emit(
@@ -262,6 +249,19 @@ export async function main(
 
   const entry = findVerb(command);
   if (!entry) return unknown(io, command);
+  // The calling subagent, as the host hook stamped this call (#883). Under a
+  // host, an exported WORKIT_AGENT_ID never stands in for the stamp; a check
+  // row records which of the two named its agent (#972).
+  const { agentIdFromHostOnly, claimAgentStamp } = await import("@workit-dev/core/src/agent-stamp");
+  if (agentIdFromHostOnly(stampEnv)) {
+    const claimed = claimAgentStamp(stampEnv, argv);
+    const agent = claimed?.agentId ?? undefined;
+    io.env = { ...io.env, WORKIT_AGENT_ID: agent };
+    io.agentFrom = claimed ? "stamp" : "none";
+    if (overrides.env === undefined)
+      if (agent) process.env.WORKIT_AGENT_ID = agent;
+      else delete process.env.WORKIT_AGENT_ID;
+  } else io.agentFrom = "env";
   // Only the real process at a person's terminal checks for a newer release
   // (update-check.ts); a caller that replaces a stream never does.
   if (
@@ -504,6 +504,7 @@ async function guarded(io: Io, run: () => Promise<number>): Promise<number> {
     return await run();
   } catch (error) {
     if (!(error instanceof Error) || error.name !== "WorkspaceConfigError") throw error;
+    const { configFilePath } = await import("@workit-dev/core/src/core/config");
     return emit(
       io,
       fail("blocked", error.message, {

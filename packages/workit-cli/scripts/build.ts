@@ -1,10 +1,7 @@
 #!/usr/bin/env bun
-// Build the self-contained CLI entry (nonsplitting dist/index.js with a portable
-// Node shebang) and copy the deterministic assets root (templates incl. hygiene).
-// Runs from the repo; target dir defaults to the package dir and can be
-// overridden for the pack sandbox.
+// Code-split CLI bundle (#1254): dist/index.js + lazy verb chunks and assets/.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,12 +15,17 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 
 const build = spawnSync(
-  "bun",
+  process.execPath,
   [
     "build",
     path.join(pkgDir, "src/main.ts"),
-    "--outfile",
-    path.join(dist, "index.js"),
+    "--splitting",
+    "--outdir",
+    dist,
+    "--entry-naming",
+    "index.js",
+    "--chunk-naming",
+    "chunk-[hash].js",
     "--target",
     "node",
     "--format",
@@ -31,11 +33,14 @@ const build = spawnSync(
     "--banner",
     "#!/usr/bin/env node",
   ],
-  { encoding: "utf8" },
+  { encoding: "utf8", timeout: 60_000 },
 );
 if (build.status !== 0) {
-  console.error(build.stderr);
+  console.error(build.stderr || build.stdout || build.error?.message || "bun build failed");
   process.exit(1);
+}
+if (process.platform !== "win32") {
+  chmodSync(path.join(dist, "index.js"), 0o755);
 }
 
 // Deterministic assets: templates (incl. hygiene) for the bundled core.
@@ -45,4 +50,4 @@ const templatesSrc = path.join(coreDir, "templates");
 if (existsSync(templatesSrc)) {
   cpSync(templatesSrc, path.join(assets, "templates"), { recursive: true });
 }
-console.log(`cli: built dist/index.js + assets/ (${target})`);
+process.stdout.write(`cli: built code-split dist/index.js + assets/ (${target})\n`);
