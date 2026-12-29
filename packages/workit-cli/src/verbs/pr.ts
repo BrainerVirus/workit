@@ -141,6 +141,7 @@ import { gitExec } from "@workit-dev/core/src/core/changelog-roll";
 import { issueTarget } from "@workit-dev/core/src/forge/issue-ops";
 import { closest } from "../help";
 import { run as runGit } from "./git";
+import { land } from "./pr-land";
 import { emit, fail, ok, type Io } from "../output";
 import {
   announce,
@@ -587,7 +588,7 @@ const REPLY_USAGE =
   "workit pr reply [<n> | --pr <n>] --thread <id> [--body-file <f|->] [--resolve] [--json]";
 const TEMPLATE_USAGE = "workit pr template [--json]";
 const USAGE =
-  "workit pr status|create|template|merge|ready|edit|threads|reply ... (workit help pr)";
+  "workit pr status|create|template|merge|land|ready|edit|threads|reply ... (workit help pr)";
 
 /**
  * The flags of a verb that acts on one PR, where a bare `<n>` means `--pr <n>`
@@ -2236,7 +2237,17 @@ async function reply(argv: string[], io: Io): Promise<number> {
   ]);
 }
 
-const SUBCOMMANDS = ["status", "create", "template", "merge", "ready", "edit", "threads", "reply"];
+const SUBCOMMANDS = [
+  "status",
+  "create",
+  "template",
+  "merge",
+  "land",
+  "ready",
+  "edit",
+  "threads",
+  "reply",
+];
 
 export async function run(argv: string[], io: Io): Promise<number> {
   const [sub, ...rest] = argv;
@@ -2244,6 +2255,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (sub === "create") return create(rest, io);
   if (sub === "template") return template(rest, io);
   if (sub === "merge") return merge(rest, io);
+  if (sub === "land") return land(rest, io, { squashHeader: squashHeaderCheck(io.cwd) });
   if (sub === "ready") return ready(rest, io);
   if (sub === "edit") return edit(rest, io);
   if (sub === "threads") return threads(rest, io);
