@@ -1652,11 +1652,13 @@ export function resolveExpectPrefix(
 const MESSAGES_MAX = 512 * 1024 * 1024;
 
 /**
- * Whether what a push sends has a secret in a message: every commit that is on
- * no remote yet, and the tags. A message that git cannot read is not sent.
+ * Whether what a push sends has a secret in a message: every commit that is not
+ * on the target `remote` yet, and the tags. A message that git cannot read is
+ * not sent.
  */
 function unsentRefusal(
   cwd: string,
+  remote: string,
   tips: readonly string[],
   known: readonly (string | null)[] = [],
   tags: readonly string[] = [],
@@ -1664,13 +1666,14 @@ function unsentRefusal(
   const read = (args: readonly string[]) =>
     askGit(cwd, ["-c", "i18n.logOutputEncoding=UTF-8", ...args], { maxBuffer: MESSAGES_MAX });
   const there = known.filter((sha) => sha !== null && resolveRef(cwd, sha) !== null) as string[];
+  const remoteGlob = `refs/remotes/${remote.replace(/[[\]*?\\]/gu, "\\$&")}/*`;
   const log = read([
     "log",
     "--no-show-signature",
     "--format=%h%x1f%B%x1e",
     ...tips,
     "--not",
-    "--remotes",
+    `--glob=${remoteGlob}`,
     ...there,
     "--",
   ]);
@@ -1682,7 +1685,7 @@ function unsentRefusal(
     return failure(
       "failed",
       "messages_unread: nothing was pushed; git did not list the messages of the commits this push sends, so they cannot be read for secrets",
-      "git log HEAD --not --remotes  # see what it says, then push again",
+      `git log HEAD --not --remotes=${remote}  # see what it says, then push again`,
     );
   const refusal = messageRefusal([
     ...log.stdout
@@ -1742,7 +1745,7 @@ export function executePush(
   let forced = false;
   let pushed = false;
   if (before.sha !== plan.sha) {
-    const secret = unsentRefusal(cwd, [plan.sha], [before.sha]);
+    const secret = unsentRefusal(cwd, plan.remote, [plan.sha], [before.sha]);
     if (secret) return secret;
     const args = ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"];
     // A first push only creates: an empty lease makes git refuse it if the
@@ -2308,6 +2311,7 @@ export function executeReleasePush(
   if (pending.length) {
     const secret = unsentRefusal(
       cwd,
+      plan.remote,
       pending.map((ref) => ref.sha),
       [...previous.values()],
       pending.filter((ref) => ref.kind === "tag").map((ref) => ref.ref),

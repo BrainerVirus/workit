@@ -39,9 +39,13 @@ const madeUp = (value: string, before: string): boolean =>
 
 const SECRET_NAME =
   "(?:token|secret|password|passwd|passphrase|passcode|pwd|contrase[nñ]a|senha|credentials?|(?:api|access|account|private|secret|signing|encryption)[_-]?key)";
+const PASSWORD_LABEL = /(?:password|passwd|passphrase|passcode|pwd|contrase[nñ]a|senha)/iu;
+/** Encoding, hash and protocol names that combine letters and digits but are not passwords. */
+const TECH_WORD =
+  /^(?:sha\d+|md5|base64(?:url)?|utf\d+(?:le|be)?|argon2i?d?|pbkdf2|oauth2|ed25519|x25519|pkcs\d+|aes\d+|rsa\d+|tls1\d*|http2|http3|ipv[46])$/iu;
 /** `DB_PASSWORD=…`, `"apiKey": "…"`, `--client-secret …`, `?access_token=…`, `| DB_PASSWORD | … |`. */
 const ASSIGNED = new RegExp(
-  String.raw`(?<![\w.-])["'\x60]?(?:--)?[\w.-]{0,60}?${SECRET_NAME}["'\x60]?(?:[^\S\n]*[:=|][^\S\n]*|(?<=--[\w-]{0,70})[^\S\n]+)(?:(?:bearer|basic|token)[^\S\n]+)?["'\x60]?([^\s"'\x60,;&|)]{8,})`,
+  String.raw`(?<![\w.-])["'\x60]?(?<label>(?:--)?[\w.-]{0,60}?${SECRET_NAME})["'\x60]?(?:[^\S\n]*[:=|][^\S\n]*|(?<=--[\w-]{0,70})[^\S\n]+)(?:(?:bearer|basic|token)[^\S\n]+)?["'\x60]?(?<value>[^\s"'\x60,;&|)]{6,})`,
   "giu",
 );
 const HEADER =
@@ -50,7 +54,16 @@ const HEADER =
 const URL_LOGIN =
   /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,20}:\/\/(?<user>[^\s/:@"'`]{0,100}):(?<value>[^\s/@"'`]{1,200})@(?<host>[^\s/:"'`),]{0,200})/giu;
 const CURL_LOGIN =
-  /(?<!\S)curl(?!\S)[^\n]{0,300}?\s(?:-u|--user)[\s=]["']?[^\s"':]{1,100}:([^\s"']{4,200})/gu;
+  /(?<![\w-])curl(?![\w-])[^\n]{0,300}?\s(?:-u|--user)[\s=]["']?[^\s"':]{1,100}:(?<value>[^\s"'`)]{4,200})/gu;
+const URL_IN_LINE =
+  /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,20}:\/\/(?:[^\s/@"'`]{0,200}@)?(\[[^\]]+\]|[^\s/:"'`)\]]{1,200})/giu;
+/** `sshpass -p word`, `sshpass -pword`, `sshpass -p "word"`. */
+const SSHPASS_LOGIN =
+  /(?<![\w-])sshpass(?![\w-])[^\n]{0,200}?\s-p[^\S\n]*(?:(["'])(?<quoted>[^"'\n]{4,200})\1|(?<value>[^\s"'`)]{4,200}))/gu;
+/** `mysql -pword`, `mysqldump --password=word` (never `mysql -p db`, where `-p` prompts). */
+const MYSQL_LOGIN =
+  /(?<![\w-])mysql(?:dump|admin|import|show)?(?![\w-])[^\n]{0,200}?\s(?:-p(?!\s|$)|--password=)(?:(["'])(?<quoted>[^"'\n]{4,200})\1|(?<value>[^\s"'`)]{4,200}))/gu;
+const MYSQL_HOST = /\s(?:-h[^\S\n]*|--host=)([^\s"'`]+)/u;
 const WEBHOOK =
   /https?:\/\/(?:hooks\.slack\.com\/(?:services|workflows|triggers)|discord(?:app)?\.com\/api\/webhooks)\/([^\s"'<>)`]{20,})/giu;
 const PRIVATE_KEY =
@@ -62,6 +75,18 @@ const EXAMPLE_HOST =
   /^(?:|local(?:host)?|127\.[\d.]+|0\.0\.0\.0|\[?::1\]?|[a-z][a-z_-]*|(?:.*\.)?(?:example|test|invalid|localhost|local)(?:\.(?:com|org|net))?)$/iu;
 const realLogin = (value: string, { host = "" }: Groups): boolean =>
   !LOGIN_WORD.test(value) && !(EXAMPLE_HOST.test(host) && !looksReal(value));
+const realCurlLogin = (value: string, _groups: Groups, lineText: string): boolean => {
+  if (LOGIN_WORD.test(value)) return false;
+  if (looksReal(value)) return true;
+  const hosts = [...lineText.matchAll(URL_IN_LINE)].map((match) => match[1] ?? "");
+  return hosts.length === 0 || hosts.some((host) => !EXAMPLE_HOST.test(host));
+};
+const realMysqlLogin = (value: string, _groups: Groups, lineText: string): boolean => {
+  if (LOGIN_WORD.test(value)) return false;
+  if (looksReal(value)) return true;
+  const host = MYSQL_HOST.exec(lineText)?.[1] ?? "";
+  return !host || !EXAMPLE_HOST.test(host);
+};
 
 /** "deepseek-v4", "o200k_base", "2026-12-25": words, versions and dates joined by signs. */
 const NAMELIKE =
@@ -69,12 +94,30 @@ const NAMELIKE =
 /** "getToken2(…", "/run/a1", "sha256-…", "env.TOKEN_2": code, a path or a digest. */
 const CODE =
   /^[\w.$]*\p{L}{4}\d?\(|\\|:\/\/|^[~.]{0,2}\/|^(?:sha\d+|md5)[:-]|^(?:process|import|env|this|io|config)\./iu;
+const TYPE_IDENT = String.raw`\p{L}+\d{0,5}(?:[_.](?:\p{L}+\d{0,5}))*`;
+/** `Optional[str2]`, `Token2<string>`, `List[Optional[str2]]`: type annotations, never secrets. */
+const TYPE_NAME = new RegExp(
+  String.raw`^${TYPE_IDENT}(?:\[${TYPE_IDENT}(?:\[${TYPE_IDENT}\])?\]|<${TYPE_IDENT}(?:<${TYPE_IDENT}>)?>)(?:\[\])?[?;]?$`,
+  "u",
+);
 /** Letters and digits together, or a sign no word has: a value and no word. */
 const looksReal = (value: string): boolean =>
   /\p{L}/u.test(value) &&
   (/\d/u.test(value) || /[!@#^$]/u.test(value)) &&
   !NAMELIKE.test(value) &&
-  !CODE.test(value);
+  !CODE.test(value) &&
+  !TYPE_NAME.test(value);
+const looksAssignedSecret = (value: string, { label = "" }: Groups): boolean => {
+  if (CODE.test(value) || TYPE_NAME.test(value) || TECH_WORD.test(value)) return false;
+  if (value.length >= 8 && looksReal(value)) return true;
+  return (
+    PASSWORD_LABEL.test(label) &&
+    /\p{L}{2}/u.test(value) &&
+    /\d/u.test(value) &&
+    !/\//u.test(value) &&
+    !/^test[-_]/iu.test(value)
+  );
+};
 /** "sk-button-primary-hover-2": a name in a style sheet, all small words. */
 const isKeyName = (value: string): boolean => /^sk(?:-(?:[a-z]+|\d{1,3}))+$/u.test(value);
 
@@ -83,7 +126,7 @@ type Rule = {
   kind: string;
   pattern: RegExp;
   /** Whether the match is a secret; `value` is its group of that name, its last one, or all of it. */
-  counts?: (value: string, groups: Groups) => boolean;
+  counts?: (value: string, groups: Groups, lineText: string) => boolean;
 };
 const RULES: readonly Rule[] = [
   ...TOKEN_FORMS.map(([kind, pattern]) => ({
@@ -94,10 +137,22 @@ const RULES: readonly Rule[] = [
   { kind: "a private key", pattern: PRIVATE_KEY },
   { kind: "a webhook address", pattern: WEBHOOK },
   { kind: "a URL with a login", pattern: URL_LOGIN, counts: realLogin },
-  { kind: "a login for curl", pattern: CURL_LOGIN, counts: looksReal },
+  { kind: "a login for curl", pattern: CURL_LOGIN, counts: realCurlLogin },
+  {
+    kind: "a password for sshpass",
+    pattern: SSHPASS_LOGIN,
+    counts: (value) => !LOGIN_WORD.test(value),
+  },
+  { kind: "a password for mysql", pattern: MYSQL_LOGIN, counts: realMysqlLogin },
   { kind: "a login header", pattern: HEADER, counts: looksReal },
-  { kind: "a value given to a secret's name", pattern: ASSIGNED, counts: looksReal },
+  { kind: "a value given to a secret's name", pattern: ASSIGNED, counts: looksAssignedSecret },
 ];
+
+const lineAt = (text: string, at: number): string => {
+  const start = text.lastIndexOf("\n", at - 1) + 1;
+  const end = text.indexOf("\n", at);
+  return text.slice(start, end < 0 ? text.length : end);
+};
 
 /** The secrets in `text`, one for each line, with the line and the kind and never the value. */
 export function findSecrets(text: string): FoundSecret[] {
@@ -107,10 +162,10 @@ export function findSecrets(text: string): FoundSecret[] {
     let [line, counted] = [1, 0];
     for (const match of text.matchAll(pattern)) {
       const groups: Groups = match.groups ?? {};
-      const value = groups.value ?? (match.at(-1) || match[0]);
+      const value = groups.value ?? groups.quoted ?? (match.at(-1) || match[0]);
       const at = match.index + match[0].lastIndexOf(value);
       const before = text.slice(Math.max(0, at - 80), at);
-      if (madeUp(value, before) || (counts && !counts(value, groups))) continue;
+      if (madeUp(value, before) || (counts && !counts(value, groups, lineAt(text, at)))) continue;
       for (; counted < at; counted += 1) if (text.charCodeAt(counted) === 10) line += 1;
       if (!found.has(line)) found.set(line, kind);
     }
@@ -167,7 +222,7 @@ export type SentMessage = { ref: string; text: string };
 export const messageRefusal = (messages: readonly SentMessage[]): SecretRefusal | null =>
   secretRefusal(
     messages.map(({ ref, text }) => ({ from: `the message of ${ref}`, text })),
-    'take the secret out of the message: the last commit with workit git commit --amend -m "<msg>", an older one of your own that is not pushed with git rebase -i (an agent asks the user first), a tag by making it again; replace the secret where it is used, if it was real. If it must go out, only the user can send it, in their own terminal, with --allow-secret "<why>"',
+    'take the secret out of the message: the last commit with workit git commit --amend -m "<msg>", an older unpushed commit with git rebase -i (an agent asks the user first — including if it is someone else\'s rebased commit, where rebasing onto the untouched base or asking before rewriting is safer), a tag by making it again; replace the secret where it is used, if it was real. If it must go out, only the user can send it, in their own terminal, with --allow-secret "<why>"',
   );
 
 /** Every text in a request: its arguments, and the strings of a JSON body. */

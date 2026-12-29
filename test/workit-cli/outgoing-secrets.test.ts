@@ -177,6 +177,8 @@ test("Given a raw commit with a token in its body, When it is pushed, Then the p
     `nothing was sent; the text holds a secret: the message of commit ${id} line 3 (a GitHub token)`,
   );
   expect(result.json().unblock).toMatch(/--amend.*an agent asks the user/u);
+  expect(result.json().unblock).not.toContain("of your own");
+  expect(result.json().unblock).toContain("someone else's rebased commit");
   expect(result.all).not.toContain(BODY);
   expect(sent()).toBe("");
   // A commit that is on the remote already is not read again.
@@ -184,6 +186,30 @@ test("Given a raw commit with a token in its body, When it is pushed, Then the p
   const after = await run(["git", "push", "--set-upstream"], root);
   expect(after.code, after.all).toBe(0);
   expect(sent()).toContain("feature/raw");
+});
+
+test("Given a commit already on remote A only, When pushed to remote B, Then remote B still scans it and refuses", async () => {
+  const { root, id } = toPush();
+  const publicRemote = path.join(path.dirname(root), "public.git");
+  git(root, "init", "-q", "--bare", publicRemote);
+  git(root, "remote", "add", "public", publicRemote);
+  git(root, "config", "branch.feature/raw.pushRemote", "public");
+  // Remote A (`origin`) already has the commit; target remote B (`public`) does not.
+  git(root, "update-ref", "refs/remotes/origin/feature/raw", id);
+
+  const refused = await run(["git", "push", "--set-upstream"], root);
+  expect(refused.code, refused.all).toBe(3);
+  expect(refused.json().error).toContain(
+    `nothing was sent; the text holds a secret: the message of commit ${id} line 3 (a GitHub token)`,
+  );
+  expect(refused.all).not.toContain(BODY);
+  expect(git(publicRemote, "branch", "--list", "feature/raw")).toBe("");
+
+  // Once the target remote (`public`) has the commit, pushing to it is allowed.
+  git(root, "update-ref", "refs/remotes/public/feature/raw", id);
+  const allowed = await run(["git", "push", "--set-upstream"], root);
+  expect(allowed.code, allowed.all).toBe(0);
+  expect(git(publicRemote, "branch", "--list", "feature/raw")).toContain("feature/raw");
 });
 
 test("Given a raw commit with a token, When `pr create --fill` reads it, Then it is refused with the commit and nothing is posted", async () => {

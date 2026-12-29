@@ -84,7 +84,9 @@ const POSIX_TEMP = ["/tmp", "/var/tmp", "/private/tmp", "/var/folders", "/privat
 export const browserDeps = {
   platform: process.platform as string,
   home: (): string => userHome(process.env),
-  tempDirs: (): string[] => {
+  tempDirs: (platform?: string): string[] => {
+    const target = platform ?? browserDeps.platform;
+    if (target !== process.platform) return [];
     const temp = os.tmpdir();
     let real = temp;
     try {
@@ -92,7 +94,7 @@ export const browserDeps = {
     } catch {
       // keep the spelling
     }
-    return [...new Set([temp, real, ...(browserDeps.platform === "win32" ? [] : POSIX_TEMP)])];
+    return [...new Set([temp, real, ...(target === "win32" ? [] : POSIX_TEMP)])];
   },
   hostname: (): string => os.hostname(),
   /**
@@ -100,8 +102,9 @@ export const browserDeps = {
    * real path plus the rest. Unchanged when it cannot be read, or when the scan
    * acts as another platform (a test).
    */
-  realpath: (value: string): string => {
-    if (browserDeps.platform !== process.platform) return value;
+  realpath: (value: string, platform?: string): string => {
+    const target = platform ?? browserDeps.platform;
+    if (target !== process.platform || !path.isAbsolute(value)) return value;
     let dir = value;
     const rest: string[] = [];
     while (!fs.existsSync(dir)) {
@@ -326,11 +329,20 @@ const pathApi = (platform: string): path.PlatformPath =>
 /** `value` with `.`, `..`, doubled and trailing separators resolved; null when it is relative. */
 const normalized = (value: string, platform: string): string | null => {
   const api = pathApi(platform);
-  return api.isAbsolute(value) ? api.resolve(value) : null;
+  if (!api.isAbsolute(value)) return null;
+  if (platform === "win32") {
+    // Normalize purely on the input string so win32 path handling never consults process.cwd().
+    const norm = api.normalize(value);
+    const root = api.parse(norm).root;
+    return norm.length > root.length ? norm.replace(/[\\/]+$/u, "") : norm;
+  }
+  return api.resolve(value);
 };
 
 /** The ways one absolute path is spelled: as written (normalized) and with its links resolved. */
-const spellings = (value: string): string[] => [...new Set([value, browserDeps.realpath(value)])];
+const spellings = (value: string, platform: string): string[] => [
+  ...new Set([value, browserDeps.realpath(value, platform)]),
+];
 
 /** A path in one comparable spelling: forward slashes, no trailing one, case folded where the file system folds it. */
 const comparable = (value: string, platform: string): string => {
@@ -348,7 +360,7 @@ const under = (child: string, parent: string, platform: string): boolean => {
 /** Is any of `paths` inside any spelling of any of `dirs`? */
 const anyUnder = (paths: string[], dirs: string[], platform: string): boolean =>
   paths.some((child) =>
-    dirs.some((dir) => spellings(dir).some((parent) => under(child, parent, platform))),
+    dirs.some((dir) => spellings(dir, platform).some((parent) => under(child, parent, platform))),
   );
 
 const flag = (argv: readonly string[], name: string): string | null => {
@@ -379,7 +391,7 @@ export function automationSignature(
   // reached by any path is never an automation browser's.
   const userDataDir = normalized(written, platform);
   if (!userDataDir) return null;
-  const forms = spellings(userDataDir);
+  const forms = spellings(userDataDir, platform);
   const real = forms.at(-1)!;
   const home = browserDeps.home();
   const inHome = (relative: string) => pathApi(platform).join(home, relative);
@@ -387,9 +399,9 @@ export function automationSignature(
   const automationDirs = AUTOMATION_DIRS.map(inHome);
   const executable = normalized(exe, platform);
   const automation =
-    anyUnder([real], browserDeps.tempDirs(), platform) ||
+    anyUnder([real], browserDeps.tempDirs(platform), platform) ||
     anyUnder([real], automationDirs, platform) ||
-    (executable !== null && anyUnder(spellings(executable), automationDirs, platform));
+    (executable !== null && anyUnder(spellings(executable, platform), automationDirs, platform));
   if (!automation) return null;
   const portNumber = port ? Number(port) : 0;
   return { userDataDir, port: Number.isInteger(portNumber) && portNumber > 0 ? portNumber : null };

@@ -265,6 +265,68 @@ describe("the signature", () => {
     ).toBeNull();
   });
 
+  // #1212: when checkout lives under /tmp (or os.tmpdir()), win32 path handling must depend only
+  // on its inputs and never consult host realpath/process.cwd()/os.tmpdir().
+  test.skipIf(process.platform === "win32")(
+    "Given a process cwd under temp and host platform deps, When automationSignature checks a win32 '..' default profile, Then it stays null",
+    () => {
+      const tmpCwd = temp("wk-browsers-tmp-cwd-");
+      const previousCwd = process.cwd();
+      process.chdir(tmpCwd);
+      try {
+        // Real host platform deps: the old realpath resolved win32 strings against process.cwd(),
+        // turning `C:\Users\u\...` into `<tmpdir>/C:\Users\u\...`, which then matched tempDirs().
+        browserDeps.platform = process.platform;
+        browserDeps.home = () => HOME;
+        expect(
+          automationSignature(
+            [
+              "C:\\chrome.exe",
+              "--remote-debugging-pipe",
+              "--user-data-dir=C:\\Users\\u\\AppData\\Local\\Temp\\..\\Google\\Chrome\\User Data",
+            ],
+            "win32",
+          ),
+        ).toBeNull();
+        // Root-relative win32 paths also never resolve against host process.cwd().
+        expect(
+          automationSignature(
+            ["C:\\chrome.exe", "--remote-debugging-pipe", "--user-data-dir=\\tmp\\agent-chrome"],
+            "win32",
+          ),
+        ).toBeNull();
+        // With explicit win32 home/tempDirs, '..' into default profile is refused while temp works.
+        browserDeps.home = () => WIN_HOME;
+        browserDeps.tempDirs = () => [`${WIN_HOME}\\AppData\\Local\\Temp`];
+        expect(
+          automationSignature(
+            [
+              "C:\\chrome.exe",
+              "--remote-debugging-pipe",
+              "--user-data-dir=C:\\Users\\u\\AppData\\Local\\Temp\\..\\Google\\Chrome\\User Data",
+            ],
+            "win32",
+          ),
+        ).toBeNull();
+        expect(
+          automationSignature(
+            [
+              "C:\\chrome.exe",
+              "--remote-debugging-pipe",
+              "--user-data-dir=C:\\Users\\u\\AppData\\Local\\Temp\\agent-browser-chrome-x\\",
+            ],
+            "win32",
+          ),
+        ).toEqual({
+          userDataDir: "C:\\Users\\u\\AppData\\Local\\Temp\\agent-browser-chrome-x",
+          port: null,
+        });
+      } finally {
+        process.chdir(previousCwd);
+      }
+    },
+  );
+
   // Real links on this machine's file system; Windows needs a privilege for them.
   test.skipIf(process.platform === "win32")(
     "Given a temp-dir link into a default profile, or a temp-dir parent linked there, Then it is never an automation browser",

@@ -26,14 +26,14 @@ teaching tone stays in chat; code, commits and docs stay plain.
 
 ## 3. Diverge, then grill
 
-Several viable approaches? Lay out two or three genuinely different ones (no
-strawmen) with benefit, cost or risk, when each fits, and the smallest check
-that settles it; recommend one. Then ask the whole frontier of open decisions
-(every one whose prerequisites are settled), numbered, each with your answer:
-`Q1 - <title>: <question>. Recommended: <answer>, because <evidence>.`
-Dependent questions wait for the next round. If an authorized, reversible
-default works, state it and proceed. Done when the frontier is empty and
-nothing was silently assumed.
+Several viable approaches? Lay out two or three genuinely different ones (no strawmen) with
+benefit, cost or risk, when each fits, and the smallest check that settles it; recommend one.
+Then ask the whole frontier of open decisions (every one whose prerequisites are settled),
+numbered, each with: `Q1 - <title>: <question>. Recommended: <answer>, because <evidence>.`
+Say what follows from each option (benefit/cost) in the question or in the message before it;
+after the user asks to explain, never send a bare list of options. Dependent questions wait
+for the next round. If an authorized, reversible default works, state it and proceed. Done
+when the frontier is empty and nothing was silently assumed.
 
 ## 4. Durable knowledge only when it pays
 

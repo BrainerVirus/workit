@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   allowSecrets,
   findSecrets,
+  messageRefusal,
   passwordLines,
   writeRefusal,
 } from "@/packages/workit-core/src/forge/outgoing";
@@ -23,15 +24,36 @@ describe("findSecrets", () => {
     ["an npm token", `np${"m"}_${BODY}`],
     ["a YouTrack token", `perm${"-"}YW5h.V29ya2l0.${BODY.slice(0, 24)}`],
     ["a Shopify token", `shp${"at"}_${HEX}`],
+    ["a Twilio key", `S${"K"}${HEX}`],
+    ["a Linear API key", `lin_${"api"}_${BODY}`],
+    ["an Atlassian token", `ATA${"TT"}3x${BODY}`],
+    ["a Telegram bot token", `7492816350:${"AA"}${BODY}`],
+    ["a Telegram bot token", `https://api.telegram.org/bot123456789:${"AA"}${BODY}/sendMessage`],
     ["a Google OAuth token", `ya29${"."}${BODY}`],
     ["a Google OAuth secret", `GOC${"SPX"}-${BODY.slice(0, 28)}`],
     ["a private key", `-----BEGIN RSA ${"PRIVATE"} KEY-----\nMIIEow${BODY}\n`],
     ["a URL with a login", `clone https://ana:${"Tr4p"}ezoid@git.test/o/r`],
     ["a URL with a login", `postgres://admin:${"gat"}ito@db.acme.io/x`],
     ["a login for curl", `curl -s -u ana:${"Tr4p"}ezoid https://x.test`],
+    ["a login for curl", `curl -u ana:${"gat"}ito https://api.acme.io/v1`],
+    ["a login for curl", `curl https://api.acme.io/v1 -u ana:${"gat"}ito`],
+    ["a login for curl", `curl -u ana:${"gat"}ito "$API_URL"`],
+    ["a password for sshpass", `sshpass -p ${"Tr4p"}ezoid ssh deploy@prod.acme.io`],
+    ["a password for sshpass", `sshpass -p ${"gat"}ito ssh deploy@prod.acme.io`],
+    ["a password for sshpass", `sshpass -p "${"Tr4p"}ezoid 9" ssh deploy@prod.acme.io`],
+    ["a password for mysql", `mysql -u root -p${"Tr4p"}ezoid app`],
+    ["a password for mysql", `mysql -u root --password=${"Tr4p"}ezoid app`],
+    ["a password for mysql", `mysqldump -h db.acme.io -u admin -p${"gat"}ito app`],
+    ["a password for mysql", `mysql -u root --password=${"gat"}ito app`],
     ["a login header", `Authorization: Bearer ${BODY.slice(0, 20)}`],
     ["a webhook address", `https://hooks.slack.com/services/T01/B02/${BODY.slice(0, 24)}`],
     ["a value given to a secret's name", `DB_PASSWORD=${"Tr4p"}ezoid!9`],
+    ["a value given to a secret's name", `password = ${"win"}ter2026`],
+    ["a value given to a secret's name", `passwd: ${"gat"}ito99`],
+    ["a value given to a secret's name", `DB_PASSWORD=${"sun"}shine42`],
+    ["a value given to a secret's name", `passphrase: ${"lun"}a2026`],
+    ["a value given to a secret's name", `pwd: ${"cat"}9876`],
+    ["a value given to a secret's name", `senha = ${"gat"}o2026`],
     ["a value given to a secret's name", `"apiKey": "${BODY.slice(0, 16)}"`],
     ["a value given to a secret's name", `api_key: ${HEX}`],
     ["a value given to a secret's name", `run it with --client-secret ${BODY.slice(0, 16)}`],
@@ -41,6 +63,9 @@ describe("findSecrets", () => {
     expect(found.map((each) => each.kind)).toEqual([kind]);
     expect(found[0].line).toBeGreaterThanOrEqual(3);
     expect(JSON.stringify(found)).not.toContain(BODY.slice(0, 16));
+    expect(JSON.stringify(found)).not.toContain("Tr4pezoid");
+    expect(JSON.stringify(found)).not.toContain("gatito");
+    expect(JSON.stringify(found)).not.toContain("winter2026");
   });
 
   test("Given stand-ins, names and talk about secrets, Then nothing is found", () => {
@@ -67,6 +92,20 @@ describe("findSecrets", () => {
       `head 1449a1144cd6${"0".repeat(4)} token_count=8000`,
       "signing-key: ssh-ed25519",
       "the password is wrong",
+      "mysql -u root -p db",
+      'mysql -u root -p"$MYSQL_PWD" db',
+      "mysql -h localhost -u app -pappdev app",
+      'sshpass -p "$PASS" ssh host',
+      "sshpass -p password ssh host",
+      "password: sha256",
+      "password: base64",
+      "password: argon2id",
+      "token: Optional[str2]",
+      "password: Optional[str2]",
+      "token: Token2<string>",
+      "api_key: List[Optional[str2]]",
+      "secret: Promise<Token2<string>>",
+      "section_start:1700000000:prepare_executor_long_section_name_for_gitlab_ci_job",
     ])
       expect(findSecrets(text), text).toEqual([]);
   });
@@ -169,6 +208,8 @@ token: 00000000-0000-0000-0000-000000000000
       "a-",
       "--token-",
       "curl ",
+      "mysql ",
+      "sshpass ",
       "https://",
       "a:",
       `-----BEGIN ${"PRIVATE"} KEY-----`,
@@ -180,6 +221,14 @@ token: 00000000-0000-0000-0000-000000000000
   test("Given a password in plain words, Then its line is a warning and no secret", () => {
     const text = "Notes\nthe password is hunter\nuser ana, password gatito\nthe password is wrong";
     expect([passwordLines(text), findSecrets(text)]).toEqual([[2, 3], []]);
+  });
+
+  test("Given a refused push message, Then the advice covers rebased commits from somebody else too", () => {
+    const refusal = messageRefusal([{ ref: "commit abc1234", text: `fix: x\n\n${GITHUB}` }]);
+    expect(refusal).not.toBeNull();
+    expect(refusal!.unblock).not.toContain("of your own");
+    expect(refusal!.unblock).toContain("someone else's rebased commit");
+    expect(refusal!.error).not.toContain(BODY);
   });
 });
 

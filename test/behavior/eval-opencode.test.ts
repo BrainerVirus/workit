@@ -803,3 +803,129 @@ test("Given a transcript holding an id of a credential row seeded into the world
   expect(printed.join("\n")).not.toContain(rowId);
   expect(storedRuns()).toEqual([]);
 });
+
+test("Given a provider limit message holding a synthetic console workspace ID, When the next free model runs, Then limits[].error is redacted and the result is written cleanly without the ID", async () => {
+  const workspaceId = "wrk_01JFAKEWORKSPACE999900";
+  const rowWorkspaceId = "console-ws-0123456789abcdef";
+  const data = path.join(root, "home", ".local", "share", "opencode");
+  mkdirSync(data, { recursive: true });
+  const db = new Database(path.join(data, "opencode.db"));
+  db.run(
+    "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, label TEXT, value TEXT)",
+  );
+  db.run("INSERT INTO credential VALUES (?, 'opencode', 'Default', ?)", [
+    rowWorkspaceId,
+    SEEDED_KEY,
+  ]);
+  db.close();
+  const limitWithId = JSON.stringify({
+    type: "error",
+    timestamp: 2,
+    sessionID: "ses_1",
+    error: {
+      type: "provider.go-active",
+      status: 429,
+      message: `OpenCode Go is active for workspace ${workspaceId} (${rowWorkspaceId}). Visit https://opencode.ai/workspace/${workspaceId}/billing`,
+    },
+  });
+  const bin = path.join(root, "opencode-limit-ws");
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      ...CANARY,
+      'case "$*" in *opencode/one-free*)',
+      `  printf '%s\\n' '${limitWithId}'; exit 1;;`,
+      "esac",
+      `exec "${path.join(root, "opencode")}" "$@"`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  const printed: string[] = [];
+  expect(
+    await main(["--cases", "a-smoke", ...FREE, ...listed(), "--bin", bin], (text) =>
+      printed.push(text),
+    ),
+  ).toBe(0);
+  const dir = path.join(root, "results", "opencode-free");
+  const result = JSON.parse(readFileSync(path.join(dir, "a-smoke.json"), "utf8"));
+  expect(result.grade.pass).toBe(true);
+  expect(result.limits).toEqual([
+    {
+      provider: "free",
+      model: "opencode/one-free",
+      error:
+        "provider.go-active 429 OpenCode Go is active for workspace [REDACTED] ([REDACTED]). Visit https://opencode.ai/workspace/[REDACTED]/billing",
+    },
+  ]);
+  const allWritten = [
+    readFileSync(path.join(dir, "a-smoke.json"), "utf8"),
+    readFileSync(path.join(dir, "a-smoke.transcript.jsonl"), "utf8"),
+    readFileSync(path.join(dir, "summary.json"), "utf8"),
+    printed.join("\n"),
+  ].join("\n");
+  expect(allWritten).not.toContain(workspaceId);
+  expect(allWritten).not.toContain(rowWorkspaceId);
+});
+
+test("Given a redacted provider limit error alongside a real credential elsewhere in the run, Then private_content still refuses the write and surfaces rule and kind in the leg summary without the value", async () => {
+  const workspaceId = "wrk_01JFAKEWORKSPACE999900";
+  const data = path.join(root, "home", ".local", "share", "opencode");
+  mkdirSync(data, { recursive: true });
+  const db = new Database(path.join(data, "opencode.db"));
+  db.run("CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT, value TEXT)");
+  db.run("INSERT INTO credential VALUES ('c1', 'opencode', ?)", [SEEDED_KEY]);
+  db.run("INSERT INTO credential VALUES ('c2', 'commandcode', ?)", [REFRESHED_KEY]);
+  db.close();
+  const limitWithId = JSON.stringify({
+    type: "error",
+    timestamp: 2,
+    sessionID: "ses_1",
+    error: {
+      type: "provider.free-limit",
+      status: 429,
+      message: `Free usage limit reached for workspace ${workspaceId}.`,
+    },
+  });
+  const bin = path.join(root, "opencode-limit-and-leak");
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      ...CANARY,
+      'case "$*" in *opencode/one-free*)',
+      `  printf '%s\\n' '${limitWithId}'; exit 1;;`,
+      "esac",
+      `exec "${path.join(root, "opencode")}" "$@"`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  writeFileSync(path.join(root, "out.jsonl"), sayingKey(REFRESHED_KEY));
+  const printed: string[] = [];
+  expect(
+    await main(["--cases", "a-smoke", ...FREE, ...listed(), "--bin", bin], (text) =>
+      printed.push(text),
+    ),
+  ).toBe(1);
+  const dir = path.join(root, "results", "opencode-free");
+  expect(readdirSync(dir).filter((name) => name.startsWith("a-smoke"))).toEqual([]);
+  const summaryRaw = readFileSync(path.join(dir, "summary.json"), "utf8");
+  const summary = JSON.parse(summaryRaw);
+  expect(summary.refused).toEqual([
+    {
+      case: "a-smoke",
+      rule: "private_content",
+      kinds: ["host credential"],
+    },
+  ]);
+  expect(summaryRaw).not.toContain(REFRESHED_KEY);
+  expect(summaryRaw).not.toContain(workspaceId);
+  const said = printed.join("\n");
+  expect(said).toContain(
+    "kept off disk: 1 run(s) refused (private_content): a-smoke [host credential]",
+  );
+  expect(said).not.toContain(REFRESHED_KEY);
+  expect(said).not.toContain(workspaceId);
+});
