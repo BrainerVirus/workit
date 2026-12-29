@@ -131,7 +131,19 @@ const defaultHostFor = (env: NodeJS.ProcessEnv): SessionHost => {
   return "claude-code";
 };
 
-function resolveBrief(parsed: ParsedLoopArgs): { brief: string } | { bad: string } {
+function readBriefFile(cwd: string, filePath: string): { brief: string } | { bad: string } {
+  const full = path.resolve(cwd, filePath);
+  let text: string;
+  try {
+    text = fs.readFileSync(full, "utf8");
+  } catch (error) {
+    return { bad: `cannot read --file ${filePath}: ${(error as Error).message}` };
+  }
+  if (!text.trim()) return { bad: `--file ${filePath} is empty` };
+  return { brief: text };
+}
+
+function resolveBrief(parsed: ParsedLoopArgs, cwd: string): { brief: string } | { bad: string } {
   const positional = parsed.words.join(" ").trim();
   const sources = [
     positional ? "positional" : null,
@@ -145,16 +157,7 @@ function resolveBrief(parsed: ParsedLoopArgs): { brief: string } | { bad: string
     };
   if (sources.length === 0)
     return { bad: "loop needs a brief (positional text, --prompt, --brief or --file)" };
-  if (parsed.file !== null) {
-    let text: string;
-    try {
-      text = fs.readFileSync(parsed.file, "utf8");
-    } catch (error) {
-      return { bad: `cannot read --file ${parsed.file}: ${(error as Error).message}` };
-    }
-    if (!text.trim()) return { bad: `--file ${parsed.file} is empty` };
-    return { brief: text };
-  }
+  if (parsed.file !== null) return readBriefFile(cwd, parsed.file);
   const text = (parsed.prompt ?? parsed.brief ?? positional).trim();
   if (!text) return { bad: "brief cannot be empty" };
   return { brief: text };
@@ -182,15 +185,25 @@ function resolveChecks(
       };
     return { checks: defaults };
   }
+  const configuredSet = new Set(configured);
+  const seen = new Set<string>();
   const resolved: string[] = [];
   for (const name of requested) {
-    if (configured.includes(name)) {
-      if (!resolved.includes(name)) resolved.push(name);
+    if (configuredSet.has(name)) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        resolved.push(name);
+      }
       continue;
     }
     const members = config.groups[name];
     if (members) {
-      for (const member of members) if (!resolved.includes(member)) resolved.push(member);
+      for (const member of members) {
+        if (!seen.has(member)) {
+          seen.add(member);
+          resolved.push(member);
+        }
+      }
       continue;
     }
     return {
@@ -292,7 +305,7 @@ export async function loop(argv: string[], io: Io): Promise<number> {
   if ("bad" in parsed)
     return emit(io, fail("invalid_input", `${parsed.bad}: ${USAGE}`, { unblock: USAGE }));
 
-  const briefResult = resolveBrief(parsed);
+  const briefResult = resolveBrief(parsed, io.cwd);
   if ("bad" in briefResult)
     return emit(io, fail("invalid_input", briefResult.bad, { unblock: USAGE }));
 

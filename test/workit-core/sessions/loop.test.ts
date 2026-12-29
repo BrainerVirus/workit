@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 const setupWorktree = (branch = "feature/loop-unit") => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-loop-core-")));
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-loop-core-")));
   dirs.push(root);
   const mainDir = path.join(root, "repo");
   const worktreeDir = path.join(root, "wt");
