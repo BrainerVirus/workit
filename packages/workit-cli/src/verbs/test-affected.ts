@@ -16,6 +16,8 @@ import { emit, fail, ok, type Io } from "../output";
 const USAGE =
   "workit test-affected [--base <ref>] [--runner auto|vitest|jest|bun] [--dry-run] [-- <runner args…>]";
 
+const ACTIVE_ENV = "WORKIT_TEST_AFFECTED_ACTIVE";
+
 type Options = {
   base: string | null;
   runner: RunnerChoice;
@@ -80,19 +82,39 @@ function summaryLine(plan: AffectedPlan, dryRun: boolean): string {
 }
 
 function runnerEnv(baseEnv: NodeJS.ProcessEnv, binDirs: readonly string[]): NodeJS.ProcessEnv {
-  const existingPath = baseEnv.PATH ?? baseEnv.Path ?? "";
+  const existingPath =
+    baseEnv.PATH ??
+    Object.entries(baseEnv).find(([key]) => key.toUpperCase() === "PATH")?.[1] ??
+    "";
   const mergedPath = [...binDirs, existingPath].filter(Boolean).join(path.delimiter);
-  return {
-    ...baseEnv,
-    CI: baseEnv.CI ?? "true",
-    PATH: mergedPath,
-  };
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (key.toUpperCase() !== "PATH") env[key] = value;
+  }
+  env.CI = env.CI ?? "true";
+  env[ACTIVE_ENV] = "1";
+  env.PATH = mergedPath;
+  return env;
 }
 
 export async function run(argv: string[], io: Io): Promise<number> {
   const options = parse(argv);
   if (typeof options === "string") {
     return emit(io, fail("invalid_input", `${options}\nusage: ${USAGE}`));
+  }
+
+  if (io.env[ACTIVE_ENV] === "1") {
+    return emit(
+      io,
+      fail(
+        "failed",
+        "recursive `workit test-affected` invocation detected (WORKIT_TEST_AFFECTED_ACTIVE=1); configure `checks.test` or `scripts.test` to run the underlying test runner directly",
+        {
+          unblock:
+            'set "test" in .workit/checks.json (or package.json scripts.test) to the underlying runner command (e.g. "vitest run", "jest", or "bun test")',
+        },
+      ),
+    );
   }
 
   const planned = planTestAffected(io.cwd, {

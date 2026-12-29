@@ -58,8 +58,11 @@ export type AffectedPlan = {
 const MAPPABLE_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/u;
 const TEST_FILE = /(?:(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$)/u;
 
-const IGNORABLE_FILE =
-  /(?:^|\/)(?:README|CHANGELOG|HISTORY|CONTRIBUTING|LICENSE|COPYING|NOTICE|AUTHORS|CODEOWNERS|SECURITY|SUPPORT)(?:\.[^/]+)?$|\.(?:md|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf|drawio)$/iu;
+// Only well-known documentation files and assets under docs/ are safe to skip;
+// `.mdx`, `.svg`, `.txt` fixtures, and non-doc `.md` files (e.g. prompts) stay
+// unmappable so tests that import or read them still run.
+const IGNORABLE_DOC =
+  /(?:^|\/)(?:README|CHANGELOG|HISTORY|CONTRIBUTING|LICENSE|COPYING|NOTICE|AUTHORS|CODEOWNERS|SECURITY|SUPPORT)(?:\.(?:md|txt|rst|adoc))?$|^docs\/.*\.(?:md|txt|rst|adoc|png|jpe?g|gif|webp|ico|pdf|drawio)$|^[^/]+\.(?:md|rst|adoc)$|^\.github\/.*\.md$/iu;
 const IGNORABLE_META =
   /(?:^|\/)(?:\.gitignore|\.gitattributes|\.editorconfig|\.prettierignore|\.eslintignore|\.prettierrc(?:\.[^/]+)?|prettier\.config\.[^/]+|\.oxfmtrc(?:\.[^/]+)?|oxfmt\.json|\.markdownlint[^/]*)$|^(?:\.vscode|\.idea|\.workit|\.github\/(?:ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE)|\.gitlab\/(?:merge_request_templates|issue_templates))\//u;
 
@@ -72,6 +75,14 @@ const BUILD_OR_COMPILER_CONFIG =
 const ENV_FILE = /(?:^|\/)\.env(?:\.[^/]+)?$/u;
 const SHARED_SETUP_OR_MOCK =
   /(?:^|\/)(?:(?:setup[-_.]?tests?|test[-_.]?setup|global[-_.]?(?:setup|teardown)|(?:vitest|jest)\.setup|preload)\.[cm]?[jt]sx?$|__mocks__\/)/iu;
+
+/** Conservative argv character caps to stay under cmd.exe (8,191 chars) and POSIX E2BIG. */
+const MAX_ARGV_CHARS_WIN32 = 4_000;
+const MAX_ARGV_CHARS_POSIX = 32_000;
+
+/** Package scripts that are placeholders or task wrappers rather than an explicit test runner. */
+const PLACEHOLDER_OR_WRAPPER_SCRIPT =
+  /no test specified|^(?:(?:npm|pnpm|yarn|bun)\s+(?:run|test)\b|(?:pnpm|yarn)\s+[a-z0-9:_-]+$|(?:(?:npx|bunx|pnpm\s+exec|yarn)\s+)?(?:turbo|nx|lerna|wireit)\b)/iu;
 
 const toPosix = (value: string): string => value.replaceAll("\\", "/");
 
@@ -114,6 +125,53 @@ const plainRunnerScript = (script: string, runner: AffectedRunner): boolean => {
 
 const defaultFullCommand = (runner: AffectedRunner): string[] =>
   runner === "vitest" ? ["vitest", "run"] : runner === "jest" ? ["jest"] : ["bun", "test"];
+
+const isWorkitBinary = (word: string): boolean =>
+  /^(?:(?:.*[\\/])?workit(?:-cli)?(?:\.(?:exe|cmd|bat|ps1|m?js))?|@workit-dev\/cli(?:@[\w.-]+)?)$/iu.test(
+    word,
+  );
+
+/** Whether a shell script string invokes `workit test-affected` (or `workit check test-affected`). */
+const invokesSelfScript = (script: string): boolean =>
+  /(?:^|[\s;&|()])(?:(?:[^\s;&|()]*[\\/])?workit(?:-cli)?|@workit-dev\/cli(?:@[\w.-]+)?)\b[\s\S]*\btest-affected\b/iu.test(
+    script,
+  );
+
+/** Whether an argv invokes `workit test-affected` directly or via package.json's self-invoking test script. */
+function invokesSelfArgv(argv: readonly string[], testScriptInvokesSelf: boolean): boolean {
+  const workitIndex = argv.findIndex(isWorkitBinary);
+  if (workitIndex >= 0 && argv.slice(workitIndex + 1).includes("test-affected")) return true;
+  if (
+    argv.some((word) => /[\\/]workit-cli[\\/]src[\\/]main\.ts$/u.test(word)) &&
+    argv.includes("test-affected")
+  ) {
+    return true;
+  }
+  if (testScriptInvokesSelf) {
+    const first = argv[0]?.toLowerCase() ?? "";
+    if (
+      (first === "npm" || first === "pnpm" || first === "yarn" || first === "bun") &&
+      ((argv[1] === "run" && argv[2] === "test") ||
+        (argv[1] === "run-script" && argv[2] === "test") ||
+        (first !== "bun" && argv[1] === "test"))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Append passthrough runner args, inserting `--` for `npm run|test` when needed. */
+function appendExtraArgs(baseCommand: readonly string[], extraArgs: readonly string[]): string[] {
+  if (extraArgs.length === 0) return [...baseCommand];
+  const isNpmScript =
+    baseCommand[0] === "npm" &&
+    (baseCommand[1] === "run" || baseCommand[1] === "run-script" || baseCommand[1] === "test");
+  if (isNpmScript && !baseCommand.includes("--") && extraArgs[0] !== "--") {
+    return [...baseCommand, "--", ...extraArgs];
+  }
+  return [...baseCommand, ...extraArgs];
+}
 
 /** Collect `node_modules/.bin` directories from `root` up to filesystem root. */
 function collectBinDirs(root: string): string[] {
@@ -159,13 +217,28 @@ export function detectAffectedRunner(
   choice: RunnerChoice = "auto",
   config: CheckConfig = loadCheckConfig(root),
 ): DetectedRunner {
-  const configuredTest =
+  const manifest = readJson(path.join(root, "package.json"));
+  const scripts = manifest && isRecord(manifest.scripts) ? manifest.scripts : {};
+  const rawTestScript = typeof scripts.test === "string" ? scripts.test.trim() : "";
+  const testScriptInvokesSelf = Boolean(rawTestScript && invokesSelfScript(rawTestScript));
+  const testScript = testScriptInvokesSelf ? "" : rawTestScript;
+
+  const rawConfiguredTest =
     !config.error && config.source !== "defaults"
       ? (config.checks.find((entry) => entry.name === "test")?.argv ?? null)
       : null;
-  const defaultTest = !config.error
+  const configuredTest =
+    rawConfiguredTest && !invokesSelfArgv(rawConfiguredTest, testScriptInvokesSelf)
+      ? rawConfiguredTest
+      : null;
+
+  const rawDefaultTest = !config.error
     ? (config.checks.find((entry) => entry.name === "test")?.argv ?? null)
     : null;
+  const defaultTest =
+    rawDefaultTest && !invokesSelfArgv(rawDefaultTest, testScriptInvokesSelf)
+      ? rawDefaultTest
+      : null;
 
   if (choice !== "auto") {
     return {
@@ -175,9 +248,6 @@ export function detectAffectedRunner(
     };
   }
 
-  const manifest = readJson(path.join(root, "package.json"));
-  const scripts = manifest && isRecord(manifest.scripts) ? manifest.scripts : {};
-  const testScript = typeof scripts.test === "string" ? scripts.test.trim() : "";
   const deps = {
     ...(manifest && isRecord(manifest.dependencies) ? manifest.dependencies : {}),
     ...(manifest && isRecord(manifest.devDependencies) ? manifest.devDependencies : {}),
@@ -193,18 +263,35 @@ export function detectAffectedRunner(
 
   // 1. package.json scripts.test wins because it names the active runner directly.
   if (testScript) {
-    if (/\bvitest\b/u.test(testScript)) {
+    const matched: AffectedRunner[] = [];
+    if (/\bvitest\b/u.test(testScript)) matched.push("vitest");
+    if (/\bjest\b/u.test(testScript)) matched.push("jest");
+    if (/\bbun\s+test\b/u.test(testScript)) matched.push("bun");
+    if (matched.length === 1) {
+      const [runner] = matched;
       return {
-        runner: "vitest",
+        runner,
         source: "package.json scripts.test",
-        fullCommand: fullFor("vitest"),
+        fullCommand: fullFor(runner),
       };
     }
-    if (/\bjest\b/u.test(testScript)) {
-      return { runner: "jest", source: "package.json scripts.test", fullCommand: fullFor("jest") };
+    if (matched.length > 1) {
+      return {
+        runner: null,
+        source: "package.json scripts.test",
+        fullCommand: defaultTest ? [...defaultTest] : null,
+        unsupportedLabel: `ambiguous test script "${testScript}" (${matched.join(" and ")})`,
+      };
     }
-    if (/\bbun\s+test\b/u.test(testScript)) {
-      return { runner: "bun", source: "package.json scripts.test", fullCommand: fullFor("bun") };
+    // An explicit unsupported runner (e.g. mocha, node --test, ava) must NOT
+    // fall through to devDependencies; only placeholders or task wrappers do.
+    if (!PLACEHOLDER_OR_WRAPPER_SCRIPT.test(testScript)) {
+      return {
+        runner: null,
+        source: "package.json scripts.test",
+        fullCommand: defaultTest ? [...defaultTest] : null,
+        unsupportedLabel: `test script "${testScript}"`,
+      };
     }
   }
 
@@ -301,7 +388,7 @@ export function classifyChangedFiles(
       !TEST_CONFIG.test(file) &&
       !BUILD_OR_COMPILER_CONFIG.test(file) &&
       !ENV_FILE.test(file) &&
-      (IGNORABLE_FILE.test(file) || IGNORABLE_META.test(file))
+      (IGNORABLE_DOC.test(file) || IGNORABLE_META.test(file))
     ) {
       ignored.push(file);
       continue;
@@ -374,13 +461,28 @@ function collectChangedFiles(
         kind: "invalid_base",
         error: `no merge base between "${explicitBase}" and HEAD`,
       };
+    } else {
+      return {
+        ok: false,
+        kind: "git_failed",
+        error: `no merge base between "${base}" and HEAD (shallow clone or unrelated history)`,
+      };
     }
   }
 
   const byPath = new Map<string, ChangedFile>();
   const diffRef = baseSha ?? head;
   if (diffRef) {
-    const diff = askGit(top, ["diff", "--no-renames", "--name-status", "-z", diffRef]);
+    const diff = askGit(top, [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      "--name-status",
+      "-z",
+      diffRef,
+      "--",
+    ]);
     if (!diff.ok) {
       return {
         ok: false,
@@ -431,6 +533,9 @@ function collectChangedFiles(
 
 const safeArgPath = (file: string): string => (file.startsWith("-") ? `./${file}` : file);
 
+const argvCharLength = (argv: readonly string[]): number =>
+  argv.reduce((sum, token) => sum + token.length + 1, 0);
+
 function formatUnmappableReason(unmappable: readonly UnmappableFile[]): string {
   const shown = unmappable.slice(0, 3).map((item) => item.reason);
   const extra = unmappable.length - shown.length;
@@ -471,6 +576,8 @@ export function planTestAffected(
     base?: string | null;
     runner?: RunnerChoice;
     extraArgs?: readonly string[];
+    /** Override platform for deterministic command-line length cap tests. */
+    platform?: NodeJS.Platform;
   } = {},
 ):
   | { ok: true; plan: AffectedPlan }
@@ -478,6 +585,7 @@ export function planTestAffected(
   const root = checkRoot(cwd);
   const choice = options.runner ?? "auto";
   const extraArgs = options.extraArgs ?? [];
+  const platform = options.platform ?? process.platform;
   const config = loadCheckConfig(root);
   const detected = detectAffectedRunner(root, choice, config);
   const binDirs = collectBinDirs(root);
@@ -492,7 +600,7 @@ export function planTestAffected(
         unblock: "workit test-affected --base <branch-or-sha>",
       };
     }
-    // Outside git or git diff failed: fall back to the full suite if we have one and explain why.
+    // Outside git or git diff/merge-base failed: fall back to the full suite if we have one and explain why.
     if (!detected.fullCommand) {
       return {
         ok: false,
@@ -515,7 +623,7 @@ export function planTestAffected(
         mappableFiles: [],
         unmappable: [],
         ignoredFiles: [],
-        argv: [...detected.fullCommand, ...extraArgs],
+        argv: appendExtraArgs(detected.fullCommand, extraArgs),
         binDirs,
       },
     };
@@ -568,7 +676,7 @@ export function planTestAffected(
         mappableFiles: classified.mappable,
         unmappable: classified.unmappable,
         ignoredFiles: classified.ignored,
-        argv: [...detected.fullCommand, ...extraArgs],
+        argv: appendExtraArgs(detected.fullCommand, extraArgs),
         binDirs,
       },
     };
@@ -624,10 +732,44 @@ export function planTestAffected(
         mappableFiles: classified.mappable,
         unmappable: [],
         ignoredFiles: classified.ignored,
-        argv: [...detected.fullCommand, ...extraArgs],
+        argv: appendExtraArgs(detected.fullCommand, extraArgs),
         binDirs,
       },
     };
+  }
+
+  const affectedArgv = buildAffectedArgv(
+    detected.runner,
+    classified.mappable,
+    collected.baseSha,
+    extraArgs,
+  );
+
+  // File-list runners (vitest, jest) pass every changed file on the command line:
+  // fall back to the full suite before hitting Windows cmd.exe (8,191 chars) or POSIX E2BIG.
+  if (detected.runner === "vitest" || detected.runner === "jest") {
+    const argvLimit = platform === "win32" ? MAX_ARGV_CHARS_WIN32 : MAX_ARGV_CHARS_POSIX;
+    if (argvCharLength(affectedArgv) > argvLimit) {
+      const full = detected.fullCommand ?? defaultFullCommand(detected.runner);
+      return {
+        ok: true,
+        plan: {
+          root,
+          base: collected.base,
+          baseSha: collected.baseSha,
+          runner: detected.runner,
+          runnerSource: detected.source,
+          mode: "full",
+          reason: `${classified.mappable.length} changed modules exceed the ${argvLimit}-character command-line limit; running full test suite`,
+          changedFiles,
+          mappableFiles: classified.mappable,
+          unmappable: [],
+          ignoredFiles: classified.ignored,
+          argv: appendExtraArgs(full, extraArgs),
+          binDirs,
+        },
+      };
+    }
   }
 
   return {
@@ -644,7 +786,7 @@ export function planTestAffected(
       mappableFiles: classified.mappable,
       unmappable: [],
       ignoredFiles: classified.ignored,
-      argv: buildAffectedArgv(detected.runner, classified.mappable, collected.baseSha, extraArgs),
+      argv: affectedArgv,
       binDirs,
     },
   };

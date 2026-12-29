@@ -43,7 +43,8 @@ const installRunnerStub = (repo: string, name: string, logFile: string, exitCode
     [
       'import fs from "node:fs";',
       `const logFile = ${JSON.stringify(logFile)};`,
-      `const entry = { argv: process.argv.slice(2), cwd: process.cwd() };`,
+      `const pathKeys = Object.keys(process.env).filter((k) => k.toUpperCase() === "PATH");`,
+      `const entry = { argv: process.argv.slice(2), cwd: process.cwd(), active: process.env.WORKIT_TEST_AFFECTED_ACTIVE ?? null, pathKeys, pathValue: process.env.PATH ?? "" };`,
       `fs.appendFileSync(logFile, JSON.stringify(entry) + "\\n");`,
       `console.log("${name}-stub ran: " + process.argv.slice(2).join(" "));`,
       `process.exit(${exitCode});`,
@@ -363,5 +364,84 @@ describe("workit test-affected CLI", () => {
     const badFlag = await runCli(repo, ["test-affected", "--bogus"]);
     expect(badFlag.code).toBe(2);
     expect(badFlag.stderr).toContain("unknown option --bogus");
+  });
+
+  test("Given WORKIT_TEST_AFFECTED_ACTIVE=1 in env, When workit test-affected runs, Then fails immediately without recursing", async () => {
+    const repo = makeTempDir("wk-cli-recursion-");
+    const logFile = path.join(repo, "stub-invocations.jsonl");
+    git(repo, "init", "-q", "-b", "main");
+    writeFiles(repo, {
+      ".gitignore": "node_modules/\nstub-invocations.jsonl\n",
+      "package.json": JSON.stringify({
+        name: "acme-vitest",
+        devDependencies: { vitest: "^3.0.0" },
+      }),
+      "src/app.ts": "export const app = 1;\n",
+    });
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "chore: seed");
+    installRunnerStub(repo, "vitest", logFile);
+    writeFiles(repo, { "src/app.ts": "export const app = 2;\n" });
+
+    const res = await runCli(repo, ["test-affected"], { WORKIT_TEST_AFFECTED_ACTIVE: "1" });
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("recursive `workit test-affected` invocation detected");
+    expect(fs.existsSync(logFile)).toBe(false);
+  });
+
+  test("Given a mixed-case Path env key, When workit test-affected spawns the runner, Then sets WORKIT_TEST_AFFECTED_ACTIVE=1 and deduplicates PATH", async () => {
+    const repo = makeTempDir("wk-cli-path-dedupe-");
+    const logFile = path.join(repo, "stub-invocations.jsonl");
+    git(repo, "init", "-q", "-b", "main");
+    writeFiles(repo, {
+      ".gitignore": "node_modules/\nstub-invocations.jsonl\n",
+      "package.json": JSON.stringify({
+        name: "acme-vitest",
+        devDependencies: { vitest: "^3.0.0" },
+      }),
+      "src/app.ts": "export const app = 1;\n",
+    });
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "chore: seed");
+    installRunnerStub(repo, "vitest", logFile);
+    writeFiles(repo, { "src/app.ts": "export const app = 2;\n" });
+
+    const home = makeTempDir("wk-cli-path-home-");
+    let stdout = "";
+    let stderr = "";
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: process.env.PATH ?? "",
+      Path: process.env.PATH ?? "",
+      HOME: home,
+      USERPROFILE: home,
+      WORKIT_CONFIG: path.join(home, ".config", "workit"),
+      WORKIT_STATE_DIR: path.join(home, ".local", "state", "workit"),
+      WORKIT_SESSION_ID: "test-affected-path-session",
+    };
+    delete env.WORKIT_WORKSPACE_ROOT;
+    const code = await main(["test-affected"], {
+      cwd: repo,
+      env,
+      stdout: (chunk) => {
+        stdout += chunk;
+      },
+      stderr: (chunk) => {
+        stderr += chunk;
+      },
+    });
+    expect(code, `${stdout}\n${stderr}`).toBe(0);
+    const calls = fs
+      .readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as { active: string | null; pathKeys: string[]; pathValue: string },
+      );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].active).toBe("1");
+    expect(calls[0].pathKeys).toEqual(["PATH"]);
+    expect(calls[0].pathValue).toContain(path.join(repo, "node_modules", ".bin"));
   });
 });
