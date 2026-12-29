@@ -5,7 +5,6 @@ import fs, {
   fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -79,11 +78,24 @@ export function writeFileAtomic(file: string, content: string, mode?: number): v
     throw new Error(`refusing to replace non-regular file: ${absolute}`);
   }
   const temporary = `${absolute}.${randomUUID()}.tmp`;
+  // Create the temp file with the restrictive target mode from the start so it
+  // is never exposed with wider permissions before fchmod (no TOCTOU window).
+  const createMode = mode !== undefined ? mode & 0o777 : existing ? existing.mode & 0o777 : 0o666;
   let fd: number | undefined;
   try {
-    fd = openSync(temporary, "wx", mode ?? 0o666);
+    fd = fs.openSync(temporary, "wx", createMode);
+    if (existing) {
+      const preserved = giveOwner(fd, existing);
+      const targetMode = mode !== undefined ? mode & 0o777 & (preserved | ~0o070) : preserved;
+      fchmodSync(fd, targetMode);
+    } else if (
+      mode !== undefined &&
+      process.platform !== "win32" &&
+      (fs.fstatSync(fd).mode & 0o777) !== (mode & 0o777)
+    ) {
+      fchmodSync(fd, mode & 0o777);
+    }
     writeFileSync(fd, content, "utf8");
-    if (existing) fchmodSync(fd, giveOwner(fd, existing));
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;

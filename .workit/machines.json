@@ -259,6 +259,47 @@
           "breaks": ["oneRunner"]
         }
       ]
+    },
+    {
+      "id": "deny-spool",
+      "file": "test/models/deny-spool.tla.ts",
+      "sources": [
+        "packages/workit-core/src/hooks/deny-spool.ts",
+        "packages/workit-core/src/store/events/record.ts"
+      ],
+      "invariants": ["noDroppedDenial", "noDuplicateRow", "noStrandedFile"],
+      "bugs": [
+        {
+          "name": "legacy single-file rename drops an open-fd writer's denial",
+          "set": { "WRITE_MODE": "shared-append" },
+          "breaks": ["noDroppedDenial"],
+          "alone": true
+        },
+        {
+          "name": "direct O_EXCL create-then-write lets a drainer unlink an empty file before the line lands",
+          "set": { "WRITE_MODE": "direct-open-write" },
+          "breaks": ["noDroppedDenial"],
+          "alone": true
+        },
+        {
+          "name": "unlinking before SQLite COMMIT drops denials on crash or SQLITE_BUSY",
+          "set": { "UNLINK_ORDER": "before-commit" },
+          "breaks": ["noDroppedDenial"],
+          "alone": true
+        },
+        {
+          "name": "plain INSERT without dedup_key duplicates rows on concurrent drains or post-commit crash",
+          "set": { "DEDUP": "plain-insert" },
+          "breaks": ["noDuplicateRow"],
+          "alone": true
+        },
+        {
+          "name": "legacy PID-claim rename strands a file permanently on PID reuse",
+          "set": { "CLAIM_MODE": "pid-rename" },
+          "breaks": ["noStrandedFile"],
+          "alone": true
+        }
+      ]
     }
   ]
 }

@@ -26,6 +26,7 @@ import {
   planHostPermissions,
 } from "@/packages/workit-cli/src/admin/host-permissions";
 import { applyUninstall, planUninstall } from "@/packages/workit-cli/src/admin/uninstall";
+import { ownerRecord } from "@/packages/workit-core/src/core/owned-lock";
 import { codexRules } from "@/packages/workit-core/src/core/heavy-rules";
 import {
   isAllowedWorkitCall,
@@ -37,7 +38,7 @@ import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 // Issue #297: `workit setup` writes a Workit-owned, reversible permission
 // block per host after one consent. Every test runs against a scratch HOME and
 // state dir; the real ~/.claude, ~/.codex and ~/.cursor are never touched.
-const scratch = mkdtempSync(path.join(tmpdir(), "workit-host-perms-"));
+const scratch = mkdtempSync(path.join(realpathSync(tmpdir()), "workit-host-perms-"));
 const realState = process.env.WORKIT_STATE_DIR;
 beforeAll(() => {
   process.env.WORKIT_STATE_DIR = path.join(scratch, "process-state");
@@ -1246,4 +1247,84 @@ test("Given a 3.x block never refreshed, When uninstall runs, Then the removed v
   const { env, home, allow } = await threeX(DEAD_RULES);
   applyUninstall(planUninstall({ home, env }), { home, env });
   expect(allow()).toEqual(["Bash(npm test)"]);
+});
+
+test("Given Codex rules where the user removed a rule by hand, When upgrade refreshes (refreshOnly), Then the removed rule stays removed while newly added rules are appended (#1444)", async () => {
+  const { env, home } = sandbox();
+  const stateDir = env.WORKIT_STATE_DIR!;
+  mkdirSync(path.join(home, ".codex"), { recursive: true });
+  expect((await cli(["setup", "--hosts=codex", "--yes"], env)).code).toBe(0);
+  const file = path.join(home, ".codex", "rules", "workit.rules");
+
+  // User removes the `workit pr` rule by hand.
+  const withoutPr = readFileSync(file, "utf8").replace(
+    /prefix_rule\(\n\s*pattern = \["workit", "pr"\][\s\S]*?\)\n\n?/u,
+    "",
+  );
+  expect(withoutPr).not.toContain('pattern = ["workit", "pr"]');
+  writeFileSync(file, withoutPr);
+
+  // Upgrade refresh must NOT restore the user-removed rule.
+  const refresh = planHostPermissions({ hosts: ["codex"], refreshOnly: true, env, home });
+  expect(refresh.changes).toEqual([]);
+  expect(readFileSync(file, "utf8")).not.toContain('pattern = ["workit", "pr"]');
+
+  // Simulate a new rule introduced in a later version (absent from previously offered list AND from file):
+  // remove `workit ci` from both file and offered.rules; refresh should append ONLY `workit ci`
+  // while keeping `workit pr` removed.
+  const withoutPrAndCi = withoutPr.replace(
+    /prefix_rule\(\n\s*pattern = \["workit", "ci"\][\s\S]*?\)\n\n?/u,
+    "",
+  );
+  writeFileSync(file, withoutPrAndCi);
+  editRecord(env, (record) => {
+    record.hosts.codex.offered.rules = record.hosts.codex.offered.rules.filter(
+      (k: string) => k !== 'allow:["workit","ci"]',
+    );
+  });
+  const refreshWithNew = planHostPermissions({ hosts: ["codex"], refreshOnly: true, env, home });
+  expect(refreshWithNew.changes).toHaveLength(1);
+  expect(applyHostPermissions(refreshWithNew, { env, home }).map((e) => e.status)).toEqual([
+    "written",
+  ]);
+  const updated = readFileSync(file, "utf8");
+  expect(updated).not.toContain('pattern = ["workit", "pr"]');
+  expect(updated).toContain('pattern = ["workit", "ci"]');
+
+  // Legacy record without `offered.rules`: hand-removed rule still stays removed on refresh.
+  editRecord(env, (record) => {
+    delete record.hosts.codex.offered;
+  });
+  const legacyRefresh = planHostPermissions({ hosts: ["codex"], refreshOnly: true, env, home });
+  expect(legacyRefresh.changes).toEqual([]);
+  expect(existsSync(path.join(stateDir, "host-permissions.json.lock"))).toBe(false);
+});
+
+test("Given another live process holds the host-permissions lock, When applyHostPermissions runs, Then it fails cleanly without modifying host config or ownership record (#1444)", () => {
+  const { env, home, settings } = sandbox();
+  const stateDir = env.WORKIT_STATE_DIR!;
+  writeFileSync(settings, '{"model":"sonnet"}\n');
+  const plan = planHostPermissions({ hosts: ["claude-code"], env, home, bash: null });
+  expect(plan.changes).toHaveLength(1);
+
+  mkdirSync(stateDir, { recursive: true });
+  const lockFile = path.join(stateDir, "host-permissions.json.lock");
+  writeFileSync(lockFile, JSON.stringify(ownerRecord()), { mode: 0o600 });
+
+  const blocked = applyHostPermissions(plan, { env, home, lockWaitMs: 30 });
+  expect(blocked).toEqual([
+    expect.objectContaining({
+      host: "claude-code",
+      status: "failed",
+      detail: expect.stringContaining("another Workit process is updating host permissions"),
+    }),
+  ]);
+  expect(readFileSync(settings, "utf8")).toBe('{"model":"sonnet"}\n');
+  expect(existsSync(path.join(stateDir, "host-permissions.json"))).toBe(false);
+
+  // Once the lock is released, apply succeeds and leaves no lock behind.
+  rmSync(lockFile, { force: true });
+  const applied = applyHostPermissions(plan, { env, home, lockWaitMs: 500 });
+  expect(applied.map((e) => e.status)).toEqual(["written"]);
+  expect(existsSync(lockFile)).toBe(false);
 });

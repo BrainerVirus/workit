@@ -257,6 +257,7 @@ jobs:
           - test/models/worktree-trash.tla.ts
           - test/models/opencode-launch.tla.ts
           - test/models/opencode-continue.tla.ts
+          - test/models/deny-spool.tla.ts
     steps:
       - uses: actions/checkout@v7
         with:

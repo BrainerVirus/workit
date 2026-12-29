@@ -40,7 +40,14 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { copyFileSync, guardedHome, mkdirSync, rmSync, writeFileAtomic } from "./guarded-fs";
+import {
+  copyFileSync,
+  guardedHome,
+  mkdirSync,
+  rmSync,
+  withOwnedLock,
+  writeFileAtomic,
+} from "./guarded-fs";
 import { serializeLike } from "./json-layout";
 import { SEAL_FILE } from "@workit-dev/core/src/core/grant-seal";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/heavy-words";
@@ -151,27 +158,65 @@ const CODEX_HEADER =
   "# Workit's own grants, verdict gates and branch policy decide these verbs.\n" +
   "# Run them as `workit <verb> --cwd <dir>`: a rule cannot match a directory before the verb.\n";
 
-/** The Codex rules file: one flat `prefix_rule` per verb (Workit's heavy gate reads flat patterns). */
-export const codexRulesText = (): string => {
-  const rules = [...WORKIT_ALLOWED_VERBS, "--version"].map((verb) => {
+type CodexRuleBlock = { key: string; block: string };
+
+const codexRuleKey = (decision: "allow" | "prompt", pattern: readonly string[]): string =>
+  `${decision}:${JSON.stringify(pattern)}`;
+
+/** Each canonical Codex `prefix_rule` with its stable identity key (`decision:pattern`). */
+const codexRuleBlocks = (): CodexRuleBlock[] => {
+  const rules: CodexRuleBlock[] = [...WORKIT_ALLOWED_VERBS, "--version"].map((verb) => {
     const examples =
       verb === "git"
         ? `\n    match = [["workit", "git", "push", "--cwd", "/w"]],\n    not_match = [["workit", "check", "--", "git"], ["workit", "--cwd", "/w", "git"]],`
         : "";
-    return `prefix_rule(\n    pattern = ["workit", "${verb}"],\n    decision = "allow",\n    justification = "Workit verb: Workit's grants, verdict gates and branch policy decide",${examples}\n)\n`;
+    return {
+      key: codexRuleKey("allow", ["workit", verb]),
+      block: `prefix_rule(\n    pattern = ["workit", "${verb}"],\n    decision = "allow",\n    justification = "Workit verb: Workit's grants, verdict gates and branch policy decide",${examples}\n)\n`,
+    };
   });
-  const lease = LEASE_PREFIXES.map(
-    (rest) =>
-      `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...rest])},\n    decision = "allow",\n    justification = "Workit heavy-check lease: runs the repo's configured check, or reads the lease",\n)\n`,
-  );
-  const grant = `prefix_rule(\n    pattern = ["workit", "grant"],\n    decision = "prompt",\n    justification = "Changing Workit grants needs the user",\n)\n`;
-  const userOnly = WORKIT_USER_ONLY.map(
-    (words) =>
-      `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt",\n    justification = "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)",\n)\n`,
-  );
-  const feedback = `prefix_rule(\n    pattern = ["workit", "feedback"],\n    decision = "prompt",\n    justification = "A report to the Workit tracker is posted only with the user's yes",\n)\n`;
-  return `${CODEX_HEADER}\n${[...rules, ...lease, grant, ...userOnly, feedback].join("\n")}`;
+  const lease: CodexRuleBlock[] = LEASE_PREFIXES.map((rest) => ({
+    key: codexRuleKey("allow", ["workit", ...rest]),
+    block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...rest])},\n    decision = "allow",\n    justification = "Workit heavy-check lease: runs the repo's configured check, or reads the lease",\n)\n`,
+  }));
+  const grant: CodexRuleBlock = {
+    key: codexRuleKey("prompt", ["workit", "grant"]),
+    block: `prefix_rule(\n    pattern = ["workit", "grant"],\n    decision = "prompt",\n    justification = "Changing Workit grants needs the user",\n)\n`,
+  };
+  const userOnly: CodexRuleBlock[] = WORKIT_USER_ONLY.map((words) => ({
+    key: codexRuleKey("prompt", ["workit", ...words]),
+    block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt",\n    justification = "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)",\n)\n`,
+  }));
+  const feedback: CodexRuleBlock = {
+    key: codexRuleKey("prompt", ["workit", "feedback"]),
+    block: `prefix_rule(\n    pattern = ["workit", "feedback"],\n    decision = "prompt",\n    justification = "A report to the Workit tracker is posted only with the user's yes",\n)\n`,
+  };
+  return [...rules, ...lease, grant, ...userOnly, feedback];
 };
+
+/** Identity keys (`decision:pattern`) of every `prefix_rule(...)` currently present in a Codex rules file. */
+const codexRuleKeysIn = (text: string): Set<string> => {
+  const keys = new Set<string>();
+  for (const chunk of text.split(/\bprefix_rule\s*\(/gu).slice(1)) {
+    const pat = /pattern\s*=\s*(\[[^\]]*\])/u.exec(chunk)?.[1];
+    const dec = /decision\s*=\s*"([^"]+)"/u.exec(chunk)?.[1];
+    if (!pat || !dec) continue;
+    try {
+      const pattern: unknown = JSON.parse(pat);
+      if (Array.isArray(pattern) && pattern.every((word) => typeof word === "string"))
+        keys.add(`${dec}:${JSON.stringify(pattern)}`);
+    } catch {
+      // Ignore unparseable user-edited blocks.
+    }
+  }
+  return keys;
+};
+
+/** The Codex rules file: one flat `prefix_rule` per verb (Workit's heavy gate reads flat patterns). */
+export const codexRulesText = (): string =>
+  `${CODEX_HEADER}\n${codexRuleBlocks()
+    .map(({ block }) => block)
+    .join("\n")}`;
 
 // ---------------------------------------------------------------------------
 // Native deny rules for the guarded paths (#820)
@@ -923,6 +968,8 @@ type OwnershipRecord = {
 };
 
 const RECORD_FILE = "host-permissions.json";
+const RECORD_LOCK_WAIT_MS = 5_000;
+const ownershipLockFile = (stateDir: string): string => path.join(stateDir, `${RECORD_FILE}.lock`);
 
 export const readOwnership = (options: PermissionPaths = {}): OwnershipRecord => {
   const { stateDir } = resolvePaths(options);
@@ -965,10 +1012,14 @@ export const ownershipFile = (options: PermissionPaths = {}): string =>
 /** Forget what Workit added for `host` (after uninstall removed it). */
 export const forgetOwnership = (host: PermissionHost, options: PermissionPaths = {}): void => {
   const paths = resolvePaths(options);
-  const record = readOwnership(paths);
-  if (!record.hosts[host]) return;
-  delete record.hosts[host];
-  writeOwnership(record, paths.stateDir);
+  const refusal = testRunWriteRefusal(paths.stateDir, accountHomeOf(options));
+  if (refusal) throw new Error(refusal);
+  withOwnedLock(ownershipLockFile(paths.stateDir), RECORD_LOCK_WAIT_MS, () => {
+    const record = readOwnership(paths);
+    if (!record.hosts[host]) return;
+    delete record.hosts[host];
+    writeOwnership(record, paths.stateDir);
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -1079,8 +1130,34 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
     let owned: OwnedEntries;
     let offered: Record<string, string[]> = {};
     if (host === "codex") {
-      after = codexRulesText();
+      const blocks = codexRuleBlocks();
+      const canonicalKeys = blocks.map(({ key }) => key);
+      const previous = record.hosts.codex;
+      if (options.refreshOnly) {
+        // Never restore a rule the user removed by hand on upgrade (#1444).
+        // When upgrading from an earlier record that had no `offered.rules`
+        // list and the file already exists, treat current canonical rules as
+        // already offered so prior hand-removals stay removed.
+        const skip = new Set(previous?.offered?.rules ?? (before !== null ? canonicalKeys : []));
+        const present = before !== null ? codexRuleKeysIn(before) : new Set<string>();
+        const toAdd = blocks.filter(({ key }) => !present.has(key) && !skip.has(key));
+        if (toAdd.length === 0) {
+          if (before === null) {
+            plan.notes.push(`${host}: ${target.file} was removed by hand; leaving it absent`);
+            continue;
+          }
+          after = before;
+        } else if (before === null) {
+          after = `${CODEX_HEADER}\n${toAdd.map(({ block }) => block).join("\n")}`;
+        } else {
+          const sep = before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+          after = `${before}${sep}${toAdd.map(({ block }) => block).join("\n")}`;
+        }
+      } else {
+        after = codexRulesText();
+      }
       owned = emptyOwned();
+      offered = { rules: canonicalKeys };
     } else {
       const previous = record.hosts[host as PermissionHost];
       // A record without `offered` (written before it existed): what Workit added stands in.
@@ -1237,7 +1314,7 @@ export type PermissionApplyEntry = {
 /** Writes the reviewed changes; a file that changed since the preview is refused. */
 export function applyHostPermissions(
   plan: PermissionPlan,
-  options: PermissionPaths = {},
+  options: PermissionPaths & { lockWaitMs?: number } = {},
 ): PermissionApplyEntry[] {
   const paths = resolvePaths(options);
   if (plan.refused)
@@ -1256,74 +1333,85 @@ export function applyHostPermissions(
   if (real) return failAll(real);
   const refusal = recordRefusal(paths.stateDir);
   if (refusal) return failAll(`${refusal.refused}; ${refusal.unblock}`);
-  const record = readOwnership(paths);
-  // The record first, naming every entry about to be written: a host file is
-  // never left with entries no record owns. It is rewritten below with only
-  // the changes that were written.
-  const next = (change: PermissionChange): HostRecord => {
-    const previous = record.hosts[change.host];
-    return {
-      file: change.file,
-      owned: forgetDropped(unionOwned(previous?.owned, change.owned), change),
-      offered: unionLists(previous?.offered, change.offered),
-    };
-  };
-  const pending = plan.changes.filter((change) => readText(change.file) === change.before);
-  if (pending.length > 0)
-    try {
-      const intent: OwnershipRecord = { version: 1, hosts: { ...record.hosts } };
-      for (const change of pending) intent.hosts[change.host] = next(change);
-      writeOwnership(intent, paths.stateDir);
-    } catch (error) {
-      return failAll(
-        `nothing written: Workit could not write its ownership record in ${paths.stateDir} (${error instanceof Error ? error.message : String(error)})`,
-      );
-    }
-  const entries: PermissionApplyEntry[] = [];
-  for (const change of plan.changes) {
-    if (readText(change.file) !== change.before) {
-      entries.push({
-        host: change.host,
-        file: change.file,
-        status: "failed",
-        detail: "the file changed after the preview; run the command again and review the new diff",
-      });
-      continue;
-    }
-    try {
-      // Write through a symlinked settings file instead of replacing the link.
-      const target = change.before === null ? change.file : realpathSync(change.file);
-      if (change.before !== null) {
-        const backups = path.join(paths.stateDir, "host-permissions-backup");
-        mkdirSync(backups, { recursive: true, mode: 0o700 });
-        copyFileSync(
-          target,
-          path.join(
-            backups,
-            `${new Date().toISOString().replaceAll(":", "-")}-${change.host}-${path.basename(change.file)}`,
-          ),
-        );
+  const locked = withOwnedLock(
+    ownershipLockFile(paths.stateDir),
+    options.lockWaitMs ?? RECORD_LOCK_WAIT_MS,
+    () => {
+      const record = readOwnership(paths);
+      // The record first, naming every entry about to be written: a host file is
+      // never left with entries no record owns. It is rewritten below with only
+      // the changes that were written.
+      const next = (change: PermissionChange): HostRecord => {
+        const previous = record.hosts[change.host];
+        return {
+          file: change.file,
+          owned: forgetDropped(unionOwned(previous?.owned, change.owned), change),
+          offered: unionLists(previous?.offered, change.offered),
+        };
+      };
+      const pending = plan.changes.filter((change) => readText(change.file) === change.before);
+      if (pending.length > 0)
+        try {
+          const intent: OwnershipRecord = { version: 1, hosts: { ...record.hosts } };
+          for (const change of pending) intent.hosts[change.host] = next(change);
+          writeOwnership(intent, paths.stateDir);
+        } catch (error) {
+          return failAll(
+            `nothing written: Workit could not write its ownership record in ${paths.stateDir} (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      const entries: PermissionApplyEntry[] = [];
+      for (const change of plan.changes) {
+        if (readText(change.file) !== change.before) {
+          entries.push({
+            host: change.host,
+            file: change.file,
+            status: "failed",
+            detail:
+              "the file changed after the preview; run the command again and review the new diff",
+          });
+          continue;
+        }
+        try {
+          // Write through a symlinked settings file instead of replacing the link.
+          const target = change.before === null ? change.file : realpathSync(change.file);
+          if (change.before !== null) {
+            const backups = path.join(paths.stateDir, "host-permissions-backup");
+            mkdirSync(backups, { recursive: true, mode: 0o700 });
+            copyFileSync(
+              target,
+              path.join(
+                backups,
+                `${new Date().toISOString().replaceAll(":", "-")}-${change.host}-${path.basename(change.file)}`,
+              ),
+            );
+          }
+          mkdirSync(path.dirname(target), { recursive: true });
+          writeFileAtomic(target, change.after);
+          record.hosts[change.host] = next(change);
+          entries.push({ host: change.host, file: change.file, status: "written" });
+        } catch (error) {
+          entries.push({
+            host: change.host,
+            file: change.file,
+            status: "failed",
+            detail: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileAtomic(target, change.after);
-      record.hosts[change.host] = next(change);
-      entries.push({ host: change.host, file: change.file, status: "written" });
-    } catch (error) {
-      entries.push({
-        host: change.host,
-        file: change.file,
-        status: "failed",
-        detail: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  if (pending.length > 0)
-    try {
-      writeOwnership(record, paths.stateDir);
-    } catch {
-      // The intent record stands: it names a superset of what was written.
-    }
-  return entries;
+      if (pending.length > 0)
+        try {
+          writeOwnership(record, paths.stateDir);
+        } catch {
+          // The intent record stands: it names a superset of what was written.
+        }
+      return entries;
+    },
+  );
+  return (
+    locked ??
+    failAll("another Workit process is updating host permissions; retry the command in a moment")
+  );
 }
 
 /**

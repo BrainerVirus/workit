@@ -381,3 +381,36 @@ test("groupCpuTicks uses ps on darwin and nothing on win32", () => {
     Object.defineProperty(process, "platform", original);
   }
 });
+
+test("Given a slow async CPU probe in startHeartbeat, When ticks fire faster than the probe resolves, Then probes never pile up and a failed probe still honors touch()", async () => {
+  const dir = leasesDir();
+  const got = await acquireLease(options(dir));
+  if (!got.ok) throw new Error(got.reason);
+  const readBeat = () =>
+    (JSON.parse(readFileSync(got.lease.file, "utf8")) as LeaseRecord).heartbeatAt;
+  const first = readBeat();
+  let calls = 0;
+  let resolveFirst: (ticks: number) => void = () => {};
+  let clock = Date.parse(first ?? "") + 1000;
+  const beat = startHeartbeat(got.lease, {
+    everyMs: 5,
+    rss: () => null,
+    now: () => clock,
+    cpu: () => {
+      calls += 1;
+      if (calls === 1) return new Promise<number>((resolve) => (resolveFirst = resolve));
+      return Promise.reject(new Error("ps timed out"));
+    },
+  });
+  await sleep(40);
+  // While the first async CPU probe is still pending, no second probe overlaps.
+  expect(calls).toBe(1);
+  resolveFirst(10);
+  await until(() => calls >= 2);
+  // Even if the next CPU probe rejects, an explicit touch() still refreshes heartbeatAt.
+  clock += 1000;
+  beat.touch();
+  await until(() => readBeat() !== first);
+  beat.stop();
+  got.lease.release();
+});

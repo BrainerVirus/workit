@@ -388,7 +388,7 @@ test("Given concurrencyDiffSignals and prMachineAdvisory, When an ordinary PR vs
   expect(manifestOnly?.lines[0]).not.toContain("()");
 });
 
-test("Workit's own .workit/machines.json loads cleanly with zero drift on all 3 registered models", () => {
+test("Workit's own .workit/machines.json loads cleanly with zero drift on all 4 registered models", () => {
   const loaded = loadMachinesManifest(REPO_ROOT);
   expect(loaded.ok).toBe(true);
   if (!loaded.ok || !loaded.manifest) throw new Error("expected manifest");
@@ -396,6 +396,7 @@ test("Workit's own .workit/machines.json loads cleanly with zero drift on all 3 
     "worktree-trash",
     "opencode-launch",
     "opencode-continue",
+    "deny-spool",
   ]);
   for (const entry of loaded.manifest.machines) {
     expect(checkModelDrift(REPO_ROOT, entry), entry.id).toMatchObject({ status: "ok" });

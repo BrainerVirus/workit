@@ -897,3 +897,55 @@ test.skipIf(process.platform === "win32").each(["bun", "node"] as const)(
     });
   },
 );
+
+test("Given a missing or 0-byte DB beside an orphaned -wal or -shm file, When openSqliteStore runs, Then it refuses with ThreadsUnsafeError (reason: lost) and leaves the sidecars intact", () => {
+  for (const sidecar of ["-wal", "-shm"] as const) {
+    for (const emptyDb of [false, true]) {
+      const state = tempDir("wk-threads-lost-");
+      const file = dbIn(state);
+      const sidecarFile = `${file}${sidecar}`;
+      writeFileSync(sidecarFile, "wal-payload", { mode: 0o600 });
+      if (emptyDb) writeFileSync(file, "", { mode: 0o600 });
+
+      let failure: unknown;
+      try {
+        openThreadsStore({ env: { WORKIT_STATE_DIR: state } });
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toBeInstanceOf(ThreadsUnsafeError);
+      expect(failure).toMatchObject({ file, reason: "lost" });
+      expect(readFileSync(sidecarFile, "utf8")).toBe("wal-payload");
+      expect(existsSync(file)).toBe(emptyDb);
+    }
+  }
+});
+
+test("Given a store opened via openSqliteStore, Then PRAGMA foreign_keys is ON and invalid foreign keys are rejected", () => {
+  const state = tempDir("wk-threads-fk-");
+  const file = path.join(state, "fk.db");
+  const migrations: Migration[] = [
+    {
+      change: "breaking",
+      sql: `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE parent (id INTEGER PRIMARY KEY) STRICT;
+        CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parent(id)) STRICT;`,
+    },
+  ];
+  const store = openSqliteStore(file, migrations);
+  try {
+    expect(store.db.get("PRAGMA foreign_keys")).toEqual({ foreign_keys: 1 });
+    expect(() =>
+      store.write((db) => {
+        db.run("INSERT INTO child (id, parent_id) VALUES (1, 999)");
+      }),
+    ).toThrow(/FOREIGN KEY/iu);
+    store.write((db) => {
+      db.run("INSERT INTO parent (id) VALUES (1)");
+      db.run("INSERT INTO child (id, parent_id) VALUES (1, 1)");
+    });
+    expect(store.db.get("SELECT count(*) AS n FROM child")).toEqual({ n: 1 });
+  } finally {
+    store.close();
+  }
+});
