@@ -258,10 +258,48 @@
                     "additionalProperties": false
                   },
                   "verifier": {
-                    "$ref": "#/definitions/roleModel"
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/roleModel"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "light": {
+                            "$ref": "#/definitions/roleModel"
+                          },
+                          "standard": {
+                            "$ref": "#/definitions/roleModel"
+                          },
+                          "hard": {
+                            "$ref": "#/definitions/roleModel"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    ]
                   },
                   "reviewer": {
-                    "$ref": "#/definitions/roleModel"
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/roleModel"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "light": {
+                            "$ref": "#/definitions/roleModel"
+                          },
+                          "standard": {
+                            "$ref": "#/definitions/roleModel"
+                          },
+                          "hard": {
+                            "$ref": "#/definitions/roleModel"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    ]
                   },
                   "explore": {
                     "$ref": "#/definitions/roleModel"
@@ -908,10 +946,48 @@
               "additionalProperties": false
             },
             "verifier": {
-              "$ref": "#/definitions/roleModel"
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/roleModel"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "light": {
+                      "$ref": "#/definitions/roleModel"
+                    },
+                    "standard": {
+                      "$ref": "#/definitions/roleModel"
+                    },
+                    "hard": {
+                      "$ref": "#/definitions/roleModel"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
             },
             "reviewer": {
-              "$ref": "#/definitions/roleModel"
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/roleModel"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "light": {
+                      "$ref": "#/definitions/roleModel"
+                    },
+                    "standard": {
+                      "$ref": "#/definitions/roleModel"
+                    },
+                    "hard": {
+                      "$ref": "#/definitions/roleModel"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
             },
             "explore": {
               "$ref": "#/definitions/roleModel"

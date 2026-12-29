@@ -217,8 +217,13 @@ test("G prompts with and without TIER lines, W roleForAgentType reads them, T a 
     role: "implementer",
     unknownTier: "constructor",
   });
-  // A judge has no tier: any word is fine.
-  expect(roleForAgentType("workit-verifier", "TIER: banana")).toEqual({ role: "verifier" });
+  // Judges have review tiers (light/standard/hard, #1261), so unknown words are refused too (#1266);
+  // decider has no tier, so any word is ignored there.
+  expect(roleForAgentType("workit-verifier", "TIER: banana")).toEqual({
+    role: "verifier",
+    unknownTier: "banana",
+  });
+  expect(roleForAgentType("workit-decider", "TIER: banana")).toEqual({ role: "decider" });
 });
 
 test("G TIER text that declares no tier, W roleForAgentType reads it, T prose and an unfilled template mean standard, and a declaration may be followed by the brief's own separators", () => {

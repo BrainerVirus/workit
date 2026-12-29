@@ -145,6 +145,7 @@ import {
   DEPENDENCY_BUMP_EVIDENCE,
   untrackedRiskPathsWarning,
 } from "@workit-dev/core/src/core/policy/lane";
+import { planReview } from "@workit-dev/core/src/core/policy/review-plan";
 import { prLaneGate } from "@workit-dev/core/src/core/policy/pr-lane";
 import { vcsConfig, type ResolvedReleaseTrack } from "@workit-dev/core/src/core/vcs-config";
 import { checkRoot } from "@workit-dev/core/src/check-config";
@@ -787,6 +788,26 @@ async function status(argv: string[], io: Io): Promise<number> {
           0,
           `lane: ${data.verdict.lane.lane} (${data.verdict.lane.reasons.join("; ")}); merge needs ${NEED_TEXT[data.verdict.lane.need]}${data.verdict.lane.classification === "dependency-bump" && data.verdict.lane.need === "self" ? ` with ${DEPENDENCY_BUMP_EVIDENCE}` : ""}${data.verdict.lane.verification === "proportional" ? "" : ` (verification: ${data.verdict.lane.verification})`}${data.verdict.lane.missing ? `; missing: ${data.verdict.lane.missing}` : ""}`,
         );
+      if (data.verdict?.reviewPlan && !data.verdict.merge) {
+        const plan = data.verdict.reviewPlan;
+        if (plan.refuse)
+          lines.splice(
+            lines.length - 1,
+            0,
+            `review: refused (${plan.refuse}): ${plan.refuseReason ?? plan.refuse}`,
+          );
+        else if (plan.tier !== "none") {
+          const scope =
+            plan.scope.kind === "delta"
+              ? `delta(since ${plan.scope.since.slice(0, 12)}, ${plan.scope.files.length} file${plan.scope.files.length === 1 ? "" : "s"})`
+              : "full";
+          lines.splice(
+            lines.length - 1,
+            0,
+            `review: tier ${plan.tier}, round ${plan.round}/${plan.maxRounds}, scope ${scope}`,
+          );
+        }
+      }
       for (const warning of data.verdict?.lane?.warnings ?? [])
         lines.splice(lines.length - 1, 0, `warning: ${warning}`);
       // The step that clears `next`, right above it.
@@ -900,6 +921,17 @@ function verdictBlock(
       gate,
       check,
     });
+  const reviewPlan =
+    gate !== null && doc.state !== "merged" && doc.head.sha
+      ? planReview(cwd, {
+          branch,
+          head: doc.head.sha,
+          base: doc.base,
+          ci: doc.checks?.state ?? null,
+          lane: gate.lane,
+          host: actor && actor.host !== "cli" ? actor.host : "claude_code",
+        })
+      : null;
   return {
     merge: landed,
     lane: gate
@@ -916,6 +948,18 @@ function verdictBlock(
           warnings: [untrackedRiskPathsWarning(cwd)].filter((line) => line !== null),
           need: gate.need,
           satisfied: gate.satisfied && (gate.need === "none" || check.head === doc.head.sha),
+        }
+      : null,
+    reviewPlan: reviewPlan
+      ? {
+          tier: reviewPlan.tier,
+          round: reviewPlan.round,
+          maxRounds: reviewPlan.maxRounds,
+          failedRounds: reviewPlan.failedRounds,
+          scope: reviewPlan.scope,
+          ...(reviewPlan.refuse
+            ? { refuse: reviewPlan.refuse, refuseReason: reviewPlan.refuseReason }
+            : {}),
         }
       : null,
     accepted: check.accepted.accepted,

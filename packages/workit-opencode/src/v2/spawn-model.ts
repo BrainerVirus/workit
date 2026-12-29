@@ -21,6 +21,7 @@ import {
   sessionModel,
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
+import { judgeSpawnGuard } from "@workit-dev/core/src/hooks/agent-model";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
 import { exhaustionFor, firstSighting } from "@workit-dev/core/src/core/model-fallback";
 import {
@@ -46,13 +47,35 @@ type SpawnNote = { text: string; once?: boolean };
 /** Notes for a lead session, delivered on its next context build. */
 export type SpawnNotes = Map<string, SpawnNote[]>;
 
+/** Cache `judgeSpawnGuard` per tool-input object so `refuseUnknownTier` + `applySpawnModel` run it once. */
+const guardedSpawns = new WeakMap<object, ReturnType<typeof judgeSpawnGuard>>();
+
+const guardedSelector = (
+  root: string,
+  fields: Record<string, unknown>,
+  rawSelector: NonNullable<ReturnType<typeof roleForAgentType>>,
+): ReturnType<typeof judgeSpawnGuard> => {
+  const cached = guardedSpawns.get(fields);
+  if (cached) return cached;
+  const result = judgeSpawnGuard(root, rawSelector, "opencode", fields.prompt);
+  guardedSpawns.set(fields, result);
+  return result;
+};
+
 /** Refuse a spawn whose TIER names no tier, before the launch gate reserves a worker for it. */
 export const refuseUnknownTier = (root: string, input: unknown): void => {
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   const fields = input as Record<string, unknown>;
   if (fields.sessionID !== undefined) return;
-  const selector = roleForAgentType(fields.agent, fields.prompt);
-  if (!selector?.unknownTier) return;
+  const rawSelector = roleForAgentType(fields.agent, fields.prompt);
+  if (!rawSelector) return;
+  const guarded = guardedSelector(root, fields, rawSelector);
+  if ("refusal" in guarded) {
+    spoolDenial("opencode", guarded.refusal);
+    throw new Error(guarded.refusal);
+  }
+  const selector = guarded.selector;
+  if (!selector.unknownTier) return;
   const { refusal } = chooseSpawnModel(
     root,
     selector,
@@ -75,8 +98,14 @@ export const applySpawnModel = (
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   const fields = input as Record<string, unknown>;
   if (fields.sessionID !== undefined) return;
-  const selector = roleForAgentType(fields.agent, fields.prompt);
-  if (!selector) return;
+  const rawSelector = roleForAgentType(fields.agent, fields.prompt);
+  if (!rawSelector) return;
+  const guarded = guardedSelector(root, fields, rawSelector);
+  if ("refusal" in guarded) {
+    spoolDenial("opencode", guarded.refusal);
+    throw new Error(guarded.refusal);
+  }
+  const selector = guarded.selector;
   const choice = chooseSpawnModel(
     root,
     selector,
@@ -85,12 +114,13 @@ export const applySpawnModel = (
     opencodeSubagentModel,
     { session: event.sessionID },
   );
-  // A role agent already runs on its primary model: nothing to fill or say.
+  // A role agent already runs on its registered tier-less default model: nothing to fill or say
+  // only when the tiered choice agrees with that default (#1261).
   const agentModel =
     typeof fields.agent === "string" &&
     fields.agent.startsWith("workit-") &&
     selector.role !== "implementer"
-      ? resolveRoleModels(root, selector, "opencode")[0]?.model
+      ? resolveRoleModels(root, { role: selector.role }, "opencode")[0]?.model
       : undefined;
   if (choice.model && choice.model === agentModel) return;
   // In place: the host runs the tool with the object this hook received.

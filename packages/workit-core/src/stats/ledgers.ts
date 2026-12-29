@@ -147,11 +147,18 @@ export const eachLine = (file: string, onLine: (line: string) => void): void => 
  */
 export type CheckRun = { name: string; ms: number; key: string | null; passed: boolean };
 
+/** One recorded verdict row: its judge tier (or "untagged"), result and whether it was self (#1261). */
+export type VerdictStat = { tier: string; result: string; self: boolean };
+
 /**
  * What one ledger holds for the window: merged PR numbers, each with its merge
- * commit (null when the row has none), and check runs in ledger order.
+ * commit (null when the row has none), check runs in ledger order, and verdicts.
  */
-export type LedgerWindow = { merged: Map<string, string | null>; checks: CheckRun[] };
+export type LedgerWindow = {
+  merged: Map<string, string | null>;
+  checks: CheckRun[];
+  verdicts: VerdictStat[];
+};
 
 const checkRun = (row: Record<string, unknown>, ms: number): CheckRun => ({
   name: typeof row.name === "string" && row.name ? row.name : "(ad hoc)",
@@ -162,17 +169,20 @@ const checkRun = (row: Record<string, unknown>, ms: number): CheckRun => ({
 
 const MERGED = '"type":"pr.merged"';
 const CHECK = '"type":"check"';
+const VERDICT = '"type":"verdict"';
 
 /**
- * The `pr.merged` rows (one per PR number) and timed `check` rows whose
- * `at` falls in [sinceMs, untilMs). Other rows are skipped by a substring
- * test before any parse. An unreadable ledger reads as empty.
+ * The `pr.merged` rows (one per PR number), timed `check` rows and `verdict`
+ * rows whose `at` falls in [sinceMs, untilMs). Other rows are skipped by a
+ * substring test before any parse. An unreadable ledger reads as empty.
  */
 export const scanLedger = (file: string, sinceMs: number, untilMs: number): LedgerWindow => {
-  const found: LedgerWindow = { merged: new Map(), checks: [] };
+  const found: LedgerWindow = { merged: new Map(), checks: [], verdicts: [] };
   const onLine = (line: string): void => {
     const merged = line.includes(MERGED);
-    if (!merged && !line.includes(CHECK)) return;
+    const check = !merged && line.includes(CHECK);
+    const verdict = !merged && !check && line.includes(VERDICT);
+    if (!merged && !check && !verdict) return;
     let row: Record<string, unknown>;
     try {
       row = JSON.parse(line) as Record<string, unknown>;
@@ -187,11 +197,17 @@ export const scanLedger = (file: string, sinceMs: number, untilMs: number): Ledg
       found.merged.set(pr, sha ?? found.merged.get(pr) ?? null);
     } else if (row.type === "check" && typeof row.durationMs === "number")
       found.checks.push(checkRun(row, row.durationMs));
+    else if (row.type === "verdict" && typeof row.result === "string")
+      found.verdicts.push({
+        tier: typeof row.tier === "string" && row.tier ? row.tier : "untagged",
+        result: row.result,
+        self: row.self === true,
+      });
   };
   try {
     eachLine(file, onLine);
   } catch {
-    return { merged: new Map(), checks: [] };
+    return { merged: new Map(), checks: [], verdicts: [] };
   }
   return found;
 };

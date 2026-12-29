@@ -12,6 +12,7 @@
 // choosing, the hook reads this project's recent transcripts for a usage
 // limit (model-limit.ts, #655): a role whose list names a model of another
 // provider then runs on it, and the lead learns which worker to re-dispatch.
+import fs from "node:fs";
 import {
   CLAUDE_AGENT_FILES,
   CLAUDE_EFFORTS,
@@ -21,9 +22,80 @@ import {
   leadOverrideAllowed,
   resolveAvailableRoleModel,
   roleForAgentType,
+  type ReviewTier,
+  type RoleSelector,
 } from "../core/role-models";
+import { maxJudgeTier, type JudgeTier } from "../core/policy/lane";
+import { planReview } from "../core/policy/review-plan";
+import { currentBranch } from "../git/rev";
 import { scanClaudeTranscripts } from "./model-limit";
 import type { HookDecision } from "./protocol";
+
+/** A `WORKTREE: <path>` line in a spawn prompt pointing at an existing candidate worktree. */
+const PROMPT_WORKTREE = /^[ \t]*WORKTREE:[ \t]*(?!not made yet)(\S+)/mu;
+
+const promptWorktreeDir = (prompt: unknown): string | null => {
+  if (typeof prompt !== "string") return null;
+  const candidate = PROMPT_WORKTREE.exec(prompt)?.[1];
+  if (!candidate) return null;
+  try {
+    return fs.statSync(candidate).isDirectory() ? candidate : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * For a judge spawn (`verifier` or `reviewer`), check the target worktree's review plan (#1261):
+ * - Refuse the spawn on `ci_red` or `rounds_exhausted`.
+ * - Floor the selector's tier to the higher of the diff's computed tier and any `TIER:` line.
+ * Fails open outside a git branch or on unexpected I/O errors.
+ */
+export function judgeSpawnGuard(
+  cwd: string,
+  selector: RoleSelector,
+  host: string,
+  prompt?: unknown,
+): { refusal: string; unblock: string } | { selector: RoleSelector } {
+  if (selector.role !== "verifier" && selector.role !== "reviewer") return { selector };
+  try {
+    const targetCwd = promptWorktreeDir(prompt) ?? cwd;
+    const branch = currentBranch(targetCwd);
+    if (!branch) return { selector };
+    const promptTier =
+      selector.tier === "light" || selector.tier === "standard" || selector.tier === "hard"
+        ? selector.tier
+        : selector.tier === "mundane"
+          ? "light"
+          : null;
+    const plan = planReview(targetCwd, {
+      branch,
+      host,
+      leadTier: promptTier,
+      lightweight: true,
+    });
+    if (plan.refuse === "ci_red")
+      return {
+        refusal: `workit spawn gate: ci_red — ${plan.refuseReason ?? "CI is failing on this head; fix CI before spawning a judge."}`,
+        unblock: "workit pr status",
+      };
+    if (plan.refuse === "rounds_exhausted")
+      return {
+        refusal: `workit spawn gate: rounds_exhausted — ${plan.refuseReason ?? "two failed rounds on this branch; record a decider ruling first."}`,
+        unblock: `workit ledger decision "<ruling>" --by decider --why "<why>" --branch ${branch}`,
+      };
+    if (plan.tier === "none") return { selector };
+    const effective: JudgeTier = promptTier ? maxJudgeTier(plan.tier, promptTier) : plan.tier;
+    return {
+      selector: {
+        ...selector,
+        tier: effective as ReviewTier,
+      },
+    };
+  } catch {
+    return { selector };
+  }
+}
 
 const given = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";
 
@@ -119,10 +191,19 @@ export const agentModelDecision = (
     if (changed) return { kind: "update-input", input: tool, text };
     return text ? { kind: "context", text } : { kind: "none" };
   };
+  const rawSelector = roleForAgentType(tool.subagent_type, tool.prompt);
+  if (!rawSelector) return asWritten(null);
+  const guarded = judgeSpawnGuard(cwd, rawSelector, "claude_code", tool.prompt);
+  if ("refusal" in guarded)
+    return {
+      kind: "deny",
+      reason: [guarded.refusal, ...change.reasons, limits].filter(Boolean).join("\n"),
+      unblock: guarded.unblock,
+    };
   // The host fixes the model itself: nothing to fill, and `model` is not in its schema.
+  // Judge refusals (`ci_red`/`rounds_exhausted`) still run above.
   if (env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE) return asWritten(null);
-  const selector = roleForAgentType(tool.subagent_type, tool.prompt);
-  if (!selector) return asWritten(null);
+  const selector = guarded.selector;
   const choice = chooseSpawnModel(cwd, selector, "claude_code", tool, claudeAgentModel, {
     session: options.session,
   });
@@ -192,8 +273,16 @@ export const antigravityModelDecision = (
   tool: Record<string, unknown>,
   options: { session?: string | null; dir?: string } = {},
 ): HookDecision => {
-  const selector = roleForAgentType(tool.subagent_type, tool.prompt);
-  if (!selector) return { kind: "none" };
+  const rawSelector = roleForAgentType(tool.subagent_type, tool.prompt);
+  if (!rawSelector) return { kind: "none" };
+  const guarded = judgeSpawnGuard(cwd, rawSelector, host, tool.prompt);
+  if ("refusal" in guarded)
+    return {
+      kind: "deny",
+      reason: guarded.refusal,
+      unblock: guarded.unblock,
+    };
+  const selector = guarded.selector;
   const accept = (value: string): string | null => value.trim() || null;
   const choice = chooseSpawnModel(cwd, selector, host, tool, accept, {
     dir: options.dir,

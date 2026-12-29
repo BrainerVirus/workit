@@ -26,7 +26,9 @@
 // an opaque file, an unreadable diff, a judged head git no longer has. A
 // stale verdict whose change is lane `self` (small, no risk path, nothing
 // opaque) asks only a focused re-verify of the changed files.
-import { mergeBase, fileAt } from "../../git/rev";
+import path from "node:path";
+import { GIT_TIMEOUTS, mergeBase, fileAt } from "../../git/rev";
+import { gitStep } from "../../git/run";
 import { bookkeepingPaths, replayTree } from "./bookkeeping";
 import {
   computeLane,
@@ -119,4 +121,125 @@ export function verdictDrift(
   if (input.kind === "unit" && lane.riskFiles.length === 0 && files.every(testOnly))
     return { carries: true, rule: "tests-only", since, files: paths };
   return stale(lane.reasons[0] ?? `lane ${lane.lane}`, paths, lane.lane === "self");
+}
+
+/** An earlier finding included in a delta recheck ticket (#1261). */
+export type RecheckFinding = {
+  id: string;
+  claim: string;
+  source: "finding" | "verdict";
+};
+
+/**
+ * Delta recheck scope after a `failed` verdict (#1261): names only the files
+ * changed since the failed head, their direct callers (cheaply derived), and
+ * the earlier open findings (or the failed verdict's reason).
+ */
+export type DeltaScope = {
+  kind: "delta";
+  since: string;
+  files: string[];
+  callers: string[];
+  findings: RecheckFinding[];
+};
+
+const CODE_EXT = /\.(?:[cm]?[jt]sx?|py|go|rs|java|kt)$/iu;
+const TEST_LIKE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[^/]+$|_test\.[^/]+$/iu;
+const MAX_CALLER_PROBES = 15;
+const MAX_CALLERS = 20;
+
+/**
+ * Direct callers of `changedFiles` in the repository, cheaply derived via
+ * bounded `git grep` for import/require specifiers naming each changed file's
+ * stem. Fails open to `[]` if git grep errors or finds none.
+ */
+function directCallers(cwd: string, changedFiles: readonly string[]): string[] {
+  const changedSet = new Set(changedFiles);
+  const stems = [
+    ...new Set(
+      changedFiles
+        .filter((file) => CODE_EXT.test(file) && !TEST_LIKE.test(file))
+        .slice(0, MAX_CALLER_PROBES)
+        .map((file) => {
+          const base = path.posix.basename(file).replace(/\.[^.]+$/u, "");
+          if (!base || base === "index" || base.length < 3) return null;
+          return base;
+        })
+        .filter((stem): stem is string => stem !== null),
+    ),
+  ];
+  if (!stems.length) return [];
+  const callers = new Set<string>();
+  const escaped = stems.map((stem) => stem.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"));
+  const pattern = `(import|require|from)[^;]*(/|\\.)(${escaped.join("|")})(['"\`]|\\.[a-z]+['"\`])`;
+  const run = gitStep(cwd, ["grep", "-l", "-E", pattern, "--"], {
+    timeoutMs: GIT_TIMEOUTS.worktree,
+    env: {
+      ...process.env,
+      PATH: process.env.PATH ?? "",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_OPTIONAL_LOCKS: "0",
+      LC_ALL: "C",
+    },
+  });
+  if (!run.ok || !run.stdout) return [];
+  for (const raw of run.stdout.split("\n")) {
+    const file = raw.trim();
+    if (!file || changedSet.has(file) || TEST_LIKE.test(file)) continue;
+    if (!CODE_EXT.test(file)) continue;
+    callers.add(file);
+    if (callers.size >= MAX_CALLERS) break;
+  }
+  return [...callers].toSorted();
+}
+
+/**
+ * Compute the delta recheck scope between a failed verdict's head (`since`)
+ * and the current branch head (`to`), rebases stripped via `replayTree`.
+ * Returns `null` when the diff cannot be read (e.g. missing/GC'd `since`), so
+ * callers fail closed to a full review scope.
+ */
+export function recheckDelta(
+  cwd: string,
+  input: {
+    since: string;
+    to: string;
+    fromBase: string | null;
+    toBase: string | null;
+    findings?: readonly RecheckFinding[];
+    failedVerdict?: { id: string; how: string } | null;
+  },
+): DeltaScope | null {
+  const findings: RecheckFinding[] = input.findings?.length
+    ? [...input.findings]
+    : input.failedVerdict?.how.trim()
+      ? [{ id: input.failedVerdict.id, claim: input.failedVerdict.how.trim(), source: "verdict" }]
+      : [];
+  if (input.since === input.to) {
+    return { kind: "delta", since: input.since, files: [], callers: [], findings };
+  }
+  const fromFork = input.fromBase ? mergeBase(cwd, input.fromBase, input.since) : null;
+  const toFork = input.toBase ? mergeBase(cwd, input.toBase, input.to) : null;
+  let files: ChangedFile[] | null = null;
+  if (fromFork && toFork) {
+    const range = { from: input.since, to: input.to, fromFork, toFork };
+    files = driftFiles(cwd, range);
+    if (files && range.fromFork !== range.toFork) {
+      const tree = replayTree(cwd, range.from, range.fromFork, range.toFork);
+      const own = tree ? laneFiles(cwd, tree, range.to, range.toFork) : null;
+      if (own) files = own;
+    }
+  } else {
+    files = laneFiles(cwd, input.since, input.to, input.since);
+  }
+  if (files === null) return null;
+  const changed = files.map((entry) => entry.path).toSorted();
+  const callers = changed.length ? directCallers(cwd, changed) : [];
+  return {
+    kind: "delta",
+    since: input.since,
+    files: changed,
+    callers,
+    findings,
+  };
 }

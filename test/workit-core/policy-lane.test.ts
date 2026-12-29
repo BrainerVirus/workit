@@ -735,7 +735,7 @@ test("Given one other kind of signal the lane is focused, and given two it is fu
 
 test("Given only wording or a comment changes on a risk path, Then the lane stays full", () => {
   const label = (word: string) => `export const a = <p>${word}</p>;\n`;
-  expect(laneOf({ "src/hooks/a.tsx": label("x") }, { "src/hooks/a.tsx": label("y") }).lane).toBe(
+  expect(laneOf({ "src/auth/a.tsx": label("x") }, { "src/auth/a.tsx": label("y") }).lane).toBe(
     "full",
   );
 });

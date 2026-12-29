@@ -29,6 +29,14 @@ import path from "node:path";
 import { gateCheckNames, loadCheckConfig } from "./check-config";
 import { neededChecks } from "./core/policy/check-evidence";
 import {
+  RISK_PATHS_FILE,
+  implementerTierFloor,
+  isRiskPath,
+  kindOf,
+  parseRiskPaths,
+} from "./core/policy/lane";
+import { fileAt } from "./git/rev";
+import {
   CLAUDE_AGENT_FILES,
   claudeSpawnArgs,
   resolveRoleModel,
@@ -256,7 +264,30 @@ function skillsVerify(root: string, scope: readonly string[], verify: readonly s
  * name: a check run ad hoc leaves it missing on the verdict (retro 2026-11-07
  * R5).
  */
-function configuredVerify(root: string, lines: readonly string[]): string[] {
+/** True when every path in `scope` explicitly names a doc file or PNG asset off risk paths (#1261). */
+function isDocsOrAssetsScope(scope: readonly string[], riskPaths: readonly string[]): boolean {
+  if (!scope.length) return false;
+  return scope.every((entry) => {
+    if (isRiskPath(entry, riskPaths)) return false;
+    // Open directory globs (`src/**`, `docs/*`) map to extensionless `file` and fail closed.
+    const sample = entry
+      .replace(/\/\*\*$/u, "/file")
+      .replace(/\/\*$/u, "/file")
+      .replace(/\*\*/gu, "dir")
+      .replace(/\*/gu, "file");
+    if (isRiskPath(sample, riskPaths)) return false;
+    if (/\.png$/iu.test(sample)) return true;
+    return kindOf({ path: sample, added: 1, deleted: 0 }) === "doc";
+  });
+}
+
+function configuredVerify(
+  root: string,
+  scope: readonly string[],
+  lines: readonly string[],
+  riskPaths: readonly string[] = [],
+): string[] {
+  if (isDocsOrAssetsScope(scope, riskPaths)) return [];
   const config = loadCheckConfig(root);
   if (config.error) return [];
   const named = new Set(
@@ -319,16 +350,18 @@ export function slicePointer(
   worktree: string,
   host: string | null,
 ): { prompt: string; spawn: string } {
+  const repoRisk = parseRiskPaths(fileAt(cwd, slice.base, RISK_PATHS_FILE) ?? "");
+  const effectiveTier = implementerTierFloor(slice.scope, slice.tier, repoRisk);
   const prompt = [
     `WORKTREE: ${worktree}`,
     `WORKER: ${slice.id}`,
-    `TIER: ${slice.tier}`,
+    `TIER: ${effectiveTier}`,
     `TIMEBOX: ${slice.timebox ?? DEFAULT_TIMEBOX}`,
     `Run \`${briefCommand(slice.id, plan.name)}\` and follow it exactly.`,
   ].join("\n");
   const call =
     familyOf(host) === "claude_code"
-      ? agentCall(cwd, "workit:implementer", { role: "implementer", tier: slice.tier }, slice.id)
+      ? agentCall(cwd, "workit:implementer", { role: "implementer", tier: effectiveTier }, slice.id)
       : "your host's Workit implementer subagent";
   return { prompt, spawn: `SPAWN: ${call}, prompt: ${JSON.stringify(prompt)}` };
 }
@@ -406,9 +439,14 @@ function dependencyLines(
 }
 
 /** VERIFY's extra lines: the skill gates, then the configured checks neither names. */
-function verifyLines(root: string, scope: readonly string[], verify: readonly string[]): string[] {
+function verifyLines(
+  root: string,
+  scope: readonly string[],
+  verify: readonly string[],
+  riskPaths: readonly string[] = [],
+): string[] {
   const skills = skillsVerify(root, scope, verify);
-  return [...skills, ...configuredVerify(root, [...verify, ...skills])];
+  return [...skills, ...configuredVerify(root, scope, [...verify, ...skills], riskPaths)];
 }
 
 /** A session id fragment that the ledger accepts ([A-Za-z0-9_.:@/+-]). */
@@ -523,7 +561,9 @@ export function renderBrief(
   }));
   const host = input.host ?? input.actor.host;
   const identity = identityOf(host);
-  const model = resolveRoleModel(cwd, { role: "implementer", tier: slice.tier }, host);
+  const repoRisk = parseRiskPaths(fileAt(cwd, sliceBase, RISK_PATHS_FILE) ?? "");
+  const effectiveTier = implementerTierFloor(slice.scope, slice.tier, repoRisk);
+  const model = resolveRoleModel(cwd, { role: "implementer", tier: effectiveTier }, host);
   const verifier = resolveRoleModel(cwd, { role: "verifier" }, host);
   const coAuthor = coAuthorTrailer(host, model?.model ?? null);
   const minted = workerSession(sessionSafe(input.actor.session), slice.id, input.attempt);
@@ -570,10 +610,10 @@ export function renderBrief(
     "ACCEPTANCE:",
     ...slice.acceptance.map((line) => `  - ${line}`),
     `VERIFY: ${slice.verify.join("; ")}`,
-    ...verifyLines(exists ? planned : cwd, slice.scope, slice.verify),
+    ...verifyLines(exists ? planned : cwd, slice.scope, slice.verify, repoRisk),
     ...(testKindLine ? [testKindLine] : []),
     ...(slice.reason ? [`REASON: ${slice.reason}`] : []),
-    `TIER: ${slice.tier}`,
+    `TIER: ${effectiveTier}`,
     ...(model
       ? [
           `  model: ${model.model}${model.effort ? `  effort: ${model.effort}` : ""}  (${model.source})`,
@@ -593,7 +633,7 @@ export function renderBrief(
       host,
       slice.id,
       plan.name,
-      slice.tier,
+      effectiveTier,
       probes,
       exists ? planned : "<candidate worktree>",
       deps?.verifier ?? null,
@@ -620,7 +660,7 @@ export function renderBrief(
       attempt: input.attempt,
       branch,
       base: sliceBase,
-      tier: slice.tier,
+      tier: effectiveTier,
       issues: slice.issues,
       model: model?.model ?? null,
       effort: model?.effort ?? null,

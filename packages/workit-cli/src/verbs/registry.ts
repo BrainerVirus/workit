@@ -610,7 +610,7 @@ export const VERBS: readonly VerbEntry[] = [
       {
         name: "show",
         usage:
-          "workit models show [--role <role>] [--tier <mundane|standard|hard>] [--host <host>] [--report [--days <n>]] [--json]",
+          "workit models show [--role <role>] [--tier <mundane|light|standard|hard>] [--host <host>] [--report [--days <n>]] [--json]",
         summary:
           "Print the resolved model and effort per role for a host (default: the lead's host, else claude_code) and where each came from",
       },
@@ -1200,9 +1200,9 @@ export const VERBS: readonly VerbEntry[] = [
         flagHints: {
           repo: "a verdict is recorded in the checkout you run it from: pass --cwd <dir> (workit ledger --cwd <dir> verdict …)",
         },
-        usage: `workit ledger verdict <result> --how "<method/evidence>" --head <sha> [--kind unit|live|perf|review] [--base <ref>] [--surface ui|cli|api] [--evidence <ref>]… [--capture <file>]… [--self] [--set <name>] ${LEDGER_ACTOR} | ledger verdict [<branch>]`,
+        usage: `workit ledger verdict <result> --how "<method/evidence>" --head <sha> [--kind unit|live|perf|review] [--base <ref>] [--surface ui|cli|api] [--evidence <ref>]… [--capture <file>]… [--tier none|light|standard|hard] [--model <m>] [--escalate] [--self] [--set <name>] ${LEDGER_ACTOR} | ledger verdict [<branch>]`,
         summary:
-          "Record a verdict on the branch head, which --head names by id as the commit you judged (refused head_moved when the branch moved since; optional for failed, blocked and --self; result: verified, tests-verified, type-check-only, blocked, failed), or show the current verdicts; an independent live verified verdict needs a --capture (log, screenshot, HTTP transcript) or --evidence <a passing check run on the head>; --set also shares it with every PR on this machine whose diff is the same",
+          "Record a verdict on the branch head, which --head names by id as the commit you judged (refused head_moved when the branch moved since, ci_red while CI is failing, and rounds_exhausted after 2 failed verdicts without a newer decider ruling; optional --head for failed, blocked and --self; result: verified, tests-verified, type-check-only, blocked, failed; --escalate goes with blocked to step the next review tier up), or show the current verdicts; an independent live verified verdict needs a --capture (log, screenshot, HTTP transcript) or --evidence <a passing check run on the head>; --set also shares it with every PR on this machine whose diff is the same",
       },
       {
         name: "list",
@@ -1265,6 +1265,27 @@ export const VERBS: readonly VerbEntry[] = [
       'workit ledger verdict verified --head <sha> --how "ran the CLI against a scratch repo" --kind live --as verifier',
     ],
     load: () => import("./ledger"),
+  }),
+  withSubcommands({
+    name: "review",
+    group: "delivery",
+    summary:
+      "Compute a review ticket from the diff, ledger history and CI state: judge tier, model, full or delta recheck scope, round count and refusals",
+    subcommands: [
+      {
+        name: "plan",
+        usage:
+          "workit review plan [--branch <b|HEAD> | --pr <n>] [--base <ref>] [--host <h>] [--tier <light|standard|hard>]",
+        summary:
+          "Print the review ticket (need, tier, model, scope full or delta, round/2, needed checks, ci_red/rounds_exhausted refusal and spawn advice)",
+      },
+    ],
+    examples: [
+      "workit review plan",
+      "workit review plan --branch feature/x --json",
+      "workit review plan --pr 42",
+    ],
+    load: () => import("./review"),
   }),
   {
     name: "test-audit",
@@ -1533,8 +1554,6 @@ export const VERB_GUESSES: Readonly<Record<string, string>> = {
   stage: "did you mean workit git stage? (workit help git stage)",
   merge: "did you mean workit pr merge? (workit help pr merge)",
   verify: "did you mean workit verify-delivery? (workit help verify-delivery)",
-  review:
-    "the review skill (/workit:review) reviews a diff; workit ledger verdict <result> --how <evidence> records the verdict (workit help ledger verdict)",
   checks:
     "did you mean workit check <name>? (a name that is not configured lists the configured ones)",
 };
