@@ -126,16 +126,17 @@ const gitHook = (world: World, match: string, when: "before" | "after", body: st
   let fired = false;
   gitSeam.spawn = (command, args, options) => {
     const matched = !fired && command === "git" && args.join(" ").includes(${JSON.stringify(match)});
-    if (matched) {
-      fired = true;
+    if (!matched) return realSpawn(command, args, options);
+    fired = true;
+    try {
       fs.writeFileSync(${JSON.stringify(hit)}, "");
       ${when === "before" ? body : ""}
-    }
-    const res = realSpawn(command, args, options);
-    if (matched) {
+      const res = realSpawn(command, args, options);
       ${when === "after" ? body : ""}
+      return res;
+    } finally {
+      gitSeam.spawn = realSpawn;
     }
-    return res;
   };
 }`;
   return { prelude, hit };

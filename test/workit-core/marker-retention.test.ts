@@ -189,20 +189,29 @@ test("Given old and fresh per-session hook markers in a store and an old set-asi
     marker(path.join(hooks, "turn-aaaa.json"), oldAge),
     marker(path.join(hooks, "catch-up-12345.shown"), oldAge),
   ];
-  // Repo-wide singletons -> always stay however old.
-  const singletons = [
+  // Repo-wide singletons, helpers-failed/, and unrelated files -> always stay however old.
+  const preserved = [
     marker(path.join(hooks, "person.seen"), 90 * DAY),
     marker(path.join(hooks, "catch-up.last-shown"), 90 * DAY),
+    marker(path.join(hooks, "helpers-failed", "dead.json"), 90 * DAY),
+    marker(path.join(hooks, "custom-note.txt"), 90 * DAY),
   ];
-  // Old set-aside model-limits file (> 35 days) -> goes; fresh live file stays.
+  // Old set-aside model-limits file (> 35 days) -> goes; live file stays.
   const oldLimits = marker(path.join(state, "model-limits.jsonl.old"), 40 * DAY);
   const liveLimits = marker(path.join(state, "model-limits.jsonl"), 40 * DAY);
 
   const report = pruneMarkers(state, { now: NOW, storeDir: store });
 
   for (const file of [...oldSession, ...oldSingle, oldLimits]) expect(existsSync(file)).toBe(false);
-  for (const file of [...activeSession, ...singletons, liveLimits])
+  for (const file of [...activeSession, ...preserved, liveLimits])
     expect(existsSync(file)).toBe(true);
   expect(report.removed).toBe(6);
   expect(report.dirs.hooks).toEqual({ removed: 5, kept: 2 });
+  expect(report.dirs["model-limits"]).toEqual({ removed: 1, kept: 0 });
+
+  // A fresh (< 35 days) set-aside model-limits file stays.
+  const freshOldLimits = marker(path.join(state, "model-limits.jsonl.old"), 20 * DAY);
+  const second = pruneMarkers(state, { now: NOW, storeDir: store });
+  expect(existsSync(freshOldLimits)).toBe(true);
+  expect(second.dirs["model-limits"]).toEqual({ removed: 0, kept: 1 });
 });

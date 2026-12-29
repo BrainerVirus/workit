@@ -15,8 +15,10 @@
 //
 // A limit makes many hook processes write at the same moment, so a record is
 // one appended line and nothing is read, changed and written back: no mark is
-// lost, no lock is waited for, and the first line of a claim wins it. What ends
-// a mark stands after it in the file; an answer also began after it by the clock.
+// lost, regular appends wait for no lock, and `claim()` serializes with
+// set-aside rotation via `withLedgerLock` so the first line of a claim wins it
+// without splitting across `.old`. What ends a mark stands after it in the
+// file; an answer also began after it by the clock.
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

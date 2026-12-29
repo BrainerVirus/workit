@@ -30,7 +30,7 @@ export const MARKER_RETENTION_MS = {
 
 export const ISSUED_RETENTION_MS = 30 * DAY_MS;
 /** Per-session hook markers in `<store>/hooks/` (`skills-*.json*`, `turn-*.json`, `catch-up-*.shown`). */
-export const HOOK_MARKER_RETENTION_MS = 30 * DAY_MS;
+const HOOK_MARKER_RETENTION_MS = 30 * DAY_MS;
 /** Set-aside `model-limits.jsonl.old`: past a monthly limit's reset (core/model-fallback.ts). */
 const LIMITS_OLD_RETENTION_MS = 35 * DAY_MS;
 
