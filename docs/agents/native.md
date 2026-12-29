@@ -63,6 +63,8 @@ native PR red, without a change of ours.
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity (including read-only `find_repo`), incrementally imports ledger/mirror/set files with projections (`import`), serves indexed read-only queries, FTS5 search, and check retention pruning (`query`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
+| `crates/workit-native/scripts/pack-native-package.mjs` | Stages and packs publish-ready `@workit-dev/native-<os>-<cpu>` platform packages for all six targets (validating `os`/`cpu`/`libc`, `publishConfig.provenance`, mode `0755`, and `.exe` naming on Windows) |
+| `crates/workit-native/scripts/native-budget.mjs` | Linux CI budget check measuring 20-run wall p50 (`--version`, `hook prefilter`, `hook run`, seeded `store list`, `wk-wasm` judge) and peak RSS (`<= 60 MiB`) |
 | `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
 
 `store_dir.rs` repeats the data directory rule of
@@ -326,3 +328,22 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
 - The store has one implementation, so it has no second one to fall back to. A
   hook leaves its event in the spool file, a merge gate fails closed, and the
   message names `workit doctor` and the reinstall command.
+
+## Cutover & 14-day soak checklist (external gates)
+
+Before flipping `WORKIT_NATIVE_HOOK=1`, `WORKIT_NATIVE_STORE=1`, or
+`WORKIT_NATIVE_WASM=1` to default-on and deleting the legacy JS paths (#1254):
+
+1. **npm OIDC trusted publishers:** Register the six `@workit-dev/native-<os>-<cpu>`
+   packages on npmjs.com (matching `crates/workit-native/scripts/pack-native-package.mjs`
+   with `publishConfig.provenance: true`) so `.github/workflows/release.yml` can
+   publish them alongside `@workit-dev/cli` with pinned versions.
+2. **Real-machine OS verification:** On a real macOS desktop machine, verify
+   `xattr -l` after installing through each host desktop app (confirming no
+   quarantine attribute blocks execution); on a real Windows machine, verify
+   SmartScreen and Defender real-time protection on the installed `.exe`.
+3. **14-day soak:** Run with `WORKIT_NATIVE_HOOK=1`, `WORKIT_NATIVE_STORE=1`,
+   and `WORKIT_NATIVE_WASM=1` for 14 consecutive days with at least 2,000 real
+   tool calls per main host, zero unexplained shadow mismatches, and zero
+   recorded fallbacks (`workit doctor` `native_runtime` reports `pass` with
+   `soak: hook+store+wasm (0 fallbacks)`).

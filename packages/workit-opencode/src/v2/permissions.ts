@@ -94,7 +94,10 @@ export const evaluateShellPermission = (
   spoolDenial("opencode", reason);
 };
 
+let cachedWasmRoots: { pluginRoots: string[]; checkoutRoot: string | null } | null = null;
+
 const detectOpencodeWasmRoots = (): { pluginRoots: string[]; checkoutRoot: string | null } => {
+  if (cachedWasmRoots) return cachedWasmRoots;
   try {
     const dir = path.dirname(fileURLToPath(import.meta.url));
     const pluginRoots = [...new Set([path.resolve(dir, ".."), path.resolve(dir, "../..")])];
@@ -109,9 +112,11 @@ const detectOpencodeWasmRoots = (): { pluginRoots: string[]; checkoutRoot: strin
       if (parent === cursor) break;
       cursor = parent;
     }
-    return { pluginRoots, checkoutRoot };
+    cachedWasmRoots = { pluginRoots, checkoutRoot };
+    return cachedWasmRoots;
   } catch {
-    return { pluginRoots: [], checkoutRoot: null };
+    cachedWasmRoots = { pluginRoots: [], checkoutRoot: null };
+    return cachedWasmRoots;
   }
 };
 

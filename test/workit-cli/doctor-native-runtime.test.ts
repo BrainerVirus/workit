@@ -13,6 +13,10 @@ import {
   recordNativeFallback,
 } from "@/packages/workit-core/src/core/native-bin";
 import { NATIVE_STORE_ENV, STORE_DIR_ENV } from "@/packages/workit-core/src/core/native-store";
+import {
+  NATIVE_WASM_ENV,
+  NATIVE_WASM_PATH_ENV,
+} from "@/packages/workit-core/src/core/wk-wasm-optin";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "workit-doctor-native-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -265,3 +269,67 @@ process.stdout.write("{}\\n");
   expect(hookNode.status).not.toBe("fail");
   expect(hookNode.detail).toContain("installed hooks ran: claude_code");
 });
+
+test("Given WORKIT_NATIVE_WASM=1 without a wasm artifact, When doctor runs, Then native_runtime warns naming WORKIT_WASM_PATH", () => {
+  const row = nativeRow({
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+    [NATIVE_WASM_ENV]: "1",
+    [NATIVE_WASM_PATH_ENV]: path.join(scratch, "absent.wasm"),
+  });
+  expect(row.status).toBe("warn");
+  expect(row.detail).toContain("wk_wasm.wasm not found");
+  expect(row.detail).toContain("WORKIT_NATIVE_WASM=1");
+  expect(row.fix).toContain(NATIVE_WASM_PATH_ENV);
+});
+
+test("Given WORKIT_NATIVE_WASM=1 with an artifact present, When doctor runs, Then native_runtime passes with wasm source and soak summary", () => {
+  const wasmFile = path.join(scratch, "fake-wk.wasm");
+  writeFileSync(wasmFile, Buffer.alloc(4096));
+  const row = nativeRow({
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+    [NATIVE_WASM_ENV]: "1",
+    [NATIVE_WASM_PATH_ENV]: wasmFile,
+  });
+  expect(row.status).toBe("pass");
+  expect(row.detail).toContain("wasm env (4 KB)");
+  expect(row.detail).toContain("soak: wasm (0 fallbacks)");
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given healthy workit-native, wk_wasm.wasm, and all opt-in soak flags, When doctor runs, Then native_runtime reports soak: hook+store+wasm (0 fallbacks)",
+  () => {
+    const stubDir = path.join(scratch, "stub-soak");
+    mkdirSync(stubDir, { recursive: true });
+    const bin = path.join(stubDir, "workit-native");
+    const wasmFile = path.join(stubDir, "wk_wasm.wasm");
+    writeFileSync(wasmFile, Buffer.alloc(8192));
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "workit-native 0.0.0"
+  exit 0
+fi
+if [ "$1" = "store" ] && [ "$2" = "doctor" ]; then
+  echo '{"state":"healthy","path":"/tmp/workit.db","problems":[],"notes":[]}'
+  exit 0
+fi
+exit 2
+`,
+    );
+    chmodSync(bin, 0o755);
+
+    const row = nativeRow({
+      [NATIVE_BIN_ENV]: bin,
+      [NATIVE_HOOK_ENV]: "1",
+      [NATIVE_STORE_ENV]: "1",
+      [NATIVE_WASM_ENV]: "1",
+      [NATIVE_WASM_PATH_ENV]: wasmFile,
+      [STORE_DIR_ENV]: path.join(stubDir, "store"),
+    });
+    expect(row.status).toBe("pass");
+    expect(row.detail).toContain("workit-native 0.0.0 (env)");
+    expect(row.detail).toContain("wasm env (8 KB)");
+    expect(row.detail).toContain("soak: hook+store+wasm (0 fallbacks)");
+  },
+);
