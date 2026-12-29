@@ -13,8 +13,10 @@
 // the format of workit-core hooks/hook-runs.ts) that `workit doctor` reads.
 // SessionStart, UserPromptSubmit and SubagentStart answer with a systemMessage
 // (shown to the user) and additionalContext (read by the agent) naming the
-// cause and the fix; every other event answers `{}`, so Claude proceeds as if
-// no Workit hook were installed: a broken hook must never brick the host.
+// cause and the fix; PreCompact prints nothing (anything printed on PreCompact
+// becomes a compaction instruction); every other event answers `{}`, so Claude
+// proceeds as if no Workit hook were installed: a broken hook must never brick
+// the host.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -85,6 +87,8 @@ const recordFailure = (event, cause) => {
 };
 
 const LOUD_EVENTS = new Set(["SessionStart", "UserPromptSubmit", "SubagentStart"]);
+/** PreCompact stdout is treated as compaction instructions by Claude Code, so fail-open prints nothing. */
+const SILENT_FAIL_OPEN_EVENTS = new Set(["PreCompact"]);
 const SUBAGENT_NOTE =
   " This subagent got no Workit session: a verifier or reviewer cannot record a verdict (it fails with no_session) until the hook runs; fix the hook, run `workit doctor`, then spawn a fresh one.";
 
@@ -102,6 +106,7 @@ const failOpen = (reason) => {
   process.stderr.write(`[workit] Claude Code hook unavailable: ${reason}\n`);
   const event = parsed?.hook_event_name;
   recordFailure(event, reason);
+  if (SILENT_FAIL_OPEN_EVENTS.has(event)) return;
   process.stdout.write(
     `${JSON.stringify(
       failedAnswer(
@@ -159,6 +164,7 @@ if (tooOld && hookNode && !noHome)
         recordFailure(event, tooOld);
         return LOUD_EVENTS.has(event);
       },
+      silent: (event) => SILENT_FAIL_OPEN_EVENTS.has(event),
       notice: (text) => failedAnswer(floorEvent, text),
     }),
   );

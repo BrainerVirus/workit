@@ -218,9 +218,11 @@ export const reexecOnNode = (nodePath, script, args, env) => {
  * What a launcher does on a Node below its floor: re-run itself on a resolved
  * Node (the child's exit code is returned), else fail open: one stderr line,
  * and `{}` on stdout, except that a start event answers with `notice(text)` so
- * the agent is told the hooks are off. Resolves to the exit code.
+ * the agent is told the hooks are off, and a `silent` event prints nothing.
+ * Resolves to the exit code.
  * @param {{ host: string, range: string, floor: number[], found: string, script: string,
  *   argv: string[], env: NodeJS.ProcessEnv, isStart: (event: unknown) => boolean,
+ *   silent?: (event: unknown) => boolean,
  *   notice: (text: string) => unknown }} options
  */
 export const handleBelowFloor = async (options) => {
@@ -240,10 +242,12 @@ export const handleBelowFloor = async (options) => {
   } catch {
     event = undefined;
   }
-  process.stdout.write(
-    options.isStart(event)
-      ? `${JSON.stringify(options.notice(nodeFloorNotice(options.found, options.range)))}\n`
-      : "{}\n",
-  );
+  if (options.isStart(event)) {
+    process.stdout.write(
+      `${JSON.stringify(options.notice(nodeFloorNotice(options.found, options.range)))}\n`,
+    );
+  } else if (!options.silent || !options.silent(event)) {
+    process.stdout.write("{}\n");
+  }
   return 0;
 };

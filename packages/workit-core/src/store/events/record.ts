@@ -6,7 +6,7 @@
 // swallowed, so a run's exit code and output never depend on workit.db.
 import fs from "node:fs";
 import path from "node:path";
-import { denySpoolFile } from "../../hooks/deny-spool";
+import { denySpoolDir, denySpoolFile } from "../../hooks/deny-spool";
 import {
   CODE_IDS,
   HANDOFF_REASONS,
@@ -103,6 +103,71 @@ export const repoOf = (cwd: string): { repo: string | null; branch: string | nul
 };
 
 type Denial = { at: number; host: number; rule: number };
+type BurstDenial = Denial & { source: string };
+
+/** Age past which an abandoned `.tmp-*` file from a crashed hook writer is pruned. */
+const STALE_TMP_MS = 60_000;
+
+/**
+ * Reads immutable per-burst `<ts>-<pid>-<rand>.jsonl` spool files in sorted
+ * order without renaming or unlinking them. Concurrent drainers may read the
+ * same files; each row's deterministic `source` (`<filename>:<line>`) is hashed
+ * into `hook_denials.dedup_key` for `INSERT OR IGNORE`, and files are unlinked
+ * only after SQLite `COMMIT`.
+ */
+const readBurstSpool = (
+  env: NodeJS.ProcessEnv,
+): { files: string[]; denials: BurstDenial[] } | null => {
+  const dir = denySpoolDir(env);
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  const files: string[] = [];
+  const denials: BurstDenial[] = [];
+  const now = Date.now();
+  for (const name of names.toSorted()) {
+    if (name.startsWith(".tmp-")) {
+      const tmp = path.join(dir, name);
+      try {
+        if (now - fs.statSync(tmp).mtimeMs > STALE_TMP_MS) fs.rmSync(tmp, { force: true });
+      } catch {
+        // Gone or unreadable.
+      }
+      continue;
+    }
+    if (name.startsWith(".") || !name.endsWith(".jsonl")) continue;
+    const file = path.join(dir, name);
+    const text = readText(file);
+    if (text === null) continue;
+    files.push(file);
+    let lineIndex = 0;
+    for (const line of text.split("\n")) {
+      const fields = line.split(" ").map(Number);
+      if (fields.length === 3 && fields.every((value) => Number.isSafeInteger(value) && value >= 0))
+        denials.push({
+          at: fields[0],
+          host: fields[1],
+          rule: fields[2],
+          source: `${name}:${lineIndex}`,
+        });
+      lineIndex += 1;
+    }
+  }
+  return files.length > 0 ? { files, denials } : null;
+};
+
+/** Unlinks drained per-burst spool files after COMMIT; a failure is safe because INSERT OR IGNORE is idempotent. */
+const unlinkBurstSpool = (files: readonly string[]): void => {
+  for (const file of files)
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // Next drain re-reads and ignores duplicates via dedup_key, then unlinks.
+    }
+};
 
 /** Whether process `pid` still runs: signal 0 reaches it, or it runs as another user. */
 const isAlive = (pid: number): boolean => {
@@ -194,10 +259,12 @@ const returnSpool = (files: readonly string[], env: NodeJS.ProcessEnv): void => 
 
 /** Writes one run; never throws. Returns whether the write committed. */
 export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env): boolean => {
+  let burst: ReturnType<typeof readBurstSpool> = null;
   let spool: ReturnType<typeof takeSpool> = null;
   let store: ReturnType<typeof openEventsStore> | null = null;
   try {
     store = openEventsStore({ env, busyTimeoutMs: EVENT_BUSY_TIMEOUT_MS });
+    burst = readBurstSpool(env);
     spool = takeSpool(env);
     const { repo, branch } = repoOf(path.resolve(event.cwd, event.cwdFlag ?? "."));
     const reason = event.reason;
@@ -248,9 +315,20 @@ export const recordRun = (event: RunEvent, env: NodeJS.ProcessEnv = process.env)
             repo: repoHash,
           },
         );
+      for (const denial of burst?.denials ?? [])
+        db.run(
+          "INSERT OR IGNORE INTO hook_denials (at, host, rule, dedup_key) VALUES ($at, $host, $rule, $dedupKey)",
+          {
+            at: denial.at,
+            host: denial.host,
+            rule: denial.rule,
+            dedupKey: keyedHash(key, `deny:${denial.source}`),
+          },
+        );
       for (const denial of spool?.denials ?? [])
         db.run("INSERT INTO hook_denials (at, host, rule) VALUES ($at, $host, $rule)", denial);
     });
+    if (burst) unlinkBurstSpool(burst.files);
     for (const file of spool?.files ?? []) discard(file);
     return true;
   } catch {

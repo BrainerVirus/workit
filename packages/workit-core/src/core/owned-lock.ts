@@ -15,6 +15,17 @@ import {
 /** Older Workit versions left the `ci rerun` lock empty, so only its age can tell. */
 const EMPTY_LOCK_STALE_MS = 60_000;
 const POLL_MS = 25;
+const MAX_POLL_MS = 100;
+/** Bound immediate retries after reclaiming a stale lock so a flapping path never spins forever. */
+const MAX_FREED_RETRIES = 8;
+/** Bounded attempts to acquire the `.reclaim` guard on release when a peer is inspecting staleness. */
+const RELEASE_GUARD_RETRIES = 6;
+const RELEASE_GUARD_WAIT_MS = 5;
+
+const pauseBuf = new Int32Array(new SharedArrayBuffer(4));
+const sleepMs = (ms: number): void => {
+  if (ms > 0) Atomics.wait(pauseBuf, 0, 0, ms);
+};
 
 /** This process as a lock's (or a record's) owner; the nonce tells two holds apart. */
 export const ownerRecord = (): MetadataLock => ({
@@ -30,6 +41,24 @@ const readLock = (file: string): string | null => {
   } catch {
     return null;
   }
+};
+
+const statIno = (file: string): number | null => {
+  if (process.platform === "win32") return null;
+  try {
+    return fs.statSync(file).ino;
+  } catch {
+    return null;
+  }
+};
+
+const sameLock = (lockPath: string, raw: string, ino: number | null): boolean => {
+  if (readLock(lockPath) !== raw) return false;
+  if (ino !== null) {
+    const currentIno = statIno(lockPath);
+    if (currentIno !== null && currentIno !== ino) return false;
+  }
+  return true;
 };
 
 const isStale = (lockPath: string, ageMs: number): boolean => {
@@ -58,28 +87,56 @@ const tryTake = (lockPath: string, raw: string): "taken" | "held" | "freed" => {
 };
 
 /**
+ * Release only if the lock still belongs to this holder (same content and
+ * inode), serialized under the `.reclaim` guard so a slow holder that was
+ * already reclaimed never unlinks a new live holder's lock.
+ */
+const releaseOwned = (lockPath: string, raw: string, ino: number | null): void => {
+  for (let attempt = 0; attempt < RELEASE_GUARD_RETRIES; attempt += 1) {
+    if (!sameLock(lockPath, raw, ino)) return;
+    let released = false;
+    try {
+      released = retryTransient(() => reclaim(lockPath, () => sameLock(lockPath, raw, ino)));
+    } catch {
+      return;
+    }
+    if (released || !sameLock(lockPath, raw, ino)) return;
+    sleepMs(RELEASE_GUARD_WAIT_MS);
+  }
+};
+
+/**
  * Run `fn` holding the lock file `lockPath` (atomic create, with its owner in
  * it); null when a live process keeps it past `waitMs`. Only the lock of a
  * process that is gone is taken over, at once, and a release removes only the
- * caller's own lock. No package is imported here: `workit doctor` loads this
- * in an installation without dependencies.
+ * caller's own lock under the reclaim guard. No package is imported here:
+ * `workit doctor` loads this in an installation without dependencies.
  */
 export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T): T | null {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const raw = JSON.stringify(ownerRecord());
-  const deadline = Date.now() + waitMs;
+  const deadline = Date.now() + Math.max(0, waitMs);
+  let freedRetries = 0;
+  let backoffMs = POLL_MS;
   for (let look = tryTake(lockPath, raw); look !== "taken"; look = tryTake(lockPath, raw)) {
-    // The wait is for a live holder. A lock just freed is taken whatever time it
-    // took to free it: a stalled machine otherwise read as "in progress".
-    if (look === "freed") continue;
-    if (Date.now() >= deadline) return null;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
+    // A lock just freed is retried immediately up to a small bound (so a
+    // stalled machine reclaiming a dead lock still succeeds, while a flapping
+    // lock never spins past the deadline).
+    if (look === "freed" && freedRetries < MAX_FREED_RETRIES) {
+      freedRetries += 1;
+      continue;
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    sleepMs(Math.min(backoffMs, remaining));
+    backoffMs = Math.min(backoffMs * 2, MAX_POLL_MS);
   }
+  const takenIno = statIno(lockPath);
   try {
     return fn();
   } finally {
     try {
-      if (readLock(lockPath) === raw) retryTransient(() => fs.rmSync(lockPath, { force: true }));
+      releaseOwned(lockPath, raw, takenIno);
     } catch {
       // `fn` is done; once this process ends, the next call reclaims the lock.
     }

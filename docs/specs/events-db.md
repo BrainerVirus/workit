@@ -106,24 +106,25 @@ with no name falls back to argv (`--name <n>`, else the first word).
 
 Hooks never load the store ([threads spec](threads.md#hooks)). When
 `dispatchHook` (`packages/workit-core/src/hooks/handle.ts`) renders a deny, it
-appends one line `<epoch ms> <host id> <rule id>` to
-`<state>/hook-denials.spool` through `hooks/deny-spool.ts`, which imports only
-`node:fs` and the state-dir resolver. Any other decision appends nothing. The
+writes one line `<epoch ms> <host id> <rule id>` into an immutable per-burst
+file `<state>/hook-denials/<ts>-<pid>-<rand>.jsonl` (written first to a hidden
+`.tmp-*` file with `O_EXCL` mode `0600` and atomically renamed) through
+`hooks/deny-spool.ts`, which imports only `node:crypto`, `node:fs`, `node:path`
+and the state-dir resolver. Any other decision writes nothing. The
 rule id comes from the deny reason's first words matched against
 `DENY_RULES`; an unmatched reason is 0. The host id indexes `DENY_HOSTS`
 (`hooks/deny-spool.ts`, append-only; 0 is a host the build does not name);
 `cursor` and `pi` are retired values kept so old rows still decode, and no hook
 writes them since Workit 3.
 
-The run write moves the spool aside to `hook-denials.spool.<pid>.<n>` (a
-rename, so a hook appending meanwhile starts a new file), inserts its
-well-formed lines into `hook_denials`, and deletes it; a write that fails
-appends the lines back for the next run. A taken spool whose `<pid>` no longer
-runs (`process.kill(pid, 0)` fails with ESRCH: the run was killed between the
-rename and the commit) is claimed by the next run the same way, renamed to
-that run's own pid first so two runs never both read it, and drained in the
-same transaction. A drained file that cannot be removed is truncated, so no
-later sweep counts its lines again.
+The run write lists `<state>/hook-denials/*.jsonl` in sorted order without
+renaming, inserts each row via `INSERT OR IGNORE` keyed on a deterministic
+integer `dedup_key` (derived from the burst filename and line index), and
+unlinks the drained files only after SQLite `COMMIT`. Concurrent drainers and
+crashes between `COMMIT` and unlink therefore drop zero denials and insert zero
+duplicates; stale `.tmp-*` files from crashed writers are pruned after 60 s.
+Any legacy `<state>/hook-denials.spool` (and `hook-denials.spool.<pid>.<n>`
+files from earlier builds) continues to be drained for backward compatibility.
 `test/workit-core/threads-store.test.ts` bundles every hook entry and fails
 if one reaches `store/threads/`, `store/events/` or a SQLite module.
 
@@ -135,9 +136,9 @@ throw, is spooled: an unexpected exception still fails the launch but is not
 counted).
 
 Only Workit writes these files: the write gate's ledger guard denies an
-agent's edit or shell write to `<state>/workit.db*` and
-`<state>/hook-denials.spool*` (and to the other per-user stores,
-`<state>/threads.db*` and `<state>/index.db*`).
+agent's edit or shell write to `<state>/workit.db*`, `<state>/hook-denials/`,
+`<state>/hook-denials/*.jsonl`, and legacy `<state>/hook-denials.spool*` (and
+to the other per-user stores, `<state>/threads.db*` and `<state>/index.db*`).
 
 ## CLI state
 

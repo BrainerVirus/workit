@@ -99,7 +99,7 @@ export class ThreadsSchemaError extends Error {
   }
 }
 
-export type UnsafeReason = "symlink" | "not-file" | "owner" | "mode" | "not-database";
+export type UnsafeReason = "symlink" | "not-file" | "owner" | "mode" | "not-database" | "lost";
 
 /**
  * A threads.db (or its -wal or -shm file) Workit will not open: a symbolic
@@ -174,12 +174,12 @@ const moveAside = (file: string): string => `move it aside (\`mv ${file} ${file}
  * has no POSIX mode or uid (the file inherits the state dir's ACL), so only
  * the link and file-type checks apply there.
  */
-const checkSafe = (file: string, required: boolean): void => {
+const checkSafe = (file: string, required: boolean): fs.Stats | null => {
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(file);
   } catch (error) {
-    if (!required && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (!required && (error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
   if (stat.isSymbolicLink())
@@ -191,7 +191,7 @@ const checkSafe = (file: string, required: boolean): void => {
     );
   if (!stat.isFile())
     throw new ThreadsUnsafeError(file, "not-file", "it is not a regular file", moveAside(file));
-  if (process.platform === "win32") return;
+  if (process.platform === "win32") return stat;
   const uid = process.getuid?.();
   if (uid !== undefined && stat.uid !== uid)
     throw new ThreadsUnsafeError(
@@ -208,13 +208,27 @@ const checkSafe = (file: string, required: boolean): void => {
       `its mode is ${mode.toString(8).padStart(4, "0")}, open to group or other`,
       `\`chmod 600 ${file}\``,
     );
+  return stat;
 };
 
-/** The DB file and the -wal and -shm files SQLite keeps beside it, each checked before SQLite opens them. */
-const checkStoreFiles = (file: string): void => {
-  checkSafe(file, true);
-  checkSafe(`${file}-wal`, false);
-  checkSafe(`${file}-shm`, false);
+/**
+ * The DB file and the -wal and -shm files SQLite keeps beside it, each checked
+ * before SQLite opens them. Refuses a missing or 0-byte DB beside an orphaned
+ * -wal or -shm file (matching docs/specs/store.md Why::Lost): SQLite creates
+ * those only after the DB has a page, so opening an empty DB beside them would
+ * silently discard the WAL.
+ */
+const checkStoreFiles = (file: string, required: boolean): void => {
+  const wal = checkSafe(`${file}-wal`, false);
+  const shm = checkSafe(`${file}-shm`, false);
+  const db = checkSafe(file, required);
+  if ((wal !== null || shm !== null) && (db === null || db.size === 0))
+    throw new ThreadsUnsafeError(
+      file,
+      "lost",
+      "a -wal or -shm file exists beside a missing or empty database file (opening it would discard the WAL)",
+      `${moveAside(file)} and its -wal/-shm files`,
+    );
 };
 
 /**
@@ -414,11 +428,13 @@ export const openSqliteStore = (
   options: Pick<OpenOptions, "busyTimeoutMs"> = {},
 ): ThreadsStore => {
   const waitMs = options.busyTimeoutMs ?? BUSY_TIMEOUT_MS;
+  checkStoreFiles(file, false);
   createPrivate(file);
-  checkStoreFiles(file);
+  checkStoreFiles(file, true);
   const db = openSqlite(file);
   try {
     db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.min(Math.trunc(waitMs), BUSY_SLICE_MS))}`);
+    db.exec("PRAGMA foreign_keys = ON");
     settle(db, file, waitMs, migrations);
   } catch (error) {
     db.close();

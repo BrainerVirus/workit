@@ -1298,11 +1298,11 @@ const partsUnder = (
 
 /**
  * Workit's per-user stores, `<state>/workit.db`, `threads.db` and `index.db`
- * with their -wal and -shm, and the hook-denial spool (also while a CLI drains
- * it, or claims one a dead run left).
+ * with their -wal and -shm, and the hook-denial spool (`<state>/hook-denials/`
+ * per-burst files and legacy `hook-denials.spool*`).
  */
 const EVENT_FILE =
-  /^(?:(?:workit|threads|index)\.db(?:-wal|-shm)?|hook-denials\.spool(?:\.\d+){0,2})$/;
+  /^(?:(?:workit|threads|index)\.db(?:-wal|-shm)?|hook-denials(?:\.spool(?:\.\d+){0,2})?)$/;
 
 /** Which state registry `target` is or is inside: `<state>/issued*` or `<state>/approvals`. */
 export const underRegistry = (

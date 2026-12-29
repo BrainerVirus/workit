@@ -19,8 +19,10 @@ import path from "node:path";
 import { runCheckCommand } from "@/packages/workit-core/src/checks";
 import {
   DENY_HOSTS,
+  DENY_SPOOL_DIR,
   DENY_SPOOL_FILE,
   denyRuleId,
+  denySpoolDir,
   spoolDenial,
 } from "@/packages/workit-core/src/hooks/deny-spool";
 import {
@@ -106,31 +108,33 @@ const metaOf = (state: string) =>
     ]),
   );
 
-test("Given workit.db at v1 as 2.44 wrote it (no compat_version), When this build opens it, Then it migrates to v2 with compat_version 1, since v2 only added last_failures", () => {
+test("Given workit.db at v1 as 2.44 wrote it (no compat_version), When this build opens it, Then it migrates to v3 with compat_version 1, since v2 and v3 are additive", () => {
   const state = tempDir("wk-events-compat-");
   openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
-  expect(metaOf(state)).toEqual({ schema_version: "2", compat_version: "1" });
+  expect(metaOf(state)).toEqual({ schema_version: "3", compat_version: "1" });
   const db = new Database(path.join(state, EVENTS_DB));
+  db.exec("DROP INDEX hook_denials_dedup_key");
+  db.exec("ALTER TABLE hook_denials DROP COLUMN dedup_key");
   db.exec("DROP TABLE last_failures");
   db.exec("DELETE FROM meta WHERE key = 'compat_version'");
   db.exec("UPDATE meta SET value = '1' WHERE key = 'schema_version'");
   db.close();
 
   openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
-  expect(metaOf(state)).toEqual({ schema_version: "2", compat_version: "1" });
+  expect(metaOf(state)).toEqual({ schema_version: "3", compat_version: "1" });
 });
 
-test("Given workit.db at a newer schema v3 whose compat_version is 1, When a run is recorded, Then it lands and schema_version stays 3", () => {
+test("Given workit.db at a newer schema v4 whose compat_version is 1, When a run is recorded, Then it lands and schema_version stays 4", () => {
   const state = tempDir("wk-events-newer-");
   openEventsStore({ env: { WORKIT_STATE_DIR: state } }).close();
   const db = new Database(path.join(state, EVENTS_DB));
   db.exec("CREATE TABLE future (n INTEGER) STRICT");
-  db.exec("UPDATE meta SET value = '3' WHERE key = 'schema_version'");
+  db.exec("UPDATE meta SET value = '4' WHERE key = 'schema_version'");
   db.close();
 
   expect(recordRun(event(state), { WORKIT_STATE_DIR: state })).toBe(true);
   expect(read(state, "SELECT count(*) AS n FROM runs")).toEqual([{ n: 1 }]);
-  expect(metaOf(state)).toEqual({ schema_version: "3", compat_version: "1" });
+  expect(metaOf(state)).toEqual({ schema_version: "4", compat_version: "1" });
 });
 
 test("Given unknown tokens, When they map to ids, Then each is the list's other id and never text", () => {
@@ -264,8 +268,12 @@ const HOST_ENTRIES: Record<string, Record<"source" | "installed", () => string[]
   },
 };
 const spoolLines = (state: string): string[] => {
-  const spool = path.join(state, DENY_SPOOL_FILE);
-  return existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+  const dir = path.join(state, DENY_SPOOL_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => !name.startsWith(".") && name.endsWith(".jsonl"))
+    .toSorted()
+    .flatMap((name) => readFileSync(path.join(dir, name), "utf8").split("\n").filter(Boolean));
 };
 
 test.each(
@@ -451,14 +459,135 @@ test("Given a caller passing a partial env with no WORKIT_STATE_DIR but its own 
   try {
     spoolDenial("claude_code", "workit exit-pipe: piping", { HOME: home });
     spoolDenial("claude_code", "workit exit-pipe: piping", {});
-    expect(
-      readFileSync(path.join(state, DENY_SPOOL_FILE), "utf8").split("\n").filter(Boolean),
-    ).toHaveLength(2);
-    expect(existsSync(path.join(home, ".local", "state", "workit", DENY_SPOOL_FILE))).toBe(false);
+    expect(spoolLines(state)).toHaveLength(2);
+    expect(existsSync(path.join(home, ".local", "state", "workit", DENY_SPOOL_DIR))).toBe(false);
   } finally {
     if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
     else process.env.WORKIT_STATE_DIR = saved;
     rmSync(home, { recursive: true, force: true });
     rmSync(state, { recursive: true, force: true });
   }
+});
+
+test("Given per-burst O_EXCL spool files, When COMMIT fails (SQLITE_BUSY) or a crash skips unlink after COMMIT, Then zero denials are dropped and zero duplicates land", () => {
+  const state = tempDir("wk-events-burst-crash-");
+  const env = { WORKIT_STATE_DIR: state };
+  expect(recordRun(event(state), env)).toBe(true);
+
+  spoolDenial("claude_code", "workit exit-pipe: piping", env, 1_765_000_001_001);
+  spoolDenial("opencode", "branch_policy_denied: main", env, 1_765_000_001_002);
+  const dir = denySpoolDir(env);
+  const files = readdirSync(dir).filter((name) => name.endsWith(".jsonl"));
+  expect(files).toHaveLength(2);
+  if (process.platform !== "win32")
+    for (const name of files) expect(fs.statSync(path.join(dir, name)).mode & 0o777).toBe(0o600);
+
+  // 1. SQLITE_BUSY before COMMIT: burst files remain untouched on disk.
+  const holder = new Database(path.join(state, EVENTS_DB));
+  holder.exec("BEGIN IMMEDIATE");
+  try {
+    expect(recordRun(event(state), env)).toBe(false);
+  } finally {
+    holder.exec("ROLLBACK");
+    holder.close();
+  }
+  expect(readdirSync(dir).filter((name) => name.endsWith(".jsonl"))).toHaveLength(2);
+
+  // 2. Crash after COMMIT before unlink: files remain on disk after run 1, then
+  //    run 2 re-reads them and INSERT OR IGNORE inserts 0 duplicates and unlinks them.
+  const realRm = fs.rmSync;
+  const failUnlink = spyOn(fs, "rmSync").mockImplementation((target, options) => {
+    if (String(target).startsWith(dir) && String(target).endsWith(".jsonl"))
+      throw new Error("simulated crash before unlink");
+    realRm(target, options);
+  });
+  try {
+    expect(recordRun(event(state), env)).toBe(true);
+  } finally {
+    failUnlink.mockRestore();
+  }
+  expect(readdirSync(dir).filter((name) => name.endsWith(".jsonl"))).toHaveLength(2);
+  expect(read(state, "SELECT at, host, rule FROM hook_denials ORDER BY at")).toEqual([
+    {
+      at: 1_765_000_001_001,
+      host: DENY_HOSTS.indexOf("claude_code"),
+      rule: denyRuleId("workit exit-pipe: piping"),
+    },
+    {
+      at: 1_765_000_001_002,
+      host: DENY_HOSTS.indexOf("opencode"),
+      rule: denyRuleId("branch_policy_denied: main"),
+    },
+  ]);
+
+  // Run 2 drains again: INSERT OR IGNORE produces 0 duplicates and removes the files.
+  expect(recordRun(event(state), env)).toBe(true);
+  expect(readdirSync(dir).filter((name) => name.endsWith(".jsonl"))).toEqual([]);
+  expect(read(state, "SELECT at, host, rule FROM hook_denials ORDER BY at")).toEqual([
+    {
+      at: 1_765_000_001_001,
+      host: DENY_HOSTS.indexOf("claude_code"),
+      rule: denyRuleId("workit exit-pipe: piping"),
+    },
+    {
+      at: 1_765_000_001_002,
+      host: DENY_HOSTS.indexOf("opencode"),
+      rule: denyRuleId("branch_policy_denied: main"),
+    },
+  ]);
+});
+
+test("Given concurrent spool writers and drainers across child processes, When all finish and a final drain runs, Then every denial lands exactly once with no leftover spool files", async () => {
+  const state = tempDir("wk-events-burst-race-");
+  const env = { WORKIT_STATE_DIR: state };
+  expect(recordRun(event(state), env)).toBe(true);
+
+  const spoolMod = path.join(REPO, "packages/workit-core/src/hooks/deny-spool.ts");
+  const recordMod = path.join(REPO, "packages/workit-core/src/store/events/record.ts");
+  const script = `
+import { spoolDenial } from ${JSON.stringify(spoolMod)};
+import { recordRun } from ${JSON.stringify(recordMod)};
+const [role, dir, baseTs, count] = process.argv.slice(2);
+const env = { WORKIT_STATE_DIR: dir };
+if (role === "writer") {
+  for (let i = 0; i < Number(count); i++) {
+    spoolDenial("claude_code", "workit exit-pipe: piping", env, Number(baseTs) + i);
+  }
+} else {
+  for (let i = 0; i < Number(count); i++) {
+    recordRun({ at: Number(baseTs) + i, durationMs: 1, verb: "grant", sub: "show", code: "ok", reason: null, exit: 0, cwd: dir }, env);
+  }
+}
+`;
+  const workerFile = path.join(state, "race-worker.ts");
+  writeFileSync(workerFile, script);
+
+  const spawnWorker = (args: string[]) =>
+    new Promise<number>((resolve, reject) => {
+      const proc = Bun.spawn([process.execPath, workerFile, ...args], {
+        env: { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STATE_DIR: state },
+        stdout: "ignore",
+        stderr: "pipe",
+      });
+      proc.exited.then(resolve, reject);
+    });
+
+  const perWriter = 25;
+  const codes = await Promise.all([
+    spawnWorker(["writer", state, "1765000100000", String(perWriter)]),
+    spawnWorker(["writer", state, "1765000200000", String(perWriter)]),
+    spawnWorker(["drainer", state, "1765000300000", "15"]),
+    spawnWorker(["drainer", state, "1765000400000", "15"]),
+  ]);
+  expect(codes).toEqual([0, 0, 0, 0]);
+
+  // Final drain sweeps any burst files written after the last racing drainer finished.
+  expect(recordRun(event(state), env)).toBe(true);
+  const remaining = existsSync(denySpoolDir(env))
+    ? readdirSync(denySpoolDir(env)).filter((name) => name.endsWith(".jsonl"))
+    : [];
+  expect(remaining).toEqual([]);
+  const rows = read(state, "SELECT at FROM hook_denials ORDER BY at");
+  expect(rows).toHaveLength(perWriter * 2);
+  expect(new Set(rows.map((r) => r.at)).size).toBe(perWriter * 2);
 });

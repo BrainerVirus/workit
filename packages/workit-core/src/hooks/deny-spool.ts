@@ -1,15 +1,21 @@
 // The hook-denial spool (docs/specs/events-db.md#hook-denials): a hook that
-// denies a call appends one numeric line, `<epoch ms> <host id> <rule id>`,
-// to `<state>/hook-denials.spool`; the next CLI run moves the lines into
-// workit.db and empties the file. Hooks never load the store, so this module
-// imports nothing but node:fs and the state-dir resolver. The allow path never
-// reaches it.
-import { appendFileSync, mkdirSync } from "node:fs";
+// denies a call writes one numeric line, `<epoch ms> <host id> <rule id>`,
+// into a per-burst O_EXCL file under `<state>/hook-denials/` (written to a
+// hidden temp file first, then atomically renamed to `<ts>-<pid>-<rand>.jsonl`);
+// the next CLI run imports the files with INSERT OR IGNORE and unlinks them
+// only after COMMIT. Hooks never load the store, so this module imports
+// nothing beyond node:crypto, node:fs, node:path and the state-dir resolver.
+// The allow path never reaches it.
+import { randomBytes } from "node:crypto";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { stateDir } from "../core/workit-paths.mjs";
 import type { HostId } from "./protocol";
 
+/** Legacy single-file spool kept for backward-compatible draining. */
 export const DENY_SPOOL_FILE = "hook-denials.spool";
+/** Directory holding per-burst immutable `<ts>-<pid>-<rand>.jsonl` spool files. */
+export const DENY_SPOOL_DIR = "hook-denials";
 
 /**
  * Host ids as stored; index = id, append-only. 0: a host this build does not
@@ -68,6 +74,9 @@ export const denyRuleId = (reason: string): number => {
 export const denySpoolFile = (env: NodeJS.ProcessEnv = process.env): string =>
   path.join(stateDir(env), DENY_SPOOL_FILE);
 
+export const denySpoolDir = (env: NodeJS.ProcessEnv = process.env): string =>
+  path.join(stateDir(env), DENY_SPOOL_DIR);
+
 /** Best effort: a read-only or missing state dir never changes the hook's answer. */
 export const spoolDenial = (
   host: string,
@@ -79,11 +88,29 @@ export const spoolDenial = (
     // `env` layered over the process's own: a caller passing a partial env (no
     // WORKIT_STATE_DIR) still spools where this process's state dir is, never
     // into another one its HOME would resolve. A host passes process.env itself.
-    const file = denySpoolFile({ ...process.env, ...env });
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    appendFileSync(file, `${Math.trunc(now)} ${denyHostId(host)} ${denyRuleId(reason)}\n`, {
-      mode: 0o600,
-    });
+    const dir = denySpoolDir({ ...process.env, ...env });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const ts = Math.trunc(now);
+    const line = `${ts} ${denyHostId(host)} ${denyRuleId(reason)}\n`;
+    const stamp = String(Math.max(0, ts)).padStart(16, "0");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const id = `${stamp}-${process.pid}-${randomBytes(6).toString("hex")}`;
+      const tmp = path.join(dir, `.tmp-${id}`);
+      const final = path.join(dir, `${id}.jsonl`);
+      try {
+        writeFileSync(tmp, line, { flag: "wx", mode: 0o600 });
+        renameSync(tmp, final);
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+        try {
+          rmSync(tmp, { force: true });
+        } catch {
+          // Best-effort cleanup of a partial temp file.
+        }
+        return;
+      }
+    }
   } catch {
     // The deny still reached the host; only its count is lost.
   }

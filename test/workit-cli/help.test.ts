@@ -329,7 +329,13 @@ const cliAsync = async (argv: string[]) => {
 };
 
 /** Workit's own event store and hook-denial spool record every run (docs/specs/events-db.md). */
-const EVENT_FILES = new Set(["workit.db", "workit.db-wal", "workit.db-shm", "hook-denials.spool"]);
+const EVENT_FILES = new Set([
+  "workit.db",
+  "workit.db-wal",
+  "workit.db-shm",
+  "hook-denials",
+  "hook-denials.spool",
+]);
 
 const snapshot = (dir: string): Map<string, string> => {
   const out = new Map<string, string>();

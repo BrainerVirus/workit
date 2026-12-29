@@ -12,6 +12,7 @@ import {
   type WorkspaceRecord,
 } from "@/packages/workit-core/src/core";
 import * as coreApi from "@/packages/workit-core/src/core";
+import { holdsLiveState } from "@/packages/workit-core/src/core/workers";
 import { caller, scope, taskStartRequest } from "./task-fixtures";
 
 const now = "2026-01-01T00:00:00Z";
@@ -655,4 +656,17 @@ test("Given a launch whose outcome was never observed, When it is marked unknown
     reason: "launch outcome unknown",
   });
   expect(cancelled).toMatchObject({ ok: true, data: { data: { state: "stopped" } } });
+});
+
+test("Given a worker in dispatching, running, or cancelling state with a clean worktree, When holdsLiveState is checked, Then it returns true; settled clean states return false", () => {
+  for (const state of ["dispatching", "running", "cancelling"] as const) {
+    expect(holdsLiveState(state, false), state).toBe(true);
+    expect(holdsLiveState(state, null), state).toBe(true);
+    expect(holdsLiveState(state, true), state).toBe(true);
+  }
+  for (const state of ["assigned", "stopped", "unknown"] as const) {
+    expect(holdsLiveState(state, false), state).toBe(false);
+    expect(holdsLiveState(state, null), state).toBe(false);
+    expect(holdsLiveState(state, true), state).toBe(true);
+  }
 });

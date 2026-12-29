@@ -233,13 +233,14 @@ function parseCpuTime(text: string): number | null {
   return Math.round(total * 100);
 }
 
-/** CPU hundredths of a second used so far by process group `pgid` (macOS, via `ps`), or null. */
-export function psGroupCpu(pgid: number, run: typeof spawnSync = spawnSync): number | null {
-  const result = run("ps", ["-axo", "pgid=,cputime="], { encoding: "utf8", timeout: 5000 });
-  if (result.error || result.status !== 0 || typeof result.stdout !== "string") return null;
+/** `ps` may take this long for one CPU sample; past it the sample is skipped. */
+const PS_CPU_TIMEOUT_MS = 2_000;
+
+/** Parse `ps -axo pgid=,cputime=` output for process group `pgid`, in hundredths of a second. */
+export function parsePsGroupCpu(stdout: string, pgid: number): number | null {
   let total = 0;
   let seen = false;
-  for (const line of result.stdout.split("\n")) {
+  for (const line of stdout.split("\n")) {
     const [group, cputime] = line.trim().split(/\s+/u);
     if (Number(group) !== pgid || cputime === undefined) continue;
     const ticks = parseCpuTime(cputime);
@@ -248,6 +249,34 @@ export function psGroupCpu(pgid: number, run: typeof spawnSync = spawnSync): num
     total += ticks;
   }
   return seen ? total : null;
+}
+
+/** CPU hundredths of a second used so far by process group `pgid` (macOS, via `ps`), or null. */
+export function psGroupCpu(pgid: number, run: typeof spawnSync = spawnSync): number | null {
+  const result = run("ps", ["-axo", "pgid=,cputime="], {
+    encoding: "utf8",
+    timeout: PS_CPU_TIMEOUT_MS,
+  });
+  if (result.error || result.status !== 0 || typeof result.stdout !== "string") return null;
+  return parsePsGroupCpu(result.stdout, pgid);
+}
+
+/**
+ * Asynchronous, bounded CPU ticks for process group `pgid` (Linux `/proc`,
+ * macOS `ps` via `execFile`), so a slow `ps` never blocks the heartbeat loop.
+ */
+export async function groupCpuTicksAsync(pgid: number): Promise<number | null> {
+  if (!(pgid > 0)) return null;
+  if (process.platform === "darwin")
+    return new Promise((resolve) => {
+      execFile(
+        "ps",
+        ["-axo", "pgid=,cputime="],
+        { encoding: "utf8", timeout: PS_CPU_TIMEOUT_MS },
+        (error, stdout) => resolve(error ? null : parsePsGroupCpu(stdout, pgid)),
+      );
+    });
+  return groupCpuTicks(pgid);
 }
 
 /** CPU ticks used so far by the processes of group `pgid` (Linux, macOS), or null. */
@@ -347,7 +376,7 @@ export function startHeartbeat(
   lease: HeldLease,
   options: {
     everyMs?: number;
-    cpu?: () => number | null;
+    cpu?: () => number | null | Promise<number | null>;
     rss?: () => number | null | Promise<number | null>;
     rssEveryMs?: number;
     now?: () => number;
@@ -356,30 +385,52 @@ export function startHeartbeat(
   let active = false;
   let lastCpu: number | null = null;
   let peak = 0;
-  const cpu = options.cpu ?? (() => (lease.record.pgid ? groupCpuTicks(lease.record.pgid) : null));
+  let stopped = false;
+  let beating = false;
+  const cpu =
+    options.cpu ?? (() => (lease.record.pgid ? groupCpuTicksAsync(lease.record.pgid) : null));
   const rss = options.rss ?? (() => (lease.record.pgid ? groupRssBytes(lease.record.pgid) : null));
   const timer = setInterval(() => {
-    const ticks = cpu();
-    const moved = ticks !== null && lastCpu !== null && ticks > lastCpu;
-    if (ticks !== null) lastCpu = ticks;
-    if (!active && !moved) return;
-    active = false;
-    updateLease(lease, {
-      heartbeatAt: new Date(options.now?.() ?? Date.now()).toISOString(),
-      ...(peak > 0 ? { peakRssBytes: peak } : {}),
-    });
+    if (beating || stopped) return;
+    beating = true;
+    void Promise.resolve()
+      .then(cpu)
+      .then(
+        (ticks) => {
+          if (stopped) return;
+          const moved = ticks !== null && lastCpu !== null && ticks > lastCpu;
+          if (ticks !== null) lastCpu = ticks;
+          if (!active && !moved) return;
+          active = false;
+          updateLease(lease, {
+            heartbeatAt: new Date(options.now?.() ?? Date.now()).toISOString(),
+            ...(peak > 0 ? { peakRssBytes: peak } : {}),
+          });
+        },
+        () => {
+          if (stopped || !active) return;
+          active = false;
+          updateLease(lease, {
+            heartbeatAt: new Date(options.now?.() ?? Date.now()).toISOString(),
+            ...(peak > 0 ? { peakRssBytes: peak } : {}),
+          });
+        },
+      )
+      .finally(() => {
+        beating = false;
+      });
   }, options.everyMs ?? HEARTBEAT_EVERY_MS);
   timer.unref?.();
   // One sample at a time, off the heartbeat: a slow sample is skipped, never queued.
   let sampling = false;
   const sampler = setInterval(() => {
-    if (sampling) return;
+    if (sampling || stopped) return;
     sampling = true;
     void Promise.resolve()
       .then(rss)
       .then(
         (bytes) => {
-          if (bytes !== null && bytes > peak) peak = bytes;
+          if (!stopped && bytes !== null && bytes > peak) peak = bytes;
         },
         () => {},
       )
@@ -393,6 +444,7 @@ export function startHeartbeat(
       active = true;
     },
     stop: () => {
+      stopped = true;
       clearInterval(timer);
       clearInterval(sampler);
       // An admitted check's file is in the lease dir's admitted/ (#884).

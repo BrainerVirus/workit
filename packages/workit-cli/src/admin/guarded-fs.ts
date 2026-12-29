@@ -7,6 +7,7 @@
 import * as fs from "node:fs";
 import path from "node:path";
 import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
+import { withOwnedLock as coreWithOwnedLock } from "@workit-dev/core/src/core/owned-lock";
 import * as safe from "@workit-dev/core/src/core/safe-write";
 import { WORKIT_DIR_XDG } from "@workit-dev/core/src/core/workit-paths.mjs";
 
@@ -139,4 +140,9 @@ export const writeFileAtomic = (file: string, content: string, mode?: number): v
 export const writeFileExclusive: typeof safe.writeFileExclusive = (file, ...rest) => {
   refuseWrite(file);
   return safe.writeFileExclusive(file, ...rest);
+};
+
+export const withOwnedLock = <T>(lockPath: string, waitMs: number, fn: () => T): T | null => {
+  refuseWrite(lockPath);
+  return coreWithOwnedLock(lockPath, waitMs, fn);
 };

@@ -1,5 +1,5 @@
 import { expect, setSystemTime, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { planFanout } from "@/packages/workit-core/src/fanout";
 import { stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import {
   DENY_HOSTS,
-  DENY_SPOOL_FILE,
+  DENY_SPOOL_DIR,
   denyRuleId,
 } from "@/packages/workit-core/src/hooks/deny-spool";
 import { createV2Lifecycle, type V2SessionInfo } from "@/packages/workit-opencode/src/v2/lifecycle";
@@ -784,9 +784,16 @@ test("continuing a reported clean worker is refused with the exact resume-brief 
     });
     expect(planned).toMatchObject({ ok: true });
     await reportedChild(value);
-    const spool = join(stateDir(process.env), DENY_SPOOL_FILE);
+    const spoolDir = join(stateDir(process.env), DENY_SPOOL_DIR);
     const spooled = () =>
-      existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+      existsSync(spoolDir)
+        ? readdirSync(spoolDir)
+            .filter((name) => !name.startsWith(".") && name.endsWith(".jsonl"))
+            .toSorted()
+            .flatMap((name) =>
+              readFileSync(join(spoolDir, name), "utf8").split("\n").filter(Boolean),
+            )
+        : [];
     const before = spooled().length;
     await expect(continueChild(value)).rejects.toThrow(
       /delegation_lineage_denied: .*holds no live state.*: workit fanout brief slice-a --name w --mode resume$/,
@@ -806,9 +813,16 @@ test("continuing a reported clean worker is refused with the exact resume-brief 
 test("an unexpected exception in the launch veto fails the launch but spools nothing; a deliberate refusal spools one line", async () => {
   const value = fixture();
   try {
-    const spool = join(stateDir(process.env), DENY_SPOOL_FILE);
+    const spoolDir = join(stateDir(process.env), DENY_SPOOL_DIR);
     const spooled = () =>
-      existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+      existsSync(spoolDir)
+        ? readdirSync(spoolDir)
+            .filter((name) => !name.startsWith(".") && name.endsWith(".jsonl"))
+            .toSorted()
+            .flatMap((name) =>
+              readFileSync(join(spoolDir, name), "utf8").split("\n").filter(Boolean),
+            )
+        : [];
     const before = spooled().length;
     // #1061: an internal failure (here the tool input itself throws) is no Workit denial.
     const broken = {
