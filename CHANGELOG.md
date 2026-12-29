@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit upgrade` now upgrades and repairs `@workit-dev/antigravity` (`~/.gemini/config/plugins/workit`) and refreshes its T3 Code provider symlinks
 - `workit deslop --rules` and `workit deslop --repo` audit agent instruction files and custom skills (bloat over 200 lines / 8 KB, dead repo paths, missing `package.json` scripts, dead skill references, broken skill stubs, dead host/hook paths, phantom MCP directives, cross-file rule duplication, and always-on prose walls) and tracked non-vendor/non-generated source files across the repository with `notLookedAt` accounting and prioritized top-N output (#1259)
 - opt-in `WORKIT_NATIVE_HOOK=1` fast-path hook bridge (`native-bin`) with automatic broken-binary fallback across Claude Code, Codex, and Antigravity.
+- `workit-native store stats` and `gate_dir` journal reconciliation on `store verdicts`, platform optional-package (`@workit-dev/native-<os>-<cpu>`) and multi-arch plugin binary discovery, opt-in `WORKIT_NATIVE_STORE=1` CLI store bridge, and `workit doctor` `native_runtime` diagnostics (including native fallback warnings and central `storeDir` sandbox writability checks) (#1253, #1254)
 
 ### Fixed
 

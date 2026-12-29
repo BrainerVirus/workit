@@ -197,6 +197,9 @@ jobs:
           store_journal() {
             WORKIT_STORE_DIR="$RUNNER_TEMP/probe-store" "$BINARY" store journal --json
           }
+          store_stats() {
+            WORKIT_STORE_DIR="$RUNNER_TEMP/probe-store" "$BINARY" store stats --json || [[ $? == 3 ]]
+          }
           mkdir -p "$RUNNER_TEMP/probe"
           {
             report "version" "$BINARY" --version
@@ -209,6 +212,7 @@ jobs:
             # shellcheck disable=SC2016
             report "store doctor" bash -c '"$BINARY" store doctor || [[ $? == 3 ]]'
             report "store journal" store_journal
+            report "store stats" store_stats
             report "store-probe" "$BINARY" store-probe "$RUNNER_TEMP/probe"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 

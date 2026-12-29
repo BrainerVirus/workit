@@ -331,4 +331,134 @@ fn given_store_queries_and_prune_when_invoked_via_cli_then_missing_read_search_p
     );
     assert_eq!(env.run(&["store", "search"]).status.code(), Some(2));
     assert_eq!(env.run(&["store", "prune"]).status.code(), Some(2));
+    assert_eq!(
+        env.run(&["store", "stats", "--bogus"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn given_store_stats_and_journal_matched_verdicts_when_cli_runs_then_sizes_missing_foreign_and_uncounted_report_cleanly()
+ {
+    let env = Env::new("stats-journal");
+    let repo_str = env.repo.to_string_lossy().into_owned();
+
+    // Missing store exits 3.
+    assert_eq!(
+        env.run(&["store", "stats", "--json"]).status.code(),
+        Some(3)
+    );
+
+    let ledger_path = env
+        .repo
+        .join(".git")
+        .join("workit")
+        .join("ledger")
+        .join("ledger.jsonl");
+    write_fixture(&ledger_path, "other");
+
+    let imp = env.run(&[
+        "store", "import", "--repo", &repo_str, "--scope", "work", "--json",
+    ]);
+    assert_eq!(imp.status.code(), Some(0));
+    let imp_body: Value = serde_json::from_slice(&imp.stdout).unwrap();
+    let repo_id = imp_body["repo"].as_str().unwrap().to_owned();
+
+    // `store stats --json` and text output.
+    let stats = env.run(&["store", "stats", "--json"]);
+    assert_eq!(stats.status.code(), Some(0));
+    let stats_body: Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(stats_body["exists"], true);
+    assert_eq!(stats_body["reposIndexed"], 1);
+    assert_eq!(stats_body["totalEvents"], 3);
+    assert_eq!(stats_body["projections"]["verdicts"], 1);
+    assert_eq!(stats_body["projections"]["checkRuns"], 1);
+    assert!(stats_body["files"]["dbBytes"].as_u64().unwrap() > 0);
+    assert!(stats_body["latestSeq"].as_i64().unwrap() >= 3);
+
+    let stats_text = env.run(&["store", "stats"]);
+    assert_eq!(stats_text.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&stats_text.stdout).contains("projections"));
+
+    // `store verdicts` includes journalMatch and journal metadata; uncounted journal is labeled in text mode.
+    let before = env.run(&["store", "verdicts", "--repo", &repo_str, "--json"]);
+    assert_eq!(before.status.code(), Some(0));
+    let before_body: Value = serde_json::from_slice(&before.stdout).unwrap();
+    assert_eq!(before_body["verdicts"][0]["journalMatch"], false);
+    assert_eq!(before_body["journal"]["chainOk"], true);
+
+    let v_id = before_body["verdicts"][0]["id"].as_str().unwrap();
+    let v_head = before_body["verdicts"][0]["head"].as_str().unwrap();
+    let v_res = before_body["verdicts"][0]["result"].as_str().unwrap();
+    let target = wk_store::journal::JournalTarget {
+        dir: env.store.clone(),
+        counted_by_gate: false,
+    };
+    wk_store::journal::append_entry(
+        &target,
+        &wk_store::journal::GateRecord {
+            kind: "verdict".to_owned(),
+            id: v_id.to_owned(),
+            at: "2026-01-05T00:00:01.000Z".to_owned(),
+            repo: Some(repo_id),
+            head: Some(v_head.to_owned()),
+            result: Some(v_res.to_owned()),
+            target: None,
+        },
+    )
+    .unwrap();
+
+    let matched_json = env.run(&["store", "verdicts", "--repo", &repo_str, "--json"]);
+    assert_eq!(matched_json.status.code(), Some(0));
+    let matched_body: Value = serde_json::from_slice(&matched_json.stdout).unwrap();
+    assert_eq!(matched_body["verdicts"][0]["journalMatch"], true);
+    assert_eq!(matched_body["journal"]["countedByGate"], false);
+
+    let matched_text = env.run(&["store", "verdicts", "--repo", &repo_str]);
+    assert_eq!(matched_text.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&matched_text.stdout).contains("[journal uncounted]"),
+        "expected [journal uncounted] in text output: {}",
+        String::from_utf8_lossy(&matched_text.stdout)
+    );
+
+    // Standalone 0-byte workit.db maps to missing (exit 3); foreign SQLite DB maps to exit 1.
+    let empty_store = env.root.join("empty-store");
+    fs::create_dir_all(&empty_store).unwrap();
+    fs::write(empty_store.join("workit.db"), b"").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            empty_store.join("workit.db"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    let empty_stats = Command::new(BIN)
+        .args(["store", "stats", "--json"])
+        .env("WORKIT_STORE_DIR", &empty_store)
+        .output()
+        .unwrap();
+    assert_eq!(empty_stats.status.code(), Some(3));
+
+    let foreign_store = env.root.join("foreign-store");
+    fs::create_dir_all(&foreign_store).unwrap();
+    let foreign_db = foreign_store.join("workit.db");
+    {
+        let conn = rusqlite::Connection::open(&foreign_db).unwrap();
+        conn.execute("CREATE TABLE unrelated (x INTEGER)", [])
+            .unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&foreign_db, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let foreign_stats = Command::new(BIN)
+        .args(["store", "stats", "--json"])
+        .env("WORKIT_STORE_DIR", &foreign_store)
+        .output()
+        .unwrap();
+    assert_eq!(foreign_stats.status.code(), Some(1));
 }

@@ -145,15 +145,22 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
 - `workit-native store repos [--json]`, `store list`, `store verdicts`,
   `store checks`, `store decisions`, and `store search <query>`:
   read-only indexed queries over `workit.db` (opening via `open_read_only`;
-  exit 3 when no store exists yet). `store list` targets the partial indexes
-  (`event_repo`, `event_type`, `event_branch`, `event_head`, `event_pr`,
-  `event_fanout`) and hides `needs.asked`/`needs.settled`/`person.seen` unless
-  `--all` is passed; `store search` quotes plain-text tokens for FTS5 by
-  default (or passes raw FTS5 syntax with `--fts`).
+  exit 3 when no store exists yet or on a standalone 0-byte file, exit 1 on a
+  foreign database). `store list` targets the partial indexes (`event_repo`,
+  `event_type`, `event_branch`, `event_head`, `event_pr`, `event_fanout`) and
+  hides `needs.asked`/`needs.settled`/`person.seen` unless `--all` is passed;
+  `store verdicts` reconciles each active verdict against the `gate_dir`
+  journal (`journalMatch`, plus `[journal]` / `[journal uncounted]` in text
+  mode); `store search` quotes plain-text tokens for FTS5 by default (or passes
+  raw FTS5 syntax with `--fts`).
 - `workit-native store prune --before-days <n> [--repo <dir> | --repo-id <id>] [--dry-run] [--json]`:
   nulls out `event.line` for `type = 'check'` rows older than `<n>` days while
   preserving row hashes, `check_run` projections, and all decisions/verdicts
   (`--dry-run` opens read-only).
+- `workit-native store stats [--json]`: reports total and per-kind event counts,
+  indexed repositories/sources, projection counts, DB/WAL/SHM byte sizes, and
+  latest imported sequence/timestamp. Exits 0 on success, 3 when no store
+  exists yet, and 2 on invalid arguments.
 - `workit-native store backup <dest> [--json]`: copies the live database via
   `VACUUM INTO` without needing `-wal`/`-shm`, refusing symlinks and existing
   destinations (mode `0600` on Unix).
@@ -267,11 +274,25 @@ So never put a script of the same name beside the `.exe` on Windows. Name the
 ## A missing or broken binary
 
 `packages/workit-core/src/core/native-bin.ts` implements opt-in binary discovery
-(`WORKIT_NATIVE_BIN` → `<installRoot>/bin/workit-native[.exe]` → local checkout
-`target/{release,debug}`), `--version` probing, and opt-in hook fast-path
-execution behind `WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and
-Antigravity hook launchers with zero overhead when unset). **Measured** through
-Node's `spawnSync`:
+in deterministic order:
+1. `WORKIT_NATIVE_BIN` env override (never falls through when set and missing);
+2. Installed platform optional package `@workit-dev/native-<os>-<cpu>/bin/workit-native[.exe]`;
+3. Bundled host plugin / install root binary (`bin/<os>-<cpu>/workit-native[.exe]`
+   for multi-platform plugin tarballs, then `bin/workit-native[.exe]`);
+4. Local monorepo checkout `target/{release,debug}/workit-native[.exe]`.
+
+It also provides `--version` probing, fallback telemetry reading
+(`readNativeFallbacks`), and opt-in hook fast-path execution behind
+`WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and Antigravity hook
+launchers with zero overhead when unset). `packages/workit-core/src/core/native-store.ts`
+provides the opt-in (`WORKIT_NATIVE_STORE=1`) typed CLI bridge to
+`workit-native store ... --json` (`doctor`, `stats`, `list`, `verdicts`,
+`search`), and
+`workit doctor` (`native_runtime`) surfaces binary source/version, `store doctor`
+state, central `storeDir` sandbox write-grant readiness (`~/.local/share/workit/store`
+or `%LOCALAPPDATA%\workit\store`, overridable via `WORKIT_STORE_DIR`), and any
+recorded `native_fallback` warnings while staying informational when no binary
+is installed and opt-in flags are off. **Measured** through Node's `spawnSync`:
 
 | Case | Linux | macOS | Windows |
 | --- | --- | --- | --- |

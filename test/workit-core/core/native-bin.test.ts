@@ -15,7 +15,10 @@ import {
   NATIVE_HOOK_ENV,
   nativeBinaryName,
   nativePlatformPackage,
+  nativePlatformTarget,
   probeNativeBinary,
+  readNativeFallbacks,
+  recordNativeFallback,
   resolveNativeBinary,
   runNativeHookFastPath,
 } from "@/packages/workit-core/src/core/native-bin";
@@ -23,10 +26,15 @@ import {
 const makeTempDir = (prefix: string): string =>
   mkdtempSync(path.join(os.tmpdir(), `workit-native-bin-${prefix}-`));
 
-test("G platform and arch inputs, W nativeBinaryName and nativePlatformPackage run, T Windows uses .exe and only the 6 supported targets map", () => {
+test("G platform and arch inputs, W nativeBinaryName, nativePlatformTarget, and nativePlatformPackage run, T Windows uses .exe and only the 6 supported targets map", () => {
   expect(nativeBinaryName("win32")).toBe("workit-native.exe");
   expect(nativeBinaryName("darwin")).toBe("workit-native");
   expect(nativeBinaryName("linux")).toBe("workit-native");
+
+  expect(nativePlatformTarget("linux", "x64")).toBe("linux-x64");
+  expect(nativePlatformTarget("darwin", "arm64")).toBe("darwin-arm64");
+  expect(nativePlatformTarget("win32", "arm64")).toBe("win32-arm64");
+  expect(nativePlatformTarget("freebsd", "x64")).toBeNull();
 
   expect(nativePlatformPackage("linux", "x64")).toBe("@workit-dev/native-linux-x64");
   expect(nativePlatformPackage("darwin", "arm64")).toBe("@workit-dev/native-darwin-arm64");
@@ -35,45 +43,164 @@ test("G platform and arch inputs, W nativeBinaryName and nativePlatformPackage r
   expect(nativePlatformPackage("linux", "ia32")).toBeNull();
 });
 
-test("G env, owned install, and checkout binary paths, W resolveNativeBinary runs, T explicit env wins and missing env does not fall through", () => {
+test("G env, optional-package, bundled multi-arch/single-arch, and checkout paths, W resolveNativeBinary runs, T precedence order holds and missing env never falls through", () => {
   const dir = makeTempDir("resolve");
   try {
-    const ownedBin = path.join(dir, "install", "bin", nativeBinaryName());
-    const releaseBin = path.join(dir, "repo", "target", "release", nativeBinaryName());
-    const envBin = path.join(dir, "custom", nativeBinaryName());
-    mkdirSync(path.dirname(ownedBin), { recursive: true });
-    mkdirSync(path.dirname(releaseBin), { recursive: true });
-    mkdirSync(path.dirname(envBin), { recursive: true });
-    writeFileSync(ownedBin, "x");
-    writeFileSync(releaseBin, "x");
-    writeFileSync(envBin, "x");
+    const target = nativePlatformTarget("linux", "x64")!;
+    const exe = nativeBinaryName("linux");
+    const envBin = path.join(dir, "custom", exe);
+    const optPkgJson = path.join(dir, "opt-pkg", "package.json");
+    const optPkgBin = path.join(dir, "opt-pkg", "bin", exe);
+    const ownedPkgBin = path.join(
+      dir,
+      "install",
+      "current",
+      "node_modules",
+      "@workit-dev",
+      "native-linux-x64",
+      "bin",
+      exe,
+    );
+    const pluginMultiBin = path.join(dir, "plugin", "bin", target, exe);
+    const ownedBin = path.join(dir, "install", "bin", exe);
+    const releaseBin = path.join(dir, "repo", "target", "release", exe);
 
-    const byEnv = resolveNativeBinary({
-      env: { [NATIVE_BIN_ENV]: envBin, WORKIT_INSTALL_ROOT: path.join(dir, "install") },
-      checkoutRoot: path.join(dir, "repo"),
-    });
-    expect(byEnv).toEqual({ path: envBin, source: "env" });
+    for (const file of [
+      envBin,
+      optPkgJson,
+      optPkgBin,
+      ownedPkgBin,
+      pluginMultiBin,
+      ownedBin,
+      releaseBin,
+    ]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "x");
+    }
 
-    const missingEnv = resolveNativeBinary({
-      env: {
-        [NATIVE_BIN_ENV]: path.join(dir, "does-not-exist"),
-        WORKIT_INSTALL_ROOT: path.join(dir, "install"),
-      },
-      checkoutRoot: path.join(dir, "repo"),
-    });
-    expect(missingEnv).toBeNull();
+    // 1. Env override wins over everything.
+    expect(
+      resolveNativeBinary({
+        env: { [NATIVE_BIN_ENV]: envBin, WORKIT_INSTALL_ROOT: path.join(dir, "install") },
+        platform: "linux",
+        arch: "x64",
+        pluginRoots: [path.join(dir, "plugin")],
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: () => optPkgJson,
+      }),
+    ).toEqual({ path: envBin, source: "env" });
 
-    const byOwned = resolveNativeBinary({
-      env: { WORKIT_INSTALL_ROOT: path.join(dir, "install") },
-      checkoutRoot: path.join(dir, "repo"),
-    });
-    expect(byOwned).toEqual({ path: ownedBin, source: "owned" });
+    // Missing explicit env never falls through.
+    expect(
+      resolveNativeBinary({
+        env: {
+          [NATIVE_BIN_ENV]: path.join(dir, "does-not-exist"),
+          WORKIT_INSTALL_ROOT: path.join(dir, "install"),
+        },
+        platform: "linux",
+        arch: "x64",
+        pluginRoots: [path.join(dir, "plugin")],
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: () => optPkgJson,
+      }),
+    ).toBeNull();
 
-    const byCheckout = resolveNativeBinary({
-      env: { WORKIT_INSTALL_ROOT: path.join(dir, "empty-install") },
-      checkoutRoot: path.join(dir, "repo"),
+    // 2a. Optional platform npm package resolved via module resolution beats bundled and checkout.
+    expect(
+      resolveNativeBinary({
+        env: { WORKIT_INSTALL_ROOT: path.join(dir, "install") },
+        platform: "linux",
+        arch: "x64",
+        pluginRoots: [path.join(dir, "plugin")],
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: (spec) =>
+          spec === "@workit-dev/native-linux-x64/package.json" ? optPkgJson : null,
+      }),
+    ).toEqual({ path: optPkgBin, source: "optional-package" });
+
+    // 2b. Optional platform package inside owned install's current/node_modules.
+    expect(
+      resolveNativeBinary({
+        env: { WORKIT_INSTALL_ROOT: path.join(dir, "install") },
+        platform: "linux",
+        arch: "x64",
+        pluginRoots: [path.join(dir, "plugin")],
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: () => null,
+      }),
+    ).toEqual({ path: ownedPkgBin, source: "optional-package" });
+
+    // 3a. Multi-arch bundled plugin directory (`bin/<os>-<cpu>/workit-native`).
+    expect(
+      resolveNativeBinary({
+        env: { WORKIT_INSTALL_ROOT: path.join(dir, "empty-install") },
+        platform: "linux",
+        arch: "x64",
+        pluginRoots: [path.join(dir, "plugin")],
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: () => null,
+      }),
+    ).toEqual({ path: pluginMultiBin, source: "bundled" });
+
+    // 3b. Single-arch `<installRoot>/bin/workit-native`.
+    rmSync(ownedPkgBin);
+    expect(
+      resolveNativeBinary({
+        env: { WORKIT_INSTALL_ROOT: path.join(dir, "install") },
+        platform: "linux",
+        arch: "x64",
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: () => null,
+      }),
+    ).toEqual({ path: ownedBin, source: "bundled" });
+
+    // 4. Local monorepo checkout (`target/release`).
+    expect(
+      resolveNativeBinary({
+        env: { WORKIT_INSTALL_ROOT: path.join(dir, "empty-install") },
+        platform: "linux",
+        arch: "x64",
+        checkoutRoot: path.join(dir, "repo"),
+        resolvePackage: () => null,
+      }),
+    ).toEqual({ path: releaseBin, source: "checkout" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("G recorded native fallback files and unrelated hook-runs, W readNativeFallbacks runs, T only valid fallback records return sorted", () => {
+  const dir = makeTempDir("fallbacks");
+  const state = path.join(dir, "state");
+  try {
+    expect(readNativeFallbacks({ WORKIT_STATE_DIR: state })).toEqual([]);
+
+    recordNativeFallback("codex_cli", "spawn error: ENOENT", { WORKIT_STATE_DIR: state });
+    recordNativeFallback("codex_cli", "killed by signal SIGSEGV", { WORKIT_STATE_DIR: state });
+    recordNativeFallback("claude_code", "workit-native binary not found", {
+      WORKIT_STATE_DIR: state,
     });
-    expect(byCheckout).toEqual({ path: releaseBin, source: "checkout" });
+    // Non-fallback and malformed files must be ignored.
+    const runsDir = path.join(state, "hook-runs");
+    writeFileSync(
+      path.join(runsDir, "codex_cli__PreToolUse.json"),
+      JSON.stringify({
+        host: "codex_cli",
+        event: "PreToolUse",
+        at: new Date().toISOString(),
+        count: 1,
+      }),
+    );
+    writeFileSync(path.join(runsDir, "broken__native_fallback__failed.json"), "{not-json");
+
+    const found = readNativeFallbacks({ WORKIT_STATE_DIR: state });
+    expect(found).toHaveLength(2);
+    const codex = found.find((r) => r.host === "codex_cli")!;
+    const claude = found.find((r) => r.host === "claude_code")!;
+    expect(codex.count).toBe(2);
+    expect(codex.failure).toBe("killed by signal SIGSEGV");
+    expect(claude.count).toBe(1);
+    expect(claude.failure).toBe("workit-native binary not found");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

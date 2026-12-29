@@ -8,16 +8,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 use wk_store::identity;
 use wk_store::import::{ImportReport, SourceKind, SourceSpec, import_checkout, import_file};
-use wk_store::journal::{read_journal, resolve_target};
+use wk_store::journal::{JournalState, JournalTarget, read_journal, resolve_target};
 use wk_store::query::{
     CheckFilter, DecisionFilter, EventFilter, SearchFilter, VerdictFilter, decode_hex, list_checks,
     list_decisions, list_events, list_repos, list_verdicts, preview_prune_old_checks,
-    prune_old_checks, search_store,
+    prune_old_checks, search_store, store_stats, verdict_matches_journal,
 };
-use wk_store::{Store, Why, open_read_only};
+use wk_store::schema::Versions;
+use wk_store::{Store, StoreError, Why, open_read_only};
 
 use crate::{Failure, doctor};
 
@@ -33,6 +34,7 @@ const CHECKS_USAGE: &str = "usage: workit-native store checks [--repo <dir> | --
 const DECISIONS_USAGE: &str = "usage: workit-native store decisions [--repo <dir> | --repo-id <id>] [--kind decision|ruling] [--include-superseded] [--limit <n>] [--json]";
 const SEARCH_USAGE: &str = "usage: workit-native store search <query> [--repo <dir> | --repo-id <id>] [--kind <k>] [--fts] [--limit <n>] [--json]";
 const PRUNE_USAGE: &str = "usage: workit-native store prune --before-days <n> [--repo <dir> | --repo-id <id>] [--dry-run] [--json]";
+const STATS_USAGE: &str = "usage: workit-native store stats [--json]";
 const BACKUP_USAGE: &str = "usage: workit-native store backup <dest> [--json]";
 const JOURNAL_USAGE: &str = "usage: workit-native store journal [--json]";
 
@@ -72,12 +74,25 @@ enum ReadOpen {
 
 fn open_ro_or_missing(dir: &Path) -> Result<ReadOpen, Failure> {
     let path = Store::path_in(dir);
-    match open_read_only(dir) {
-        Ok(db) => Ok(ReadOpen::Opened { path, db }),
+    let db = match open_read_only(dir) {
+        Ok(db) => db,
         Err(err) => match &err.why {
-            Why::Io(io_err) if io_err.kind() == ErrorKind::NotFound => Ok(ReadOpen::Missing),
-            _ => Err(err.into()),
+            Why::Io(io_err) if io_err.kind() == ErrorKind::NotFound => {
+                return Ok(ReadOpen::Missing);
+            }
+            _ => return Err(err.into()),
         },
+    };
+    match Versions::read(&db).map_err(|err| StoreError {
+        path: path.clone(),
+        why: err.into(),
+    })? {
+        None => Err(Box::new(StoreError {
+            path,
+            why: Why::NotWorkit,
+        })),
+        Some(versions) if versions.schema == 0 => Ok(ReadOpen::Missing),
+        Some(_) => Ok(ReadOpen::Opened { path, db }),
     }
 }
 
@@ -527,11 +542,22 @@ pub fn run_verdicts(args: &[OsString]) -> Result<ExitCode, Failure> {
     let ReadOpen::Opened { path, db } = open_ro_or_missing(&dir)? else {
         return Ok(print_missing_store(&Store::path_in(&dir), as_json));
     };
+    let journal_target = resolve_target();
+    let journal_state = match &journal_target {
+        Some(target) => read_journal(&target.dir).ok(),
+        None => None,
+    };
+
     let Some(repo_id) = resolve_repo_selector(&db, &selector)? else {
         if as_json {
             println!(
                 "{}",
-                json!({ "store": path.to_string_lossy(), "repo": null, "verdicts": [] })
+                json!({
+                    "store": path.to_string_lossy(),
+                    "repo": null,
+                    "verdicts": [],
+                    "journal": journal_meta_json(journal_target.as_ref(), journal_state.as_ref()),
+                })
             );
         } else {
             println!("repository not found in store");
@@ -569,6 +595,7 @@ pub fn run_verdicts(args: &[OsString]) -> Result<ExitCode, Failure> {
                     "model": v.model,
                     "verifier": v.verifier,
                     "voidedBy": v.voided_by,
+                    "journalMatch": verdict_matches_journal(v, journal_state.as_ref()),
                 })
             })
             .collect();
@@ -578,11 +605,13 @@ pub fn run_verdicts(args: &[OsString]) -> Result<ExitCode, Failure> {
                 "store": path.to_string_lossy(),
                 "repo": repo_id,
                 "verdicts": items,
+                "journal": journal_meta_json(journal_target.as_ref(), journal_state.as_ref()),
             })
         );
     } else if verdicts.is_empty() {
         println!("no matching verdicts");
     } else {
+        let counted = journal_target.as_ref().is_some_and(|t| t.counted_by_gate);
         for v in &verdicts {
             let short_head = v.head.get(..12).unwrap_or(&v.head);
             let voided = if v.voided_by.is_some() {
@@ -590,13 +619,21 @@ pub fn run_verdicts(args: &[OsString]) -> Result<ExitCode, Failure> {
             } else {
                 ""
             };
+            let journal_tag = if !verdict_matches_journal(v, journal_state.as_ref()) {
+                ""
+            } else if counted {
+                " [journal]"
+            } else {
+                " [journal uncounted]"
+            };
             println!(
-                "{}  {}  {}  {}{}",
+                "{}  {}  {}  {}{}{}",
                 v.id,
                 v.result,
                 short_head,
                 v.lane.as_deref().unwrap_or("-"),
-                voided
+                voided,
+                journal_tag
             );
         }
     }
@@ -1171,6 +1208,118 @@ fn print_prune_report(
             "pruned       {} check row(s) ({} bytes) older than {} day(s)",
             report.matched_rows, report.bytes_reclaimed, days
         );
+    }
+}
+
+pub fn run_stats(args: &[OsString]) -> Result<ExitCode, Failure> {
+    let mut as_json = false;
+    for raw in args {
+        if raw == "--json" {
+            as_json = true;
+        } else {
+            eprintln!("{STATS_USAGE}");
+            return Ok(ExitCode::from(BAD_USAGE));
+        }
+    }
+    let dir = doctor::store_dir()?;
+    let ReadOpen::Opened { db, .. } = open_ro_or_missing(&dir)? else {
+        return Ok(print_missing_store(&Store::path_in(&dir), as_json));
+    };
+    let stats = store_stats(&db, &dir)?;
+    if as_json {
+        let mut by_kind = Map::new();
+        for (kind, count) in &stats.rows_by_kind {
+            by_kind.insert(kind.clone(), json!(count));
+        }
+        println!(
+            "{}",
+            json!({
+                "exists": true,
+                "store": stats.store_path.to_string_lossy(),
+                "schemaVersion": stats.schema_version,
+                "compatVersion": stats.compat_version,
+                "files": {
+                    "dbBytes": stats.db_bytes,
+                    "walBytes": stats.wal_bytes,
+                    "shmBytes": stats.shm_bytes,
+                    "totalBytes": stats.total_bytes,
+                },
+                "reposIndexed": stats.repos_indexed,
+                "sourcesIndexed": stats.sources_indexed,
+                "totalEvents": stats.total_events,
+                "faultEvents": stats.fault_events,
+                "rowsByKind": by_kind,
+                "projections": {
+                    "verdicts": stats.verdicts_total,
+                    "activeVerdicts": stats.verdicts_active,
+                    "checkRuns": stats.check_runs_total,
+                    "decisions": stats.decisions_total,
+                    "activeDecisions": stats.decisions_active,
+                },
+                "latestSeq": stats.latest_seq,
+                "latestAtMs": stats.latest_at_ms,
+            })
+        );
+    } else {
+        println!("store        {}", stats.store_path.display());
+        println!(
+            "schema       {}",
+            stats
+                .schema_version
+                .map_or_else(|| "unknown".to_owned(), |v| v.to_string())
+        );
+        println!(
+            "size         {} bytes (db {}, wal {}, shm {})",
+            stats.total_bytes, stats.db_bytes, stats.wal_bytes, stats.shm_bytes
+        );
+        println!(
+            "repos        {} ({} source(s))",
+            stats.repos_indexed, stats.sources_indexed
+        );
+        println!(
+            "events       {} ({} fault)",
+            stats.total_events, stats.fault_events
+        );
+        println!(
+            "projections  {} verdicts ({} active), {} checks, {} decisions ({} active)",
+            stats.verdicts_total,
+            stats.verdicts_active,
+            stats.check_runs_total,
+            stats.decisions_total,
+            stats.decisions_active
+        );
+        if let Some(seq) = stats.latest_seq {
+            println!(
+                "latest       seq {seq} (at_ms {})",
+                stats
+                    .latest_at_ms
+                    .map_or_else(|| "none".to_owned(), |at| at.to_string())
+            );
+        }
+        for (kind, count) in &stats.rows_by_kind {
+            println!("kind         {kind:<20} {count}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn journal_meta_json(target: Option<&JournalTarget>, state: Option<&JournalState>) -> Json {
+    match (target, state) {
+        (Some(t), Some(s)) => json!({
+            "path": t.file_path().to_string_lossy(),
+            "countedByGate": t.counted_by_gate,
+            "chainOk": s.chain_ok,
+            "entries": s.entries.len(),
+            "damagedLines": s.damaged_lines,
+        }),
+        (Some(t), None) => json!({
+            "path": t.file_path().to_string_lossy(),
+            "countedByGate": t.counted_by_gate,
+            "chainOk": false,
+            "entries": 0,
+            "damagedLines": 0,
+        }),
+        (None, _) => Json::Null,
     }
 }
 

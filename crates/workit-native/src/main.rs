@@ -33,7 +33,7 @@ const USAGE: &str = "usage: workit-native --version
        workit-native store list [--repo <dir> | --repo-id <id>] [--branch <name>] [--type <t>] [--pr <n>] [--fanout <id>] [--head <hex>] [--all] [--limit <n>] [--json]
                                         query indexed ledger events newest first
        workit-native store verdicts [--repo <dir> | --repo-id <id>] [--head <hex>] [--patch-id <hex>] [--include-voided] [--limit <n>] [--json]
-                                        query projected verdicts newest first
+                                        query projected verdicts newest first (with gate-journal match)
        workit-native store checks [--repo <dir> | --repo-id <id>] [--tree <hex>] [--head <hex>] [--name <n>] [--limit <n>] [--json]
                                         query projected check runs newest first
        workit-native store decisions [--repo <dir> | --repo-id <id>] [--kind decision|ruling] [--include-superseded] [--limit <n>] [--json]
@@ -42,6 +42,8 @@ const USAGE: &str = "usage: workit-native --version
                                         full-text search indexed decisions and rulings
        workit-native store prune --before-days <n> [--repo <dir> | --repo-id <id>] [--dry-run] [--json]
                                         null out old check event payloads while preserving hash chains
+       workit-native store stats [--json]
+                                        report indexed counts, file sizes, and latest imported row
        workit-native store backup <dest> [--json]
                                         copy the live store via VACUUM INTO without -wal/-shm
        workit-native store journal [--json]
@@ -78,6 +80,7 @@ fn main() -> ExitCode {
         }
         (["store", "search", ..], _) => store_cli::run_search(args.get(2..).unwrap_or_default()),
         (["store", "prune", ..], _) => store_cli::run_prune(args.get(2..).unwrap_or_default()),
+        (["store", "stats", ..], _) => store_cli::run_stats(args.get(2..).unwrap_or_default()),
         (["store", "backup", ..], _) => store_cli::run_backup(args.get(2..).unwrap_or_default()),
         (["store", "journal", ..], _) => store_cli::run_journal(args.get(2..).unwrap_or_default()),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),

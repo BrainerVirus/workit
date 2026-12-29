@@ -95,7 +95,9 @@ const writeRun = (
   }
 };
 
-/** Every recorded run under `stateDir`; unreadable or malformed files are skipped. */
+/** Every recorded run under `stateDir`; unreadable or malformed files are skipped.
+ *  Native-to-JS fallback telemetry (`native_fallback`) is excluded because
+ *  `readNativeFallbacks` owns it and a fallback does not mean the JS hook failed. */
 export const readHookRuns = (dir: string): HookRun[] => {
   const runs: HookRun[] = [];
   let names: string[] = [];
@@ -112,6 +114,7 @@ export const readHookRuns = (dir: string): HookRun[] => {
       if (
         typeof row.host === "string" &&
         typeof row.event === "string" &&
+        row.event !== "native_fallback" &&
         typeof row.at === "string" &&
         typeof row.count === "number"
       )

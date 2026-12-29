@@ -8,10 +8,15 @@
 //! `check_run_tree`, `check_run_head`, `decision_repo`, and FTS5 `search`).
 
 use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
 
+use crate::journal::JournalState;
+use crate::open::beside;
+use crate::schema::Versions;
 use crate::{Store, StoreError};
 
 /// Default row limit for list queries when the caller passes `None`.
@@ -731,6 +736,131 @@ fn count_prunable(
         usize::try_from(count).unwrap_or(0),
         u64::try_from(bytes).unwrap_or(0),
     ))
+}
+
+/// Aggregate health, row counts, and file sizes returned by [`store_stats`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreStats {
+    pub store_path: PathBuf,
+    pub schema_version: Option<usize>,
+    pub compat_version: Option<usize>,
+    pub db_bytes: u64,
+    pub wal_bytes: u64,
+    pub shm_bytes: u64,
+    pub total_bytes: u64,
+    pub repos_indexed: i64,
+    pub sources_indexed: i64,
+    pub total_events: i64,
+    pub fault_events: i64,
+    pub rows_by_kind: Vec<(String, i64)>,
+    pub verdicts_total: i64,
+    pub verdicts_active: i64,
+    pub check_runs_total: i64,
+    pub decisions_total: i64,
+    pub decisions_active: i64,
+    pub latest_seq: Option<i64>,
+    pub latest_at_ms: Option<i64>,
+}
+
+/// Returns `true` when `verdict` is active (not voided) and matches the active
+/// verdict in an intact `gate_dir` journal for `(verdict.repo, verdict.head)`.
+#[must_use]
+pub fn verdict_matches_journal(verdict: &VerdictRecord, journal: Option<&JournalState>) -> bool {
+    match journal {
+        Some(j) if j.chain_ok && verdict.voided_by.is_none() => j
+            .active_verdict(&verdict.repo, &verdict.head)
+            .is_some_and(|entry| {
+                entry.record.id == verdict.id
+                    && entry.record.result.as_deref() == Some(verdict.result.as_str())
+            }),
+        _ => false,
+    }
+}
+
+/// Computes row counts, indexed repository/source counts, DB/WAL/SHM byte sizes,
+/// and latest sequence/timestamp for the store in `store_dir`.
+///
+/// # Errors
+/// Fails if SQLite rejects any aggregation query.
+pub fn store_stats(db: &Connection, store_dir: &Path) -> rusqlite::Result<StoreStats> {
+    let store_path = Store::path_in(store_dir);
+    let [wal_path, shm_path] = beside(&store_path);
+    let db_bytes = file_len(&store_path);
+    let wal_bytes = file_len(&wal_path);
+    let shm_bytes = file_len(&shm_path);
+    let total_bytes = db_bytes.saturating_add(wal_bytes).saturating_add(shm_bytes);
+
+    let versions = Versions::read(db)?;
+    let repos_indexed: i64 = db.query_row("SELECT count(*) FROM repo", [], |r| r.get(0))?;
+    let sources_indexed: i64 = db.query_row("SELECT count(*) FROM source", [], |r| r.get(0))?;
+    let total_events: i64 =
+        db.query_row("SELECT count(*) FROM event WHERE fault IS NULL", [], |r| {
+            r.get(0)
+        })?;
+    let fault_events: i64 = db.query_row(
+        "SELECT count(*) FROM event WHERE fault IS NOT NULL",
+        [],
+        |r| r.get(0),
+    )?;
+
+    let mut kind_stmt = db.prepare(
+        "SELECT type, count(*) AS cnt
+         FROM event
+         WHERE fault IS NULL AND type IS NOT NULL
+         GROUP BY type
+         ORDER BY cnt DESC, type ASC",
+    )?;
+    let mut rows_by_kind = Vec::new();
+    let mut kind_rows = kind_stmt.query([])?;
+    while let Some(row) = kind_rows.next()? {
+        rows_by_kind.push((row.get::<_, String>(0)?, row.get::<_, i64>(1)?));
+    }
+
+    let verdicts_total: i64 = db.query_row("SELECT count(*) FROM verdict", [], |r| r.get(0))?;
+    let verdicts_active: i64 = db.query_row(
+        "SELECT count(*) FROM verdict WHERE voided_by IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let check_runs_total: i64 = db.query_row("SELECT count(*) FROM check_run", [], |r| r.get(0))?;
+    let decisions_total: i64 = db.query_row("SELECT count(*) FROM decision", [], |r| r.get(0))?;
+    let decisions_active: i64 = db.query_row(
+        "SELECT count(*) FROM decision WHERE superseded_by IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+
+    let (latest_seq, latest_at_ms): (Option<i64>, Option<i64>) = db.query_row(
+        "SELECT max(seq), max(CASE WHEN fault IS NULL THEN at END) FROM event",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+
+    Ok(StoreStats {
+        store_path,
+        schema_version: versions.map(|v| v.schema),
+        compat_version: versions.map(|v| v.compat),
+        db_bytes,
+        wal_bytes,
+        shm_bytes,
+        total_bytes,
+        repos_indexed,
+        sources_indexed,
+        total_events,
+        fault_events,
+        rows_by_kind,
+        verdicts_total,
+        verdicts_active,
+        check_runs_total,
+        decisions_total,
+        decisions_active,
+        latest_seq,
+        latest_at_ms,
+    })
+}
+
+fn file_len(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |meta| meta.len())
 }
 
 #[cfg(test)]
