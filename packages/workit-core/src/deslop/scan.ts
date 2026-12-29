@@ -21,7 +21,9 @@ const FORMATTER =
   /(?:^|\s)(prettier-ignore|oxfmt-ignore|dprint-ignore|biome-ignore\s+format|fmt:\s*(?:off|on|skip)|clang-format\s+(?:off|on)|rustfmt::skip)\b/;
 const TOOL_DIRECTIVE =
   /^\s*(?:<reference\s|@ts-check|@jsx|@flow|@vite-ignore|webpack[A-Z]|go:(?:build|generate|embed)|#?(?:end)?region\b|-\*-\s*coding|frozen_string_literal|@refresh|shellcheck\s+(?:source|shell)=)/;
-const MARKER = /\b(TODO|FIXME|XXX|HACK|TBD)\b/;
+// A real marker starts a comment line (`// TODO: ...`, `// FIXME(owner): ...`,
+// `// TODO fix this`, `// XXX`), not a backticked/quoted mention in prose.
+const MARKER = /(?:^|\n)\s*(TODO|FIXME|XXX|HACK|TBD)(?=$|[\s:([-])/u;
 const LICENCE =
   /SPDX-License-Identifier|copyright\s|\(c\)\s*\d{4}|licen[cs]ed under|all rights reserved/i;
 const LINK =

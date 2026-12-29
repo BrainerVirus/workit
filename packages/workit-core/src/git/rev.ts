@@ -790,19 +790,7 @@ export function diffCachedRaw(
   const paths = options.paths ?? [];
   const run = git(
     cwd,
-    [
-      "-c",
-      "core.quotepath=off",
-      "diff",
-      "--cached",
-      "--raw",
-      "-z",
-      "--no-abbrev",
-      "--no-renames",
-      baseTree,
-      "--",
-      ...paths,
-    ],
+    [...LANE_DIFF, "--cached", "--raw", "-z", "--no-abbrev", baseTree, "--", ...paths],
     options.env ? { env: options.env } : {},
   );
   if (!run.ok) return null;

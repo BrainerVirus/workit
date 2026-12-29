@@ -449,3 +449,131 @@ test("Given package.json adding a git-URL dependency and postinstall script plus
   expect(humanRes.stdout).toContain("pull_request_target");
   expect(humanRes.stdout).toContain("permissions: write-all");
 });
+
+test("Given unparsed workflow YAML with anchors, flow-collection pull_request_target and canonical safe env: beside - run: |, When pr create runs, Then flow pull_request_target is flagged and safe env: does not false-fire", async () => {
+  const flowArrayWorkflow = [
+    "name: FlowArray",
+    "x-defaults: &defaults",
+    "  runs-on: ubuntu-latest",
+    "on: [push, pull_request_target]",
+    "jobs:",
+    "  safe:",
+    "    <<: *defaults",
+    "    steps:",
+    "      - run: |",
+    '          echo "$TITLE"',
+    "        env:",
+    "          TITLE: ${{ github.event.issue.title }}",
+    "",
+  ].join("\n");
+  const flowMapWorkflow = [
+    "name: FlowMap",
+    "x-defaults: &defaults",
+    "  runs-on: ubuntu-latest",
+    "on: { pull_request_target: {} }",
+    "jobs:",
+    "  unsafe:",
+    "    <<: *defaults",
+    "    steps:",
+    "      - run: |",
+    '          echo "${{ github.event.comment.body }}"',
+    "",
+  ].join("\n");
+
+  const { repo } = setup({
+    branchFiles: {
+      ".github/workflows/flow-array.yml": flowArrayWorkflow,
+      ".github/workflows/flow-map.yml": flowMapWorkflow,
+    },
+  });
+
+  const res = await run(
+    ["pr", "create", "--base", "main", "--title", "ci: anchors", "--body", "Why: y", "--json"],
+    repo.cwd,
+  );
+  expect(res.code, res.stderr).toBe(0);
+  const workflows = JSON.parse(res.stdout).data.securitySignals.workflows as Array<{
+    file: string;
+    kind: string;
+    detail: string;
+  }>;
+  expect(workflows).toEqual([
+    {
+      file: ".github/workflows/flow-array.yml",
+      kind: "workflow-pull-request-target",
+      detail: "uses pull_request_target",
+    },
+    {
+      file: ".github/workflows/flow-map.yml",
+      kind: "workflow-pull-request-target",
+      detail: "uses pull_request_target",
+    },
+    {
+      file: ".github/workflows/flow-map.yml",
+      kind: "workflow-event-in-run",
+      detail: "interpolates ${{ github.event.comment.body }} inside run:",
+    },
+  ]);
+});
+
+test("Given a standard npm package-lock.json with funding.url and homepage pointing to GitHub, When pr create runs, Then only non-registry resolved entries emit git-or-url-source", async () => {
+  const lock = JSON.stringify(
+    {
+      name: "acme",
+      lockfileVersion: 3,
+      packages: {
+        "node_modules/pkg": {
+          version: "1.0.0",
+          resolved: "https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz",
+          funding: { type: "github", url: "https://github.com/sponsors/acme" },
+          homepage: "https://github.com/acme/pkg",
+          bugs: { url: "https://github.com/acme/pkg/issues" },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const { repo } = setup({
+    branchFiles: { "package-lock.json": `${lock}\n` },
+  });
+  const res = await run(
+    ["pr", "create", "--base", "main", "--title", "chore: lock", "--body", "Why: y", "--json"],
+    repo.cwd,
+  );
+  expect(res.code, res.stderr).toBe(0);
+  const signals = JSON.parse(res.stdout).data.securitySignals;
+  expect(signals.lockfiles).toEqual(["package-lock.json"]);
+  expect(signals.dependencies).toEqual([]);
+});
+
+test("Given two different multi-line PEM private keys at the same path and line, When the first is allowlisted on base, Then the second still refuses because its fingerprint hashes the key material", async () => {
+  const header = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+  const footer = ["-----END", "PRIVATE KEY-----"].join(" ");
+  const keyA = `${header}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n${footer}`;
+  const keyB = `${header}\nMIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSi\n${footer}`;
+  const fpA = fingerprint(
+    "private-key",
+    "src/key.pem",
+    `${header}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj`,
+  );
+
+  const { repo } = setup({
+    baseFiles: {
+      ".workit/security-allow": `${fpA} approved synthetic key A\n`,
+    },
+    branchFiles: {
+      "src/key.pem": `${keyB}\n`,
+    },
+  });
+  const res = await run(
+    ["pr", "create", "--base", "main", "--title", "feat: key", "--body", "Why: y", "--json"],
+    repo.cwd,
+  );
+  expect(res.code).toBe(3);
+  const payload = JSON.parse(res.stdout);
+  expect(payload.error).toContain("secret_in_diff");
+  expect(payload.data.hits[0].fingerprint).not.toBe(fpA);
+  expect(keyA).not.toBe(keyB);
+});

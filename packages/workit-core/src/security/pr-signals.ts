@@ -114,9 +114,11 @@ function scanLockfile(
     beforeText === null
       ? afterLines.map((_, idx) => idx + 1)
       : changedLines(beforeText.split("\n"), afterLines).added;
+  const packageLock = path.posix.basename(file) === "package-lock.json";
   const seen = new Set<string>();
   for (const lineNumber of addedIndices) {
     const line = afterLines[lineNumber - 1] ?? "";
+    if (packageLock && !/^\s*"resolved"\s*:/u.test(line)) continue;
     for (const match of line.matchAll(LOCKFILE_NON_REGISTRY_SOURCE)) {
       const source = match[0];
       if (seen.has(source)) continue;
@@ -192,11 +194,11 @@ function eventExprsInRawRuns(text: string): string[] {
       }
       runIndent = null;
     }
-    const runMatch = /^(?:-\s+)?run\s*:\s*(.*)$/u.exec(trimmed);
+    const runMatch = /^((?:-\s+)?)run\s*:\s*(.*)$/u.exec(trimmed);
     if (!runMatch) continue;
-    const rest = runMatch[1].trim();
+    const rest = runMatch[2].trim();
     if (/^[|>][+-]?\d*\s*(?:#.*)?$/u.test(rest)) {
-      runIndent = indent;
+      runIndent = indent + runMatch[1].length;
     } else {
       for (const match of rest.matchAll(EVENT_EXPR)) {
         if (match[1]) found.add(match[1]);
@@ -206,11 +208,22 @@ function eventExprsInRawRuns(text: string): string[] {
   return [...found];
 }
 
+function hasRawPullRequestTarget(text: string): boolean {
+  const withoutComments = text
+    .split("\n")
+    .map((line) => line.replace(/^\s*#.*$/u, "").replace(/\s+#.*$/u, ""))
+    .join("\n");
+  return (
+    /^\s*(?:on\s*:\s*|-\s*)?pull_request_target(?:\s*:|\s*$)/mu.test(withoutComments) ||
+    /^\s*(?:on\s*:\s*)?(?:\[[^\]]*\bpull_request_target\b[^\]]*\]|\{[^}]*\bpull_request_target\b[^}]*\})/mu.test(
+      withoutComments,
+    )
+  );
+}
+
 function scanWorkflow(file: string, afterText: string, out: WorkflowSignal[]): void {
   const parsed = parseWorkflowYaml(afterText);
-  const triggerTarget = parsed
-    ? hasPullRequestTarget(parsed)
-    : /^\s*(?:on\s*:\s*|-\s*)?pull_request_target(?:\s*:|\s*$|\s+#)/mu.test(afterText);
+  const triggerTarget = parsed ? hasPullRequestTarget(parsed) : hasRawPullRequestTarget(afterText);
   if (triggerTarget) {
     out.push({
       file,

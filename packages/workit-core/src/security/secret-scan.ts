@@ -162,7 +162,7 @@ function scanEntries(
         }
       }
       if (!touched) continue;
-      const lineText = afterLines[match.line - 1] ?? "";
+      const lineText = afterLines.slice(match.line - 1, match.endLine).join("\n");
       const fingerprint = fingerprintOf(match.rule, rel, lineText);
       if (allowlist.has(fingerprint)) {
         suppressed += 1;

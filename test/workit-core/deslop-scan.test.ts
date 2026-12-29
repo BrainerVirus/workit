@@ -78,6 +78,26 @@ test("Given a marker and a console.log, When scanned, Then they are marker and d
   ]);
 });
 
+test("Given backticked or quoted marker words in prose comments vs real line-start markers, When scanned, Then prose mentions do not fire as marker while real markers still do", () => {
+  const source = [
+    "// Blocks only on added markers (`TODO`, `FIXME`, `XXX`, `HACK`, `TBD`).",
+    "// Ignores \"TODO\" and 'FIXME' when mentioned in documentation.",
+    "export const a = 1;",
+    "// TODO(alice): split this parser",
+    "export const b = 2;",
+    "// FIXME fix the edge case",
+    "export const c = 3;",
+    "// XXX",
+    "export const ok = true;",
+  ].join("\n");
+  expect(classes("src/pr-gate.ts", source)).toEqual([
+    [1, "narration", "restates or narrates the code"],
+    [4, "marker", "TODO"],
+    [6, "marker", "FIXME"],
+    [8, "marker", "XXX"],
+  ]);
+});
+
 test("Given comment-like text inside strings, template literals and regex literals, When scanned, Then nothing is reported", () => {
   const source = [
     'const url = "http://example.com/a//b";',

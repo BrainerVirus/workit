@@ -1342,7 +1342,9 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
       ? `deslop: skipped (--no-deslop): ${skipDeslop}`
       : deslopScan.status === "blocked"
         ? `deslop: blocked (${deslopScan.blockers.length} finding(s) in ${deslopScan.files} file(s))`
-        : `deslop: clean (${deslopScan.counts.narration} narration in ${deslopScan.files} file(s))`;
+        : deslopScan.status === "unavailable"
+          ? "deslop: unavailable (base fork point unknown)"
+          : `deslop: clean (${deslopScan.counts.narration} narration in ${deslopScan.files} file(s))`;
   appendObserved(io.cwd, {
     type: "deslop.result",
     actor,
