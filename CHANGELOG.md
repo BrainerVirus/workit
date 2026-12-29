@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Narrowed `ledger-guard` to literal `.git/workit` paths (allowing `rm`/`mv` on temp dirs and unresolved variables like `$TMP`/`$T` while still blocking `.git/workit`) and stopped `heavy_command` from false-firing on `workit ledger` prose arguments
 - Trimmed `<workit-contract>` session bootstrap by ~35% (dropping the redundant skill-routing table, zsh/echo trivia and feedback line while keeping all safety, grant, verification and autonomy invariants), deduplicated Antigravity's T3 Code orchestration rules between `rules/AGENTS.md` and `SessionStart`, narrowed Codex's `PreToolUse` hook matcher from `*` to mutating tools (`Bash|unified-exec|apply_patch|Edit|Write`), and gated/lazy-loaded `ytrack-guard` so non-YouTrack workspaces pay zero overhead (#1366)
+- Code-split the `@workit-dev/cli` bundle (`dist/index.js` + lazy `dist/chunk-*.js` verb chunks) and deferred heavy `agent-stamp`, `host-session`, and `config` imports in `main.ts`, shrinking `dist/index.js` from 7.4 MB to 20.6 KB (127.8 KB eager startup graph with zero `zod`/`ink` on cold start) and speeding up `workit --version` by ~3.5x (#1254)
 
 ### Removed
 
