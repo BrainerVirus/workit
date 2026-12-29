@@ -762,7 +762,182 @@ test("Given a helper that ended by itself a minute ago, Then it is not in Now, a
   expect([done.running, done.trouble]).toEqual([[], []]);
   expect(nowOf(done)).toBe("");
   expect(done.open.map(({ branch: of, worktree }) => [of, worktree])).toEqual([[branch, dir]]);
+  expect(person(look(true))).not.toContain("Not landed");
+  expect(person(done)).toContain("Running    nothing\nNot landed\n  fix/sail");
+  expect(person(done)).not.toContain("fix/sail ·");
+  expect(recapLines(done, "full").join("\n")).toContain(
+    `not landed yet, as far as Workit saw:\n  ${branch} "sail" in ${dir}`,
+  );
   expect(recapLines(done, "compacted").join("\n")).toContain(`${branch} "sail" in ${dir}`);
+});
+
+test("Given finished branches with commits or an open PR, When catch-up renders for person and agent, Then each shows under Not landed capped with overflow, and empty worktrees or trunk commits do not", () => {
+  const dirsMade = Array.from({ length: 11 }, () =>
+    mkdtempSync(path.join(os.tmpdir(), "wk-unlanded-")),
+  );
+  dirs.push(...dirsMade);
+  const rows: Row[] = [
+    ...dirsMade.flatMap((dir, at): Row[] => {
+      const branch = `feat/slice-${at + 1}`;
+      return [
+        {
+          type: "fanout.worktree.created",
+          ago: (20 - at) * MINUTE,
+          branch,
+          slice: branch,
+          path: dir,
+        },
+        {
+          type: "commit.recorded",
+          ago: (19 - at) * MINUTE,
+          branch,
+          subject: `feat: slice ${at + 1}`,
+          session: `${LEAD}:ses_${at + 1}`,
+        },
+      ];
+    }),
+    // An open PR (checks pending, not ready to merge) shows its PR number.
+    {
+      type: "pr.created",
+      ago: 2 * MINUTE,
+      pr: 42,
+      branch: "feat/slice-11",
+      title: "feat: final slice",
+      session: `${LEAD}:ses_11`,
+    },
+    {
+      type: "pr.status",
+      ago: MINUTE,
+      pr: 42,
+      branch: "feat/slice-11",
+      state: "open",
+      checks: "pending",
+      session: `${LEAD}:ses_11`,
+    },
+    // An empty worktree with no commits and no PR does not show in Not landed.
+    {
+      type: "fanout.worktree.created",
+      ago: 2 * HOUR,
+      branch: "feat/empty-wt",
+      slice: "empty-wt",
+      path: dirsMade[0],
+    },
+    // A commit on trunk never shows in Not landed.
+    { type: "commit.recorded", ago: 3 * MINUTE, branch: "main", subject: "chore: release" },
+  ];
+  const place = repo(rows);
+  for (let at = 1; at <= 10; at += 1)
+    spawnSync("git", ["-C", place.root, "branch", `feat/slice-${at}`], { timeout: 30_000 });
+  spawnSync("git", ["-C", place.root, "branch", "feat/empty-wt"], { timeout: 30_000 });
+  for (let at = 1; at <= 11; at += 1) {
+    stampActivity(place.env, { session: LEAD, agent: `ses_${at}`, busy: false, pid: process.pid });
+    stampedAt(place.env, `ses_${at}`, NOW - MINUTE);
+  }
+  const state = stateOf(place);
+  expect(state.running).toEqual([]);
+  const text = person(state);
+  expect(text).toContain(
+    "Not landed\n  feat/slice-11 (#42)\n  feat/slice-10\n  feat/slice-9\n  feat/slice-8\n  7 more",
+  );
+  expect(text).not.toContain("feat/empty-wt");
+  expect(text).not.toContain("main");
+  fits(text);
+  expect(person(state, undefined, "es")).toContain(
+    "Sin integrar\n  feat/slice-11 (#42)\n  feat/slice-10\n  feat/slice-9\n  feat/slice-8\n  7 más",
+  );
+  expect(person(state, undefined, "pt")).toContain(
+    "Sem integrar\n  feat/slice-11 (#42)\n  feat/slice-10\n  feat/slice-9\n  feat/slice-8\n  mais 7",
+  );
+  const recap = recapLines(state, "full").join("\n");
+  expect(recap).toContain("not landed yet, as far as Workit saw:");
+  expect(recap).toContain('  feat/slice-11 "final slice" #42 checks pending');
+  expect(recap).toContain("  … 2 more");
+  expect(recap).not.toContain("feat/empty-wt");
+});
+
+test("Given a branch with recent commits, When it is merged, closed, released, or deleted in git, Then its Not landed line is gone; old branches with no recent work have no line", () => {
+  const git = (root: string, ...args: string[]) =>
+    spawnSync(
+      "git",
+      ["-C", root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+  const withBranches = (rows: readonly Row[], branches: readonly string[]) => {
+    const place = repo(rows);
+    git(place.root, "commit", "-q", "--allow-empty", "-m", "base");
+    for (const branch of branches) git(place.root, "branch", branch);
+    return place;
+  };
+
+  // Direct commit on a real branch (no worktree, no PR) plus untouched old git branches.
+  const direct = withBranches(
+    [
+      seen(2 * HOUR),
+      { type: "commit.recorded", ago: 15 * 24 * HOUR, branch: "feat/stale-old", subject: "old" },
+      { type: "commit.recorded", ago: 10 * MINUTE, branch: "feat/direct", subject: "feat: direct" },
+    ],
+    ["feat/direct", "feat/stale-old", "old/untouched-1", "old/untouched-2"],
+  );
+  const beforeDelete = stateOf(direct);
+  expect(person(beforeDelete)).toContain("Not landed\n  feat/direct");
+  expect(recapLines(beforeDelete, "full").join("\n")).toContain('  feat/direct "direct"');
+  for (const old of ["feat/stale-old", "old/untouched-1", "old/untouched-2"]) {
+    expect(person(beforeDelete), old).not.toContain(old);
+    expect(recapLines(beforeDelete, "full").join("\n"), old).not.toContain(old);
+  }
+
+  // Deleting the local git branch removes the line at once.
+  git(direct.root, "branch", "-D", "feat/direct");
+  const afterDelete = stateOf(direct);
+  expect(afterDelete.open).toEqual([]);
+  expect(person(afterDelete)).not.toContain("Not landed");
+  expect(recapLines(afterDelete, "full").join("\n")).not.toContain("not landed yet");
+
+  // Merging, closing (even without branch on the closing row), or releasing removes the line.
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-gone-"));
+  dirs.push(dir);
+  const baseRows: Row[] = [
+    { type: "fanout.worktree.created", ago: 40 * MINUTE, branch: "feat/a", slice: "a", path: dir },
+    { type: "commit.recorded", ago: 35 * MINUTE, branch: "feat/a", subject: "feat: a" },
+    { type: "pr.created", ago: 30 * MINUTE, pr: 9, branch: "feat/a", title: "feat: a" },
+  ];
+  for (const [label, endRow] of [
+    ["merged", { ...merge(5 * MINUTE, 9, "feat: a"), branch: "feat/a" }],
+    [
+      "closed with branch",
+      { type: "pr.status", ago: 5 * MINUTE, pr: 9, branch: "feat/a", state: "closed" },
+    ],
+    [
+      "closed without branch",
+      { type: "pr.status", ago: 5 * MINUTE, pr: 9, branch: null, state: "closed" },
+    ],
+    ["released", { type: "fanout.worktree.released", ago: 5 * MINUTE, branch: "feat/a" }],
+    ["cleaned up", { type: "cleanup.removed", ago: 5 * MINUTE, branch: "feat/a" }],
+  ] as const) {
+    const ended = withBranches([...baseRows, endRow], ["feat/a"]);
+    const state = stateOf(ended);
+    expect(state.open, label).toEqual([]);
+    expect(person(state), label).not.toContain("Not landed");
+    expect(recapLines(state, "full").join("\n"), label).not.toContain("not landed yet");
+  }
+
+  // Worktree branch without PR disappears once the branch is deleted in git, even if dir still exists.
+  const wtOnly = withBranches(
+    [
+      {
+        type: "fanout.worktree.created",
+        ago: 2 * HOUR,
+        branch: "feat/wt-del",
+        slice: "wt-del",
+        path: dir,
+      },
+      { type: "commit.recorded", ago: 90 * MINUTE, branch: "feat/wt-del", subject: "feat: wt" },
+    ],
+    ["feat/wt-del"],
+  );
+  expect(person(stateOf(wtOnly))).toContain("Not landed\n  feat/wt-del");
+  git(wtOnly.root, "branch", "-D", "feat/wt-del");
+  expect(person(stateOf(wtOnly))).not.toContain("Not landed");
 });
 
 test("Given a helper's piece with a check that runs, Then the person reads one line for it, the one that says what runs; the agent has all", () => {

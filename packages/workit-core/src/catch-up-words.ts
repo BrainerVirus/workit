@@ -25,6 +25,7 @@ const en = {
   },
   /** What came since the person left, on every surface with the same count (`newsOf`). */
   news: "What’s new",
+  notLanded: "Not landed",
   decided: "Decided for you",
   undo: (command: string) => `undo: ${command}`,
   blocks: (piece: string) => `blocks ${piece}`,
@@ -112,6 +113,7 @@ const es: Words = {
     noted: "Anotado",
   },
   news: "Novedades",
+  notLanded: "Sin integrar",
   decided: "Resuelto en tu ausencia",
   undo: (command) => `deshacer: ${command}`,
   blocks: (piece) => `frena ${piece}`,
@@ -200,6 +202,7 @@ const pt: Words = {
     noted: "Anotado",
   },
   news: "Novidades",
+  notLanded: "Sem integrar",
   decided: "Resolvido na sua ausência",
   undo: (command) => `desfazer: ${command}`,
   blocks: (piece) => `trava ${piece}`,

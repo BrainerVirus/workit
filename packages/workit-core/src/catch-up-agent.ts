@@ -293,6 +293,13 @@ const sections = (
   // After a compaction the pieces are in "not landed yet".
   const running = () =>
     use === "compacted" ? state.running.filter(({ kind }) => kind !== "work") : state.running;
+  const open = () => {
+    if (use === "compacted") return state.open;
+    const busy = new Set(state.running.flatMap(({ branch }) => (branch ? [branch] : [])));
+    return state.open.filter(
+      ({ branch, pr, commits }) => !busy.has(branch) && (pr !== null || commits > 0),
+    );
+  };
   const doneTitle = (): string => {
     if (use !== "full" || !done.merged.length) return "done";
     const fresh = done.merged.filter(({ isNew }) => isNew).length;
@@ -367,7 +374,7 @@ const sections = (
       () => [
         ...guarded(
           () =>
-            state.open.map(
+            open().map(
               ({ branch, title, pr, checks, worktree }) =>
                 `${branch}${title === branch ? "" : ` "${cut(title)}"`}${pr === null ? "" : ` #${pr}${checks ? ` checks ${checks}` : ""}`}${worktree ? ` in ${worktree}` : ""}`,
             ),
@@ -385,7 +392,7 @@ const sections = (
           LEFT_OUT,
         ),
       ],
-      ["compacted"],
+      ["full", "compacted"],
     ),
     section("rules", "rules", () => state.rules.map((rule) => cut(rule.text)), [
       "full",
