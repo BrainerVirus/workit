@@ -573,3 +573,37 @@ test("given a judge passed the tip, when another judge passes the older commit, 
   expect(merged.code, merged.stdout).toBe(0);
   expect(merges(runner.calls)).toHaveLength(1);
 });
+
+test("Given red CI on the PR head, When pr status and ledger verdict run, Then pr status reports ci_red and verified is refused (#1261)", async () => {
+  const { repo, head } = setup(RISKY, {}, "github/pr-failing-thread.json");
+  const json = await run(["pr", "status", "--log-lines", "0", "--json"], repo.cwd);
+  expect(json.code, json.stderr + json.stdout).toBe(0);
+  expect(json.json().data.verdict.reviewPlan).toMatchObject({
+    tier: "hard",
+    refuse: "ci_red",
+  });
+  const human = await run(["pr", "status", "--log-lines", "0"], repo.cwd);
+  expect(human.code, human.stderr).toBe(0);
+  expect(human.stdout).toContain("review: refused (ci_red):");
+
+  // Recording verified or tests-verified on that red-CI head is refused with ci_red.
+  const refused = await verdictAs(repo, "judge-1", "verified", "--head", head);
+  expect(refused.code).toBe(3);
+  expect(refused.json().error).toContain("ci_red");
+});
+
+test("Given two failed verdicts on a branch, When pr status runs, Then pr status reports rounds_exhausted (#1261)", async () => {
+  const { repo } = setup(RISKY);
+  expect((await verdictAs(repo, "judge-1", "failed")).code).toBe(0);
+  nextCommit(repo, "src/hooks/guard.ts", "export const guard = false;\n");
+  expect((await verdictAs(repo, "judge-2", "failed")).code).toBe(0);
+  const json = await run(["pr", "status", "--json"], repo.cwd);
+  expect(json.code, json.stderr + json.stdout).toBe(0);
+  expect(json.json().data.verdict.reviewPlan).toMatchObject({
+    tier: "hard",
+    failedRounds: 2,
+    refuse: "rounds_exhausted",
+  });
+  const human = await run(["pr", "status"], repo.cwd);
+  expect(human.stdout).toContain("review: refused (rounds_exhausted):");
+});

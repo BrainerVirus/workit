@@ -229,13 +229,17 @@ const eventLines = (events: EventStats | null): string[] => {
 };
 
 const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): string[] => {
-  const { handoffs, hookDenials, tokens, checks } = data;
+  const { handoffs, hookDenials, tokens, checks, verdicts } = data;
   const { coverage } = tokens;
   const denialLine = (name: string, side: Stats["hookDenials"]["lead"]) =>
     `${name} ${count(side.per1k)} (${count(side.denials)} in ${count(side.toolCalls)} calls, n ${side.n})`;
   const refusals = data.refusalRate.map(
     (model) =>
       `${model.model} ${model.rate === null ? "-" : `${(model.rate * 100).toFixed(1)}%`} (${model.refusals}/${model.workitCalls}, n ${model.n})`,
+  );
+  const verdictTiers = verdicts.byTier.map(
+    (entry) =>
+      `${entry.tier} ${entry.failed}/${entry.total} failed${entry.blocked ? ` (${entry.blocked} blocked)` : ""}`,
   );
   const ocSince = handoffs.byHost.opencode.since;
   const handoffScope = ocSince
@@ -258,6 +262,7 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
     `tokens by model (weighted): ${tokens.byModel.map((model) => `${model.model} ${percent(model.share)}`).join(", ") || "-"}; subagents ${percent(tokens.subagentShare)}`,
     `check duration: p50 ${seconds(checks.p50Ms)}, p95 ${seconds(checks.p95Ms)} (n ${checks.n})`,
     `check time: ${count(checks.hours)} h (${checks.byName.map((check) => `${check.name} ${count(check.hours)} h`).join(", ") || "none"}); ${percent(checks.repeatGreenShare)} re-ran a tree+argv that had passed`,
+    `verdict failures by tier: ${verdictTiers.join(", ") || "none"} (n ${verdicts.total})`,
     ...eventLines(data.workit),
     `took ${data.elapsedMs} ms`,
   ];

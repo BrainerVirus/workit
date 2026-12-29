@@ -4,7 +4,14 @@
 // reader sees the denominator. Numbers only; no price table.
 import type { SessionSummary } from "../store/index-db/sync";
 import type { RecordedHandoffs } from "./events";
-import { cloneResolver, scanLedger, siblingClones, type CheckRun, type Clone } from "./ledgers";
+import {
+  cloneResolver,
+  scanLedger,
+  siblingClones,
+  type CheckRun,
+  type Clone,
+  type VerdictStat,
+} from "./ledgers";
 
 /** [sinceMs, untilMs) in epoch ms. */
 export type StatsWindow = { sinceMs: number; untilMs: number };
@@ -159,6 +166,50 @@ const checkHours = (runs: readonly CheckRun[], repeatMs: number) => {
   };
 };
 
+type TierVerdictStats = {
+  tier: string;
+  total: number;
+  failed: number;
+  blocked: number;
+  failRate: number | null;
+};
+
+const TIER_ORDER = ["light", "standard", "hard", "none", "untagged"] as const;
+
+/** Independent verdict failures grouped by judge tier (#1261). */
+const verdictsByTier = (verdicts: readonly VerdictStat[]) => {
+  const independent = verdicts.filter((verdict) => !verdict.self);
+  const byTier = new Map<string, { total: number; failed: number; blocked: number }>();
+  let failed = 0;
+  let blocked = 0;
+  for (const verdict of independent) {
+    const entry = byTier.get(verdict.tier) ?? { total: 0, failed: 0, blocked: 0 };
+    entry.total += 1;
+    if (verdict.result === "failed") {
+      entry.failed += 1;
+      failed += 1;
+    } else if (verdict.result === "blocked") {
+      entry.blocked += 1;
+      blocked += 1;
+    }
+    byTier.set(verdict.tier, entry);
+  }
+  const rank = (tier: string): number => {
+    const index = (TIER_ORDER as readonly string[]).indexOf(tier);
+    return index < 0 ? TIER_ORDER.length : index;
+  };
+  const entries: TierVerdictStats[] = [...byTier.entries()]
+    .toSorted(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([tier, entry]) => ({
+      tier,
+      total: entry.total,
+      failed: entry.failed,
+      blocked: entry.blocked,
+      failRate: ratio(entry.failed, entry.total, 1, 3),
+    }));
+  return { total: independent.length, failed, blocked, byTier: entries };
+};
+
 type RepoTotals = { repo: string; sessions: number; weighted: number; raw: number; prs: number };
 
 /**
@@ -204,6 +255,7 @@ const perMergedPr = (
     }
   }
   const runs: CheckRun[] = [];
+  const verdicts: VerdictStat[] = [];
   let repeatMs = 0;
   // Two clones of one repo may both record a merge: its commit counts once.
   const mergeShas = new Set<string>();
@@ -221,6 +273,7 @@ const perMergedPr = (
     totals.prs = newMerges(found.merged);
     repeatMs += repeatedMs(found.checks);
     runs.push(...found.checks);
+    verdicts.push(...found.verdicts);
   }
   let siblingPrs = 0;
   for (const clone of siblingClones(repos.keys(), resolve))
@@ -259,6 +312,7 @@ const perMergedPr = (
       n: sorted.length,
       ...checkHours(runs, repeatMs),
     },
+    verdicts: verdictsByTier(verdicts),
   };
 };
 
@@ -298,7 +352,7 @@ export const computeStats = (
   const opencodeLeads = Math.max(indexedOpencodeLeads, recorded?.opencodeSessions ?? 0);
   const handoffs = claudeHandoffs + opencodeHandoffs;
   const handoffSessions = claudeLeads.length + opencodeLeads;
-  const { tokens, checks } = perMergedPr(inWindow, window, (session) =>
+  const { tokens, checks, verdicts } = perMergedPr(inWindow, window, (session) =>
     session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
   );
   return {
@@ -330,6 +384,7 @@ export const computeStats = (
     refusalRate: refusalsByModel(inWindow),
     tokens: { ...tokens, ...tokenSplit(inWindow) },
     checks,
+    verdicts,
   };
 };
 

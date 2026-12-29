@@ -57,10 +57,14 @@ export const MODEL_ROLES = [
 export type ModelRole = (typeof MODEL_ROLES)[number];
 export const MODEL_TIERS = ["mundane", "standard", "hard"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
+/** Judge tiers accepted by `models.roles.reviewer` and `models.roles.verifier` (#1261). */
+export const REVIEW_TIERS = ["light", "standard", "hard"] as const;
+export type ReviewTier = (typeof REVIEW_TIERS)[number];
+export type AnyRoleTier = ModelTier | ReviewTier;
 
 export type RoleSelector = {
   role: ModelRole;
-  tier?: ModelTier;
+  tier?: AnyRoleTier;
   /** The prompt's own TIER word when `tier` was mapped from it (`high` read as `hard`). */
   tierWord?: string;
   /** A TIER word that names no tier: no model is chosen for it. */
@@ -116,6 +120,13 @@ const BUILT_IN_CLAUDE_CODE: Record<string, { model: string; effort?: string }> =
   "implementer.hard": { model: "opus" },
   "implementer.standard": { model: "sonnet" },
   "implementer.mundane": { model: "haiku" },
+  // #1261: no smallest-class model judges by default.
+  "verifier.light": { model: "sonnet" },
+  "verifier.standard": { model: "sonnet" },
+  "verifier.hard": { model: "opus" },
+  "reviewer.light": { model: "sonnet" },
+  "reviewer.standard": { model: "sonnet" },
+  "reviewer.hard": { model: "opus" },
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -159,6 +170,34 @@ const forHostList = (value: unknown, host: string | null): Leaf[] => {
 const rolesOf = (models: unknown): Record<string, unknown> | null =>
   isObject(models) && isObject(models.roles) ? models.roles : null;
 
+const JUDGE_ROLES: ReadonlySet<string> = new Set(["verifier", "reviewer"]);
+const REVIEW_TIER_SET: ReadonlySet<string> = new Set(REVIEW_TIERS);
+
+/** Whether a `verifier`/`reviewer` config entry is a tier object (`light`/`standard`/`hard`) rather than a per-host or leaf value. */
+const isJudgeTierObject = (value: unknown): value is Record<string, unknown> =>
+  isObject(value) && !isFlat(value) && Object.keys(value).some((key) => REVIEW_TIER_SET.has(key));
+
+/** Fallback chain for a missing judge tier: next higher tier (`light -> standard -> hard`). */
+const judgeTierChain = (tier: AnyRoleTier | undefined): ReviewTier[] => {
+  if (tier === "hard") return ["hard"];
+  if (tier === "light" || tier === "mundane") return ["light", "standard", "hard"];
+  return ["standard", "hard", "light"];
+};
+
+const forJudgeRole = (
+  configured: unknown,
+  tier: AnyRoleTier | undefined,
+  host: string | null,
+): Leaf[] => {
+  if (!isJudgeTierObject(configured)) return forHostList(configured, host);
+  for (const candidate of judgeTierChain(tier)) {
+    if (!Object.hasOwn(configured, candidate)) continue;
+    const found = forHostList(configured[candidate], host);
+    if (found.length) return found;
+  }
+  return [];
+};
+
 /**
  * The model and effort for a role on a host now (the first of its list whose
  * provider is not exhausted), or null (the host's own default applies). Order: the selected workspace, each enclosing workspace, the
@@ -192,7 +231,9 @@ export const resolveRoleModels = (
         ? tier && isObject(configured) && Object.hasOwn(configured, tier)
           ? forHostList(configured[tier], host)
           : []
-        : forHostList(configured, host);
+        : JUDGE_ROLES.has(role)
+          ? forJudgeRole(configured, tier, host)
+          : forHostList(configured, host);
     if (fromRoles.length)
       return fromRoles.map((one) => ({
         ...one,
@@ -211,7 +252,13 @@ export const resolveRoleModels = (
     }
   }
   if (host && hostFamily(host) === "claude_code") {
-    const builtIn = BUILT_IN_CLAUDE_CODE[tier ? `${role}.${tier}` : role];
+    const key =
+      tier && JUDGE_ROLES.has(role)
+        ? `${role}.${tier === "mundane" ? "light" : tier}`
+        : tier
+          ? `${role}.${tier}`
+          : role;
+    const builtIn = BUILT_IN_CLAUDE_CODE[key] ?? BUILT_IN_CLAUDE_CODE[role];
     if (builtIn)
       return [
         {
@@ -739,6 +786,10 @@ export const roleModelIssues = (cwd: string, dir?: string): string[] => {
             if (!(MODEL_TIERS as readonly string[]).includes(tier))
               issues.push(`${where}.${tier}: unknown tier; ignored`);
             else valueIssues(`${where}.${tier}`, entry, issues);
+      } else if (JUDGE_ROLES.has(role) && isJudgeTierObject(value)) {
+        for (const [tier, entry] of Object.entries(value))
+          if (!REVIEW_TIER_SET.has(tier)) issues.push(`${where}.${tier}: unknown tier; ignored`);
+          else valueIssues(`${where}.${tier}`, entry, issues);
       } else valueIssues(where, value, issues);
     }
   }
@@ -811,6 +862,38 @@ const GENERAL = new Set(["", "general-purpose", "general"]);
  * implementer's tier is its prompt's `TIER: <tier>` line, `standard` without
  * one; an obvious synonym is mapped (`tierWord`), any other word is `unknownTier`.
  */
+const JUDGE_TIER_NAME = /^[ \t]*TIER:[ \t]*(light|standard|hard)\b/imu;
+const JUDGE_TIER_WORDS: Record<string, ReviewTier> = {
+  light: "light",
+  mundane: "light",
+  low: "light",
+  trivial: "light",
+  minor: "light",
+  simple: "light",
+  easy: "light",
+  standard: "standard",
+  normal: "standard",
+  medium: "standard",
+  med: "standard",
+  moderate: "standard",
+  default: "standard",
+  hard: "hard",
+  high: "hard",
+  critical: "hard",
+  major: "hard",
+  complex: "hard",
+  difficult: "hard",
+};
+/** The judge tier of a prompt when a recognized TIER: line is present; empty otherwise. */
+const judgeTierOf = (text: string): Pick<RoleSelector, "tier" | "tierWord"> => {
+  const named = JUDGE_TIER_NAME.exec(text)?.[1].toLowerCase();
+  if (named) return { tier: named as ReviewTier };
+  const words = tierWords(text);
+  if (!words.length) return {};
+  const mapped = words.find((word) => Object.hasOwn(JUDGE_TIER_WORDS, word));
+  return mapped ? { tier: JUDGE_TIER_WORDS[mapped], tierWord: mapped } : {};
+};
+
 export const roleForAgentType = (agentType: unknown, prompt?: unknown): RoleSelector | null => {
   const type = typeof agentType === "string" ? agentType.trim() : agentType == null ? "" : null;
   if (type === null || type === "fork") return null;
@@ -819,6 +902,7 @@ export const roleForAgentType = (agentType: unknown, prompt?: unknown): RoleSele
   const role = AGENT_ROLE.exec(type)?.[1] ?? ROLE_LINE.exec(text)?.[1] ?? general;
   if (!role) return null;
   const lower = role.toLowerCase() as ModelRole;
-  if (lower !== "implementer") return { role: lower };
-  return { role: lower, ...tierOf(text) };
+  if (lower === "implementer") return { role: lower, ...tierOf(text) };
+  if (JUDGE_ROLES.has(lower)) return { role: lower, ...judgeTierOf(text) };
+  return { role: lower };
 };

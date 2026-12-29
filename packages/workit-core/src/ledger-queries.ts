@@ -162,6 +162,27 @@ export const storeRows = (
 export const voidRows = (cwd: string): LedgerResult<ReadRow[]> =>
   rowsOf(select(cwd, ofTypes("verdict.voided")));
 
+/** Rows needed to compute branch review rounds, escalations and decider resets (#1261). */
+const REVIEW_HISTORY_TYPES: ReadonlySet<string> = new Set([
+  "verdict",
+  "verdict.voided",
+  "decision",
+  "ruling",
+  "pr.merged",
+]);
+
+/** Chained history rows for review round counting and recheck planning (#1261). */
+export const reviewHistoryRows = (cwd: string): LedgerResult<ReadRow[]> =>
+  rowsOf(
+    select(
+      cwd,
+      where(
+        (place) => REVIEW_HISTORY_TYPES.has(place.type) || place.chain.integrity === "unverified",
+      ),
+      true,
+    ),
+  );
+
 // ---------------------------------------------------------------------------
 // one row
 

@@ -21,6 +21,7 @@ import {
   sessionModel,
 } from "@workit-dev/core/src/core/role-models";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
+import { judgeSpawnGuard } from "@workit-dev/core/src/hooks/agent-model";
 import { modelKey } from "@workit-dev/core/src/hooks/model-switch";
 import { exhaustionFor, firstSighting } from "@workit-dev/core/src/core/model-fallback";
 import {
@@ -51,8 +52,15 @@ export const refuseUnknownTier = (root: string, input: unknown): void => {
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   const fields = input as Record<string, unknown>;
   if (fields.sessionID !== undefined) return;
-  const selector = roleForAgentType(fields.agent, fields.prompt);
-  if (!selector?.unknownTier) return;
+  const rawSelector = roleForAgentType(fields.agent, fields.prompt);
+  if (!rawSelector) return;
+  const guarded = judgeSpawnGuard(root, rawSelector, "opencode");
+  if ("refusal" in guarded) {
+    spoolDenial("opencode", guarded.refusal);
+    throw new Error(guarded.refusal);
+  }
+  const selector = guarded.selector;
+  if (!selector.unknownTier) return;
   const { refusal } = chooseSpawnModel(
     root,
     selector,
@@ -75,8 +83,14 @@ export const applySpawnModel = (
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
   const fields = input as Record<string, unknown>;
   if (fields.sessionID !== undefined) return;
-  const selector = roleForAgentType(fields.agent, fields.prompt);
-  if (!selector) return;
+  const rawSelector = roleForAgentType(fields.agent, fields.prompt);
+  if (!rawSelector) return;
+  const guarded = judgeSpawnGuard(root, rawSelector, "opencode");
+  if ("refusal" in guarded) {
+    spoolDenial("opencode", guarded.refusal);
+    throw new Error(guarded.refusal);
+  }
+  const selector = guarded.selector;
   const choice = chooseSpawnModel(
     root,
     selector,

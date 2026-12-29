@@ -76,12 +76,10 @@ export const LANE_THRESHOLDS = {
 } as const;
 
 /**
- * Path tokens that mark a risk path: merge and release gates, hooks, auth,
- * secrets, migrations, CI. A token matches a whole directory name or a
- * `-`/`_`/`.`-separated part of one (`auth`, `oauth-client`, `pre_commit`).
- * Tests and docs never match a token.
+ * Security/infrastructure path tokens that mark a risk path everywhere,
+ * including UI component files and custom React hooks (#1261).
  */
-export const RISK_TOKENS: ReadonlySet<string> = new Set([
+const SECURITY_RISK_TOKENS: ReadonlySet<string> = new Set([
   "auth",
   "authn",
   "authz",
@@ -92,21 +90,49 @@ export const RISK_TOKENS: ReadonlySet<string> = new Set([
   "secret",
   "secrets",
   "crypto",
+  "husky",
+  "lefthook",
+  "migration",
+  "migrations",
+  "migrate",
+  "workflows",
+]);
+
+/**
+ * Workflow/gate path tokens that mark a risk path in backend/non-UI code,
+ * but do not by themselves escalate UI components or custom React `use*` hooks.
+ */
+const SOFT_RISK_TOKENS: ReadonlySet<string> = new Set([
   "gate",
   "gates",
   "policy",
   "policies",
   "hook",
   "hooks",
-  "husky",
-  "lefthook",
   "release",
   "releases",
-  "migration",
-  "migrations",
-  "migrate",
-  "workflows",
 ]);
+
+/**
+ * Path tokens that mark a risk path: merge and release gates, hooks, auth,
+ * secrets, migrations, CI. A token matches a whole directory name or a
+ * `-`/`_`/`.`-separated part of one (`auth`, `oauth-client`, `pre_commit`).
+ * Tests and docs never match a token.
+ */
+export const RISK_TOKENS: ReadonlySet<string> = new Set([
+  ...SECURITY_RISK_TOKENS,
+  ...SOFT_RISK_TOKENS,
+]);
+
+/** UI component files, UI page folders, and custom React `use*` hooks (#1261). */
+const UI_COMPONENT_EXT = /\.(?:tsx|jsx|vue|svelte)$/iu;
+const UI_COMPONENT_DIR = /(?:^|\/)(?:components|pages|views|screens|layouts)\//iu;
+const REACT_HOOK_NAME = /^use(?:[A-Z]|[-_][a-zA-Z]).*\.[cm]?[jt]sx?$/u;
+
+const isUiOrReactHookPath = (file: string): boolean =>
+  UI_COMPONENT_EXT.test(file) ||
+  UI_COMPONENT_DIR.test(file) ||
+  REACT_HOOK_NAME.test(basename(file));
 
 /** Exact repo paths (CI definitions, the lane's own inputs) that are risk paths. */
 const RISK_FILES = new Set([
@@ -259,22 +285,27 @@ export function globMatch(pattern: string, file: string): boolean {
 /**
  * A risk path: a configured glob (any file, tests and docs included), a CI
  * definition, a `.gitattributes`, `.workit/risk-paths`, or a path with a
- * risk token (never a test or a doc).
+ * risk token (never a test or a doc). UI component files and custom React
+ * `use*` hooks only match security/infrastructure tokens (`auth`, `security`,
+ * `secret`, `crypto`, `permission`, etc.), not `hooks`, `release` or `policy`
+ * (#1261).
  */
 export function isRiskPath(file: string, extra: readonly string[] = []): boolean {
   if (extra.some((pattern) => globMatch(pattern, file))) return true;
   if (RISK_FILES.has(file) || RISK_NAMES.has(basename(file))) return true;
   if (TEST_PATH.test(file) || isDoc(file)) return false;
+  const uiOrHook = isUiOrReactHookPath(file);
+  const allowed = uiOrHook ? SECURITY_RISK_TOKENS : RISK_TOKENS;
   return file
     .split("/")
     .map((segment, index, all) =>
       index === all.length - 1 ? segment.replace(/\.[^.]+$/u, "") : segment,
     )
     .some((segment) =>
-      segment
+      (uiOrHook ? segment.replace(/([a-z\d])([A-Z])/gu, "$1-$2") : segment)
         .toLowerCase()
         .split(/[-_.]/u)
-        .some((token) => RISK_TOKENS.has(token)),
+        .some((token) => allowed.has(token)),
     );
 }
 
@@ -824,4 +855,93 @@ export function laneGate(
       review: "self-reviewed",
     };
   return { need, satisfied: need === "none" && !blocked, verdictId: null, review: "none" };
+}
+
+/** Review judge tiers (#1261): computed from the diff, never lowered by an agent. */
+export const JUDGE_TIERS = ["none", "light", "standard", "hard"] as const;
+export type JudgeTier = (typeof JUDGE_TIERS)[number];
+
+const JUDGE_TIER_RANK: Readonly<Record<JudgeTier, number>> = {
+  none: 0,
+  light: 1,
+  standard: 2,
+  hard: 3,
+};
+
+/** Higher of two judge tiers. */
+export const maxJudgeTier = (left: JudgeTier, right: JudgeTier): JudgeTier =>
+  JUDGE_TIER_RANK[left] >= JUDGE_TIER_RANK[right] ? left : right;
+
+/** One judge tier up (`light -> standard -> hard`, `none -> light`), capped at `hard`. */
+export const escalateJudgeTier = (tier: JudgeTier): JudgeTier =>
+  tier === "none" ? "light" : tier === "light" ? "standard" : "hard";
+
+const HARD_SIGNAL_KINDS: ReadonlySet<string> = new Set(["auth", "crypto"]);
+
+export type JudgeTierInput = {
+  lane: Pick<LaneAssessment, "lane" | "riskFiles" | "signals" | "reasons">;
+  riskTier?: "trivial" | "normal" | "high" | null;
+  /** Tier of the last failed round on the branch: a recheck never drops below it. */
+  failedTier?: JudgeTier | null;
+  /** Tier of a `blocked --escalate` verdict: steps one tier up from it. */
+  escalatedFrom?: JudgeTier | null;
+  /** Lead-requested tier from a `TIER:` line: raises only, never lowers. */
+  leadTier?: JudgeTier | null;
+  /** When true (e.g. verification: independent/self), never return `none`. */
+  requireJudge?: boolean;
+};
+
+/**
+ * Compute the judge tier from the diff assessment (#1261):
+ * - lane `none` or `self` -> `none` (no judge)
+ * - lane `focused` -> `light`
+ * - `full` only because of size -> `standard`
+ * - risk path, security signal, multiple signal kinds or recorded high risk -> `hard`
+ * - recheck after `failed` -> at least the failed round's tier
+ * - `blocked --escalate` -> one tier up (capped at `hard`)
+ * - lead `TIER:` -> raises only, never lowers
+ */
+export function computeJudgeTier(input: JudgeTierInput): JudgeTier {
+  const { lane } = input;
+  let tier: JudgeTier;
+  if (lane.lane === "none" || lane.lane === "self") {
+    tier = input.requireJudge ? "light" : "none";
+  } else if (lane.lane === "focused") {
+    tier = "light";
+  } else {
+    const highJudgment =
+      input.riskTier === "high" ||
+      lane.reasons.some((reason) => reason.includes("records high risk"));
+    const signalKinds = new Set(lane.signals.map((signal) => signal.kind));
+    const securitySignal = lane.signals.some((signal) => HARD_SIGNAL_KINDS.has(signal.kind));
+    const multiSignal = signalKinds.size >= FULL_SIGNAL_KINDS;
+    tier =
+      highJudgment || lane.riskFiles.length > 0 || securitySignal || multiSignal
+        ? "hard"
+        : "standard";
+  }
+  if (input.failedTier && input.failedTier !== "none") tier = maxJudgeTier(tier, input.failedTier);
+  if (input.escalatedFrom) tier = escalateJudgeTier(maxJudgeTier(tier, input.escalatedFrom));
+  if (input.leadTier) tier = maxJudgeTier(tier, input.leadTier);
+  return tier;
+}
+
+/**
+ * Floor under an implementer slice's tier when its scope touches a risk path (#1261):
+ * raises `mundane`/`standard` to `hard`, never lowers.
+ */
+export function implementerTierFloor(
+  scopePaths: readonly string[],
+  requested: "mundane" | "standard" | "hard",
+  riskPaths: readonly string[] = [],
+): "mundane" | "standard" | "hard" {
+  if (requested === "hard") return "hard";
+  const touchesRisk = scopePaths.some((entry) => {
+    const sample = entry
+      .replace(/\/\*\*$/u, "/file.ts")
+      .replace(/\/\*$/u, "/file.ts")
+      .replace(/\*+/gu, "file");
+    return isRiskPath(sample, riskPaths) || isRiskPath(entry, riskPaths);
+  });
+  return touchesRisk ? "hard" : requested;
 }

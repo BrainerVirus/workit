@@ -16,6 +16,7 @@ import {
   ENFORCEMENT_HOSTS,
   MODEL_ROLES,
   MODEL_TIERS,
+  REVIEW_TIERS,
   ROLE_SELECTORS,
   enforceMode,
   fallbackText,
@@ -27,9 +28,9 @@ import {
   roleForAgentType,
   roleModelIssues,
   whenUsedUp,
+  type AnyRoleTier,
   type Enforcement,
   type ModelRole,
-  type ModelTier,
   type WhenUsedUp,
 } from "@workit-dev/core/src/core/role-models";
 import {
@@ -228,8 +229,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (value instanceof Error) return emit(io, fail("invalid_input", value.message));
   if (role && !(MODEL_ROLES as readonly string[]).includes(role as string))
     return emit(io, fail("invalid_input", `unknown role ${role}: ${MODEL_ROLES.join(", ")}`));
-  if (tier && !(MODEL_TIERS as readonly string[]).includes(tier as string))
-    return emit(io, fail("invalid_input", `unknown tier ${tier}: ${MODEL_TIERS.join(", ")}`));
+  const validTiers = [...new Set([...MODEL_TIERS, ...REVIEW_TIERS])];
+  if (tier && !validTiers.includes(tier as AnyRoleTier))
+    return emit(io, fail("invalid_input", `unknown tier ${tier}: ${validTiers.join(", ")}`));
   const days = daysFlag === null ? 7 : Number(daysFlag);
   if (!Number.isFinite(days) || days <= 0)
     return emit(io, fail("invalid_input", "--days needs a positive number"));
@@ -249,7 +251,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   const envHost = actorFromEnv(io.env).host;
   const host = (hostFlag as string | null) ?? (envHost === "cli" ? "claude_code" : envHost);
-  const row = (selector: { role: ModelRole; tier?: ModelTier }): Row => {
+  const row = (selector: { role: ModelRole; tier?: AnyRoleTier }): Row => {
     const chosen = resolveAvailableRoleModel(io.cwd, selector, host);
     if (!chosen) return { model: null, effort: null, source: "none" };
     const fallback = fallbackText(chosen, whenUsedUp(io.cwd));
@@ -266,6 +268,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     );
   const roles: Record<string, Row | Record<string, Row>> = {};
   const enforcement: Record<string, HostEnforcement> = {};
+  const JUDGE_ROLES = new Set(["verifier", "reviewer"]);
   for (const selector of ROLE_SELECTORS) {
     if (role && selector.role !== role) continue;
     if (selector.tier) {
@@ -273,6 +276,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
       const tiers = (roles[selector.role] ??= {}) as Record<string, Row>;
       tiers[selector.tier] = row(selector);
       enforcement[`${selector.role} ${selector.tier}`] = hostsFor(selector);
+    } else if (typeof tier === "string" && JUDGE_ROLES.has(selector.role)) {
+      const tiered = { role: selector.role, tier: tier as AnyRoleTier };
+      const tiers = (roles[selector.role] ??= {}) as Record<string, Row>;
+      tiers[tier] = row(tiered);
+      enforcement[`${selector.role} ${tier}`] = hostsFor(tiered);
     } else {
       roles[selector.role] = row(selector);
       enforcement[selector.role] = hostsFor(selector);

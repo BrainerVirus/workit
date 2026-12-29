@@ -65,6 +65,9 @@ import { resolveStateDir } from "./core/logger";
 import { shellQuote, workitAt } from "./core/person-command";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
+import { JUDGE_TIERS, type JudgeTier } from "./core/policy/lane";
+import { MAX_REVIEW_ROUNDS, reviewHistoryFromRows } from "./core/policy/review-rounds";
+import { recordedCi } from "./core/policy/pr-lane";
 import { isCheckName } from "./check-config";
 // Not ./checks: it reaches SQLite, which no hook loads (this module is on the hooks' path).
 import { CAPTURE_MAX_BYTES, storeCapture, type StoredCapture } from "./core/blob-file";
@@ -94,6 +97,7 @@ import {
   checksForVerdict,
   handoffRows,
   importedRows,
+  reviewHistoryRows,
   rowNamed,
   standingRows,
   storeRows,
@@ -263,6 +267,11 @@ export type VerdictRow = RowCommon & {
   /** Untracked files in the judged worktree when the verdict was recorded (they do not block it). */
   untracked?: string[];
   untrackedCount?: number;
+  /** Review judge tier (`none|light|standard|hard`), model, round and escalation flag (#1261). */
+  tier?: JudgeTier;
+  model?: string;
+  round?: number;
+  escalate?: boolean;
 };
 export type CheckEvidenceItem = {
   name: string;
@@ -3041,6 +3050,13 @@ export function recordVerdict(
     derivedFrom?: string | null;
     /** The tip the judge named (`namedHead`): refused when the branch left it before the write. */
     head?: string;
+    /** Review judge tier (`none|light|standard|hard`), model, round and escalation flag (#1261). */
+    tier?: string;
+    model?: string;
+    round?: number;
+    escalate?: boolean;
+    /** Live forge CI state on the head (`"passing"` overrides an older failing `pr.status` row). */
+    headCi?: string | null;
   },
 ): LedgerResult<VerdictRow> {
   if (!(VERDICT_RESULTS as readonly string[]).includes(input.result))
@@ -3054,6 +3070,14 @@ export function recordVerdict(
   const surface = input.surface ?? null;
   if (surface !== null && !(VERDICT_SURFACES as readonly string[]).includes(surface))
     return err("invalid_input", `--surface must be ${VERDICT_SURFACES.join("|")}`);
+  if (input.tier !== undefined && !(JUDGE_TIERS as readonly string[]).includes(input.tier))
+    return err("invalid_input", `--tier must be ${JUDGE_TIERS.join("|")}`);
+  if (input.escalate === true && input.result !== "blocked")
+    return err(
+      "invalid_input",
+      `--escalate goes with blocked, not ${input.result}`,
+      'workit ledger verdict blocked --escalate --how "<what needs a higher tier>"',
+    );
   const how = required(input.how, "--how");
   if (!how.ok) return how;
   if (gitDirs(context.cwd) === null)
@@ -3152,6 +3176,40 @@ export function recordVerdict(
       derivedFrom: input.derivedFrom,
     });
   if (authored) return authored;
+  let round = input.round;
+  if (!self) {
+    const historyRead = reviewHistoryRows(context.cwd);
+    if (!historyRead.ok) return historyRead;
+    const history = reviewHistoryFromRows(
+      historyRead.value,
+      branchScope(context.cwd, branch),
+      verdictVoids(historyRead.value, { chained: true }),
+    );
+    // #1261: cap failed rounds per branch at MAX_REVIEW_ROUNDS before a decider ruling;
+    // failed and blocked are always accepted.
+    if (PASSING.has(input.result) && history.failedCount >= MAX_REVIEW_ROUNDS)
+      return err(
+        "blocked",
+        `rounds_exhausted: ${branch} already has ${history.failedCount} failed verdicts since the last decider ruling (cap: ${MAX_REVIEW_ROUNDS}); a ${input.result} verdict is refused until a decider rules`,
+        `record a decider ruling (workit ledger decision "<what>" --by decider --why "<why>" --branch ${branch}) before another pass, or record failed/blocked`,
+      );
+    // #1261: refuse verified/tests-verified while CI on the head is red.
+    if (STRONG_RESULTS.has(input.result)) {
+      const ci =
+        input.headCi === "passing"
+          ? "passing"
+          : input.headCi === "failing"
+            ? "failing"
+            : recordedCi(context.cwd, key.head);
+      if (ci === "failing")
+        return err(
+          "blocked",
+          `ci_red: CI is failing on ${key.head.slice(0, 12)}; a ${input.result} verdict cannot be recorded while CI is red`,
+          `fix the failing CI check on ${branch} and wait for green CI (workit pr status), or record failed/blocked`,
+        );
+    }
+    if (round === undefined) round = history.failedCount + 1;
+  }
   const captureFiles = input.captures ?? [];
   if (
     input.result === "verified" &&
@@ -3205,6 +3263,10 @@ export function recordVerdict(
       evidenceRefs: input.evidenceRefs ?? [],
       ...(input.checkEvidence?.length ? { checkEvidence: input.checkEvidence } : {}),
       ...(captures.length ? { captures } : {}),
+      ...(input.tier ? { tier: input.tier as JudgeTier } : {}),
+      ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+      ...(round !== undefined ? { round } : {}),
+      ...(input.escalate === true ? { escalate: true } : {}),
       ...untrackedField(context.cwd),
     },
     { now: context.now },

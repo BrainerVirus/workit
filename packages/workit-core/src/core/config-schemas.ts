@@ -19,7 +19,7 @@ import {
   UPDATES_MODES,
 } from "./config";
 import { IDLE_MODES } from "./procs-idle";
-import { MODEL_ROLES, MODEL_TIERS, WHEN_USED_UP } from "./role-models";
+import { MODEL_ROLES, MODEL_TIERS, REVIEW_TIERS, WHEN_USED_UP } from "./role-models";
 import {
   CHANGELOG_MODES,
   CLEANUP_MODES,
@@ -104,6 +104,8 @@ const perHost = (leaf: JsonSchema): JsonSchema =>
   closed(Object.fromEntries(MODEL_HOST_KEYS.map((host) => [host, leaf])));
 const perTier = (value: JsonSchema): JsonSchema =>
   closed(Object.fromEntries(MODEL_TIERS.map((tier) => [tier, value])));
+const perJudgeTier = (value: JsonSchema): JsonSchema =>
+  closed(Object.fromEntries(REVIEW_TIERS.map((tier) => [tier, value])));
 const ref = (name: string): JsonSchema => ({ $ref: `#/definitions/${name}` });
 
 /** Shared editor fragments, referenced by `$ref` so the schema stays small. */
@@ -153,7 +155,11 @@ const ROLES_EDITOR = closed(
   Object.fromEntries(
     MODEL_ROLES.map((role) => [
       role,
-      role === "implementer" ? perTier(ref("roleModel")) : ref("roleModel"),
+      role === "implementer"
+        ? perTier(ref("roleModel"))
+        : role === "verifier" || role === "reviewer"
+          ? { anyOf: [ref("roleModel"), perJudgeTier(ref("roleModel"))] }
+          : ref("roleModel"),
     ]),
   ),
 );

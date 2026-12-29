@@ -139,7 +139,9 @@ import {
   verdictEvidence,
   type CheckEvidenceDoc,
 } from "@workit-dev/core/src/core/policy/check-evidence";
-import { branchLane } from "@workit-dev/core/src/core/policy/lane";
+import { branchLane, computeJudgeTier, JUDGE_TIERS } from "@workit-dev/core/src/core/policy/lane";
+import { recordedCi } from "@workit-dev/core/src/core/policy/pr-lane";
+import { currentJudgment } from "@workit-dev/core/src/core/policy/current-judgment";
 import { keepDecisions, underKeeps } from "@workit-dev/core/src/core/cleanup";
 import { keepProc, openProcs, unkeepProc } from "@workit-dev/core/src/core/procs";
 import { readProc } from "@workit-dev/core/src/store/threads/procs";
@@ -251,6 +253,9 @@ const OPTIONS = {
   surface: { type: "string" },
   evidence: { type: "string", multiple: true },
   capture: { type: "string", multiple: true },
+  tier: { type: "string" },
+  model: { type: "string" },
+  escalate: { type: "boolean" },
   self: { type: "boolean" },
   set: { type: "string" },
   branch: { type: "string" },
@@ -283,6 +288,9 @@ type Values = {
   surface?: string;
   evidence?: string[];
   capture?: string[];
+  tier?: string;
+  model?: string;
+  escalate?: boolean;
   self?: boolean;
   set?: string;
   branch?: string;
@@ -464,6 +472,7 @@ function misspeltVerdict(cwd: string, values: Values, word: string | undefined):
   for (const [flag, value, valid] of [
     ["--kind", values.kind, VERDICT_KINDS],
     ["--surface", values.surface, VERDICT_SURFACES],
+    ["--tier", values.tier, JUDGE_TIERS],
   ] as const) {
     if (value === undefined || (valid as readonly string[]).includes(value)) continue;
     const near = closest(value, valid);
@@ -1155,8 +1164,40 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   }
   const missingChecks = evidence?.needed.filter((item) => item.status === "missing") ?? [];
   // A check with no local run is covered when the head's forge CI is green, as the merge gate reads it.
-  const ci =
-    missingChecks.length && evidence ? ledgerDeps.headCi(io, target.value, evidence.head) : null;
+  // #1261: when CI on the head is recorded red (`pr.status`), check live CI in case it recovered;
+  // unless live CI is passing, refuse verified / tests-verified with `ci_red`.
+  const strongNonSelf =
+    values.self !== true && (rest[0] === "verified" || rest[0] === "tests-verified");
+  const checkHead =
+    evidence?.head ??
+    judged?.value.head ??
+    (verdictBranch ? branchHead(io.cwd, verdictBranch) : null);
+  const storedCi = strongNonSelf && checkHead ? recordedCi(io.cwd, checkHead) : null;
+  let ci: HeadCi | null = null;
+  if (missingChecks.length && evidence) {
+    ci = ledgerDeps.headCi(io, target.value, evidence.head);
+  } else if (strongNonSelf && checkHead && storedCi === "failing") {
+    try {
+      ci = ledgerDeps.headCi(io, target.value, checkHead);
+    } catch {
+      ci = { green: false, state: "unreadable", pr: null };
+    }
+  }
+  const ciRed =
+    strongNonSelf &&
+    checkHead !== null &&
+    (ci?.state === "failing" || (storedCi === "failing" && ci?.state !== "passing"));
+  if (ciRed && (missingChecks.length === 0 || storedCi === "failing"))
+    return emit(
+      io,
+      fail(
+        "blocked",
+        `ci_red: CI is failing on ${checkHead.slice(0, 12)}${ci?.pr ? ` (PR #${ci.pr})` : ""}; a ${rest[0]} verdict cannot be recorded while CI is red`,
+        {
+          unblock: `fix the failing CI check${ci?.pr ? ` on PR #${ci.pr}` : ""}, wait for green CI (${ci?.pr ? `workit ci wait --pr ${ci.pr}` : "workit pr status"}), or record failed/blocked`,
+        },
+      ),
+    );
   if (missingChecks.length && !ci?.green)
     return emit(
       io,
@@ -1179,6 +1220,20 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
             : item,
         )
       : (evidence?.needed ?? []);
+  // Auto-tag judge tier on non-self verdicts when --tier is omitted (#1261).
+  let verdictTier = values.tier;
+  if (verdictTier === undefined && values.self !== true && verdictBranch !== null) {
+    const headForTier = commit?.ok ? commit.head : (checkHead ?? branchHead(io.cwd, verdictBranch));
+    if (headForTier) {
+      const judgment = currentBranch(io.cwd) === verdictBranch ? currentJudgment(io.cwd) : null;
+      const assessed = branchLane(io.cwd, {
+        base: values.base ?? null,
+        head: headForTier,
+        judgment,
+      });
+      verdictTier = computeJudgeTier({ lane: assessed, riskTier: judgment?.riskTier ?? null });
+    }
+  }
   // Bound: the id's own subagent presented the token its hook gave it.
   const bound = claimed !== null && issuedTokenMatches(io.cwd, claimed, token);
   if (judged) {
@@ -1202,6 +1257,10 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         ...(commit?.ok && passes(rest[0]) ? { head: commit.head } : {}),
         evidenceRefs: await evidenceRows(io, values.evidence),
         ...(values.capture?.length ? { captures: values.capture } : {}),
+        ...(verdictTier !== undefined ? { tier: verdictTier } : {}),
+        ...(values.model !== undefined ? { model: values.model } : {}),
+        ...(values.escalate === true ? { escalate: true } : {}),
+        ...(ci ? { headCi: ci.state } : {}),
         ...(covered.length
           ? {
               checkEvidence: covered.map(({ name, status, via, base }) => {
