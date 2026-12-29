@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
-import { NATIVE_BIN_ENV } from "@/packages/workit-core/src/core/native-bin";
+import { NATIVE_BIN_ENV, NATIVE_ENV } from "@/packages/workit-core/src/core/native-bin";
 import {
   NATIVE_STORE_ENV,
   STORE_DIR_ENV,
@@ -14,10 +14,16 @@ import {
   storeDir,
 } from "@/packages/workit-core/src/core/native-store";
 
-test("G env settings, W isNativeStoreEnabled and storeDir run, T WORKIT_NATIVE_STORE and WORKIT_STORE_DIR follow store.md rules", () => {
-  expect(isNativeStoreEnabled({})).toBe(false);
-  expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "0" })).toBe(false);
+test("G env settings, W isNativeStoreEnabled and storeDir run, T WORKIT_NATIVE_STORE defaults on with opt-out and WORKIT_STORE_DIR follows store.md rules", () => {
+  expect(isNativeStoreEnabled({})).toBe(true);
   expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "1" })).toBe(true);
+  expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "true" })).toBe(true);
+  expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "on" })).toBe(true);
+  expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "0" })).toBe(false);
+  expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "false" })).toBe(false);
+  expect(isNativeStoreEnabled({ [NATIVE_STORE_ENV]: "off" })).toBe(false);
+  expect(isNativeStoreEnabled({ [NATIVE_ENV]: "0" })).toBe(false);
+  expect(isNativeStoreEnabled({ [NATIVE_ENV]: "0", [NATIVE_STORE_ENV]: "1" })).toBe(true);
 
   expect(storeDir({ [STORE_DIR_ENV]: "/tmp/custom-store", HOME: "/home/alice" }, "linux")).toBe(
     "/tmp/custom-store",

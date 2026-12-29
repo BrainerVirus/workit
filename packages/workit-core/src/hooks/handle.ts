@@ -240,7 +240,12 @@ const subagentStartText = (
   const text =
     whenAnswered(() => roleStartText(input, descriptor, event)) ??
     "[workit diagnostic: git did not answer, so what this worker may do here and its session are not told]";
-  return workitRole(descriptor, event.agentType) ? `${workerOrders(null)}\n${text}` : text;
+  // `delegation.maxDepth` governs OpenCode's depth-2 helper enforcement; Claude
+  // Code and Codex SubagentStart stay on base worker orders so always-loaded
+  // subagent hook context (and judges) pay zero extra tokens.
+  return workitRole(descriptor, event.agentType)
+    ? `${workerOrders(null, { maxDepth: 1 })}\n${text}`
+    : text;
 };
 
 const roleStartText = (

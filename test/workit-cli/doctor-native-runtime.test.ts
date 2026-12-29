@@ -9,6 +9,7 @@ import { runDoctor, type DoctorCheck } from "@/packages/workit-cli/src/admin/doc
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import {
   NATIVE_BIN_ENV,
+  NATIVE_ENV,
   NATIVE_HOOK_ENV,
   recordNativeFallback,
 } from "@/packages/workit-core/src/core/native-bin";
@@ -48,13 +49,27 @@ const nativeRow = (extraEnv: Record<string, string> = {}, stateDir?: string): Do
   }).checks.find((check) => check.id === "native_runtime")!;
 };
 
-test("Given no native binary and opt-in off, When doctor runs, Then native_runtime is informational and never fails", () => {
-  const row = nativeRow({ [NATIVE_BIN_ENV]: path.join(scratch, "absent-native") });
+test("Given no native binary under default-on, When doctor runs, Then native_runtime is informational with JS fallback and never fails", () => {
+  const row = nativeRow({
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+    [NATIVE_WASM_PATH_ENV]: path.join(scratch, "absent.wasm"),
+  });
   expect(row.status).toBe("info");
   expect(row.detail).toContain("workit-native not installed");
+  expect(row.detail).toContain("default-on; JS fallback active");
 });
 
-test("Given WORKIT_NATIVE_STORE=1 without a binary, When doctor runs, Then native_runtime warns with actionable fix", () => {
+test("Given WORKIT_NATIVE=0 opt-out, When doctor runs, Then native_runtime reports opted out as informational", () => {
+  const row = nativeRow({
+    [NATIVE_ENV]: "0",
+    [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
+  });
+  expect(row.status).toBe("info");
+  expect(row.detail).toContain("native runtime opted out");
+  expect(row.detail).toContain("WORKIT_NATIVE=0");
+});
+
+test("Given WORKIT_NATIVE_STORE=1 explicitly forced without a binary, When doctor runs, Then native_runtime warns with actionable opt-out fix", () => {
   const row = nativeRow({
     [NATIVE_STORE_ENV]: "1",
     [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
@@ -62,6 +77,7 @@ test("Given WORKIT_NATIVE_STORE=1 without a binary, When doctor runs, Then nativ
   expect(row.status).toBe("warn");
   expect(row.detail).toContain("WORKIT_NATIVE_STORE=1");
   expect(row.fix).toContain("WORKIT_NATIVE_BIN");
+  expect(row.fix).toContain("WORKIT_NATIVE_STORE=0");
 });
 
 test("Given native fallback records exist, When doctor runs, Then native_runtime warns with host, count, and last cause while hook_runs ignores native_fallback", () => {
@@ -132,7 +148,7 @@ exit 2
 );
 
 test.skipIf(process.platform === "win32")(
-  "Given a read-only store reported by workit-native store doctor with WORKIT_NATIVE_STORE=1, When doctor runs, Then native_runtime fails naming the sandbox storeDir grant",
+  "Given a read-only store reported by workit-native store doctor, When doctor runs under default-on, Then native_runtime fails naming the sandbox storeDir grant; when opted out via WORKIT_NATIVE_STORE=0, Then it warns",
   () => {
     const stubDir = path.join(scratch, "stub-ro");
     mkdirSync(stubDir, { recursive: true });
@@ -156,14 +172,19 @@ exit 2
 
     const row = nativeRow({
       [NATIVE_BIN_ENV]: bin,
-      [NATIVE_STORE_ENV]: "1",
-      [NATIVE_HOOK_ENV]: "1",
       [STORE_DIR_ENV]: storePath,
     });
     expect(row.status).toBe("fail");
     expect(row.detail).toContain("store read-only");
     expect(row.detail).toContain("grant sandbox write access");
     expect(row.fix).toContain(storePath);
+
+    const optedOut = nativeRow({
+      [NATIVE_BIN_ENV]: bin,
+      [NATIVE_STORE_ENV]: "0",
+      [STORE_DIR_ENV]: storePath,
+    });
+    expect(optedOut.status).toBe("warn");
   },
 );
 
@@ -270,7 +291,7 @@ process.stdout.write("{}\\n");
   expect(hookNode.detail).toContain("installed hooks ran: claude_code");
 });
 
-test("Given WORKIT_NATIVE_WASM=1 without a wasm artifact, When doctor runs, Then native_runtime warns naming WORKIT_WASM_PATH", () => {
+test("Given WORKIT_NATIVE_WASM=1 explicitly forced without a wasm artifact, When doctor runs, Then native_runtime warns naming WORKIT_WASM_PATH and opt-out fix", () => {
   const row = nativeRow({
     [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
     [NATIVE_WASM_ENV]: "1",
@@ -280,23 +301,23 @@ test("Given WORKIT_NATIVE_WASM=1 without a wasm artifact, When doctor runs, Then
   expect(row.detail).toContain("wk_wasm.wasm not found");
   expect(row.detail).toContain("WORKIT_NATIVE_WASM=1");
   expect(row.fix).toContain(NATIVE_WASM_PATH_ENV);
+  expect(row.fix).toContain("WORKIT_NATIVE_WASM=0");
 });
 
-test("Given WORKIT_NATIVE_WASM=1 with an artifact present, When doctor runs, Then native_runtime passes with wasm source and soak summary", () => {
+test("Given default-on with a wasm artifact present and no native binary, When doctor runs, Then native_runtime passes with wasm source and active summary", () => {
   const wasmFile = path.join(scratch, "fake-wk.wasm");
   writeFileSync(wasmFile, Buffer.alloc(4096));
   const row = nativeRow({
     [NATIVE_BIN_ENV]: path.join(scratch, "absent-native"),
-    [NATIVE_WASM_ENV]: "1",
     [NATIVE_WASM_PATH_ENV]: wasmFile,
   });
   expect(row.status).toBe("pass");
   expect(row.detail).toContain("wasm env (4 KB)");
-  expect(row.detail).toContain("soak: wasm (0 fallbacks)");
+  expect(row.detail).toContain("active: wasm (0 fallbacks)");
 });
 
 test.skipIf(process.platform === "win32")(
-  "Given healthy workit-native, wk_wasm.wasm, and all opt-in soak flags, When doctor runs, Then native_runtime reports soak: hook+store+wasm (0 fallbacks)",
+  "Given healthy workit-native and wk_wasm.wasm under default-on and partial opt-out, When doctor runs, Then native_runtime reports active components and opted-out overrides accurately",
   () => {
     const stubDir = path.join(scratch, "stub-soak");
     mkdirSync(stubDir, { recursive: true });
@@ -321,15 +342,22 @@ exit 2
 
     const row = nativeRow({
       [NATIVE_BIN_ENV]: bin,
-      [NATIVE_HOOK_ENV]: "1",
-      [NATIVE_STORE_ENV]: "1",
-      [NATIVE_WASM_ENV]: "1",
       [NATIVE_WASM_PATH_ENV]: wasmFile,
       [STORE_DIR_ENV]: path.join(stubDir, "store"),
     });
     expect(row.status).toBe("pass");
     expect(row.detail).toContain("workit-native 0.0.0 (env)");
     expect(row.detail).toContain("wasm env (8 KB)");
-    expect(row.detail).toContain("soak: hook+store+wasm (0 fallbacks)");
+    expect(row.detail).toContain("active: hook+store+wasm (0 fallbacks)");
+
+    const wasmOptOut = nativeRow({
+      [NATIVE_BIN_ENV]: bin,
+      [NATIVE_WASM_ENV]: "0",
+      [NATIVE_WASM_PATH_ENV]: wasmFile,
+      [STORE_DIR_ENV]: path.join(stubDir, "store"),
+    });
+    expect(wasmOptOut.status).toBe("pass");
+    expect(wasmOptOut.detail).toContain("active: hook+store (0 fallbacks)");
+    expect(wasmOptOut.detail).toContain("opted out: wasm");
   },
 );

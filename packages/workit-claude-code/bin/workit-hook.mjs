@@ -212,7 +212,19 @@ if (rawPayload === null) {
   );
   nativeAnswer = "{}\n";
 }
-if (nativeAnswer === null && process.env.WORKIT_NATIVE_HOOK === "1") {
+const parseNativeFlag = (specific, master) => {
+  const off = /^(?:0|false|off|no)$/iu;
+  const on = /^(?:1|true|on|yes)$/iu;
+  const spec = specific?.trim() ?? "";
+  if (off.test(spec)) return { enabled: false, explicit: "off" };
+  if (on.test(spec)) return { enabled: true, explicit: "on" };
+  const all = master?.trim() ?? "";
+  if (off.test(all)) return { enabled: false, explicit: "off" };
+  if (on.test(all)) return { enabled: true, explicit: "on" };
+  return { enabled: true, explicit: "default" };
+};
+const nativeHook = parseNativeFlag(process.env.WORKIT_NATIVE_HOOK, process.env.WORKIT_NATIVE);
+if (nativeAnswer === null && nativeHook.enabled) {
   const isFile = (file) => {
     try {
       return statSync(file).isFile();
@@ -221,22 +233,43 @@ if (nativeAnswer === null && process.env.WORKIT_NATIVE_HOOK === "1") {
     }
   };
   const exe = process.platform === "win32" ? "workit-native.exe" : "workit-native";
+  const target =
+    (process.arch === "x64" || process.arch === "arm64") &&
+    (process.platform === "linux" || process.platform === "darwin" || process.platform === "win32")
+      ? `${process.platform}-${process.arch}`
+      : null;
   const explicitBin = process.env.WORKIT_NATIVE_BIN?.trim();
   let nativeBin = null;
   if (explicitBin) {
     nativeBin = isFile(explicitBin) ? explicitBin : null;
   } else {
+    const candidates = [];
     try {
       const rootDir =
         process.env.WORKIT_INSTALL_ROOT ||
         (process.platform === "win32"
           ? path.join(workitDataDir(process.env), "install")
           : workitDataDir(process.env));
-      const owned = path.join(rootDir, "bin", exe);
-      if (isFile(owned)) nativeBin = owned;
+      if (target) {
+        candidates.push(
+          path.join(
+            rootDir,
+            "current",
+            "node_modules",
+            "@workit-dev",
+            `native-${target}`,
+            "bin",
+            exe,
+          ),
+          path.join(root, "bin", target, exe),
+        );
+      }
+      candidates.push(path.join(root, "bin", exe), path.join(rootDir, "bin", exe));
     } catch {
-      //
+      if (target) candidates.push(path.join(root, "bin", target, exe));
+      candidates.push(path.join(root, "bin", exe));
     }
+    nativeBin = candidates.find(isFile) ?? null;
   }
   if (nativeBin) {
     const run = spawnSync(nativeBin, ["hook", "run", "--host", "claude-code"], {
@@ -277,8 +310,13 @@ if (nativeAnswer === null && process.env.WORKIT_NATIVE_HOOK === "1") {
             : `unexpected exit ${run.status ?? "unknown"}`,
       );
     }
-  } else {
-    recordFailure("native_fallback", "workit-native binary not found");
+  } else if (explicitBin || nativeHook.explicit === "on") {
+    recordFailure(
+      "native_fallback",
+      explicitBin
+        ? `WORKIT_NATIVE_BIN points to missing binary ${explicitBin}`
+        : "workit-native binary not found",
+    );
   }
 }
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;

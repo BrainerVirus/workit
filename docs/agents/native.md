@@ -2,15 +2,17 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slices 0–14 of #1254 are wired behind opt-in flags (`WORKIT_NATIVE_HOOK=1`,
-`WORKIT_NATIVE_STORE=1`, `WORKIT_NATIVE_WASM=1`) with side-by-side fixture
+Status: slices 0–14 of #1254 are enabled by default (opt-out via `WORKIT_NATIVE=0`,
+`WORKIT_NATIVE_HOOK=0`, `WORKIT_NATIVE_STORE=0`, `WORKIT_NATIVE_WASM=0`, also
+accepting `false`/`off`) with silent TypeScript fallback when native/Wasm
+artifacts are absent and side-by-side fixture
 parity: the per-user SQLite store (`open`, `identity`, `inspect`, incremental
 `import`, `query`, FTS5 `search`, `prune`, `stats`, `gate_dir` `journal`, and
 `VACUUM INTO` `backup`), the native hook launcher (`hook prefilter`, `hook run`,
 `hook words`, `hook judge` including pure Rust `raw_git`), and the isolated
 `wk-wasm` WebAssembly module wired into `@workit-dev/opencode`. One binary,
 `workit-native`, is built and run on six systems in CI alongside `wk_wasm.wasm`.
-Default-on cutover awaits npm package delivery and the 14-day soak.
+Legacy TypeScript path removal awaits npm package delivery and the 14-day soak.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -284,7 +286,7 @@ So never put a script of the same name beside the `.exe` on Windows. Name the
 
 ## A missing or broken binary
 
-`packages/workit-core/src/core/native-bin.ts` implements opt-in binary discovery
+`packages/workit-core/src/core/native-bin.ts` implements binary discovery
 in deterministic order:
 1. `WORKIT_NATIVE_BIN` env override (never falls through when set and missing);
 2. Installed platform optional package `@workit-dev/native-<os>-<cpu>/bin/workit-native[.exe]`;
@@ -293,17 +295,20 @@ in deterministic order:
 4. Local monorepo checkout `target/{release,debug}/workit-native[.exe]`.
 
 It also provides `--version` probing, fallback telemetry reading
-(`readNativeFallbacks`), and opt-in hook fast-path execution behind
-`WORKIT_NATIVE_HOOK=1` (wired into the Claude Code, Codex, and Antigravity hook
-launchers with zero overhead when unset). `packages/workit-core/src/core/native-store.ts`
-provides the opt-in (`WORKIT_NATIVE_STORE=1`) typed CLI bridge to
+(`readNativeFallbacks`), and default-on hook fast-path execution (opt out via
+`WORKIT_NATIVE_HOOK=0` or `WORKIT_NATIVE=0`, also accepting `false`/`off`; wired
+into the Claude Code, Codex, and Antigravity hook launchers with zero overhead
+when opted out and silent JS fallback when no binary is installed).
+`packages/workit-core/src/core/native-store.ts` provides the default-on (opt-out
+via `WORKIT_NATIVE_STORE=0` or `WORKIT_NATIVE=0`) typed CLI bridge to
 `workit-native store ... --json` (`doctor`, `stats`, `list`, `verdicts`,
 `search`), and
 `workit doctor` (`native_runtime`) surfaces binary source/version, `store doctor`
 state, central `storeDir` sandbox write-grant readiness (`~/.local/share/workit/store`
-or `%LOCALAPPDATA%\workit\store`, overridable via `WORKIT_STORE_DIR`), and any
-recorded `native_fallback` warnings while staying informational when no binary
-is installed and opt-in flags are off. **Measured** through Node's `spawnSync`:
+or `%LOCALAPPDATA%\workit\store`, overridable via `WORKIT_STORE_DIR`), active vs
+opted-out vs fallback status, and any recorded `native_fallback` warnings while
+staying informational when no binary is installed under default-on fallback or
+when opted out. **Measured** through Node's `spawnSync`:
 
 | Case | Linux | macOS | Windows |
 | --- | --- | --- | --- |
@@ -313,19 +318,24 @@ is installed and opt-in flags are off. **Measured** through Node's `spawnSync`:
 A caller treats a start error, a signal, an unexpected exit code, and invalid
 `--version` / JSON output as one case: broken.
 
-- Under `WORKIT_NATIVE_HOOK=1`, a hook runs `workit-native hook run` first: exit
-  `0` answers immediately, exit `4` continues into the TypeScript runtime, and
-  any missing or broken binary records
+- By default (unless opted out with `WORKIT_NATIVE_HOOK=0` or `WORKIT_NATIVE=0`),
+  a hook runs `workit-native hook run` first when the binary is available: exit
+  `0` answers immediately, exit `4` continues into the TypeScript runtime, a
+  missing binary falls back silently to the JavaScript launcher under default-on
+  (recording a fallback only when explicitly forced via `=1` or a missing
+  `WORKIT_NATIVE_BIN`), and any broken/crashing binary records
   `<state>/hook-runs/<host>__native_fallback__failed.json` and falls back to the
   JavaScript launcher without interrupting the host.
-- Under `WORKIT_NATIVE_WASM=1`, `@workit-dev/opencode`'s `permission.evaluate`
-  shell hook lazily loads `wk_wasm.wasm` (discovering `WORKIT_WASM_PATH`, then
-  bundled `assets/wk_wasm.wasm` / `dist/wk_wasm.wasm`, then a checkout's
+- By default (unless opted out with `WORKIT_NATIVE_WASM=0` or `WORKIT_NATIVE=0`),
+  `@workit-dev/opencode`'s `permission.evaluate` shell hook lazily loads
+  `wk_wasm.wasm` (discovering `WORKIT_WASM_PATH`, then bundled
+  `assets/wk_wasm.wasm` / `dist/wk_wasm.wasm`, then a checkout's
   `target/wasm32-unknown-unknown/{release,debug}/wk_wasm.wasm`), caches the
   instantiated `WkWasm` handle in-process, and uses `wk_judge` for delivery-verb
   allow, user-only detection, and `ytrack` pre-checks (preserving
-  `YTRACK_CONFIG_DIR` detection). When `WORKIT_NATIVE_WASM` is unset it does
-  zero I/O; any missing, unreadable, corrupt, or erroring artifact records
+  `YTRACK_CONFIG_DIR` detection). When opted out it does zero I/O; when the
+  artifact is absent under default-on it falls back silently to TypeScript; any
+  corrupt, erroring, or explicitly forced missing artifact records
   `<state>/hook-runs/opencode_wasm__native_fallback__failed.json` and falls back
   to the TypeScript implementation transparently.
 - Release binary size is gated in `.github/workflows/rust.yml` at `<= 2 MiB`
@@ -334,10 +344,9 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
   hook leaves its event in the spool file, a merge gate fails closed, and the
   message names `workit doctor` and the reinstall command.
 
-## Cutover & 14-day soak checklist (external gates)
+## Legacy JS removal & 14-day soak checklist (external gates)
 
-Before flipping `WORKIT_NATIVE_HOOK=1`, `WORKIT_NATIVE_STORE=1`, or
-`WORKIT_NATIVE_WASM=1` to default-on and deleting the legacy JS paths (#1254):
+Before deleting the legacy JS fallback paths (#1254):
 
 1. **npm OIDC trusted publishers:** Register the six `@workit-dev/native-<os>-<cpu>`
    packages on npmjs.com (matching `crates/workit-native/scripts/pack-native-package.mjs`
@@ -347,8 +356,7 @@ Before flipping `WORKIT_NATIVE_HOOK=1`, `WORKIT_NATIVE_STORE=1`, or
    `xattr -l` after installing through each host desktop app (confirming no
    quarantine attribute blocks execution); on a real Windows machine, verify
    SmartScreen and Defender real-time protection on the installed `.exe`.
-3. **14-day soak:** Run with `WORKIT_NATIVE_HOOK=1`, `WORKIT_NATIVE_STORE=1`,
-   and `WORKIT_NATIVE_WASM=1` for 14 consecutive days with at least 2,000 real
-   tool calls per main host, zero unexplained shadow mismatches, and zero
-   recorded fallbacks (`workit doctor` `native_runtime` reports `pass` with
-   `soak: hook+store+wasm (0 fallbacks)`).
+3. **14-day soak:** Run on the default-on native/Wasm paths for 14 consecutive
+   days with at least 2,000 real tool calls per main host, zero unexplained
+   shadow mismatches, and zero recorded fallbacks (`workit doctor`
+   `native_runtime` reports `pass` with `active: hook+store+wasm (0 fallbacks)`).

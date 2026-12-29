@@ -14,6 +14,7 @@ import {
   denyRuleId,
 } from "@/packages/workit-core/src/hooks/deny-spool";
 import { createV2Lifecycle, type V2SessionInfo } from "@/packages/workit-opencode/src/v2/lifecycle";
+import { useConfigHome } from "@/test/shared/grant-home";
 
 const git = (cwd: string, args: string[]) => spawnSync("git", args, { cwd });
 
@@ -997,7 +998,7 @@ test("nested launches are denied and unmanaged native use stays untouched", asyn
         id: "call_1",
         input: REVIEWER,
       }),
-    ).rejects.toThrow(/direct children of the coordinator/);
+    ).rejects.toThrow(/delegation_lineage_denied: .*launched directly by the coordinator/);
 
     value.sessions.set("ses_other", { id: "ses_other", directory: value.root });
     await value.lifecycle.executeBefore({
@@ -1325,9 +1326,14 @@ test("G no worker assigned, W the lead launches a slice worker, T the refusal na
   }
 });
 
-test("G a subagent session, W it launches an explore child, T the refusal says a worker cannot delegate and names its own tools instead (#1141)", async () => {
+test("G a subagent session, W delegation.maxDepth is opted out to 1 and it launches an explore child, T the refusal says a worker cannot delegate and names its own tools instead (#1141)", async () => {
+  const home = useConfigHome("workit-lifecycle-port-d1-");
   const value = fixture();
   try {
+    writeFileSync(
+      join(home.configDir, "config.json"),
+      JSON.stringify({ delegation: { maxDepth: 1 } }),
+    );
     value.sessions.set("ses_worker", {
       id: "ses_worker",
       parentID: "coordinator",
@@ -1345,5 +1351,6 @@ test("G a subagent session, W it launches an explore child, T the refusal says a
     );
   } finally {
     value.cleanup();
+    home.restore();
   }
 });

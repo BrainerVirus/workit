@@ -183,9 +183,12 @@ if (tooOld) {
   };
 
   let nativeHandled = rawPayload === null;
+  const hookFlag = process.env.WORKIT_NATIVE_HOOK?.trim() ?? "";
   if (nativeHandled) {
     process.stdout.write("{}\n");
-  } else if (process.env.WORKIT_NATIVE_HOOK === "1") {
+  } else if (
+    !/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))
+  ) {
     const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
     const host = antigravityHost();
     const native = runNativeHookFastPath(host, payload, { hostLabel: host });
