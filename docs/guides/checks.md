@@ -173,6 +173,55 @@ ran locally.
 A group member must be a configured check, and a group cannot share a name with
 a check.
 
+## Affected tests for user repositories
+
+Large test suites slow down the inner edit loop. `workit test-affected` runs
+only the tests related to the modules your branch or working tree changed, and
+falls back to the full test suite—printing why—whenever a change cannot be
+mapped safely.
+
+Declare it in `.workit/checks.json` beside your full `test` check:
+
+```json
+{
+  "checks": {
+    "test": ["npm", "test"],
+    "test-affected": ["workit", "test-affected"]
+  },
+  "groups": { "ci": ["test"] }
+}
+```
+
+Then run `workit check test-affected` during iteration, or invoke
+`workit test-affected` directly:
+
+```bash
+workit test-affected                         # auto-detect Vitest, Jest or Bun
+workit test-affected --base origin/main      # diff against an explicit base ref
+workit test-affected --runner vitest         # force a runner
+workit test-affected --dry-run --json        # print the selection plan without running
+```
+
+- **Runner detection.** `workit test-affected` detects the runner from
+  `package.json` (`scripts.test`, `devDependencies`/`dependencies`) and root
+  config files:
+  - **Vitest** → `vitest related <changed files…> --run --passWithNoTests`
+  - **Jest** → `jest --findRelatedTests <changed files…> --passWithNoTests`
+  - **Bun** → `bun test --changed=<base> --pass-with-no-tests`
+- **Fail-safe full fallback.** Any change that cannot be mapped through static
+  module imports runs the full test suite (the configured `test` check, else the
+  runner's full command) and names the culprit: `package.json`, lockfiles,
+  `tsconfig*.json`, bundler/compiler configs, `vitest.config.*`,
+  `jest.config.*`, `bunfig.toml`, `.env*`, shared test setup or `__mocks__/`
+  files, deleted source modules, non-code assets/fixtures, or a runner without
+  related-test support.
+- **No-op on docs-only diffs.** When no changed files affect tests (for example,
+  a `README.md`-only change), `workit test-affected` prints `0 affected tests`
+  and exits 0 without starting the runner.
+- **Verdicts stay on the full suite.** `test-affected` is an inner-loop speedup,
+  not a replacement for the full tier: `gates.testing` continues to bind to
+  `test`, and verdicts still require the full suite.
+
 ## A check's own `heavy`
 
 A check entry can also be an object with its command and its own `heavy`:
