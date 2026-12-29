@@ -642,6 +642,11 @@ test("a malformed payload or a missing bundle fails open with an empty decision 
   expect(missing.status).toBe(0);
   expect(missing.json).toEqual({});
   expect(missing.stderr).toContain("is missing");
+  // PreCompact stdout becomes compaction instructions, so fail-open prints nothing.
+  const missingPreCompact = runHook(broken, fixture("claude-code", "pre-compact", root()));
+  expect(missingPreCompact.status).toBe(0);
+  expect(missingPreCompact.stdout).toBe("");
+  expect(missingPreCompact.stderr).toContain("is missing");
   // A dist/ that cannot be imported (corrupt or truncated bundle).
   mkdirSync(path.join(broken, "dist"));
   writeFileSync(path.join(broken, "dist", "workit-hook.js"), "export const = ;\n");
@@ -649,6 +654,10 @@ test("a malformed payload or a missing bundle fails open with an empty decision 
   expect(corrupt.status).toBe(0);
   expect(corrupt.json).toEqual({});
   expect(corrupt.stderr).toContain("Claude Code hook unavailable: cannot load");
+  const corruptPreCompact = runHook(broken, fixture("claude-code", "pre-compact", root()));
+  expect(corruptPreCompact.status).toBe(0);
+  expect(corruptPreCompact.stdout).toBe("");
+  expect(corruptPreCompact.stderr).toContain("Claude Code hook unavailable: cannot load");
   const noBun = runHook(PLUGIN_DIR, fixture("claude-code", "pre-tool-use-bash", root()), {
     WORKIT_CLAUDE_RUNTIME: "source",
     WORKIT_BUN: path.join(tmpdir(), "definitely-not-bun"),

@@ -107,3 +107,32 @@ for (const event of ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostTool
     const loud = event === "SessionStart" || event === "UserPromptSubmit";
     expect(JSON.parse(child.stdout).systemMessage?.includes("set HOME") ?? false).toBe(loud);
   });
+
+test("Given PreCompact when the launcher fails open (below-floor Node or no HOME), Then stdout is completely empty instead of {}", () => {
+  const preCompact = JSON.stringify({
+    hook_event_name: "PreCompact",
+    session_id: "s1",
+    cwd: HOOK_CWD,
+    trigger: "auto",
+  });
+  const belowFloor = run("20.11.1", {}, preCompact);
+  expect(belowFloor.status).toBe(0);
+  expect(belowFloor.stdout).toBe("");
+  expect(belowFloor.stderr).toContain("Claude Code hook unavailable: needs Node >=24");
+
+  const noHome = spawnSync("node", ["--import", pathToFileURL(NO_HOME).href, LAUNCHER], {
+    input: preCompact,
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      ...bareNodeEnv({}),
+      HOME: "",
+      USERPROFILE: "",
+      WORKIT_STATE_DIR: "",
+      XDG_STATE_HOME: "",
+    },
+  });
+  expect(noHome.status, noHome.stderr).toBe(0);
+  expect(noHome.stdout).toBe("");
+  expect(noHome.stderr).toContain("Claude Code hook unavailable: no home directory");
+});

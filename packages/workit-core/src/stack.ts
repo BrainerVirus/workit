@@ -186,7 +186,10 @@ const fromForge = (result: Extract<ForgeResult<unknown>, { ok: false }>): StackE
 export type StackAdapter = {
   name: string;
   /** Rebase `branch` from `from` onto `onto`; the built-in one runs git rebase --onto. */
-  restack(cwd: string, input: { branch: string; onto: string; from: string }): RestackOutcome;
+  restack(
+    cwd: string,
+    input: { branch: string; onto: string; from: string; stackName?: string },
+  ): RestackOutcome;
 };
 
 export const stackDeps: {
@@ -284,10 +287,12 @@ export type RestackOutcome =
       error: string;
     };
 
-/** Where sync checks out branches nobody has checked out (never the user's checkout). */
-const scratchDir = (cwd: string): string | null => {
+/** Where sync checks out branches nobody has checked out (scoped per stack so one stack never prunes another's scratch worktrees). */
+const scratchDir = (cwd: string, stackName?: string): string | null => {
   const dir = stacksDir(cwd);
-  return dir.ok ? path.join(dir.data, "worktrees") : null;
+  if (!dir.ok) return null;
+  const base = path.join(dir.data, "worktrees");
+  return stackName ? path.join(base, stackFileName(stackName).replace(/\.json$/u, "")) : base;
 };
 
 /**
@@ -300,12 +305,12 @@ const scratchDir = (cwd: string): string | null => {
  */
 function gitRestack(
   cwd: string,
-  input: { branch: string; onto: string; from: string },
+  input: { branch: string; onto: string; from: string; stackName?: string },
 ): RestackOutcome {
   const owner = worktreeOf(cwd, input.branch);
   let dir = owner;
   if (!dir) {
-    const scratch = scratchDir(cwd);
+    const scratch = scratchDir(cwd, input.stackName);
     if (!scratch)
       return {
         ok: false,
@@ -436,16 +441,25 @@ function resumeRestack(dir: string): { ok: true } | { ok: false; error: string }
     : { ok: false, error: [firstLine(run), ...unsure.map(({ why }) => why)].join("\n") };
 }
 
-/** Remove temporary sync worktrees that are clean and not mid-rebase. */
-function pruneScratch(cwd: string): void {
-  const scratch = scratchDir(cwd);
-  if (!scratch || !fs.existsSync(scratch)) return;
-  for (const name of fs.readdirSync(scratch)) {
-    const dir = path.join(scratch, name);
-    if (!rebaseInProgress(dir) && !trackedDirt(dir))
-      gitRun(cwd, ["worktree", "remove", "--force", dir]);
+/** Remove temporary sync worktrees for `stackName` that are clean and not mid-rebase. */
+function pruneScratch(cwd: string, stackName?: string): void {
+  const scratch = scratchDir(cwd, stackName);
+  if (scratch && fs.existsSync(scratch)) {
+    for (const name of fs.readdirSync(scratch)) {
+      const dir = path.join(scratch, name);
+      if (!rebaseInProgress(dir) && !trackedDirt(dir))
+        gitRun(cwd, ["worktree", "remove", "--force", dir]);
+    }
+    if (stackName) {
+      try {
+        if (fs.readdirSync(scratch).length === 0) fs.rmdirSync(scratch);
+      } catch {
+        // Directory may still hold active worktrees or already be gone.
+      }
+    }
   }
-  pruneStale(cwd);
+  const base = scratchDir(cwd);
+  if (base && fs.existsSync(base)) pruneStale(cwd);
 }
 
 const firstLine = (run: GitStepRun): string =>
@@ -2386,7 +2400,7 @@ export function syncStack(
     steps: [],
     notes: leftovers(ctx, cwd, stack, trunkSha),
   };
-  if (!options.dryRun) pruneScratch(cwd);
+  if (!options.dryRun) pruneScratch(cwd, stack.name);
 
   let parent = { name: stack.trunk, tip: trunkSha as string | null };
   let processed = 0;
@@ -2419,7 +2433,7 @@ export function syncStack(
       const resumed = resumeRestack(at);
       touchStackLock();
       if (!resumed.ok) return failed(resumed.error, stoppedRestack(at, syncAgain));
-      pruneScratch(cwd);
+      pruneScratch(cwd, stack.name);
     }
     const tip = branchTip(cwd, entry.branch);
     if (!tip)
@@ -2500,6 +2514,7 @@ export function syncStack(
           branch: entry.branch,
           onto: parentTip,
           from,
+          stackName: stack.name,
         });
         touchStackLock();
         if (!rebased.ok) {

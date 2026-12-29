@@ -68,6 +68,14 @@ const MIGRATIONS: readonly Migration[] = [
      text TEXT NOT NULL
    ) STRICT;`,
   },
+  // v3: deterministic integer deduplication key for per-burst hook-denial spool
+  // files so concurrent drains or a crash between COMMIT and unlink never insert
+  // duplicate rows. Additive: v1/v2 builds insert NULL (compat_version 1).
+  {
+    change: "additive",
+    sql: `ALTER TABLE hook_denials ADD COLUMN dedup_key INTEGER;
+   CREATE UNIQUE INDEX hook_denials_dedup_key ON hook_denials (dedup_key);`,
+  },
 ];
 
 /** `<state>/workit.db` for `env`. */

@@ -7,8 +7,8 @@ import path from "node:path";
 import {
   hostCommandRefusal,
   mkdirSync,
+  writeFileAtomic,
   writeFileExclusive,
-  writeFileSync,
   writeRefusal,
 } from "./guarded-fs";
 import { isDeepStrictEqual } from "node:util";
@@ -839,10 +839,9 @@ function applyMutation(m: CoreMutation, terminal = false): SetupResultEntry {
       }
       mkdirSync(dir, { recursive: true });
       const separator = existing && !existing.endsWith("\n") ? "\n" : "";
-      writeFileSync(
+      writeFileAtomic(
         m.path,
         existing + separator + (existing ? "\n" : "") + add.join("\n") + "\n",
-        "utf8",
       );
       return {
         platform: "core",

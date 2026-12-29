@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./safe-write";
 
 export const GITIGNORE_ENTRIES = [
   "# workit: SDD working state (never commit)",
@@ -38,13 +39,9 @@ export const ensureProjectGitignore = (
   }
   if (append.length) {
     const separator = existing && !existing.endsWith("\n") ? "\n" : "";
-    writeFileSync(
-      file,
-      existing + separator + (existing ? "\n" : "") + append.join("\n") + "\n",
-      "utf8",
-    );
+    writeFileAtomic(file, existing + separator + (existing ? "\n" : "") + append.join("\n") + "\n");
   } else if (!existsSync(file)) {
-    writeFileSync(file, "", "utf8");
+    writeFileAtomic(file, "");
   }
   return { path: file, added };
 };

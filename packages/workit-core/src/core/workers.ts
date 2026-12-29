@@ -53,10 +53,10 @@ export const workerBlocksTransition = (
 ): boolean => (transition === "pause" ? false : isUncertainWorker(state));
 
 /**
- * A worker may be continued in its own session only while it holds live
- * state: a running process, or uncommitted changes in its worktree. A worker
- * that reported and is clean is continued by a fresh worker on the same
- * slice. An unreadable worktree counts as no live state.
+ * A worker holds live state while it is dispatching, running, or cancelling,
+ * or while its worktree has uncommitted changes. A worker that reported or
+ * stopped cleanly is continued by a fresh worker on the same slice. An
+ * unreadable worktree counts as no live state on its own.
  */
 export const holdsLiveState = (state: WorkerState, dirty: boolean | null): boolean =>
-  state === "running" || dirty === true;
+  state === "dispatching" || state === "running" || state === "cancelling" || dirty === true;
