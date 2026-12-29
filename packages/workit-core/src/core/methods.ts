@@ -1,4 +1,4 @@
-import { claudeSpawnTable } from "./role-models";
+import { antigravitySpawnTable, claudeSpawnTable } from "./role-models";
 import { hostFamily } from "./workspaces";
 
 /** What waits for the user is said once; Workit keeps it (docs/specs/say-once.md). */
@@ -37,7 +37,12 @@ export const invariantBootstrap = (
   const bootstrap = BOOTSTRAP.replace("NEEDS_YOU", () =>
     session?.once === false ? NEEDS_REPEATED : NEEDS_ONCE,
   );
+  const family = session ? hostFamily(session.host) : null;
   const table =
-    session && hostFamily(session.host) === "claude_code" ? claudeSpawnTable(session.cwd) : null;
+    session && family === "claude_code"
+      ? claudeSpawnTable(session.cwd)
+      : session && family === "antigravity"
+        ? antigravitySpawnTable(session.cwd, session.host)
+        : null;
   return table ? `${bootstrap}\n${table}` : bootstrap;
 };

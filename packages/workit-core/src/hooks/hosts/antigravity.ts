@@ -200,21 +200,34 @@ const normalizeSpawnArgs = (
   if (toolName === "invoke_subagent") {
     const prompt = optionalText(args.Prompt) ?? "";
     const explicit = optionalText(args.Role) ?? optionalText(args.TypeName);
+    const rawModel = optionalText(args.Model);
+    const model = rawModel && rawModel.toLowerCase() !== "inherit" ? rawModel : undefined;
     return {
       ...args,
       subagent_type: inferWorkitAgentType(explicit, prompt),
       prompt,
       description: optionalText(args.Role) ?? "",
+      spawn_tool: "invoke_subagent",
+      ...(model ? { model } : {}),
     };
   }
   // mcp_t3-code_delegate_task / delegate_task
   const prompt = optionalText(args.task) ?? "";
   const explicit = optionalText(args.role);
+  const target = isRecord(args.target) ? args.target : null;
+  const options = target && isRecord(target.options) ? target.options : null;
+  const model = target ? optionalText(target.model) : null;
+  const effort = options
+    ? (optionalText(options.thought_level) ?? optionalText(options.effort))
+    : null;
   return {
     ...args,
     subagent_type: inferWorkitAgentType(explicit, prompt),
     prompt,
     description: optionalText(args.title) ?? optionalText(args.role) ?? "",
+    spawn_tool: "delegate_task",
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
   };
 };
 
