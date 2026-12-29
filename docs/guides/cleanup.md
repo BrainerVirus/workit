@@ -424,9 +424,76 @@ was checked, and one `cleanup.removed` ledger row lists every deleted branch
 with its tip. `workit gc --restore <branch>` brings it back for 14 days. As with `--worktrees`, the trunk is the remote's default branch
 as last fetched, so run `git fetch --prune` first.
 
+On repositories with many local branches, `workit gc --branches` checks merged
+ancestors in one `git for-each-ref --merged` call and queries the forge in
+batches (40 branches per GraphQL call, each with its own timeout) before running
+git patch-id checks only on branches not settled by a merged or open PR. If a
+huge repository still hits the time budget (45 seconds), Workit saves a resume
+cursor (`<store>/gc-branches-cursor.json`, valid for 24 hours), prints how many
+branches remain, and resumes from where it stopped on the next `workit gc
+--branches` (or explicitly via `workit gc --branches --continue`).
+
 Every `workit gc` form refuses an option it does not know (exit 2) and changes
 nothing, so a script written for another Workit version never runs the wrong
 cleanup.
+
+## Automatic background sweep: `workit gc --auto`
+
+```bash
+workit gc --auto           # run safe automatic cleanup (at most once per 10 minutes)
+workit gc --auto --force   # bypass the 10-minute rate limit
+```
+
+Workit triggers `workit gc --auto` detached (`stdio: "ignore"`, zero hook
+latency) at session start, session end, stop, after `workit pr merge`, and after
+`workit handoff`, rate-limited to at most once every 10 minutes via atomic lock
+and stamp files under `<state>/gc/`.
+
+It runs only strictly safe automatic cleanups and respects workspace
+`cleanup: "keep"`, keep decisions, uncommitted/unpushed work, active sessions,
+and `KEEP` files:
+
+- moves merged, clean, Workit-owned worktrees to the 14-day trash, deletes
+  merged gone-remote branches (with 14-day backup refs), and purges expired
+  trash entries;
+- prunes expired hook and state markers;
+- prunes merged ledger `check` rows older than 30 days;
+- removes owned scratch folders whose session has ended (never touching
+  unknown-owner, active, in-use, or `KEEP` folders).
+
+When nothing was cleaned up and nothing needs your attention, `--auto` is
+completely silent and writes no notice. When it cleaned something up or found
+items needing review (such as large unknown-owner scratch folders), it writes a
+single summary line to `<state>/gc/pending-notice.json` that the next hook
+surfaces once and clears.
+
+## Sweeping scratch folders: `workit gc --scratch`
+
+```bash
+workit gc --scratch           # dry run: list scratch folders with size, age, owner and in-use state
+workit gc --scratch --apply   # remove folders whose owner session ended
+```
+
+`workit gc --scratch` inspects subfolders under `<state>/scratch/` (worker
+scratch dirs and `<state>/scratch/sessions/<session>`) and, inside a checkout,
+`<checkout>/.workit-scratch/`. For each folder it lists recursive size, age
+since last modification, owner session (from `.workit-owner.json`, the
+`sessions/<id>` directory name, or a live-session marker for a gone worktree),
+and whether a running process uses it.
+
+- Folders with a **known ended/idle owner session**, no `KEEP` file, no process
+  working inside them, no active heavy-check lease, and no remaining managed
+  worktree are removed with `--apply` (and by `workit gc --auto`).
+- Folders whose owner is **unknown** are reported only and **never** deleted
+  automatically.
+- Folders owned by an active session (including the caller's session family),
+  holding a `KEEP` file, or backed by a worktree that still exists on disk are
+  always kept.
+- On Linux, Workit probes `/proc/<pid>/cwd` to see whether any process has its
+  working directory inside a scratch folder. On macOS and Windows `/proc` is
+  not available, so Workit can only see its own working directory and relies on
+  live-session markers, heavy leases, `KEEP` files, and the idle age window
+  (reporting `use unknown` in dry-run output).
 
 ## Sweeping remote branches: `workit gc --remote`
 
@@ -555,7 +622,10 @@ until it is fixed.
 - The 5 GB limit of the trash is per repository and cannot be configured.
   Without build output an entry is about the size of a checkout.
 - On macOS and Windows Workit cannot see which processes have their working
-  directory in a worktree, and on Linux not those of another user.
+  directory in a worktree or scratch folder (only Linux `/proc/<pid>/cwd`
+  exposes this, and not for another user), so a worktree merged from inside
+  waits for the next cleanup command and `workit gc --scratch` relies on
+  live-session markers, heavy leases, `KEEP` files and idle age.
 - A clean filter that drops part of a file hides edits to that part from git,
   and from Workit: a restore within 14 days has them. The exception is
   `workit pr merge` run inside the worktree when the trunk changed that file

@@ -31,6 +31,7 @@ import {
   type HandoffBrief,
   type RecordedNext,
 } from "@workit-dev/core/src/ledger";
+import { triggerAutoGc } from "@workit-dev/core/src/hooks/auto-gc";
 import { emit, fail, ok, type Io } from "../output";
 
 const USAGE = "workit handoff [--note <text>] [--next <text>] [--record] [--last <n>] [--json]";
@@ -232,6 +233,8 @@ async function resumeBrief(argv: string[], io: Io): Promise<number> {
     if (!row.ok) return emit(io, fail(row.code, row.error, { data: { ...data, recorded, recap } }));
     recorded = row.value.id;
   }
+  // #1248: trigger rate-limited detached auto-cleanup after a handoff.
+  triggerAutoGc(io.cwd, io.env);
   return emit(io, ok({ ...data, recorded, recap }), (brief) => bounded(brief, io.cwd));
 }
 

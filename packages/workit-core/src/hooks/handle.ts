@@ -77,6 +77,7 @@ import {
 import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, isHostEnd, reapAtStart } from "./teardown";
+import { takeAutoGcNotice, triggerAutoGc } from "./auto-gc";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
@@ -330,6 +331,7 @@ function handled(input: HookInput, deps: HookDeps): HookDecision {
     [
       whenAnswered(() => standingDelta(input)),
       takeProcNotice(input.session.id),
+      takeAutoGcNotice(),
       whenAnswered(() => awayNote(input)),
     ]
       .filter(Boolean)
@@ -388,6 +390,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
       reapAtStart(input.cwd);
+      // Detached rate-limited automatic cleanup (#1248).
+      triggerAutoGc(input.cwd);
       // No agent outlives its host process, and its stamp goes below (noteActivity).
       if (event.source !== "compact") agentsLeft(input, null);
       endOldWords();
@@ -411,6 +415,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
+        takeAutoGcNotice(),
         awayNote(input, { again: true }),
       ]
         .filter(Boolean)
@@ -429,6 +434,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         reason: event.reason,
         cwd: input.cwd,
       });
+      triggerAutoGc(input.cwd);
       return NONE;
     case "context.turn": {
       const typed = event.scheduled ? null : event.prompt;
@@ -747,6 +753,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // etc.) do not hold checkouts locked for 15 minutes (#1169).
       if (stopDec.kind !== "continue" && !event.background) {
         endLiveSession(input.session.agentId || input.session.id);
+        triggerAutoGc(input.cwd);
       }
       return stopDec;
     }
