@@ -21,7 +21,9 @@ const FORMATTER =
   /(?:^|\s)(prettier-ignore|oxfmt-ignore|dprint-ignore|biome-ignore\s+format|fmt:\s*(?:off|on|skip)|clang-format\s+(?:off|on)|rustfmt::skip)\b/;
 const TOOL_DIRECTIVE =
   /^\s*(?:<reference\s|@ts-check|@jsx|@flow|@vite-ignore|webpack[A-Z]|go:(?:build|generate|embed)|#?(?:end)?region\b|-\*-\s*coding|frozen_string_literal|@refresh|shellcheck\s+(?:source|shell)=)/;
-const MARKER = /\b(TODO|FIXME|XXX|HACK|TBD)\b/;
+// A real marker starts a comment line (`// TODO: ...`, `// FIXME(owner): ...`,
+// `// TODO fix this`, `// XXX`), not a backticked/quoted mention in prose.
+const MARKER = /(?:^|\n)\s*(TODO|FIXME|XXX|HACK|TBD)(?=$|[\s:([-])/u;
 const LICENCE =
   /SPDX-License-Identifier|copyright\s|\(c\)\s*\d{4}|licen[cs]ed under|all rights reserved/i;
 const LINK =
@@ -203,7 +205,7 @@ export function raiseLane(lane: ReviewLane, findings: readonly DeslopFinding[]):
 
 export const DESLOP_PASSES = {
   prose: "prose: cut filler from the PR body, docs and commit messages",
-  scan: "scan: workit deslop scan --diff, then delete every narration, marker and debug finding",
+  scan: "scan: workit deslop scan --diff, then remove added markers, bare suppressions, debug leftovers, and branch-added comments that only restate code (keep why-comments)",
   mechanical: "mechanical: delete dead code the repo's dead-code and lint tools report",
   "no-comments":
     "no-comments: a fresh-eyes reviewer re-reads every added comment against the keep list",

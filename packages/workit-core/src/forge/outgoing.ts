@@ -128,14 +128,51 @@ type Rule = {
   /** Whether the match is a secret; `value` is its group of that name, its last one, or all of it. */
   counts?: (value: string, groups: Groups, lineText: string) => boolean;
 };
-const RULES: readonly Rule[] = [
+const PROVIDER_RULE_SLUGS: Readonly<Record<string, string>> = {
+  "a GitHub token": "github-token",
+  "a GitLab token": "gitlab-token",
+  "a GitLab session": "gitlab-session",
+  "an npm token": "npm-token",
+  "a YouTrack token": "youtrack-token",
+  "a SonarQube token": "sonarqube-token",
+  "a Hugging Face token": "huggingface-token",
+  "a PyPI token": "pypi-token",
+  "a DigitalOcean token": "digitalocean-token",
+  "a SendGrid key": "sendgrid-key",
+  "a Slack token": "slack-token",
+  "an AWS key": "aws-key",
+  "an API key (sk-)": "api-key-sk",
+  "a Stripe key": "stripe-key",
+  "a Google API key": "google-api-key",
+  "a Google OAuth token": "google-oauth-token",
+  "a Google OAuth secret": "google-oauth-secret",
+  "a Shopify token": "shopify-token",
+  "a JSON web token": "jwt",
+  "a private key": "private-key",
+  "a webhook address": "webhook-url",
+};
+
+const ruleSlug = (kind: string): string =>
+  PROVIDER_RULE_SLUGS[kind] ??
+  kind
+    .toLowerCase()
+    .replace(/^an?\s+/u, "")
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-|-$/gu, "");
+
+const PROVIDER_RULES: readonly (Rule & { rule: string })[] = [
   ...TOKEN_FORMS.map(([kind, pattern]) => ({
+    rule: ruleSlug(kind),
     kind,
     pattern,
     counts: (value: string) => !isKeyName(value),
   })),
-  { kind: "a private key", pattern: PRIVATE_KEY },
-  { kind: "a webhook address", pattern: WEBHOOK },
+  { rule: "private-key", kind: "a private key", pattern: PRIVATE_KEY },
+  { rule: "webhook-url", kind: "a webhook address", pattern: WEBHOOK },
+];
+
+const RULES: readonly Rule[] = [
+  ...PROVIDER_RULES,
   { kind: "a URL with a login", pattern: URL_LOGIN, counts: realLogin },
   { kind: "a login for curl", pattern: CURL_LOGIN, counts: realCurlLogin },
   {
@@ -154,6 +191,44 @@ const lineAt = (text: string, at: number): string => {
   return text.slice(start, end < 0 ? text.length : end);
 };
 
+type ProviderSecretHit = {
+  /** 1-based line where the secret match starts. */
+  line: number;
+  /** 1-based line where the secret match ends (differs from `line` for multi-line keys). */
+  endLine: number;
+  /** Stable rule slug used in allowlist fingerprints. */
+  rule: string;
+  /** Human-readable secret kind (never the value). */
+  kind: string;
+};
+
+/**
+ * High-signal provider-format secrets in `text` (provider tokens, private keys
+ * and webhooks), skipping obvious stand-ins via `madeUp`. Never returns the
+ * secret value.
+ */
+export function findProviderSecrets(text: string): ProviderSecretHit[] {
+  const seen = new Map<string, ProviderSecretHit>();
+  for (const { rule, kind, pattern, counts } of PROVIDER_RULES) {
+    let [line, counted] = [1, 0];
+    for (const match of text.matchAll(pattern)) {
+      const groups: Groups = match.groups ?? {};
+      const value = groups.value ?? (match.at(-1) || match[0]);
+      const at = match.index + match[0].lastIndexOf(value);
+      const before = text.slice(Math.max(0, at - 80), at);
+      if (madeUp(value, before) || (counts && !counts(value, groups, lineAt(text, match.index))))
+        continue;
+      for (; counted < match.index; counted += 1) if (text.charCodeAt(counted) === 10) line += 1;
+      let endLine = line;
+      const matchEnd = match.index + match[0].length;
+      for (let cursor = match.index; cursor < matchEnd; cursor += 1)
+        if (text.charCodeAt(cursor) === 10) endLine += 1;
+      const key = `${line}:${rule}`;
+      if (!seen.has(key)) seen.set(key, { line, endLine, rule, kind });
+    }
+  }
+  return [...seen.values()].toSorted((a, b) => a.line - b.line || a.rule.localeCompare(b.rule));
+}
 /** The secrets in `text`, one for each line, with the line and the kind and never the value. */
 export function findSecrets(text: string): FoundSecret[] {
   const found = new Map<number, string>();

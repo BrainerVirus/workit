@@ -135,6 +135,8 @@ const baseCommit = (
 export type ForkPoint = {
   remote: string;
   base: string;
+  /** The resolved commit of the PR base branch; null when the base is unknown here. */
+  baseRev: string | null;
   /** The merge base of the PR base and HEAD; null when the base is unknown here. */
   fork: string | null;
   /** The base resolved but its fetch failed: the comparison used the older local copy. */
@@ -148,6 +150,7 @@ export function resolveForkPoint(cwd: string, base: string, baseRemote?: string)
   return {
     remote,
     base,
+    baseRev: resolved.rev,
     fork: resolved.rev ? mergeBase(cwd, resolved.rev, "HEAD") : null,
     staleBase: resolved.rev ? resolved.fetchError : null,
     fetchError: resolved.fetchError,

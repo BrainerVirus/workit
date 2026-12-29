@@ -89,6 +89,12 @@ import {
   type SharedHit,
 } from "@workit-dev/core/src/core/workspace-shared";
 import { prMachineAdvisory } from "@workit-dev/core/src/machine/pr-gate";
+import { formatPrDeslopRefusal, scanPrDeslop } from "@workit-dev/core/src/deslop/pr-gate";
+import {
+  formatSecretDiffRefusal,
+  scanDiffSecrets,
+} from "@workit-dev/core/src/security/secret-scan";
+import { scanPrSecuritySignals } from "@workit-dev/core/src/security/pr-signals";
 import {
   checkPrBody,
   honestPrBody,
@@ -124,6 +130,7 @@ import {
   actorFromEnv,
   appendObserved,
   carryLabel,
+  codeKey,
   type CarryNote,
   type LedgerActor,
   type ReadRow,
@@ -582,7 +589,7 @@ const STATUS_USAGE = "workit pr status [<n> | --pr <n> | --branch <b>] [--log-li
 const PR_CREATE_BUDGET_MS = 90_000;
 
 const CREATE_USAGE =
-  'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--issue <#n|ID|url>… [--refs]] [--label <l>]… [--reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>] [--json]';
+  'workit pr create [--base <b> | --track <t>] (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--issue <#n|ID|url>… [--refs]] [--label <l>]… [--reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>] [--no-deslop <reason>] [--json]';
 const MERGE_USAGE =
   "workit pr merge [<n> | --pr <n>] [--squash|--merge|--rebase | --method squash|merge|rebase] [--subject <s>] [--body <b> | --body-file <f|->] [--delete-branch | --keep-branch] [--unverified --reason <why>] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--unreported-ok --reason <why>] [--json]";
 const READY_USAGE =
@@ -1025,6 +1032,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     refs: "boolean",
     changelog: "list",
     "no-changelog": "value",
+    "no-deslop": "value",
   });
   if (typeof flags === "string") return usage(io, flags, CREATE_USAGE);
   // `pr edit`'s spellings and a bare issue id or URL mean the same on create.
@@ -1041,6 +1049,9 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   const skipChangelog = flags.values["no-changelog"]?.trim() ?? null;
   if (skipChangelog === "")
     return usage(io, "--no-changelog needs the reason this PR has no entry", CREATE_USAGE);
+  const skipDeslop = flags.values["no-deslop"]?.trim() ?? null;
+  if (skipDeslop === "")
+    return usage(io, "--no-deslop needs the reason deslop is skipped", CREATE_USAGE);
   const entries: ChangelogEntry[] = [];
   for (const raw of flags.lists.changelog ?? []) {
     const entry = changelogEntry(raw);
@@ -1310,9 +1321,56 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   const honest = honestPrBody(io.cwd, body ?? "", prTemplate?.template);
   for (const item of honest.unchecked)
     io.stderr(`note: unticked "${item}": no fresh workit check on the head backs it\n`);
-  const sharedWarnings = warnShared(io, { title, body: body ?? "", fork: () => forkPoint().fork });
-  const machineAdvisory = prMachineAdvisory(io.cwd, forkPoint().fork);
+  const pointNow = forkPoint();
   const actor = actorFromEnv(io.env);
+  const secretScan = scanDiffSecrets(io.cwd, pointNow.fork, pointNow.baseRev);
+  if (secretScan.status === "blocked") {
+    const refusal = formatSecretDiffRefusal(secretScan, "pr");
+    return emit(
+      io,
+      fail("blocked", refusal.error, {
+        data: { reason: "secret_in_diff", hits: secretScan.hits },
+        unblock: refusal.unblock,
+      }),
+    );
+  }
+  const deslopScan = scanPrDeslop(io.cwd, pointNow.fork);
+  const deslopKey = codeKey(io.cwd);
+  const deslopStatus = skipDeslop !== null ? "skipped" : deslopScan.status;
+  const deslopSummary =
+    skipDeslop !== null
+      ? `deslop: skipped (--no-deslop): ${skipDeslop}`
+      : deslopScan.status === "blocked"
+        ? `deslop: blocked (${deslopScan.blockers.length} finding(s) in ${deslopScan.files} file(s))`
+        : deslopScan.status === "unavailable"
+          ? "deslop: unavailable (base fork point unknown)"
+          : `deslop: clean (${deslopScan.counts.narration} narration in ${deslopScan.files} file(s))`;
+  appendObserved(io.cwd, {
+    type: "deslop.result",
+    actor,
+    ...deslopKey,
+    source: "pr.create",
+    status: deslopStatus,
+    ...(skipDeslop !== null ? { skipped: true, reason: skipDeslop } : {}),
+    what: deslopSummary,
+    removed: 0,
+    reshapes: 0,
+    open: deslopScan.blockers.length,
+    counts: deslopScan.counts,
+  });
+  if (deslopScan.status === "blocked" && skipDeslop === null) {
+    const refusal = formatPrDeslopRefusal(deslopScan);
+    return emit(
+      io,
+      fail("blocked", refusal.error, {
+        data: { reason: "deslop_blocked", deslop: deslopScan },
+        unblock: refusal.unblock,
+      }),
+    );
+  }
+  const securitySignals = scanPrSecuritySignals(io.cwd, pointNow.fork);
+  const sharedWarnings = warnShared(io, { title, body: body ?? "", fork: () => pointNow.fork });
+  const machineAdvisory = prMachineAdvisory(io.cwd, pointNow.fork);
   const result = await progressFor(io).run(
     "Opening the pull request",
     () =>
@@ -1368,6 +1426,14 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...(planned.data.warnings.length ? { warnings: planned.data.warnings } : {}),
     ...(sharedWarnings.length ? { sharedWarnings } : {}),
     ...(machineAdvisory ? { machineAdvisory } : {}),
+    deslop: {
+      status: deslopStatus,
+      files: deslopScan.files,
+      counts: deslopScan.counts,
+      ...(skipDeslop !== null ? { skipped: true, reason: skipDeslop } : {}),
+      durationMs: deslopScan.durationMs,
+    },
+    ...(securitySignals ? { securitySignals } : {}),
     ...(releaseTrack ? { releaseTrack } : {}),
     ...(route ? { flow: route } : {}),
     ...(baseNote ? { baseNote } : {}),
@@ -1388,6 +1454,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...issueLines(links, opened, linked, backlinks, data.number),
     ...planned.data.warnings.map((warning) => `note: ${warning}`),
     ...(machineAdvisory ? machineAdvisory.lines.map((line) => `note: ${line}`) : []),
+    ...(securitySignals ? securitySignals.warnings.map((line) => `warning: ${line}`) : []),
     ...("error" in data.recorded ? [`ledger: not recorded (${data.recorded.error})`] : []),
     `next: ${data.next}${endpointNote(io.cwd)}`,
   ]);

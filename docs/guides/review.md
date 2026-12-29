@@ -64,8 +64,8 @@ Each lane runs its own passes and every pass of the lanes below it.
 | Lane | Passes |
 |---|---|
 | `none` | Prose: cut filler from the PR body, docs and commit messages |
-| `self` | The scan, then delete every narration, marker and debug finding; dead code from the repo's own tools (`knip`, `ts-prune`, `vulture`) |
-| `focused` | A fresh-eyes no-comments pass and a test-quality lens (`workit test-audit --diff`, triaged) |
+| `self` | The scan, then remove added markers, bare suppressions, debug leftovers, dead code from the repo's own tools (`knip`, `ts-prune`, `vulture`), and branch-added narration comments that only restate code (keep why-comments and standing code comments) |
+| `focused` | A fresh-eyes pass trimming only branch-added comments off the keep list (never why-comments or standing code) and a test-quality lens (`workit test-audit --diff`, triaged) |
 | `full` | `workit test-audit --mutate --diff` and one architect sketch of a simpler shape, reported, not applied |
 
 The fresh-eyes pass goes to a reviewer that did not write the change, through
