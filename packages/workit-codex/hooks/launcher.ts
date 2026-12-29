@@ -99,6 +99,7 @@ const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
 const { hasTaskStore, hasYouTrackConfig, mayReach } =
   await import("@workit-dev/core/src/hooks/write-reach");
 const { dropPostToolStamps, mayRunWorkit } = await import("@workit-dev/core/src/hooks/stamp-hint");
+const { readLauncherStdin } = await import("@workit-dev/core/src/hooks/launcher-stdin");
 /** `ytrack` where a command name can end, in any position: a copy of core hooks/ytrack-word.ts. */
 const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
 const namesYtrack = (text: string): boolean => {
@@ -116,8 +117,11 @@ const mayRunUserOnly = (text: string): boolean => {
   );
 };
 
-let payload = "";
-for await (const chunk of process.stdin) payload += String(chunk);
+const rawPayload = await readLauncherStdin(process.stdin, {
+  host: codexHost(),
+  defaultMs: 45_000,
+});
+const payload = rawPayload ?? "";
 
 const SHELL_TOOLS = new Set(["bash", "unified-exec"]);
 /** Codex sends apply_patch; Edit and Write are its matcher aliases, kept in case a release sends them. */
@@ -225,8 +229,10 @@ const quietEvent = (): string | null => {
 };
 
 // PostToolUse: a finished `workit` call's unclaimed stamps go (#994).
-let nativeHandled = false;
-if (process.env.WORKIT_NATIVE_HOOK === "1") {
+let nativeHandled = rawPayload === null;
+if (nativeHandled) {
+  process.stdout.write("{}\n");
+} else if (process.env.WORKIT_NATIVE_HOOK === "1") {
   const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
   const host = codexHost();
   const native = runNativeHookFastPath(host, payload, { hostLabel: host });

@@ -66,6 +66,7 @@ if (tooOld) {
     await import("@workit-dev/core/src/hooks/write-reach");
   const { dropPostToolStamps, mayRunWorkit } =
     await import("@workit-dev/core/src/hooks/stamp-hint");
+  const { readLauncherStdin } = await import("@workit-dev/core/src/hooks/launcher-stdin");
 
   const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
   const namesYtrack = (text: string): boolean => {
@@ -82,8 +83,11 @@ if (tooOld) {
     );
   };
 
-  let payload = "";
-  for await (const chunk of process.stdin) payload += String(chunk);
+  const rawPayload = await readLauncherStdin(process.stdin, {
+    host: antigravityHost(),
+    defaultMs: 20_000,
+  });
+  const payload = rawPayload ?? "";
 
   const SHELL_TOOLS = new Set(["run_command", "bash", "shell"]);
   const WRITE_TOOLS = new Set(["editfile", "writefile", "edit", "write", "applypatch"]);
@@ -177,8 +181,10 @@ if (tooOld) {
     }
   };
 
-  let nativeHandled = false;
-  if (process.env.WORKIT_NATIVE_HOOK === "1") {
+  let nativeHandled = rawPayload === null;
+  if (nativeHandled) {
+    process.stdout.write("{}\n");
+  } else if (process.env.WORKIT_NATIVE_HOOK === "1") {
     const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
     const host = antigravityHost();
     const native = runNativeHookFastPath(host, payload, { hostLabel: host });

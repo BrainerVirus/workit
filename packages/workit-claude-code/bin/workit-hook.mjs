@@ -35,7 +35,13 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { floorMessage, floorOfRange, handleBelowFloor } from "./node-resolve.mjs";
+import {
+  floorMessage,
+  floorOfRange,
+  handleBelowFloor,
+  readStdinWithin,
+  stdinTimeoutMs,
+} from "./node-resolve.mjs";
 import {
   configDir as workitConfigDir,
   dataDir as workitDataDir,
@@ -180,10 +186,33 @@ if (tooOld && hookNode && !noHome)
 // (`workit pr create`, `workit ci wait`) may get the workit-ship nudge. A
 // command that may be heavy (a catalog word or a pattern's first word, the
 // copy of core/heavy-words.ts below) goes to the heavy-command gate.
-let payload = "";
-for await (const chunk of process.stdin) payload += String(chunk);
+const stdinLimitMs = stdinTimeoutMs(process.env, 8_000);
+const rawPayload = await readStdinWithin(process.stdin, stdinLimitMs);
 let nativeAnswer = null;
-if (process.env.WORKIT_NATIVE_HOOK === "1") {
+const payload = rawPayload === null ? "" : rawPayload;
+if (rawPayload === null) {
+  try {
+    mkdirSync(stateDir(), { recursive: true });
+    appendFileSync(
+      path.join(stateDir(), "hook-skips.jsonl"),
+      `${JSON.stringify({
+        at: new Date().toISOString(),
+        host: "claude_code",
+        event: null,
+        outcome: "skip",
+        stage: "input",
+        elapsedMs: Math.round(Date.now() - performance.timeOrigin),
+      })}\n`,
+    );
+  } catch {
+    // The answer still reaches Claude; only the doctor count is lost.
+  }
+  process.stderr.write(
+    `[workit] workit context skipped: host under load (past the ${stdinLimitMs} ms hook deadline)\n`,
+  );
+  nativeAnswer = "{}\n";
+}
+if (nativeAnswer === null && process.env.WORKIT_NATIVE_HOOK === "1") {
   const isFile = (file) => {
     try {
       return statSync(file).isFile();
@@ -1062,12 +1091,21 @@ if (nativeAnswer !== null) {
 } else if (noHome) {
   failOpen(noHome);
 } else if (fromSource) {
+  const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
+  const bunTimeoutMs =
+    Number.isFinite(override) && override > 0 ? (override < 500 ? 5_000 : override) : 20_000;
   const run = spawnSync(process.env.WORKIT_BUN ?? "bun", [source], {
     input: payload,
     stdio: ["pipe", "inherit", "inherit"],
+    timeout: bunTimeoutMs,
     windowsHide: true,
   });
-  if (run.error) failOpen(`bun is required for the local pin (${run.error.message})`);
+  if (run.error)
+    failOpen(
+      run.error.code === "ETIMEDOUT"
+        ? `local-pin hook timed out after ${bunTimeoutMs} ms`
+        : `bun is required for the local pin (${run.error.message})`,
+    );
   else process.exitCode = run.status ?? 0;
 } else if (existsSync(dist)) {
   let runClaudeHook;

@@ -18,6 +18,8 @@ import {
   floorMessage,
   floorOfRange,
   nodeRecord,
+  readStdinWithin,
+  reexecOnNode,
   resolveHookNode,
   scanInstalledNodes,
 } from "@/packages/workit-core/src/core/node-resolve.mjs";
@@ -275,5 +277,26 @@ test.skipIf(process.platform === "win32")(
     });
     expect(file).toBe(path.join(link, "node.json"));
     expect(readFileSync(path.join(real, "node.json"), "utf8")).toContain("/opt/node/bin/node");
+  },
+);
+
+test("Given a stalled stdin stream, When readStdinWithin times out, Then it returns null and destroys the stream", async () => {
+  let destroyed = false;
+  const stalled = {
+    [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => {}) }),
+    destroy: () => {
+      destroyed = true;
+    },
+  };
+  expect(await readStdinWithin(stalled, 20)).toBeNull();
+  expect(destroyed).toBe(true);
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given a resolved Node binary that hangs at start, When reexecOnNode runs, Then it times out and returns null instead of hanging forever",
+  () => {
+    const fake = install(path.join(scratchDir("wk-hang-node-"), "node"));
+    writeFileSync(fake, "#!/bin/sh\nexec sleep 60\n");
+    expect(reexecOnNode(fake, "/dev/null", [], bareNodeEnv(), 200)).toBeNull();
   },
 );

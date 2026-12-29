@@ -3,3 +3,5 @@
 import { runClaudeHook } from "./hook";
 
 process.exitCode = await runClaudeHook(process.stdin, process.stdout);
+// A payload that never ended must not keep the process alive past its answer.
+process.stdin.destroy();

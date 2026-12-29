@@ -2,7 +2,7 @@
 // past its own deadline Codex gets its native PreToolUse shape naming the
 // skip. WORKIT_HOOK_DEADLINE_MS=1 lets start-up spend the budget; no sleep.
 import { afterAll, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -90,4 +90,52 @@ test("Given a fast Codex PreToolUse, When Codex runs the hook, Then its output i
   expect(run.status).toBe(0);
   expect(run.json).toEqual(dispatchHook(codexAdapter, gitCommand(cwd), {}).json);
   expect(run.stderr).not.toContain("host under load");
+});
+
+test("Given the Codex hook launcher whose stdin never closes, When the deadline passes, Then it exits 0 with {} and records an input skip instead of hanging", async () => {
+  const launcher = path.resolve(import.meta.dir, "../../packages/workit-codex/hooks/launcher.ts");
+  const state = dir(() => mkdtempSync(path.join(tmpdir(), "workit-codex-stdin-stall-")));
+  const out = await new Promise<{
+    status: number | null;
+    stdout: string;
+    stderr: string;
+    killed: boolean;
+  }>((resolve) => {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: process.env.PATH ?? "",
+      WORKIT_HOOK_DEADLINE_MS: "150",
+      WORKIT_STATE_DIR: state,
+    };
+    delete env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE;
+    delete env.CODEX_ELECTRON_RESOURCES_PATH;
+    const child = spawn(process.execPath, [launcher], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env,
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let killed = false;
+    child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    const timer = setTimeout(() => {
+      killed = true;
+      child.kill("SIGKILL");
+    }, 10_000);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr, killed });
+    });
+  });
+  expect(out.killed).toBe(false);
+  expect(out.status).toBe(0);
+  expect(JSON.parse(out.stdout)).toEqual({});
+  expect(out.stderr).toContain("past the 150 ms hook deadline");
+  expect(JSON.parse(readFileSync(path.join(state, "hook-skips.jsonl"), "utf8"))).toMatchObject({
+    host: "codex_cli",
+    event: null,
+    outcome: "skip",
+    stage: "input",
+  });
 });

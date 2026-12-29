@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -584,6 +584,58 @@ describe("Antigravity & T3 Code adapter", () => {
     });
     expect(resolveAntigravityWorkspaceRoot(subdir, {}, plugin, () => null)).toBe(
       fs.realpathSync(repo),
+    );
+  });
+
+  test("Given the Antigravity hook launcher whose stdin never closes, When the deadline passes, Then it exits 0 with {} and records an input skip instead of hanging", async () => {
+    const launcher = path.resolve(
+      import.meta.dir,
+      "../../packages/workit-antigravity/hooks/launcher.ts",
+    );
+    const state = makeTemp("workit-agy-stdin-stall-");
+    const out = await new Promise<{
+      status: number | null;
+      stdout: string;
+      stderr: string;
+      killed: boolean;
+    }>((resolve) => {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        PATH: process.env.PATH ?? "",
+        WORKIT_HOOK_DEADLINE_MS: "150",
+        WORKIT_STATE_DIR: state,
+      };
+      delete env.T3CODE_THREAD_ID;
+      const child = spawn(process.execPath, [launcher], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env,
+        windowsHide: true,
+      });
+      let stdout = "";
+      let stderr = "";
+      let killed = false;
+      child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+      child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+      const timer = setTimeout(() => {
+        killed = true;
+        child.kill("SIGKILL");
+      }, 10_000);
+      child.on("close", (status) => {
+        clearTimeout(timer);
+        resolve({ status, stdout, stderr, killed });
+      });
+    });
+    expect(out.killed).toBe(false);
+    expect(out.status).toBe(0);
+    expect(JSON.parse(out.stdout)).toEqual({});
+    expect(out.stderr).toContain("past the 150 ms hook deadline");
+    expect(JSON.parse(fs.readFileSync(path.join(state, "hook-skips.jsonl"), "utf8"))).toMatchObject(
+      {
+        host: "antigravity_cli",
+        event: null,
+        outcome: "skip",
+        stage: "input",
+      },
     );
   });
 });
