@@ -549,7 +549,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       injectNotes(session, modelKey(session.model), notes);
       injectStaleWarning(notes);
       if (panel) panels.set(sessionID, panel);
-      await claude.update(session, notes, point, overview?.folded ?? absent?.description);
+      await claude.update(
+        (await injectionSessionOf(session)) ?? session,
+        notes,
+        point,
+        overview?.folded ?? absent?.description,
+      );
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
@@ -579,11 +584,16 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     let id = sessionID;
     /** It and those above it, without the one at the top. */
     const helpers: string[] = [];
+    const seen = new Set<string>();
     for (;;) {
+      if (seen.has(id)) return { id, found: false, helpers };
+      seen.add(id);
       const session = await sessionFacts(ctx, id);
-      if (!session?.parentID) return { id, found: session !== null, helpers };
+      const parent =
+        session?.parentID ?? (session === null ? lifecycle.directChildren.get(id) : undefined);
+      if (!parent) return { id, found: session !== null, helpers };
       helpers.push(id);
-      id = session.parentID;
+      id = parent;
     }
   };
   /** The lead of a session, which of its subagents it is, and those that wait for it; the host is asked once for each. */
@@ -602,6 +612,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     }
     return family;
   };
+  /** Enrich a child session with `nested` when it is depth 2 or deeper (#1141). */
+  const injectionSessionOf = async (
+    session: V2Session | null,
+  ): Promise<(V2Session & { nested?: boolean }) | null> =>
+    session && session.parentID
+      ? { ...session, nested: ((await familyOf(session.id))?.above.length ?? 0) > 0 }
+      : session;
   /**
    * Stamp what a session does, for the idle rule of its servers. A child's stamp
    * is its lead's; calls for one session wait for the same lookup, so they stay in order.
@@ -731,7 +748,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const shellSession = await applyShellSession(pendingShells, event, async (sessionID) => {
         const parent =
           lifecycle.directChildren.get(sessionID) ?? (await sessionFacts(ctx, sessionID))?.parentID;
-        return parent && (await rootOf(parent)).id;
+        if (!parent) return undefined;
+        const { id, helpers } = await rootOf(parent);
+        return [id, ...helpers.toReversed()].join(":");
       });
       applyApprovalTicket(approvalAsks, shellSession, event);
     });
@@ -827,7 +846,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   });
   await ctx.session.hook("context", async (event) => {
     nextModel.asks(String(event.sessionID), false);
-    const session = await sessionFacts(ctx, String(event.sessionID));
+    const session = await injectionSessionOf(await sessionFacts(ctx, String(event.sessionID)));
     const switched = modelSwitched(sessionModels, String(event.sessionID), modelKey(event.model));
     const alone = withoutLines(event.messages);
     if (session && sameWorkspace(root, session.directory)) {
@@ -870,7 +889,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   await ctx.session.hook("compaction", async (event) => {
     const sessionID = String(event.sessionID);
     nextModel.asks(sessionID, true);
-    const session = await sessionFacts(ctx, sessionID);
+    const session = await injectionSessionOf(await sessionFacts(ctx, sessionID));
     withoutLines(event.messages);
     // The copy it has, then a fresh one: the history shrinks.
     if (claude.context(session, event)) claude.drop(sessionID);

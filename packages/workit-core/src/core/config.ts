@@ -35,6 +35,19 @@ export type ToolkitConfig = {
   requests?: RequestsMode;
   /** The small model that reads for it, by provider id. */
   requestsModels?: Record<string, string>;
+  /** Nested subagent delegation settings (opt-in; default maxDepth 1). */
+  delegation?: DelegationConfig;
+};
+
+/** Maximum subagent delegation depth: 1 (default) or 2 (opt-in read-only helper). */
+export type DelegationMaxDepth = 1 | 2;
+type DelegationConfig = { maxDepth?: DelegationMaxDepth };
+const isDelegationMaxDepth = (value: unknown): value is DelegationMaxDepth =>
+  value === 1 || value === 2;
+const parseDelegation = (value: unknown): DelegationConfig | null => {
+  if (!isConfigObject(value)) return null;
+  const { maxDepth } = value as { maxDepth?: unknown };
+  return isDelegationMaxDepth(maxDepth) ? { maxDepth } : null;
 };
 
 /** `silent`: a small model takes down what the person asks for, and only `workit requests` shows it. */
@@ -186,6 +199,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
       : "conventional"
   ) as CommitFlavorPreset;
   const models = modelsByProvider(input.requestsModels);
+  const delegation = parseDelegation(input.delegation);
   const config: ToolkitConfig = {
     locale,
     localeOptions: Array.isArray(input.localeOptions)
@@ -215,6 +229,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
     ...(isCatchUpMode(input.catchUp) ? { catchUp: input.catchUp } : {}),
     ...(isRequestsMode(input.requests) ? { requests: input.requests } : {}),
     ...(models ? { requestsModels: models } : {}),
+    ...(delegation ? { delegation } : {}),
   };
   if (!Object.hasOwn(PRESETS, input.branchPolicy?.preset as string))
     unchosenBranchPolicy.add(config);
@@ -265,6 +280,7 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     // Set only by hand.
     ...(current.requests ? { requests: current.requests } : {}),
     ...(current.requestsModels ? { requestsModels: current.requestsModels } : {}),
+    ...(current.delegation ? { delegation: current.delegation } : {}),
   };
   mergedFrom.set(merged, input);
   return merged;
@@ -433,6 +449,7 @@ export const CONFIG_KEYS = [
   "requests",
   "requestsModels",
   "idleServers",
+  "delegation",
 ] as const;
 
 /** What `raw` has of CONFIG_KEYS, in that order; nothing of a file that cannot be read. */
@@ -466,6 +483,10 @@ export const writeConfig = (config: ToolkitConfig): void => {
 
 /** The `catchUp` setting; `auto` when it is missing or cannot be read. */
 export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp ?? "auto";
+
+/** The configured nested delegation max depth; 1 when unset or unreadable. */
+export const delegationMaxDepth = (dir?: string): DelegationMaxDepth =>
+  readConfigTyped(dir).config?.delegation?.maxDepth ?? 1;
 
 /** The `requests` setting and its models; off when it is missing or cannot be read. */
 export const requestsSetting = (

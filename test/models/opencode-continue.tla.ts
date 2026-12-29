@@ -37,9 +37,8 @@
 // | settleCall       | messageAccepted 1    | then only `keepResults` |
 // | settleCall       | messageFailed 1      | then only `keepResults` |
 // | syncRow          | readSession 1        | the step before `settleEvent` or `settleSync` |
-// | trustedLead      | readSession 1        | before any read |
-// | vetoLaunch       | trustedLead 3        | before any read |
-// | vetoLaunch       | readSession 5        | two before `veto`, with one late answer for both; the others only word a refusal |
+// | vetoLaunch       | authorizeCaller 3    | before any read; rejects nested launches unless depth-2 explore is opted in |
+// | vetoLaunch       | readSession 2        | two before `veto`, with one late answer for both |
 // | vetoLaunch       | settleDue 1          | the same look as after `leadGoesOn` |
 // | vetoLaunch       | reconcilePending 2   | before the rows are read |
 // | vetoLaunch       | withLook 3           | `veto` and `rivalLaunches` |
