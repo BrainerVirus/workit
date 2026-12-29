@@ -433,6 +433,16 @@ test("Given a fanout plan with a parsing/fix slice vs an ordinary slice, When wo
   );
   expect(specialized.code, specialized.stderr).toBe(0);
   const specData = specialized.json().data;
+  expect(specData.testKinds).toEqual([
+    expect.objectContaining({
+      kind: "parsing",
+      recipe: "generated cases compared with a real parser",
+    }),
+    expect.objectContaining({
+      kind: "bug-fix",
+      recipe: "a test seen failing first",
+    }),
+  ]);
   expect(specData.text).toContain(
     "  test-kind: parsing -> generated cases compared with a real parser; bug fix -> a test seen failing first",
   );
@@ -445,5 +455,5 @@ test("Given a fanout plan with a parsing/fix slice vs an ordinary slice, When wo
   });
   expect(plain.code, plain.stderr).toBe(0);
   expect(plain.json().data.text).not.toContain("test-kind:");
-  expect(plain.json().data.textKinds).toBeUndefined();
+  expect(plain.json().data.testKinds).toBeUndefined();
 });

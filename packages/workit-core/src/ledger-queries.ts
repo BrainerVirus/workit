@@ -197,10 +197,19 @@ export const branchRecorded = (
 export const checksAt = (cwd: string, heads: readonly string[]): LedgerResult<StoredRow[]> =>
   every(cwd, { types: ["check"], heads });
 
-/** The CLI `workit check` runs on `branch`, oldest first. */
+/**
+ * The CLI `workit check` runs on `branch` since the newest `pr.merged` row on
+ * that branch (so a reused branch name starts fresh), oldest first.
+ */
 export const checksOnBranch = (cwd: string, branch: string): LedgerResult<StoredRow[]> => {
-  const read = scan(cwd, { types: ["check"], branch }, byCli);
-  return read.ok ? { ok: true, value: read.value.toReversed() } : read;
+  const read = scan(cwd, { types: ["check", "pr.merged"], branch }, byCli);
+  if (!read.ok) return read;
+  const recent: StoredRow[] = [];
+  for (const row of read.value) {
+    if (row.type === "pr.merged") break;
+    recent.push(row);
+  }
+  return { ok: true, value: recent.toReversed() };
 };
 
 /** The check runs a verdict on `branch` is held to: the branch's, and the ones it cites by id. */

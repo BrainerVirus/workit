@@ -269,12 +269,16 @@ function extractRegistrySurface(file: string, source: string): SurfaceItem[] {
     const raw = match[1] ?? match[2] ?? match[3] ?? "";
     const text = expand(unescapeJsString(raw));
     for (const cmd of text.matchAll(
-      /(?:^|\|\s*)workit\s+([a-z][a-z0-9-]*)(?:\s+([a-z][a-z0-9-]*)(?!\s*\|))?/gu,
+      /(?:^|\|\s*)workit\s+([a-z][a-z0-9-]*)(?![a-z0-9-])(?:\s+([a-z][a-z0-9-]*(?:\|[a-z][a-z0-9-]*)*)(?![a-z0-9-]))?/gu,
     )) {
       const verb = cmd[1];
-      const sub = cmd[2];
+      const rawSub = cmd[2];
       verbs.add(`workit ${verb}`);
-      if (sub && sub !== "options") verbs.add(`workit ${verb} ${sub}`);
+      if (rawSub) {
+        for (const sub of rawSub.split("|")) {
+          if (sub && sub !== "options") verbs.add(`workit ${verb} ${sub}`);
+        }
+      }
     }
     for (const flag of text.matchAll(/(?<![A-Za-z0-9_-])(--[a-z][a-z0-9-]*)(?![A-Za-z0-9_-])/gu)) {
       flags.add(flag[1]);
@@ -489,7 +493,10 @@ function extractTreeSurface(
   const items = new Map<string, SurfaceItem>();
   const addAll = (list: SurfaceItem[]) => {
     for (const item of list) {
-      const id = `${item.kind}:${item.name}`;
+      const id =
+        item.kind === "export"
+          ? `${item.kind}:${item.pkgName ?? item.source}:${item.name}`
+          : `${item.kind}:${item.name}`;
       if (!items.has(id)) items.set(id, item);
     }
   };
@@ -515,69 +522,140 @@ function extractTreeSurface(
   return items;
 }
 
-/** Build the regexes that recognize a surface item inside a line of user documentation. */
-function matchersForItem(item: SurfaceItem): RegExp[] {
+const configLeaf = (name: string): string =>
+  name.includes(".") ? (name.split(".").at(-1) ?? name) : name;
+
+/** Extract inline backtick code spans (`...`) from a Markdown line. */
+function inlineCodeSpans(line: string): string[] {
+  const spans: string[] = [];
+  for (const match of line.matchAll(/`([^`]+)`/gu)) {
+    if (match[1]) spans.push(match[1]);
+  }
+  return spans;
+}
+
+/** Per-line flag indicating whether a Markdown line sits inside a fenced code block. */
+function fencedLineFlags(lines: readonly string[]): boolean[] {
+  const flags: boolean[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (fenceChar === null) {
+      const open = /^(`{3,}|~{3,})/u.exec(trimmed);
+      if (open) {
+        fenceChar = open[1][0] as "`" | "~";
+        fenceLen = open[1].length;
+        flags.push(false);
+        continue;
+      }
+      flags.push(false);
+    } else {
+      const close = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`, "u");
+      if (close.test(trimmed)) {
+        fenceChar = null;
+        fenceLen = 0;
+        flags.push(false);
+        continue;
+      }
+      flags.push(true);
+    }
+  }
+  return flags;
+}
+
+type LineMatcher = (line: string, inFence: boolean) => boolean;
+
+/** Build a line matcher that recognizes a surface item inside user documentation. */
+function matcherForItem(item: SurfaceItem, allowBareLeaf: boolean): LineMatcher {
   switch (item.kind) {
     case "verb": {
       const parts = item.name.split(/\s+/u);
-      if (parts.length === 2) {
-        return [new RegExp(`\\b${escapeRe(parts[0])}\\s+${escapeRe(parts[1])}(?![a-z0-9_-])`, "u")];
-      }
-      if (parts.length >= 3) {
-        const [bin, verb, sub] = parts;
-        return [
-          new RegExp(
-            `\\b${escapeRe(bin)}\\s+${escapeRe(verb)}\\s+${escapeRe(sub)}(?![a-z0-9_-])`,
-            "u",
-          ),
-          // CLI reference table row: `workit pr status|create|close` (with optional `\|` escapes).
-          new RegExp(
-            `\`${escapeRe(bin)}\\s+${escapeRe(verb)}\\s+[^\`]*\\b${escapeRe(sub)}\\b`,
-            "u",
-          ),
-        ];
-      }
-      return [new RegExp(`\\b${escapeRe(item.name)}\\b`, "u")];
+      const patterns =
+        parts.length === 2
+          ? [new RegExp(`\\b${escapeRe(parts[0])}\\s+${escapeRe(parts[1])}(?![a-z0-9_-])`, "u")]
+          : parts.length >= 3
+            ? [
+                new RegExp(
+                  `\\b${escapeRe(parts[0])}\\s+${escapeRe(parts[1])}\\s+${escapeRe(parts[2])}(?![a-z0-9_-])`,
+                  "u",
+                ),
+                // CLI reference table row: `workit pr status|create|close` (with optional `\|` escapes).
+                new RegExp(
+                  `\`${escapeRe(parts[0])}\\s+${escapeRe(parts[1])}\\s+[^\`]*\\b${escapeRe(parts[2])}\\b`,
+                  "u",
+                ),
+              ]
+            : [new RegExp(`\\b${escapeRe(item.name)}\\b`, "u")];
+      return (line) => patterns.some((pattern) => pattern.test(line));
     }
-    case "flag":
-      return [new RegExp(`(?<![A-Za-z0-9_-])${escapeRe(item.name)}(?![A-Za-z0-9_-])`, "u")];
+    case "flag": {
+      const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escapeRe(item.name)}(?![A-Za-z0-9_-])`, "u");
+      return (line) => pattern.test(line);
+    }
     case "config-key": {
-      const out: RegExp[] = [];
+      const patterns: RegExp[] = [];
       if (item.name.includes(".")) {
-        out.push(new RegExp(`(?<![A-Za-z0-9_.-])${escapeRe(item.name)}(?![A-Za-z0-9_-])`, "u"));
-        const leaf = item.name.split(".").at(-1) ?? "";
-        if (leaf && !GENERIC_CONFIG_LEAVES.has(leaf)) {
+        patterns.push(
+          new RegExp(`(?<![A-Za-z0-9_.-])${escapeRe(item.name)}(?![A-Za-z0-9_-])`, "u"),
+        );
+        const leaf = configLeaf(item.name);
+        if (allowBareLeaf && leaf && !GENERIC_CONFIG_LEAVES.has(leaf)) {
           const esc = escapeRe(leaf);
-          out.push(new RegExp(`\`${esc}\`|["']${esc}["']\\s*:|(?<![A-Za-z0-9_.-])${esc}=`, "u"));
+          patterns.push(
+            new RegExp(`\`${esc}\`|["']${esc}["']\\s*:|(?<![A-Za-z0-9_.-])${esc}=`, "u"),
+          );
         }
       } else {
         const esc = escapeRe(item.name);
-        out.push(new RegExp(`\`${esc}\`|["']${esc}["']\\s*:|(?<![A-Za-z0-9_.-])${esc}=`, "u"));
+        patterns.push(new RegExp(`\`${esc}\`|["']${esc}["']\\s*:|(?<![A-Za-z0-9_.-])${esc}=`, "u"));
       }
-      return out;
+      return (line) => patterns.some((pattern) => pattern.test(line));
     }
-    case "bin":
-      return [new RegExp(`(?<![A-Za-z0-9_-])${escapeRe(item.name)}(?![A-Za-z0-9_-])`, "u")];
+    case "bin": {
+      const esc = escapeRe(item.name);
+      const token = new RegExp(`(?<![A-Za-z0-9_.-])${esc}(?![A-Za-z0-9_.-])`, "u");
+      const shellInvoke = new RegExp(
+        `(?:^|\\s)(?:\\$\\s+|npx\\s+(?:-y\\s+)?|bunx\\s+|pnpm\\s+exec\\s+|yarn\\s+)${esc}(?![A-Za-z0-9_.-])`,
+        "u",
+      );
+      return (line, inFence) =>
+        (inFence && token.test(line)) ||
+        shellInvoke.test(line) ||
+        inlineCodeSpans(line).some((span) => token.test(span));
+    }
     case "export": {
-      const out = [new RegExp(`(?<![A-Za-z0-9_./-])${escapeRe(item.name)}(?![A-Za-z0-9_/-])`, "u")];
-      if (item.pkgName && item.name.startsWith("./")) {
-        const imported = `${item.pkgName}/${item.name.slice(2)}`;
-        out.push(new RegExp(`(?<![A-Za-z0-9_./-])${escapeRe(imported)}(?![A-Za-z0-9_/-])`, "u"));
-      }
-      return out;
+      const esc = escapeRe(item.name);
+      const bareToken = new RegExp(`(?<![A-Za-z0-9_./-])${esc}(?![A-Za-z0-9_./-])`, "u");
+      const quotedBare = new RegExp(`["']${esc}["']`, "u");
+      const pkgImport =
+        item.pkgName && item.name.startsWith("./")
+          ? new RegExp(
+              `(?<![A-Za-z0-9_./-])${escapeRe(`${item.pkgName}/${item.name.slice(2)}`)}(?![A-Za-z0-9_./-])`,
+              "u",
+            )
+          : null;
+      return (line, inFence) =>
+        (pkgImport !== null && pkgImport.test(line)) ||
+        (inFence && bareToken.test(line)) ||
+        quotedBare.test(line) ||
+        inlineCodeSpans(line).some((span) => bareToken.test(span));
     }
   }
 }
 
-type DocLines = { file: string; lines: string[] };
+type DocLines = { file: string; lines: string[]; fenced: boolean[] };
 
-function findDocRefs(item: SurfaceItem, docs: readonly DocLines[]): DocReference[] {
-  const patterns = matchersForItem(item);
+function findDocRefs(
+  item: SurfaceItem,
+  docs: readonly DocLines[],
+  allowBareLeaf = true,
+): DocReference[] {
+  const matches = matcherForItem(item, allowBareLeaf);
   const refs: DocReference[] = [];
   for (const doc of docs) {
     for (let index = 0; index < doc.lines.length; index += 1) {
-      const text = doc.lines[index];
-      if (patterns.some((pattern) => pattern.test(text))) {
+      if (matches(doc.lines[index], doc.fenced[index] ?? false)) {
         refs.push({ item, file: doc.file, line: index + 1 });
       }
     }
@@ -689,12 +767,32 @@ export function checkDocsSurface(
   const docs: DocLines[] = [];
   for (const file of userDocPaths) {
     const text = decodeBlob(blobs, headTree.get(file));
-    if (text !== null) docs.push({ file, lines: text.split("\n") });
+    if (text !== null) {
+      const lines = text.split("\n");
+      docs.push({ file, lines, fenced: fencedLineFlags(lines) });
+    }
+  }
+
+  // Disable bare-leaf config-key matching whenever another config key shares that leaf:
+  // - for removed dotted keys: any leaf still present in `headSurface`
+  // - for added dotted keys: any leaf already in `baseSurface` or shared by >1 key in `headSurface`
+  const baseConfigLeaves = new Set<string>();
+  for (const item of baseSurface.values()) {
+    if (item.kind === "config-key") baseConfigLeaves.add(configLeaf(item.name));
+  }
+  const headConfigLeafCounts = new Map<string, number>();
+  for (const item of headSurface.values()) {
+    if (item.kind === "config-key") {
+      const leaf = configLeaf(item.name);
+      headConfigLeafCounts.set(leaf, (headConfigLeafCounts.get(leaf) ?? 0) + 1);
+    }
   }
 
   const removedDocumented: DocReference[] = [];
   for (const item of removed) {
-    removedDocumented.push(...findDocRefs(item, docs));
+    const allowBareLeaf =
+      item.kind !== "config-key" || !headConfigLeafCounts.has(configLeaf(item.name));
+    removedDocumented.push(...findDocRefs(item, docs, allowBareLeaf));
   }
   removedDocumented.sort(
     (a, b) =>
@@ -703,7 +801,11 @@ export function checkDocsSurface(
 
   const addedUndocumented: SurfaceItem[] = [];
   for (const item of added) {
-    if (findDocRefs(item, docs).length === 0) addedUndocumented.push(item);
+    const leaf = item.kind === "config-key" ? configLeaf(item.name) : "";
+    const allowBareLeaf =
+      item.kind !== "config-key" ||
+      (!baseConfigLeaves.has(leaf) && (headConfigLeafCounts.get(leaf) ?? 0) <= 1);
+    if (findDocRefs(item, docs, allowBareLeaf).length === 0) addedUndocumented.push(item);
   }
 
   return {

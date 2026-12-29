@@ -298,3 +298,156 @@ test("Given a repo with NO detectable public surface, When docsGate runs with do
   });
   expect(reported).toEqual({ status: "reported" });
 });
+
+test("Given pipe-separated subcommand aliases like `workit ledger list|show`, When checkDocsSurface compares base and head, Then both aliases are extracted without mid-word backtracking", () => {
+  const baseRegistry = `export const VERBS = [
+  { name: "ledger", subcommands: [{ name: "list", usage: "workit ledger list|show [--branch <b>]" }] },
+];\n`;
+  const headRegistry = `export const VERBS = [
+  { name: "ledger", subcommands: [{ name: "list", usage: "workit ledger list [--branch <b>]" }] },
+];\n`;
+  const { cwd, base } = makeRepo(
+    {
+      "packages/workit-cli/src/verbs/registry.ts": baseRegistry,
+      "README.md": "# Acme\n\nRun `workit ledger show` to inspect rows.\n",
+    },
+    {
+      "packages/workit-cli/src/verbs/registry.ts": headRegistry,
+    },
+  );
+
+  const report = checkDocsSurface(cwd, { baseRev: base, headRev: "HEAD" });
+  expect(report.removed.map((item) => item.name)).toEqual(["workit ledger show"]);
+  expect(report.added).toEqual([]);
+  expect(report.removedDocumented.map((ref) => `${ref.item.name}@${ref.file}:${ref.line}`)).toEqual(
+    ["workit ledger show@README.md:3"],
+  );
+});
+
+test("Given config keys that share a leaf name across nested sections, When one is removed or added, Then bare-leaf matching is disabled so surviving/existing siblings never cause false blocks or false passes", () => {
+  const baseSchema = JSON.stringify(
+    {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: {
+        workspaces: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              releaseNotes: { type: "string" },
+              customTimeout: { type: "number" },
+              legacyTrack: {
+                type: "object",
+                properties: {
+                  releaseNotes: { type: "string" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+  const headSchema = JSON.stringify(
+    {
+      $schema: "http://json-schema.org/draft-07/schema#",
+      type: "object",
+      properties: {
+        workspaces: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              releaseNotes: { type: "string" },
+              customTimeout: { type: "number" },
+              nextTrack: {
+                type: "object",
+                properties: {
+                  customTimeout: { type: "number" },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+  const { cwd, base } = makeRepo(
+    {
+      "packages/workit-core/schemas/workspaces.json": `${baseSchema}\n`,
+      "README.md": "# Config\n\nSet `releaseNotes` to auto.\nSet `customTimeout` to 30.\n",
+    },
+    {
+      "packages/workit-core/schemas/workspaces.json": `${headSchema}\n`,
+    },
+  );
+
+  const report = checkDocsSurface(cwd, { baseRev: base, headRev: "HEAD" });
+  // Removing `legacyTrack.releaseNotes` must NOT false-block on bare `` `releaseNotes` `` because top-level `releaseNotes` survives.
+  expect(report.removedDocumented).toEqual([]);
+  // Adding `nextTrack.customTimeout` must NOT false-pass on bare `` `customTimeout` `` because top-level `customTimeout` already existed.
+  expect(report.addedUndocumented.map((item) => item.name)).toContain("nextTrack.customTimeout");
+});
+
+test("Given exports, prose-word bins, and monorepo packages with matching subpath exports, When checkDocsSurface runs, Then markdown links and prose words do not false-match and monorepo exports do not collide", () => {
+  const pkgA = JSON.stringify(
+    { name: "@acme/a", exports: { ".": "./dist/index.js", "./utils": "./dist/utils.js" } },
+    null,
+    2,
+  );
+  const pkgBBase = JSON.stringify(
+    {
+      name: "@acme/b",
+      bin: { dev: "dist/dev.js" },
+      exports: {
+        ".": "./dist/index.js",
+        "./utils": "./dist/utils.js",
+        "./config": "./dist/config.js",
+      },
+    },
+    null,
+    2,
+  );
+  const pkgBHead = JSON.stringify(
+    {
+      name: "@acme/b",
+      bin: { run: "dist/run.js" },
+      exports: { ".": "./dist/index.js" },
+    },
+    null,
+    2,
+  );
+  const { cwd, base } = makeRepo(
+    {
+      "packages/a/package.json": `${pkgA}\n`,
+      "packages/b/package.json": `${pkgBBase}\n`,
+      "README.md": [
+        "# Acme",
+        "",
+        "See [Config](./config.md) for settings, and run dev checks locally.",
+        "Import `@acme/b/utils` for package B helpers.",
+        "",
+      ].join("\n"),
+    },
+    {
+      "packages/b/package.json": `${pkgBHead}\n`,
+    },
+  );
+
+  const report = checkDocsSurface(cwd, { baseRev: base, headRev: "HEAD" });
+  // `./config` must NOT match `[Config](./config.md)`.
+  // `dev` must NOT match ordinary prose "run dev checks locally".
+  // `@acme/b`'s `./utils` MUST NOT be shadowed by `@acme/a`'s surviving `./utils`.
+  expect(
+    report.removedDocumented.map(
+      (ref) => `${ref.item.pkgName}:${ref.item.name}@${ref.file}:${ref.line}`,
+    ),
+  ).toEqual(["@acme/b:./utils@README.md:4"]);
+  // New bin `run` must NOT false-pass on prose word "run" — it is still undocumented.
+  expect(report.addedUndocumented.map((item) => `${item.kind}:${item.name}`)).toEqual(["bin:run"]);
+});

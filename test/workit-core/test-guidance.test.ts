@@ -198,3 +198,65 @@ test("Given fanout slices, When sliceTestGuidance classifies ordinary vs special
     "parsing (generated cases compared with a real parser)",
   );
 });
+
+test("Given a reused fix branch name whose prior PR merged after a red-then-green run, When the new PR only has a passing check after pr.merged, Then prTestGuidance resets at pr.merged and warns", () => {
+  const { cwd, base, head } = makeRepo(
+    "fix/reused",
+    { "src/app.ts": "export const x = 1;\n" },
+    {
+      "src/app.ts": "export const x = 2;\n",
+      "test/app.test.ts": "export const ok = true;\n",
+    },
+  );
+  // Prior merged PR on the same branch name had failed -> passed -> pr.merged.
+  appendObserved(cwd, {
+    type: "check",
+    actor: ACTOR,
+    branch: "fix/reused",
+    head: base,
+    name: "test",
+    result: "failed",
+    exitCode: 1,
+  });
+  appendObserved(cwd, {
+    type: "check",
+    actor: ACTOR,
+    branch: "fix/reused",
+    head: base,
+    name: "test",
+    result: "passed",
+    exitCode: 0,
+  });
+  appendObserved(cwd, {
+    type: "pr.merged",
+    actor: ACTOR,
+    branch: "fix/reused",
+    head: base,
+    base: "main",
+    pr: 42,
+  });
+  // New PR on the reused branch name has ONLY a passing check.
+  appendObserved(cwd, {
+    type: "check",
+    actor: ACTOR,
+    branch: "fix/reused",
+    head,
+    name: "test",
+    result: "passed",
+    exitCode: 0,
+  });
+
+  const result = prTestGuidance(cwd, {
+    fork: base,
+    title: "fix: second bug on reused branch",
+    branch: "fix/reused",
+  });
+  expect(result?.bugFix).toEqual({
+    isBugFix: true,
+    sawRed: false,
+    sawGreen: true,
+    redBeforeGreen: false,
+  });
+  expect(result?.warnings).toHaveLength(1);
+  expect(result?.warnings[0]).toContain("no failing check run was recorded in the ledger");
+});
