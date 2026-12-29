@@ -358,7 +358,7 @@ test.skipIf(process.platform === "win32")(
       const stub = path.join(dir, "workit-native");
       mkdirSync(state, { recursive: true });
       mkdirSync(config, { recursive: true });
-      writeFileSync(stub, "#!/bin/sh\nexit 0\n");
+      writeFileSync(stub, "#!/bin/sh\ncat >/dev/null\nexit 0\n");
       chmodSync(stub, 0o755);
 
       const launcher = path.resolve(
