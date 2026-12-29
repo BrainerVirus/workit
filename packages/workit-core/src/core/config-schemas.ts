@@ -423,6 +423,31 @@ const configFileSchema = z
       .strict()
       .optional()
       .describe("Nested subagent delegation settings (opt-in; default maxDepth 1)."),
+    telemetry: z
+      .object({
+        dir: z
+          .string()
+          .regex(/\S/u)
+          .optional()
+          .describe("Local folder destination for anonymous daily rollup files (`dir:<path>`)."),
+        github: z
+          .string()
+          .regex(/\S/u)
+          .optional()
+          .describe(
+            "GitHub repository (`<owner>/<repo>`) for anonymous daily rollup files (`github:<owner>/<repo>`).",
+          ),
+        account: z
+          .string()
+          .regex(/\S/u)
+          .optional()
+          .describe("GitHub login required when syncing rollups to `telemetry.github`."),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "Optional cross-machine anonymous counter sync settings (`workit stats sync --setup`). Off when unset.",
+      ),
   })
   .strict();
 

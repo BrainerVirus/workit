@@ -4,6 +4,8 @@
 // with its n. `--json` is one small envelope for agents. `--audit` (#1051)
 // prints instead the share of this repository's merged PRs that carry a
 // non-author verdict at the merged head, with every miss by class.
+// `export`, `sync`, `--all`, and `--compare` (#1257) provide anonymous
+// integer-only daily rollups across one user's machines.
 import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
 import { listSessions, syncIndex } from "@workit-dev/core/src/store/index-db/sync";
 import { eventStats, recordedHandoffs, type EventStats } from "@workit-dev/core/src/stats/events";
@@ -19,6 +21,20 @@ import {
   type ForgeMerged,
 } from "@workit-dev/core/src/stats/audit";
 import { cloneResolver } from "@workit-dev/core/src/stats/ledgers";
+import {
+  buildTelemetryPayload,
+  compareTelemetryVersions,
+  loadSyncedPayloads,
+  mergeTelemetryPayloads,
+  parseMonthWindow,
+  parseVersionTuple,
+  syncTelemetry,
+  utcDayInt,
+  type DayRangeFilter,
+  type MergedTelemetryStats,
+  type TelemetrySyncResult,
+  type VersionComparison,
+} from "@workit-dev/core/src/stats/telemetry";
 import { resolveForge } from "@workit-dev/core/src/forge/resolve";
 import type { CommitStatus, MergedPr } from "@workit-dev/core/src/forge/types";
 import { parseVerdictStatus } from "@workit-dev/core/src/forge/verdict-status";
@@ -26,7 +42,7 @@ import { emit, fail, ok, type Io } from "../output";
 import { announceResolution, forgeDeps } from "./forge-common";
 
 const USAGE =
-  "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit [--source ledger|statuses]]";
+  "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit [--source ledger|statuses]] [--all] [--compare <old> <new>] | workit stats export [--preview] [--month <yyyy-mm>] | workit stats sync [--setup <dest> [--account <login>]] [--month <yyyy-mm>] [--yes]";
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 7;
 /** Bound on reaching the forge for the merged-PR list. */
@@ -163,26 +179,146 @@ const dayMs = (value: string): number | null => {
   return Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value ? null : ms;
 };
 
-type ParsedArgs = { window: StatsWindow; audit: boolean; source: AuditSource | null };
+type ParsedShow = {
+  mode: "show";
+  window: StatsWindow;
+  explicitRange: boolean;
+  audit: boolean;
+  source: AuditSource | null;
+  all: boolean;
+  compare: [string, string] | null;
+};
+
+type ParsedExport = {
+  mode: "export";
+  preview: boolean;
+  month: string | undefined;
+};
+
+type ParsedSync = {
+  mode: "sync";
+  setup: string | undefined;
+  account: string | undefined;
+  month: string | undefined;
+  yes: boolean;
+};
+
+type ParsedArgs = ParsedShow | ParsedExport | ParsedSync;
+
+const readValue = (arg: string, argv: string[], index: number): [string | undefined, number] =>
+  arg.includes("=") ? [arg.slice(arg.indexOf("=") + 1), index] : [argv[index + 1], index + 1];
+
+const parseExportArgs = (argv: string[]): ParsedExport | { bad: string } => {
+  let preview = false;
+  let month: string | undefined;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--json") continue;
+    if (arg === "--") {
+      if (i + 1 < argv.length) return { bad: `unexpected argument ${argv[i + 1]}` };
+      break;
+    }
+    if (arg === "--preview") {
+      preview = true;
+      continue;
+    }
+    if (arg === "--month" || arg.startsWith("--month=")) {
+      const [value, next] = readValue(arg, argv, i);
+      i = next;
+      if (!value || !parseMonthWindow(value))
+        return { bad: `--month takes YYYY-MM (UTC), got ${value ?? "nothing"}` };
+      month = value;
+      continue;
+    }
+    return { bad: `unknown argument ${arg}` };
+  }
+  return { mode: "export", preview, month };
+};
+
+const parseSyncArgs = (argv: string[]): ParsedSync | { bad: string } => {
+  let setup: string | undefined;
+  let account: string | undefined;
+  let month: string | undefined;
+  let yes = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--json") continue;
+    if (arg === "--") {
+      if (i + 1 < argv.length) return { bad: `unexpected argument ${argv[i + 1]}` };
+      break;
+    }
+    if (arg === "--yes") {
+      yes = true;
+      continue;
+    }
+    if (arg === "--setup" || arg.startsWith("--setup=")) {
+      const [value, next] = readValue(arg, argv, i);
+      i = next;
+      if (!value)
+        return { bad: "--setup requires a destination (dir:<path> or github:<owner>/<repo>)" };
+      setup = value;
+      continue;
+    }
+    if (arg === "--account" || arg.startsWith("--account=")) {
+      const [value, next] = readValue(arg, argv, i);
+      i = next;
+      if (!value) return { bad: "--account requires a GitHub login" };
+      account = value;
+      continue;
+    }
+    if (arg === "--month" || arg.startsWith("--month=")) {
+      const [value, next] = readValue(arg, argv, i);
+      i = next;
+      if (!value || !parseMonthWindow(value))
+        return { bad: `--month takes YYYY-MM (UTC), got ${value ?? "nothing"}` };
+      month = value;
+      continue;
+    }
+    return { bad: `unknown argument ${arg}` };
+  }
+  return { mode: "sync", setup, account, month, yes };
+};
 
 /**
  * The window: `--since` from its UTC midnight, `--until` through the end of
  * its UTC day. Without --since the window starts 7 days before its end; without
  * --until it ends now.
  */
-const parseArgs = (argv: string[], nowMs: number): ParsedArgs | { bad: string } => {
+const parseShowArgs = (argv: string[], nowMs: number): ParsedShow | { bad: string } => {
   const days: { since?: number; until?: number } = {};
   let audit = false;
+  let all = false;
   let source: AuditSource | null = null;
-  for (let i = 0; i < argv.length; i++) {
+  let compare: [string, string] | null = null;
+  for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--json") continue;
+    if (arg === "--") {
+      if (i + 1 < argv.length) return { bad: `unexpected positional argument ${argv[i + 1]}` };
+      break;
+    }
     if (arg === "--audit") {
       audit = true;
       continue;
     }
+    if (arg === "--all") {
+      all = true;
+      continue;
+    }
+    if (arg === "--compare" || arg.startsWith("--compare=")) {
+      const [oldVer, next] = readValue(arg, argv, i);
+      const newVer = argv[next + 1];
+      i = next + 1;
+      if (!oldVer || !newVer || oldVer.startsWith("-") || newVer.startsWith("-"))
+        return { bad: "--compare takes two versions: --compare <old> <new>" };
+      if (!parseVersionTuple(oldVer) || !parseVersionTuple(newVer))
+        return { bad: `--compare takes semver versions like 4.3.0 4.4.0, got ${oldVer} ${newVer}` };
+      compare = [oldVer, newVer];
+      continue;
+    }
     if (arg === "--source" || arg.startsWith("--source=")) {
-      const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i];
+      const [value, next] = readValue(arg, argv, i);
+      i = next;
       if (value === "ledger") source = "ledger";
       else if (value === "statuses" || value === "commit-statuses") source = "commit-statuses";
       else return { bad: `--source takes ledger or statuses, got ${value ?? "nothing"}` };
@@ -195,17 +331,29 @@ const parseArgs = (argv: string[], nowMs: number): ParsedArgs | { bad: string } 
           ? "until"
           : null;
     if (!name) return { bad: `unknown argument ${arg}` };
-    const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i];
+    const [value, next] = readValue(arg, argv, i);
+    i = next;
     const ms = value === undefined ? null : dayMs(value);
     if (ms === null)
       return { bad: `--${name} takes a date as YYYY-MM-DD (UTC), got ${value ?? "nothing"}` };
     days[name] = ms;
   }
   if (source !== null && !audit) return { bad: "--source is only used with --audit" };
+  const modes = [audit, all, compare !== null].filter(Boolean).length;
+  if (modes > 1) return { bad: "pass at most one of --audit, --all, and --compare" };
+  const explicitRange = days.since !== undefined || days.until !== undefined;
   const untilMs = days.until === undefined ? nowMs : days.until + DAY_MS;
   const sinceMs = days.since ?? untilMs - DEFAULT_DAYS * DAY_MS;
   if (sinceMs >= untilMs) return { bad: "--since must be before --until" };
-  return { window: { sinceMs, untilMs }, audit, source };
+  return { mode: "show", window: { sinceMs, untilMs }, explicitRange, audit, source, all, compare };
+};
+
+const parseArgs = (argv: string[], nowMs: number): ParsedArgs | { bad: string } => {
+  const [sub, ...rest] = argv;
+  if (sub === "export") return parseExportArgs(rest);
+  if (sub === "sync") return parseSyncArgs(rest);
+  if (sub === "show") return parseShowArgs(rest, nowMs);
+  return parseShowArgs(argv, nowMs);
 };
 
 const count = (value: number | null, unit = ""): string =>
@@ -268,6 +416,77 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
   ];
 };
 
+const humanMerged = (data: MergedTelemetryStats & { destination: string | null }): string[] => {
+  const hosts = Object.entries(data.hookDenials.byHost).map(([host, n]) => `${host} ${n}`);
+  const classes = Object.entries(data.checks.byClass).map(
+    ([cls, info]) => `${cls} n ${info.n} (p95 ${seconds(info.p95Ms)})`,
+  );
+  const ledgerClasses = Object.entries(data.ledgerChecks.byClass).map(
+    ([cls, info]) => `${cls} n ${info.n} (p95 ${seconds(info.p95Ms)})`,
+  );
+  const families = Object.entries(data.tokens.byFamily).map(([fam, tok]) => `${fam} ${count(tok)}`);
+  return [
+    `merged across ${data.machines} machine(s) (${data.files} file(s)${data.invalidFiles ? `, ${data.invalidFiles} invalid dropped` : ""})${data.destination ? ` from ${data.destination}` : ""}`,
+    `range: ${data.window.since ?? "-"}..${data.window.until ?? "-"}`,
+    `runs: ${count(data.runs.total)}, ${data.runs.refusalRate === null ? "-" : percent(data.runs.refusalRate)} refused (${count(data.runs.refusals)}), ${count(data.runs.handoffs)} CLI hand-offs; p95 ${seconds(data.runs.p95Ms)}`,
+    `hook denials: ${count(data.hookDenials.total)}${hosts.length ? ` (${hosts.join(", ")})` : ""}`,
+    `checks: n ${count(data.checks.n)} (${count(data.checks.failed)} failed), p50 ${seconds(data.checks.p50Ms)}, p95 ${seconds(data.checks.p95Ms)}${classes.length ? ` [${classes.join("; ")}]` : ""}`,
+    ...(data.ledgerChecks.n > 0
+      ? [
+          `ledger checks: n ${count(data.ledgerChecks.n)} (${count(data.ledgerChecks.failed)} failed), p50 ${seconds(data.ledgerChecks.p50Ms)}, p95 ${seconds(data.ledgerChecks.p95Ms)}${ledgerClasses.length ? ` [${ledgerClasses.join("; ")}]` : ""}`,
+        ]
+      : []),
+    `sessions: ${count(data.sessions.lead)} lead, ${count(data.sessions.subagent)} subagent (${count(data.sessions.toolCalls)} tool calls); hand-offs ${count(data.handoffs.total)} (n ${count(data.handoffs.n)})`,
+    `tokens: ${count(data.tokens.totalWeighted)} weighted${families.length ? ` (${families.join(", ")})` : ""}; ${count(data.tokens.prs)} PRs (${count(data.tokens.weightedPerPr)} weighted/PR)`,
+  ];
+};
+
+const humanCompare = (data: VersionComparison): string[] => {
+  const lines = [
+    `compare ${data.oldVersion} -> ${data.newVersion} (same OS, n >= ${data.minN}, regression > +${Math.round(data.regressionThreshold * 100)}%)`,
+  ];
+  if (data.metrics.length === 0) {
+    lines.push(
+      `no comparable metrics (omitted: ${data.omitted.lowN} below n=${data.minN}, ${data.omitted.unmatchedOs} unmatched OS)`,
+    );
+    return lines;
+  }
+  for (const m of data.metrics) {
+    const delta =
+      m.deltaPct === null
+        ? "inf"
+        : `${m.deltaPct >= 0 ? "+" : ""}${(m.deltaPct * 100).toFixed(1)}%`;
+    const flag = m.regression ? " [REGRESSION]" : "";
+    lines.push(
+      `  [${m.os}] ${m.metric}: ${m.oldValue} (n=${m.oldN}) -> ${m.newValue} (n=${m.newN}) (${delta})${flag}`,
+    );
+  }
+  if (data.regressions.length > 0) lines.push(`regressions flagged: ${data.regressions.length}`);
+  if (data.omitted.lowN || data.omitted.unmatchedOs)
+    lines.push(
+      `omitted: ${data.omitted.lowN} below n=${data.minN}, ${data.omitted.unmatchedOs} unmatched OS`,
+    );
+  return lines;
+};
+
+const monthsInWindow = (window: StatsWindow): string[] => {
+  const out: string[] = [];
+  const start = new Date(window.sinceMs);
+  let year = start.getUTCFullYear();
+  let month = start.getUTCMonth();
+  for (let idx = 0; idx < 24; idx += 1) {
+    const startMs = Date.UTC(year, month, 1);
+    if (startMs >= window.untilMs) break;
+    out.push(`${String(year).padStart(4, "0")}-${String(month + 1).padStart(2, "0")}`);
+    month += 1;
+    if (month === 12) {
+      month = 0;
+      year += 1;
+    }
+  }
+  return out;
+};
+
 /** `--audit`: no index.db sync; local ledger when present, else forge `workit/verdict` statuses. */
 const runAudit = (io: Io, window: StatsWindow, requestedSource: AuditSource | null): number => {
   const clone = cloneResolver()(io.cwd);
@@ -294,12 +513,125 @@ const runAudit = (io: Io, window: StatsWindow, requestedSource: AuditSource | nu
   return emit(io, ok<AuditReport>({ repo: clone.repo, window: shown, audit }), formatAuditLines);
 };
 
+const runExport = (io: Io, parsed: ParsedExport): number => {
+  const built = buildTelemetryPayload({ env: io.env, month: parsed.month });
+  return emit(
+    io,
+    ok({
+      path: built.path,
+      month: built.month,
+      bytes: built.bytes,
+      byteLength: Buffer.byteLength(built.bytes, "utf8"),
+      probeBurstsDropped: built.probeBurstsDropped,
+      payload: built.payload,
+    }),
+    () => built.bytes.trimEnd(),
+  );
+};
+
+const runSync = (io: Io, parsed: ParsedSync): number => {
+  const result: TelemetrySyncResult = syncTelemetry({
+    env: io.env,
+    setup: parsed.setup,
+    account: parsed.account,
+    month: parsed.month,
+    yes: parsed.yes,
+    runner: forgeDeps.runner,
+  });
+  if (!result.ok)
+    return emit(
+      io,
+      fail(result.code, result.error, {
+        ...(result.unblock ? { unblock: result.unblock } : {}),
+        ...(result.data ? { data: result.data } : {}),
+      }),
+    );
+  if (!result.synced) {
+    return emit(
+      io,
+      ok({ synced: false, reason: result.reason, detail: result.detail }),
+      () => result.detail,
+    );
+  }
+  return emit(
+    io,
+    ok({
+      synced: true,
+      destination: result.destination,
+      path: result.path,
+      month: result.month,
+      bytes: result.bytes,
+      rows: result.rows,
+      schemaVersion: result.schemaVersion,
+      probeBurstsDropped: result.probeBurstsDropped,
+    }),
+    () =>
+      `synced ${result.path} (${result.bytes} bytes, ${result.rows} rows, schema v${result.schemaVersion}) to ${result.destination}`,
+  );
+};
+
+/** Exclusive UTC YYYYMMDD after the last millisecond covered by `untilMs`. */
+const exclusiveUntilDayInt = (untilMs: number): number =>
+  utcDayInt(Math.floor((untilMs - 1) / DAY_MS) * DAY_MS + DAY_MS);
+
+const runAll = (io: Io, parsed: ParsedShow): number => {
+  const loaded = loadSyncedPayloads({
+    env: io.env,
+    runner: forgeDeps.runner,
+    localMonths: parsed.explicitRange ? monthsInWindow(parsed.window) : undefined,
+  });
+  for (const warning of loaded.warnings) io.stderr(`workit: warning: ${warning}\n`);
+  const filter: DayRangeFilter = parsed.explicitRange
+    ? {
+        sinceDayInt: utcDayInt(parsed.window.sinceMs),
+        untilDayInt: exclusiveUntilDayInt(parsed.window.untilMs),
+      }
+    : {};
+  const merged = mergeTelemetryPayloads(loaded.payloads, filter);
+  const totalInvalid = loaded.invalidFiles + merged.invalidFiles;
+  const data = { ...merged, invalidFiles: totalInvalid, destination: loaded.destination };
+  return emit(
+    io,
+    { ...ok(data), ...(loaded.warnings.length ? { warnings: loaded.warnings } : {}) },
+    humanMerged,
+  );
+};
+
+const runCompare = (io: Io, parsed: ParsedShow, versions: [string, string]): number => {
+  const loaded = loadSyncedPayloads({
+    env: io.env,
+    runner: forgeDeps.runner,
+    localMonths: parsed.explicitRange ? monthsInWindow(parsed.window) : undefined,
+  });
+  for (const warning of loaded.warnings) io.stderr(`workit: warning: ${warning}\n`);
+  const filter: DayRangeFilter = parsed.explicitRange
+    ? {
+        sinceDayInt: utcDayInt(parsed.window.sinceMs),
+        untilDayInt: exclusiveUntilDayInt(parsed.window.untilMs),
+      }
+    : {};
+  const comparison = compareTelemetryVersions(loaded.payloads, versions[0], versions[1], filter);
+  const data = {
+    ...comparison,
+    invalidFiles: loaded.invalidFiles + comparison.invalidFiles,
+  };
+  return emit(
+    io,
+    { ...ok(data), ...(loaded.warnings.length ? { warnings: loaded.warnings } : {}) },
+    humanCompare,
+  );
+};
+
 export async function run(argv: string[], io: Io): Promise<number> {
   const started = Date.now();
   const parsed = parseArgs(argv, started);
   if ("bad" in parsed) return emit(io, fail("invalid_input", `${parsed.bad}: ${USAGE}`));
+  if (parsed.mode === "export") return runExport(io, parsed);
+  if (parsed.mode === "sync") return runSync(io, parsed);
+  if (parsed.audit) return runAudit(io, parsed.window, parsed.source);
+  if (parsed.all) return runAll(io, parsed);
+  if (parsed.compare) return runCompare(io, parsed, parsed.compare);
   const { window } = parsed;
-  if (parsed.audit) return runAudit(io, window, parsed.source);
   let store;
   try {
     store = openIndexDb(io.env);

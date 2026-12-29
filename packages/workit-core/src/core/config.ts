@@ -37,6 +37,35 @@ export type ToolkitConfig = {
   requestsModels?: Record<string, string>;
   /** Nested subagent delegation settings (opt-in; default maxDepth 1). */
   delegation?: DelegationConfig;
+  /** Optional cross-machine anonymous counter sync settings (`workit stats sync --setup`). */
+  telemetry?: TelemetryConfig;
+};
+
+/** Optional cross-machine anonymous counter sync settings (off when unset). */
+export type TelemetryConfig = {
+  /** Local folder destination (`dir:<path>`). */
+  dir?: string;
+  /** GitHub repository destination (`<owner>/<repo>`). */
+  github?: string;
+  /** Required GitHub login when syncing to `github`. */
+  account?: string;
+};
+
+const nonBlankString = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+
+const parseTelemetry = (value: unknown): TelemetryConfig | null => {
+  if (!isConfigObject(value)) return null;
+  const raw = value as { dir?: unknown; github?: unknown; account?: unknown };
+  const dir = nonBlankString(raw.dir);
+  const github = nonBlankString(raw.github);
+  const account = nonBlankString(raw.account);
+  if (!dir && !github && !account) return null;
+  return {
+    ...(dir ? { dir } : {}),
+    ...(github ? { github } : {}),
+    ...(account ? { account } : {}),
+  };
 };
 
 /** Maximum subagent delegation depth: 1 (default) or 2 (opt-in read-only helper). */
@@ -200,6 +229,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
   ) as CommitFlavorPreset;
   const models = modelsByProvider(input.requestsModels);
   const delegation = parseDelegation(input.delegation);
+  const telemetry = parseTelemetry(input.telemetry);
   const config: ToolkitConfig = {
     locale,
     localeOptions: Array.isArray(input.localeOptions)
@@ -230,6 +260,7 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
     ...(isRequestsMode(input.requests) ? { requests: input.requests } : {}),
     ...(models ? { requestsModels: models } : {}),
     ...(delegation ? { delegation } : {}),
+    ...(telemetry ? { telemetry } : {}),
   };
   if (!Object.hasOwn(PRESETS, input.branchPolicy?.preset as string))
     unchosenBranchPolicy.add(config);
@@ -281,6 +312,7 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     ...(current.requests ? { requests: current.requests } : {}),
     ...(current.requestsModels ? { requestsModels: current.requestsModels } : {}),
     ...(current.delegation ? { delegation: current.delegation } : {}),
+    ...(current.telemetry ? { telemetry: current.telemetry } : {}),
   };
   mergedFrom.set(merged, input);
   return merged;
@@ -450,6 +482,7 @@ export const CONFIG_KEYS = [
   "requestsModels",
   "idleServers",
   "delegation",
+  "telemetry",
 ] as const;
 
 /** What `raw` has of CONFIG_KEYS, in that order; nothing of a file that cannot be read. */
@@ -487,6 +520,24 @@ export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp 
 /** The configured nested delegation max depth; 1 when unset or unreadable. */
 export const delegationMaxDepth = (dir?: string): DelegationMaxDepth =>
   readConfigTyped(dir).config?.delegation?.maxDepth ?? 1;
+
+/** The configured cross-machine telemetry destination; null when unset or unreadable. */
+export const readTelemetryConfig = (env: NodeJS.ProcessEnv = process.env): TelemetryConfig | null =>
+  readConfigTyped(workitConfigDir(env)).config?.telemetry ?? null;
+
+/** Persist `telemetry` in config.json, keeping every other key; throws when it cannot. */
+export const writeTelemetryConfig = (
+  telemetry: TelemetryConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): void => {
+  const file = path.join(workitConfigDir(env), "config.json");
+  editConfigFile(file, ({ raw, write }) => {
+    const { status, error } = parseConfigResult(raw, file);
+    if (status === "malformed") throw new Error(error);
+    const data = JSON.parse(raw ?? "{}") as Record<string, unknown>;
+    write(JSON.stringify({ ...data, telemetry }, null, 2) + "\n");
+  });
+};
 
 /** The `requests` setting and its models; off when it is missing or cannot be read. */
 export const requestsSetting = (

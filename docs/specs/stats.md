@@ -154,7 +154,74 @@ release train runs a separate, non-blocking, read-only `verdict-audit` job in
 summary; run `workit stats --audit` from a checkout with the local ledger for
 the authoritative audit ([release.md](../agents/release.md#weekly-verdict-audit)).
 
+## Anonymous cross-machine counters (`export`, `sync`, `--all`, `--compare`)
+
+`workit stats` supports optional, opt-in daily rollups across one user's
+machines (#1257). Nothing leaves the machine unless a destination is explicitly
+configured (`workit stats sync --setup ...`) and confirmed (`--yes`), and
+`WORKIT_TELEMETRY=0` or `DO_NOT_TRACK=1` guarantees zero network calls and zero
+remote writes.
+
+### Fixed integer-only monthly format (`m/<machineId>/<yyyy-mm>.json`)
+
+Each machine generates a random opaque lowercase hex id once under
+`<state>/telemetry-machine-id` (mode `0600`; never a hostname or username) and
+rebuilds its monthly file deterministically from local `workit.db`, `index.db`
+and clone ledgers:
+
+```json
+{
+  "schemaVersion": 1,
+  "machine": "<32-char random hex>",
+  "os": 2,
+  "arch": 2,
+  "version": [4, 4, 1],
+  "hosts": [[1, 0, 0]],
+  "rows": [
+    [20261103, 1, 25, 2, 4, 820, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  ]
+}
+```
+
+- `os`, `arch` and `hosts` use closed integer enums (`linux|darwin|win32|other`,
+  `x64|arm64|other`, closed host ids with `[hostId, major, minor]`).
+- Every entry in `rows` is an exact 18-integer tuple:
+  `[dayInt, metricId, a, b, count, sum, b0..b11]` (UTC `YYYYMMDD`, closed
+  metric id, closed dimension ids, count, sum, and 12 fixed histogram buckets).
+- Zero strings are copied from `workit.db`, `index.db` or any ledger: model
+  names map to closed model families (unknown -> `other`), check names map to
+  `test | lint | types | build | other`, and repo/branch/path/ticket/prompt text
+  is never read into the payload.
+- Probe bursts (`> 20` hook denials in a 60-second sliding window) are dropped
+  cleanly before rollup aggregation.
+- A single strict validator (`validateTelemetryPayload`) runs on every write,
+  import and test: any unexpected key, any non-hex or extra string, any
+  non-integer/NaN/negative/out-of-range value, or any mismatched tuple or
+  histogram sum is rejected. Invalid imported files are dropped and counted
+  without corrupting merges.
+
+### Commands
+
+- `workit stats export --preview [--month <yyyy-mm>] [--json]`: builds the
+  exact payload and prints the exact bytes that would be synced (local only).
+- `workit stats sync [--setup dir:<path> | --setup github:<owner>/<repo> --account <login>] [--month <yyyy-mm>] [--yes]`:
+  persists `telemetry` in `config.json` when `--setup` is passed, checks
+  `WORKIT_TELEMETRY=0` / `DO_NOT_TRACK=1`, requires confirmation (`--yes`) on
+  first sync or after any `schemaVersion` bump (recording consent under
+  `<state>/telemetry-consent.json`), and replaces `m/<machine>/<yyyy-mm>.json`
+  whole (for GitHub, strictly verifying `gh api user --jq .login` matches
+  `--account` before any write). Because each monthly file is rebuilt
+  deterministically from local stores and keyed by machine id, offline failures
+  recover cleanly on a later sync with zero cross-machine conflicts.
+- `workit stats --all [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]`:
+  merges local + all synced valid machine files (`m/<machine>/*.json`), summing
+  counts, sums and all 12 histogram buckets cleanly while keeping `workit.db`
+  `checks` and `ledgerChecks` separate so check runs recorded in both stores are
+  never double-counted.
+- `workit stats --compare <oldVer> <newVer> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]`:
+  compares two Workit versions across synced rollups, emitting only metrics with
+  `n >= 30` on the same OS and flagging regressions worse by more than 25%.
+
 ## Not in step 0
 
-Rollups, retention, a price table, watchers, and the
-workit.db event counters (S1 adds them to stats).
+Retention, a price table, and watchers are separate follow-ups.
