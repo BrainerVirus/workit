@@ -1,6 +1,7 @@
 // #1254 Slice 13: validates `@workit-dev/native-<os>-<cpu>` platform package
-// staging across all six CI targets (os/cpu/libc, .exe naming on Windows,
-// executable permissions on Unix, and OIDC provenance config).
+// staging across all six CI targets (os/cpu, no libc on static musl Linux so
+// glibc hosts install cleanly, .exe naming on Windows, executable permissions
+// on Unix, and OIDC provenance config).
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -13,38 +14,50 @@ import {
 const tmp = mkdtempSync(path.join(os.tmpdir(), "workit-pack-native-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-test("Given all six #1254 targets, When stageNativePackage runs, Then each staged package has matching os/cpu/libc, provenance, executable bit, and exact bin filename", () => {
+const EXPECTED_TARGETS = [
+  { target: "linux-x64", os: "linux", cpu: "x64", exe: "workit-native" },
+  { target: "linux-arm64", os: "linux", cpu: "arm64", exe: "workit-native" },
+  { target: "darwin-arm64", os: "darwin", cpu: "arm64", exe: "workit-native" },
+  { target: "darwin-x64", os: "darwin", cpu: "x64", exe: "workit-native" },
+  { target: "win32-x64", os: "win32", cpu: "x64", exe: "workit-native.exe" },
+  { target: "win32-arm64", os: "win32", cpu: "arm64", exe: "workit-native.exe" },
+] as const;
+
+test("Given all six #1254 targets, When stageNativePackage runs, Then each staged package matches the independent target table with no libc filter on static Linux", () => {
+  expect(Object.keys(NATIVE_TARGETS).toSorted()).toEqual(
+    EXPECTED_TARGETS.map((entry) => entry.target).toSorted(),
+  );
+
   const sampleBin = path.join(tmp, "sample-workit-native");
   writeFileSync(sampleBin, Buffer.from("fake-native-binary-bytes"));
 
-  for (const [target, spec] of Object.entries(NATIVE_TARGETS)) {
-    const outDir = path.join(tmp, `out-${target}`);
+  for (const expected of EXPECTED_TARGETS) {
+    const outDir = path.join(tmp, `out-${expected.target}`);
     const staged = stageNativePackage({
-      target,
+      target: expected.target,
       binary: sampleBin,
       version: "4.5.0",
       outDir,
     });
 
-    expect(staged.name).toBe(`@workit-dev/native-${target}`);
+    expect(staged.name).toBe(`@workit-dev/native-${expected.target}`);
     const manifest = JSON.parse(readFileSync(staged.manifestPath, "utf8")) as Record<
       string,
       unknown
     >;
-    expect(manifest.name).toBe(`@workit-dev/native-${target}`);
+    expect(manifest.name).toBe(`@workit-dev/native-${expected.target}`);
     expect(manifest.version).toBe("4.5.0");
-    expect(manifest.os).toEqual([spec.os]);
-    expect(manifest.cpu).toEqual([spec.cpu]);
-    if (spec.libc) expect(manifest.libc).toEqual([spec.libc]);
-    else expect(manifest.libc).toBeUndefined();
-    expect(manifest.bin).toEqual({ "workit-native": `bin/${spec.exe}` });
-    expect(manifest.files).toEqual([`bin/${spec.exe}`]);
+    expect(manifest.os).toEqual([expected.os]);
+    expect(manifest.cpu).toEqual([expected.cpu]);
+    expect(manifest.libc).toBeUndefined();
+    expect(manifest.bin).toEqual({ "workit-native": `bin/${expected.exe}` });
+    expect(manifest.files).toEqual([`bin/${expected.exe}`]);
     expect(manifest.publishConfig).toEqual({ access: "public", provenance: true });
 
     const binEntries = readdirSync(path.join(staged.stageDir, "bin"));
-    expect(binEntries).toEqual([spec.exe]);
+    expect(binEntries).toEqual([expected.exe]);
     expect(readFileSync(staged.binaryPath).equals(readFileSync(sampleBin))).toBe(true);
-    if (spec.os !== "win32" && process.platform !== "win32") {
+    if (expected.os !== "win32" && process.platform !== "win32") {
       expect(statSync(staged.binaryPath).mode & 0o777).toBe(0o755);
     }
   }

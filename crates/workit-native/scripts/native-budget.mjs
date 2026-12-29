@@ -71,7 +71,10 @@ try {
   const storeDir = path.join(tmp, "store");
   const repoDir = path.join(tmp, "repo");
   mkdirSync(repoDir, { recursive: true });
-  const gitInit = spawnSync("git", ["init", "-q", "-b", "main", repoDir], { encoding: "utf8" });
+  const gitInit = spawnSync("git", ["init", "-q", "-b", "main", repoDir], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
   if (gitInit.status !== 0) throw new Error(`git init failed: ${gitInit.stderr}`);
   const ledgerDir = path.join(repoDir, ".git", "workit");
   mkdirSync(ledgerDir, { recursive: true });
@@ -94,7 +97,7 @@ try {
   mkdirSync(storeDir, { recursive: true });
   writeFileSync(ledgerFile, `${lines.join("\n")}\n`);
 
-  const env = { ...process.env, WORKIT_STORE_DIR: storeDir };
+  const env = { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STORE_DIR: storeDir };
   const imported = spawnSync(binary, ["store", "import", "--repo", repoDir, "--json"], {
     encoding: "utf8",
     env,
@@ -164,7 +167,7 @@ try {
 
   if (violations.length > 0) {
     console.error(`native budget exceeded:\n- ${violations.join("\n- ")}`);
-    process.exit(1);
+    process.exitCode = 1;
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

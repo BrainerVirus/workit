@@ -63,7 +63,7 @@ native PR red, without a change of ours.
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity (including read-only `find_repo`), incrementally imports ledger/mirror/set files with projections (`import`), serves indexed read-only queries, FTS5 search, and check retention pruning (`query`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
-| `crates/workit-native/scripts/pack-native-package.mjs` | Stages and packs publish-ready `@workit-dev/native-<os>-<cpu>` platform packages for all six targets (validating `os`/`cpu`/`libc`, `publishConfig.provenance`, mode `0755`, and `.exe` naming on Windows) |
+| `crates/workit-native/scripts/pack-native-package.mjs` | Stages and packs publish-ready `@workit-dev/native-<os>-<cpu>` platform packages for all six targets (validating `os`/`cpu`, omitting `libc` so static musl Linux binaries install on both glibc and musl hosts, `publishConfig.provenance`, mode `0755`, and `.exe` naming on Windows) |
 | `crates/workit-native/scripts/native-budget.mjs` | Linux CI budget check measuring 20-run wall p50 (`--version`, `hook prefilter`, `hook run`, seeded `store list`, `wk-wasm` judge) and peak RSS (`<= 60 MiB`) |
 | `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
 

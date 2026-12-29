@@ -15,13 +15,18 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+/**
+ * Six #1254 targets. Static musl Linux binaries run on both glibc and musl
+ * hosts, so Linux manifests intentionally omit `libc` (npm skips `"libc": ["musl"]`
+ * optional packages on glibc Linux hosts such as Ubuntu, Debian, and WSL).
+ */
 export const NATIVE_TARGETS = {
-  "linux-x64": { os: "linux", cpu: "x64", libc: "musl", exe: "workit-native" },
-  "linux-arm64": { os: "linux", cpu: "arm64", libc: "musl", exe: "workit-native" },
-  "darwin-arm64": { os: "darwin", cpu: "arm64", libc: null, exe: "workit-native" },
-  "darwin-x64": { os: "darwin", cpu: "x64", libc: null, exe: "workit-native" },
-  "win32-x64": { os: "win32", cpu: "x64", libc: null, exe: "workit-native.exe" },
-  "win32-arm64": { os: "win32", cpu: "arm64", libc: null, exe: "workit-native.exe" },
+  "linux-x64": { os: "linux", cpu: "x64", exe: "workit-native" },
+  "linux-arm64": { os: "linux", cpu: "arm64", exe: "workit-native" },
+  "darwin-arm64": { os: "darwin", cpu: "arm64", exe: "workit-native" },
+  "darwin-x64": { os: "darwin", cpu: "x64", exe: "workit-native" },
+  "win32-x64": { os: "win32", cpu: "x64", exe: "workit-native.exe" },
+  "win32-arm64": { os: "win32", cpu: "arm64", exe: "workit-native.exe" },
 };
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -62,7 +67,6 @@ export function stageNativePackage({ target, binary, version, outDir }) {
     },
     os: [spec.os],
     cpu: [spec.cpu],
-    ...(spec.libc ? { libc: [spec.libc] } : {}),
     files: [`bin/${spec.exe}`],
     bin: {
       "workit-native": `bin/${spec.exe}`,
@@ -132,6 +136,6 @@ if (import.meta.main) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
-    process.exit(2);
+    process.exitCode = 2;
   }
 }

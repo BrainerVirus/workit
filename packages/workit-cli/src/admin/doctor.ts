@@ -4145,11 +4145,18 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
 
   if (!resolved) {
     if (fallbacks.length > 0) {
+      const wasmOnlyFallbacks = fallbacks.every((f) => f.host === "opencode_wasm");
+      const hasWasmFallback = fallbacks.some((f) => f.host === "opencode_wasm");
+      const fix = wasmOnlyFallbacks
+        ? `Set ${NATIVE_WASM_PATH_ENV} to a valid wk_wasm.wasm or unset ${NATIVE_WASM_ENV}`
+        : hasWasmFallback
+          ? `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}/${NATIVE_WASM_PATH_ENV}, or unset ${NATIVE_HOOK_ENV}/${NATIVE_WASM_ENV}`
+          : `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}, or unset ${NATIVE_HOOK_ENV}`;
       return {
         id: "native_runtime",
         status: "warn",
         detail: `workit-native not installed; native hook fallbacks recorded (${fallbackSummary}); storeDir ${targetStoreDir}${wasmLabel ? `; ${wasmLabel}` : ""}`,
-        fix: `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}, or unset ${NATIVE_HOOK_ENV}`,
+        fix,
       };
     }
     if (hookOptIn || storeOptIn || (wasmOptIn && !wasmResolved)) {
