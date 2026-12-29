@@ -743,17 +743,8 @@ export type RawEntry = {
   newBlob: string;
 };
 
-/**
- * The changed files of `fork..head` (or the working tree) with their modes
- * and blob ids, read NUL-separated so no path is ever quoted or split.
- * Null when git fails.
- */
-export function diffRaw(cwd: string, fork: string, head: string | null): RawEntry[] | null {
-  const range = laneRange(fork, head);
-  if (!range) return null;
-  const run = git(cwd, [...LANE_DIFF, "--raw", "-z", "--no-abbrev", ...range, "--"]);
-  if (!run.ok) return null;
-  const fields = run.stdout.split("\0");
+function parseRawDiff(stdout: string): RawEntry[] | null {
+  const fields = stdout.split("\0");
   const out: RawEntry[] = [];
   for (let index = 0; index + 1 < fields.length; index += 2) {
     const meta = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/u.exec(
@@ -769,6 +760,53 @@ export function diffRaw(cwd: string, fork: string, head: string | null): RawEntr
     });
   }
   return out;
+}
+
+/**
+ * The changed files of `fork..head` (or the working tree) with their modes
+ * and blob ids, read NUL-separated so no path is ever quoted or split.
+ * Null when git fails.
+ */
+export function diffRaw(cwd: string, fork: string, head: string | null): RawEntry[] | null {
+  const range = laneRange(fork, head);
+  if (!range) return null;
+  const run = git(cwd, [...LANE_DIFF, "--raw", "-z", "--no-abbrev", ...range, "--"]);
+  if (!run.ok) return null;
+  return parseRawDiff(run.stdout);
+}
+
+/**
+ * The staged files in the index compared with `base` (HEAD, or the empty tree
+ * on an unborn branch), optionally scoped to `paths` and a custom `env`
+ * (`GIT_INDEX_FILE`). Null when git fails.
+ */
+export function diffCachedRaw(
+  cwd: string,
+  base: string | null,
+  options: { paths?: readonly string[]; env?: NodeJS.ProcessEnv } = {},
+): RawEntry[] | null {
+  const baseTree = base ?? emptyTree(cwd);
+  if (!baseTree || !safeArg(baseTree)) return null;
+  const paths = options.paths ?? [];
+  const run = git(
+    cwd,
+    [
+      "-c",
+      "core.quotepath=off",
+      "diff",
+      "--cached",
+      "--raw",
+      "-z",
+      "--no-abbrev",
+      "--no-renames",
+      baseTree,
+      "--",
+      ...paths,
+    ],
+    options.env ? { env: options.env } : {},
+  );
+  if (!run.ok) return null;
+  return parseRawDiff(run.stdout);
 }
 
 /** The contents of `ids` (blob ids), by id; null when git fails. Missing objects are left out. */

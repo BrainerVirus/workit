@@ -173,3 +173,16 @@ test("Given a finished deslop, Then its result line reads lane, lines removed, r
     "deslop: lane focused, -42 lines, 3 reshapes, 1 open",
   );
 });
+
+test("Given the workit-deslop skill text, Then standing narration is a count (never a delete list), deletion is scoped to branch-added comments, and why-comments stay", async () => {
+  const { readFileSync } = await import("node:fs");
+  const path = await import("node:path");
+  const skill = readFileSync(
+    path.join(import.meta.dir, "../../packages/workit-core/skills/workit-deslop/SKILL.md"),
+    "utf8",
+  );
+  expect(skill).toContain("Narration in standing code is a count, never a delete list");
+  expect(skill).toContain("comments added by the current branch");
+  expect(skill).toContain("why-comments");
+  expect(skill).not.toContain("delete every narration");
+});

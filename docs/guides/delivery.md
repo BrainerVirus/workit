@@ -571,12 +571,18 @@ Take it out, or write a stand-in: `<token>`, `$TOKEN`, `ghp_xxx` and
 `[REDACTED]` pass. A password in plain words ("the password is …") is only a
 warning, so read that line again. If the text must go out as it is, you, and no
 agent, add `--allow-secret "<why>"` in your own terminal; the ledger keeps the
-reason. The content of a commit and a raw `gh` or `ytrack` call are not read.
+reason. `workit git commit` and `workit pr create` also scan added lines of
+staged and branch diff files (skipping binary files) for provider-format
+secrets, refusing with `secret_in_diff` naming file, line and kind without ever
+printing the value; lasting allowlist entries (`<sha256-fingerprint> <reason>`
+in `.workit/security-allow`) are read strictly from `HEAD` (at commit) or the
+PR base revision (at `pr create`), so a staged edit or PR can never allowlist
+its own leaked secret. Raw `gh` or `ytrack` calls are not read.
 
 ## Pull requests and CI
 
 ```bash
-workit pr create (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--base <b> | --track <t>] [<issue>… | --issue <#n|ID|url>…] [--refs] [--label|--add-label <l>]… [--reviewer|--add-reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>]
+workit pr create (--title <t ≤100 chars> [--body <text> | --body-file <f|->] | --fill) [--base <b> | --track <t>] [<issue>… | --issue <#n|ID|url>…] [--refs] [--label|--add-label <l>]… [--reviewer|--add-reviewer <login>]… [--draft] [--changelog "<Section>: <entry>"… | --no-changelog <reason>] [--no-deslop <reason>]
 workit pr template [--json]            # the PR template to fill (the repo's, else Workit's) and its source
 workit pr status [--pr <n> | --branch <b>] [--log-lines 60] [--json]   # checks, failing log tails, threads, behind-base, verdict, next, the command for it, babysit step
 workit pr ready [--undo] [--others-pr --reason <why>]   # mark the draft ready (or back to draft)
@@ -663,6 +669,18 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 - `pr create` runs the [changelog gate](#changelog-gate) when the workspace
   turns it on, and refuses a body that leaves the
   [PR template](#pr-description-template) unfilled.
+- `pr create` runs a fast diff-only deslop scan and records a `deslop.result`
+  row in the ledger, blocking only on added markers (`TODO`/`FIXME`/`XXX`/`HACK`),
+  unreasoned lint/type suppressions, and debug leftovers (`debugger`, `[DEBUG-`,
+  stray debug logs) outside tests and CLI code; narration comments never block
+  (count only). Pass `--no-deslop "<reason>"` to override and record the reason.
+- `pr create` surfaces dependency, lockfile and GitHub Actions workflow diff
+  signals concisely in its output and `--json` (`securitySignals`) when
+  `package.json`, lockfiles (`bun.lock`, `package-lock.json`, `pnpm-lock.yaml`,
+  `yarn.lock`) or `.github/workflows/*.{yml,yaml}` change: newly added
+  dependencies, git/URL package sources, new lifecycle install scripts
+  (`preinstall`/`install`/`postinstall`), `pull_request_target`,
+  `${{ github.event.* }}` inside `run:`, and `permissions: write-all`.
 - `pr create --fill` takes the title from the oldest commit and the body from
   the commit messages (one commit: its body; several: each subject with its
   body), leaving out Workit's `Workit-Session:` trailer. `--body-file -` reads

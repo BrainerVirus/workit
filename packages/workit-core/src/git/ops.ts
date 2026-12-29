@@ -23,6 +23,7 @@
 //   the tip workit last recorded, and success only when the remote tip
 //   observed afterwards equals the local SHA (`push.verified` row).
 import { messageRefusal } from "../forge/outgoing";
+import { formatSecretDiffRefusal, scanStagedSecrets } from "../security/secret-scan";
 import {
   copyFileSync,
   existsSync,
@@ -1276,6 +1277,23 @@ function commitInTurn(
         `workit git commit -m '<msg>' -- <paths>  # or --all to commit every change`,
       );
     }
+  }
+  // Scan staged diff lines for provider-format secrets before running hooks or
+  // committing (#1246). Allowlist `.workit/security-allow` is read strictly
+  // from HEAD, never from the staged index or working tree.
+  const secretScan = scanStagedSecrets(cwd, {
+    ...(paths.length && !partialIndex ? { paths } : {}),
+    ...(partialIndex
+      ? { env: { ...(input.env ?? process.env), GIT_INDEX_FILE: partialIndex } }
+      : input.env
+        ? { env: input.env }
+        : {}),
+  });
+  if (secretScan.status === "blocked") {
+    if (partialIndex) rmSync(partialIndex, { force: true });
+    if (addArgs.length) rememberRefusedStage(cwd, paths);
+    const refusal = formatSecretDiffRefusal(secretScan, "commit");
+    return failure("blocked", refusal.error, refusal.unblock);
   }
   // Hooks see each file staged in part at its staged content (#907).
   let hidden: HiddenUnstaged | null = null;

@@ -203,7 +203,7 @@ export function raiseLane(lane: ReviewLane, findings: readonly DeslopFinding[]):
 
 export const DESLOP_PASSES = {
   prose: "prose: cut filler from the PR body, docs and commit messages",
-  scan: "scan: workit deslop scan --diff, then delete every narration, marker and debug finding",
+  scan: "scan: workit deslop scan --diff, then remove added markers, bare suppressions, debug leftovers, and branch-added comments that only restate code (keep why-comments)",
   mechanical: "mechanical: delete dead code the repo's dead-code and lint tools report",
   "no-comments":
     "no-comments: a fresh-eyes reviewer re-reads every added comment against the keep list",

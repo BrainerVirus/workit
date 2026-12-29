@@ -6,6 +6,9 @@ description: Remove AI slop before a PR - dead code, comments that restate the c
 # Deslop code and prose
 
 Deslop removes; it never changes behavior. Its depth follows the review lane.
+`workit pr create` runs the fast diff scan automatically, blocking on added
+markers, bare suppressions and debug leftovers outside tests/CLI (never on
+narration comments); `--no-deslop "<why>"` overrides with a recorded reason.
 
 1. **Scan first, no agent:** `workit deslop scan --diff [<base>] --json`. It
    classes each added comment `narration`, `marker` (TODO, FIXME, HACK),
@@ -16,51 +19,50 @@ Deslop removes; it never changes behavior. Its depth follows the review lane.
 2. **Run the lane's passes** (each lane adds to the one below):
    - `none` (docs only): prose. Cut filler and hedging from the PR body and
      docs; keep real symbol names and before-to-after numbers.
-   - `self`: delete every narration, marker and debug finding, plus dead code
-     from the repo's tools (`knip`, `ts-prune`, `vulture`, unused-lint rules).
-   - `focused`: a fresh-eyes no-comments pass and a test-quality lens. Hand
-     the diff, never your verdict, to a fresh reviewer: Claude Code, the
-     `reviewer` agent; Codex and OpenCode, `workit-reviewer`. It deletes every added
-     comment off the keep list and triages `workit test-audit --diff`
-     (workit-test-audit).
+   - `self`: remove added markers, bare suppressions and debug leftovers, dead
+     code from repo tools (`knip`, `ts-prune`, `vulture`, unused-lint rules),
+     and branch-added comments that only restate code. Keep why-comments
+     (safety, invariants, tradeoffs); never strip standing code comments.
+   - `focused`: a fresh-eyes comment pass and a test-quality lens. Hand the
+     diff, never your verdict, to a fresh reviewer (Claude Code `reviewer`;
+     Codex/OpenCode `workit-reviewer`). It trims only branch-added comments off
+     the keep list (never why-comments or standing code) and triages
+     `workit test-audit --diff` (workit-test-audit).
    - `full`: also `workit test-audit --mutate --diff` and one architect
      sketch of the simpler shape, reported, not applied.
-3. **The keep list** (everything else goes): a licence header, an external
-   quirk (a library, OS or spec behaving oddly), `prettier-ignore` and other
-   tool directives, a lint suppression with its reason (`-- <why>`), public
-   API docs, an issue or RFC link.
+3. **The keep list**: why-comments (safety, invariants, tradeoffs), licence
+   headers, external quirks (library/OS/spec behavior), `prettier-ignore` and
+   other tool directives, lint suppressions with a reason (`-- <why>`), public
+   API docs, and issue or RFC links.
 4. **No workaround comments for our own code.** Fix the root in a separate
-   `refactor:` commit, or open an issue that carries the explanation and
-   delete the comment. A "do not remove" note becomes a test, a type or a
-   lint rule.
+   `refactor:` commit, or open an issue and delete the comment. A "do not
+   remove" note becomes a test, a type or a lint rule.
 5. **Record one line per PR** when checks pass again:
    `workit deslop result --removed <n> --reshapes <n> --open <n>` writes
    `deslop: lane focused, -42 lines, 3 reshapes, 1 open` to the ledger.
-   Nothing to clean is a valid result (`--removed 0`). When a tracked task
-   lists a `pre-pr-cleanup` requirement (≤6.x tasks), this is its evidence.
+   Nothing to clean is valid (`--removed 0`).
 
 ## Standing code and repo audit
 
-- `workit deslop --rules [--json]` audits agent instruction files and custom skills
+- Narration in standing code is a count, never a delete list: comment deletion
+  applies only to comments added by the current branch, and why-comments stay.
+- `workit deslop --rules [--json]` audits agent instructions and custom skills
   for bloat (>200 lines / 8 KB), dead paths/scripts/skills, broken stubs, dead
-  host paths, phantom MCP directives, cross-file duplication and prose walls.
-- `workit deslop --repo [--limit <n>] [--json]` runs `--rules` plus a bounded scan
-  of tracked non-vendor/non-generated code (`notLookedAt` reported; ordered
-  wrong -> debug -> suppression -> marker -> duplicate -> size; narration and
-  `console.log` stay advisory counts).
-- `workit deslop scan <dir>|--all` classes existing code (advisory). One class,
-  one directory per PR, behavior identical, `workit check test` green.
+  host paths, phantom MCP directives, duplication and prose walls.
+- `workit deslop --repo [--limit <n>] [--json]` runs `--rules` plus a bounded
+  scan of tracked non-vendor/non-generated code (`notLookedAt` reported;
+  narration and `console.log` stay advisory counts, never a delete list).
+- `workit deslop scan <dir>|--all` classes existing code (advisory counts).
 
 ## Example
 
-Bad: keeping `// increment the counter` above `count += 1`, or deleting
-`// eslint-disable-next-line no-await-in-loop -- the API rate-limits parallel calls`.
+Bad: stripping a standing why-comment (`// keep lock order to avoid deadlock`)
+or deleting `// eslint-disable-next-line no-await-in-loop -- rate-limited`.
 
-Good: the scan lists 6 narration, 1 marker and 1 bare `oxlint-disable`; the
-lane rises to focused; narration and the marker go, the disable gains its
-reason, a fresh reviewer drops two more comments, and a call-order assertion
-on an internal mock becomes a result assertion:
-`deslop: lane focused, -42 lines, 1 reshapes, 0 open`.
+Good: the diff scan flags 1 marker, 1 bare `oxlint-disable` and 4 branch-added
+narration comments; the marker and restating comments go, the why-comment
+stays, the disable gains its reason:
+`deslop: lane focused, -14 lines, 1 reshapes, 0 open`.
 
 ## Check
 

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit git sync [<remote>]` to fast-forward a clean branch (including a protected branch like `main`) to its freshly fetched remote (`--ff-only`), refusing whenever the local branch has commits of its own (#1428)
 - `workit pr close [<n> | --pr <n>] [--comment <text> | --comment-file <f|->] [--others-pr --reason <why>]` closes an open PR/MR via the forge (idempotent on already-closed PRs, refuses merged ones, enforces the `pr` grant, `--others-pr`, and outgoing secret checks) (#1445)
 - `workit fanout worktree create` prints a concise free-memory and recommended parallel-agent concurrency line (#1445)
+- Built-in diff-only deslop scan, provider-format secret scan (with base-revision `.workit/security-allow` allowlist), and dependency/lockfile/workflow security signals inside `workit pr create` (with `--no-deslop <reason>` and `deslop.result` ledger recording) and staged diff secret scanning inside `workit git commit`, plus updated `workit-deslop` guidance keeping why-comments and standing code comments intact (#1246)
 
 ### Fixed
 
