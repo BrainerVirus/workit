@@ -321,12 +321,13 @@ Live release qualification (`docs/qualification/qualification.md`) needs
 explicit authorization: never run `scripts/run-v1-evaluation.ts` or fabricate
 batch results without it.
 
-Before a release, the weak-model bench runs on both legs with the first-try
-gate ([eval.md](eval.md#first-try)):
+Before a release, the weak-model bench runs on free OpenCode models (and
+optionally Claude Code) with the first-try gate ([eval.md](eval.md#first-try)):
 
 ```bash
+bun scripts/eval/run.ts --host opencode --tier full --gate first-try --budget-runs 400
+# Optional Claude subscription check:
 bun scripts/eval/run.ts --model claude-haiku-5-5 --tier full --gate first-try --budget-runs 400
-bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier full --gate first-try --budget-runs 400
 ```
 
 Every case tagged `firstTry` must pass 5 of 5 runs on each leg it applies to;

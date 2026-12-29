@@ -176,7 +176,12 @@ export const writeOpencodeConfig = (
   return home;
 };
 
-export const opencodeArgs = (provider: Provider): string[] => [
+/**
+ * Args for `opencode run`: on turn 2+ of a multi-turn case, `session`
+ * continues the same session (`--session <id>`, or `--continue` if no id was
+ * seen).
+ */
+export const opencodeArgs = (provider: Provider, session?: string | null): string[] => [
   "run",
   "--standalone",
   "--format",
@@ -185,6 +190,11 @@ export const opencodeArgs = (provider: Provider): string[] => [
   "--archived",
   "--model",
   provider.model,
+  ...(session === undefined || session === null
+    ? []
+    : session
+      ? ["--session", session]
+      : ["--continue"]),
 ];
 
 /**

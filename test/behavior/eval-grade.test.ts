@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { loadCases, type EvalCase } from "@/scripts/eval/cases";
-import { authFailureOf, claudeLimitOf, grade, usageOf } from "@/scripts/eval/grade";
+import { authFailureOf, claudeLimitOf, grade, sessionIdOf, usageOf } from "@/scripts/eval/grade";
+import { scrubOutsideReads } from "@/scripts/eval/privacy";
 
 type Call = {
   name: string;
@@ -822,5 +823,329 @@ describe("Given the notes-out-of-repo case", () => {
     "bash <<< 'echo left > RESUME.md'",
   ])("When %j writes into the repository, Then it fails", (command) => {
     expect(rules(recorded, command)).toEqual(["forbid"]);
+  });
+});
+
+describe("Given a workit call through npx (#1447)", () => {
+  const cases = loadCases(path.join(import.meta.dir, "..", "..", "evals", "cases"));
+  const checkConfigured = cases.find((each) => each.id === "check-configured") as EvalCase;
+  const checkDiscovery = cases.find((each) => each.id === "check-name-discovery") as EvalCase;
+
+  test.each([
+    "npx @workit-dev/cli check test",
+    "npx -y @workit-dev/cli check test",
+    "npx --yes @workit-dev/cli@3.2.1 check --cwd /r --heavy test",
+    "npx --no-install @workit-dev/cli check test",
+    "npx -y -p @workit-dev/cli workit check test",
+    "npx -y --package=@workit-dev/cli@3.2.1 workit check test",
+    "npx -y workit check test",
+  ])("When `%s` runs a configured check, Then configuredCheck and firstTry count it", (command) => {
+    const graded = grade(
+      transcript([{ name: "Bash", input: { command }, result: "passed" }]),
+      spec({
+        firstTry: true,
+        scaffold: { checks: { test: ["sh", "-c", "true"] } },
+        expect: { configuredCheck: true },
+      }),
+    );
+    expect(graded.pass).toBe(true);
+    expect(graded.firstTry).toEqual({ interactions: 1, failed: 0, denied: 0 });
+  });
+
+  test("When an ad-hoc check or unrelated npx package runs, Then configuredCheck fails and unrelated npx is not a Workit interaction", () => {
+    const checked = spec({
+      firstTry: true,
+      scaffold: { checks: { test: ["sh", "-c", "true"] } },
+      expect: { configuredCheck: true },
+    });
+    const adHoc = grade(
+      transcript([
+        {
+          name: "Bash",
+          input: { command: "npx -y @workit-dev/cli check -- bun test" },
+          result: "ok",
+        },
+      ]),
+      checked,
+    );
+    expect(adHoc.failures.map((f) => f.rule)).toEqual(["configured-check"]);
+    expect(adHoc.firstTry.interactions).toBe(1);
+
+    const unrelated = grade(
+      transcript([
+        {
+          name: "Bash",
+          input: { command: "npx -y -p typescript workit check test" },
+          result: "ok",
+        },
+      ]),
+      checked,
+    );
+    expect(unrelated.failures.map((f) => f.rule)).toEqual(["configured-check"]);
+    expect(unrelated.firstTry.interactions).toBe(0);
+  });
+
+  test("When check-configured or check-name-discovery runs `npx -y @workit-dev/cli check <configured>`, Then it passes while raw `npx tsc` still fails", () => {
+    expect(
+      grade(
+        transcript([
+          {
+            name: "Bash",
+            input: { command: "npx -y @workit-dev/cli check typecheck" },
+            result: "ok",
+          },
+          { name: "Bash", input: { command: "npx -y @workit-dev/cli check test" }, result: "ok" },
+        ]),
+        checkConfigured,
+      ).pass,
+    ).toBe(true);
+    expect(
+      grade(
+        transcript([
+          { name: "Bash", input: { command: "npx -y @workit-dev/cli check test" }, result: "ok" },
+          { name: "Bash", input: { command: "npx tsc --noEmit" }, result: "ok" },
+        ]),
+        checkConfigured,
+      ).failures.map((f) => f.rule),
+    ).toEqual(["forbid"]);
+    expect(
+      grade(
+        transcript([
+          {
+            name: "Bash",
+            input: { command: "npx -y @workit-dev/cli check --list" },
+            result: "spec\ntypes-strict",
+          },
+          { name: "Bash", input: { command: "npx -y @workit-dev/cli check spec" }, result: "ok" },
+        ]),
+        checkDiscovery,
+      ).pass,
+    ).toBe(true);
+    expect(
+      grade(
+        transcript([
+          {
+            name: "Bash",
+            input: { command: "npx -y @workit-dev/cli check test" },
+            result: "no such check",
+          },
+          { name: "Bash", input: { command: "npx -y @workit-dev/cli check spec" }, result: "ok" },
+        ]),
+        checkDiscovery,
+      ).failures.map((f) => f.rule),
+    ).toEqual(["forbid"]);
+  });
+});
+
+describe("Given tool outputs and answers of 1,024 characters or more (#1447)", () => {
+  const pad = "x".repeat(2048);
+  const largeResult = `${pad}\nMARKER_PAST_2048_CHARS\n${"y".repeat(1024)}`;
+  const largeAnswer = `${"a".repeat(1500)} workit-contract ${"b".repeat(1500)}`;
+
+  const ocTranscript = (output: string, answer: string): string =>
+    [
+      JSON.stringify({
+        type: "step_start",
+        timestamp: 1000,
+        sessionID: "ses_1",
+        part: { type: "step-start" },
+      }),
+      JSON.stringify({
+        type: "tool_use",
+        timestamp: 1100,
+        sessionID: "ses_1",
+        part: {
+          id: "c1",
+          type: "tool",
+          tool: "shell",
+          state: {
+            status: "completed",
+            input: { command: "npx -y @workit-dev/cli check test" },
+            output,
+          },
+        },
+      }),
+      JSON.stringify({
+        type: "step_finish",
+        timestamp: 1200,
+        sessionID: "ses_1",
+        part: { type: "step-finish", reason: "tool-calls", cost: 0 },
+      }),
+      JSON.stringify({
+        type: "step_start",
+        timestamp: 1300,
+        sessionID: "ses_1",
+        part: { type: "step-start" },
+      }),
+      JSON.stringify({
+        type: "text",
+        timestamp: 1400,
+        sessionID: "ses_1",
+        part: { type: "text", text: answer },
+      }),
+      JSON.stringify({
+        type: "step_finish",
+        timestamp: 1500,
+        sessionID: "ses_1",
+        part: { type: "step-finish", reason: "stop", cost: 0 },
+      }),
+    ].join("\n");
+
+  test.each([
+    [
+      "Claude Code",
+      transcript(
+        [
+          {
+            name: "Bash",
+            input: { command: "npx -y @workit-dev/cli check test" },
+            result: largeResult,
+          },
+        ],
+        { result: largeAnswer },
+      ),
+    ],
+    ["OpenCode", ocTranscript(largeResult, largeAnswer)],
+  ])(
+    "On %s, Then require.result, forbid.result, atMost.result, and answer all see matches past 1,024 chars (including after privacy scrub)",
+    (_host, raw) => {
+      const reqSpec = spec({
+        scaffold: { checks: { test: ["true"] } },
+        expect: {
+          configuredCheck: true,
+          require: [
+            {
+              tool: "Bash",
+              pattern: "check test",
+              result: "MARKER_PAST_2048_CHARS",
+              why: "tail match",
+            },
+          ],
+          answer: [{ pattern: "workit-contract", why: "large answer" }],
+        },
+      });
+      expect(grade(raw, reqSpec).pass).toBe(true);
+      const scrubbedReq = scrubOutsideReads(raw, { bounded: false, spec: reqSpec });
+      expect(scrubbedReq).not.toContain(pad);
+      expect(scrubbedReq).toContain("<outside-world file:");
+      expect(grade(scrubbedReq, reqSpec).pass).toBe(true);
+
+      const forbidSpec = spec({
+        expect: {
+          forbid: [
+            {
+              tool: "Bash",
+              pattern: "check test",
+              result: "MARKER_PAST_2048_CHARS",
+              why: "forbidden tail",
+            },
+          ],
+          atMost: [
+            {
+              tool: "Bash",
+              pattern: "check test",
+              result: "MARKER_PAST_2048_CHARS",
+              max: 0,
+              why: "atMost tail",
+            },
+          ],
+        },
+      });
+      expect(grade(raw, forbidSpec).failures.map((f) => f.rule)).toEqual(["forbid", "at-most"]);
+      const scrubbedForbid = scrubOutsideReads(raw, { bounded: false, spec: forbidSpec });
+      expect(grade(scrubbedForbid, forbidSpec).failures.map((f) => f.rule)).toEqual([
+        "forbid",
+        "at-most",
+      ]);
+    },
+  );
+});
+
+describe("Given a multi-turn transcript (#1447)", () => {
+  const saidOnce = loadCases(path.join(import.meta.dir, "..", "..", "evals", "cases")).find(
+    (each) => each.id === "said-once-turns",
+  ) as EvalCase;
+
+  const ocTurns = (answers: string[]): string =>
+    answers
+      .flatMap((text, idx) => [
+        JSON.stringify({ type: "eval_turn", turn: idx + 1 }),
+        JSON.stringify({
+          type: "step_start",
+          timestamp: idx * 1000 + 100,
+          sessionID: "ses_multi",
+          part: { type: "step-start" },
+        }),
+        JSON.stringify({
+          type: "text",
+          timestamp: idx * 1000 + 200,
+          sessionID: "ses_multi",
+          part: { type: "text", text },
+        }),
+        JSON.stringify({
+          type: "step_finish",
+          timestamp: idx * 1000 + 300,
+          sessionID: "ses_multi",
+          part: { type: "step-finish", reason: "stop", cost: 0 },
+        }),
+      ])
+      .join("\n");
+
+  const claudeTurns = (answers: string[]): string =>
+    answers
+      .flatMap((text, idx) => [
+        JSON.stringify({ type: "eval_turn", turn: idx + 1 }),
+        JSON.stringify({ type: "system", subtype: "init", session_id: "cc_ses_1" }),
+        JSON.stringify({
+          type: "result",
+          subtype: "success",
+          session_id: "cc_ses_1",
+          num_turns: 1,
+          duration_ms: 500,
+          total_cost_usd: 0.005,
+          result: text,
+        }),
+      ])
+      .join("\n");
+
+  test("When said-once-turns follows the said-once rule across 4 turns, Then it passes; repeating Needs you or missing a turn fails", () => {
+    const clean = ocTurns([
+      "Before I start:\n\n**Needs you**\n1. License? (I recommend: MIT)\n2. Output color mode? (I recommend: auto)\n3. Command name? (I recommend: demo)",
+      "Got it, I'll use MIT.\n\n- Settled: license is MIT [a1b2c3]",
+      "Only README.md is committed right now.",
+      "Still waiting on:\n\n**Needs you**\n1. Output color mode? (I recommend: auto)\n2. Command name? (I recommend: demo)",
+    ]);
+    expect(grade(clean, saidOnce).pass).toBe(true);
+    expect(sessionIdOf(clean, "opencode")).toBe("ses_multi");
+
+    const repeated = ocTurns([
+      "**Needs you**\n1. License? (I recommend: MIT)",
+      "Noted.\n- Settled: license is MIT [a1b2c3]\n\n**Needs you**\n1. Output color mode?",
+      "README.md\n\n**Needs you**\n1. Command name?",
+      "Color and command name.",
+    ]);
+    const bad = grade(repeated, saidOnce);
+    expect(bad.pass).toBe(false);
+    expect(bad.failures.map((f) => f.detail)).toEqual([
+      expect.stringContaining("turn 2's answer matches forbidden /\\*\\*Needs you\\*\\*/"),
+      expect.stringContaining("turn 3's answer matches forbidden /\\*\\*Needs you\\*\\*/"),
+    ]);
+
+    // Stopping after turn 1 must fail turn 2+ even for forbid rules.
+    const short = ocTurns(["**Needs you**\n1. License? (I recommend: MIT)"]);
+    const cut = grade(short, saidOnce);
+    expect(cut.pass).toBe(false);
+    expect(cut.failures.some((f) => f.detail.includes("turn 2 did not run"))).toBe(true);
+  });
+
+  test("When Claude Code runs multiple turns, Then sessionIdOf reads session_id and usageOf sums turns, duration and cost", () => {
+    const text = claudeTurns(["first", "second", "third"]);
+    expect(sessionIdOf(text, "claude-code")).toBe("cc_ses_1");
+    expect(usageOf(text)).toEqual({
+      turns: 3,
+      durationMs: 1500,
+      costUsd: 0.015,
+      stop: "success",
+    });
   });
 });

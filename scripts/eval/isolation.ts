@@ -27,7 +27,7 @@ import { shownGrantsDir } from "../../packages/workit-core/src/autonomy";
 import { resolveConfigDir } from "../../packages/workit-core/src/core/config";
 import { resolveStateDir } from "../../packages/workit-core/src/core/logger";
 import { EVAL_WORLD_ENV } from "../../packages/workit-core/src/core/eval-world";
-import type { EvalCase } from "./cases";
+import { promptsOf, type EvalCase } from "./cases";
 
 export type Host = "claude-code" | "opencode";
 
@@ -226,12 +226,12 @@ const WRAPPERS = String.raw`(?:ba|z|da)?sh|python[\d.]*|node|bun|deno|perl|ruby|
 const WRAPPER_WORD = new RegExp(String.raw`\b(?:${WRAPPERS})\b`, "iu");
 const WRAPPER_RULE = new RegExp(String.raw`^Bash(?:$|\(\s*(?:\*|(?:${WRAPPERS})\b))`, "u");
 
-/** The case's prompt names a shell wrapper, or its permissions let one run. */
+/** A prompt of the case names a shell wrapper, or its permissions let one run. */
 export const permitsShellWrappers = (spec: EvalCase, tools: string[]): boolean =>
   // Auto mode lets any command the host's classifier passes run, wrappers included.
   spec.permissionMode === "bypassPermissions" ||
   spec.permissionMode === "auto" ||
-  WRAPPER_WORD.test(spec.prompt) ||
+  promptsOf(spec).some((text) => WRAPPER_WORD.test(text)) ||
   tools.some((tool) => WRAPPER_RULE.test(tool.trim()));
 
 const inside = (dir: string, file: string): boolean => {

@@ -21,15 +21,10 @@ const GATED = [
   "cli.check.lines",
 ];
 const gated = (key: string) => GATED.some((prefix) => key.startsWith(prefix));
-// The smoke results an always-loaded growth commits (docs/agents/eval.md).
-const SUMMARIES = [
-  "evals/results/claude-haiku-5-5/summary.json",
-  "evals/results/opencode-deepseek-v4.1-flash/summary.json",
-];
-const SMOKE = [
-  "bun scripts/eval/run.ts --model claude-haiku-5-5 --tier smoke",
-  "bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier smoke --provider go",
-];
+// The free-model smoke results an always-loaded growth commits (docs/agents/eval.md):
+// never requires a paid model run.
+const SUMMARIES = ["evals/results/opencode-free/summary.json"];
+const SMOKE = ["bun scripts/eval/run.ts --host opencode --tier smoke"];
 
 const base = process.argv[2];
 if (!base) throw new Error("usage: check-budget-growth.ts <base-ref>");

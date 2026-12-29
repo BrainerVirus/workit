@@ -1,7 +1,8 @@
 // The always-loaded growth gate (scripts/check-budget-growth.ts): growth in
-// always-loaded text needs both weak-model smoke summaries in the PR diff;
-// on-demand growth is reported and passes. Driven against a temp git repo
-// whose base commit holds the budget and whose HEAD commits the change.
+// always-loaded text needs the free-model smoke summary in the PR diff (never
+// requiring a paid run); on-demand growth is reported and passes. Driven
+// against a temp git repo whose base commit holds the budget and whose HEAD
+// commits the change.
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -11,8 +12,9 @@ import { REPO_ROOT } from "@/test/shared/helpers/packages";
 
 const SCRIPT = path.join(REPO_ROOT, "scripts/check-budget-growth.ts");
 const FILE = "docs/qualification/context-budget.json";
-const HAIKU = "evals/results/claude-haiku-5-5/summary.json";
-const DEEPSEEK = "evals/results/opencode-deepseek-v4.1-flash/summary.json";
+const FREE = "evals/results/opencode-free/summary.json";
+const PAID_HAIKU = "evals/results/claude-haiku-5-5/summary.json";
+const PAID_GO = "evals/results/opencode-deepseek-v4.1-flash/summary.json";
 const BASE = {
   "bootstrap.invariant": 100,
   "skill.descriptions": 50,
@@ -83,36 +85,36 @@ const check = (
 };
 
 describe("Given a committed context budget", () => {
-  test("When an always-loaded key grows without bench summaries, Then the gate fails naming it and the smoke commands", () => {
+  test("When an always-loaded key grows without bench summaries, Then the gate fails naming it and the free-model smoke command (never a paid run)", () => {
     const { status, output } = check({ ...BASE, "skill.descriptions": 60 });
     expect(status).toBe(1);
     expect(output).toContain("skill.descriptions: 50 -> 60 (+10)");
-    expect(output).toContain("bun scripts/eval/run.ts --model claude-haiku-5-5 --tier smoke");
-    expect(output).toContain(
-      "bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier smoke --provider go",
-    );
+    expect(output).toContain(`missing ${FREE}`);
+    expect(output).toContain("bun scripts/eval/run.ts --host opencode --tier smoke");
+    expect(output).not.toContain("--provider go");
+    expect(output).not.toContain("claude-haiku-5-5");
     expect(output).toContain("commit evals/results");
   });
 
-  test("When an always-loaded key grows with only the Haiku summary, Then the gate fails naming the missing one", () => {
-    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [HAIKU]);
+  test("When an always-loaded key grows with only paid summaries, Then the gate fails naming the missing free summary", () => {
+    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [
+      PAID_HAIKU,
+      PAID_GO,
+    ]);
     expect(status).toBe(1);
-    expect(output).toContain(`missing ${DEEPSEEK}`);
+    expect(output).toContain(`missing ${FREE}`);
   });
 
-  test("When an always-loaded key grows with both summaries, Then the gate passes", () => {
-    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [HAIKU, DEEPSEEK]);
+  test("When an always-loaded key grows with the free-model smoke summary, Then the gate passes", () => {
+    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [FREE]);
     expect(status).toBe(0);
     expect(output).toContain("bench results committed");
   });
 
-  test("When an always-loaded key grows and both summaries are deleted, Then the gate fails naming them", () => {
-    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [], {}, [
-      HAIKU,
-      DEEPSEEK,
-    ]);
+  test("When an always-loaded key grows and the free summary is deleted, Then the gate fails naming it", () => {
+    const { status, output } = check({ ...BASE, "bootstrap.invariant": 120 }, [], {}, [FREE]);
     expect(status).toBe(1);
-    expect(output).toContain(`missing ${HAIKU}, ${DEEPSEEK}`);
+    expect(output).toContain(`missing ${FREE}`);
   });
 
   test("When an always-loaded key grows and the old label is set, Then the label changes nothing", () => {

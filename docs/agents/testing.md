@@ -192,11 +192,10 @@ verb output) are proven against real failures, not prose (#425).
     `skill.descriptions` (all skills' frontmatter descriptions),
     `cli.handoff.lines` and `cli.check.lines`. Weak models pay for this text
     every turn, so a char count cannot say whether growth is worth it; the
-    bench does. A PR that grows one or adds a new one commits both smoke
-    summaries, `evals/results/claude-haiku-5-5/summary.json` and
-    `evals/results/opencode-deepseek-v4.1-flash/summary.json`
-    ([eval.md](eval.md), `.github/workflows/context-budget.yml`); cut
-    elsewhere first.
+    bench does. A PR that grows one or adds a new one commits the free-model
+    smoke summary, `evals/results/opencode-free/summary.json`
+    ([eval.md](eval.md), `.github/workflows/context-budget.yml`), without
+    requiring a paid model run; cut elsewhere first.
   - On-demand, loaded only when used: `cli.help`, `skill.<name>` (SKILL.md
     alone), `skill.<name>.refs` (its other `.md` files) and `agent.*`. Growth
     still needs `write:budget`, and CI lists it as "on-demand, no bench
@@ -212,11 +211,12 @@ verb output) are proven against real failures, not prose (#425).
 
 ### Layer 2: local weak-model bench
 
-Real models run only on the developer's machine, on their Claude Code
-subscription, never in CI (no API key, no cost there; ledger decision
-mw6gvdys). `bun scripts/eval/run.ts --model haiku --tier smoke` runs each case
-in `evals/cases/` through one headless `claude -p` with the plugin from this
-checkout, grades the tool-call transcript without a model, caches the result
+Real models run only on the developer's machine, on free OpenCode models by
+default (no API key, no paid run in CI; ledger decision mw6gvdys).
+`bun scripts/eval/run.ts --tier smoke` runs each smoke case in `evals/cases/`
+on free OpenCode models (`evals/results/opencode-free/`); passing `--model
+haiku` opts into a headless `claude -p` run on your Claude Code subscription.
+The runner grades the tool-call transcript without a model, caches the result
 by case, model and Workit version, and caps model runs per invocation
 (`--budget-runs`, default 3). Results live under `evals/results/<model>/` and
 are committed with the change they measure. Cases, grading rules, tiers and

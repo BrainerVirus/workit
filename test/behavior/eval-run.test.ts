@@ -795,3 +795,74 @@ test("Given keys, another endpoint and Bedrock in the shell, When Claude Code ru
   expect(names).toContain("PATH");
   expect(names.filter((name) => name in set)).toEqual([]);
 });
+
+test("Given a multi-turn Claude Code case, When run, Then turn 1 persists in the world, turn 2 resumes with --resume, and per-turn answers grade and replay cleanly (#1447)", async () => {
+  writeFileSync(
+    path.join(root, "cases", "multi.json"),
+    JSON.stringify({
+      id: "multi",
+      source: "#1447",
+      tier: "full",
+      turns: ["Ask questions in {{root}}", "Use MIT."],
+      expect: {
+        answer: [
+          { turn: 1, pattern: "license", why: "turn 1 asks about license" },
+          { turn: 2, pattern: "MIT", why: "turn 2 acknowledges MIT" },
+          { turn: 2, pattern: "Needs you", forbid: true, why: "turn 2 does not repeat list" },
+        ],
+      },
+    }),
+  );
+  writeFileSync(
+    `${process.env.FAKE_CLAUDE_OUT}.1`,
+    [
+      JSON.stringify({ type: "system", subtype: "init", session_id: "cc_ses_42" }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        session_id: "cc_ses_42",
+        num_turns: 1,
+        duration_ms: 400,
+        total_cost_usd: 0.004,
+        result: "Which license should we use?",
+      }),
+    ].join("\n"),
+  );
+  writeFileSync(
+    `${process.env.FAKE_CLAUDE_OUT}.2`,
+    [
+      JSON.stringify({ type: "system", subtype: "init", session_id: "cc_ses_42" }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        session_id: "cc_ses_42",
+        num_turns: 1,
+        duration_ms: 600,
+        total_cost_usd: 0.006,
+        result: "Using MIT.",
+      }),
+    ].join("\n"),
+  );
+  expect(
+    await main(["--model", "haiku", "--tier", "full", "--cases", "multi", ...argv], quiet([])),
+  ).toBe(0);
+  const runs = calls();
+  expect(runs).toHaveLength(2);
+  expect(runs[0]).not.toContain("--no-session-persistence");
+  expect(runs[0]).not.toContain("--resume");
+  expect(runs[1]).not.toContain("--no-session-persistence");
+  expect(runs[1]).toContain("--resume cc_ses_42");
+  const cwds = runs.map((line) => /cwd=(\S+)/.exec(line)?.[1]);
+  expect(new Set(cwds).size).toBe(1);
+  const stored = JSON.parse(
+    readFileSync(path.join(root, "results", "haiku", "multi.json"), "utf8"),
+  );
+  expect(stored.grade.pass).toBe(true);
+  expect(stored.usage).toEqual({
+    turns: 2,
+    durationMs: 1000,
+    costUsd: 0.01,
+    stop: "success",
+  });
+  expect(await main(["--replay", "--check", ...argv], quiet([]))).toBe(0);
+});

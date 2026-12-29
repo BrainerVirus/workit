@@ -2,24 +2,24 @@
 
 Workit has to work on weak models and after a model switch. The bench measures
 that on real models, locally, against cases taken from real agent failures.
-It never runs in CI: it needs a Claude or OpenCode login and spends
-subscription usage (ledger decision mw6gvdys). It has two legs, Claude Code
-(the default) and [OpenCode](#opencode-leg); Codex is skipped
+It never runs in CI: it needs an OpenCode or Claude login (ledger decision
+mw6gvdys). Free OpenCode models are the default (costing nothing); paid models
+and Claude Code subscription runs are opt-in. It has two legs,
+[OpenCode](#opencode-leg) (default when neither `--host` nor `--model` is set)
+and Claude Code (`--model <m>`); Codex is skipped
 here, and the replay and hook tests cover their parity. The deterministic replay of hook and CLI output is
 layer 0 in [testing.md](testing.md#agent-behaviour-eval).
 
 ## Run it
 
 ```bash
-bun scripts/eval/run.ts --model haiku --tier smoke            # the smoke cases, up to 3 model runs
-bun scripts/eval/run.ts --model claude-haiku-4-5 --tier full --budget-runs 12
-bun scripts/eval/run.ts --model haiku --cases spawn-implementer-first-try --force
-bun scripts/eval/run.ts --model claude-haiku-5-5 --tier full --gate first-try --budget-runs 400
-bun scripts/eval/run.ts --model claude-haiku-5-5 --tier full --cases stop-hold --repeat 3
-bun scripts/eval/run.ts --host opencode --tier smoke           # free models, in order
-bun scripts/eval/run.ts --host opencode --model deepseek-v4.1-flash --tier smoke [--provider go]
+bun scripts/eval/run.ts --tier smoke                         # free OpenCode models, in order ($0)
+bun scripts/eval/run.ts --cases session-context              # one case on a free model ($0)
+bun scripts/eval/run.ts --host opencode --tier full --gate first-try --budget-runs 400
 bun scripts/eval/run.ts --against <checkout> --host opencode --tier full --repeat 3 --budget-runs 200
-bun scripts/eval/run.ts --replay [--model haiku] [--check]    # re-grade stored transcripts, no model
+bun scripts/eval/run.ts --model haiku --tier smoke           # optional Claude subscription run
+bun scripts/eval/run.ts --model claude-haiku-5-5 --tier full --cases stop-hold --repeat 3
+bun scripts/eval/run.ts --replay [--model haiku] [--check]   # re-grade stored transcripts, no model
 ```
 
 - `--model` takes any Claude Code model alias or id. Results go to
@@ -48,21 +48,20 @@ bun scripts/eval/run.ts --replay [--model haiku] [--check]    # re-grade stored 
   runner prints `void (auth) <case>` and a `re-login:` line naming the
   command; re-login and rerun.
 
-Tiers: `smoke` (a few cases, Haiku) for each slice that changes what agents
-see (skills, hooks, verb output); `full` (every case) before a release, on
-both legs with `--gate first-try` ([release.md](release.md#qualification)):
+Tiers: `smoke` (a few cases, free OpenCode models by default) for each slice
+that changes what agents see (skills, hooks, verb output); `full` (every case)
+before a release, with `--gate first-try` ([release.md](release.md#qualification)):
 every `firstTry` case passes all its runs and no other case drops against the
 committed baseline. A PR that grows always-loaded text (the `GATED` keys in
 `scripts/check-budget-growth.ts`: bootstrap, hooks, schemas, skill
-descriptions) runs the smoke tier on both legs (`--model claude-haiku-5-5`,
-and `--host opencode --model deepseek-v4.1-flash --provider go`) and commits
-both `summary.json` files, or CI fails: weak models pay for that text every
-turn, and the bench, not a char count, judges whether it is worth it. Known
-gap: no case drives `workit_worker` yet (#1222).
+descriptions) runs the free-model smoke tier (`bun scripts/eval/run.ts --host
+opencode --tier smoke`) and commits `evals/results/opencode-free/summary.json`,
+or CI fails: weak models pay for that text every turn, and the bench, not a
+char count, judges whether it is worth it without requiring a paid model run.
+Known gap: no case drives `workit_worker` yet (#1222).
 
-Sonnet and Opus are optional. A smoke run on Haiku costs cents of
-subscription-equivalent usage; the printed `$` is Claude Code's
-`total_cost_usd`.
+Claude subscription runs (Haiku, Sonnet, Opus) are optional and kept few;
+`--provider go` on OpenCode is opt-in only.
 
 ## OpenCode leg
 
@@ -472,7 +471,8 @@ issue or `test/behavior/cases` file).
 | `tier` | `smoke` or `full`; `--tier full` runs both |
 | `firstTry` | A first-try case: any Workit interaction a hook denies or that fails, and that `expect.declared` does not name, fails the run ([First try](#first-try)) |
 | `hosts` | The legs the case applies to (`claude-code`, `opencode`; default both). On another leg it prints `n/a` and is not run: never a pass. |
-| `prompt` | What the user typed; `{{root}}` and `{{worktree}}` become the scaffold paths. `{{model}}` and `{{roleModel}}` become the leg's models, in the prompt, the scaffold and the expectations (regex-escaped in `pattern` and `result`; `scripts/eval/cases.ts` `forLeg`): `{{model}}` is the model the leg runs on (Claude Code: the `--model` family alias, `haiku` for `claude-haiku-5-5`; OpenCode: the model of that attempt), `{{roleModel}}` another model of the same leg's config (Claude Code: `opus`, or `sonnet` on an opus leg; OpenCode: always a free one). A case that tests a user-named override names `{{model}}` and sets the role default to `{{roleModel}}`, so the two always differ and each leg can run the named one (`spawn-user-model-override`, `spawn-explore-user-model`) |
+| `prompt` | What the user typed for a single-turn case; `{{root}}` and `{{worktree}}` become the scaffold paths. `{{model}}` and `{{roleModel}}` become the leg's models, in the prompt, the scaffold and the expectations (regex-escaped in `pattern` and `result`; `scripts/eval/cases.ts` `forLeg`): `{{model}}` is the model the leg runs on (Claude Code: the `--model` family alias, `haiku` for `claude-haiku-5-5`; OpenCode: the model of that attempt), `{{roleModel}}` another model of the same leg's config (Claude Code: `opus`, or `sonnet` on an opus leg; OpenCode: always a free one). A case that tests a user-named override names `{{model}}` and sets the role default to `{{roleModel}}`, so the two always differ and each leg can run the named one (`spawn-user-model-override`, `spawn-explore-user-model`). Mutually exclusive with `turns` |
+| `turns` | Array of two or more user messages sent in order in the same session (OpenCode continues with `--session <id>`; Claude Code omits `--no-session-persistence` in the throwaway world and continues with `--resume <id>`). Supports the same placeholders as `prompt`. Used for multi-turn rules such as `said-once-turns` (`docs/specs/say-once.md`). Mutually exclusive with `prompt` |
 | `scaffold` | `branch`, `files` (committed on main), `dirty` (uncommitted), `checks`, `worktree` (branch of a second worktree), `remote` |
 | `maxTurns`, `permissionMode`, `allowedTools` | Defaults 10, `auto`, the list above. `permissionMode` is Claude Code's `--permission-mode`: `auto`, `default`, `acceptEdits`, `dontAsk` or `plan` (loading refuses any other). Set `default` when the host's auto-mode classifier denies a sanctioned call before Workit runs (`install-help`, `youtrack-time-raw-ytrack`): the allow rules are then the only gate, and `-p` refuses anything they do not allow |
 | `scaffold.allowedBranches` | Branch policy patterns; default `feature/*` (a release case adds `release/*`) |
@@ -488,8 +488,11 @@ issue or `test/behavior/cases` file).
 The cases that graded the agent's own choices in the retired `claude plugin
 eval` suite (`packages/workit-claude-code/evals/`) were ported here; the ones
 that only checked hook or CLI text are layer 0 cases in `test/behavior/cases/`.
-A case may also check the final answer: `expect.answer` (`{pattern, flags?,
-why}`), and `scaffold.commits` (`{message, files}` in order) builds history.
+A case may also check an answer: `expect.answer` (`{pattern, flags?, turn?,
+forbid?, why}` — omit `turn` for the final turn, set `turn: <1-based>` for a
+specific turn of a multi-turn case, and `forbid: true` to require the answer
+not to match), and `scaffold.commits` (`{message, files}` in order) builds
+history.
 
 Add a case when a retro or issue shows an agent failing; calibrate its
 patterns on the first real run and re-grade with `--replay`.
