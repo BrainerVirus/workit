@@ -31,7 +31,7 @@ concurrency:
 # test/artifacts/packed-runtime.test.ts assert these match
 # packages/workit-core/src/core/support-matrix.ts.
 env:
-  BUN_VERSION: "1.4.5"
+  BUN_VERSION: "1.5.0"
   NODE_MINIMUM: "24"
   NODE_CURRENT: "24.22.3"
   OPENCODE_MINIMUM: "2.0.18"
