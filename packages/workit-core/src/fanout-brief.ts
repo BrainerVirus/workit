@@ -57,6 +57,12 @@ import {
   workerScratch,
 } from "./fanout-worktree";
 import { workerOrders } from "./worker-orders";
+import {
+  formatSliceTestKindLine,
+  formatVerifierTestKindClause,
+  sliceTestGuidance,
+  type TestKindRecipe,
+} from "./core/test-guidance";
 import { frozenInstall, installCommand, linkedFrom } from "./worktree-deps";
 import { fanoutRows, standingRows } from "./ledger-queries";
 
@@ -87,6 +93,8 @@ export type BriefOutcome = {
   /** The id a worker exports, or null when its host issues or derives it. */
   session: string | null;
   standing: Array<{ id: string; what: string }>;
+  /** Recommended test-kind recipe(s) for this slice when special code kinds apply. */
+  testKinds?: TestKindRecipe[];
   text: string;
 };
 
@@ -334,6 +342,7 @@ function spawnLines(
   scratch: string,
   candidate: string,
   deps: string | null,
+  testKindClause: string | null,
 ): string[] {
   if (familyOf(host) !== "claude_code") return [];
   const line = (label: string, type: string, selector: RoleSelector, prompt: string) =>
@@ -349,7 +358,7 @@ function spawnLines(
       "  verifier SPAWN",
       "workit:verifier",
       { role: "verifier" },
-      `the candidate branch with this slice's ACCEPTANCE and VERIFY; probes go in ${scratch}; ${deps ? `${deps}; ` : ""}record the verdict as \`workit ledger verdict --cwd ${candidate} --head <commit judged> …\` from any shell directory; ${JUDGE_FINDINGS}`,
+      `the candidate branch with this slice's ACCEPTANCE and VERIFY; probes go in ${scratch}; ${deps ? `${deps}; ` : ""}${testKindClause ? `${testKindClause}; ` : ""}record the verdict as \`workit ledger verdict --cwd ${candidate} --head <commit judged> …\` from any shell directory; ${JUDGE_FINDINGS}`,
     ),
   ];
 }
@@ -520,6 +529,9 @@ export function renderBrief(
   const minted = workerSession(sessionSafe(input.actor.session), slice.id, input.attempt);
   const session = identity === "declared" ? minted : null;
   const workerId = `${slice.id}${input.attempt === null ? "" : `+try${input.attempt}`}`;
+  const testKinds = sliceTestGuidance({ scope: slice.scope, branch, goal: slice.goal });
+  const testKindLine = formatSliceTestKindLine(testKinds);
+  const verifierTestKind = formatVerifierTestKindClause(testKinds);
   const fanIn =
     plan.fanIn === "integration"
       ? [
@@ -559,6 +571,7 @@ export function renderBrief(
     ...slice.acceptance.map((line) => `  - ${line}`),
     `VERIFY: ${slice.verify.join("; ")}`,
     ...verifyLines(exists ? planned : cwd, slice.scope, slice.verify),
+    ...(testKindLine ? [testKindLine] : []),
     ...(slice.reason ? [`REASON: ${slice.reason}`] : []),
     `TIER: ${slice.tier}`,
     ...(model
@@ -584,6 +597,7 @@ export function renderBrief(
       probes,
       exists ? planned : "<candidate worktree>",
       deps?.verifier ?? null,
+      verifierTestKind,
     ),
     `TIMEBOX: ${slice.timebox ?? DEFAULT_TIMEBOX}; past it without a new commit you will be replaced`,
     scratchLine,
@@ -616,6 +630,7 @@ export function renderBrief(
       coAuthor,
       session,
       standing,
+      ...(testKinds.length ? { testKinds } : {}),
       text: `${lines.join("\n")}\n`,
     },
   };

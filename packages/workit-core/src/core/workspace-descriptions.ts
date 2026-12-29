@@ -56,6 +56,8 @@ const WORKSPACE: Doc = {
     changelog:
       "The Keep a Changelog step before a PR opens: `off` (default), `update` (an existing CHANGELOG.md needs an Unreleased entry from a user-facing PR) or `create` (the entry is required, creating the file). `workit pr create` enforces it.",
     docs: "The docs refresh the ship skill does before a PR opens: `off` (default) or `when-user-facing`.",
+    docsPaths:
+      "Where user documentation lives, repo-relative: one path or glob, or a list. Defaults to README.md and docs/guides/** (skill files and docs/agents/** never count as user docs).",
     changelogPath:
       "Where the changelog lives, repo-relative: one path or glob, or a list (a monorepo with one changelog per package; any of them satisfies the gate). Default CHANGELOG.md at the repo root.",
     prTemplate:

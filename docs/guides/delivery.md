@@ -248,6 +248,11 @@ The compare link starts at the latest earlier tag with the same prefix
 workspace's first `changelogPath` (default `CHANGELOG.md`). The tag message
 stays the changelog section.
 
+- `workit release notes draft <version>` also compares detectable public
+  surfaces (CLI verbs/flags, config schema keys, and `package.json` `bin` /
+  subpath `exports`) since the previous release tag and lists any newly added
+  surface items that appear in no user doc (`undocumentedSurface` in `--json`).
+
 ```bash
 workit release notes draft 1.4.0 [--reset]   # write .git/workit/release-notes/1.4.0.md and print it
 workit release notes show 1.4.0              # the draft and whether it is approved
@@ -1089,9 +1094,27 @@ which changes nothing), `pr create` checks the branch before it opens a PR:
 When the workspace turns on `changelog` or `docs`, `pr create` prints one
 `changelog:` and one `docs:` line on every run (passed, skipped and why,
 bypassed with `--no-changelog`, or blocked) and records each as a `pr.check`
-ledger row on the branch, so `workit ledger` shows whether the steps ran. The
-docs check never blocks: it reports the doc files the diff changed, a `Docs`
-line in the PR body, or neither.
+ledger row on the branch, so `workit ledger` shows whether the steps ran.
+For repositories with a detectable public surface (CLI registry verbs and
+flags, config schema keys, or `package.json` `bin` / subpath `exports`),
+`pr create` compares the surface against the base revision against user docs
+(`README.md`, `docs/guides/**`, or workspace `docsPaths`; skill files and
+`docs/agents/**` never count as user docs): removing a public surface item
+that user docs still name blocks `pr create` (`docs_drift_blocked`, naming
+file and line), while adding a new public surface item mentioned in no user
+doc emits one advisory warning line and passes. Repositories without a
+detectable surface keep the existing `Docs` line check untouched.
+
+`pr create` also classifies diffs by the kind of code changed to name the
+test recipe it needs — parsing (generated cases compared with a real parser),
+state and order of events (exhaustive or model checking), host events (a
+captured real payload through the registered entry point), cleanup and locks
+(crash and race cases), and bug fixes (`fix:` title or `fix/`/`bugfix/`/`hotfix/`
+branch: a test seen failing first) — reporting whether a test file changed
+and, for a `fix:` PR, warning when no failing `workit check` run preceded a
+passing run in the ledger on the branch (`testGuidance` in `--json`; warn-first,
+non-blocking). `workit fanout brief` surfaces the same test-kind recipe on
+matching slices.
 
 The gate only reads the changelog; entries are written by
 `pr create --changelog` or `workit changelog apply` (with no PR yet), which

@@ -179,6 +179,7 @@ const SETTABLE_KEYS = new Set([
   "delegation",
   "changelog",
   "docs",
+  "docsPaths",
   "changelogPath",
   "prTemplate",
   "releaseNotes",
@@ -871,6 +872,19 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
         return usage(
           io,
           `${spec}: changelogPath must be a repo-relative path or a JSON list of them (e.g. docs/CHANGELOG.md), or null to unset`,
+        );
+      changes.push({
+        path: keyPath,
+        value: paths.length === 1 ? paths[0] : paths,
+      });
+      continue;
+    }
+    if (keyPath[0] === "docsPaths" && value !== null) {
+      const paths = keyPath.length === 1 ? changelogPathsOf(value) : null;
+      if (!paths)
+        return usage(
+          io,
+          `${spec}: docsPaths must be a repo-relative path or a JSON list of them (e.g. docs/guides/**), or null to unset`,
         );
       changes.push({
         path: keyPath,

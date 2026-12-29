@@ -97,6 +97,25 @@
             "enum": ["off", "when-user-facing"],
             "description": "The docs refresh the ship skill does before a PR opens: `off` (default) or `when-user-facing`."
           },
+          "docsPaths": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?![\\\\/]|[A-Za-z]:)(?!(?:.*[\\\\/])?\\.\\.(?:[\\\\/]|$)).*\\S",
+                "description": "A repo-relative user documentation path or glob."
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?![\\\\/]|[A-Za-z]:)(?!(?:.*[\\\\/])?\\.\\.(?:[\\\\/]|$)).*\\S",
+                  "description": "A repo-relative user documentation path or glob."
+                }
+              }
+            ],
+            "description": "Where user documentation lives, repo-relative: one path or glob, or a list. Defaults to README.md and docs/guides/** (skill files and docs/agents/** never count as user docs)."
+          },
           "changelogPath": {
             "anyOf": [
               {

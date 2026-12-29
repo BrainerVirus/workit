@@ -159,6 +159,8 @@ export const workspaceConfigSchema = z
     changelog: z.optional(z.unknown()),
     // Read leniently like `changelog`.
     docs: z.optional(z.unknown()),
+    // Read leniently like `changelogPath`.
+    docsPaths: z.optional(z.unknown()),
     // Read leniently like `changelog`.
     changelogPath: z.optional(z.unknown()),
     // Read leniently (workspacePrTemplate): an unknown value reads as auto.
@@ -1453,6 +1455,7 @@ export const workspaceChangelog = (
 ): {
   changelog: ChangelogMode;
   docs: DocsMode;
+  docsPaths?: string[];
   paths: string[];
   pathConfigured: boolean;
   /** The workspace matching cwd, for a `workit workspace set` hint. */
@@ -1484,9 +1487,20 @@ export const workspaceChangelog = (
     issues.push(
       `changelogPath ${JSON.stringify(pathSource.changelogPath)} in workspace ${pathSource.name} is not a repo-relative path or list of them; read as ${DEFAULT_CHANGELOG_PATH}`,
     );
+  const docsPathSource = inheritedSetting(
+    cwd,
+    dir,
+    (entry) => entry.docsPaths !== undefined,
+  )?.source;
+  const configuredDocs = docsPathSource ? changelogPathsOf(docsPathSource.docsPaths) : null;
+  if (docsPathSource && !configuredDocs)
+    issues.push(
+      `docsPaths ${JSON.stringify(docsPathSource.docsPaths)} in workspace ${docsPathSource.name} is not a repo-relative path or list of them; using default user docs`,
+    );
   return {
     changelog: read("changelog", isChangelogMode, CHANGELOG_MODES),
     docs: read("docs", isDocsMode, DOCS_MODES),
+    ...(configuredDocs ? { docsPaths: configuredDocs } : {}),
     paths: configured ?? [DEFAULT_CHANGELOG_PATH],
     pathConfigured: configured !== null,
     workspace: inheritedSetting(cwd, dir, () => true)?.workspace ?? null,

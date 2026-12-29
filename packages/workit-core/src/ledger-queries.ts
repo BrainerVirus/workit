@@ -197,6 +197,12 @@ export const branchRecorded = (
 export const checksAt = (cwd: string, heads: readonly string[]): LedgerResult<StoredRow[]> =>
   every(cwd, { types: ["check"], heads });
 
+/** The CLI `workit check` runs on `branch`, oldest first. */
+export const checksOnBranch = (cwd: string, branch: string): LedgerResult<StoredRow[]> => {
+  const read = scan(cwd, { types: ["check"], branch }, byCli);
+  return read.ok ? { ok: true, value: read.value.toReversed() } : read;
+};
+
 /** The check runs a verdict on `branch` is held to: the branch's, and the ones it cites by id. */
 export const checksForVerdict = (
   cwd: string,

@@ -110,10 +110,13 @@ import {
 } from "@workit-dev/core/src/core/changelog-gate";
 import {
   docsGate,
+  formatDocsDriftRefusal,
+  formatDocsUndocumentedWarning,
   recordPrChecks,
   type DocsGate,
   type PrCheckOutcome,
 } from "@workit-dev/core/src/core/docs-gate";
+import { prTestGuidance } from "@workit-dev/core/src/core/test-guidance";
 import {
   cleanupAfterMerge,
   cleanupLines,
@@ -1251,9 +1254,10 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     mode: steps.docs,
     title,
     body,
+    docsPaths: steps.docsPaths,
     forkPoint,
   });
-  const checks = checkOutcomes(changelog, docs, steps.workspace);
+  const checks = checkOutcomes(changelog, docs, steps.workspace, steps.docs);
   const unrecorded = checks.length
     ? recordPrChecks(
         io.cwd,
@@ -1269,6 +1273,16 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...(changelog.status === "off" ? {} : { changelog }),
     ...(docs.status === "off" ? {} : { docs }),
   };
+  if (docs.status === "drift-blocked") {
+    const refusal = formatDocsDriftRefusal(docs.surface);
+    return emit(
+      io,
+      fail("blocked", refusal.error, {
+        data: { reason: "docs_drift_blocked", ...checkData },
+        unblock: refusal.unblock,
+      }),
+    );
+  }
   if (changelog.status === "missing")
     return emit(
       io,
@@ -1371,6 +1385,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   const securitySignals = scanPrSecuritySignals(io.cwd, pointNow.fork);
   const sharedWarnings = warnShared(io, { title, body: body ?? "", fork: () => pointNow.fork });
   const machineAdvisory = prMachineAdvisory(io.cwd, pointNow.fork);
+  const testGuidance = prTestGuidance(io.cwd, { fork: pointNow.fork, title, branch });
   const result = await progressFor(io).run(
     "Opening the pull request",
     () =>
@@ -1426,6 +1441,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...(planned.data.warnings.length ? { warnings: planned.data.warnings } : {}),
     ...(sharedWarnings.length ? { sharedWarnings } : {}),
     ...(machineAdvisory ? { machineAdvisory } : {}),
+    ...(testGuidance ? { testGuidance } : {}),
     deslop: {
       status: deslopStatus,
       files: deslopScan.files,
@@ -1454,6 +1470,8 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...issueLines(links, opened, linked, backlinks, data.number),
     ...planned.data.warnings.map((warning) => `note: ${warning}`),
     ...(machineAdvisory ? machineAdvisory.lines.map((line) => `note: ${line}`) : []),
+    ...(testGuidance ? testGuidance.notes.map((line) => `note: ${line}`) : []),
+    ...(testGuidance ? testGuidance.warnings.map((line) => `warning: ${line}`) : []),
     ...(securitySignals ? securitySignals.warnings.map((line) => `warning: ${line}`) : []),
     ...("error" in data.recorded ? [`ledger: not recorded (${data.recorded.error})`] : []),
     `next: ${data.next}${endpointNote(io.cwd)}`,
@@ -1661,14 +1679,23 @@ function checkOutcomes(
   changelog: ChangelogGate,
   docs: DocsGate,
   workspace: string | null,
+  docsMode: "off" | "when-user-facing",
 ): PrCheckOutcome[] {
   if (changelog.status === "off" && docs.status === "off") return [];
+  const surfaceOnly =
+    changelog.status === "off" &&
+    docsMode === "off" &&
+    (docs.status === "undocumented" || docs.status === "drift-blocked");
   return [
-    {
-      check: "changelog",
-      status: changelog.status,
-      line: changelogLine(changelog, workspace),
-    },
+    ...(surfaceOnly
+      ? []
+      : [
+          {
+            check: "changelog" as const,
+            status: changelog.status,
+            line: changelogLine(changelog, workspace),
+          },
+        ]),
     { check: "docs", status: docs.status, line: docsLine(docs) },
   ];
 }
@@ -1720,6 +1747,13 @@ function docsLine(gate: DocsGate): string {
       return "docs: no doc changed; the PR body reports the docs pass";
     case "unconfirmed":
       return "docs: no doc changed and the PR body has no Docs line; fix any README or guide line this diff made false, or say which you checked under Docs in the body";
+    case "drift-blocked":
+      return `docs: blocked: removed public surface still named in user docs (${gate.surface.removedDocumented
+        .slice(0, 5)
+        .map((ref) => `${ref.item.name} at ${ref.file}:${ref.line}`)
+        .join(", ")})`;
+    case "undocumented":
+      return formatDocsUndocumentedWarning(gate.surface);
   }
 }
 
