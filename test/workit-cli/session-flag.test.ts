@@ -1,12 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main, parseGlobals } from "@/packages/workit-cli/src/main";
 import { noteAgentStamps } from "@/packages/workit-core/src/agent-stamp";
 import { stampDir } from "@/packages/workit-core/src/hooks/stamp-hint";
-import { readdirSync } from "node:fs";
 
 // `workit --session <id> …`: the global form of WORKIT_SESSION_ID, for hosts
 // (Cursor) whose allowlist cannot match a command that starts with an env

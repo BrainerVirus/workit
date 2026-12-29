@@ -126,7 +126,7 @@ test(
         "// node_modules/ink/",
       );
       for (const m of body.matchAll(
-        /^(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']\.\/([^"']+\.js)["']/gmu,
+        /^(?:import|export)(?:\s+[\s\S]*?\s+from)?\s*["']\.\/([^"']+\.js)["']/gmu,
       )) {
         queue.push(`dist/${m[1]}`);
       }
