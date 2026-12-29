@@ -949,15 +949,16 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         role: entry.data.assignment.role,
         lead: coordinator,
       });
-      if (minted.ok) {
+      if (
+        minted.ok &&
         core.bindWorker(
           taskId,
           entry.id,
           minted.data,
           scopeDescription !== undefined ? { scopeDescription } : undefined,
-        );
+        ).ok
+      )
         return;
-      }
     }
     if (
       scopeDescription !== undefined &&
@@ -1354,6 +1355,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     let sent = false;
     let restarted: Worker | null = null;
     const written = changeWorker(taskId, entry.id, (row, task, recordedAt) => {
+      restarted = null;
       const { state, report } = row.data;
       sent = state === "running" || (state === "stopped" && task.status === "active");
       if (!sent) return row;

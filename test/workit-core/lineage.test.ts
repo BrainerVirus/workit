@@ -542,14 +542,35 @@ test("bindWorker: given an assigned implementer worker, when core binds it, then
       binding({ workerId: collisionWorker, taskKey: taskId, repo, role: "implementer" }),
     ),
   ).toMatchObject({ ok: false, code: "permission_denied" });
+  // Even with lead: null, binding a worker whose session belongs to a registered judge is refused.
+  expect(
+    lead.bindWorker(
+      taskId,
+      collisionWorker,
+      binding({
+        workerId: collisionWorker,
+        taskKey: taskId,
+        repo,
+        role: "implementer",
+        lead: null,
+      }),
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
 
-  // A lead session cannot be bound as its own worker.
+  // A lead session cannot be bound as its own worker, whether lead is named or null.
   const selfWorker = runWorker(taskId, "lead");
   expect(
     lead.bindWorker(
       taskId,
       selfWorker,
       binding({ workerId: selfWorker, taskKey: taskId, repo, role: "implementer" }),
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(
+    lead.bindWorker(
+      taskId,
+      selfWorker,
+      binding({ workerId: selfWorker, taskKey: taskId, repo, role: "implementer", lead: null }),
     ),
   ).toMatchObject({ ok: false, code: "permission_denied" });
 
@@ -625,6 +646,14 @@ test("registerJudge: given a lead or an assigned worker, when registered as a ju
       { kind: "host", host: "workit_cli", handle: "lead:worker-session" },
     ),
   ).toMatchObject({ ok: false, code: "permission_denied" });
+  // Even with lead: null, registering a judge whose handle collides with an assigned worker via its persisted coordinator/lead is refused.
+  expect(
+    lead.registerJudge(
+      taskId,
+      binding({ workerId: newId(), taskKey: taskId, repo, role: "reviewer", lead: null }),
+      { kind: "host", host: "workit_cli", handle: "lead:worker-session" },
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
 
   // Register a real judge: stored on the task, hidden in taskView until it reports.
   const judgeId = newId();
@@ -688,4 +717,130 @@ test("registerJudge: given a lead or an assigned worker, when registered as a ju
   expect(
     ok(store.readTask(taskId)).workers.filter((entry) => entry.data.assignment.role === "reviewer"),
   ).toHaveLength(1);
+});
+
+test("taskView: given a cancelled never-started assigned reviewer worker (even if bound before cancel), when taskView renders, then it stays visible and is never misclassified as a pending judge", () => {
+  const { main } = repository();
+  const { store, lead, taskId } = leadTask(main);
+  const repo = repoOf(main);
+
+  // Assign a reviewer worker, bind it before start, and cancel it without ever observing a host session.
+  const assignedReviewerId = idOf(
+    lead.worker({
+      schemaVersion: 1,
+      action: "assign",
+      taskId,
+      assignment: {
+        role: "reviewer",
+        objective: "review the slice",
+        scope: scope({ paths: ["src"] }),
+        decisionIds: [],
+        requirementIds: [],
+        candidateId: null,
+        stoppingCondition: "report the review",
+      },
+    }),
+  );
+  ok(
+    lead.bindWorker(
+      taskId,
+      assignedReviewerId,
+      binding({ workerId: assignedReviewerId, taskKey: taskId, repo, role: "reviewer" }),
+    ),
+  );
+  ok(
+    lead.worker({
+      schemaVersion: 1,
+      action: "cancel",
+      taskId,
+      workerId: assignedReviewerId,
+      reason: "no longer needed",
+    }),
+  );
+
+  // The cancelled reviewer row has state=stopped, report=null, binding.role=reviewer, provenance.workerId=null, session=null: it must remain visible in taskView.
+  const stored = ok(store.readTask(taskId)).workers.find(
+    (entry) => entry.id === assignedReviewerId,
+  );
+  expect(stored?.data).toMatchObject({ state: "stopped", report: null, session: null });
+  const view = ok(lead.task({ schemaVersion: 1, action: "inspect", taskId, view: "full" })) as {
+    task: { workers: Array<{ id: string }> };
+  };
+  expect(view.task.workers.map((entry) => entry.id)).toContain(assignedReviewerId);
+});
+
+test("updateWorker: given a worker or registered judge row, when updateWorker runs, then operational fields update with no-op revision preservation while identity/binding stay immutable, helpers are refused, and judge state stays stopped", () => {
+  const { main } = repository();
+  const { store, lead, taskId, workerId } = leadTask(main);
+  const repo = repoOf(main);
+  const implBinding = binding({ workerId, taskKey: taskId, repo, role: "implementer" });
+  const before = ok(lead.bindWorker(taskId, workerId, implBinding));
+
+  // Operational update changes state, report, scopeDescription, and recordedAt while preserving identity/provenance/role/scope paths/session/coordinator/binding.
+  const updated = ok(
+    lead.updateWorker(taskId, workerId, {
+      state: "stopped",
+      report: { outcome: "completed", summary: "host captured", evidenceIds: [], findingIds: [] },
+      scopeDescription: "WORKTREE: /tmp/wt-1",
+      recordedAt: "2026-01-01T00:05:00Z",
+    }),
+  );
+  expect(updated.recordedAt).toBe("2026-01-01T00:05:00Z");
+  expect(updated.id).toBe(before.id);
+  expect(updated.provenance).toEqual(before.provenance);
+  expect(updated.data).toMatchObject({
+    state: "stopped",
+    report: { outcome: "completed", summary: "host captured" },
+    session: before.data.session,
+    coordinator: before.data.coordinator,
+    binding: implBinding,
+    assignment: {
+      role: "implementer",
+      scope: {
+        description: "WORKTREE: /tmp/wt-1",
+        paths: before.data.assignment.scope.paths,
+        exclusions: before.data.assignment.scope.exclusions,
+      },
+    },
+  });
+
+  // No-op patch (returning null or identical values) does not bump the task revision.
+  const revAfterUpdate = ok(store.readTask(taskId)).revision;
+  expect(lead.updateWorker(taskId, workerId, () => null)).toMatchObject({
+    ok: true,
+    revision: revAfterUpdate,
+  });
+  expect(
+    lead.updateWorker(taskId, workerId, {
+      state: "stopped",
+      scopeDescription: "WORKTREE: /tmp/wt-1",
+    }),
+  ).toMatchObject({ ok: true, revision: revAfterUpdate });
+
+  // Delegated helper callers are refused.
+  const helper = new WorkitCore(
+    store,
+    context(main, { caller: caller({ actor: "worker-session" }), workerId }),
+  );
+  expect(helper.updateWorker(taskId, workerId, { state: "running" })).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+  });
+
+  // A registered judge row cannot have its state changed away from "stopped".
+  const judgeId = newId();
+  ok(
+    lead.registerJudge(
+      taskId,
+      binding({ workerId: judgeId, taskKey: taskId, repo, role: "reviewer" }),
+      { kind: "host", host: "workit_cli", handle: "lead:judge-2" },
+    ),
+  );
+  expect(lead.updateWorker(taskId, judgeId, { state: "running" })).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+  });
+  expect(ok(store.readTask(taskId)).workers.find((entry) => entry.id === judgeId)?.data.state).toBe(
+    "stopped",
+  );
 });

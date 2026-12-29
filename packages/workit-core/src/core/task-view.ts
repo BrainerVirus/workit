@@ -110,6 +110,7 @@ const isPendingJudgeRow = (entry: Entry<Worker>): boolean =>
   entry.data.report === null &&
   entry.data.assignment.role === "reviewer" &&
   entry.data.binding?.role === "reviewer" &&
+  entry.data.session?.kind === "host" &&
   entry.provenance.workerId === null;
 
 export function taskView(

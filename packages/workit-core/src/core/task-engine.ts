@@ -127,18 +127,23 @@ const sameHostRef = (left: Ref | null | undefined, right: HostSession): boolean 
 const isRegisteredJudge = (entry: Entry<Worker>): boolean =>
   entry.data.assignment.role === "reviewer" &&
   entry.data.state === "stopped" &&
+  entry.data.session?.kind === "host" &&
   entry.provenance.workerId === null;
 
 /**
  * Whether worker session handle `workerHandle` corresponds to judge handle
- * `judgeHandle` (equal, or `<lead>:<workerHandle>` when `lead` is known).
+ * `judgeHandle` (equal, or `<lead>:<workerHandle>` for any known lead).
  */
 const sameChildAsJudge = (
   workerHandle: string,
   judgeHandle: string,
-  lead: string | null,
+  leads: readonly (string | null | undefined)[],
 ): boolean =>
-  workerHandle === judgeHandle || (lead !== null && judgeHandle === `${lead}:${workerHandle}`);
+  workerHandle === judgeHandle ||
+  leads.some(
+    (lead) =>
+      typeof lead === "string" && lead.length > 0 && judgeHandle === `${lead}:${workerHandle}`,
+  );
 
 type NativeWorkerBinding = {
   owner: object;
@@ -1639,13 +1644,28 @@ export class WorkitCore {
           "worker binding lead does not match worker coordinator",
         );
       const workerHandle = hostHandleOf(entry.data.session);
-      if (lead !== null && workerHandle !== null && workerHandle === lead)
+      if (
+        workerHandle !== null &&
+        ((lead !== null && workerHandle === lead) ||
+          (coordinator !== null && workerHandle === coordinator) ||
+          (entry.data.session?.kind === "host" &&
+            sameHostRef(task.data.intent.provenance.session, entry.data.session)))
+      )
         return failure("permission_denied", "lead session cannot be bound as its own worker");
       if (workerHandle !== null) {
         const judgeCollision = task.data.workers.some((candidate) => {
           if (candidate.id === workerId || !isRegisteredJudge(candidate)) return false;
           const judgeHandle = hostHandleOf(candidate.data.session);
-          return judgeHandle !== null && sameChildAsJudge(workerHandle, judgeHandle, lead);
+          return (
+            judgeHandle !== null &&
+            sameChildAsJudge(workerHandle, judgeHandle, [
+              lead,
+              coordinator,
+              candidate.data.binding?.lead,
+              hostHandleOf(candidate.data.coordinator),
+              hostHandleOf(task.data.intent.provenance.session),
+            ])
+          );
         });
         if (judgeCollision)
           return failure(
@@ -1777,7 +1797,12 @@ export class WorkitCore {
         const candidateHandle = hostHandleOf(candidate.data.session);
         return (
           candidateHandle !== null &&
-          sameChildAsJudge(candidateHandle, judgeSession.handle, validBinding.lead)
+          sameChildAsJudge(candidateHandle, judgeSession.handle, [
+            validBinding.lead,
+            candidate.data.binding?.lead,
+            hostHandleOf(candidate.data.coordinator),
+            hostHandleOf(task.data.intent.provenance.session),
+          ])
         );
       });
       if (workerCollision)
@@ -1904,6 +1929,11 @@ export class WorkitCore {
           ? row.data.assignment
           : { ...row.data.assignment, scope: nextScope };
       const nextState = next.state ?? row.data.state;
+      if (isRegisteredJudge(row) && nextState !== "stopped")
+        return failure(
+          "permission_denied",
+          `worker ${workerId} is a registered judge on task ${taskId} and must remain stopped`,
+        );
       const nextReport = next.report === undefined ? row.data.report : next.report;
       const nextRecordedAt = next.recordedAt ?? row.recordedAt;
       if (
