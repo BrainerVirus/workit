@@ -59,4 +59,8 @@ export const runCodexHook = async (
   );
 };
 
-if (import.meta.main) await runCodexHook();
+if (import.meta.main) {
+  await runCodexHook();
+  // A payload that never ended must not keep the process alive past its answer.
+  process.stdin.destroy();
+}

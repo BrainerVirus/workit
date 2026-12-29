@@ -425,6 +425,46 @@ test("Given a host that never answers a message, When a prompt or a tool call wa
   expect(await Promise.race([calls.then(() => "went on"), late])).toBe("went on");
 });
 
+test("Given a pending send carrying a one-time note, When requests run before the send settles, Then no miss is counted and the note does not repeat", async () => {
+  const { createClaudeDelivery } = await import("@/packages/workit-opencode/src/v2/injection");
+  const { root } = standingRepo();
+  const sent: Array<{ text: string; key: string; resolve: () => void }> = [];
+  const delivery = createClaudeDelivery(
+    root,
+    new Map(),
+    (message) =>
+      new Promise<void>((resolve) => {
+        sent.push({ text: message.text, key: message.metadata.update, resolve });
+      }),
+  );
+  const session = { id: LEAD, directory: root };
+  const req = () => ({ options: { claudeCodeInstructions: "" }, messages: [] });
+  expect(delivery.context(session, req())).toBe(true);
+  const note = {
+    type: "text",
+    text: "<workit-history-offer>one time</workit-history-offer>",
+    once: true,
+  };
+  // Kick off update; do not await because send stays pending until resolved below.
+  const pendingUpdate = delivery.update(session, [note], "prompt");
+  expect(sent).toHaveLength(1);
+  // Two requests arrive before send settles: neither should count as a miss.
+  delivery.context(session, req());
+  delivery.context(session, req());
+  // A follow-up update while the first send is still pending must not repeat the one-time note.
+  await delivery.update(session, [note], "prompt");
+  expect(sent).toHaveLength(1);
+  // Settle the send; the request that shows its update key clears it cleanly.
+  sent[0].resolve();
+  await pendingUpdate;
+  delivery.context(session, {
+    options: { claudeCodeInstructions: "" },
+    messages: [{ metadata: { source: "workit", update: sent[0].key, blocks: {}, notes: [] } }],
+  });
+  await delivery.update(session, [], "tool");
+  expect(sent).toHaveLength(1);
+});
+
 test("Given a reloaded plugin whose history holds a note and an offer, When the session goes on, Then neither is cancelled", async () => {
   const { root } = standingRepo();
   const first = await boot(root, CLAUDE);

@@ -196,18 +196,66 @@ export const nodeRecord = ({ env, execPath, version, floor }) => {
   return path.join(hookStateDir(env), "node.json");
 };
 
+const DEFAULT_REEXEC_TIMEOUT_MS = 60_000;
+
+/**
+ * Timeout (ms) for reading a hook launcher's stdin before failing open.
+ * Values below 100 ms (used by deadline tests to let start-up exhaust the
+ * dispatch budget) still allow 500 ms for an already-piped payload to arrive.
+ * @param {NodeJS.ProcessEnv} [env] @param {number} [defaultMs]
+ */
+export const stdinTimeoutMs = (env, defaultMs) => {
+  const value = Number(env && env.WORKIT_HOOK_DEADLINE_MS);
+  if (Number.isFinite(value) && value > 0) return value < 100 ? 500 : value;
+  return defaultMs;
+};
+
+/**
+ * Reads all text from `stdin` within `timeoutMs`; returns null if the stream
+ * stalls past the timeout and destroys `stdin` so the process can exit.
+ * @param {AsyncIterable<unknown> & { destroy?: () => void }} stdin
+ * @param {number} timeoutMs
+ * @returns {Promise<string | null>}
+ */
+export const readStdinWithin = async (stdin, timeoutMs) => {
+  let timer;
+  const expired = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, timeoutMs));
+    if (timer.unref) timer.unref();
+  });
+  const read = (async () => {
+    let text = "";
+    for await (const chunk of stdin) text += String(chunk);
+    return text;
+  })().catch(() => "");
+  const result = await Promise.race([read, expired]);
+  clearTimeout(timer);
+  if (result === null && stdin && typeof stdin.destroy === "function") stdin.destroy();
+  return result;
+};
+
+/** @param {NodeJS.ProcessEnv} [env] */
+const reexecTimeoutMs = (env) => {
+  const value = Number(env && env.WORKIT_HOOK_DEADLINE_MS);
+  if (Number.isFinite(value) && value > 0) return value < 500 ? 5_000 : value;
+  return DEFAULT_REEXEC_TIMEOUT_MS;
+};
+
 /**
  * Run `script args…` on `nodePath` with this process's stdin, stdout and
  * stderr passed through. The child carries the re-exec guard and a real
  * version (WORKIT_HOOK_NODE_VERSION, a test seam, is dropped).
- * @returns {number | null} the child's exit code, or null when it could not start
+ * @param {string} nodePath @param {string} script @param {string[]} args
+ * @param {NodeJS.ProcessEnv} env @param {number} [timeoutMs]
+ * @returns {number | null} the child's exit code, or null when it could not start or timed out
  */
-export const reexecOnNode = (nodePath, script, args, env) => {
+export const reexecOnNode = (nodePath, script, args, env, timeoutMs) => {
   const child = Object.assign({}, env, { [HOOK_NODE_REEXEC_ENV]: "1" });
   delete child.WORKIT_HOOK_NODE_VERSION;
   const run = spawnSync(nodePath, [script].concat(args), {
     stdio: "inherit",
     env: child,
+    timeout: typeof timeoutMs === "number" && timeoutMs > 0 ? timeoutMs : reexecTimeoutMs(env),
     windowsHide: true,
   });
   if (run.error) return null;
@@ -234,11 +282,13 @@ export const handleBelowFloor = async (options) => {
   process.stderr.write(
     `[workit] ${options.host} hook unavailable: needs Node ${options.range}, found ${options.found}\n`,
   );
-  let early = "";
-  for await (const chunk of process.stdin) early += String(chunk);
+  const early = await readStdinWithin(
+    process.stdin,
+    Math.min(stdinTimeoutMs(options.env, 2_000), 2_000),
+  );
   let event;
   try {
-    event = JSON.parse(early).hook_event_name;
+    event = early === null ? undefined : JSON.parse(early).hook_event_name;
   } catch {
     event = undefined;
   }

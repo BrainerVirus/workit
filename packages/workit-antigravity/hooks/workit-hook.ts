@@ -49,4 +49,8 @@ export const runAntigravityHook = async (
   );
 };
 
-if (import.meta.main) await runAntigravityHook();
+if (import.meta.main) {
+  await runAntigravityHook();
+  // A payload that never ended must not keep the process alive past its answer.
+  process.stdin.destroy();
+}

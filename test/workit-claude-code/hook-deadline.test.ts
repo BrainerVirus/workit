@@ -3,7 +3,8 @@
 // it. WORKIT_HOOK_DEADLINE_MS=1 makes the process start-up spend the budget,
 // so nothing sleeps.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
@@ -175,3 +176,90 @@ for (const [runtime, plugin] of RUNTIMES) {
     ]);
   });
 }
+
+/** Runs `cmd args` with stdin held open (never closed) until it exits or `limitMs` passes. */
+const runWithOpenStdin = (
+  cmd: string,
+  args: string[],
+  env: Record<string, string>,
+  limitMs = 10_000,
+): Promise<{ status: number | null; stdout: string; stderr: string; killed: boolean }> =>
+  new Promise((resolve) => {
+    const child = spawn(cmd, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, PATH: process.env.PATH ?? "", ...env },
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    let killed = false;
+    child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    const timer = setTimeout(() => {
+      killed = true;
+      child.kill("SIGKILL");
+    }, limitMs);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr, killed });
+    });
+  });
+
+test("Given a Claude Code hook launcher whose stdin never closes, When the deadline passes, Then it exits 0 with {} and records an input skip instead of hanging", async () => {
+  const state = scratch("workit-claude-stdin-stall-");
+  const out = await runWithOpenStdin("node", [path.join(PLUGIN_DIR, "bin", "workit-hook.mjs")], {
+    WORKIT_HOOK_DEADLINE_MS: "150",
+    WORKIT_STATE_DIR: state,
+  });
+  expect(out.killed).toBe(false);
+  expect(out.status).toBe(0);
+  expect(JSON.parse(out.stdout)).toEqual({});
+  expect(out.stderr).toContain("past the 150 ms hook deadline");
+  const rows = readFileSync(path.join(state, "hook-skips.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(rows).toEqual([
+    expect.objectContaining({ host: "claude_code", event: null, outcome: "skip", stage: "input" }),
+  ]);
+});
+
+test("Given packages/workit-claude-code/src/run.ts whose stdin never closes, When readWithin times out, Then it destroys stdin and exits 0 instead of hanging", async () => {
+  const state = scratch("workit-claude-run-stall-");
+  const out = await runWithOpenStdin(process.execPath, [path.join(PLUGIN_DIR, "src", "run.ts")], {
+    WORKIT_HOOK_DEADLINE_MS: "150",
+    WORKIT_STATE_DIR: state,
+  });
+  expect(out.killed).toBe(false);
+  expect(out.status).toBe(0);
+  expect(JSON.parse(out.stdout)).toEqual({});
+});
+
+test.skipIf(process.platform === "win32")(
+  "Given a local-pin Claude Code hook whose bun child freezes at start, When the timeout passes, Then the launcher kills it and fails open instead of hanging",
+  () => {
+    const state = scratch("workit-claude-bun-hang-");
+    const fakeBun = path.join(state, "hang-bun.sh");
+    writeFileSync(fakeBun, "#!/bin/sh\nexec sleep 60\n");
+    chmodSync(fakeBun, 0o755);
+    const child = spawnSync("node", [path.join(PLUGIN_DIR, "bin", "workit-hook.mjs")], {
+      input: JSON.stringify(fixture("claude-code", "user-prompt-submit", scratch("root"))),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: process.env.PATH ?? "",
+        WORKIT_CLAUDE_RUNTIME: "source",
+        WORKIT_BUN: fakeBun,
+        WORKIT_HOOK_DEADLINE_MS: "500",
+        WORKIT_STATE_DIR: state,
+      },
+      timeout: 10_000,
+    });
+    expect(child.error).toBeUndefined();
+    expect(child.status).toBe(0);
+    expect(child.stderr).toContain("local-pin hook timed out after 500 ms");
+    expect(JSON.parse(child.stdout)).toMatchObject({
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit" },
+    });
+  },
+);
