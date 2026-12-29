@@ -89,7 +89,7 @@ test.each([
     "unknown option --limit",
     "workit task list prints every task",
   ],
-  [["help", "review"], 'unknown command "review"', "workit ledger verdict"],
+  [["help", "commit"], 'unknown command "commit"', "did you mean workit git commit?"],
 ])(
   "Given workit %p, When it runs, Then the unblock names the working command",
   async (argv, error, hint) => {
