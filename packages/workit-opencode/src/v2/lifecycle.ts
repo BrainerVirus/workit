@@ -2,7 +2,6 @@ import {
   TaskStore,
   WorkitCore,
   newId,
-  success,
   type TaskRecord,
   type WorkspaceRecord,
 } from "@workit-dev/core/src/core";
@@ -928,23 +927,43 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return assigned.ok ? { task: task.data, entry: assigned.data } : refused(assigned.error);
   };
 
-  /** `entry` as its child runs: it keeps its worktree, and its binding unless the store has no identity. */
-  const startedRow = (
+  /** `entry` as its child runs: it keeps its worktree and clears its launch hold. */
+  const startedRow = (entry: Worker, worktree: string | null): Worker =>
+    recordWorktree(withHold(entry, null), worktree);
+
+  /** Persist a worker binding on `workerId` through the core write API, optionally updating its scope description in the same write. */
+  const bindWorkerRow = (
     coordinator: string,
-    { task, entry }: Candidate,
-    worktree: string | null,
-  ): Worker => {
-    const kept = recordWorktree(withHold(entry, null), worktree);
-    const repo = repoOf(new TaskStore(root));
-    if (kept.data.binding || repo === null) return kept;
-    const minted = mintBinding({
-      workerId: entry.id,
-      taskKey: task.id,
-      repo,
-      role: entry.data.assignment.role,
-      lead: coordinator,
-    });
-    return minted.ok ? { ...kept, data: { ...kept.data, binding: minted.data } } : kept;
+    taskId: string,
+    entry: Worker,
+    scopeDescription?: string,
+  ): void => {
+    const store = new TaskStore(root);
+    const repo = repoOf(store);
+    const core = coreFor(store, coordinator);
+    if (!entry.data.binding && repo !== null) {
+      const minted = mintBinding({
+        workerId: entry.id,
+        taskKey: taskId,
+        repo,
+        role: entry.data.assignment.role,
+        lead: coordinator,
+      });
+      if (minted.ok) {
+        core.bindWorker(
+          taskId,
+          entry.id,
+          minted.data,
+          scopeDescription !== undefined ? { scopeDescription } : undefined,
+        );
+        return;
+      }
+    }
+    if (
+      scopeDescription !== undefined &&
+      scopeDescription !== entry.data.assignment.scope.description
+    )
+      core.updateWorker(taskId, entry.id, { scopeDescription });
   };
 
   /**
@@ -1232,41 +1251,22 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     return "prepared";
   };
 
-  /**
-   * Applies `change` to task `taskId` (null: nothing to change), retrying a
-   * concurrent write; whether the task now holds it.
-   */
-  const changeTask = (
-    taskId: string,
-    change: (task: TaskRecord, now: string) => TaskRecord | null,
-  ): boolean => {
-    const store = new TaskStore(root);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const task = store.readTask(taskId);
-      if (!task.ok) return false;
-      if (change(task.data, now()) === null) return true;
-      const written = store.mutateTask(taskId, task.data.revision, (current, mutation) =>
-        success(mutation.revision, null, change(current, mutation.now) ?? current),
-      );
-      if (written.ok) return true;
-      if (written.code !== "revision_conflict") return false;
-    }
-    return false;
-  };
-
-  /** `changeTask` for worker `workerId`'s row; `change` returns the same row to leave it. */
+  /** Updates worker `workerId`'s operational fields via core; `change` returns the same row to leave it. */
   const changeWorker = (
     taskId: string,
     workerId: string,
     change: (row: Worker, task: TaskRecord, now: string) => Worker,
   ): boolean =>
-    changeTask(taskId, (task, recordedAt) => {
-      const row = task.workers.find((entry) => entry.id === workerId);
-      const next = row && change(row, task, recordedAt);
-      return next === row
-        ? null
-        : { ...task, workers: task.workers.map((entry) => (entry === row ? next! : entry)) };
-    });
+    coreFor(new TaskStore(root), "opencode").updateWorker(taskId, workerId, (row, task, at) => {
+      const next = change(row, task, at);
+      if (next === row) return null;
+      return {
+        state: next.data.state,
+        report: next.data.report,
+        scopeDescription: next.data.assignment.scope.description,
+        recordedAt: next.recordedAt,
+      };
+    }).ok;
 
   /** A failed launch counts for its hold time: its child may still appear. */
   const rememberFailed = (launch: PreparedDispatch): void => {
@@ -1352,21 +1352,31 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   ): boolean => {
     const lease = leaseFor(callID, lead, child);
     let sent = false;
+    let restarted: Worker | null = null;
     const written = changeWorker(taskId, entry.id, (row, task, recordedAt) => {
       const { state, report } = row.data;
       sent = state === "running" || (state === "stopped" && task.status === "active");
       if (!sent) return row;
       if (state === "running") return withLease(row, lease);
       if (report) lastReports.set(child.id, report);
-      const started = startedRow(lead, { task, entry: row }, worktree);
+      const started = startedRow(row, worktree);
       const kept = withoutCalls(started, (old) => isAwaited(old, calls));
       const next = withLease(
         rescoped(kept, (lines) => [...lines, callLine(callID)]),
         lease,
       );
-      return { ...next, recordedAt, data: { ...next.data, state: "running", report: null } };
+      const updated = {
+        ...next,
+        recordedAt,
+        data: { ...next.data, state: "running" as const, report: null },
+      };
+      restarted = updated;
+      return updated;
     });
-    if (written && sent) return true;
+    if (written && sent) {
+      if (restarted && !(restarted as Worker).data.binding) bindWorkerRow(lead, taskId, restarted);
+      return true;
+    }
     calls.delete(callID);
     return false;
   };
@@ -1544,8 +1554,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
 
   /**
    * The persisted judge rows of `child` launched by `coordinator`, by its
-   * `<lead>:<child>` handle alone: a report leaves the row without its
-   * binding, and the child is a judge on a closed task too.
+   * `<lead>:<child>` handle alone (including rows on closed tasks or legacy
+   * reports written before bindings were kept).
    */
   const judgeRowsOf = (coordinator: string, child: string, tasks: TaskRecord[]) => {
     const actor = childSessionId(coordinator, child);
@@ -1572,7 +1582,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const repo = repoOf(store);
     const listed = store.listTasks();
     if (taskId === null || repo === null || !listed.ok) return;
-    // A row that lost its binding to a report cannot take the next round's.
+    // A judge keeps its binding after reporting, so continuing it on any active
+    // task reuses its existing row without minting a second binding.
     const bound = judgeRowsOf(coordinator, child, listed.data).some(
       ({ task, entry }) => task.status === "active" && entry.data.binding?.lead === coordinator,
     );
@@ -1585,42 +1596,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       lead: coordinator,
     });
     if (!minted.ok) return;
-    const binding = minted.data;
-    changeTask(taskId, (task, recordedAt) =>
-      task.status !== "active" || task.workers.some((entry) => entry.id === binding.workerId)
-        ? null
-        : {
-            ...task,
-            workers: [
-              ...task.workers,
-              {
-                id: binding.workerId,
-                recordedAt,
-                provenance: {
-                  kind: "host_observed",
-                  host: "opencode",
-                  session: hostRef(coordinator),
-                  workerId: null,
-                },
-                data: {
-                  assignment: {
-                    role: "reviewer",
-                    objective: "independent review of the lead's task",
-                    scope: task.intent.data.scope,
-                    decisionIds: [],
-                    requirementIds: [],
-                    candidateId: null,
-                    stoppingCondition: "report the verdict",
-                  },
-                  state: "stopped",
-                  session: hostRef(childSessionId(coordinator, child)),
-                  coordinator: hostRef(coordinator),
-                  report: null,
-                  binding,
-                },
-              },
-            ],
-          },
+    coreFor(store, coordinator).registerJudge(
+      taskId,
+      minted.data,
+      hostRef(childSessionId(coordinator, child)),
     );
   };
 
@@ -1664,8 +1643,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     });
     if (!committed.ok) return false;
     // The ledger keeps the binding, so a restarted plugin still resolves the child (#1205).
-    changeWorker(pending.taskId, pending.workerId, (entry, task) =>
-      startedRow(coordinator, { task, entry }, pending.worktree),
+    const scoped = startedRow(committed.data, pending.worktree);
+    bindWorkerRow(
+      coordinator,
+      pending.taskId,
+      committed.data,
+      scoped.data.assignment.scope.description,
     );
     if (!retainPending) launches.delete(pending);
     workerOf.set(childID, pending.workerId);

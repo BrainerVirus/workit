@@ -104,6 +104,14 @@ export function helperTaskGuard(
     : failure("permission_denied", "helpers cannot control task lifecycle or scope");
 }
 
+/** A registered judge row that has not reported yet: hidden from task views until it reports. */
+const isPendingJudgeRow = (entry: Entry<Worker>): boolean =>
+  entry.data.state === "stopped" &&
+  entry.data.report === null &&
+  entry.data.assignment.role === "reviewer" &&
+  entry.data.binding?.role === "reviewer" &&
+  entry.provenance.workerId === null;
+
 export function taskView(
   store: TaskReader,
   context: OperationContext,
@@ -121,8 +129,11 @@ export function taskView(
       ? captureCandidate(store.root, task.intent.data.scope, environment())
       : success<Candidate | null>(null, null, task.candidates.at(-1) ?? null);
   if (!current.ok) return current;
+  const visibleWorkers = task.workers.filter((entry) => !isPendingJudgeRow(entry));
+  const visibleTask =
+    visibleWorkers.length === task.workers.length ? task : { ...task, workers: visibleWorkers };
   return success(task.revision, workspace.data.revision, {
-    task,
+    task: visibleTask,
     workspace: workspace.data,
     capabilities: context.capabilities,
     evidence: evaluateEvidence(task, current.data, freshness),

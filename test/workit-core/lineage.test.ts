@@ -276,12 +276,19 @@ test("lineage: given a judge binding (reviewer, synthetic worker id) on the lead
         assignment: { role: "reviewer" },
         session: { handle: "judge-session" },
         report: { summary: "verified", findingIds: [findingId], evidenceIds: [] },
+        binding: { workerId: judgeId, taskKey: taskId, repo: repoOf(main), role: "reviewer" },
       },
     },
   });
   expect(ok(store.readTask(taskId)).workers.map((entry) => entry.id)).toContain(judgeId);
-  // A repeat report replaces its own row instead of adding one.
-  expect(judge.worker(report(judgeId))).toMatchObject({ ok: true, data: { id: judgeId } });
+  // A repeat report replaces its own row instead of adding one and still keeps its binding.
+  expect(judge.worker(report(judgeId))).toMatchObject({
+    ok: true,
+    data: {
+      id: judgeId,
+      data: { binding: { workerId: judgeId, taskKey: taskId, role: "reviewer" } },
+    },
+  });
   expect(ok(store.readTask(taskId)).workers.filter((entry) => entry.id === judgeId)).toHaveLength(
     1,
   );
@@ -473,4 +480,212 @@ test("parseBindingLine: given a prompt with one BINDING line it round-trips; quo
     ok: false,
     code: "permission_denied",
   });
+});
+
+test("bindWorker: given an assigned implementer worker, when core binds it, then the binding persists; a judge or mismatched role/session is never bound as a worker", () => {
+  const { main } = repository();
+  const { store, lead, taskId, workerId, runWorker } = leadTask(main);
+  const repo = repoOf(main);
+  const implBinding = binding({ workerId, taskKey: taskId, repo, role: "implementer" });
+
+  // Wrong role (reviewer binding onto an implementer worker) is refused.
+  expect(
+    lead.bindWorker(taskId, workerId, binding({ ...implBinding, role: "reviewer" })),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  // Wrong repository or mismatched workerId is refused.
+  expect(
+    lead.bindWorker(taskId, workerId, binding({ ...implBinding, repo: "0123456789abcdef" })),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(
+    lead.bindWorker(taskId, workerId, binding({ ...implBinding, workerId: newId() })),
+  ).toMatchObject({ ok: false, code: "invalid_input" });
+
+  // Happy path: binds the worker and updates scopeDescription atomically, and is idempotent.
+  const bound = ok(
+    lead.bindWorker(taskId, workerId, implBinding, { scopeDescription: "WORKTREE: /tmp/slice-a" }),
+  );
+  expect(bound.data.binding).toEqual(implBinding);
+  expect(bound.data.assignment.scope.description).toBe("WORKTREE: /tmp/slice-a");
+  const revAfterBind = ok(store.readTask(taskId)).revision;
+  expect(
+    lead.bindWorker(taskId, workerId, implBinding, { scopeDescription: "WORKTREE: /tmp/slice-a" }),
+  ).toMatchObject({ ok: true, revision: revAfterBind });
+
+  // Replacing an existing binding with a different lead is refused.
+  expect(
+    lead.bindWorker(taskId, workerId, binding({ ...implBinding, lead: "other-lead" })),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+
+  // Register a judge, then verify neither the judge row nor another worker sharing the judge's session can be bound as an implementer.
+  const judgeId = newId();
+  const judgeBinding = binding({ workerId: judgeId, taskKey: taskId, repo, role: "reviewer" });
+  ok(
+    lead.registerJudge(taskId, judgeBinding, {
+      kind: "host",
+      host: "workit_cli",
+      handle: "lead:ses-judge",
+    }),
+  );
+  expect(
+    lead.bindWorker(taskId, judgeId, binding({ ...judgeBinding, role: "implementer" })),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(lead.bindWorker(taskId, judgeId, judgeBinding)).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+  });
+
+  const collisionWorker = runWorker(taskId, "ses-judge");
+  expect(
+    lead.bindWorker(
+      taskId,
+      collisionWorker,
+      binding({ workerId: collisionWorker, taskKey: taskId, repo, role: "implementer" }),
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+
+  // A lead session cannot be bound as its own worker.
+  const selfWorker = runWorker(taskId, "lead");
+  expect(
+    lead.bindWorker(
+      taskId,
+      selfWorker,
+      binding({ workerId: selfWorker, taskKey: taskId, repo, role: "implementer" }),
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+
+  // A delegated helper cannot call bindWorker or registerJudge.
+  const helper = new WorkitCore(
+    store,
+    context(main, { caller: caller({ actor: "worker-session" }), workerId }),
+  );
+  expect(helper.bindWorker(taskId, workerId, implBinding)).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+  });
+  expect(
+    helper.registerJudge(
+      taskId,
+      binding({ workerId: newId(), taskKey: taskId, repo, role: "reviewer" }),
+      { kind: "host", host: "workit_cli", handle: "lead:ses-other" },
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+});
+
+test("registerJudge: given a lead or an assigned worker, when registered as a judge, then it is refused; a valid judge is idempotent before and after reporting and hidden in task views until it reports", () => {
+  const { main } = repository();
+  const { store, lead, taskId, workerId } = leadTask(main);
+  const repo = repoOf(main);
+
+  // Lead cannot judge its own work (whether via default caller session, explicit lead session, or null binding.lead matching task creator).
+  const selfJudgeBinding = binding({
+    workerId: newId(),
+    taskKey: taskId,
+    repo,
+    role: "reviewer",
+    lead: "lead",
+  });
+  expect(lead.registerJudge(taskId, selfJudgeBinding)).toMatchObject({
+    ok: false,
+    code: "permission_denied",
+  });
+  expect(
+    lead.registerJudge(taskId, selfJudgeBinding, {
+      kind: "host",
+      host: "workit_cli",
+      handle: "lead",
+    }),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(
+    lead.registerJudge(taskId, binding({ ...selfJudgeBinding, lead: null }), {
+      kind: "host",
+      host: "workit_cli",
+      handle: "lead",
+    }),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+
+  // Non-reviewer role and collisions with an assigned worker (by id or session) are refused.
+  expect(
+    lead.registerJudge(
+      taskId,
+      binding({ workerId: newId(), taskKey: taskId, repo, role: "implementer" }),
+      { kind: "host", host: "workit_cli", handle: "lead:ses-x" },
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(
+    lead.registerJudge(taskId, binding({ workerId, taskKey: taskId, repo, role: "reviewer" }), {
+      kind: "host",
+      host: "workit_cli",
+      handle: "lead:ses-y",
+    }),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+  expect(
+    lead.registerJudge(
+      taskId,
+      binding({ workerId: newId(), taskKey: taskId, repo, role: "reviewer" }),
+      { kind: "host", host: "workit_cli", handle: "lead:worker-session" },
+    ),
+  ).toMatchObject({ ok: false, code: "permission_denied" });
+
+  // Register a real judge: stored on the task, hidden in taskView until it reports.
+  const judgeId = newId();
+  const judgeBinding = binding({
+    workerId: judgeId,
+    taskKey: taskId,
+    repo,
+    role: "reviewer",
+    lead: "lead",
+  });
+  const judgeSession = {
+    kind: "host" as const,
+    host: "workit_cli" as const,
+    handle: "lead:judge-1",
+  };
+  const registered = ok(lead.registerJudge(taskId, judgeBinding, judgeSession));
+  expect(registered.id).toBe(judgeId);
+  expect(registered.data).toMatchObject({
+    state: "stopped",
+    report: null,
+    binding: judgeBinding,
+    session: judgeSession,
+  });
+
+  // Stored record has the pending judge row, but full task view hides it while keeping the implementer row.
+  expect(ok(store.readTask(taskId)).workers.map((entry) => entry.id)).toContain(judgeId);
+  const viewBeforeReport = ok(
+    lead.task({ schemaVersion: 1, action: "inspect", taskId, view: "full" }),
+  ) as { task: { workers: Array<{ id: string }> } };
+  expect(viewBeforeReport.task.workers.map((entry) => entry.id)).toContain(workerId);
+  expect(viewBeforeReport.task.workers.map((entry) => entry.id)).not.toContain(judgeId);
+
+  // Re-registering the same judge session (even with a newly minted workerId) is idempotent.
+  const again = ok(
+    lead.registerJudge(taskId, binding({ ...judgeBinding, workerId: newId() }), judgeSession),
+  );
+  expect(again.id).toBe(judgeId);
+  expect(again.data.binding).toEqual(judgeBinding);
+
+  // Once the judge reports, its binding stays and it appears in full task views.
+  const judgeCore = new WorkitCore(
+    store,
+    context(main, { caller: caller({ actor: "lead:judge-1" }), binding: judgeBinding }),
+  );
+  const reported = ok(judgeCore.worker(report(judgeId)));
+  expect(reported.data.binding).toEqual(judgeBinding);
+  expect(reported.data.report).toMatchObject({ outcome: "completed", summary: "done" });
+
+  const viewAfterReport = ok(
+    lead.task({ schemaVersion: 1, action: "inspect", taskId, view: "full" }),
+  ) as { task: { workers: Array<{ id: string }> } };
+  expect(viewAfterReport.task.workers.map((entry) => entry.id)).toContain(judgeId);
+
+  // Re-registering after reporting still returns the exact same judge row without creating a duplicate.
+  const afterReport = ok(
+    lead.registerJudge(taskId, binding({ ...judgeBinding, workerId: newId() }), judgeSession),
+  );
+  expect(afterReport.id).toBe(judgeId);
+  expect(afterReport.data.binding).toEqual(judgeBinding);
+  expect(afterReport.data.report).toMatchObject({ summary: "done" });
+  expect(
+    ok(store.readTask(taskId)).workers.filter((entry) => entry.data.assignment.role === "reviewer"),
+  ).toHaveLength(1);
 });
