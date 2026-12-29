@@ -117,15 +117,20 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
 - `workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]`:
   full fast-path hook launcher combining `hook::limits`, `hook::prefilter`, and
   filesystem state probes (`write-reach`, task stores, standing orders, process
-  notices, idle/placement stamps, custom heavy patterns, role models, and
-  `WORKIT_PLUGIN_ROOT` stale-plugin checks), plus `StopFailure`/`SubagentStop`
-  quiet stops, `PostToolUse` unclaimed agent-stamp cleanup, OS account-home
-  config protection (`wk-store::account_home`), and Codex/Antigravity
-  `hook-runs/` recording on fast-allow (all side effects skipped under
-  `--check-only`). Fast-allow calls exit 0 directly without spawning Node/Bun;
-  other calls either exit 4 (`--check-only` or no fallback) or stream the full
-  stdin losslessly (even past `--max-bytes`) into `<fallback-cmd>`, failing open
-  with `{}` if the fallback cannot start.
+  notices, auto-gc notices/stamps, away markers, idle/placement stamps, custom
+  heavy patterns, role models, and `WORKIT_PLUGIN_ROOT` stale-plugin checks),
+  plus `PreToolUse` read-only tools, `PostToolUse` non-shell tools and unclaimed
+  agent-stamp cleanup, `StopFailure`, Claude Code + Codex `SubagentStop` (with
+  judge settlement and `live-sessions` marker ending), Claude Code `PreCompact`
+  / `PostCompact` (silent stdout on fast-allow) and non-teardown `SessionEnd`,
+  Claude Code / Codex / Antigravity `Stop` (when continuation/subagent/outside-workspace
+  is safe), Antigravity `PostInvocation`, OS account-home config protection
+  (`wk-store::account_home`), and Codex/Antigravity `hook-runs/` recording on
+  fast-allow (all side effects skipped under `--check-only`). Fast-allow calls
+  exit 0 directly without spawning Node/Bun; other calls either exit 4
+  (`--check-only` or no fallback) or stream the full stdin losslessly (even past
+  `--max-bytes`) into `<fallback-cmd>`, failing open with `{}` if the fallback
+  cannot start.
 - `workit-native hook words [--dialect posix|powershell] [--spans] [--budget N] [--max-bytes N]`:
   tokenizes a shell command from stdin (bounded by `--max-bytes`, default
   512 KiB) with `wk-core::hook::shell_words` and prints the JSON segment array.

@@ -284,6 +284,46 @@ test("G disabled, missing, broken, fast-allow, and needs-runtime cases, W runNat
     });
     expect(crashed).toMatchObject({ handled: false, reason: "broken" });
     expect(JSON.parse(readFileSync(fallbackFile, "utf8")).count).toBe(2);
+
+    const silentCompact = runNativeHookFastPath(
+      "claude-code",
+      '{"hook_event_name":"PreCompact","session_id":"s1"}',
+      {
+        env: {
+          [NATIVE_HOOK_ENV]: "1",
+          [NATIVE_BIN_ENV]: fakeBin,
+          WORKIT_STATE_DIR: state,
+        },
+        spawn: () => ({
+          status: 0,
+          signal: null,
+          stdout: "",
+          stderr: "",
+          error: undefined,
+        }),
+      },
+    );
+    expect(silentCompact).toEqual({ handled: true, stdout: "", exitCode: 0 });
+
+    const emptyNonCompact = runNativeHookFastPath(
+      "claude-code",
+      '{"hook_event_name":"PreToolUse","session_id":"s1"}',
+      {
+        env: {
+          [NATIVE_HOOK_ENV]: "1",
+          [NATIVE_BIN_ENV]: fakeBin,
+          WORKIT_STATE_DIR: state,
+        },
+        spawn: () => ({
+          status: 0,
+          signal: null,
+          stdout: "",
+          stderr: "",
+          error: undefined,
+        }),
+      },
+    );
+    expect(emptyNonCompact).toMatchObject({ handled: false, reason: "broken" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

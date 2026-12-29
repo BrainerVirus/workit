@@ -33,6 +33,7 @@ pub const NEEDS_RUNTIME: u8 = 4;
 /// Exit code when `--late` triggers an unjudged sole-gate deny.
 pub const LATE_DENY: u8 = 5;
 const BAD_USAGE: u8 = 2;
+const COMPACT_RECORD_HEAD: &str = "## For the record ";
 
 const PREFILTER_USAGE: &str = "usage: workit-native hook prefilter [--host claude-code|codex|antigravity] [--json] [--late] [--has-task-store] [--max-bytes N] [--max-depth N]";
 const RUN_USAGE: &str = "usage: workit-native hook run [--host claude-code|codex|antigravity] [--check-only] [--json] [--max-bytes N] [--max-depth N] [-- <fallback-cmd> [args...]]";
@@ -226,32 +227,7 @@ pub fn run_launcher(args: &[OsString]) -> Result<ExitCode, Failure> {
                 && matches!(opts.host, HostKind::Codex | HostKind::Antigravity)
                 && let Some(dirs) = HookDirs::from_env()
             {
-                let host_label = opts.host_label.unwrap_or_else(|| match opts.host {
-                    HostKind::Codex => {
-                        if env::var("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
-                            .ok()
-                            .as_deref()
-                            == Some("Codex Desktop")
-                            || env::var_os("CODEX_ELECTRON_RESOURCES_PATH")
-                                .is_some_and(|v| !v.is_empty())
-                        {
-                            "codex_desktop"
-                        } else {
-                            "codex_cli"
-                        }
-                    }
-                    HostKind::Antigravity => {
-                        if env::var("T3CODE_THREAD_ID")
-                            .ok()
-                            .is_some_and(|v| !v.trim().is_empty())
-                        {
-                            "antigravity_t3"
-                        } else {
-                            "antigravity_cli"
-                        }
-                    }
-                    HostKind::ClaudeCode => "claude_code",
-                });
+                let host_label = resolved_host_label(opts.host, opts.host_label);
                 hook_state::record_hook_run(&dirs.state, host_label, "PreToolUse");
             }
             Ok(emit_fast_allow(opts.host, opts.as_json, event.as_deref()))
@@ -296,7 +272,94 @@ fn evaluate_launcher(opts: &RunOptions, raw: &[u8]) -> (Option<String>, PreFilte
         apply_live_side_effects(opts.host, &payload, &dirs);
     }
     let decision = evaluate_with_fs(opts.host, &payload, &dirs, opts.check_only);
+    if !opts.check_only && decision == PreFilterDecision::FastAllow {
+        apply_fast_allow_side_effects(opts.host, opts.host_label, &payload, &dirs);
+    }
     (event, decision)
+}
+
+fn resolved_host_label(host: HostKind, explicit: Option<&'static str>) -> &'static str {
+    explicit.unwrap_or_else(|| match host {
+        HostKind::Codex => {
+            if env::var("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
+                .ok()
+                .as_deref()
+                == Some("Codex Desktop")
+                || env::var_os("CODEX_ELECTRON_RESOURCES_PATH").is_some_and(|v| !v.is_empty())
+            {
+                "codex_desktop"
+            } else {
+                "codex_cli"
+            }
+        }
+        HostKind::Antigravity => {
+            if env::var("T3CODE_THREAD_ID")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty())
+            {
+                "antigravity_t3"
+            } else {
+                "antigravity_cli"
+            }
+        }
+        HostKind::ClaudeCode => "claude_code",
+    })
+}
+
+fn apply_fast_allow_side_effects(
+    host: HostKind,
+    host_label: Option<&'static str>,
+    payload: &Value,
+    dirs: &HookDirs,
+) {
+    let label = resolved_host_label(host, host_label);
+    if host == HostKind::Antigravity {
+        if payload.get("hookEventName").and_then(Value::as_str) == Some("Stop") {
+            let (lead_id, agent_id) = antigravity_session_ids(payload);
+            if let Some(target) = agent_id.as_deref().or(lead_id.as_deref()) {
+                hook_state::end_live_session(&dirs.state, target);
+            }
+            if let Some(lead) = lead_id.as_deref() {
+                hook_state::stamp_lead_idle(&dirs.state, lead);
+            }
+        }
+        return;
+    }
+    let event = payload.get("hook_event_name").and_then(Value::as_str);
+    let session = payload
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let agent = payload
+        .get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    match event {
+        Some("SubagentStop") => {
+            if let Some(aid) = agent {
+                if let Some(ses) = session {
+                    if host == HostKind::Codex {
+                        let cwd =
+                            Path::new(payload.get("cwd").and_then(Value::as_str).unwrap_or("."));
+                        hook_state::settle_judge_for_host(cwd, label, ses, aid);
+                        hook_state::stamp_subagent_idle(&dirs.state, ses, aid, None);
+                    }
+                    let sub_ses = hook_state::subagent_session_id(ses, aid);
+                    hook_state::end_live_session(&dirs.state, &sub_ses);
+                }
+                hook_state::end_live_session(&dirs.state, aid);
+            }
+        }
+        Some("SessionEnd" | "Stop") => {
+            if let Some(target) = agent.or(session) {
+                hook_state::end_live_session(&dirs.state, target);
+            }
+            if let Some(ses) = session {
+                hook_state::stamp_lead_idle(&dirs.state, ses);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn apply_live_side_effects(host: HostKind, payload: &Value, dirs: &HookDirs) {
@@ -449,7 +512,7 @@ fn evaluate_with_fs(
                 PreFilterDecision::NeedsRuntime("subagent_stop_failure")
             }
         }
-        Some("SubagentStop") if host == HostKind::ClaudeCode => {
+        Some("SubagentStop") if matches!(host, HostKind::ClaudeCode | HostKind::Codex) => {
             let last_msg = payload
                 .get("last_assistant_message")
                 .and_then(Value::as_str);
@@ -459,6 +522,90 @@ fn evaluate_with_fs(
                 PreFilterDecision::FastAllow
             }
         }
+        Some("PreCompact") if host == HostKind::ClaudeCode => {
+            let cwd = PathBuf::from(cwd_raw.unwrap_or("."));
+            let is_asked = payload
+                .get("custom_instructions")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.contains(COMPACT_RECORD_HEAD));
+            if is_asked
+                || (hook_state::git_store_dir(&cwd).is_none()
+                    && !hook_state::has_task_store(&cwd, &dirs.state))
+            {
+                PreFilterDecision::FastAllow
+            } else {
+                PreFilterDecision::NeedsRuntime("pre_compact")
+            }
+        }
+        Some("PostCompact") if host == HostKind::ClaudeCode => {
+            let cwd = PathBuf::from(cwd_raw.unwrap_or("."));
+            let summary_empty = payload
+                .get("compact_summary")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if summary_empty || !hook_state::has_compact_mark(&cwd, "claude_code", session_id) {
+                PreFilterDecision::FastAllow
+            } else {
+                PreFilterDecision::NeedsRuntime("post_compact")
+            }
+        }
+        Some("SessionEnd") if host == HostKind::ClaudeCode => {
+            let reason = payload.get("reason").and_then(Value::as_str);
+            let is_host_end = matches!(reason, Some("logout" | "prompt_input_exit" | "other"));
+            let is_lead = agent_id.is_none()
+                && session_id.is_some_and(|s| !s.contains(':') && !s.contains("-w-"));
+            if is_host_end && is_lead {
+                return PreFilterDecision::NeedsRuntime("session_end_teardown");
+            }
+            if hook_state::has_helper_agents_at_work(&dirs.state, session_id) {
+                return PreFilterDecision::NeedsRuntime("helper_agents");
+            }
+            if hook_state::auto_gc_due(&dirs.state) {
+                return PreFilterDecision::NeedsRuntime("auto_gc_due");
+            }
+            PreFilterDecision::FastAllow
+        }
+        Some("Stop") if matches!(host, HostKind::ClaudeCode | HostKind::Codex) => {
+            if host == HostKind::Codex && cwd_raw.is_none() {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            }
+            let cwd = PathBuf::from(cwd_raw.unwrap_or("."));
+            let label = resolved_host_label(host, None);
+            if hook_state::away_pending(&dirs.state, &cwd, label, session_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("away_pending");
+            }
+            if hook_state::auto_gc_due(&dirs.state) {
+                return PreFilterDecision::NeedsRuntime("auto_gc_due");
+            }
+            let has_background = payload
+                .get("background_tasks")
+                .and_then(Value::as_array)
+                .is_some_and(|tasks| !tasks.is_empty());
+            if has_background {
+                return PreFilterDecision::NeedsRuntime("background_tasks");
+            }
+            let stop_hook_active = payload
+                .get("stop_hook_active")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let outside_workspace = hook_state::git_store_dir(&cwd).is_none()
+                && !hook_state::has_task_store(&cwd, &dirs.state);
+            let no_last_msg = payload
+                .get("last_assistant_message")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            let no_transcript = payload
+                .get("transcript_path")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            let answer_safe = outside_workspace
+                || (no_last_msg && (host != HostKind::ClaudeCode || no_transcript));
+            if answer_safe && (stop_hook_active || agent_id.is_some() || outside_workspace) {
+                PreFilterDecision::FastAllow
+            } else {
+                PreFilterDecision::NeedsRuntime("stop_control")
+            }
+        }
         Some("PostToolUse") => {
             let Some(tool) = tool_name else {
                 return PreFilterDecision::NeedsRuntime("no_tool_name");
@@ -466,15 +613,23 @@ fn evaluate_with_fs(
             if host == HostKind::Codex && cwd_raw.is_none() {
                 return PreFilterDecision::NeedsRuntime("no_cwd");
             }
-            if host == HostKind::ClaudeCode && tool == "TaskStop" {
-                let task_type = tool_response
-                    .and_then(|resp| resp.get("task_type"))
-                    .and_then(Value::as_str);
-                return if task_type == Some("local_agent") {
-                    PreFilterDecision::NeedsRuntime("local_agent_stop")
-                } else {
-                    PreFilterDecision::FastAllow
-                };
+            if host == HostKind::ClaudeCode {
+                if tool == "AskUserQuestion" {
+                    return PreFilterDecision::NeedsRuntime("question_post");
+                }
+                if tool == "TaskStop" {
+                    let task_type = tool_response
+                        .and_then(|resp| resp.get("task_type"))
+                        .and_then(Value::as_str);
+                    return if task_type == Some("local_agent") {
+                        PreFilterDecision::NeedsRuntime("local_agent_stop")
+                    } else {
+                        PreFilterDecision::FastAllow
+                    };
+                }
+                if !matches!(tool, "Bash" | "PowerShell") {
+                    return PreFilterDecision::FastAllow;
+                }
             }
             if host == HostKind::Codex && !is_codex_shell(Some(tool)) {
                 return PreFilterDecision::FastAllow;
@@ -518,6 +673,18 @@ fn evaluate_with_fs(
             if hook_state::proc_notice_pending(&dirs.state, session_id) {
                 return PreFilterDecision::NeedsRuntime("proc_notice");
             }
+            if hook_state::auto_gc_notice_pending(&dirs.state) {
+                return PreFilterDecision::NeedsRuntime("auto_gc_notice");
+            }
+            if hook_state::away_pending(
+                &dirs.state,
+                &cwd,
+                resolved_host_label(host, None),
+                session_id,
+                agent_id,
+            ) {
+                return PreFilterDecision::NeedsRuntime("away_pending");
+            }
             if hook_state::stamped_idle(&dirs.state, session_id, agent_id) {
                 return PreFilterDecision::NeedsRuntime("stamped_idle");
             }
@@ -541,6 +708,29 @@ fn evaluate_with_fs(
     }
 }
 
+fn antigravity_session_ids(payload: &Value) -> (Option<String>, Option<String>) {
+    let conversation_id = payload
+        .get("conversationId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let root_id = env::var("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    match (root_id.as_deref(), conversation_id) {
+        (Some(root), Some(conv)) if root != conv => (Some(root.to_owned()), Some(conv.to_owned())),
+        _ => {
+            let explicit_agent = payload
+                .get("agent_id")
+                .or_else(|| payload.get("agentId"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            (conversation_id.map(str::to_owned), explicit_agent)
+        }
+    }
+}
+
 fn evaluate_antigravity_with_fs(
     payload: &Value,
     dirs: &HookDirs,
@@ -551,28 +741,13 @@ fn evaluate_antigravity_with_fs(
         .get("cwd")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty());
-    let conversation_id = payload
-        .get("conversationId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty());
-    let root_id = env::var("ANTIGRAVITY_ROOT_CONVERSATION_ID")
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty());
     let is_t3_subagent = env::var("T3CODE_THREAD_ID")
         .ok()
         .is_some_and(|s| s.trim().starts_with("thread:delegated-task:"));
-    let (lead_id, agent_id) = match (root_id.as_deref(), conversation_id) {
-        (Some(root), Some(conv)) if root != conv => (Some(root), Some(conv)),
-        _ => {
-            let explicit_agent = payload
-                .get("agent_id")
-                .or_else(|| payload.get("agentId"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty());
-            (conversation_id, explicit_agent)
-        }
-    };
+    let (lead_owned, agent_owned) = antigravity_session_ids(payload);
+    let lead_id = lead_owned.as_deref();
+    let agent_id = agent_owned.as_deref();
+    let ag_label = resolved_host_label(HostKind::Antigravity, None);
     let agent_type = payload
         .get("agent_type")
         .or_else(|| payload.get("agentType"))
@@ -601,7 +776,76 @@ fn evaluate_antigravity_with_fs(
             if lead_id.is_some() && hook_state::proc_notice_pending(&dirs.state, lead_id) {
                 return PreFilterDecision::NeedsRuntime("proc_notice");
             }
+            if hook_state::auto_gc_notice_pending(&dirs.state) {
+                return PreFilterDecision::NeedsRuntime("auto_gc_notice");
+            }
+            if let Some(cwd) = cwd_raw
+                && hook_state::away_pending(
+                    &dirs.state,
+                    Path::new(cwd),
+                    ag_label,
+                    lead_id,
+                    agent_id,
+                )
+            {
+                return PreFilterDecision::NeedsRuntime("away_pending");
+            }
             PreFilterDecision::FastAllow
+        }
+        Some("PostInvocation") => {
+            let Some(cwd_str) = cwd_raw else {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            };
+            let cwd = Path::new(cwd_str);
+            if lead_id.is_some() && hook_state::stamped_idle(&dirs.state, lead_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("stamped_idle");
+            }
+            if lead_id.is_some() && hook_state::standing_pending(cwd, lead_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("standing_pending");
+            }
+            if lead_id.is_some() && hook_state::proc_notice_pending(&dirs.state, lead_id) {
+                return PreFilterDecision::NeedsRuntime("proc_notice");
+            }
+            if hook_state::auto_gc_notice_pending(&dirs.state) {
+                return PreFilterDecision::NeedsRuntime("auto_gc_notice");
+            }
+            if hook_state::away_pending(&dirs.state, cwd, ag_label, lead_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("away_pending");
+            }
+            PreFilterDecision::FastAllow
+        }
+        Some("Stop") => {
+            let Some(cwd_str) = cwd_raw else {
+                return PreFilterDecision::NeedsRuntime("no_cwd");
+            };
+            let cwd = Path::new(cwd_str);
+            if hook_state::away_pending(&dirs.state, cwd, ag_label, lead_id, agent_id) {
+                return PreFilterDecision::NeedsRuntime("away_pending");
+            }
+            if hook_state::auto_gc_due(&dirs.state) {
+                return PreFilterDecision::NeedsRuntime("auto_gc_due");
+            }
+            let continuation_active = payload
+                .get("continuationActive")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let outside_workspace = hook_state::git_store_dir(cwd).is_none()
+                && !hook_state::has_task_store(cwd, &dirs.state);
+            let no_last_msg = payload
+                .get("lastAssistantMessage")
+                .or_else(|| payload.get("last_assistant_message"))
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if (outside_workspace || no_last_msg)
+                && (continuation_active
+                    || agent_id.is_some()
+                    || is_t3_subagent
+                    || outside_workspace)
+            {
+                PreFilterDecision::FastAllow
+            } else {
+                PreFilterDecision::NeedsRuntime("stop_control")
+            }
         }
         Some("PostToolUse") => {
             if cwd_raw.is_none() {
@@ -786,7 +1030,14 @@ fn evaluate_claude_pre_tool(
         return PreFilterDecision::FastAllow;
     }
 
-    PreFilterDecision::NeedsRuntime("non_shell_tool")
+    if tool == "Skill" {
+        return PreFilterDecision::NeedsRuntime("skill_tool");
+    }
+    if tool == "AskUserQuestion" {
+        return PreFilterDecision::NeedsRuntime("question_tool");
+    }
+
+    PreFilterDecision::FastAllow
 }
 
 fn evaluate_codex_pre_tool(
@@ -1154,6 +1405,8 @@ fn host_name(host: HostKind) -> &'static str {
 }
 
 fn emit_fast_allow(host: HostKind, as_json: bool, event: Option<&str>) -> ExitCode {
+    let silent_compact =
+        host == HostKind::ClaudeCode && matches!(event, Some("PreCompact" | "PostCompact"));
     let output = match host {
         HostKind::ClaudeCode | HostKind::Antigravity => json!({}),
         HostKind::Codex => json!({
@@ -1170,7 +1423,7 @@ fn emit_fast_allow(host: HostKind, as_json: bool, event: Option<&str>) -> ExitCo
             "output": output,
         });
         println!("{report}");
-    } else {
+    } else if !silent_compact {
         println!("{output}");
     }
     ExitCode::SUCCESS
