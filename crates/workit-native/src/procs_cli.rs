@@ -8,8 +8,12 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::ExitCode;
+#[cfg(unix)]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Map, Value, json};
@@ -23,6 +27,7 @@ const DEFAULT_PROC_NAME: &str = "dev";
 const RECENT_LIMIT: i64 = 50;
 const START_HOLD_MS: i64 = 60_000;
 const DEFAULT_STOP_GRACE_MS: u64 = 10_000;
+#[cfg(unix)]
 const STOP_POLL_MS: u64 = 50;
 
 #[derive(Debug, Clone)]
@@ -978,6 +983,7 @@ fn format_bytes(bytes: i64) -> String {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 enum GroupStop {
     Stopped(&'static str),
     Gone,
@@ -1132,6 +1138,7 @@ fn pid_identity(pid: i64, recorded_start: Option<&str>) -> PidIdentity {
     }
 }
 
+#[cfg(unix)]
 fn still_ours(row: &ProcRow, single: bool) -> RowState {
     let leader = match row.pid {
         Some(pid) => pid_identity(pid, row.pid_start.as_deref()),
