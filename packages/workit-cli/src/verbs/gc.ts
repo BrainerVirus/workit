@@ -20,6 +20,14 @@
 // on the trunk (a merged PR at the tip, every patch, a squash proof) and
 // deletes them with --apply; see core/cleanup.ts sweepBranches.
 //
+// `workit gc --remote [--apply | --dry-run] [--include-others] [--remote-name <name>]`
+// (#1198) lists remote branches whose PR is merged and whose remote tip still
+// equals the merged PR's head, and deletes them with --apply under the normal
+// `push` grant (never `release`), saving a 14-day local backup ref under
+// `refs/workit/trash/` first. Closed-unmerged branches are listed separately
+// and never deleted; default/protected branches, tags, open-PR bases/heads,
+// forks and (by default) other authors' branches are never listed or deleted.
+//
 // `workit gc --procs [--apply]` (#328) lists registered background processes
 // whose owner's host process is gone (core/procs.ts reapOrphans) and stops
 // them with --apply. Processes Workit did not start are never touched.
@@ -40,12 +48,15 @@ import { LOG_RETENTION, pruneCaptures, pruneCheckLogs } from "@workit-dev/core/s
 import { TaskStore } from "@workit-dev/core/src/core/task-store";
 import { emit, fail, ok, type Io } from "../output";
 import { workspaceRootFor } from "../task";
+import { requireGrant } from "@workit-dev/core/src/autonomy";
+import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import {
   directoryBytes,
   emptyTrash,
   purgeLines,
   restoreTrash,
   sweepBranches,
+  sweepRemoteBranches,
   sweepWorktrees,
   trashEntries,
   trashedBranches,
@@ -53,14 +64,30 @@ import {
   type BranchForge,
   type BranchPr,
   type BranchSweep,
+  type RemoteBranchForge,
+  type RemoteBranchSweep,
   type TrashEntry,
   type TrashRestore,
   type TrashedBranch,
   type WorktreeSweep,
 } from "@workit-dev/core/src/core/cleanup";
 import { apiJson } from "@workit-dev/core/src/forge/exec";
-import { resolveForge, type ResolvedForge } from "@workit-dev/core/src/forge/resolve";
-import { failure, success } from "@workit-dev/core/src/forge/types";
+import { createRemoteBranchForge } from "@workit-dev/core/src/forge/remote-branches";
+import {
+  checkIdentity,
+  resolveForge,
+  type ResolvedForge,
+} from "@workit-dev/core/src/forge/resolve";
+import { failure, success, type ForgeResult } from "@workit-dev/core/src/forge/types";
+import {
+  currentBranch,
+  deriveForge,
+  parseRemoteUrl,
+  pushRemoteName,
+  pushUrl,
+  remoteNames,
+  type GitNetworkAuth,
+} from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, storeRoot } from "@workit-dev/core/src/ledger";
 import { readLedger } from "@workit-dev/core/src/ledger-file";
 import {
@@ -68,7 +95,7 @@ import {
   referencedDigests,
   type StoreDbGcReport,
 } from "@workit-dev/core/src/core/blob-store";
-import { announceResolution, forgeDeps } from "./forge-common";
+import { announceResolution, forgeDeps, forgeFail, pushAuth } from "./forge-common";
 import { KEEP_DAYS, KEEP_NEWEST, sweepConfigBackups, type BackupSweep } from "../upgrade/backups";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
 import { endOld } from "@workit-dev/core/src/requests-texts";
@@ -81,7 +108,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] | --remote [--apply | --dry-run] [--include-others] [--remote-name <name>] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
@@ -180,7 +207,14 @@ const listBranchPrs = (
   return success(out);
 };
 
-/** How `gc --branches` reaches the forge; tests swap it for a fake. */
+type RemoteForgeConnection = {
+  remote: string;
+  forge: RemoteBranchForge;
+  isForge: boolean;
+  auth: GitNetworkAuth | null;
+};
+
+/** How `gc --branches` and `gc --remote` reach the forge; tests swap them for fakes. */
 export const gcDeps = {
   forge: (io: Io): BranchForge | { skipped: string } => {
     const resolved = resolveForge(io.cwd, {
@@ -193,6 +227,64 @@ export const gcDeps = {
     announceResolution(io, resolved.data);
     return { listPrs: (names) => listBranchPrs(resolved.data, names) };
   },
+  remoteForge: (io: Io, remoteName?: string): ForgeResult<RemoteForgeConnection> => {
+    const names = remoteNames(io.cwd);
+    if (remoteName !== undefined && !names.includes(remoteName))
+      return failure("not_found", `remote "${remoteName}" is not configured`, "git remote -v");
+    const remote =
+      remoteName ??
+      pushRemoteName(io.cwd, currentBranch(io.cwd)) ??
+      (names.includes("origin") ? "origin" : null);
+    if (!remote)
+      return failure("not_found", "no remote is configured", "git remote add origin <url>");
+    const resolved = resolveForge(io.cwd, {
+      env: io.env,
+      runner: forgeDeps.runner,
+      now: forgeDeps.now,
+      deadline: forgeDeps.now() + FORGE_BUDGET_MS,
+    });
+    if (!resolved.ok) return resolved;
+    announceResolution(io, resolved.data);
+    const identity = checkIdentity(resolved.data);
+    if (!identity.ok) return identity;
+    resolved.data.limits.deadline = null;
+    const raw = pushUrl(io.cwd, remote);
+    // Always bind forge queries to the repository that `remote` actually points to:
+    // on a fork checkout, `origin` (`resolved.data.remote`) is `headRepo` (the fork)
+    // while `upstream` (`resolved.data.baseRemote`) is `forge.repo` (the parent).
+    // Checking `resolved.data.remote` first also handles forks with no `upstream` remote,
+    // where `baseRemote` falls back to `resolved.data.remote`.
+    let targetRepo: string;
+    if (remote === resolved.data.remote) targetRepo = resolved.data.headRepo;
+    else if (remote === resolved.data.baseRemote) targetRepo = resolved.data.forge.repo;
+    else {
+      const derived = raw
+        ? deriveForge(raw, {
+            hosts: {
+              [resolved.data.forge.kind]: [resolved.data.forge.apiHost],
+            },
+          })
+        : null;
+      if (
+        !derived ||
+        derived.kind !== resolved.data.forge.kind ||
+        derived.apiHost !== resolved.data.forge.apiHost
+      )
+        return failure(
+          "blocked",
+          `remote "${remote}" does not belong to forge ${resolved.data.forge.kind} (${resolved.data.forge.apiHost})`,
+        );
+      targetRepo = derived.repo;
+    }
+    const local = raw ? parseRemoteUrl(raw)?.protocol === "file" : false;
+    const auth = local ? null : pushAuth(io, currentBranch(io.cwd) ?? "", remote);
+    return success({
+      remote,
+      forge: createRemoteBranchForge(resolved.data, identity.data.login, targetRepo),
+      isForge: true,
+      auth,
+    });
+  },
 };
 
 type Form =
@@ -200,6 +292,7 @@ type Form =
   | "trash"
   | "restore"
   | "branches"
+  | "remote"
   | "procs"
   | "unstaged"
   | "storeDb"
@@ -213,7 +306,51 @@ const ALLOWED: Record<Form, ReadonlySet<string>> = {
   trash: new Set(["--trash", "--purge-now", "--json"]),
   restore: new Set(["--restore", "--json"]),
   branches: new Set(["--branches", "--apply", "--dry-run", "--json"]),
+  remote: new Set([
+    "--remote",
+    "--apply",
+    "--dry-run",
+    "--include-others",
+    "--remote-name",
+    "--json",
+  ]),
   store: new Set(["--dry-run", "--apply", "--prune-recovery", "--yes", "--json"]),
+};
+
+const remoteLines = (data: RemoteBranchSweep): string[] => {
+  const deleted = new Map(data.deleted.map((entry) => [entry.name, entry]));
+  const failed = new Map(data.failed.map((entry) => [entry.name, entry]));
+  const scope = data.includeOthers
+    ? "all authors"
+    : data.viewer
+      ? `author @${data.viewer}`
+      : "current author";
+  return [
+    `workit gc --remote${data.apply ? "" : " (dry run; --apply deletes)"} (${data.remote}, ${scope})`,
+    ...(data.deletable.length ? [] : ["nothing to delete"]),
+    ...data.deletable.map((entry) => {
+      if (!data.apply)
+        return `would delete ${data.remote}/${entry.name} (PR #${entry.pr}, ${entry.sha.slice(0, 12)})`;
+      const done = deleted.get(entry.name);
+      if (done)
+        return `deleted ${data.remote}/${entry.name} (PR #${entry.pr}, ${entry.sha.slice(0, 12)}, backup ${done.backupRef})`;
+      const err = failed.get(entry.name);
+      return `not deleted ${data.remote}/${entry.name}: ${err?.reason ?? "failed"}`;
+    }),
+    ...(data.closedUnmerged.length
+      ? [
+          "closed (not merged) — never deleted:",
+          ...data.closedUnmerged.map(
+            (entry) =>
+              `  ${data.remote}/${entry.name} (PR #${entry.pr}, ${entry.sha.slice(0, 12)})`,
+          ),
+        ]
+      : []),
+    ...data.notes,
+    ...(data.recorded && "error" in data.recorded
+      ? [`ledger: not recorded (${data.recorded.error})`]
+      : []),
+  ];
 };
 
 const branchLines = (data: BranchSweep): string[] => {
@@ -401,18 +538,47 @@ export async function run(argv: string[], io: Io): Promise<number> {
         ? "restore"
         : argv.includes("--branches")
           ? "branches"
-          : argv.includes("--procs")
-            ? "procs"
-            : argv.includes("--unstaged")
-              ? "unstaged"
-              : argv.includes("--store")
-                ? "storeDb"
-                : "store";
+          : argv.includes("--remote")
+            ? "remote"
+            : argv.includes("--procs")
+              ? "procs"
+              : argv.includes("--unstaged")
+                ? "unstaged"
+                : argv.includes("--store")
+                  ? "storeDb"
+                  : "store";
   const name = form === "restore" ? argv[argv.indexOf("--restore") + 1] : undefined;
   if (form === "restore" && (!name || name.startsWith("-")))
     return emit(io, fail("invalid_input", `--restore needs a name (workit gc --trash lists them)`));
+  let remoteName: string | undefined;
+  let remoteNameIndex = -1;
+  if (form === "remote") {
+    for (let index = 0; index < argv.length; index += 1) {
+      const arg = argv[index];
+      if (arg === "--remote-name") {
+        if (remoteName !== undefined)
+          return emit(io, fail("invalid_input", "--remote-name may only be passed once"));
+        const value = argv[index + 1];
+        if (!value || value.startsWith("-"))
+          return emit(io, fail("invalid_input", "--remote-name requires a remote name"));
+        remoteName = value;
+        remoteNameIndex = index + 1;
+        index += 1;
+      } else if (arg.startsWith("--remote-name=")) {
+        if (remoteName !== undefined)
+          return emit(io, fail("invalid_input", "--remote-name may only be passed once"));
+        const value = arg.slice("--remote-name=".length);
+        if (!value || value.startsWith("-"))
+          return emit(io, fail("invalid_input", "--remote-name requires a remote name"));
+        remoteName = value;
+      }
+    }
+  }
   const unknown = argv.find(
-    (arg, at) => !ALLOWED[form].has(arg) && !(name && argv[at - 1] === "--restore"),
+    (arg, at) =>
+      !ALLOWED[form].has(arg) &&
+      !(name && argv[at - 1] === "--restore") &&
+      !(form === "remote" && (at === remoteNameIndex || arg.startsWith("--remote-name="))),
   );
   if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${GC_USAGE}`));
   if (argv.includes("--apply") && argv.includes("--dry-run"))
@@ -451,6 +617,42 @@ export async function run(argv: string[], io: Io): Promise<number> {
     } catch (error) {
       return emit(io, fail("unavailable", (error as Error).message));
     }
+  }
+  if (form === "remote") {
+    const apply = argv.includes("--apply");
+    const includeOthers = argv.includes("--include-others");
+    const connected = gcDeps.remoteForge(io, remoteName);
+    if (!connected.ok) return forgeFail(io, connected);
+    if (apply) {
+      // Deleting merged remote branches uses the normal `push` grant, never `release` (#1198).
+      const grant = requireGrant(io.cwd, "push", {
+        forge: connected.data.isForge,
+        target: () => pushTarget(io.cwd, connected.data.remote),
+      });
+      if (!grant.allowed)
+        return emit(
+          io,
+          fail("blocked", grant.error, {
+            unblock: grant.unblock,
+            data: { reason: grant.reason },
+          }),
+        );
+    }
+    const sweep = progressFor(io).runSync(
+      "Sweeping remote branches",
+      () =>
+        sweepRemoteBranches(io.cwd, {
+          apply,
+          actor: actorFromEnv(io.env),
+          forge: connected.data.forge,
+          remote: connected.data.remote,
+          includeOthers,
+          auth: connected.data.auth,
+        }),
+      (result) => (result.ok ? "done" : "failed"),
+    );
+    if (!sweep.ok) return forgeFail(io, sweep);
+    return emit(io, ok(sweep.data), remoteLines);
   }
   if (form === "branches") {
     const reached = gcDeps.forge(io);

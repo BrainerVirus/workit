@@ -36,10 +36,22 @@ import {
   workerScratchesOf,
   type WorktreeEntry,
 } from "../fanout-worktree";
-import type { ForgeResult, PrState } from "../forge/types";
+import { failure, success, type ForgeResult, type PrState } from "../forge/types";
 import { gitRedirectsIn } from "../git/env-redirect";
 import { gitDirs } from "../git/facts";
-import { GIT_TIMEOUTS, pushRemoteName } from "../git/rev";
+import {
+  GIT_TIMEOUTS,
+  currentBranch,
+  gitNetwork,
+  hasCommit,
+  parseRemoteUrl,
+  pushRemoteName,
+  pushUrl,
+  redactRemote,
+  remoteNames,
+  type GitNetworkAuth,
+} from "../git/rev";
+import { pushTargetIsStable } from "./pr-create";
 import { FANOUT_TOKEN_FILE } from "../hooks/worktree-confine";
 import {
   appendObserved,
@@ -1408,19 +1420,29 @@ export const trashedBranches = (cwd: string): TrashedBranch[] =>
       return [{ name, tip, ref, at, until: dayAfter(at, TRASH_DAYS) }];
     });
 
-/** Keep `tip` under TRASH_REFS before its branch is deleted; why it cannot, or null. */
-function backupBranch(cwd: string, branch: string, tip: string): string | null {
+/** Keep `tip` under TRASH_REFS before its branch is deleted, returning the backup ref written. */
+function backupBranchRef(
+  cwd: string,
+  branch: string,
+  tip: string,
+): { ok: true; ref: string; existed: boolean } | { ok: false; error: string } {
   const day = new Date().toISOString().slice(0, 10).replaceAll("-", "");
   let failed: string | null = null;
   // Another tip of the same name today, or `x` beside `x/y`, needs a place of its own (`_` sorts after `/`).
   for (let nth = 1; nth < 10; nth++) {
     const ref = `${TRASH_REFS}/${day}${nth > 1 ? `_${nth}` : ""}/${branch}`;
     const there = gitRun(cwd, ["rev-parse", "--verify", "--quiet", ref]);
-    if (there.ok && there.stdout.trim() === tip) return null;
+    if (there.ok && there.stdout.trim() === tip) return { ok: true, ref, existed: true };
     failed = gitError(cwd, ["update-ref", ref, tip, ""]);
-    if (failed === null) return null;
+    if (failed === null) return { ok: true, ref, existed: false };
   }
-  return `no backup ref (${failed})`;
+  return { ok: false, error: `no backup ref (${failed})` };
+}
+
+/** Keep `tip` under TRASH_REFS before its branch is deleted; why it cannot, or null. */
+function backupBranch(cwd: string, branch: string, tip: string): string | null {
+  const backed = backupBranchRef(cwd, branch, tip);
+  return backed.ok ? null : backed.error;
 }
 
 /** Refs each worktree has for itself. */
@@ -3562,4 +3584,392 @@ export function sweepBranches(
     out.recorded = row.ok ? { id: String(row.value.id) } : { error: row.error };
   }
   return out;
+}
+
+/** A PR/MR returned for a remote branch sweep (#1198). */
+export type RemoteBranchPr = {
+  number: number;
+  state: PrState;
+  base: string;
+  headSha: string | null;
+  /** The PR/MR author's login/username; null when unknown. */
+  author: string | null;
+  /** True when the PR/MR head comes from the target repository itself (never a fork / cross-repo PR). */
+  sameRepo: boolean;
+};
+
+/** Repository metadata needed to safely sweep remote branches (#1198). */
+export type RemoteRepoState = {
+  /** Default branch reported by the forge (e.g. "main"), or null when unknown. */
+  defaultBranch: string | null;
+  /** Branches marked protected by the forge (classic branch protection or rulesets). */
+  protectedBranches: ReadonlySet<string>;
+  /** Branches currently used as base (target) by any open PR/MR. */
+  openBaseBranches: ReadonlySet<string>;
+  /** Branches currently used as head (source, same-repo) by any open PR/MR. */
+  openHeadBranches: ReadonlySet<string>;
+  /** The authenticated forge login (for default author filtering), or null when unreadable. */
+  viewer: string | null;
+};
+
+/** Forge queries for `workit gc --remote` (#1198). */
+export type RemoteBranchForge = {
+  repoState: () => ForgeResult<RemoteRepoState>;
+  listPrs: (names: readonly string[]) => ForgeResult<Map<string, RemoteBranchPr[] | "truncated">>;
+};
+
+export type RemoteBranchSweep = {
+  apply: boolean;
+  remote: string;
+  includeOthers: boolean;
+  viewer: string | null;
+  /** Merged, unmoved remote branches eligible for deletion. */
+  deletable: { name: string; sha: string; pr: number; base: string; author: string | null }[];
+  /** Closed (not merged), unmoved remote branches — listed separately, never deleted. */
+  closedUnmerged: { name: string; sha: string; pr: number; base: string; author: string | null }[];
+  /** Branches excluded by safety invariants (kept for JSON diagnostics, not listed in human output). */
+  kept: { name: string; reason: string }[];
+  /** --apply only: remote branches deleted, with their 14-day local backup refs. */
+  deleted: { name: string; sha: string; backupRef: string; pr: number }[];
+  /** --apply only: eligible branches whose deletion or backup failed. */
+  failed: { name: string; sha: string; reason: string }[];
+  notes: string[];
+  recorded: { id: string } | { error: string } | null;
+};
+
+const FULL_SHA = /^[0-9a-f]{40,64}$/u;
+
+/** Enumerate remote heads (and symbolic HEAD) strictly under `refs/heads/`; never tags. */
+function listRemoteHeads(
+  cwd: string,
+  remote: string,
+  url: string,
+  timeoutMs: number,
+  auth?: GitNetworkAuth | null,
+): ForgeResult<{ defaultBranch: string | null; heads: Map<string, string> }> {
+  const remoteRun = gitNetwork(
+    cwd,
+    ["ls-remote", "--symref", remote, "HEAD", "refs/heads/*"],
+    timeoutMs,
+    auth,
+  );
+  if (!remoteRun.ok)
+    return failure(
+      "unavailable",
+      remoteRun.timedOut
+        ? `git ls-remote ${url} timed out after ${timeoutMs} ms`
+        : `git ls-remote ${url} failed: ${firstLine(remoteRun.stderr) || "unreachable or not authorized"}`,
+    );
+  let remoteDefault: string | null = null;
+  const heads = new Map<string, string>();
+  for (const row of remoteRun.stdout.split(/\r?\n/u)) {
+    const symref = /^ref:\s+refs\/heads\/(.+)\tHEAD$/u.exec(row);
+    if (symref) {
+      remoteDefault = symref[1];
+      continue;
+    }
+    const [sha = "", ref = ""] = row.split(/\s+/u);
+    if (!FULL_SHA.test(sha) || !ref.startsWith("refs/heads/")) continue;
+    const name = ref.slice("refs/heads/".length);
+    if (!name || name.startsWith("-")) continue;
+    heads.set(name, sha);
+  }
+  return success({ defaultBranch: remoteDefault, heads });
+}
+
+/**
+ * List (and with `apply`, delete) merged, unmoved remote branches (#1198).
+ *
+ * Invariants:
+ * - Never lists or deletes tags (only `refs/heads/*` are read and deleted).
+ * - Never lists or deletes default, long-lived, policy-protected or forge-protected branches.
+ * - Never lists or deletes a branch used as base (or head) by an open PR/MR.
+ * - Never lists or deletes a fork / cross-repository PR's branch.
+ * - Never lists or deletes another author's branch unless `includeOthers` is true.
+ * - Only eligible when the live remote tip SHA still equals the merged PR's head SHA.
+ * - Closed-unmerged (unmoved) PR branches are listed separately under `closedUnmerged` and never deleted.
+ * - Before deleting each remote branch, fetches missing objects and writes a 14-day local backup ref
+ *   under `refs/workit/trash/`, then atomically deletes with `--force-with-lease=refs/heads/<branch>:<sha>`.
+ */
+export function sweepRemoteBranches(
+  cwd: string,
+  options: {
+    apply: boolean;
+    actor: LedgerActor;
+    forge: RemoteBranchForge;
+    remote?: string | null;
+    includeOthers?: boolean;
+    auth?: GitNetworkAuth | null;
+    timeoutMs?: number;
+  },
+): ForgeResult<RemoteBranchSweep> {
+  const elsewhere = redirected();
+  if (elsewhere) return failure("blocked", elsewhere);
+  const configuredRemotes = remoteNames(cwd);
+  if (options.remote !== undefined && options.remote !== null) {
+    if (!options.remote || options.remote.startsWith("-"))
+      return failure("invalid_input", "remote name must not be empty or start with -");
+    if (!configuredRemotes.includes(options.remote))
+      return failure("not_found", `remote "${options.remote}" is not configured`, "git remote -v");
+  }
+  const remote =
+    options.remote ??
+    pushRemoteName(cwd, currentBranch(cwd)) ??
+    (configuredRemotes.includes("origin") ? "origin" : null);
+  if (!remote)
+    return failure("not_found", "no remote is configured", "git remote add origin <url>");
+  const rawUrl = pushUrl(cwd, remote);
+  if (!rawUrl)
+    return failure(
+      "blocked",
+      `remote "${remote}" has no single push URL`,
+      `git remote get-url --push --all ${remote}  # keep exactly one push URL`,
+    );
+  const local = parseRemoteUrl(rawUrl)?.protocol === "file";
+  if (!local && !pushTargetIsStable(cwd, rawUrl))
+    return failure(
+      "blocked",
+      `push_target_rewritten: the push URL of "${remote}" is rewritten by a url.*.insteadOf rule, so the destination is not the one checked`,
+      "git config --get-regexp '^url\\.'  # remove the rewrite for this remote",
+    );
+  const { keeps, error: unreadableKeeps } = readKeeps(cwd);
+  if (unreadableKeeps) return failure("blocked", `${unreadableKeeps}; every remote branch is kept`);
+
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUTS.network;
+  const safeUrl = redactRemote(rawUrl);
+  const remoteHeads = listRemoteHeads(cwd, remote, safeUrl, timeoutMs, options.auth);
+  if (!remoteHeads.ok) return remoteHeads;
+
+  const repoState = options.forge.repoState();
+  if (!repoState.ok) return repoState;
+  const includeOthers = options.includeOthers === true;
+  const viewer = repoState.data.viewer;
+  if (!includeOthers && !viewer)
+    return failure(
+      "blocked",
+      "cannot determine the authenticated forge login to filter branches by author",
+      "authenticate with the forge CLI, or pass --include-others to include other authors' branches",
+    );
+
+  const trunkName = defaultTrunk(cwd);
+  const isLongLived = longLived(cwd, trunkName);
+  const protectedLower = new Set<string>([
+    ...CONVENTIONAL_LONG_LIVED.map((name) => name.toLowerCase()),
+    trunkName.toLowerCase(),
+    ...[...repoState.data.protectedBranches].map((name) => name.toLowerCase()),
+  ]);
+  if (remoteHeads.data.defaultBranch)
+    protectedLower.add(remoteHeads.data.defaultBranch.toLowerCase());
+  if (repoState.data.defaultBranch) protectedLower.add(repoState.data.defaultBranch.toLowerCase());
+
+  const out: RemoteBranchSweep = {
+    apply: options.apply,
+    remote,
+    includeOthers,
+    viewer,
+    deletable: [],
+    closedUnmerged: [],
+    kept: [],
+    deleted: [],
+    failed: [],
+    notes: [],
+    recorded: null,
+  };
+
+  const toQuery: { name: string; sha: string }[] = [];
+  for (const [name, sha] of remoteHeads.data.heads) {
+    const lower = name.toLowerCase();
+    if (protectedLower.has(lower) || isLongLived(name)) {
+      out.kept.push({ name, reason: "default or protected branch" });
+      continue;
+    }
+    if (repoState.data.openBaseBranches.has(name)) {
+      out.kept.push({ name, reason: "used as base branch by an open PR" });
+      continue;
+    }
+    if (repoState.data.openHeadBranches.has(name)) {
+      out.kept.push({ name, reason: "has an open PR" });
+      continue;
+    }
+    const keptDecision = keptBy(keeps, "branch", (target) => target === name);
+    if (keptDecision) {
+      out.kept.push({ name, reason: `decision ${keptDecision.decision} keeps it` });
+      continue;
+    }
+    toQuery.push({ name, sha });
+  }
+
+  if (toQuery.length > 0) {
+    const prAnswer = options.forge.listPrs(toQuery.map((entry) => entry.name));
+    if (!prAnswer.ok) return prAnswer;
+    const viewerLower = viewer?.toLowerCase() ?? null;
+    const authorAllowed = (author: string | null): boolean =>
+      includeOthers ||
+      (viewerLower !== null && author !== null && author.toLowerCase() === viewerLower);
+
+    for (const { name, sha } of toQuery) {
+      const found = prAnswer.data.get(name);
+      if (!found) {
+        out.kept.push({ name, reason: "PR lookup did not answer for it" });
+        continue;
+      }
+      if (found === "truncated") {
+        out.kept.push({ name, reason: "more PRs than one lookup reads" });
+        continue;
+      }
+      const sameRepoPrs = found.filter((pr) => pr.sameRepo);
+      if (found.length > 0 && sameRepoPrs.length === 0) {
+        out.kept.push({ name, reason: "fork / cross-repository PR" });
+        continue;
+      }
+      const open = sameRepoPrs.find((pr) => pr.state === "open");
+      if (open) {
+        out.kept.push({ name, reason: `open PR #${open.number}` });
+        continue;
+      }
+      const mergedAtTip = sameRepoPrs.find((pr) => pr.state === "merged" && pr.headSha === sha);
+      if (mergedAtTip) {
+        if (!authorAllowed(mergedAtTip.author)) {
+          out.kept.push({
+            name,
+            reason: `authored by ${mergedAtTip.author ?? "unknown"} (pass --include-others to include)`,
+          });
+          continue;
+        }
+        out.deletable.push({
+          name,
+          sha,
+          pr: mergedAtTip.number,
+          base: mergedAtTip.base,
+          author: mergedAtTip.author,
+        });
+        continue;
+      }
+      const mergedMoved = sameRepoPrs.find((pr) => pr.state === "merged");
+      if (mergedMoved) {
+        out.kept.push({ name, reason: `moved since merged PR #${mergedMoved.number}` });
+        continue;
+      }
+      const closedAtTip = sameRepoPrs.find((pr) => pr.state === "closed" && pr.headSha === sha);
+      if (closedAtTip) {
+        if (!authorAllowed(closedAtTip.author)) {
+          out.kept.push({
+            name,
+            reason: `closed PR authored by ${closedAtTip.author ?? "unknown"}`,
+          });
+          continue;
+        }
+        out.closedUnmerged.push({
+          name,
+          sha,
+          pr: closedAtTip.number,
+          base: closedAtTip.base,
+          author: closedAtTip.author,
+        });
+        continue;
+      }
+      out.kept.push({ name, reason: "no merged PR at current tip" });
+    }
+  }
+
+  if (!options.apply || out.deletable.length === 0) return success(out);
+
+  // Ensure every candidate commit exists locally before creating its 14-day backup ref.
+  const missingCommits = out.deletable.filter((entry) => !hasCommit(cwd, entry.sha));
+  if (missingCommits.length > 0) {
+    const batch = gitNetwork(
+      cwd,
+      [
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--quiet",
+        remote,
+        ...missingCommits.map((entry) => `refs/heads/${entry.name}`),
+      ],
+      timeoutMs,
+      options.auth,
+    );
+    if (!batch.ok && missingCommits.length > 1) {
+      for (const entry of missingCommits) {
+        if (hasCommit(cwd, entry.sha)) continue;
+        gitNetwork(
+          cwd,
+          [
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--quiet",
+            remote,
+            `refs/heads/${entry.name}`,
+          ],
+          timeoutMs,
+          options.auth,
+        );
+      }
+    }
+  }
+
+  for (const entry of out.deletable) {
+    if (!hasCommit(cwd, entry.sha)) {
+      out.failed.push({
+        name: entry.name,
+        sha: entry.sha,
+        reason: "could not fetch commit for 14-day local backup ref; remote branch kept",
+      });
+      continue;
+    }
+    const backup = underBranch(
+      cwd,
+      entry.name,
+      () => backupBranchRef(cwd, entry.name, entry.sha),
+      (held) => ({ ok: false as const, error: held }),
+    );
+    if (!backup.ok) {
+      out.failed.push({ name: entry.name, sha: entry.sha, reason: backup.error });
+      continue;
+    }
+    const pushed = gitNetwork(
+      cwd,
+      [
+        "push",
+        "--porcelain",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        `--force-with-lease=refs/heads/${entry.name}:${entry.sha}`,
+        remote,
+        `:refs/heads/${entry.name}`,
+      ],
+      timeoutMs,
+      options.auth,
+    );
+    if (!pushed.ok) {
+      if (!backup.existed) gitRun(cwd, ["update-ref", "-d", backup.ref, entry.sha]);
+      const text = `${pushed.stderr}\n${pushed.stdout}`;
+      const reason = pushed.timedOut
+        ? `timed out deleting ${remote}/${entry.name}`
+        : /stale info/iu.test(text)
+          ? `${remote}/${entry.name} moved since it was checked; kept`
+          : firstLine(pushed.stderr || pushed.stdout) || `git push delete failed`;
+      out.failed.push({ name: entry.name, sha: entry.sha, reason });
+      continue;
+    }
+    out.deleted.push({ name: entry.name, sha: entry.sha, backupRef: backup.ref, pr: entry.pr });
+  }
+
+  if (out.deleted.length > 0) {
+    const row = appendObserved(cwd, {
+      type: "cleanup.removed",
+      actor: options.actor,
+      trigger: "gc --remote",
+      remote,
+      worktrees: [],
+      branches: out.deleted.map((entry) => entry.name),
+      heads: Object.fromEntries(out.deleted.map((entry) => [entry.name, entry.sha])),
+    });
+    out.recorded = row.ok ? { id: String(row.value.id) } : { error: row.error };
+  }
+  return success(out);
 }
