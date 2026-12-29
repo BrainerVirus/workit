@@ -10,7 +10,7 @@
 //
 // `ci <leg> <i>/<n>` runs one shard of a CI leg (.github/workflows/ci.yml).
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { changedStoreFiles, storeFiles, storeOf } from "../test/shared/store-dir";
@@ -158,41 +158,70 @@ export function seedMissingTimings(
 }
 
 /**
- * Seeds missing test files in `test/timings/<leg>.json` with the median known
- * duration before Bun partitions shards. Because Bun `--update-timings`
- * rewrites the file with only the files this shard actually ran, seeded
- * estimates never leak into uploaded shard artifacts.
+ * Seeds missing test files with the median known duration in a temporary
+ * timings file so `test/timings/<leg>.json` stays untouched while `bun test`
+ * runs (keeping `test/scripts/timings.test.ts` honest and avoiding leaking
+ * synthetic weights if Bun exits before `--update-timings` rewrites it).
+ * `commit()` copies the temp file to `test/timings/<leg>.json` only when Bun
+ * actually rewrote it; `cleanup()` removes the temp dir.
  */
-function prepareCiTimings(leg: CiLeg, root = REPO_ROOT): void {
-  const file = path.join(root, `test/timings/${leg}.json`);
+export function prepareCiTimings(
+  leg: CiLeg,
+  root = REPO_ROOT,
+): { timingsFile: string; commit: () => void; cleanup: () => void } {
+  const defaultRel = `test/timings/${leg}.json`;
+  const target = path.join(root, defaultRel);
   let current: TimingsFile = { version: 1, files: {} };
-  if (existsSync(file)) {
+  if (existsSync(target)) {
     try {
-      const parsed = JSON.parse(readFileSync(file, "utf8")) as Partial<TimingsFile>;
-      if (parsed && typeof parsed.files === "object" && parsed.files !== null)
+      const parsed = JSON.parse(readFileSync(target, "utf8")) as Partial<TimingsFile>;
+      if (
+        parsed &&
+        typeof parsed.files === "object" &&
+        parsed.files !== null &&
+        !Array.isArray(parsed.files)
+      )
         current = { version: 1, files: parsed.files };
     } catch {
       // Malformed timings file: treat as empty so shards still balance evenly.
     }
   }
   const { timings, missing, fallbackMs } = seedMissingTimings(current, legTestFiles(root, leg));
-  if (missing.length === 0) return;
-  writeFileSync(file, `${JSON.stringify(timings, null, 2)}\n`);
+  if (missing.length === 0) return { timingsFile: defaultRel, commit: () => {}, cleanup: () => {} };
+  const dir = mkdtempSync(path.join(os.tmpdir(), "workit-timings-seed-"));
+  const tempFile = path.join(dir, `${leg}.json`);
+  const seededPayload = `${JSON.stringify(timings, null, 2)}\n`;
+  writeFileSync(tempFile, seededPayload);
   console.log(
     `timings (${leg}): seeded ${missing.length} unmeasured file(s) with median ${fallbackMs} ms (run bun scripts/refresh-timings.ts to commit measured timings)`,
   );
+  return {
+    timingsFile: tempFile,
+    commit: () => {
+      if (!existsSync(tempFile)) return;
+      const after = readFileSync(tempFile, "utf8");
+      if (after !== seededPayload) writeFileSync(target, after);
+    },
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
 }
 
 // bun picks this shard's files, balanced by the per-file durations in
 // test/timings/<leg>.json, then rewrites that file with what this shard
 // measured; CI uploads it, and scripts/refresh-timings.ts reads those back.
 /** The `bun test` arguments for one CI shard; null for an unknown leg or a bad spec. */
-export function ciShardArgs(leg: string | undefined, spec: string | undefined): string[] | null {
+export function ciShardArgs(
+  leg: string | undefined,
+  spec: string | undefined,
+  timingsFile?: string,
+): string[] | null {
   const config = LEGS[leg as CiLeg];
   if (!config || !/^\d+\/\d+$/.test(spec ?? "")) return null;
   return [
     `--shard=${spec}`,
-    `--timings=test/timings/${leg}.json`,
+    `--timings=${timingsFile ?? `test/timings/${leg}.json`}`,
     "--update-timings",
     // Serial legs isolate each file too (--parallel implies it): without it a
     // file's process.env, cwd and globals leaked into every later file of the
@@ -326,13 +355,21 @@ if (import.meta.main) {
   const [tier, ...rest] = process.argv.slice(2);
   if (tier === "ci") {
     const leg = rest[0];
-    const args = ciShardArgs(leg, rest[1]);
-    if (!args) {
+    const baseArgs = ciShardArgs(leg, rest[1]);
+    if (!baseArgs) {
       console.error(`usage: bun scripts/test.ts ci <${CI_LEGS.join("|")}> <i>/<n>`);
       process.exit(2);
     }
-    prepareCiTimings(leg as CiLeg);
-    process.exit(bunTest(args));
+    const prepared = prepareCiTimings(leg as CiLeg);
+    let status: number;
+    try {
+      const args = ciShardArgs(leg, rest[1], prepared.timingsFile) ?? baseArgs;
+      status = bunTest(args);
+      prepared.commit();
+    } finally {
+      prepared.cleanup();
+    }
+    process.exit(status);
   }
   if (tier === "ci-affected") {
     const leg = rest[0];
