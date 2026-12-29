@@ -34,9 +34,10 @@ an illustrated tour ([source](docs/how-it-works.html)).
 
 ## Get started
 
-The command above starts a setup wizard of about ten steps. At the end it shows
-everything it will do, and asks before it does it; `--yes` instead takes the
-defaults. Then:
+The command above opens on a summary of the defaults — press Enter to jump
+straight to the final confirmation, or choose each step (and revisit any
+answer before confirming). `--yes` skips the terminal prompts altogether for
+scripts. Then:
 
 ```bash
 workit doctor   # one row per check, each naming its fix

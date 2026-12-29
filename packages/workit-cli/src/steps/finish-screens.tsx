@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { inkColor, StableTextInput } from "./ink-style";
 import { Box, Text } from "ink";
 import { ConfirmInput } from "@inkjs/ui";
@@ -11,7 +13,7 @@ import { detectBranchPolicy, repoBranchPreset } from "@workit-dev/core/src/core/
 import { projectTarget, type ProjectTarget } from "@workit-dev/core/src/core/hygiene.ts";
 import { buildSetupPreview, parseList, type SetupMutation } from "../logic";
 import type { SetupPreview } from "../admin/setup";
-import { resolveBasePath } from "../wizard-state";
+import { resolveBasePath, type EditableStepScreen } from "../wizard-state";
 import { SelectList } from "./select-list";
 import { SphereSpinner } from "./sphere-spinner";
 import type { ScreenProps } from "./screen-props";
@@ -118,7 +120,10 @@ export function BranchPolicyScreen({ draft, dispatch }: ScreenProps): JSX.Elemen
             dispatch({ type: "next" });
           } else if (value === "integration") setMode("integration");
           else if (value === "develop") dispatch({ type: "branchPolicyEditDevelop" });
-          else dispatch({ type: "next" });
+          else {
+            dispatch({ type: "branchPolicyClear" });
+            dispatch({ type: "next" });
+          }
         }}
       />
       <Text dimColor>Enter to continue · b Back · Esc Cancel</Text>
@@ -180,6 +185,7 @@ export function BasePathScreen({ draft, dispatch }: ScreenProps): JSX.Element {
       <Text bold>Step 5 — Workspace root</Text>
       <Text dimColor>Absolute path where your projects live (e.g. /work):</Text>
       <StableTextInput
+        placeholder={SCREEN_PLACEHOLDERS.basePath}
         defaultValue={draft.values.basePath}
         onChange={onChange}
         onSubmit={onSubmit}
@@ -309,6 +315,32 @@ export function YtrackPathsLines({
   );
 }
 
+function ApplyBlockedSection({ preview }: { preview: SetupPreview }): JSX.Element {
+  const hasMalformedConfig = [
+    preview.state.config,
+    preview.state.youtrack,
+    preview.state.vcs,
+    preview.state.workspaces,
+  ].some((entry) => entry.status === "malformed");
+  return (
+    <Box flexDirection="column" gap={0}>
+      <Text bold color={inkColor("fail")}>
+        {hasMalformedConfig ? "Apply blocked — malformed configuration:" : "Apply blocked:"}
+      </Text>
+      {preview.blocked.map((b) => (
+        <Text key={b} color={inkColor("fail")}>
+          {b}
+        </Text>
+      ))}
+      <Text dimColor>
+        {hasMalformedConfig
+          ? "Fix or remove the blocked file above, then return here. Esc Cancel."
+          : "Fix the error above or press c to change a step. Esc Cancel."}
+      </Text>
+    </Box>
+  );
+}
+
 export function SummaryScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.Element {
   const policy = effectivePolicy(draft.values);
   // WZ-08: the summary renders the authoritative preview (read-only) — the
@@ -428,17 +460,7 @@ export function SummaryScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.El
           ))}
         </Box>
       ) : (
-        <Box flexDirection="column" gap={0}>
-          <Text bold color={inkColor("fail")}>
-            Apply blocked — malformed configuration:
-          </Text>
-          {preview.blocked.map((b) => (
-            <Text key={b} color={inkColor("fail")}>
-              {b}
-            </Text>
-          ))}
-          <Text dimColor>Fix or remove the blocked file above, then return here. Esc Cancel.</Text>
-        </Box>
+        <ApplyBlockedSection preview={preview} />
       )}
       {canApply && (
         <ConfirmInput
@@ -448,7 +470,62 @@ export function SummaryScreen({ draft, dispatch, cliLine }: ScreenProps): JSX.El
           onCancel={() => {}}
         />
       )}
-      <Text dimColor>{canApply ? "y to apply · b Back · Esc Cancel" : "b Back · Esc Cancel"}</Text>
+      <Text dimColor>
+        {canApply
+          ? "y to apply · c Change a step · b Back · Esc Cancel"
+          : "c Change a step · b Back · Esc Cancel"}
+      </Text>
+    </Box>
+  );
+}
+
+export function ChangeStepScreen({ draft, dispatch }: ScreenProps): JSX.Element {
+  const basePath = resolveBasePath(draft.values);
+  const envPinned = Boolean(process.env.WORKIT_WORKSPACE_ROOT?.trim());
+  const isGitRepo = Boolean(basePath && existsSync(path.join(basePath, ".git")));
+  const options: { label: string; value: EditableStepScreen | "back" }[] = [
+    {
+      label: `Platforms (${draft.values.platforms.join(", ") || "none"})`,
+      value: "platforms",
+    },
+    { label: `Locale (${draft.values.locale})`, value: "locale" },
+    { label: `Branch policy (${draft.values.branchPreset})`, value: "branchPreset" },
+    { label: `Issue tracker (${draft.values.issueTracker})`, value: "issueTracker" },
+    { label: `Version control (${draft.values.vcsProvider})`, value: "vcs" },
+    ...(!envPinned
+      ? [{ label: `Workspace root (${basePath || "unset"})`, value: "basePath" as const }]
+      : []),
+    {
+      label: `Workspaces (${draft.values.workspaces.length} configured)`,
+      value: "workspaces",
+    },
+    ...(isGitRepo
+      ? [
+          {
+            label: `Repo branch policy (${draft.values.branchPolicy?.preset ?? "skip"})`,
+            value: "branchPolicy" as const,
+          },
+        ]
+      : []),
+    {
+      label: `Project setup (${draft.values.applyProject ? "yes" : "no"})`,
+      value: "project",
+    },
+    { label: "Back to review", value: "back" },
+  ];
+  return (
+    <Box flexDirection="column" gap={1}>
+      <Text bold>Change a step</Text>
+      <Text dimColor>Pick any step to update before applying:</Text>
+      <SelectList
+        options={options}
+        value="platforms"
+        onSelect={(value) => {
+          if (value === "back") dispatch({ type: "back" });
+          else dispatch({ type: "jumpToStep", screen: value });
+        }}
+      />
+      <Text dimColor>Enter to edit · b Back · Esc Cancel</Text>
     </Box>
   );
 }

@@ -29,6 +29,7 @@ afterEach(() => {
 // workspaces.json.
 
 const ENTER = "\r";
+const DOWN = "\u001b[B";
 const SPACE = " ";
 
 const repoWith = (branches: string[]) => {
@@ -67,11 +68,26 @@ test("CA-06: wizard branch-policy apply writes the accepted policy", async () =>
         }}
       />,
     );
-    // platforms SPACE+ENTER, locale/branchPreset ENTERs, issueTracker
-    // ENTER (YouTrack), youtrack/vcs ENTERs, workspaces Done ENTER ->
-    // branchPolicy (git repo), accept defaults ENTER -> project, project y ->
-    // summary, summary y -> apply -> exit
-    await tty.keys(SPACE, ENTER, ENTER, ENTER, ENTER, ENTER, ENTER, ENTER, ENTER, ENTER, "y", "y");
+    // start (Choose each step: DOWN+ENTER), platforms SPACE+ENTER,
+    // locale/branchPreset ENTERs, issueTracker ENTER (YouTrack),
+    // youtrack/vcs ENTERs, workspaces Done ENTER -> branchPolicy (git repo),
+    // accept defaults ENTER -> project, project y -> summary, summary y -> apply -> exit
+    await tty.keys(
+      DOWN,
+      ENTER,
+      SPACE,
+      ENTER,
+      ENTER,
+      ENTER,
+      ENTER,
+      ENTER,
+      ENTER,
+      ENTER,
+      ENTER,
+      ENTER,
+      "y",
+      "y",
+    );
     tty.unmount();
     expect(
       exitValues?.branchPolicy,

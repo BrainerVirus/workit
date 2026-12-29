@@ -18,6 +18,7 @@ import {
   LocaleOtherScreen,
   LocaleScreen,
   PlatformsScreen,
+  StartScreen,
   VcsScreen,
   YoutrackScreen,
 } from "./steps/global-screens";
@@ -34,6 +35,7 @@ import {
   BasePathScreen,
   BranchPolicyDevelopScreen,
   BranchPolicyScreen,
+  ChangeStepScreen,
   ExitScreen,
   ProjectScreen,
   SummaryScreen,
@@ -123,6 +125,8 @@ export function Wizard({
     } else if (key.escape) {
       if (TEXT_SCREENS.has(draft.screen)) dispatch({ type: "back" });
       else dispatch({ type: "cancel" });
+    } else if (input.toLowerCase() === "c" && draft.screen === "summary") {
+      dispatch({ type: "openChangeStep" });
     } else if (input.toLowerCase() === "b" && !TEXT_SCREENS.has(draft.screen)) {
       // While a search is live or being started on a SearchSelect screen
       // (locale), 'b' belongs to the query; only a typed-then-cleared
@@ -167,6 +171,7 @@ export function Wizard({
 }
 
 const SCREENS: Record<WizardScreen, (props: ScreenProps) => JSX.Element> = {
+  start: StartScreen,
   platforms: PlatformsScreen,
   locale: LocaleScreen,
   localeOther: LocaleOtherScreen,
@@ -189,6 +194,7 @@ const SCREENS: Record<WizardScreen, (props: ScreenProps) => JSX.Element> = {
   branchPolicyDevelop: BranchPolicyDevelopScreen,
   project: ProjectScreen,
   summary: SummaryScreen,
+  changeStep: ChangeStepScreen,
   exit: ExitScreen,
 };
 

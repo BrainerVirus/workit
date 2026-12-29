@@ -47,6 +47,7 @@ export const SCREEN_PLACEHOLDERS = {
   localeOther: "e.g. en-US or es-CL",
   branchAllowed: "e.g. feature/*, bugfix/*",
   branchProtected: "e.g. main, develop",
+  basePath: "e.g. /work",
   workspaceName: "e.g. work",
   workspaceGlob: "e.g. /work/**",
   branchPolicyDevelop: "e.g. develop",

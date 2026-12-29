@@ -2,12 +2,7 @@
 
 ## Setup and upgrades
 
-`workit init` is an interactive wizard, which also installs the `workit` command when PATH has none, with a short basic path and optional
-advanced setup (workspace hosting and issue tracking, branch and commit
-policies, profiles, release tracks). Detected hosts are preselected; it uses
-native package/plugin commands, shows changes before applying them, and never
-installs host applications or reloads running sessions. Project setup (hygiene
-files, gitignore entries) defaults to No.
+`workit init` is an interactive wizard, which also installs the `workit` command when PATH has none. It opens on a summary of the defaults (detected hosts, inferred workspace root, config, safe autonomy) so one key jumps straight to the final confirmation, or you can choose each step (including optional advanced setup for workspace hosting and issue tracking, branch and commit policies, profiles, and release tracks) and revisit or change any earlier answer before applying. Detected hosts are preselected; it uses native package/plugin commands, shows changes before applying them, and never installs host applications or reloads running sessions. Project setup (hygiene files, gitignore entries) defaults to No.
 
 ```bash
 workit upgrade                  # show the plan, ask once, apply, verify
