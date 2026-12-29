@@ -59,6 +59,7 @@ export const VERB_IDS = [
   "breaks",
   "requests",
   "machine",
+  "test-affected",
 ] as const;
 
 /** Subcommand names across every verb; 0: none given; 1: one this list does not hold. */
