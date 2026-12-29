@@ -2,13 +2,15 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slice 0 of #1254, the per-user store (`open`, `identity`, `inspect`,
-incremental ledger `import`, `gate_dir` `journal`, and `VACUUM INTO` `backup`),
-the native hook launcher with input caps and filesystem fast-path probes
-(slices 1/2a/2b), and the budgeted POSIX/PowerShell shell tokenizer and wrapper
-unwrapper (slice 3, checked against `wasm32-unknown-unknown`). One binary,
-`workit-native`, is built and run on six systems. Nothing ships it and no live
-host adapter calls it yet.
+Status: slices 0–12 of #1254 are wired behind opt-in flags (`WORKIT_NATIVE_HOOK=1`,
+`WORKIT_NATIVE_STORE=1`, `WORKIT_NATIVE_WASM=1`) with side-by-side fixture
+parity: the per-user SQLite store (`open`, `identity`, `inspect`, incremental
+`import`, `query`, FTS5 `search`, `prune`, `stats`, `gate_dir` `journal`, and
+`VACUUM INTO` `backup`), the native hook launcher (`hook prefilter`, `hook run`,
+`hook words`, `hook judge` including pure Rust `raw_git`), and the isolated
+`wk-wasm` WebAssembly module wired into `@workit-dev/opencode`. One binary,
+`workit-native`, is built and run on six systems in CI alongside `wk_wasm.wasm`.
+Default-on cutover awaits npm package delivery and the 14-day soak.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -309,6 +311,16 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
   any missing or broken binary records
   `<state>/hook-runs/<host>__native_fallback__failed.json` and falls back to the
   JavaScript launcher without interrupting the host.
+- Under `WORKIT_NATIVE_WASM=1`, `@workit-dev/opencode`'s `permission.evaluate`
+  shell hook lazily loads `wk_wasm.wasm` (discovering `WORKIT_WASM_PATH`, then
+  bundled `assets/wk_wasm.wasm` / `dist/wk_wasm.wasm`, then a checkout's
+  `target/wasm32-unknown-unknown/{release,debug}/wk_wasm.wasm`), caches the
+  instantiated `WkWasm` handle in-process, and uses `wk_judge` for delivery-verb
+  allow, user-only detection, and `ytrack` pre-checks (preserving
+  `YTRACK_CONFIG_DIR` detection). When `WORKIT_NATIVE_WASM` is unset it does
+  zero I/O; any missing, unreadable, corrupt, or erroring artifact records
+  `<state>/hook-runs/opencode_wasm__native_fallback__failed.json` and falls back
+  to the TypeScript implementation transparently.
 - Release binary size is gated in `.github/workflows/rust.yml` at `<= 2 MiB`
   gzipped (`2,097,152` bytes) on all six targets.
 - The store has one implementation, so it has no second one to fall back to. A

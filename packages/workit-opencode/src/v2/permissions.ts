@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   heavyGate,
   isAllowedWorkitCommand,
@@ -8,9 +11,20 @@ import {
   writeGate,
 } from "@workit-dev/core/hooks";
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
+import { recordNativeFallback } from "@workit-dev/core/src/core/native-bin";
+import {
+  getOptInWkWasm,
+  isNativeWasmEnabled,
+  type WasmJudgeResult,
+  type WkWasm,
+} from "@workit-dev/core/src/core/wk-wasm-optin";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
-import { isYouTrackConfigured, mayTouchYtrack } from "@workit-dev/core/src/hooks/ytrack-loader";
+import {
+  isYouTrackConfigured,
+  mayTouchYtrack,
+  relocatesYtrackConfig,
+} from "@workit-dev/core/src/hooks/ytrack-loader";
 import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
 import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
@@ -80,6 +94,43 @@ export const evaluateShellPermission = (
   spoolDenial("opencode", reason);
 };
 
+const detectOpencodeWasmRoots = (): { pluginRoots: string[]; checkoutRoot: string | null } => {
+  try {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const pluginRoots = [...new Set([path.resolve(dir, ".."), path.resolve(dir, "../..")])];
+    let checkoutRoot: string | null = null;
+    let cursor = dir;
+    for (let depth = 0; depth < 5; depth += 1) {
+      if (existsSync(path.join(cursor, "Cargo.toml"))) {
+        checkoutRoot = cursor;
+        break;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    return { pluginRoots, checkoutRoot };
+  } catch {
+    return { pluginRoots: [], checkoutRoot: null };
+  }
+};
+
+const runWasmJudge = (wasm: WkWasm | null, resource: string): WasmJudgeResult | null => {
+  if (!wasm) return null;
+  try {
+    const judged = wasm.judge(resource, { dialect: "posix" });
+    if (judged.error) {
+      recordNativeFallback("opencode_wasm", `wk_judge error: ${judged.error}`);
+      return null;
+    }
+    return judged;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    recordNativeFallback("opencode_wasm", `wk_judge threw: ${msg}`);
+    return null;
+  }
+};
+
 const judgePermission = (
   root: string,
   event: PermissionEvaluationEvent,
@@ -107,8 +158,12 @@ const judgePermission = (
     return;
   }
   if (event.action !== "shell") return;
+  const wasm = isNativeWasmEnabled() ? getOptInWkWasm(detectOpencodeWasmRoots()) : null;
+  const wasmJudgments: Array<WasmJudgeResult | null> = [];
   let ytrackAskText: string | null = null;
   for (const resource of resources) {
+    const judged = runWasmJudge(wasm, resource);
+    wasmJudgments.push(judged);
     // The shell tool's workdir, noted by execute.before for this session; its
     // shell is bash (POSIX), like the other hosts' Bash tools.
     const cwd = (event.sessionID && workdirs.get(event.sessionID)) || root;
@@ -117,10 +172,11 @@ const judgePermission = (
     const decision = shellPolicy(cwd, resource, "posix");
     if (decision.kind === "deny") return deny(decision.reason);
     // A raw ytrack write asks the user first (#780), only on YouTrack-configured workspaces.
+    const touchesYtrack = judged
+      ? judged.namesYtrack === true || relocatesYtrackConfig(resource)
+      : mayTouchYtrack(resource);
     const ytrack =
-      mayTouchYtrack(resource) && isYouTrackConfigured(cwd)
-        ? ytrackGate(cwd, resource, "posix", true)
-        : null;
+      touchesYtrack && isYouTrackConfigured(cwd) ? ytrackGate(cwd, resource, "posix", true) : null;
     if (ytrack?.kind === "deny") return deny(ytrack.reason);
     if (ytrack?.kind === "ask") {
       const ask = ytrackAsk(cwd, resource, ytrack.reason);
@@ -167,7 +223,13 @@ const judgePermission = (
   }
   // Only the user runs these (#615): an allow from the user's config becomes
   // an ask, so the user decides each one (a deny returned above already).
-  const userOnly = resources.map((resource) => userOnlyWorkitCall(resource, "posix")).find(Boolean);
+  const userOnly = resources
+    .map((resource, index) => {
+      const judged = wasmJudgments[index];
+      if (!judged) return userOnlyWorkitCall(resource, "posix");
+      return judged.userOnly?.length ? judged.userOnly : null;
+    })
+    .find(Boolean);
   if (userOnly) {
     event.effect = "ask";
     event.message = `Only the user runs \`workit ${userOnly.join(" ")}\`: the user decides this call.`;
@@ -180,7 +242,10 @@ const judgePermission = (
     event.effect === "ask" &&
     resources.length > 0 &&
     resources.length === event.resources.length &&
-    resources.every(isAllowedWorkitCommand)
+    resources.every((resource, index) => {
+      const judged = wasmJudgments[index];
+      return judged ? judged.allowedWorkit === true : isAllowedWorkitCommand(resource);
+    })
   )
     event.effect = "allow";
 };

@@ -1,5 +1,5 @@
 // Standard WebAssembly loader for `wk-wasm` (#1254 Slice 9).
-// Works identically in Bun (OpenCode) and Node 24+ with zero native addons.
+// Works identically in Bun (OpenCode) and Node 24+ (native TS execution) with zero native addons.
 import { readFileSync } from "node:fs";
 
 export type WasmHost = "claude-code" | "codex" | "antigravity";
