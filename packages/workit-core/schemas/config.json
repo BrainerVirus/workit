@@ -150,6 +150,28 @@
         }
       },
       "additionalProperties": false
+    },
+    "telemetry": {
+      "description": "Optional cross-machine anonymous counter sync settings (`workit stats sync --setup`). Off when unset.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "Local folder destination for anonymous daily rollup files (`dir:<path>`).",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "github": {
+          "description": "GitHub repository (`<owner>/<repo>`) for anonymous daily rollup files (`github:<owner>/<repo>`).",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "account": {
+          "description": "GitHub login required when syncing rollups to `telemetry.github`.",
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

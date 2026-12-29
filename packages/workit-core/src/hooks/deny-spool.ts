@@ -61,6 +61,9 @@ const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
   ["delegation lineage", /^delegation_lineage_denied:/u],
 ];
 
+/** Closed count of deny rule ids (0..DENY_RULE_COUNT - 1). */
+export const DENY_RULE_COUNT = DENY_RULES.length;
+
 const denyHostId = (host: string): number => {
   const id = (DENY_HOSTS as readonly string[]).indexOf(host);
   return id < 0 ? 0 : id;

@@ -274,6 +274,7 @@ test("Given every key the config.json schema knows, When a setting is written, T
         requests: "silent",
         requestsModels: { openai: "small" },
         delegation: { maxDepth: 2 },
+        telemetry: { dir: "/tmp/workit-stats" },
       }),
     );
     writeConfig(mergeConfigValues({ locale: "es-CL" }, readConfig()));
@@ -285,6 +286,7 @@ test("Given every key the config.json schema knows, When a setting is written, T
       requests: "silent",
       requestsModels: { openai: "small" },
       delegation: { maxDepth: 2 },
+      telemetry: { dir: "/tmp/workit-stats" },
     });
   } finally {
     home.restore();

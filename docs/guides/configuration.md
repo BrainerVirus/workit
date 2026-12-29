@@ -206,7 +206,7 @@ session: `auto`, the default, `ask` or `off`, or an object with a `default` and 
 `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask
 for; only `workit requests` shows it; off because it sends and stores what you type, and is on trial), `requestsModels` (that small model by provider id, for
-a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `1`: opt-in depth-2 read-only helper delegation on OpenCode; see [Delegation](#delegation)) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `1`: opt-in depth-2 read-only helper delegation on OpenCode; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`

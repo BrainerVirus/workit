@@ -699,11 +699,40 @@ export const VERBS: readonly VerbEntry[] = [
   {
     name: "stats",
     group: "delivery",
+    optionalSubcommand: true,
     usage:
-      "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit [--source ledger|statuses]]",
+      "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit [--source ledger|statuses]] [--all] [--compare <old> <new>] | workit stats export|sync [options]",
     summary:
-      "Baseline metrics of a window (default: last 7 days), each with its n: hand-offs/week, hook denials per 1k tool calls, refusal rate by model, tokens per merged PR, check p50/p95",
-    examples: ["workit stats --json", "workit stats --since 2026-10-28 --until 2026-12-07"],
+      "Baseline metrics of a window (default: last 7 days), each with its n, plus anonymous cross-machine rollup export/sync/merge (`--all`) and version comparison (`--compare`)",
+    subcommands: [
+      {
+        name: "show",
+        usage:
+          "workit stats show [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit [--source ledger|statuses]] [--all] [--compare <old> <new>]",
+        summary:
+          "Show local baseline metrics, repository verdict audit (`--audit`), merged cross-machine rollups (`--all`), or same-OS version comparison (`--compare`)",
+      },
+      {
+        name: "export",
+        usage: "workit stats export [--preview] [--month <yyyy-mm>]",
+        summary:
+          "Build and print the exact integer-only monthly rollup bytes that would be synced (nothing leaves the machine)",
+      },
+      {
+        name: "sync",
+        usage: "workit stats sync [--setup <dest> [--account <login>]] [--month <yyyy-mm>] [--yes]",
+        summary:
+          "Sync this machine's deterministic integer-only monthly rollup (`m/<machine>/<yyyy-mm>.json`) to a configured folder or GitHub repository",
+      },
+    ],
+    examples: [
+      "workit stats --json",
+      "workit stats --since 2026-10-28 --until 2026-12-07",
+      "workit stats export --preview",
+      "workit stats sync --setup dir:/tmp/workit-stats --yes",
+      "workit stats --all",
+      "workit stats --compare 4.3.0 4.4.0",
+    ],
     load: () => import("./stats"),
   },
   withSubcommands({
