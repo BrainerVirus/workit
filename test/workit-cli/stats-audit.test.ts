@@ -10,7 +10,7 @@ import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { statsDeps } from "@/packages/workit-cli/src/verbs/stats";
 import type { CommitStatus } from "@/packages/workit-core/src/forge/types";
 import type { ForgeCommitStatuses, ForgeMerged } from "@/packages/workit-core/src/stats/audit";
-import { replayRunner } from "@/test/shared/helpers/forge-replay";
+import { replayRunner, replyError } from "@/test/shared/helpers/forge-replay";
 
 const WINDOW = ["--since", "2026-12-01", "--until", "2026-12-07"];
 const IN = "2026-12-03T10:00:00.000Z";
@@ -348,6 +348,91 @@ test("Given no local ledger and a real GitHub forge replay where a prior PR befo
     covered: { total: 1, fresh: 1, carried: 0 },
     rate: 0.5,
     unknownPreStatus: [],
+    unreadable: [],
     misses: { outside_workit: [20], no_verdict: [], self_only: [], head_mismatch: [] },
   });
+});
+
+test("Given a non-fatal commitStatuses error on a later PR, When `workit stats --audit` runs, Then lookback still classifies the earliest uncovered PR and marks only the failed PR unreadable", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "workit-stats-audit-partial-"));
+  dirs.push(root);
+  const cwd = path.join(root, "repo");
+  mkdirSync(cwd, { recursive: true });
+  const git = (...args: string[]) =>
+    expect(
+      Bun.spawnSync(["git", ...args], { cwd, env: process.env, timeout: 15_000 }).exitCode,
+    ).toBe(0);
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "https://github.com/acme/workit.git");
+
+  const shaPrev = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const shaGap = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const shaGood = "cccccccccccccccccccccccccccccccccccccccc";
+  const shaBad = "dddddddddddddddddddddddddddddddddddddddd";
+
+  forgeDeps.runner = replayRunner({
+    "GET repos/acme/workit": JSON.stringify({ id: 1, parent: null }),
+    'graphql status {"q":"repo:acme/workit is:pr is:merged merged:2026-12-01T00:00:00Z..2026-12-08T00:00:00Z"}':
+      JSON.stringify({
+        data: {
+          search: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              { number: 30, headRefOid: shaGap, mergedAt: "2026-12-01T12:00:00Z" },
+              { number: 31, headRefOid: shaGood, mergedAt: "2026-12-02T12:00:00Z" },
+              { number: 32, headRefOid: shaBad, mergedAt: "2026-12-03T12:00:00Z" },
+            ],
+          },
+        },
+      }),
+    'graphql status {"q":"repo:acme/workit is:pr is:merged merged:2026-11-01T00:00:00Z..2026-12-01T00:00:00Z"}':
+      JSON.stringify({
+        data: {
+          search: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [{ number: 29, headRefOid: shaPrev, mergedAt: "2026-11-28T12:00:00Z" }],
+          },
+        },
+      }),
+    [`GET repos/acme/workit/commits/${shaGap}/statuses?per_page=100`]: JSON.stringify([]),
+    [`GET repos/acme/workit/commits/${shaGood}/statuses?per_page=100`]: JSON.stringify([
+      {
+        context: "workit/verdict",
+        state: "success",
+        description: "verdict v31 kind=live result=verified lane=full fresh",
+      },
+    ]),
+    [`GET repos/acme/workit/commits/${shaBad}/statuses?per_page=100`]: replyError(
+      "gh: No commit found for SHA (HTTP 422)",
+    ),
+    [`GET repos/acme/workit/commits/${shaPrev}/statuses?per_page=100`]: JSON.stringify([
+      {
+        context: "workit/verdict",
+        state: "success",
+        description: "verdict v29 kind=live result=verified lane=full fresh",
+      },
+    ]),
+  });
+
+  let stdout = "";
+  let stderr = "";
+  const code = await main(["stats", "--audit", ...WINDOW, "--json"], {
+    cwd,
+    env: process.env,
+    stdout: (text) => void (stdout += text),
+    stderr: (text) => void (stderr += text),
+  });
+  expect(code, stderr).toBe(0);
+  const doc = JSON.parse(stdout);
+  expect(doc.data.audit).toMatchObject({
+    source: "commit-statuses",
+    denominator: "forge",
+    n: 3,
+    covered: { total: 1, fresh: 1, carried: 0 },
+    rate: 0.5,
+    unknownPreStatus: [],
+    unreadable: [32],
+    misses: { outside_workit: [30], no_verdict: [], self_only: [], head_mismatch: [] },
+  });
+  expect(doc.data.audit.statusError).toContain("HTTP 422");
 });

@@ -355,6 +355,70 @@ describe("computeAuditFromStatuses", () => {
     expect(lines).toContain("  outside_workit 1: #3");
     expect(lines).toContain("  unknown_pre_status 1: #1");
   });
+
+  test("Given a mid-loop commitStatuses failure after firstStatusPr, When audited from statuses, Then failed/skipped PRs are unreadable rather than false outside_workit misses", () => {
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [
+          prAt(1, "s1", "2026-12-01T08:00:00Z"),
+          prAt(2, "s2", "2026-12-02T08:00:00Z"),
+          prAt(3, "s3", "2026-12-03T08:00:00Z"),
+          prAt(4, "s4", "2026-12-04T08:00:00Z"),
+        ],
+        truncated: false,
+      },
+      {
+        bySha: new Map([
+          ["s1", [verdictStatus("verdict v1 kind=live result=verified lane=full fresh")]],
+          ["s2", []],
+        ]),
+        unreadableShas: new Set(["s3", "s4"]),
+        error: "gh: API rate limit exceeded (HTTP 403)",
+      },
+    );
+    expect(audit.denominator).toBe("forge");
+    expect(audit.covered).toEqual({ total: 1, fresh: 1, carried: 0 });
+    expect(audit.misses.outside_workit).toEqual([2]);
+    expect(audit.unknownPreStatus).toEqual([]);
+    expect(audit.unreadable).toEqual([3, 4]);
+    expect(audit.rate).toBe(0.5);
+    const lines = formatAuditLines({
+      repo: "acme/workit",
+      window: { since: "2026-12-01T00:00:00.000Z", until: "2026-12-08T00:00:00.000Z" },
+      audit,
+    });
+    expect(lines[0]).toBe("verdict audit: 1/2 merged PRs covered");
+    expect(lines).toContain("status warning: gh: API rate limit exceeded (HTTP 403)");
+    expect(lines).toContain("  unreadable 2: #3, #4");
+  });
+
+  test("Given a total commitStatuses failure or unsupported forge like GitLab, When audited from statuses, Then all PRs are unreadable, denominator is unknown, and none are classified as unknown_pre_status or outside_workit", () => {
+    const audit = computeAuditFromStatuses(
+      {
+        prs: [prAt(1, "s1", "2026-12-01T08:00:00Z"), prAt(2, "s2", "2026-12-02T08:00:00Z")],
+        truncated: false,
+      },
+      {
+        bySha: new Map(),
+        error: "gitlab does not expose commit statuses for workit/verdict",
+      },
+    );
+    expect(audit.denominator).toBe("unknown");
+    expect(audit.rate).toBeNull();
+    expect(audit.unreadable).toEqual([1, 2]);
+    expect(audit.unknownPreStatus).toEqual([]);
+    expect(audit.misses.outside_workit).toEqual([]);
+    const lines = formatAuditLines({
+      repo: "acme/workit",
+      window: { since: "2026-12-01T00:00:00.000Z", until: "2026-12-08T00:00:00.000Z" },
+      audit,
+    });
+    expect(lines[0]).toBe("verdict audit: 0/0 merged PRs covered");
+    expect(lines[1]).toContain(
+      "denominator unknown: commit statuses could not be read (gitlab does not expose commit statuses for workit/verdict; n 2 merged on the forge)",
+    );
+    expect(lines).toContain("  unreadable 2: #1, #2");
+  });
 });
 
 const run = (stdout: string): CliRun => ({

@@ -118,6 +118,8 @@ export type ForgeMerged = { prs: MergedPr[]; truncated: boolean } | { error: str
 /** Forge commit statuses keyed by head commit SHA, for status-based audits (#1133). */
 export type ForgeCommitStatuses = {
   bySha: Map<string, readonly CommitStatus[]>;
+  /** Head SHAs whose commit statuses could not be read (API error, aborted fetch, or unsupported forge). */
+  unreadableShas?: ReadonlySet<string>;
   /** True when a merged PR before the window already carried a `workit/verdict` status. */
   seenBeforeWindow?: boolean;
   /** Non-fatal error while reading commit statuses (e.g., unsupported forge or API error). */
@@ -137,6 +139,7 @@ type Audit = {
   exempt: number[];
   unknownPreLane: number[];
   unknownPreStatus: number[];
+  unreadable: number[];
   kinds: Record<string, number>;
   overrides: Record<Override, number>;
 };
@@ -211,6 +214,7 @@ export const computeAudit = (
     exempt,
     unknownPreLane,
     unknownPreStatus: [],
+    unreadable: [],
     kinds,
     overrides: ledger.overrides,
   };
@@ -221,6 +225,8 @@ export const computeAudit = (
  * no local ledger exists (such as a CI runner). Attestation only, not ledger
  * proof. Merged PRs from before the first `workit/verdict` status existed are
  * classified as `unknown_pre_status`, distinct from genuine uncovered gaps.
+ * PRs whose commit statuses could not be read are tracked in `unreadable` and
+ * excluded from both misses and `unknown_pre_status`.
  */
 export const computeAuditFromStatuses = (
   forge: ForgeMerged,
@@ -239,16 +245,25 @@ export const computeAuditFromStatuses = (
       exempt: [],
       unknownPreLane: [],
       unknownPreStatus: [],
+      unreadable: [],
       kinds: {},
       overrides: emptyOverrides(),
     };
 
+  const isUnreadable = (pr: MergedPr): boolean => {
+    if (pr.head !== null && statuses.unreadableShas?.has(pr.head)) return true;
+    if (statuses.error && (pr.head === null || !statuses.bySha.has(pr.head))) return true;
+    return false;
+  };
+
   const parsedByPr = new Map<number, ReturnType<typeof parseVerdictStatus>>();
-  for (const pr of forge.prs)
+  for (const pr of forge.prs) {
+    if (isUnreadable(pr)) continue;
     parsedByPr.set(
       pr.number,
       pr.head ? parseVerdictStatus(statuses.bySha.get(pr.head) ?? []) : null,
     );
+  }
 
   let firstStatusPr: MergedPr | null = null;
   if (!statuses.seenBeforeWindow) {
@@ -263,11 +278,18 @@ export const computeAuditFromStatuses = (
   const misses = emptyMisses();
   const exempt: number[] = [];
   const unknownPreStatus: number[] = [];
+  const unreadable: number[] = [];
   const covered = { total: 0, fresh: 0, carried: 0 };
   const kinds: Record<string, number> = {};
   const overrides = emptyOverrides();
+  let readableCount = 0;
 
   for (const pr of forge.prs.toSorted((a, b) => a.number - b.number)) {
+    if (isUnreadable(pr)) {
+      unreadable.push(pr.number);
+      continue;
+    }
+    readableCount += 1;
     const parsed = parsedByPr.get(pr.number) ?? null;
     if (!parsed) {
       if (statuses.seenBeforeWindow) misses.outside_workit.push(pr.number);
@@ -296,9 +318,10 @@ export const computeAuditFromStatuses = (
 
   const judged =
     covered.total + MISS_CLASSES.reduce((total, miss) => total + misses[miss].length, 0);
+  const denominator = statuses.error && readableCount === 0 ? "unknown" : "forge";
   return {
     source: "commit-statuses",
-    denominator: "forge",
+    denominator,
     ...(forge.truncated ? { truncated: true as const } : {}),
     ...(statuses.error ? { statusError: statuses.error } : {}),
     n: forge.prs.length,
@@ -308,6 +331,7 @@ export const computeAuditFromStatuses = (
     exempt,
     unknownPreLane: [],
     unknownPreStatus,
+    unreadable,
     kinds,
     overrides,
   };
@@ -320,15 +344,17 @@ const prList = (numbers: readonly number[]): string =>
 export const formatAuditLines = (data: AuditReport): string[] => {
   const { audit } = data;
   const rate = audit.rate === null ? "-" : `${(audit.rate * 100).toFixed(1)}%`;
-  const judged =
-    audit.n - audit.exempt.length - audit.unknownPreLane.length - audit.unknownPreStatus.length;
   const { covered } = audit;
+  const judged =
+    covered.total + MISS_CLASSES.reduce((sum, miss) => sum + audit.misses[miss].length, 0);
   const head =
     audit.denominator === "forge"
       ? `${rate} carry a non-author verdict the gate accepted at the merged head (${covered.total}/${judged} judged; n ${audit.n} merged on the forge${audit.truncated ? ", list cut at the page cap" : ""})`
       : audit.source === "ledger"
         ? `ledger-only rate ${rate} (${covered.total}/${judged} judged over n ${audit.n} pr.merged rows); denominator unknown: the forge could not be read (${audit.forgeError})`
-        : `denominator unknown: the forge could not be read (${audit.forgeError})`;
+        : audit.forgeError
+          ? `denominator unknown: the forge could not be read (${audit.forgeError})`
+          : `denominator unknown: commit statuses could not be read (${audit.statusError}; n ${audit.n} merged on the forge)`;
   const kinds = Object.entries(audit.kinds).map(([kind, n]) => `${kind} ${n}`);
   return [
     `verdict audit: ${covered.total}/${judged} merged PRs covered`,
@@ -343,6 +369,9 @@ export const formatAuditLines = (data: AuditReport): string[] => {
     `  unknown_pre_lane ${audit.unknownPreLane.length}${prList(audit.unknownPreLane)}`,
     ...(audit.source === "commit-statuses" || audit.unknownPreStatus.length > 0
       ? [`  unknown_pre_status ${audit.unknownPreStatus.length}${prList(audit.unknownPreStatus)}`]
+      : []),
+    ...(audit.unreadable.length > 0
+      ? [`  unreadable ${audit.unreadable.length}${prList(audit.unreadable)}`]
       : []),
     `verdict kinds: ${kinds.join(", ") || "-"}`,
     `overrides: ${Object.entries(audit.overrides)

@@ -31,8 +31,8 @@ const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 7;
 /** Bound on reaching the forge for the merged-PR list. */
 const FORGE_BUDGET_MS = 30_000;
-/** Bound on reading commit statuses across all merged PRs in the window. */
-const AUDIT_STATUS_BUDGET_MS = 120_000;
+/** Bound on reading commit statuses across all merged PRs in the window (5 min for busy 200+ PR weeks). */
+const AUDIT_STATUS_BUDGET_MS = 300_000;
 /** Lookback window (days) when checking whether `workit/verdict` existed before the window. */
 const PRE_STATUS_LOOKBACK_DAYS = 30;
 /** Cap on pre-window merged PR heads checked to detect prior `workit/verdict` statuses. */
@@ -41,6 +41,12 @@ const PRE_STATUS_LOOKBACK_PRS = 5;
 const mergedOrder = (a: MergedPr, b: MergedPr): number => {
   const diff = Date.parse(a.mergedAt) - Date.parse(b.mergedAt);
   return Number.isNaN(diff) || diff === 0 ? a.number - b.number : diff;
+};
+
+const allHeads = (prs: readonly MergedPr[]): Set<string> => {
+  const set = new Set<string>();
+  for (const pr of prs) if (pr.head) set.add(pr.head);
+  return set;
 };
 
 /** How `stats --audit` reads merged PRs and commit statuses; tests swap them for fakes. */
@@ -68,31 +74,51 @@ export const statsDeps = {
       now: forgeDeps.now,
       deadline: forgeDeps.now() + AUDIT_STATUS_BUDGET_MS,
     });
-    if (!resolved.ok) return { bySha: new Map(), error: resolved.error };
-    const { forge } = resolved.data;
-    if (!forge.commitStatuses)
+    if (!resolved.ok) {
+      const unreadableShas = allHeads(prs);
       return {
         bySha: new Map(),
+        ...(unreadableShas.size > 0 ? { unreadableShas } : {}),
+        error: resolved.error,
+      };
+    }
+    const { forge } = resolved.data;
+    if (!forge.commitStatuses) {
+      const unreadableShas = allHeads(prs);
+      return {
+        bySha: new Map(),
+        ...(unreadableShas.size > 0 ? { unreadableShas } : {}),
         error: `${forge.kind} does not expose commit statuses for workit/verdict`,
       };
+    }
     const bySha = new Map<string, readonly CommitStatus[]>();
+    const unreadableShas = new Set<string>();
     let error: string | undefined;
+    let aborted = false;
     for (const pr of prs) {
-      if (!pr.head || bySha.has(pr.head)) continue;
+      if (!pr.head || bySha.has(pr.head) || unreadableShas.has(pr.head)) continue;
+      if (aborted) {
+        unreadableShas.add(pr.head);
+        continue;
+      }
       const res = forge.commitStatuses(pr.head);
       if (res.ok) {
         bySha.set(pr.head, res.data);
       } else {
+        unreadableShas.add(pr.head);
         error ??= res.error;
-        if (res.code === "blocked" || res.code === "unavailable") break;
+        if (res.code === "blocked" || res.code === "unavailable") aborted = true;
       }
     }
     let seenBeforeWindow = false;
-    if (!error && prs.length > 0) {
-      const earliest = prs.toSorted(mergedOrder)[0];
+    if (!aborted && prs.length > 0) {
+      const earliestReadable = prs
+        .toSorted(mergedOrder)
+        .find((pr) => pr.head === null || bySha.has(pr.head));
       const earliestHasStatus =
-        earliest.head !== null && parseVerdictStatus(bySha.get(earliest.head) ?? []) !== null;
-      if (!earliestHasStatus) {
+        earliestReadable?.head != null &&
+        parseVerdictStatus(bySha.get(earliestReadable.head) ?? []) !== null;
+      if (earliestReadable && !earliestHasStatus) {
         const before = forge.mergedPrs(
           new Date(window.sinceMs - PRE_STATUS_LOOKBACK_DAYS * DAY_MS).toISOString(),
           new Date(window.sinceMs).toISOString(),
@@ -123,6 +149,7 @@ export const statsDeps = {
     }
     return {
       bySha,
+      ...(unreadableShas.size > 0 ? { unreadableShas } : {}),
       ...(seenBeforeWindow ? { seenBeforeWindow: true } : {}),
       ...(error ? { error } : {}),
     };

@@ -896,8 +896,9 @@ jobs:
               printf '```text\n'
               cat "$tmp_out"
               printf '```\n'
-            elif [[ -s "$tmp_err" ]]; then
-              printf '```text\n'
+            fi
+            if [[ -s "$tmp_err" ]]; then
+              printf '\n### Warnings / stderr\n\n```text\n'
               cat "$tmp_err"
               printf '```\n'
             fi
