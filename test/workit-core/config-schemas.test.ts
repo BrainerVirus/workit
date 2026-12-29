@@ -311,20 +311,21 @@ describe("delegation config (#1141)", () => {
     ).toEqual(["delegation.extra"]);
   });
 
-  test("Given missing, valid or invalid delegation config, When delegationMaxDepth reads it, Then only maxDepth 2 returns 2 and everything else defaults to 1", () => {
+  test("Given missing, valid or invalid delegation config, When delegationMaxDepth reads it, Then only maxDepth 1 opts out and everything else defaults to 2", () => {
     const home = useConfigHome("workit-delegation-depth-");
     try {
       const file = path.join(home.configDir, "config.json");
+      expect(delegationMaxDepth()).toBe(2);
+      writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 1 } }));
       expect(delegationMaxDepth()).toBe(1);
+      expect(readConfig().delegation).toEqual({ maxDepth: 1 });
       writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 2 } }));
       expect(delegationMaxDepth()).toBe(2);
       expect(readConfig().delegation).toEqual({ maxDepth: 2 });
-      writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 1 } }));
-      expect(delegationMaxDepth()).toBe(1);
       writeFileSync(file, JSON.stringify({ delegation: { maxDepth: 3 } }));
-      expect(delegationMaxDepth()).toBe(1);
+      expect(delegationMaxDepth()).toBe(2);
       writeFileSync(file, "not json");
-      expect(delegationMaxDepth()).toBe(1);
+      expect(delegationMaxDepth()).toBe(2);
     } finally {
       home.restore();
     }

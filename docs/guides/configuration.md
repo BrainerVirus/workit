@@ -206,7 +206,7 @@ session: `auto`, the default, `ask` or `off`, or an object with a `default` and 
 `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask
 for; only `workit requests` shows it; off because it sends and stores what you type, and is on trial), `requestsModels` (that small model by provider id, for
-a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `1`: opt-in depth-2 read-only helper delegation on OpenCode; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: depth-2 read-only helper delegation on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`
@@ -490,19 +490,19 @@ value reads as the default.
 { "name": "work", "glob": "/home/you/work/**", "delegation": "lead-orchestrates" }
 ```
 
-In `~/.config/workit/config.json`, `delegation.maxDepth` (`1`, the default, or
-`2`) controls nested subagent delegation on OpenCode. Unset or `1`, only direct
-children of the lead may be launched (`delegation_lineage_denied` refuses any
-nested spawn). With `"delegation": { "maxDepth": 2 }`, a depth-1 worker may
-spawn a read-only `explore` helper inside its own worktree and scope (no new
-worktree or worker identity; worker orders are placed on the child's first
-line), while write-capable agents, judges (`workit-verifier`,
+In `~/.config/workit/config.json`, `delegation.maxDepth` (`2`, the default, or
+`1`) controls nested subagent delegation on OpenCode. By default (unset or `2`),
+a depth-1 worker may spawn a read-only `explore` helper inside its own worktree
+and scope (no new worktree or worker identity; worker orders are placed on the
+child's first line), while write-capable agents, judges (`workit-verifier`,
 `workit-reviewer`, `workit-decider`) and any depth-3 spawn are refused. The
 entire `<lead>:<child>:<grandchild>` lineage counts as the author for verdicts,
-so none of them can record a non-author `verified` verdict on the work.
+so none of them can record a non-author `verified` verdict on the work. Set
+`"delegation": { "maxDepth": 1 }` to opt out so only direct children of the
+lead may be launched (`delegation_lineage_denied` refuses any nested spawn).
 
 ```json
-{ "delegation": { "maxDepth": 2 } }
+{ "delegation": { "maxDepth": 1 } }
 ```
 
 ### Fanout worktree dependencies

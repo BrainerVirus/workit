@@ -1,11 +1,17 @@
-// Opt-in (`WORKIT_NATIVE_WASM=1`) discovery, process-cached instantiation, and
-// fallback telemetry for `wk-wasm` (#1254 Slice 12). Kept separate from
-// `wk-wasm.ts` so `wk-wasm.ts` stays importable directly under Node 24 native
-// TypeScript execution without extensionless relative `.ts` imports.
+// Default-on (opt-out via `WORKIT_NATIVE_WASM=0` or `WORKIT_NATIVE=0`)
+// discovery, process-cached instantiation, and fallback telemetry for `wk-wasm`
+// (#1254 Slice 12). Kept separate from `wk-wasm.ts` so `wk-wasm.ts` stays
+// importable directly under Node 24 native TypeScript execution without
+// extensionless relative `.ts` imports.
 import { statSync } from "node:fs";
 import path from "node:path";
 import { installRoot } from "./cli-locate";
-import { recordNativeFallback } from "./native-bin";
+import {
+  NATIVE_ENV,
+  parseNativeToggle,
+  recordNativeFallback,
+  type NativeToggleState,
+} from "./native-bin";
 import { loadWkWasmFromFile, type WasmJudgeResult, type WkWasm } from "./wk-wasm";
 
 export type { WasmJudgeResult, WkWasm };
@@ -35,9 +41,13 @@ export interface OptInWkWasmOptions extends ResolveWasmOptions {
   hostLabel?: string;
 }
 
-/** Returns true when opt-in WebAssembly judging (`WORKIT_NATIVE_WASM=1`) is enabled. */
+/** Returns the effective toggle state for WebAssembly judging (`WORKIT_NATIVE_WASM` / `WORKIT_NATIVE`). */
+export const nativeWasmToggle = (env: NodeJS.ProcessEnv = process.env): NativeToggleState =>
+  parseNativeToggle(env[NATIVE_WASM_ENV], env[NATIVE_ENV]);
+
+/** Returns true when WebAssembly judging is enabled (default-on; opt out with `=0`/`false`/`off`). */
 export const isNativeWasmEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
-  env[NATIVE_WASM_ENV] === "1";
+  nativeWasmToggle(env).enabled;
 
 const isRegularFile = (file: string): boolean => {
   try {
@@ -107,6 +117,7 @@ const optInCache = new Map<string, CachedWasmEntry>();
 const wasmCacheKey = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
+  explicitMode: NativeToggleState["explicit"],
   options: OptInWkWasmOptions,
 ): string => {
   const ownedRoot = (() => {
@@ -119,6 +130,7 @@ const wasmCacheKey = (
   return [
     options.hostLabel ?? "opencode_wasm",
     platform,
+    explicitMode,
     env[NATIVE_WASM_PATH_ENV]?.trim() ?? "",
     env.WORKIT_PLUGIN_ROOT?.trim() ?? "",
     ownedRoot,
@@ -142,17 +154,21 @@ export function resetWkWasmCache(): void {
 }
 
 /**
- * Returns a process-cached `WkWasm` instance when `WORKIT_NATIVE_WASM=1` is set.
- * Does zero filesystem I/O when opt-in is off. Records fallback telemetry once
- * per configuration if the artifact is missing or fails to compile/instantiate.
+ * Returns a process-cached `WkWasm` instance when WebAssembly judging is enabled
+ * (default-on; opt out via `WORKIT_NATIVE_WASM=0` or `WORKIT_NATIVE=0`).
+ * Does zero filesystem I/O when opted out. When the artifact is absent under
+ * default-on, falls back silently to TS; an explicitly forced flag, an explicit
+ * missing `WORKIT_WASM_PATH`, or a corrupt/unloadable artifact records fallback
+ * telemetry once per configuration.
  */
 export function getOptInWkWasm(options: OptInWkWasmOptions = {}): WkWasm | null {
   const env = options.env ?? process.env;
-  if (!isNativeWasmEnabled(env)) return null;
+  const toggle = nativeWasmToggle(env);
+  if (!toggle.enabled) return null;
 
   const platform = options.platform ?? process.platform;
   const useCache = !options.exists;
-  const key = useCache ? wasmCacheKey(env, platform, options) : "";
+  const key = useCache ? wasmCacheKey(env, platform, toggle.explicit, options) : "";
   if (useCache) {
     const cached = optInCache.get(key);
     if (cached) return cached.ok ? cached.wasm : null;
@@ -162,10 +178,12 @@ export function getOptInWkWasm(options: OptInWkWasmOptions = {}): WkWasm | null 
   const resolved = resolveWkWasmPath(options);
   if (!resolved) {
     const explicit = env[NATIVE_WASM_PATH_ENV]?.trim();
-    const cause = explicit
-      ? `${NATIVE_WASM_PATH_ENV} points to missing artifact ${explicit}`
-      : "wk_wasm.wasm artifact not found";
-    recordNativeFallback(hostLabel, cause, env);
+    if (toggle.explicit === "on" || Boolean(explicit)) {
+      const cause = explicit
+        ? `${NATIVE_WASM_PATH_ENV} points to missing artifact ${explicit}`
+        : "wk_wasm.wasm artifact not found";
+      recordNativeFallback(hostLabel, cause, env);
+    }
     if (useCache) optInCache.set(key, { ok: false });
     return null;
   }

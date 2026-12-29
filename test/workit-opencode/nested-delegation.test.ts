@@ -1,6 +1,6 @@
-// Issue #1141: opt-in nested delegation (delegation.maxDepth: 2) on OpenCode,
-// conditional worker-order rule, depth-2 read-only confinement, depth-3 refusal
-// ("solve it yourself"), and <lead>:<worker>:<helper> shell/verdict lineage.
+// Issue #1141: default-on nested delegation (delegation.maxDepth: 2, opt-out 1)
+// on OpenCode, conditional worker-order rule, depth-2 read-only confinement,
+// depth-3 refusal ("solve it yourself"), and <lead>:<worker>:<helper> shell/verdict lineage.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -142,12 +142,17 @@ const setupLifecycle = () => {
 };
 
 describe("workerOrders conditional nested rule (#1141)", () => {
-  test("Given delegation.maxDepth unset or 1, When workerOrders runs, Then it omits the nested rule; When maxDepth is 2, Then it appends the one-line spawner rule", () => {
+  test("Given delegation.maxDepth unset or 2, When workerOrders runs, Then it appends the one-line spawner rule; When maxDepth is 1 (opt-out), Then it omits the nested rule", () => {
     const home = useConfigHome("workit-orders-depth-");
     try {
-      expect(workerOrders(null)).toBe(WORKER_ORDERS);
+      const defaultDepth = workerOrders("/tmp/wt-default");
+      expect(defaultDepth).toContain(NESTED_DELEGATION_ORDER);
+      expect(defaultDepth).toContain("/tmp/wt-default");
+      expect(defaultDepth.split("\n")[0]).toBe(WORKER_ORDERS.split("\n")[0]);
+
       writeDelegationConfig(home.configDir, 1);
       expect(workerOrders(null)).toBe(WORKER_ORDERS);
+
       writeDelegationConfig(home.configDir, 2);
       const depth2 = workerOrders("/tmp/wt-a");
       expect(depth2).toContain(NESTED_DELEGATION_ORDER);
@@ -162,34 +167,32 @@ describe("workerOrders conditional nested rule (#1141)", () => {
 });
 
 describe("OpenCode nested delegation lifecycle (#1141)", () => {
-  test("Given delegation.maxDepth unset or 1, When a depth-1 worker tries to launch explore, Then delegation_lineage_denied refuses it unchanged", async () => {
-    const home = useConfigHome("workit-nested-default-");
+  test("Given delegation.maxDepth 1 (opt-out), When a depth-1 worker tries to launch explore, Then delegation_lineage_denied refuses it unchanged", async () => {
+    const home = useConfigHome("workit-nested-optout-");
     const env = setupLifecycle();
     try {
-      for (const maxDepth of [undefined, 1 as const]) {
-        writeDelegationConfig(home.configDir, maxDepth);
-        await expect(
-          env.lifecycle.executeBefore({
-            tool: "subagent",
-            sessionID: "ses_worker",
-            id: `call_d1_${maxDepth ?? "unset"}`,
-            input: { agent: "explore", description: "read parser", prompt: "Find AST nodes." },
-          }),
-        ).rejects.toThrow(
-          /delegation_lineage_denied: .*this session is itself a subagent.*#1141.*your own read, grep and glob tools/,
-        );
-      }
+      writeDelegationConfig(home.configDir, 1);
+      await expect(
+        env.lifecycle.executeBefore({
+          tool: "subagent",
+          sessionID: "ses_worker",
+          id: "call_d1_optout",
+          input: { agent: "explore", description: "read parser", prompt: "Find AST nodes." },
+        }),
+      ).rejects.toThrow(
+        /delegation_lineage_denied: .*this session is itself a subagent.*#1141.*your own read, grep and glob tools/,
+      );
     } finally {
       env.cleanup();
       home.restore();
     }
   });
 
-  test("Given delegation.maxDepth 2, When a depth-1 worker launches a read-only explore helper, Then it succeeds with worker orders on line 1, inherits parent worktree/scope, and creates no new worker row", async () => {
+  test("Given delegation.maxDepth unset (default 2), When a depth-1 worker launches a read-only explore helper, Then it succeeds with worker orders on line 1, inherits parent worktree/scope, and creates no new worker row", async () => {
     const home = useConfigHome("workit-nested-d2-ok-");
     const env = setupLifecycle();
     try {
-      writeDelegationConfig(home.configDir, 2);
+      writeDelegationConfig(home.configDir, undefined);
       await env.bindWorker();
       const beforeCount = env.store.readTask(env.taskId);
       expect(beforeCount.ok).toBe(true);

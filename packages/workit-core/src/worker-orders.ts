@@ -15,14 +15,15 @@ export const WORKER_ORDERS = [
   "  - Before you end with the REPORT, wait for or stop every background command you started.",
 ].join("\n");
 
-/** Added only when opt-in nested delegation (`delegation.maxDepth === 2`) is enabled (#1141). */
+/** Added when nested delegation (`delegation.maxDepth === 2`, the default; opt out with `1`) is enabled (#1141). */
 export const NESTED_DELEGATION_ORDER =
   "  - When spawning a read-only helper child, pass WORKER ORDERS as its first line and keep it inside your worktree and scope (no depth-3 spawns).";
 
 /**
  * The orders with `<worktree>` replaced by the slice's absolute worktree path,
- * when made, plus the nested-delegation line only when `maxDepth >= 2`
- * (defaults to `delegationMaxDepth()` so default sessions pay zero extra tokens).
+ * when made, plus the nested-delegation line when `maxDepth >= 2`
+ * (defaults to `delegationMaxDepth()`, which defaults to `2`; pass `{ maxDepth: 1 }`
+ * for depth-2 helpers or hosts without Workit depth-2 nesting enforcement).
  */
 export const workerOrders = (
   worktree: string | null,

@@ -1,6 +1,6 @@
-// #1254 Slice 12: opt-in `WORKIT_NATIVE_WASM=1` wiring in OpenCode's shell
-// permission hook (`v2/permissions.ts`) and `wk-wasm.ts` artifact discovery /
-// fallback telemetry.
+// #1254 Slice 12: default-on (opt-out via `WORKIT_NATIVE_WASM=0` / `WORKIT_NATIVE=0`)
+// `wk-wasm` wiring in OpenCode's shell permission hook (`v2/permissions.ts`) and
+// `wk-wasm-optin.ts` artifact discovery / fallback telemetry.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -13,11 +13,12 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readNativeFallbacks } from "@/packages/workit-core/src/core/native-bin";
+import { NATIVE_ENV, readNativeFallbacks } from "@/packages/workit-core/src/core/native-bin";
 import {
   NATIVE_WASM_ENV,
   NATIVE_WASM_PATH_ENV,
   getOptInWkWasm,
+  isNativeWasmEnabled,
   resetWkWasmCache,
   resolveWkWasmPath,
 } from "@/packages/workit-core/src/core/wk-wasm-optin";
@@ -39,6 +40,7 @@ const KEYS = [
   "PATH",
   "WORKIT_STATE_DIR",
   "WORKIT_CONFIG_DIR",
+  NATIVE_ENV,
   NATIVE_WASM_ENV,
   NATIVE_WASM_PATH_ENV,
   "WORKIT_PLUGIN_ROOT",
@@ -56,6 +58,7 @@ beforeEach(() => {
   process.env.PATH = `${binDir}${path.delimiter}${saved.PATH ?? ""}`;
   process.env.WORKIT_STATE_DIR = freshStateDir();
   process.env.WORKIT_CONFIG_DIR = configDir;
+  delete process.env[NATIVE_ENV];
   delete process.env[NATIVE_WASM_ENV];
   delete process.env[NATIVE_WASM_PATH_ENV];
   delete process.env.WORKIT_PLUGIN_ROOT;
@@ -133,23 +136,44 @@ test("Given resolveWkWasmPath, When env/bundled/checkout candidates exist, Then 
   });
 });
 
-test("Given WORKIT_NATIVE_WASM is unset, When getOptInWkWasm runs, Then it does zero I/O and returns null", () => {
-  let probed = 0;
-  const result = getOptInWkWasm({
-    env: {},
-    exists: () => {
-      probed += 1;
-      return true;
-    },
+test("Given WORKIT_NATIVE_WASM or WORKIT_NATIVE is opted out, When getOptInWkWasm runs, Then it does zero I/O and returns null; default unset is enabled and falls back silently when absent", () => {
+  expect(isNativeWasmEnabled({})).toBe(true);
+  expect(isNativeWasmEnabled({ [NATIVE_WASM_ENV]: "1" })).toBe(true);
+  expect(isNativeWasmEnabled({ [NATIVE_WASM_ENV]: "true" })).toBe(true);
+  expect(isNativeWasmEnabled({ [NATIVE_WASM_ENV]: "on" })).toBe(true);
+
+  for (const env of [
+    { [NATIVE_WASM_ENV]: "0" },
+    { [NATIVE_WASM_ENV]: "false" },
+    { [NATIVE_WASM_ENV]: "off" },
+    { [NATIVE_ENV]: "0" },
+    { [NATIVE_ENV]: "false" },
+  ]) {
+    expect(isNativeWasmEnabled(env)).toBe(false);
+    let probed = 0;
+    const result = getOptInWkWasm({
+      env,
+      exists: () => {
+        probed += 1;
+        return true;
+      },
+    });
+    expect(result).toBeNull();
+    expect(probed).toBe(0);
+  }
+  expect(readNativeFallbacks(process.env, process.env.WORKIT_STATE_DIR)).toEqual([]);
+
+  // Default-on when no wasm artifact exists: silent fallback, zero fallback error files.
+  const silent = getOptInWkWasm({
+    env: { WORKIT_STATE_DIR: process.env.WORKIT_STATE_DIR },
+    exists: () => false,
   });
-  expect(result).toBeNull();
-  expect(probed).toBe(0);
+  expect(silent).toBeNull();
   expect(readNativeFallbacks(process.env, process.env.WORKIT_STATE_DIR)).toEqual([]);
 });
 
-test("Given WORKIT_NATIVE_WASM=1 with a missing or corrupt artifact, When OpenCode evaluates a permission, Then fallback telemetry is recorded and JS judgment still runs", () => {
+test("Given default-on or WORKIT_NATIVE_WASM=1 with an explicit missing or corrupt artifact, When OpenCode evaluates a permission, Then fallback telemetry is recorded and JS judgment still runs", () => {
   const missing = path.join(base, "does-not-exist.wasm");
-  process.env[NATIVE_WASM_ENV] = "1";
   process.env[NATIVE_WASM_PATH_ENV] = missing;
 
   const allowed = evaluate("workit pr merge --pr 7 --method squash", "ask");
@@ -174,10 +198,18 @@ test("Given WORKIT_NATIVE_WASM=1 with a missing or corrupt artifact, When OpenCo
   expect(corruptFallbacks).toHaveLength(1);
   expect(corruptFallbacks[0]?.host).toBe("opencode_wasm");
   expect(corruptFallbacks[0]?.failure).toContain("failed to load wk_wasm.wasm");
+
+  // Opting out skips even a corrupt artifact with zero fallback telemetry.
+  resetWkWasmCache();
+  process.env.WORKIT_STATE_DIR = freshStateDir();
+  process.env[NATIVE_WASM_ENV] = "0";
+  const optedOut = evaluate("workit setup --yes", "allow");
+  expect(optedOut.effect).toBe("ask");
+  expect(readNativeFallbacks(process.env, process.env.WORKIT_STATE_DIR)).toEqual([]);
 });
 
 test.skipIf(!hasWasm)(
-  "Given WORKIT_NATIVE_WASM=1 and the release wk_wasm.wasm, When OpenCode evaluates shell permissions, Then every allow/ask/deny decision matches the JS path with zero fallbacks",
+  "Given default-on and the release wk_wasm.wasm, When OpenCode evaluates shell permissions, Then every allow/ask/deny decision matches the opted-out JS path with zero fallbacks",
   () => {
     const cases: Array<[string, "ask" | "allow"]> = [
       ["workit pr merge --pr 7 --method squash", "ask"],
@@ -199,11 +231,11 @@ test.skipIf(!hasWasm)(
     ];
 
     for (const [command, effect] of cases) {
-      delete process.env[NATIVE_WASM_ENV];
+      process.env[NATIVE_WASM_ENV] = "0";
       delete process.env[NATIVE_WASM_PATH_ENV];
       const jsResult = evaluate(command, effect);
 
-      process.env[NATIVE_WASM_ENV] = "1";
+      delete process.env[NATIVE_WASM_ENV];
       process.env[NATIVE_WASM_PATH_ENV] = releaseWasm;
       const wasmResult = evaluate(command, effect);
 

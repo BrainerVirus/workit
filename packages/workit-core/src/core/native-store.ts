@@ -1,13 +1,17 @@
-// Opt-in (`WORKIT_NATIVE_STORE=1`) CLI bridge to `workit-native store ... --json`
-// (#1253, #1254; docs/specs/store.md). Keeps all store spawning, env forwarding,
-// and JSON parsing in one typed module without adding hook bundle weight.
+// Default-on (opt-out via `WORKIT_NATIVE_STORE=0` or `WORKIT_NATIVE=0`) CLI
+// bridge to `workit-native store ... --json` (#1253, #1254; docs/specs/store.md).
+// Keeps all store spawning, env forwarding, and JSON parsing in one typed module
+// without adding hook bundle weight.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 import {
   NATIVE_BIN_ENV,
+  NATIVE_ENV,
   nativePlatformPackage,
+  parseNativeToggle,
   resolveNativeBinary,
   type NativeBinarySource,
+  type NativeToggleState,
   type ResolveNativeOptions,
   type ResolvedNativeBinary,
 } from "./native-bin";
@@ -19,9 +23,13 @@ export const NATIVE_STORE_MISSING_EXIT = 3;
 
 const STORE_COMMAND_TIMEOUT_MS = 5000;
 
-/** Returns true when opt-in central native store access is enabled. */
+/** Returns the effective toggle state for central native store access (`WORKIT_NATIVE_STORE` / `WORKIT_NATIVE`). */
+export const nativeStoreToggle = (env: NodeJS.ProcessEnv = process.env): NativeToggleState =>
+  parseNativeToggle(env[NATIVE_STORE_ENV], env[NATIVE_ENV]);
+
+/** Returns true when central native store access is enabled (default-on; opt out with `=0`/`false`/`off`). */
 export const isNativeStoreEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
-  env[NATIVE_STORE_ENV] === "1";
+  nativeStoreToggle(env).enabled;
 
 /**
  * Central per-user store directory: `$WORKIT_STORE_DIR`, else `<dataDir>/store`.
