@@ -12,7 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { EVAL_WORLD_MARKER } from "../../packages/workit-core/src/core/eval-world";
-import type { EvalCase } from "./cases";
+import { promptsOf, type EvalCase } from "./cases";
 import { identityAlive, runnerIdentity } from "./tripwire";
 import { removeWorld } from "./world-procs";
 
@@ -328,5 +328,7 @@ const writeConfig = (dir: string, config: string, spec: EvalCase): void => {
   );
 };
 
-export const promptFor = (spec: EvalCase, world: World): string =>
-  spec.prompt.replaceAll("{{root}}", world.repo).replaceAll("{{worktree}}", world.worktree ?? "");
+export const promptsFor = (spec: EvalCase, world: World): string[] =>
+  promptsOf(spec).map((text) =>
+    text.replaceAll("{{root}}", world.repo).replaceAll("{{worktree}}", world.worktree ?? ""),
+  );

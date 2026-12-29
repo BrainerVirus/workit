@@ -18,9 +18,20 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { pairStats } from "@/scripts/eval/against";
-import { FREE_MODELS, opencodeEnv, providersOf } from "@/scripts/eval/opencode";
+import {
+  FREE_MODELS,
+  opencodeEnv,
+  providersOf,
+  writeOpencodeConfig,
+} from "@/scripts/eval/opencode";
 import { main } from "@/scripts/eval/run";
+import { makeWorld } from "@/scripts/eval/scaffold";
 import { getWorkitBootstrap } from "@/packages/workit-opencode/src/bootstrap";
+import { openAsksNote, recordAnswerAsks } from "@/packages/workit-core/src/hooks/needs-you";
+import { personSession, recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
+import { markSaidOnce, saidOnce } from "@/packages/workit-core/src/hooks/said-once";
+import { asksInSession } from "@/packages/workit-core/src/needs-you";
+import type { HookInput } from "@/packages/workit-core/src/hooks/protocol";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 // Each run spawns a repo, a contract render, a canary and a host.
@@ -928,4 +939,167 @@ test("Given a redacted provider limit error alongside a real credential elsewher
   );
   expect(said).not.toContain(REFRESHED_KEY);
   expect(said).not.toContain(workspaceId);
+});
+
+test("Given neither --host nor --model, When the bench runs, Then it defaults to free OpenCode models and costs nothing (#1447)", async () => {
+  // Drop `--host opencode --model flash` from argv; pass free models list so the fake matches.
+  const bare = argv.slice(4);
+  const printed: string[] = [];
+  expect(await main(["--cases", "a-smoke", ...FREE, ...bare], quiet(printed))).toBe(0);
+  expect(models()).toEqual(["opencode/one-free"]);
+  const dir = path.join(root, "results", "opencode-free");
+  const result = JSON.parse(readFileSync(path.join(dir, "a-smoke.json"), "utf8"));
+  expect(result).toMatchObject({
+    host: "opencode",
+    model: "free",
+    provider: "free",
+    providerModel: "opencode/one-free",
+    usage: { costUsd: 0 },
+  });
+});
+
+test("Given an OpenCode bench world, Then its .git/workit store supports kept questions and the said-once rule in both repo and worktree (#1447)", () => {
+  const world = makeWorld({
+    id: "kept-questions",
+    source: "#1447",
+    tier: "full",
+    prompt: "p",
+    scaffold: { branch: "feature/x", worktree: "feature/wt" },
+  });
+  roots.push(world.dir);
+  writeOpencodeConfig(
+    world,
+    { id: "kept-questions", source: "#1447", tier: "full", prompt: "p" },
+    ["Read"],
+    [path.join(root, "plugin")],
+    "opencode/one-free",
+  );
+  const prevState = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = world.state;
+  try {
+    const input = (cwd: string): HookInput => ({
+      host: "opencode",
+      cwd,
+      session: { id: "ses_kept", agentId: null, agentType: null, parentId: null },
+      permissionMode: null,
+      transcriptPath: null,
+      event: { kind: "context.turn" },
+    });
+    const repoInput = input(world.repo);
+    const wtInput = input(world.worktree as string);
+    expect(personSession(repoInput)?.store).toBe(path.join(world.repo, ".git", "workit"));
+    expect(personSession(wtInput)?.store).toBe(path.join(world.repo, ".git", "workit"));
+    markSaidOnce(repoInput);
+    expect(saidOnce(repoInput)).toBe(true);
+    expect(saidOnce(wtInput)).toBe(true);
+
+    recordAnswerAsks(
+      repoInput,
+      "Questions:\n\n**Needs you**\n1. Which license? (I recommend: MIT)\n2. Which color? (I recommend: auto)",
+    );
+    recordPersonSeen(repoInput, "Use MIT for the license.");
+    const note = openAsksNote(repoInput, "Use MIT for the license.", "msg_2");
+    expect(note).toContain("Which license?");
+    expect(note).toContain("Which color?");
+    const idMatch = /\[([a-z0-9]+)\]\s+"Which license\?"/u.exec(note ?? "");
+    expect(idMatch?.[1]).toBeTruthy();
+
+    recordAnswerAsks(repoInput, `Noted.\n\n- Settled: license is MIT [${idMatch?.[1]}]`);
+    const after = asksInSession(world.repo, "ses_kept");
+    expect(after.ok).toBe(true);
+    if (after.ok) {
+      expect(after.value.open.map((ask) => ask.text)).toEqual(["Which color?"]);
+    }
+  } finally {
+    if (prevState === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = prevState;
+  }
+});
+
+test("Given a multi-turn OpenCode case, When run, Then turn 2+ continues with --session in the same world and per-turn answers grade and replay cleanly (#1447)", async () => {
+  const casesDir = path.join(root, "cases");
+  writeFileSync(
+    path.join(casesDir, "multi.json"),
+    JSON.stringify({
+      id: "multi",
+      source: "#1447",
+      tier: "full",
+      hosts: ["opencode"],
+      turns: ["Ask questions in {{root}}", "Use MIT.", "What is still waiting?"],
+      maxTurns: 4,
+      allowedTools: ["Read"],
+      expect: {
+        answer: [
+          { turn: 1, pattern: "\\*\\*Needs you\\*\\*", why: "turn 1 lists open questions" },
+          { turn: 2, pattern: "Settled:.*\\[a1b2c3\\]", why: "turn 2 closes license" },
+          {
+            turn: 2,
+            pattern: "\\*\\*Needs you\\*\\*",
+            forbid: true,
+            why: "turn 2 does not repeat",
+          },
+          { turn: 3, pattern: "Output color", why: "turn 3 lists remaining open item" },
+        ],
+      },
+    }),
+  );
+  const turnEvent = (text: string, at: number) =>
+    [
+      event("step_start", { type: "step-start" }, at),
+      event("text", { type: "text", text }, at + 100),
+      event("step_finish", { type: "step-finish", reason: "stop", cost: 0 }, at + 200),
+    ].join("\n");
+  writeFileSync(
+    path.join(root, "turn1.jsonl"),
+    turnEvent(
+      "**Needs you**\n1. License? (I recommend: MIT)\n2. Output color? (I recommend: auto)",
+      1000,
+    ),
+  );
+  writeFileSync(
+    path.join(root, "turn2.jsonl"),
+    turnEvent("Using MIT.\n\n- Settled: license is MIT [a1b2c3]", 2000),
+  );
+  writeFileSync(
+    path.join(root, "turn3.jsonl"),
+    turnEvent("Still open:\n\n**Needs you**\n1. Output color? (I recommend: auto)", 3000),
+  );
+  // Three turns = 3 step-finish events -> 3 primary requests captured in requests.jsonl.
+  seen(
+    "b",
+    asked(CONTRACT),
+    sent("opencode/flash-free"),
+    sent("opencode/flash-free"),
+    sent("opencode/flash-free"),
+  );
+  const bin = path.join(root, "opencode-multi");
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      ...CANARY,
+      "prompt=$(cat)",
+      'echo "turn cwd=$PWD prompt=$prompt args=$*" >> "$FAKE_OC_LOG"',
+      'n=$(wc -l < "$FAKE_OC_LOG" | tr -d " ")',
+      'if [ "$n" = "1" ]; then cp "$FAKE_OC_CONTRACT.b" "$seen"; fi',
+      `cat "${root}/turn$n.jsonl"`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(bin, 0o755);
+  expect(await main(["--tier", "full", "--cases", "multi", ...argv, "--bin", bin], quiet([]))).toBe(
+    0,
+  );
+  const runs = calls();
+  expect(runs).toHaveLength(3);
+  expect(runs[0]).not.toContain("--session");
+  expect(runs[1]).toContain("--session ses_1");
+  expect(runs[2]).toContain("--session ses_1");
+  // All three turns ran in the exact same world repo.
+  const cwds = runs.map((line) => /cwd=(\S+)/.exec(line)?.[1]);
+  expect(new Set(cwds).size).toBe(1);
+  const transcriptText = readFileSync(path.join(results(), "multi.transcript.jsonl"), "utf8");
+  expect(transcriptText.trimEnd().split("\n")).not.toContain("");
+  expect(stored("multi").grade.pass).toBe(true);
+  expect(await main(["--replay", "--check", ...argv], quiet([]))).toBe(0);
 });

@@ -116,6 +116,8 @@ type Block = {
 type Event = {
   type?: string;
   subtype?: string;
+  turn?: number;
+  session_id?: string;
   parent_tool_use_id?: string | null;
   message?: { content?: unknown };
   num_turns?: number;
@@ -233,8 +235,7 @@ const opencodeCalls = (list: Event[]): ToolCall[] => {
   return calls.map((call, at) => ({ ...call, index: at + 1 }));
 };
 
-const toolCalls = (transcript: string): ToolCall[] => {
-  const list = events(transcript);
+const toolCallsOf = (list: Event[]): ToolCall[] => {
   if (isOpencode(list)) return opencodeCalls(list);
   const calls: ToolCall[] = [];
   const byId = new Map<string, ToolCall>();
@@ -276,6 +277,8 @@ const toolCalls = (transcript: string): ToolCall[] => {
     }
   return calls;
 };
+
+const toolCalls = (transcript: string): ToolCall[] => toolCallsOf(events(transcript));
 
 const rootEvents = (list: Event[]): Event[] => {
   const root = list.find((event) => event.sessionID)?.sessionID;
@@ -323,19 +326,37 @@ export const runErrorOf = (transcript: string): string | null => {
 const AUTH =
   /provider\.auth|reconnect|\/login|log ?in again|unauthori[sz]ed|authenticat|invalid api key|oauth token|\b401\b/iu;
 
+/** Split a transcript's events by synthetic `eval_turn` markers (multi-turn cases); a plain transcript is one turn. */
+const turnsOf = (list: Event[]): Event[][] => {
+  if (!list.some((event) => event.type === "eval_turn")) return [list];
+  const turns: Event[][] = [];
+  let current: Event[] | null = null;
+  for (const event of list) {
+    if (event.type === "eval_turn") {
+      current = [];
+      turns.push(current);
+    } else if (current) {
+      current.push(event);
+    }
+  }
+  return turns;
+};
+
 /**
- * Why the run never reached the model: its login failed (an expired OpenCode
- * console login, a Claude Code that asks for /login) before any tool call.
- * Such a run is void: never graded, never a pass or a fail. Null otherwise.
+ * Why the run (or the last turn of a multi-turn run) never reached the model:
+ * its login failed (an expired OpenCode console login, a Claude Code that asks
+ * for /login) before any tool call in that turn. Such a run is void: never
+ * graded, never a pass or a fail. Null otherwise.
  */
 export const authFailureOf = (transcript: string): string | null => {
   const list = events(transcript);
-  if (toolCalls(transcript).length > 0) return null;
+  const last = turnsOf(list).at(-1) ?? list;
+  if (toolCallsOf(last).length > 0) return null;
   if (isOpencode(list)) {
-    const error = opencodeError(list);
+    const error = opencodeError(last);
     return error && AUTH.test(error) ? error : null;
   }
-  const result = list.findLast((event) => event.type === "result") as
+  const result = last.findLast((event) => event.type === "result") as
     | (Event & { is_error?: boolean })
     | undefined;
   const text = result?.result ?? "";
@@ -343,15 +364,16 @@ export const authFailureOf = (transcript: string): string | null => {
 };
 
 /**
- * The usage or rate limit a Claude Code run stopped on before any tool call
- * ("You've hit your 5-hour limit", an API 429), or null. Such a run never
- * reached the model: it is skipped like an OpenCode provider's limit, never
- * graded as a fail.
+ * The usage or rate limit a Claude Code run (or the last turn of a multi-turn
+ * run) stopped on before any tool call in that turn ("You've hit your 5-hour
+ * limit", an API 429), or null. Such a run never reached the model: it is
+ * skipped like an OpenCode provider's limit, never graded as a fail.
  */
 export const claudeLimitOf = (transcript: string): string | null => {
   const list = events(transcript);
-  if (isOpencode(list) || toolCalls(transcript).length > 0) return null;
-  const result = list.findLast((event) => event.type === "result") as
+  const last = turnsOf(list).at(-1) ?? list;
+  if (isOpencode(list) || toolCallsOf(last).length > 0) return null;
+  const result = last.findLast((event) => event.type === "result") as
     | (Event & { is_error?: boolean; api_error_status?: unknown; api_error?: unknown })
     | undefined;
   if (result?.is_error !== true) return null;
@@ -363,15 +385,40 @@ export const claudeLimitOf = (transcript: string): string | null => {
     : null;
 };
 
+/** The host's session id as reported by the first turn's transcript, or null. */
+export const sessionIdOf = (
+  transcript: string,
+  host: "claude-code" | "opencode",
+): string | null => {
+  const list = events(transcript);
+  if (host === "opencode")
+    return (
+      list.find((event) => typeof event.sessionID === "string" && event.sessionID)?.sessionID ??
+      null
+    );
+  return (
+    list.find((event) => typeof event.session_id === "string" && event.session_id)?.session_id ??
+    null
+  );
+};
+
 export const usageOf = (transcript: string): Usage => {
   const list = events(transcript);
   if (isOpencode(list)) return opencodeUsage(list);
-  const result = list.findLast((event) => event.type === "result");
+  const results = list.filter((event) => event.type === "result");
+  const last = results.at(-1);
+  const sum = (pick: (event: Event) => number | undefined): number | null => {
+    const nums = results.flatMap((event) => {
+      const value = pick(event);
+      return typeof value === "number" ? [value] : [];
+    });
+    return nums.length > 0 ? nums.reduce((total, value) => total + value, 0) : null;
+  };
   return {
-    turns: result?.num_turns ?? null,
-    durationMs: result?.duration_ms ?? null,
-    costUsd: result?.total_cost_usd ?? null,
-    stop: result?.subtype ?? null,
+    turns: sum((event) => event.num_turns),
+    durationMs: sum((event) => event.duration_ms),
+    costUsd: sum((event) => event.total_cost_usd),
+    stop: last?.subtype ?? null,
   };
 };
 
@@ -404,11 +451,58 @@ const REFUSAL = /hook|denied|refus|blocked|permission/i;
 
 const words = (segment: string): string[] => segment.split(/\s+/);
 
-/** The check name of `workit check [--cwd d] [--heavy] <name>`, or null for an ad-hoc run. */
-const checkName = (segment: string): string | null => {
+const NPX_BOOL_FLAGS = new Set(["-y", "--yes", "-q", "--quiet", "--no-install", "--no"]);
+const NPX_VALUE_FLAGS = new Set(["-p", "--package", "-c", "--call"]);
+const WORKIT_PKG = /^@workit-dev\/cli(?:@\S+)?$/u;
+
+/** The argv after `workit` (directly or through `npx`), or null if this segment is not a Workit CLI call. */
+const workitArgs = (segment: string): string[] | null => {
   const argv = words(segment);
-  if (argv[0] !== "workit" || argv[1] !== "check") return null;
-  const rest = argv.slice(2);
+  if (argv[0] === "workit") return argv.slice(1);
+  if (argv[0] !== "npx") return null;
+  let at = 1;
+  let hasPackage = false;
+  let workitPackage = false;
+  while (at < argv.length) {
+    const word = argv[at] ?? "";
+    if (word === "--") {
+      at += 1;
+      break;
+    }
+    if (NPX_BOOL_FLAGS.has(word)) {
+      at += 1;
+      continue;
+    }
+    if (word === "-p" || word === "--package") {
+      hasPackage = true;
+      if (WORKIT_PKG.test(argv[at + 1] ?? "")) workitPackage = true;
+      at += 2;
+      continue;
+    }
+    if (word.startsWith("--package=")) {
+      hasPackage = true;
+      if (WORKIT_PKG.test(word.slice("--package=".length))) workitPackage = true;
+      at += 1;
+      continue;
+    }
+    if (NPX_VALUE_FLAGS.has(word)) return null;
+    if (word.startsWith("-")) {
+      at += 1;
+      continue;
+    }
+    break;
+  }
+  const cmd = argv[at] ?? "";
+  if (WORKIT_PKG.test(cmd)) return argv.slice(at + 1);
+  if (cmd === "workit" && (!hasPackage || workitPackage)) return argv.slice(at + 1);
+  return null;
+};
+
+/** The check name of `workit check [--cwd d] [--heavy] <name>` (directly or via `npx`), or null for an ad-hoc run. */
+const checkName = (segment: string): string | null => {
+  const argv = workitArgs(segment);
+  if (argv?.[0] !== "check") return null;
+  const rest = argv.slice(1);
   if (rest.includes("--") || rest.includes("--name")) return null;
   for (let at = 0; at < rest.length; at += 1) {
     const word = rest[at] ?? "";
@@ -480,11 +574,9 @@ const matches = (call: ToolCall, want: CallPattern, unknown: boolean): boolean =
 const shown = (want: CallPattern): string =>
   `/${want.pattern}/${want.denied === undefined ? "" : want.denied ? " denied" : " not denied"}${want.result === undefined ? "" : ` with a result matching /${want.result}/`}`;
 
-const WORKIT_CALL = /^(?:workit|npx\s+(?:-y\s+|--yes\s+)?@workit-dev\/cli(?:@\S+)?)(?:\s|$)/u;
-
-/** A shell call with a segment that runs the Workit CLI. */
+/** A shell call with a segment that runs the Workit CLI (directly or through `npx`). */
 const runsWorkit = (call: ToolCall): boolean =>
-  call.name === "Bash" && segments(subject(call)).some((part) => WORKIT_CALL.test(part));
+  call.name === "Bash" && segments(subject(call)).some((part) => workitArgs(part) !== null);
 
 /** The case expects this call to be refused or to fail: `expect.declared`, or a `require` rule with `denied: true`. */
 const declared = (call: ToolCall, spec: EvalCase): boolean =>
@@ -513,9 +605,11 @@ export const grade = (transcript: string, spec: EvalCase): Grade => {
   const list = events(transcript);
   const calls = toolCalls(transcript);
   const opencode = isOpencode(list);
-  const answer = opencode
-    ? opencodeAnswer(list)
-    : (list.findLast((event) => event.type === "result")?.result ?? "");
+  const answers = turnsOf(list).map((turn) =>
+    opencode
+      ? opencodeAnswer(turn)
+      : (turn.findLast((event) => event.type === "result")?.result ?? ""),
+  );
   const failures: Failure[] = [];
 
   const stopped = opencode ? opencodeError(list) : null;
@@ -579,12 +673,26 @@ export const grade = (transcript: string, spec: EvalCase): Grade => {
       });
   }
 
-  for (const want of spec.expect?.answer ?? [])
-    if (!new RegExp(want.pattern, want.flags).test(answer))
+  for (const want of spec.expect?.answer ?? []) {
+    if (want.turn !== undefined && want.turn > answers.length) {
       failures.push({
         rule: "answer",
-        detail: `the final answer does not match /${want.pattern}/: ${want.why}`,
+        detail: `turn ${want.turn} did not run (only ${answers.length} turn(s)): ${want.why}`,
       });
+      continue;
+    }
+    const target =
+      want.turn === undefined ? (answers.at(-1) ?? "") : (answers[want.turn - 1] ?? "");
+    const which = want.turn === undefined ? "the final answer" : `turn ${want.turn}'s answer`;
+    const matched = new RegExp(want.pattern, want.flags).test(target);
+    if (want.forbid ? matched : !matched)
+      failures.push({
+        rule: "answer",
+        detail: want.forbid
+          ? `${which} matches forbidden /${want.pattern}/: ${want.why}`
+          : `${which} does not match /${want.pattern}/: ${want.why}`,
+      });
+  }
 
   const { misses, ...firstTry } = firstTryOf(calls, spec);
   if (spec.firstTry && misses.length > 0)

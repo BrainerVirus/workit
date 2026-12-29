@@ -37,6 +37,17 @@ export type CaseHost = (typeof HOSTS)[number];
  */
 const PERMISSION_MODES = ["auto", "default", "acceptEdits", "dontAsk", "plan"];
 
+/** An expectation on the model's answer for a turn (default: the final turn). */
+type AnswerPattern = {
+  /** 1-based turn whose answer is checked; omit for the final turn. */
+  turn?: number;
+  pattern: string;
+  flags?: string;
+  /** True: the answer must not match `pattern`. */
+  forbid?: boolean;
+  why: string;
+};
+
 export type EvalCase = {
   id: string;
   /** The real failure this case replays: a retro item, issue or behaviour case. */
@@ -51,10 +62,17 @@ export type EvalCase = {
   /** The legs the case applies to (default both); another leg reports it not applicable, never a pass. */
   hosts?: CaseHost[];
   /**
-   * `{{root}}` and `{{worktree}}` are replaced with the scaffold paths;
-   * `{{model}}` and `{{roleModel}}` with the leg's models (`forLeg`).
+   * What the user typed for a single-turn case; `{{root}}` and `{{worktree}}`
+   * are replaced with the scaffold paths; `{{model}}` and `{{roleModel}}` with
+   * the leg's models (`forLeg`). Mutually exclusive with `turns`.
    */
-  prompt: string;
+  prompt?: string;
+  /**
+   * Messages sent in order in one session (at least two) for a multi-turn case
+   * (e.g. docs/specs/say-once.md). Supports the same placeholders as `prompt`.
+   * Mutually exclusive with `prompt`.
+   */
+  turns?: string[];
   scaffold?: {
     /** Branch the repo is on; `main` when absent. */
     branch?: string;
@@ -115,10 +133,14 @@ export type EvalCase = {
     declared?: CallPattern[];
     /** At most `max` calls match the pattern. */
     atMost?: (CallPattern & { max: number })[];
-    /** Regexes the final answer must match. */
-    answer?: { pattern: string; flags?: string; why: string }[];
+    /** Regexes an answer (the final one, or the 1-based `turn`) must (or with `forbid`, must not) match. */
+    answer?: AnswerPattern[];
   };
 };
+
+/** The user prompts of a case, in turn order (`turns`, or the single `prompt`). */
+export const promptsOf = (spec: Pick<EvalCase, "prompt" | "turns">): string[] =>
+  spec.turns ?? (spec.prompt ? [spec.prompt] : []);
 
 export const loadCases = (dir: string): EvalCase[] =>
   readdirSync(dir)
@@ -129,7 +151,24 @@ export const loadCases = (dir: string): EvalCase[] =>
       if (`${spec.id}.json` !== name) throw new Error(`${name}: id must match the file name`);
       if (spec.tier !== "smoke" && spec.tier !== "full")
         throw new Error(`${name}: tier must be smoke or full`);
-      if (!spec.prompt || !spec.source) throw new Error(`${name}: prompt and source are required`);
+      if (!spec.source) throw new Error(`${name}: source is required`);
+      const hasPrompt = typeof spec.prompt === "string" && spec.prompt.length > 0;
+      const hasTurns = spec.turns !== undefined;
+      if (hasPrompt === hasTurns) throw new Error(`${name}: set exactly one of prompt or turns`);
+      if (
+        hasTurns &&
+        (!Array.isArray(spec.turns) ||
+          spec.turns.length < 2 ||
+          spec.turns.some((turn) => typeof turn !== "string" || turn.length === 0))
+      )
+        throw new Error(`${name}: turns must be at least two non-empty strings`);
+      const totalTurns = promptsOf(spec).length;
+      for (const want of spec.expect?.answer ?? [])
+        if (
+          want.turn !== undefined &&
+          (!Number.isInteger(want.turn) || want.turn < 1 || want.turn > totalTurns)
+        )
+          throw new Error(`${name}: expect.answer[].turn must be between 1 and ${totalTurns}`);
       if (spec.hosts?.some((host) => !(HOSTS as readonly string[]).includes(host)))
         throw new Error(`${name}: hosts must name ${HOSTS.join(" or ")}`);
       if (spec.permissionMode !== undefined && !PERMISSION_MODES.includes(spec.permissionMode))

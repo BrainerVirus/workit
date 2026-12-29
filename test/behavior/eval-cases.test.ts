@@ -4,9 +4,9 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forLeg, legModels, loadCases, type EvalCase } from "@/scripts/eval/cases";
-import { providersFor } from "@/scripts/eval/opencode";
-import { makeWorld, promptFor } from "@/scripts/eval/scaffold";
+import { forLeg, legModels, loadCases, promptsOf, type EvalCase } from "@/scripts/eval/cases";
+import { FREE_MODELS, providersFor } from "@/scripts/eval/opencode";
+import { makeWorld, promptsFor } from "@/scripts/eval/scaffold";
 
 const CASES = loadCases(path.join(import.meta.dir, "..", "..", "evals", "cases"));
 
@@ -18,10 +18,7 @@ test("Given the committed cases, Then there are smoke cases and every source nam
 
 const LEGS = [
   ["claude-code", legModels("claude-code", "claude-haiku-5-5")],
-  [
-    "opencode",
-    legModels("opencode", "deepseek-v4.1-flash", providersFor("deepseek-v4.1-flash")[1]),
-  ],
+  ["opencode", legModels("opencode", "free", { name: "free", model: FREE_MODELS[0] ?? "" })],
 ] as const;
 
 test.each(
@@ -44,8 +41,11 @@ test.each(
     const world = makeWorld(spec);
     try {
       expect(existsSync(path.join(world.repo, ".git"))).toBe(true);
-      expect(promptFor(spec, world)).not.toMatch(/\{\{\w+\}\}/);
-      if (spec.prompt.includes("{{worktree}}")) expect(world.worktree).not.toBeNull();
+      const rendered = promptsFor(spec, world);
+      expect(rendered.length).toBeGreaterThan(0);
+      for (const text of rendered) expect(text).not.toMatch(/\{\{\w+\}\}/);
+      if (promptsOf(spec).some((text) => text.includes("{{worktree}}")))
+        expect(world.worktree).not.toBeNull();
     } finally {
       rmSync(world.dir, { recursive: true, force: true });
     }
@@ -141,3 +141,40 @@ test.each(["spawn-user-model-override", "spawn-explore-user-model"])(
     }
   },
 );
+
+test.each([
+  [{ id: "bad", tier: "full", source: "#1" }, "set exactly one of prompt or turns"],
+  [
+    { id: "bad", tier: "full", source: "#1", prompt: "a", turns: ["a", "b"] },
+    "set exactly one of prompt or turns",
+  ],
+  [
+    { id: "bad", tier: "full", source: "#1", turns: ["only-one"] },
+    "turns must be at least two non-empty strings",
+  ],
+  [
+    {
+      id: "bad",
+      tier: "full",
+      source: "#1",
+      turns: ["one", "two"],
+      expect: { answer: [{ turn: 3, pattern: "x", why: "w" }] },
+    },
+    "expect.answer[].turn must be between 1 and 2",
+  ],
+])("Given an invalid multi-turn case %j, Then loading refuses it", (body, error) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-eval-cases-"));
+  try {
+    writeFileSync(path.join(dir, "bad.json"), JSON.stringify(body));
+    expect(() => loadCases(dir)).toThrow(error);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Given the committed said-once-turns multi-turn case, Then it targets OpenCode with four turns", () => {
+  const saidOnce = CASES.find((each) => each.id === "said-once-turns");
+  expect(saidOnce).toBeDefined();
+  expect(saidOnce?.hosts).toEqual(["opencode"]);
+  expect(promptsOf(saidOnce as EvalCase)).toHaveLength(4);
+});

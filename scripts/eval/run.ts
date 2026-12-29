@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * Local weak-model bench: one headless `claude -p` per case, on the
- * developer's Claude Code subscription, or one `opencode run` per case on
- * free models in order, with the Workit plugin loaded from this checkout.
- * Never runs in CI. See docs/agents/eval.md.
+ * Local weak-model bench: free OpenCode models by default (no paid run), or
+ * headless `claude -p` on a subscription when `--model <m>` is passed, with
+ * the Workit plugin loaded from this checkout. Never runs in CI. See
+ * docs/agents/eval.md.
  *
- *   bun scripts/eval/run.ts --model haiku [--tier smoke|full] [--cases a,b]
- *     [--budget-runs 3] [--repeat 1] [--force] [--bin claude] [--timeout-s 300]
- *   bun scripts/eval/run.ts --host opencode [--models a,b | --model deepseek-v4.1-flash] [...]
+ *   bun scripts/eval/run.ts [--tier smoke|full] [--cases a,b] [--budget-runs 3]
+ *   bun scripts/eval/run.ts --host opencode [--models a,b | --model <m>] [...]
+ *   bun scripts/eval/run.ts --model haiku [--tier smoke|full] [--repeat 1] [--force]
  *   bun scripts/eval/run.ts --against <checkout> [--host opencode] [--repeat 3] [...]
  *   bun scripts/eval/run.ts --replay [--host opencode] [--model haiku] [--check]
  */
@@ -24,6 +24,7 @@ import {
   forLeg,
   legModels,
   loadCases,
+  promptsOf,
   selectCases,
   type EvalCase,
   type Tier,
@@ -32,6 +33,8 @@ import {
   authFailureOf,
   claudeLimitOf,
   grade,
+  runErrorOf,
+  sessionIdOf,
   usageOf,
   type FirstTry,
   type Grade,
@@ -98,7 +101,7 @@ import {
   type Root,
   type Scrub,
 } from "./privacy";
-import { makeWorld, promptFor, sweepWorlds, type World } from "./scaffold";
+import { makeWorld, promptsFor, sweepWorlds, type World } from "./scaffold";
 import { removeWorld } from "./world-procs";
 import {
   accountHome,
@@ -689,7 +692,12 @@ const benchSettings = JSON.stringify({
 const allowed = (tools: string[]): string[] =>
   tools.length > 0 ? ["--allowedTools", ...tools] : [];
 
-const claudeArgs = (spec: EvalCase, model: string, pluginDir: string): string[] => [
+const claudeArgs = (
+  spec: EvalCase,
+  model: string,
+  pluginDir: string,
+  session?: { persist?: boolean; resume?: string | null },
+): string[] => [
   "-p",
   "--model",
   model,
@@ -701,7 +709,12 @@ const claudeArgs = (spec: EvalCase, model: string, pluginDir: string): string[] 
   "--setting-sources",
   "",
   "--strict-mcp-config",
-  "--no-session-persistence",
+  ...(session?.persist ? [] : ["--no-session-persistence"]),
+  ...(session?.resume === undefined || session?.resume === null
+    ? []
+    : session.resume
+      ? ["--resume", session.resume]
+      : ["--continue"]),
   "--plugin-dir",
   pluginDir,
   "--permission-mode",
@@ -866,17 +879,17 @@ const killGroup = (child: RunningHost | null): void => {
 const MAX_OUTPUT = 256 * 1024 * 1024;
 
 /**
- * Run the host in its own process group, so a signal handler can stop it at
- * once (the runner stays responsive: no spawnSync), and a watch can kill it
+ * Run one host turn in its own process group, so a signal handler can stop it
+ * at once (the runner stays responsive: no spawnSync), and a watch can kill it
  * when the restored set changes mid-run.
  */
-const attempt = async (
-  spec: EvalCase,
+const attemptOnce = async (
+  prompt: string,
   opts: Options,
   args: string[],
   env: Record<string, string>,
   world: World,
-): Promise<Omit<Attempt, "limit"> & { stderr: string }> => {
+): Promise<{ stdout: string; stderr: string; exit: number | null; timedOut: boolean }> => {
   let stdout = "";
   let stderr = "";
   let timedOut = false;
@@ -889,12 +902,14 @@ const attempt = async (
   });
   opts.child = child;
   child.stdin?.on("error", () => {});
-  child.stdin?.end(promptFor(spec, world));
-  child.stdout?.on("data", (chunk) => {
-    if (stdout.length < MAX_OUTPUT) stdout += String(chunk);
+  child.stdin?.end(prompt);
+  child.stdout?.setEncoding("utf8");
+  child.stderr?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    if (stdout.length < MAX_OUTPUT) stdout += chunk;
   });
-  child.stderr?.on("data", (chunk) => {
-    if (stderr.length < MAX_OUTPUT) stderr += String(chunk);
+  child.stderr?.on("data", (chunk: string) => {
+    if (stderr.length < MAX_OUTPUT) stderr += chunk;
   });
   const timer = setTimeout(() => {
     timedOut = true;
@@ -917,6 +932,53 @@ const attempt = async (
   clearInterval(watch);
   killGroup(child);
   opts.child = null;
+  return { stdout, stderr, exit, timedOut };
+};
+
+/**
+ * Run all user turns of a case in the same world (one turn for `prompt`,
+ * several in one continued session for `turns`), then sanitize the combined
+ * transcript.
+ */
+const attempt = async (
+  spec: EvalCase,
+  opts: Options,
+  argsFor: (turn: number, sessionId: string | null) => string[],
+  env: Record<string, string>,
+  world: World,
+): Promise<Omit<Attempt, "limit"> & { stderr: string }> => {
+  const prompts = promptsFor(spec, world);
+  const multi = prompts.length > 1;
+  let stdout = "";
+  let stderr = "";
+  let exit: number | null = 0;
+  let timedOut = false;
+  let sessionId: string | null = null;
+  for (let turn = 0; turn < prompts.length; turn += 1) {
+    if (opts.stop) break;
+    const one = await attemptOnce(prompts[turn] ?? "", opts, argsFor(turn, sessionId), env, world);
+    exit = one.exit;
+    timedOut = one.timedOut;
+    stderr += one.stderr;
+    if (multi) {
+      const marker = JSON.stringify({ type: "eval_turn", turn: turn + 1 });
+      const body = one.stdout.replace(/\n$/u, "");
+      stdout += `${marker}${body ? `\n${body}` : ""}\n`;
+      if (sessionId === null) sessionId = sessionIdOf(one.stdout, opts.host);
+    } else {
+      stdout = one.stdout;
+    }
+    if (
+      !multi ||
+      opts.stop ||
+      timedOut ||
+      authFailureOf(one.stdout) !== null ||
+      (opts.host === "opencode"
+        ? limitOf(one.stdout, one.stderr) !== null || runErrorOf(one.stdout) !== null
+        : claudeLimitOf(one.stdout) !== null)
+    )
+      break;
+  }
   // Only Landlock read confinement says what the host could read.
   const bounded = opts.confinement.on && opts.confinement.reads.on;
   return {
@@ -966,7 +1028,7 @@ const guardHolds = async (
     const config = writeOpencodeConfig(world, spec, [], plugins, provider.model);
     const env = opencodeEnv(childEnv(world, cliBin(opts.checkout), opts.checkout), config, world);
     env[variable] = "workit-eval-made-up-key";
-    const run = await attempt(spec, opts, opencodeArgs(provider), env, world);
+    const run = await attempt(spec, opts, () => opencodeArgs(provider), env, world);
     const { requests, cut } = seenBy(guard.file);
     const limit = requests.length === 0 ? limitOf(run.transcript, run.stderr) : null;
     if (limit !== null) return { limit };
@@ -1021,7 +1083,13 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
         opts.reachable.set(value, "host credential");
       const refused = prepare(spec, opts, world, env, [provider.model.split("/")[0] ?? ""]);
       if (refused) return { ...REFUSED, refused };
-      const run = await attempt(spec, opts, opencodeArgs(provider), env, world);
+      const run = await attempt(
+        spec,
+        opts,
+        (turn, sessionId) => opencodeArgs(provider, turn === 0 ? null : (sessionId ?? "")),
+        env,
+        world,
+      );
       // A provider whose login failed (the free console's "Reconnect OpenCode
       // Console") is passed over like a limited one while another remains.
       const auth = opts.providers.length > 1 ? authFailureOf(run.transcript) : null;
@@ -1059,7 +1127,20 @@ const runClaude = async (unfilled: EvalCase, opts: Options): Promise<Attempt> =>
       opts.reachable.set(value, "host credential");
     const refused = prepare(spec, opts, world, env);
     if (refused) return { ...REFUSED, refused };
-    const run = await attempt(spec, opts, claudeArgs(spec, opts.model, opts.pluginDir), env, world);
+    const multi = promptsOf(spec).length > 1;
+    const run = await attempt(
+      spec,
+      opts,
+      (turn, sessionId) =>
+        claudeArgs(
+          spec,
+          opts.model,
+          opts.pluginDir,
+          multi ? { persist: true, resume: turn === 0 ? null : (sessionId ?? "") } : undefined,
+        ),
+      env,
+      world,
+    );
     return {
       ...run,
       limit: claudeLimitOf(run.transcript),
@@ -1440,8 +1521,9 @@ const replay = (
 };
 
 const USAGE =
-  "usage: bun scripts/eval/run.ts [--host claude-code|opencode] --model <model> [--tier smoke|full] [--cases a,b] [--budget-runs n] [--repeat n] [--gate first-try] [--force]\n" +
-  "       --host opencode: free models only, in order: [--models opencode/<m>-free,commandcode/<m>:free], or one with --model <m>; --model <m> --provider go: the paid go provider\n" +
+  "usage: bun scripts/eval/run.ts [--tier smoke|full] [--cases a,b] [--budget-runs n] [--repeat n] [--gate first-try] [--force]   # free OpenCode models by default ($0)\n" +
+  "       bun scripts/eval/run.ts --host opencode [--models opencode/<m>-free,commandcode/<m>:free | --model <m>] [--model <m> --provider go]\n" +
+  "       bun scripts/eval/run.ts [--host claude-code] --model <model> [the flags above]\n" +
   "       bun scripts/eval/run.ts --against <checkout> [the flags above but --gate]: each case on both builds in turn, same model\n" +
   "       bun scripts/eval/run.ts --replay [--host claude-code|opencode] [--model <model>] [--check]\n" +
   "       bun scripts/eval/run.ts --tripwire-discard\n" +
@@ -1467,7 +1549,7 @@ export const main = async (
     parsed = parseArgs({
       args: argv,
       options: {
-        host: { type: "string", default: "claude-code" },
+        host: { type: "string" },
         model: { type: "string" },
         models: { type: "string" },
         against: { type: "string" },
@@ -1506,7 +1588,9 @@ export const main = async (
     print(USAGE);
     return 0;
   }
-  const host = values.host as Host;
+  // Default to the free OpenCode leg when neither --host nor --model is named,
+  // so a bare bench run costs nothing; `--model <m>` alone keeps claude-code.
+  const host = (values.host ?? (values.model ? "claude-code" : "opencode")) as Host;
   if (host !== "claude-code" && host !== "opencode") {
     print(USAGE);
     return 2;

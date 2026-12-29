@@ -1012,6 +1012,7 @@ const FORMAT_KEYS = new Set([
   "failures",
   "rule",
   "detail",
+  "turn",
   "outsideWrite",
   "outsideChanges",
   "findings",
@@ -1040,6 +1041,7 @@ const EVENT_TYPES = new Set([
   "step_finish",
   "error",
   "scrub",
+  "eval_turn",
 ]);
 const EVENT_SUBTYPES = new Set([
   "init",

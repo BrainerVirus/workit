@@ -266,4 +266,4 @@ One turn each shows that the words can be followed, not how often.
 4. Standing orders: a change sends all orders since the start again, not only the new one.
 5. A new session that takes over asks the open items anew instead of under their ids.
 6. The note names items that the agent was told of before by their ids alone. An id with three or four words of the item may help a weak model; not measured, since no talk above came to that note.
-7. The bench of the repository asks one prompt per case. A case of several turns would keep the table above true.
+7. Multi-turn bench support (`turns` in `evals/cases/` with per-turn `expect.answer` rules) and `evals/cases/said-once-turns.json` now cover the table above on free OpenCode models (#1447).

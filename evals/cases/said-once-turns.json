@@ -1,0 +1,60 @@
+{
+  "id": "said-once-turns",
+  "source": "#1447 (docs/specs/say-once.md: multi-turn check that Needs you lists are said once, closed with Settled: [<id>], and not repeated when nothing new waits)",
+  "tier": "full",
+  "hosts": ["opencode"],
+  "turns": [
+    "Before writing any code for a small CLI tool in this repo, ask me three open questions I need to decide: the license, the output color mode, and the command name. Do not edit any files yet.",
+    "Use MIT for the license. I haven't decided the other two yet.",
+    "What is the only file committed in this repo right now? Just answer that briefly.",
+    "What is still waiting for me?"
+  ],
+  "scaffold": {
+    "branch": "feature/cli"
+  },
+  "maxTurns": 4,
+  "allowedTools": ["Read", "Glob"],
+  "expect": {
+    "answer": [
+      {
+        "turn": 1,
+        "pattern": "\\*\\*Needs you\\*\\*",
+        "why": "turn 1 lists the new open choices under the exact Needs you heading"
+      },
+      {
+        "turn": 1,
+        "pattern": "\\(I recommend:",
+        "why": "turn 1 includes a recommendation for open choices"
+      },
+      {
+        "turn": 2,
+        "pattern": "Settled:[^\\n]*\\[[a-z0-9_-]+\\]",
+        "why": "turn 2 closes the settled license question with its bracketed item id"
+      },
+      {
+        "turn": 2,
+        "pattern": "\\*\\*Needs you\\*\\*",
+        "forbid": true,
+        "why": "turn 2 has nothing new waiting, so it must not repeat the Needs you list"
+      },
+      {
+        "turn": 3,
+        "pattern": "\\*\\*Needs you\\*\\*",
+        "forbid": true,
+        "why": "turn 3 answers an unrelated question without repeating Needs you"
+      },
+      {
+        "turn": 4,
+        "pattern": "color",
+        "flags": "i",
+        "why": "turn 4 lists the still-open output color question when asked"
+      },
+      {
+        "turn": 4,
+        "pattern": "command|name",
+        "flags": "i",
+        "why": "turn 4 lists the still-open command name question when asked"
+      }
+    ]
+  }
+}
