@@ -54,6 +54,7 @@ import {
   type PlanOutcome,
 } from "@workit-dev/core/src/fanout";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
+import { fanoutConcurrencyAdvice } from "@workit-dev/core/src/core/resources";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
 import { emit, fail, ok, type Io } from "../output";
 import { explainPlanProblems } from "./fanout-plan";
@@ -582,11 +583,13 @@ function createWorktrees(io: Io, slices: string[], flags: Record<string, string>
       ...slicePointer(io.cwd, chosen, found, result.data.path, actor.host),
     });
   }
+  const memory = fanoutConcurrencyAdvice();
   return made.length === 1
-    ? emit(io, ok(made[0]), renderMade)
-    : emit(io, ok({ worktrees: made }), (data: { worktrees: MadeSlice[] }) =>
-        data.worktrees.flatMap(renderMade),
-      );
+    ? emit(io, ok({ ...made[0], memory }), (data) => [...renderMade(data), memory.line])
+    : emit(io, ok({ worktrees: made, memory }), (data: { worktrees: MadeSlice[] }) => [
+        ...data.worktrees.flatMap(renderMade),
+        memory.line,
+      ]);
 }
 
 async function worktree(argv: string[], io: Io): Promise<number> {

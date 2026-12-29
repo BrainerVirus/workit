@@ -860,6 +860,28 @@ export function createGitHubForge(options: {
       return success(undefined);
     },
 
+    closePr(number) {
+      const closed = apiWrite<unknown>(
+        runner,
+        "gh",
+        apiHost,
+        ["api", "-X", "PATCH", `repos/${repo}/pulls/${number}`, "-f", "state=closed"],
+        `close of pull request #${number}`,
+      );
+      return closed.ok ? success(undefined) : closed;
+    },
+
+    commentPr(number, body) {
+      const posted = apiWrite<unknown>(
+        runner,
+        "gh",
+        apiHost,
+        ["api", "-X", "POST", `repos/${repo}/issues/${number}/comments`, "-f", `body=${body}`],
+        `comment on pull request #${number}`,
+      );
+      return posted.ok ? success(undefined) : posted;
+    },
+
     replyThread(number, thread, body) {
       const replied = graphql<{
         addPullRequestReviewThreadReply?: { comment?: { url?: string } | null } | null;

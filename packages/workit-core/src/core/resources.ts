@@ -16,6 +16,7 @@
 // word), then `resources` in .workit/checks.json, which can only tighten them.
 // The CLI runs checks through this module; a hook only reads who holds a lease
 // (catch-up-checks.ts), and never takes, waits for or reaps one.
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -2331,6 +2332,105 @@ export type SlotState = {
  * What each of `slots` lease slots holds right now. Read-only: nothing is
  * reclaimed. `maxHoldMs` judges `stuck` for leases that do not carry their own.
  */
+export type FanoutMemoryAdvice = {
+  availableBytes: number;
+  totalBytes: number;
+  reserveBytes: number;
+  perAgentBytes: number;
+  recommended: number;
+  line: string;
+};
+
+const GIB = 1024 ** 3;
+/** Estimated peak RAM per parallel coding agent + toolchain (2 GiB). */
+const FANOUT_AGENT_BYTES = 2 * GIB;
+/** Reserve kept for the desktop / lead when advising fanout concurrency (2 GiB). */
+const FANOUT_RESERVE_BYTES = 2 * GIB;
+
+/** Parse Linux `/proc/meminfo` `MemAvailable:` in bytes, or null. */
+export function parseMemAvailable(meminfo: string): number | null {
+  const match = /^MemAvailable:\s*(\d+)\s*kB/mu.exec(meminfo);
+  return match ? Number(match[1]) * 1024 : null;
+}
+
+/** Parse macOS `vm_stat` reclaimable + free pages in bytes, or null. */
+export function parseVmStatAvailable(text: string): number | null {
+  const pageSizeMatch = /page size of (\d+) bytes/u.exec(text);
+  const pageSize = pageSizeMatch ? Number(pageSizeMatch[1]) : 4096;
+  const pages = (label: string): number => {
+    const match = new RegExp(`^${label}:\\s*(\\d+)\\.?$`, "mu").exec(text);
+    return match ? Number(match[1]) : 0;
+  };
+  const count =
+    pages("Pages free") +
+    pages("Pages inactive") +
+    pages("Pages speculative") +
+    pages("Pages purgeable");
+  return count > 0 ? count * pageSize : null;
+}
+
+/** Best-effort available RAM in bytes: MemAvailable on Linux, vm_stat on macOS, os.freemem elsewhere. */
+export function availableMemoryBytes(
+  deps: {
+    platform?: NodeJS.Platform;
+    readFile?: (file: string) => string;
+    vmStat?: () => string;
+    freemem?: () => number;
+  } = {},
+): number {
+  const platform = deps.platform ?? process.platform;
+  if (platform === "linux") {
+    try {
+      const read = deps.readFile ?? ((file: string) => fs.readFileSync(file, "utf8"));
+      const parsed = parseMemAvailable(read("/proc/meminfo"));
+      if (parsed !== null && Number.isFinite(parsed) && parsed > 0) return parsed;
+    } catch {
+      // Fall back to os.freemem().
+    }
+  }
+  if (platform === "darwin") {
+    try {
+      const text =
+        deps.vmStat?.() ??
+        spawnSync("vm_stat", [], { encoding: "utf8", timeout: 2_000 }).stdout ??
+        "";
+      const parsed = parseVmStatAvailable(text);
+      if (parsed !== null && Number.isFinite(parsed) && parsed > 0) return parsed;
+    } catch {
+      // Fall back to os.freemem().
+    }
+  }
+  return (deps.freemem ?? os.freemem)();
+}
+
+const gib = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GiB`;
+
+/** Concise free-memory and recommended parallel-agent concurrency advice for `workit fanout worktree create`. */
+export function fanoutConcurrencyAdvice(
+  deps: {
+    availableBytes?: number;
+    totalBytes?: number;
+    perAgentBytes?: number;
+    reserveBytes?: number;
+  } = {},
+): FanoutMemoryAdvice {
+  const totalBytes = deps.totalBytes ?? os.totalmem();
+  const availableBytes = Math.min(totalBytes, deps.availableBytes ?? availableMemoryBytes());
+  const perAgentBytes = deps.perAgentBytes ?? FANOUT_AGENT_BYTES;
+  const reserveBytes =
+    deps.reserveBytes ?? Math.min(FANOUT_RESERVE_BYTES, Math.floor(totalBytes * 0.25));
+  const usable = Math.max(0, availableBytes - reserveBytes);
+  const recommended = Math.max(1, Math.floor(usable / perAgentBytes));
+  return {
+    availableBytes,
+    totalBytes,
+    reserveBytes,
+    perAgentBytes,
+    recommended,
+    line: `memory: ${gib(availableBytes)} available of ${gib(totalBytes)}; recommended concurrency: up to ${recommended} parallel agent${recommended === 1 ? "" : "s"} (~${(perAgentBytes / GIB).toFixed(0)} GiB each)`,
+  };
+}
+
 export function leaseSlots(
   dir: string,
   slots: number,

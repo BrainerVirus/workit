@@ -829,6 +829,21 @@ export function createGitLabForge(options: {
       return fields.length ? putMr(iid, fields, "edit") : success(undefined);
     },
 
+    closePr(iid) {
+      return putMr(iid, ["-f", "state_event=close"], "close");
+    },
+
+    commentPr(iid, body) {
+      const posted = apiWrite<unknown>(
+        runner,
+        "glab",
+        apiHost,
+        ["api", "-X", "POST", `${project}/merge_requests/${iid}/notes`, "-f", `body=${body}`],
+        `note on merge request !${iid}`,
+      );
+      return posted.ok ? success(undefined) : posted;
+    },
+
     replyThread(iid, thread, body) {
       const note = apiWrite<{ id?: number }>(
         runner,

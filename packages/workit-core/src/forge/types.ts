@@ -289,6 +289,10 @@ export interface Forge {
   /** Mark a draft ready (`draft: false`) or convert it back to a draft. */
   setDraft(n: number, draft: boolean): ForgeResult<void>;
   editPr(n: number, edit: PrEdit): ForgeResult<void>;
+  /** Close an open PR/MR without merging. */
+  closePr(n: number): ForgeResult<void>;
+  /** Post a comment on PR/MR `n`. */
+  commentPr(n: number, body: string): ForgeResult<void>;
   /** Reply to a review thread (GitHub review thread id, GitLab discussion id). */
   replyThread(n: number, thread: string, body: string): ForgeResult<{ url: string | null }>;
   resolveThread(n: number, thread: string): ForgeResult<void>;

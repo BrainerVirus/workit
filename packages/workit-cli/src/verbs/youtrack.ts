@@ -52,9 +52,11 @@ import {
 } from "@workit-dev/core/src/core/youtrack-drafts";
 import {
   findDuplicate,
+  inFlightPending,
   markerPresent,
   rememberPending,
   settlePending,
+  wantedContentHash,
   withMarker,
   writeOnce,
   youTrackApprovalFields,
@@ -733,12 +735,42 @@ async function runPlan(
   /** Steps whose duplicate check could not read the user's entries. */
   const unchecked = new Set<number>();
   for (const [index, entry] of steps.entries()) {
-    if (
-      entry.where &&
-      (await markerPresent(issueId, youTrackMarker(entry.request), entry.where, yt)) === true
-    ) {
+    const marker = entry.where ? youTrackMarker(entry.request) : null;
+    if (entry.where && marker && (await markerPresent(issueId, marker, entry.where, yt)) === true) {
       results.push({ step: entry.label, status: "already_done" });
       continue;
+    }
+    if (entry.where && entry.wanted) {
+      const inFlight = inFlightPending(
+        issueId,
+        entry.where,
+        wantedContentHash(entry.wanted),
+        marker ?? undefined,
+      );
+      if (inFlight)
+        return emit(
+          io,
+          fail(
+            "unavailable",
+            `${entry.label} may or may not have landed: this call posted nothing: ${inFlight}`,
+            {
+              data: {
+                issueId,
+                backend: yt.kind,
+                steps: [
+                  ...results,
+                  { step: entry.label, status: "unknown" },
+                  ...steps.slice(index + 1).map((later) => ({
+                    step: later.label,
+                    status: "not_applied" as const,
+                  })),
+                ],
+                earlier,
+              },
+              unblock: `${inFlight}; then run this again`,
+            },
+          ),
+        );
     }
     const duplicate = entry.wanted ? await findDuplicate(issueId, entry.wanted, yt) : null;
     if (duplicate === undefined) unchecked.add(index);
@@ -894,6 +926,7 @@ async function runStep(io: Io, plan: Plan, entry: Step, yt: YouTrackBackend): Pr
     action: `workit youtrack ${plan.verb} ${issueId}`,
     where,
     marker,
+    ...(entry.wanted ? { contentHash: wantedContentHash(entry.wanted) } : {}),
   });
   // fetch and child-process work only, so Ctrl-C may clear the frame.
   const outcome = await progressFor(io).run(

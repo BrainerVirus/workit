@@ -4,7 +4,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
-import { checkPrTitle } from "@/packages/workit-cli/src/verbs/pr";
+import { checkPrTitle, shortenTitle } from "@/packages/workit-cli/src/verbs/pr";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import {
   fixture,
@@ -168,4 +168,27 @@ test("a JS config extending config-conventional gets the case rules it does not 
     "commitlint.config.js",
   );
   expect(checkPrTitle(own.repo.cwd, "feat: Add x").error).toBeNull();
+});
+
+test("Given a too-long title with a long word in the second half, When shortenTitle runs, Then it cuts on a word boundary instead of mid-word", () => {
+  const title =
+    "fix(cli): update packages/workit-core/src/forge/merge-gate-merged-base.ts and more text";
+  const shortened = shortenTitle(title, 60);
+  expect(shortened).toBe("fix(cli): update");
+  expect(shortened.length).toBeLessThanOrEqual(60);
+  // Single gigantic token with no space in the subject still falls back cleanly without dropping the subject.
+  const single = `fix(cli): ${"a".repeat(100)}`;
+  expect(shortenTitle(single, 40)).toHaveLength(40);
+});
+
+test("Given valid Conventional Commit titles containing a second colon, When checkPrTitle runs, Then all are accepted", () => {
+  const { repo } = lintRepo();
+  for (const title of [
+    "fix(cli): a: b",
+    "fix(cli): a: B",
+    "fix(cli): a (b): c",
+    "fix: a: b: c",
+    "fix(a:b): c",
+  ])
+    expect(checkPrTitle(repo.cwd, title).error, title).toBeNull();
 });

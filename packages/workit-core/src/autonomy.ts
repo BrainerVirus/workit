@@ -744,6 +744,7 @@ function capAt(
     if (where instanceof Error) throw where;
     folder = autonomyOf(typeof where === "string" ? source.resolve(where) : where.entry);
   } catch (error) {
+    unlessStopped(error);
     // Its entries tie (the only resolver error once `named` resolved), or git
     // did not answer (`where`): nothing granted.
     none = (error as Error).message;
@@ -823,7 +824,8 @@ function accountAuthority(
   let sealed: Autonomy | null = autonomyOf(null);
   try {
     if (seal.sealed) sealed = resolveWith(sealedSource(seal.sealed), cwd, world, target);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     sealed = null;
   }
   return stricter(current, sealed, sealNote(seal)!, SEAL_UNBLOCK);
@@ -1156,7 +1158,8 @@ export function remoteFindings(
   let own: WorkspaceConfig | null = null;
   try {
     own = dir === null ? null : resolveWorkspaceFrom(cwd, dir);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { warnings: [], notes: [] };
   }
   // Doctor says when no glob covers this checkout and its origin picked the entry (#1018).

@@ -907,9 +907,17 @@ const nodeMissingNote = (node: NodeMismatch | null): string | null =>
     : null;
 
 /** What the rerun of a failed check's files suggests; never that the check passed. */
-function rerunAdvice({ flaky, failed }: Rerun): string {
+function rerunAdvice({ flaky, failed }: Rerun, treeChanged = false): string {
   if (!flaky.length && !failed.length)
     return "workit: the rerun of the failing files did not finish, so it says nothing about them\n";
+  if (treeChanged) {
+    const passes = flaky.length
+      ? `workit: ${flaky.join(", ")} passed when run alone, but the worktree changed during the run, so that does not prove it is flaky\n`
+      : "";
+    return failed.length
+      ? `${passes}workit: ${failed.join(", ")} ${failed.length === 1 ? "fails" : "fail"} alone too; the output above is from that rerun\n`
+      : passes;
+  }
   const passes = flaky.length
     ? `workit: likely flaky: ${flaky.join(", ")} passed when run alone\n`
     : "";
@@ -1036,9 +1044,32 @@ function withStillHead<T>(cwd: string, read: () => T): { value: T; still: boolea
   }
 }
 
+type HeadReflog = {
+  /** Number of entries in HEAD's reflog. */
+  count: number;
+  /** Top entry `<sha>\x1f<epoch>\x1f<subject>`. */
+  top: string;
+  /** Top entry's reflog subject (`checkout: moving from ...`). */
+  subject: string;
+};
+
+/** Snapshot of HEAD's reflog to detect a switch away and back while a check runs. */
+function readHeadReflog(cwd: string): HeadReflog | null {
+  const counted = runGit(cwd, ["rev-list", "-g", "--count", "HEAD"]);
+  if (counted.status !== 0) return null;
+  const count = Number(counted.stdout.trim());
+  if (!Number.isFinite(count) || count < 1) return null;
+  const latest = runGit(cwd, ["log", "-g", "-n", "1", "--format=%H%x1f%ct%x1f%gs", "HEAD"]);
+  if (latest.status !== 0) return null;
+  const top = latest.stdout.trim();
+  const parts = top.split("\x1f");
+  return { count, top, subject: parts[2] ?? "" };
+}
+
 type ObservedCode = {
   key: CodeKey;
   signal: string | null;
+  reflog: HeadReflog | null;
   /** Why no run on this key is clean evidence for its head (the key then says dirty). */
   unsure: string | null;
 };
@@ -1053,7 +1084,11 @@ function observeCode(cwd: string, base: string | null): ObservedCode {
     const key: CodeKey = detached
       ? { ...branchKey, tree: detached.key, dirty: detached.dirty }
       : branchKey;
-    return { key, signal: key.tree === null ? null : worktreeSignal(cwd) };
+    return {
+      key,
+      signal: key.tree === null ? null : worktreeSignal(cwd),
+      reflog: key.head === null ? null : readHeadReflog(cwd),
+    };
   });
   const unsure = !still
     ? "HEAD kept moving while Workit read the worktree"
@@ -1212,7 +1247,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   // command removed would recreate it as a new per-directory store (#835).
   const store = storeRoot(io.cwd);
   const actor = actorFromEnv(io.env);
-  let { key, signal, unsure } = observeCode(io.cwd, options.base);
+  let { key, signal, reflog, unsure } = observeCode(io.cwd, options.base);
   const storeDir = io.env.WORKIT_WORKSPACE_ROOT || top;
   // #1053: a configured check whose exact tree and argv already passed here
   // spawns nothing; the new row names that run and carries no duration;
@@ -1350,7 +1385,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (options.command === null)
       command = config.checks.find((item) => item.name === name)?.argv ?? command;
     configured = !options.shell && matchesNamedCheck(config, name, command, relCwd);
-    ({ key, signal, unsure } = observeCode(io.cwd, options.base));
+    ({ key, signal, reflog, unsure } = observeCode(io.cwd, options.base));
     if (key.tree !== queuedTree)
       io.stderr(
         `workit: the worktree changed while check ${label} was queued; it counts for the tree it starts on now (${key.tree?.slice(0, 12) ?? "unknown"})\n`,
@@ -1502,7 +1537,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const stoppedAfter: string[] = [];
   const lookAgain = () => {
     try {
-      return withStillHead(io.cwd, () => worktreeTree(io.cwd));
+      return withStillHead(io.cwd, () => ({
+        tree: worktreeTree(io.cwd),
+        reflog: key.head === null ? null : readHeadReflog(io.cwd),
+      }));
     } catch (error) {
       if (!(error instanceof GitStopped)) throw error;
       stoppedAfter.push(error.message);
@@ -1512,8 +1550,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
   };
   const after = key.tree === null ? null : lookAgain();
-  const treeAfter = after?.still ? (after.value?.key ?? null) : null;
-  const modifiedWorktree = key.tree !== null && treeAfter !== key.tree;
+  const treeAfter = after?.still ? (after.value.tree?.key ?? null) : null;
+  const reflogAfter = after?.still ? after.value.reflog : null;
+  const headSwitched =
+    reflog !== null &&
+    reflogAfter !== null &&
+    (reflogAfter.count !== reflog.count || reflogAfter.top !== reflog.top)
+      ? reflogAfter.subject || "HEAD reflog changed"
+      : null;
+  const treeChanged = key.tree !== null && treeAfter !== key.tree;
+  const modifiedWorktree = treeChanged || headSwitched !== null;
   const blob = store.ok ? storeLog(store.value.root, log) : null;
   const logPath = store.ok && blob ? path.join(store.value.root, blob.ref) : null;
   const tail = tailLines(shown.log, TAIL_LINES);
@@ -1667,16 +1713,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     io.stderr(
       stoppedAfter.length
         ? `workit: ${stoppedAfter[0]}, so nobody read whether check ${label} changed the worktree and it is no evidence for the current tree; run it again\n`
-        : modifiedWorktree
+        : treeChanged
           ? `workit: the worktree changed while check ${label} ran (tree ${key.tree?.slice(0, 12)}, now ${treeAfter?.slice(0, 12) ?? "unknown"}), so this run is not evidence for the current tree. ${changedAdvice(top, key.tree, treeAfter)}\n`
-          : `workit: ${unsure}, so check ${label} is not evidence for its head; run it again once that is fixed\n`,
+          : headSwitched
+            ? `workit: HEAD moved while check ${label} ran (${headSwitched}), even though the tree is back at ${key.tree?.slice(0, 12)}, so this run is not evidence for the current tree; run it again\n`
+            : `workit: ${unsure}, so check ${label} is not evidence for its head; run it again once that is fixed\n`,
     );
   }
   const missingNode = passed ? null : nodeMissingNote(node);
   if (missingNode) io.stderr(`workit: ${missingNode}\n`);
   if (interruptedBy) io.stderr(`${interruptedHint(interruptedBy)}\n`);
   if (!grouped.has(io)) unboundNote(io, name);
-  if (rerun) io.stderr(rerunAdvice(rerun));
+  if (rerun) io.stderr(rerunAdvice(rerun, modifiedWorktree || Boolean(unsure)));
   if (!passed) return commandExit;
   if (recordError)
     return recordError.code === "busy" ? 4 : recordError.code === "invalid_input" ? 2 : 5;

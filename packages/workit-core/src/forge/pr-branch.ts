@@ -3,6 +3,7 @@
 // alone, so it needs no forge login. Nothing here moves a ref on its own: only
 // `fileUnder`, which a verdict being recorded calls, points one at the commit
 // that was judged.
+import { isProtectedTarget } from "../core/branch";
 import {
   ghDefaultRemote,
   gitNetwork,
@@ -147,12 +148,15 @@ export type Filing =
  */
 export function fileUnder(cwd: string, branch: string, judged: string, pr: PrHead): Filing {
   const nothing: Filing = { ok: true, done: () => {} };
+  const protectedBranch = isProtectedTarget(cwd, branch);
   const elsewhere = (name: string, at: string): Filing => ({
     ok: false,
     error: `${name} here is at ${at.slice(0, 12)}, not at the judged ${judged.slice(0, 12)}, so a verdict filed under ${branch} would bind another commit`,
-    unblock: name.startsWith("origin/")
-      ? `git branch ${branch} ${judged.slice(0, 12)}  # then record again`
-      : `bring ${branch} to ${judged.slice(0, 12)} (git switch ${branch} && git merge --ff-only ${judged.slice(0, 12)}), then record again`,
+    unblock: protectedBranch
+      ? `do not merge a fork PR into local ${branch} (a protected branch); check it out detached (${checkoutPrHead(pr)}) or on a topic branch, or have the fork open the PR from a non-${branch} branch`
+      : name.startsWith("origin/")
+        ? `git branch ${branch} ${judged.slice(0, 12)}  # then record again`
+        : `bring ${branch} to ${judged.slice(0, 12)} (git switch ${branch} && git merge --ff-only ${judged.slice(0, 12)}), then record again`,
   });
   const own = resolveRef(cwd, `refs/heads/${branch}`);
   if (own !== null) return own === judged ? nothing : elsewhere(branch, own);

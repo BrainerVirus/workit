@@ -28,6 +28,7 @@ case "$1 $2" in
       exit 0 ;;
     esac
     cat > /dev/null
+    if [ -f "$STUB_DIR/comment.fail" ]; then echo "gateway timeout" >&2; exit 1; fi
     echo '{"id":"4-1"}' ;;
   "issue attach")
     case "$*" in *--help*) echo "Usage: ytrack issue attach <ISSUE> <file>..."; exit 0 ;; esac ;;
@@ -349,4 +350,24 @@ it("Given a yes already used, When the same update runs a third time, Then it as
   expect((await call(args)).code).toBe(0);
   expect((await call(args)).code).toBe(3);
   expect(writes()).toEqual(["issue command AB2-142 tag A"]);
+});
+
+it("Given a note whose outcome is unknown, When a following update posts the same comment, Then update posts nothing and says it may still land", async () => {
+  writeFileSync(path.join(stubDir, "comment.fail"), "");
+  const noteArgs = ["note", "AB2-142", "--markdown", "Shipped fix"];
+  userApproves((await call(noteArgs)).json().data.approval);
+  const first = await call(noteArgs);
+  expect(first.code).toBe(5);
+  expect(first.json().error).toContain("may or may not have landed");
+  const writesAfterNote = writes().length;
+  expect(writesAfterNote).toBe(1);
+
+  // Even once ytrack recovers, a following `update` with the same comment must not double-post while `note` may still land.
+  rmSync(path.join(stubDir, "comment.fail"), { force: true });
+  const updateArgs = ["update", "AB2-142", "--markdown", "Shipped fix", "--state", "Done"];
+  const second = await call(updateArgs);
+  expect(second.code).toBe(5);
+  expect(second.json().error).toContain("this call posted nothing");
+  expect(second.json().error).toContain("may still land");
+  expect(writes()).toHaveLength(writesAfterNote);
 });

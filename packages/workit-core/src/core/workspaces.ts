@@ -20,7 +20,7 @@ import { checkoutRemotes, remoteMatches, remotePattern } from "./remotes";
 import { canonical as canonicalJson, checkSeal, SEAL_COMMAND } from "./grant-seal";
 import { parseDuration } from "../duration";
 import { LOCALE_RE } from "./config";
-import { askGit } from "../git/run";
+import { askGit, unlessStopped } from "../git/run";
 
 export type VcsProvider = "gitlab" | "github";
 
@@ -1193,7 +1193,8 @@ const inheritedSetting = (
   let matched: ReturnType<typeof matchRuntimeWorkspace>;
   try {
     matched = matchRuntimeWorkspace(cwd, dir);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return null;
   }
   if (!matched) return null;
@@ -1553,7 +1554,8 @@ export const workspaceTrunkCi = (
   let source: RuntimeEntry | undefined;
   try {
     source = matchRuntimeWorkspace(cwd, dir)?.selected;
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     source = undefined;
   }
   const value = source?.trunkCi;
@@ -1878,7 +1880,8 @@ const sealedFloors = (
     chains = [named, ...(named ? [null] : [])]
       .map((name) => chainOf(matchAmong(cwd, sealed, name)))
       .filter((chain) => chain.length > 0);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     // Sealed entries that tie here: the gate stays.
     return covered ? [blanket] : [];
   }
@@ -1950,7 +1953,8 @@ export const workspaceReleaseNotes = (
   const match = (name: string | null) => {
     try {
       return matchRuntimeWorkspace(cwd, where, name);
-    } catch {
+    } catch (error) {
+      unlessStopped(error);
       return null; // Unreadable: no workspace.
     }
   };
@@ -2176,7 +2180,8 @@ export const workspaceTierModelIssues = (cwd: string, dir?: string): string[] =>
   let matched: ReturnType<typeof matchRuntimeWorkspace>;
   try {
     matched = matchRuntimeWorkspace(cwd, dir);
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return [];
   }
   const issues: string[] = [];

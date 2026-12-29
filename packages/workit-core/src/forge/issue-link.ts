@@ -20,6 +20,7 @@ import {
   findDuplicate,
   markerPresent,
   rememberPending,
+  wantedContentHash,
   withMarker,
   writeOnce,
   youTrackMarker,
@@ -420,6 +421,7 @@ async function youTrackBacklink(
       action: "workit pr backlink",
       where: "comments",
       marker,
+      contentHash: wantedContentHash({ where: "comments", text }),
     });
   } catch (error) {
     // The PR exists by now, so a held lock must not end `pr create`.
@@ -454,6 +456,12 @@ async function youTrackBacklink(
         : `${outcome.error}; after the yes, re-run workit pr create to post it once`,
       approval,
     };
+  }
+  if (outcome.status === "unknown") {
+    const note = outcome.error.includes("may still land")
+      ? outcome.error
+      : `${outcome.error}; it may still land: check ${issueId} in YouTrack, and do not post it again for two minutes`;
+    return { status: "unknown", note };
   }
   return { status: outcome.status, ...("error" in outcome ? { note: outcome.error } : {}) };
 }

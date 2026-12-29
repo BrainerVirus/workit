@@ -264,6 +264,26 @@ test("Given a PR by number, When a pass names no commit, Then it is refused; an 
   expect((await run(root, [...byNumber, "--head", s2])).json.data.head).toBe(s2);
 });
 
+test("Given a local branch that is behind the judged commit on origin, When a verdict names the judged commit with --head, Then head_moved advises updating the local branch", async () => {
+  const { root, s1 } = authored();
+  const bare = path.join(temp(), "bare.git");
+  git(root, "init", "-q", "--bare", bare);
+  git(root, "remote", "add", "origin", bare);
+  const s2 = commit(root, "b.ts", "export const b = 2;\n");
+  git(root, "push", "-q", "origin", "main", "feature/x");
+  // Reset local feature/x back to s1 while origin/feature/x stays at s2.
+  git(root, "reset", "-q", "--hard", s1);
+  const refused = await record(root, "verified", ["--head", s2]);
+  expect(refused.code, refused.stdout).toBe(3);
+  expect(refused.json.error).toStartWith("head_moved:");
+  expect(refused.json.error).toContain(
+    `local feature/x is at ${s1.slice(0, 12)}, behind the judged ${s2.slice(0, 12)}`,
+  );
+  expect(refused.json.unblock).toContain(`update feature/x to ${s2.slice(0, 12)}`);
+  expect(refused.json.unblock).toContain(`--head ${s2.slice(0, 12)}`);
+  expect(refused.json.unblock).not.toContain(`--head ${s1.slice(0, 12)}`);
+});
+
 test("Given a commit that is not the branch's, When a verdict names it with --head, Then it is refused", async () => {
   const { root } = authored();
   const base = git(root, "rev-parse", "main");

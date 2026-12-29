@@ -235,6 +235,27 @@ test("Given a workspace flag, a watch flag, coverage or report files, or two run
   expect(rerunOf("bun test", "bun", root)).toBeNull();
 });
 
+test("Given pytest with --cov in addopts (pyproject.toml, pytest.ini, setup.cfg or tox.ini), When rerunCommand runs, Then there is no rerun unless --no-cov overrides it", () => {
+  const configs: Array<[string, string]> = [
+    ["pyproject.toml", '[tool.pytest.ini_options]\naddopts = "--cov=pkg -q"\n'],
+    ["pyproject.toml", '[tool.pytest.ini_options]\naddopts = [\n  "--cov=pkg",\n  "-q",\n]\n'],
+    ["pytest.ini", "[pytest]\naddopts = -q --cov=pkg\n"],
+    ["setup.cfg", "[tool:pytest]\naddopts =\n  -q\n  --cov=pkg\n"],
+    ["tox.ini", "[pytest]\naddopts = --cov\n"],
+  ];
+  for (const [file, content] of configs) {
+    const root = repo(["t/test_a.py"]);
+    writeFileSync(path.join(root, file), content);
+    expect(rerunOf("pytest tests", "pytest", root), `${file}: ${content}`).toBeNull();
+    expect(rerunOf("pytest --no-cov tests", "pytest", root), `${file} --no-cov`).toBe(
+      "pytest --no-cov ./t/a.x",
+    );
+  }
+  const safe = repo(["t/test_a.py"]);
+  writeFileSync(path.join(safe, "pyproject.toml"), '[tool.pytest.ini_options]\naddopts = "-q"\n');
+  expect(rerunOf("pytest tests", "pytest", safe)).toBe("pytest ./t/a.x");
+});
+
 const ended = (log: string, fields: Partial<CheckRun> = {}): CheckRun => ({
   exitCode: 1,
   signal: null,
