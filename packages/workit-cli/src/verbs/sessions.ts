@@ -9,6 +9,7 @@ import { isSessionHost, SESSION_HOSTS } from "@workit-dev/core/src/store/index-d
 import { emit, fail, type Io } from "../output";
 import { ask, USAGE as ASK_USAGE } from "./sessions/ask";
 import { list, USAGE as LIST_USAGE } from "./sessions/list";
+import { loop, USAGE as LOOP_USAGE } from "./sessions/loop";
 import { CONTINUE_USAGE, continueIn, resume, RESUME_USAGE } from "./sessions/resume";
 import { search, USAGE as SEARCH_USAGE } from "./sessions/search";
 import type { SessionsArgs } from "./sessions/shared";
@@ -25,9 +26,7 @@ const SUBCOMMANDS: Record<
   "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
   ask: { run: ask, usage: ASK_USAGE },
 };
-const USAGE = Object.values(SUBCOMMANDS)
-  .map((sub) => sub.usage)
-  .join(" | ");
+const USAGE = [...Object.values(SUBCOMMANDS).map((sub) => sub.usage), LOOP_USAGE].join(" | ");
 const DEFAULT_LIMIT = 20;
 
 /** `YYYY-MM-DD` as its UTC midnight, or null. */
@@ -90,6 +89,7 @@ const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } 
 
 export async function run(argv: string[], io: Io): Promise<number> {
   const [name, ...rest] = argv;
+  if (name === "loop") return loop(rest, io);
   const sub =
     name !== undefined && Object.hasOwn(SUBCOMMANDS, name) ? SUBCOMMANDS[name] : undefined;
   if (sub === undefined)

@@ -3387,6 +3387,15 @@ export function summarizeRow(row: ReadRow): RowSummary {
       summary = `${text("name") || argv || "check"} ${text("result") || "?"}${exit}${row.timedOut === true ? ", timed out" : ""}`;
       break;
     }
+    case "sessions.loop.round": {
+      const round = typeof row.round === "number" ? row.round : "?";
+      const max = typeof row.maxRounds === "number" ? row.maxRounds : "?";
+      const failPart = text("failingCheck")
+        ? ` (${text("failingCheck")} exit ${typeof row.failingExitCode === "number" ? row.failingExitCode : "?"})`
+        : "";
+      summary = `loop ${text("loopId")} round ${round}/${max} [${text("host") || "?"}]: ${text("status") || "?"}${failPart}`;
+      break;
+    }
     case "pr.merge.intent":
       summary = `#${row.pr ?? "?"} merge requested (${text("method") || "?"}) at ${(row.head ?? "?").slice(0, 12)}`;
       break;

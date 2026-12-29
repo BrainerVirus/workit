@@ -671,6 +671,13 @@ export const VERBS: readonly VerbEntry[] = [
         summary:
           "Ask a host run headless (claude -p, codex exec, opencode run; default the session's own host) a question about the session from its cwd, the prompt the question plus the resume brief and transcript path; --print prints the command instead",
       },
+      {
+        name: "loop",
+        usage:
+          "workit sessions loop [<brief>] [--prompt <text> | --brief <text> | --file <path>] [--check <name>…] [--host <host>] [--model <model>] [--max-rounds <n>] [--tail <lines>] [--timeout <s>]",
+        summary:
+          "Run a headless host in a linked worktree for up to --max-rounds (default 3), running configured checks after each round and feeding the failing check's bounded log tail into the next round until checks pass",
+      },
     ],
     examples: [
       "workit sessions list --json",
@@ -679,6 +686,7 @@ export const VERBS: readonly VerbEntry[] = [
       "workit sessions resume 3f2a --print",
       "workit sessions continue-in 3f2a --host codex",
       'workit sessions ask 3f2a "what failed?" --print',
+      'workit sessions loop "fix failing parser tests" --check test --max-rounds 3',
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input.",
