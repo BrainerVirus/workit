@@ -26,9 +26,9 @@ const list = (d?: string): Field & { d?: string } => ({ type: "array", ...(d ? {
 const int = (d?: string): Field & { d?: string } => ({ type: "integer", ...(d ? { d } : {}) });
 
 const scopeFields = {
-  paths: list("Scope paths (default: whole checkout)."),
+  paths: list("Scope paths (default: .)."),
   exclusions: list(),
-  scope: str("Scope description."),
+  scope: str("Scope."),
 };
 const refs = list("Paths or URLs.");
 
@@ -93,7 +93,7 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
 };
 
 const COMMON: Record<string, Field & { d?: string }> = {
-  taskId: str("Omit for this branch's task."),
+  taskId: str("Omit for current branch."),
   expectedRevision: str(),
   expectedWorkspaceRevision: str(),
 };
