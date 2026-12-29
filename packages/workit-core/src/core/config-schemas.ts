@@ -206,6 +206,19 @@ const EDITOR_DEFINITIONS = new Map<unknown, JsonSchema>([
   [entry.changelog, enumOf(CHANGELOG_MODES)],
   [entry.docs, enumOf(DOCS_MODES)],
   [
+    entry.docsPaths,
+    {
+      anyOf: [
+        repoPath("A repo-relative user documentation path or glob."),
+        {
+          type: "array",
+          minItems: 1,
+          items: repoPath("A repo-relative user documentation path or glob."),
+        },
+      ],
+    },
+  ],
+  [
     entry.changelogPath,
     {
       anyOf: [

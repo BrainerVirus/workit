@@ -31,7 +31,9 @@ import {
   workitWords,
 } from "@workit-dev/core/src/core/person-command";
 import { progressFor } from "../progress";
+import { checkDocsSurface } from "@workit-dev/core/src/core/docs-gate";
 import { languageName } from "@workit-dev/core/src/core/release-notes";
+import { workspaceChangelog } from "@workit-dev/core/src/core/workspaces";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import { verifyReleased } from "@workit-dev/core/src/forge/verify";
@@ -661,6 +663,15 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
     const missing = context.data.package
       ? missingSectionNote(context.data, context.data.package)
       : null;
+    const surface = context.data.previousTag
+      ? checkDocsSurface(io.cwd, {
+          baseRev: context.data.previousTag,
+          headRev: context.data.ref,
+          docsPaths: workspaceChangelog(io.cwd).docsPaths,
+        })
+      : null;
+    const undocumentedSurface = surface?.addedUndocumented ?? [];
+    const removedDocumentedSurface = surface?.removedDocumented ?? [];
     return emit(
       io,
       ok({
@@ -671,6 +682,8 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
         mode: context.data.mode,
         ...(locale ? { locale } : {}),
         ...(missing ? { note: missing } : {}),
+        ...(undocumentedSurface.length ? { undocumentedSurface } : {}),
+        ...(removedDocumentedSurface.length ? { removedDocumentedSurface } : {}),
         diff: shown.diff,
       }),
       (data) => [
@@ -679,6 +692,22 @@ async function notesVerb(argv: string[], io: Io, deps: GrantDeps): Promise<numbe
         ...draftLines(shown, `release notes of ${version}`),
         "",
         ...(missing ? [`note: ${missing}`] : []),
+        ...(undocumentedSurface.length
+          ? [
+              `undocumented surface changes since ${context.data.previousTag} (in no user doc):`,
+              ...undocumentedSurface.map(
+                (item) => `  - ${item.kind}: ${item.name} (${item.source})`,
+              ),
+            ]
+          : []),
+        ...(removedDocumentedSurface.length
+          ? [
+              `removed surface still named in user docs since ${context.data.previousTag}:`,
+              ...removedDocumentedSurface.map(
+                (ref) => `  - ${ref.item.kind}: ${ref.item.name} (${ref.file}:${ref.line})`,
+              ),
+            ]
+          : []),
         data.keptHighlights
           ? "next: edit the Highlights in that file if the user asks; re-running draft keeps them (--reset drops them)"
           : "next: add a `## Highlights` section at the top of that file: 1-3 bullets of what users get, from the user's pointers",

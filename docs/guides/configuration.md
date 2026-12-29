@@ -537,14 +537,22 @@ another way.
 - `docs`: `off` (default) or `when-user-facing`. When it is on, the ship skill
   updates only the README and guide lines the diff made false, names public
   surfaces no doc covers in the PR body, and reports a pass that changed
-  nothing. `pr create` checks it without blocking: a doc file in the diff, or
-  a `Docs` line in the PR body.
+  nothing. For repositories with a detectable public surface (CLI registry
+  verbs/flags, config schema keys, or `package.json` `bin`/`exports`), `pr create`
+  blocks when a removed surface is still named in user docs (naming file and
+  line) and warns with one advisory line when a new surface is mentioned in no
+  user doc; repositories without such a surface keep the existing `Docs` line
+  check.
+- `docsPaths`: where user documentation lives, repo-relative (one path or glob,
+  or a JSON list). Defaults to `README.md` and `docs/guides/**`; skill files
+  and `docs/agents/**` never count as user docs.
 
 ```bash
 workit workspace set work changelog=create docs=when-user-facing
 workit workspace set work changelogPath=docs/CHANGELOG.md
 workit workspace set work 'changelogPath=["packages/a/CHANGELOG.md","packages/b/CHANGELOG.md"]'
 workit workspace set work 'changelogPath=["projects/*/CHANGELOG.md"]'
+workit workspace set work 'docsPaths=["README.md","docs/handbook/**"]'
 workit workspace set work changelog=null   # back to off
 ```
 

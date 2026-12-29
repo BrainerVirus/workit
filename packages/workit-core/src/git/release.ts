@@ -1249,6 +1249,8 @@ export function releaseToPublish(cwd: string, version: string | null): ForgeResu
 export type ReleaseNotesContext = {
   version: string;
   tag: string;
+  /** The git ref the changelog and public surface are read from (release branch, tag, or HEAD). */
+  ref: string;
   track: string | null;
   /** The release package the notes are for (`pkg-a@0.1.0`), or null for the workspace's version. */
   package: string | null;
@@ -1319,6 +1321,7 @@ function packageNotesContext(
   return {
     version,
     tag,
+    ref,
     track: null,
     package: pkg.name,
     mode: mode.mode,
@@ -1380,6 +1383,7 @@ export function releaseNotesContext(
   return success({
     version,
     tag,
+    ref,
     track: line.track,
     package: null,
     mode: mode.mode,
