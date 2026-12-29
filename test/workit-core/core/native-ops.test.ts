@@ -11,8 +11,12 @@ import {
   nativeGcMarkers,
   nativeGcStore,
   nativePs,
+  nativeStop,
 } from "@workit-dev/core/src/core/native-ops";
 import { readLedger } from "@workit-dev/core/src/ledger-file";
+import { run as runPsVerb } from "../../../packages/workit-cli/src/verbs/ps";
+import { run as runGcVerb } from "../../../packages/workit-cli/src/verbs/gc";
+import type { Io } from "../../../packages/workit-cli/src/output";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 const NATIVE_BIN_CANDIDATES = [
@@ -65,9 +69,34 @@ describe("native-ops opt-in bridge", () => {
     }
   });
 
+  test("nativeStop and nativeCheckRun derive spawn timeouts above their command grace/timeout", () => {
+    const seen: number[] = [];
+    const fakeSpawn = (_cmd: string, _args: readonly string[], opts: { timeout: number }) => {
+      seen.push(opts.timeout);
+      return {
+        status: 0,
+        signal: null,
+        stdout: JSON.stringify({ stopped: [], skipped: [], failed: [] }),
+        stderr: "",
+        error: undefined,
+      };
+    };
+    nativeStop(["p1"], { binaryPath: "/fake/workit-native", spawn: fakeSpawn });
+    nativeStop(["p1", "--grace-ms", "20000"], {
+      binaryPath: "/fake/workit-native",
+      spawn: fakeSpawn,
+    });
+    nativeCheckRun(["lint"], { binaryPath: "/fake/workit-native", spawn: fakeSpawn });
+    nativeCheckRun(["lint", "--timeout", "30"], {
+      binaryPath: "/fake/workit-native",
+      spawn: fakeSpawn,
+    });
+    expect(seen).toEqual([25_000, 35_000, 600_000, 45_000]);
+  });
+
   test.skipIf(!NATIVE_BIN)(
     "live workit-native check --record writes a ledger row that TypeScript readLedger verifies cleanly",
-    () => {
+    async () => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "workit-native-ops-"));
       try {
         const repo = path.join(tmp, "repo");
@@ -137,6 +166,16 @@ describe("native-ops opt-in bridge", () => {
           expect(ledger.value.rows.length).toBe(2);
           expect(ledger.value.integrity?.unverified ?? []).toEqual([]);
           expect(ledger.value.integrity?.chained).toBe(2);
+          const firstRow = ledger.value.rows[0] as {
+            actor?: { host?: string };
+            tree?: string;
+            cwd?: string;
+          };
+          expect(firstRow.actor?.host).toBeDefined();
+          expect(firstRow.actor?.host).not.toBe("unknown");
+          expect(typeof firstRow.tree).toBe("string");
+          expect(firstRow.tree?.length).toBe(40);
+          expect(firstRow.cwd).toBe(".");
         }
 
         const storeGc = nativeGcStore({ binaryPath: NATIVE_BIN!, repo, env });
@@ -146,6 +185,34 @@ describe("native-ops opt-in bridge", () => {
         const markersGc = nativeGcMarkers({ binaryPath: NATIVE_BIN!, repo, env, dryRun: true });
         expect(markersGc.ok).toBe(true);
         if (markersGc.ok) expect(markersGc.data.dryRun).toBe(true);
+
+        const makeIo = (extraEnv: NodeJS.ProcessEnv) => {
+          const out: string[] = [];
+          const err: string[] = [];
+          const io: Io = {
+            cwd: repo,
+            env: { ...env, ...extraEnv },
+            json: true,
+            stdout: (s) => out.push(s),
+            stderr: (s) => err.push(s),
+          };
+          return { io, out, err };
+        };
+        const psCapture = makeIo({
+          [NATIVE_OPS_ENV]: "1",
+          WORKIT_NATIVE_BIN: NATIVE_BIN!,
+        });
+        const psCode = await runPsVerb(["--json"], psCapture.io);
+        expect(psCode).toBe(0);
+        expect(JSON.parse(psCapture.out.join("")).data.processes).toEqual([]);
+
+        const gcCapture = makeIo({
+          [NATIVE_OPS_ENV]: "1",
+          WORKIT_NATIVE_BIN: NATIVE_BIN!,
+        });
+        const gcCode = await runGcVerb(["--store", "--json"], gcCapture.io);
+        expect(gcCode).toBe(0);
+        expect(JSON.parse(gcCapture.out.join("")).data).toEqual({ apply: false, blobs: null });
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }

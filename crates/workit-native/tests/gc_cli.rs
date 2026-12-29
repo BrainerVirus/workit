@@ -287,3 +287,73 @@ fn gc_markers_respects_worktree_bind_live_leads_and_retention() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn gc_store_fails_closed_when_ledger_is_unreadable_and_preserves_blobs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = temp_dir("unreadable-ledger");
+    let state_dir = root.join("state");
+    let repo_dir = root.join("repo");
+    fs::create_dir_all(&state_dir).expect("mkdir state");
+    fs::create_dir_all(&repo_dir).expect("mkdir repo");
+    init_git_repo(&repo_dir);
+
+    let store_root = repo_dir.join(".git").join("workit");
+    let ledger_dir = store_root.join("ledger");
+    fs::create_dir_all(&ledger_dir).expect("mkdir ledger");
+    let ref_hex = "d".repeat(64);
+    let ledger_file = ledger_dir.join("ledger.jsonl");
+    fs::write(
+        &ledger_file,
+        format!(
+            "{{\"v\":1,\"id\":\"r1\",\"type\":\"check\",\"logDigest\":\"sha256:{ref_hex}\"}}\n"
+        ),
+    )
+    .expect("write ledger");
+
+    let db_path = store_root.join("store.db");
+    let conn = Connection::open(&db_path).expect("open store.db");
+    conn.execute_batch(
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+         INSERT INTO meta (key, value) VALUES ('schema_version', '3'), ('compat_version', '1');
+         CREATE TABLE blob (
+           digest BLOB PRIMARY KEY,
+           bytes BLOB NOT NULL,
+           size INTEGER NOT NULL,
+           created_at INTEGER NOT NULL
+         ) STRICT;",
+    )
+    .expect("init store.db");
+    let now_ms: i64 = 1_800_000_000_000;
+    let old_ms: i64 = now_ms - (40 * 86_400_000);
+    conn.execute(
+        "INSERT INTO blob (digest, bytes, size, created_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![hex_to_bytes(&ref_hex), vec![9u8; 64], 64i64, old_ms],
+    )
+    .expect("insert ref");
+    drop(conn);
+
+    fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600)).expect("chmod db");
+    fs::set_permissions(&ledger_file, fs::Permissions::from_mode(0o000)).expect("chmod ledger");
+
+    let now_str = now_ms.to_string();
+    let repo_str = repo_dir.to_string_lossy().into_owned();
+    let out = run_gc(
+        &state_dir,
+        &[
+            "gc", "--store", "--apply", "--repo", &repo_str, "--now-ms", &now_str, "--json",
+        ],
+    );
+    fs::set_permissions(&ledger_file, fs::Permissions::from_mode(0o600)).expect("restore perms");
+
+    assert_ne!(out.status.code(), Some(0));
+    let conn = Connection::open(&db_path).expect("reopen");
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM blob", [], |r| r.get(0))
+        .expect("count blobs");
+    assert_eq!(count, 1);
+
+    let _ = fs::remove_dir_all(&root);
+}

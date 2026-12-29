@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitCode;
 #[cfg(unix)]
+use std::sync::OnceLock;
+#[cfg(unix)]
 use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -588,6 +590,17 @@ fn check_single_safe(file: &Path, required: bool) -> Result<Option<u64>, Failure
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
+        if let Some(uid) = current_unix_uid()
+            && meta.uid() != uid
+        {
+            return Err(format!(
+                "{} is not safe to open: owned by uid {} (expected {})",
+                file.display(),
+                meta.uid(),
+                uid
+            )
+            .into());
+        }
         let mode = meta.mode() & 0o777;
         if mode & 0o077 != 0 {
             return Err(format!(
@@ -599,6 +612,28 @@ fn check_single_safe(file: &Path, required: bool) -> Result<Option<u64>, Failure
         }
     }
     Ok(Some(meta.len()))
+}
+
+#[cfg(unix)]
+fn current_unix_uid() -> Option<u32> {
+    static UID: OnceLock<Option<u32>> = OnceLock::new();
+    *UID.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let Ok(meta) = fs::metadata("/proc/self") {
+                return Some(meta.uid());
+            }
+        }
+        let out = Command::new("id").arg("-u").output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse::<u32>()
+            .ok()
+    })
 }
 
 fn open_threads_db(db_path: &Path) -> Result<Connection, Failure> {
@@ -1048,8 +1083,14 @@ fn group_alive(pgid: i64) -> bool {
 fn unix_kill_probe(target: &str) -> bool {
     let output = Command::new("/bin/kill")
         .args(["-0", "--", target])
+        .env("LC_ALL", "C")
         .output()
-        .or_else(|_| Command::new("kill").args(["-0", "--", target]).output());
+        .or_else(|_| {
+            Command::new("kill")
+                .args(["-0", "--", target])
+                .env("LC_ALL", "C")
+                .output()
+        });
     match output {
         Ok(out) if out.status.success() => true,
         Ok(out) => {
@@ -1064,8 +1105,14 @@ fn unix_kill_probe(target: &str) -> bool {
 fn unix_send_signal(signal: &str, target: &str) -> Result<(), String> {
     let output = Command::new("/bin/kill")
         .args([signal, "--", target])
+        .env("LC_ALL", "C")
         .output()
-        .or_else(|_| Command::new("kill").args([signal, "--", target]).output())
+        .or_else(|_| {
+            Command::new("kill")
+                .args([signal, "--", target])
+                .env("LC_ALL", "C")
+                .output()
+        })
         .map_err(|e| e.to_string())?;
     if output.status.success() {
         return Ok(());

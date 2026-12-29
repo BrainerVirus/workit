@@ -166,6 +166,8 @@ fn check_runs_configured_light_check_records_blob_and_ledger_and_routes_heavy_to
     assert_eq!(row["name"], "lint");
     assert_eq!(row["configured"], true);
     assert_eq!(row["result"], "passed");
+    assert!(row["actor"]["host"].as_str().is_some());
+    assert!(row["tree"].as_str().expect("tree").len() == 40);
     assert_eq!(row["prevHash"], Value::Null);
     assert!(row["rowHash"].as_str().expect("rowHash").len() == 64);
 
@@ -192,7 +194,13 @@ fn check_redacts_secrets_and_enforces_timeout() {
     let repo = temp_dir("redact-timeout");
     init_git_repo(&repo);
 
-    let secret_cmd = "echo token=ghp_1234567890abcdef1234567890";
+    let secret_cmd = concat!(
+        "echo PASSWORD=hunter2secret; ",
+        "echo https://alice:topsecret@example.com/repo; ",
+        "echo Authorization: bearer lowercasetoken123456; ",
+        "echo Bearer firsttok123456 Bearer secondtok123456; ",
+        "echo token=ghp_1234567890abcdef1234567890"
+    );
     let out = run_check(&repo, &["check", "--shell", "--json", "--", secret_cmd]);
     assert_eq!(out.status.code(), Some(0));
     let body: Value = serde_json::from_slice(&out.stdout).expect("json");
@@ -203,11 +211,17 @@ fn check_redacts_secrets_and_enforces_timeout() {
         .filter_map(Value::as_str)
         .collect::<Vec<_>>()
         .join("\n");
+    assert!(!tail_joined.contains("hunter2secret"));
+    assert!(!tail_joined.contains("topsecret"));
+    assert!(!tail_joined.contains("lowercasetoken123456"));
+    assert!(!tail_joined.contains("firsttok123456"));
+    assert!(!tail_joined.contains("secondtok123456"));
     assert!(!tail_joined.contains("ghp_1234567890abcdef1234567890"));
     assert!(tail_joined.contains("[REDACTED]"));
 
     #[cfg(unix)]
     {
+        let start = std::time::Instant::now();
         let timed = run_check(
             &repo,
             &[
@@ -215,17 +229,46 @@ fn check_redacts_secrets_and_enforces_timeout() {
                 "--timeout",
                 "0.2",
                 "--no-record",
+                "--shell",
                 "--json",
                 "--",
-                "sleep",
-                "5",
+                "sleep 5; echo done",
             ],
         );
+        let elapsed = start.elapsed();
         assert_eq!(timed.status.code(), Some(4));
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "timed out command with grandchild blocked for {elapsed:?}"
+        );
         let timed_json: Value = serde_json::from_slice(&timed.stdout).expect("json");
         assert_eq!(timed_json["ok"], false);
         assert_eq!(timed_json["data"]["timedOut"], true);
     }
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[cfg(unix)]
+#[test]
+fn check_fails_closed_when_ledger_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = temp_dir("record-fail");
+    init_git_repo(&repo);
+    let ledger_dir = repo.join(".git").join("workit").join("ledger");
+    fs::create_dir_all(&ledger_dir).expect("mkdir ledger");
+    let ledger_file = ledger_dir.join("ledger.jsonl");
+    fs::write(&ledger_file, "").expect("touch ledger");
+    fs::set_permissions(&ledger_file, fs::Permissions::from_mode(0o400)).expect("chmod 0400");
+
+    let out = run_check(&repo, &["check", "--json", "--", "git", "--version"]);
+    fs::set_permissions(&ledger_file, fs::Permissions::from_mode(0o600)).expect("restore");
+
+    assert_eq!(out.status.code(), Some(5));
+    let body: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(body["ok"], false);
+    assert_eq!(body["code"], "unavailable");
 
     let _ = fs::remove_dir_all(&repo);
 }

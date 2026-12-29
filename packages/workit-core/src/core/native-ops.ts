@@ -15,6 +15,10 @@ export const NATIVE_OPS_ENV = "WORKIT_NATIVE_OPS";
 export const NATIVE_OPS_RUNTIME_EXIT = 4;
 
 const OPS_TIMEOUT_MS = 10_000;
+const STOP_DEFAULT_GRACE_MS = 10_000;
+const STOP_TIMEOUT_HEADROOM_MS = 15_000;
+const CHECK_DEFAULT_TIMEOUT_MS = 600_000;
+const CHECK_TIMEOUT_HEADROOM_MS = 15_000;
 
 /** Returns true when opt-in native operational CLI verbs (`ps`, `stop`, `gc`, `check`) are enabled. */
 export const isNativeOpsEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
@@ -259,11 +263,27 @@ export const nativePs = (
 ): NativeOpsResult<NativePsReport> =>
   runNativeOps<NativePsReport>(["ps", ...(options.all ? ["--all"] : []), "--json"], options);
 
+function parseFlagNumber(args: readonly string[], flag: string): number | null {
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--") break;
+    if (args[i] === flag) {
+      const value = Number(args[i + 1]);
+      return Number.isFinite(value) && value >= 0 ? value : null;
+    }
+  }
+  return null;
+}
+
 export const nativeStop = (
   args: readonly string[],
   options: NativeOpsOptions = {},
-): NativeOpsResult<NativeStopReport> =>
-  runNativeOps<NativeStopReport>(["stop", ...args, "--json"], options);
+): NativeOpsResult<NativeStopReport> => {
+  const graceMs = parseFlagNumber(args, "--grace-ms") ?? STOP_DEFAULT_GRACE_MS;
+  return runNativeOps<NativeStopReport>(["stop", ...args, "--json"], {
+    ...options,
+    timeoutMs: options.timeoutMs ?? graceMs + STOP_TIMEOUT_HEADROOM_MS,
+  });
+};
 
 export const nativeGcStore = (
   options: NativeOpsOptions & { apply?: boolean; repo?: string; nowMs?: number } = {},
@@ -306,5 +326,14 @@ export const nativeCheckList = (
 export const nativeCheckRun = (
   args: readonly string[],
   options: NativeOpsOptions = {},
-): NativeOpsResult<NativeCheckRunReport> =>
-  runNativeOps<NativeCheckRunReport>(["check", ...args, "--json"], options);
+): NativeOpsResult<NativeCheckRunReport> => {
+  const timeoutSec = parseFlagNumber(args, "--timeout");
+  const defaultTimeoutMs =
+    timeoutSec !== null
+      ? Math.ceil(timeoutSec * 1000) + CHECK_TIMEOUT_HEADROOM_MS
+      : CHECK_DEFAULT_TIMEOUT_MS;
+  return runNativeOps<NativeCheckRunReport>(["check", ...args, "--json"], {
+    ...options,
+    timeoutMs: options.timeoutMs ?? defaultTimeoutMs,
+  });
+};

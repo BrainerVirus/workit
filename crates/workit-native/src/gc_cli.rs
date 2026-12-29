@@ -150,7 +150,7 @@ fn run_store_gc(
 
     check_sqlite_files_safe(&db_path, true)?;
     let before_bytes = store_db_bytes(&db_path);
-    let referenced = collect_referenced_digests(&store_root);
+    let referenced = collect_referenced_digests(&store_root)?;
 
     let mut conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(std::time::Duration::from_millis(5_000))?;
@@ -167,8 +167,12 @@ fn run_store_gc(
     };
 
     let mut vacuum_error: Option<String> = None;
-    if !dry_run && let Err(err) = conn.execute_batch("VACUUM") {
-        vacuum_error = Some(err.to_string());
+    if !dry_run {
+        if let Err(err) = conn.execute_batch("VACUUM") {
+            vacuum_error = Some(err.to_string());
+        } else {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
     }
     drop(conn);
 
@@ -320,25 +324,42 @@ fn store_db_bytes(db_path: &Path) -> u64 {
     main_size.saturating_add(wal_size)
 }
 
-fn collect_referenced_digests(store_root: &Path) -> HashSet<String> {
+fn collect_referenced_digests(store_root: &Path) -> Result<HashSet<String>, Failure> {
     let mut out = HashSet::new();
     let ledger_dir = store_root.join("ledger");
-    scan_ledger_file(&ledger_dir.join("ledger.jsonl"), &mut out);
-    scan_ledger_file(&store_root.join("ledger.jsonl"), &mut out);
-    if let Ok(entries) = fs::read_dir(ledger_dir.join("ledger.d")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-                scan_ledger_file(&path, &mut out);
+    scan_ledger_file(&ledger_dir.join("ledger.jsonl"), &mut out)?;
+    scan_ledger_file(&store_root.join("ledger.jsonl"), &mut out)?;
+    let ledger_d = ledger_dir.join("ledger.d");
+    match fs::read_dir(&ledger_d) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|err| {
+                    format!(
+                        "cannot read ledger.d entry in {}: {err}",
+                        ledger_d.display()
+                    )
+                })?;
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+                    scan_ledger_file(&path, &mut out)?;
+                }
             }
         }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            return Err(format!("cannot read {}: {err}", ledger_d.display()).into());
+        }
     }
-    out
+    Ok(out)
 }
 
-fn scan_ledger_file(file: &Path, out: &mut HashSet<String>) {
-    let Ok(text) = fs::read_to_string(file) else {
-        return;
+fn scan_ledger_file(file: &Path, out: &mut HashSet<String>) -> Result<(), Failure> {
+    let text = match fs::read_to_string(file) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => {
+            return Err(format!("cannot read ledger {}: {err}", file.display()).into());
+        }
     };
     for line in text.lines() {
         let trimmed = line.trim();
@@ -349,6 +370,7 @@ fn scan_ledger_file(file: &Path, out: &mut HashSet<String>) {
             walk_digests(&value, out);
         }
     }
+    Ok(())
 }
 
 fn walk_digests(value: &Value, out: &mut HashSet<String>) {
@@ -706,6 +728,7 @@ pub(crate) fn resolve_clone_store_root(cwd: &Path) -> Result<PathBuf, Failure> {
     let out = Command::new("git")
         .args(["rev-parse", "--git-common-dir"])
         .current_dir(cwd)
+        .env("LC_ALL", "C")
         .output();
     match out {
         Ok(res) if res.status.success() => {
@@ -719,10 +742,23 @@ pub(crate) fn resolve_clone_store_root(cwd: &Path) -> Result<PathBuf, Failure> {
                 };
                 return Ok(resolved.join("workit"));
             }
+            Err("git rev-parse --git-common-dir returned empty output".into())
         }
-        _ => {}
+        Ok(res) => {
+            let stderr = String::from_utf8_lossy(&res.stderr).to_ascii_lowercase();
+            if stderr.contains("not a git repository") {
+                Ok(cwd.join(".workit"))
+            } else {
+                Err(format!(
+                    "git rev-parse --git-common-dir failed: {}",
+                    String::from_utf8_lossy(&res.stderr).trim()
+                )
+                .into())
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(cwd.join(".workit")),
+        Err(err) => Err(format!("cannot run git rev-parse: {err}").into()),
     }
-    Ok(cwd.join(".workit"))
 }
 
 #[cfg(test)]
