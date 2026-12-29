@@ -2,15 +2,17 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slices 0–14 of #1254 are wired behind opt-in flags (`WORKIT_NATIVE_HOOK=1`,
-`WORKIT_NATIVE_STORE=1`, `WORKIT_NATIVE_WASM=1`) with side-by-side fixture
+Status: slices 0–15 of #1254 are wired behind opt-in flags (`WORKIT_NATIVE_HOOK=1`,
+`WORKIT_NATIVE_STORE=1`, `WORKIT_NATIVE_WASM=1`, `WORKIT_NATIVE_OPS=1`) with side-by-side fixture
 parity: the per-user SQLite store (`open`, `identity`, `inspect`, incremental
 `import`, `query`, FTS5 `search`, `prune`, `stats`, `gate_dir` `journal`, and
 `VACUUM INTO` `backup`), the native hook launcher (`hook prefilter`, `hook run`,
-`hook words`, `hook judge` including pure Rust `raw_git`), and the isolated
-`wk-wasm` WebAssembly module wired into `@workit-dev/opencode`. One binary,
-`workit-native`, is built and run on six systems in CI alongside `wk_wasm.wasm`.
-Default-on cutover awaits npm package delivery and the 14-day soak.
+`hook words`, `hook judge` including pure Rust `raw_git`), native operational
+verbs (`ps`, `stop`, `gc --store|--markers`, `check --list` & light/ad-hoc
+`check`), and the isolated `wk-wasm` WebAssembly module wired into
+`@workit-dev/opencode`. One binary, `workit-native`, is built and run on six
+systems in CI alongside `wk_wasm.wasm`. Default-on cutover awaits npm package
+delivery and the 14-day soak.
 
 Each claim below is marked **measured** (a run of `rust.yml` or a command on
 2026-12-23), **read** (the vendor's documentation or source) or **open**.
@@ -64,7 +66,7 @@ native PR red, without a change of ours.
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
 | `crates/workit-native/scripts/pack-native-package.mjs` | Stages and packs publish-ready `@workit-dev/native-<os>-<cpu>` platform packages for all six targets (validating `os`/`cpu`, omitting `libc` so static musl Linux binaries install on both glibc and musl hosts, `publishConfig.provenance`, mode `0755`, and `.exe` naming on Windows) |
-| `crates/workit-native/scripts/native-budget.mjs` | Linux CI budget check measuring 20-run wall p50 (`--version`, `hook prefilter`, `hook run`, seeded `store list`, `wk-wasm` judge) and peak RSS (`<= 60 MiB`) |
+| `crates/workit-native/scripts/native-budget.mjs` | Linux CI budget check measuring 20-run wall p50 (`--version`, `hook prefilter`, `hook run`, seeded `store list`, `ps`, `check` overhead `<= 200 ms`, `wk-wasm` judge) and peak RSS (`<= 60 MiB`) |
 | `.cargo/config.toml` | Links the C runtime into the Windows `.exe` |
 
 `store_dir.rs` repeats the data directory rule of
@@ -328,6 +330,14 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
   zero I/O; any missing, unreadable, corrupt, or erroring artifact records
   `<state>/hook-runs/opencode_wasm__native_fallback__failed.json` and falls back
   to the TypeScript implementation transparently.
+- Under `WORKIT_NATIVE_OPS=1`, `packages/workit-core/src/core/native-ops.ts`
+  exposes typed opt-in bridges to `workit-native ps`, `stop`, `gc --store`,
+  `gc --markers`, `check --list`, and light/ad-hoc `check` (recording redacted
+  log blobs and hash-chained `type: "check"` ledger rows compatible with
+  `verifyIntegrity`). Complex paths (`docker` stops, `--orphans`/`--idle`,
+  check groups, and heavy-lease checks) return exit `4` (`needsRuntime: true`)
+  for transparent TypeScript handoff; `ps` and `gc --store` wire this fast path
+  behind `WORKIT_NATIVE_OPS=1` with zero I/O when unset.
 - Release binary size is gated in `.github/workflows/rust.yml` at `<= 2 MiB`
   gzipped (`2,097,152` bytes) on all six targets.
 - The store has one implementation, so it has no second one to fall back to. A

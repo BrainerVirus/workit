@@ -1,9 +1,12 @@
 //! `workit-native`: proves that a Rust binary with its own SQLite reaches and
 //! runs on every system Workit supports. No product path calls it.
 
+mod check_cli;
 mod doctor;
+mod gc_cli;
 mod hook;
 mod hook_state;
+mod procs_cli;
 mod store_cli;
 mod store_doctor;
 mod store_probe;
@@ -48,6 +51,15 @@ const USAGE: &str = "usage: workit-native --version
                                         copy the live store via VACUUM INTO without -wal/-shm
        workit-native store journal [--json]
                                         inspect and verify the append-only gate journal
+       workit-native ps [--all] [--json]
+                                        list and settle registered background processes from threads.db
+       workit-native stop <id>... | --session <s> | --within <dir> [--reason <why>] [--grace-ms <n>] [--json]
+                                        stop registered non-docker background processes (exit 4 for docker/--orphans/--idle)
+       workit-native gc --store|--markers [--apply | --dry-run] [--repo <dir>] [--now-ms <ms>] [--json]
+                                        prune per-clone store.db blobs/tasks or expired per-user/hook markers
+       workit-native check --list [--cwd <dir>] [--json]
+       workit-native check <name> | [--name <n>] [--shell] [--no-lease --reason <why>] [--timeout <s>] [--no-record] [--full] [--json] -- <cmd...>
+                                        load check config or run light/ad-hoc checks with redacted log & ledger recording (exit 4 for heavy lease)
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
 
 fn main() -> ExitCode {
@@ -83,6 +95,10 @@ fn main() -> ExitCode {
         (["store", "stats", ..], _) => store_cli::run_stats(args.get(2..).unwrap_or_default()),
         (["store", "backup", ..], _) => store_cli::run_backup(args.get(2..).unwrap_or_default()),
         (["store", "journal", ..], _) => store_cli::run_journal(args.get(2..).unwrap_or_default()),
+        (["ps", ..], _) => procs_cli::run_ps(args.get(1..).unwrap_or_default()),
+        (["stop", ..], _) => procs_cli::run_stop(args.get(1..).unwrap_or_default()),
+        (["gc", ..], _) => gc_cli::run(args.get(1..).unwrap_or_default()),
+        (["check", ..], _) => check_cli::run(args.get(1..).unwrap_or_default()),
         (["store-probe", _], Some(dir)) => store_probe::run(Path::new(dir)).map(code),
         ([store_probe::WRITER, _], Some(database)) => {
             store_probe::write_until_killed(Path::new(database)).map(|()| ExitCode::SUCCESS)

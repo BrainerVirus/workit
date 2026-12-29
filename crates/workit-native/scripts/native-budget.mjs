@@ -22,6 +22,8 @@ const BUDGETS = {
   prefilterP50Ms: 60,
   hookRunP50Ms: 60,
   storeListP50Ms: 150,
+  psP50Ms: 60,
+  checkOverheadP50Ms: 200,
   wasmJudgeP50Ms: 1.5,
   maxRssKb: 61_440,
 };
@@ -97,7 +99,14 @@ try {
   mkdirSync(storeDir, { recursive: true });
   writeFileSync(ledgerFile, `${lines.join("\n")}\n`);
 
-  const env = { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STORE_DIR: storeDir };
+  const stateDir = path.join(tmp, "state");
+  mkdirSync(stateDir, { recursive: true });
+  const env = {
+    ...process.env,
+    PATH: process.env.PATH ?? "",
+    WORKIT_STORE_DIR: storeDir,
+    WORKIT_STATE_DIR: stateDir,
+  };
   const imported = spawnSync(binary, ["store", "import", "--repo", repoDir, "--json"], {
     encoding: "utf8",
     env,
@@ -122,6 +131,12 @@ try {
   const hookRun = benchSpawn(["hook", "run", "--check-only", "--json"], { input: hookPayload });
   const storeList = benchSpawn(["store", "list", "--limit", "5", "--json"], { env });
   const storeListRssKb = measureRssKb(["store", "list", "--limit", "5", "--json"], { env });
+  const psBench = benchSpawn(["ps", "--json"], { env });
+  const checkCmd = process.platform === "win32" ? ["cmd", "/c", "exit", "0"] : ["true"];
+  const checkOverhead = benchSpawn(
+    ["check", "--cwd", repoDir, "--no-record", "--json", "--", ...checkCmd],
+    { env },
+  );
 
   const wasm = loadWkWasmFromFile(wasmPath);
   const wasmTimes = [];
@@ -146,6 +161,8 @@ try {
       hookRun,
       storeList,
       storeListRssKb,
+      ps: psBench,
+      checkOverhead,
       wasmJudge,
     },
   };
@@ -160,6 +177,12 @@ try {
     violations.push(`hook run p50 ${hookRun.p50Ms}ms > ${BUDGETS.hookRunP50Ms}ms`);
   if (storeList.p50Ms > BUDGETS.storeListP50Ms)
     violations.push(`store list p50 ${storeList.p50Ms}ms > ${BUDGETS.storeListP50Ms}ms`);
+  if (psBench.p50Ms > BUDGETS.psP50Ms)
+    violations.push(`ps p50 ${psBench.p50Ms}ms > ${BUDGETS.psP50Ms}ms`);
+  if (checkOverhead.p50Ms > BUDGETS.checkOverheadP50Ms)
+    violations.push(
+      `check overhead p50 ${checkOverhead.p50Ms}ms > ${BUDGETS.checkOverheadP50Ms}ms`,
+    );
   if (wasmJudge.p50Ms > BUDGETS.wasmJudgeP50Ms)
     violations.push(`wasm judge p50 ${wasmJudge.p50Ms}ms > ${BUDGETS.wasmJudgeP50Ms}ms`);
   if (storeListRssKb !== null && storeListRssKb > BUDGETS.maxRssKb)
