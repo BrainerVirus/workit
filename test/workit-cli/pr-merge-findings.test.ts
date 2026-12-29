@@ -4,6 +4,9 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { runTaskCommand } from "@/packages/workit-cli/src/task";
+import { closableFindingsForMergedPr } from "@/packages/workit-core/src/core/finding-pr";
+import { success } from "@/packages/workit-core/src/core/task-contract";
+import { TaskStore } from "@/packages/workit-core/src/core/task-store";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import {
@@ -199,4 +202,50 @@ test("Given open findings naming PR #12 or listed in its merge verdict, When wor
       },
     });
   }
+});
+
+test("Given a closed task holding an open finding naming PR #12, When closableFindingsForMergedPr runs, Then the closed task's finding is skipped", async () => {
+  const { repo } = setup();
+  const scope = { description: "checkout", paths: ["."], exclusions: [] };
+  const ref = { kind: "file", path: "feature.txt", digest: null };
+  const recorded = await taskCli(repo.cwd, [
+    "finding",
+    "record",
+    "--payload",
+    JSON.stringify({
+      claim: "closed-task finding naming #12",
+      consequence: "stale",
+      scope,
+      refs: [ref],
+    }),
+  ]);
+  expect(recorded.code).toBe(0);
+
+  // Mark the task closed in the store (simulating an already-closed task with an open finding).
+  const store = new TaskStore(repo.cwd);
+  const tasks = store.listTasks();
+  expect(tasks.ok).toBe(true);
+  if (!tasks.ok) throw new Error(tasks.error);
+  const task = tasks.data[0];
+  expect(closableFindingsForMergedPr(repo.cwd, { pr: 12, verdictId: null })).toHaveLength(1);
+  const closed = store.mutateTask(
+    task.id,
+    task.revision,
+    (current, mutation) =>
+      success(mutation.revision, null, {
+        ...current,
+        status: "closed" as const,
+        closure: {
+          outcome: "stopped" as const,
+          at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+          summary: "stopped",
+          decisionIds: [],
+          evidenceIds: [],
+        },
+      }),
+    new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+  );
+  expect(closed.ok).toBe(true);
+
+  expect(closableFindingsForMergedPr(repo.cwd, { pr: 12, verdictId: null })).toEqual([]);
 });

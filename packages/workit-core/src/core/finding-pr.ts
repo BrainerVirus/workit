@@ -64,52 +64,53 @@ export function verdictMentionsFinding(verdict: StoredRow, findingId: string): b
 type MergedPrFact = {
   pr: number;
   rowId: string;
+  /** True when `rowId` came from a `pr.merged` row (preferred over `pr.status` / `delivery.verified`). */
+  fromMergedRow: boolean;
+  /** Earliest CLI-observed merge timestamp for this PR. */
   at: string;
   base: string | null;
   mergeSha: string | null;
   verdictId: string | null;
 };
 
-/** CLI-observed merged PR facts from the ledger, oldest first, with `pr.merge.verified` SHAs folded in. */
+/**
+ * CLI-observed merged PR facts coalesced per PR, oldest first by earliest
+ * observed merge timestamp: a later `pr.status` or `delivery.verified` row
+ * enriches missing fields without advancing `at` or overwriting `pr.merged`'s
+ * `rowId` or `mergeSha`.
+ */
 function mergedPrFacts(cwd: string): MergedPrFact[] {
   const rows = mergedPrHistory(cwd);
   if (!rows.length) return [];
-  const byRowId = new Map<string, MergedPrFact>();
-  const facts: MergedPrFact[] = [];
+  const byPr = new Map<number, MergedPrFact>();
   for (const row of rows) {
     if (row.pr === undefined) continue;
-    if (row.type === "pr.merge.verified") {
-      const mergedId = str(row.merged);
-      const existing = mergedId ? byRowId.get(mergedId) : undefined;
-      const sha = str(row.mergeSha);
-      if (existing) {
-        if (sha && !existing.mergeSha) existing.mergeSha = sha;
-        continue;
-      }
-      const fact: MergedPrFact = {
+    const isMerged = row.type === "pr.merged";
+    const sha = str(row.mergeSha);
+    const verdictId = str(row.verdictId);
+    const existing = byPr.get(row.pr);
+    if (!existing) {
+      byPr.set(row.pr, {
         pr: row.pr,
         rowId: row.id,
+        fromMergedRow: isMerged,
         at: row.at,
         base: row.base,
         mergeSha: sha,
-        verdictId: null,
-      };
-      byRowId.set(row.id, fact);
-      facts.push(fact);
+        verdictId,
+      });
       continue;
     }
-    const fact: MergedPrFact = {
-      pr: row.pr,
-      rowId: row.id,
-      at: row.at,
-      base: row.base,
-      mergeSha: str(row.mergeSha),
-      verdictId: str(row.verdictId),
-    };
-    byRowId.set(row.id, fact);
-    facts.push(fact);
+    if (row.at < existing.at) existing.at = row.at;
+    if (isMerged && !existing.fromMergedRow) {
+      existing.rowId = row.id;
+      existing.fromMergedRow = true;
+    }
+    if (sha && (!existing.mergeSha || isMerged)) existing.mergeSha = sha;
+    if (row.base && (!existing.base || isMerged)) existing.base = row.base;
+    if (verdictId && (!existing.verdictId || isMerged)) existing.verdictId = verdictId;
   }
-  return facts;
+  return [...byPr.values()].toSorted((a, b) => a.at.localeCompare(b.at));
 }
 
 /**
@@ -149,6 +150,35 @@ const isAncestor = (cwd: string, ancestor: string, descendant: string): boolean 
   }
 };
 
+/** Tracking remote/branch and resolved tip for `branch`: `@{upstream}` first, else `origin` / push remote. */
+function trackingTipFor(cwd: string, branch: string): { target: string; tip: string } | null {
+  const remotes = remoteNames(cwd);
+  try {
+    const upstream = askGit(cwd, [
+      "rev-parse",
+      "--abbrev-ref",
+      "--symbolic-full-name",
+      "@{upstream}",
+    ]);
+    const name = upstream.ok ? upstream.stdout.trim() : "";
+    if (name) {
+      const remote = remotes
+        .filter((entry) => name.startsWith(`${entry}/`) && name.length > entry.length + 1)
+        .toSorted((a, b) => b.length - a.length)[0];
+      if (remote) {
+        const remoteBranch = name.slice(remote.length + 1);
+        const tip = resolveRef(cwd, `refs/remotes/${remote}/${remoteBranch}`);
+        if (tip) return { target: `${remote}/${remoteBranch}`, tip };
+      }
+    }
+  } catch (error) {
+    unlessStopped(error);
+  }
+  const remote = remotes.includes("origin") ? "origin" : pushRemoteName(cwd, branch);
+  const tip = remote ? resolveRef(cwd, `refs/remotes/${remote}/${branch}`) : null;
+  return remote && tip ? { target: `${remote}/${branch}`, tip } : null;
+}
+
 /**
  * Why a check run at `checkHead` is on an older tree than the merge that mended
  * `finding` (or older than the remote protected branch / current HEAD), or null
@@ -159,15 +189,11 @@ export function staleCheckReason(
   finding: Entry<Finding>,
   checkHead: string | null,
   reasonText: string,
-  explicitPr?: number,
 ): string | null {
   const branch = currentBranch(cwd);
   const currentHead = resolveRef(cwd, "HEAD");
   if (!branch && !currentHead) return null;
-  const namedInReason = new Set([
-    ...extractPrNumbers(reasonText),
-    ...(explicitPr !== undefined ? [explicitPr] : []),
-  ]);
+  const namedInReason = new Set(extractPrNumbers(reasonText));
   const merges = mergedPrFacts(cwd).filter(
     (fact) =>
       fact.at >= finding.recordedAt &&
@@ -180,11 +206,14 @@ export function staleCheckReason(
       return `check ran on an older tree (${short(checkHead)}) that does not include merged PR #${fact.pr} (${short(fact.mergeSha)}): run \`workit git sync\`, then \`workit check <name>\`, and resolve it again`;
   }
   if (branch && isProtectedTarget(cwd, branch)) {
-    const remotes = remoteNames(cwd);
-    const remote = remotes.includes("origin") ? "origin" : pushRemoteName(cwd, branch);
-    const remoteTip = remote ? resolveRef(cwd, `refs/remotes/${remote}/${branch}`) : null;
-    if (remoteTip && checkHead && checkHead !== remoteTip && isAncestor(cwd, checkHead, remoteTip))
-      return `check ran on an older tree (${short(checkHead)}) behind ${remote}/${branch} (${short(remoteTip)}): run \`workit git sync\`, then \`workit check <name>\`, and resolve it again`;
+    const tracked = trackingTipFor(cwd, branch);
+    if (
+      tracked &&
+      checkHead &&
+      checkHead !== tracked.tip &&
+      isAncestor(cwd, checkHead, tracked.tip)
+    )
+      return `check ran on an older tree (${short(checkHead)}) behind ${tracked.target} (${short(tracked.tip)}): run \`workit git sync\`, then \`workit check <name>\`, and resolve it again`;
   }
   if (
     checkHead &&
@@ -223,6 +252,7 @@ export function closableFindingsForMergedPr(
     : undefined;
   const out: ClosableFinding[] = [];
   for (const task of tasks.data) {
+    if (task.status === "closed") continue;
     const branch = keys.get(task.id) ?? null;
     for (const finding of task.findings) {
       if (finding.data.disposition !== "open") continue;

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { subcommandHelp } from "@/packages/workit-cli/src/help";
@@ -8,7 +8,7 @@ import { findSubcommand, findVerb } from "@/packages/workit-cli/src/verbs/regist
 import { runTaskCommand } from "@/packages/workit-cli/src/task";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { worktreeTree } from "@/packages/workit-core/src/git/rev";
-import { appendObserved, recordVerdict } from "@/packages/workit-core/src/ledger";
+import { appendObserved, ledgerPath, recordVerdict } from "@/packages/workit-core/src/ledger";
 import { checkObservation } from "../workit-core/task-fixtures";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
 import { main } from "@/packages/workit-cli/src/main";
@@ -427,4 +427,200 @@ test("Given a check run on an older tree than the fixing merge on main, When res
   ]);
   expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
   expect(resolved.json().data.data.resolution.evidenceIds).toEqual([freshCheckId]);
+});
+
+test("Given a PR merged before a finding was recorded, even with later pr.status and delivery.verified rows, When resolved as fixed, Then it is refused", async () => {
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const mergeSha = repo.pushFromElsewhere("main");
+  const past = new Date(Date.now() - 60_000);
+  const merged = appendObserved(
+    repo.cwd,
+    {
+      type: "pr.merged",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/earlier",
+      head: mergeSha,
+      pr: 55,
+      base: "main",
+      mergeSha,
+      method: "squash",
+      verdictId: null,
+      review: "verified",
+      lane: "focused",
+    },
+    { now: past },
+  );
+  expect(merged.ok).toBe(true);
+
+  const findingId = await recordFinding(repo.cwd, {
+    claim: "regression introduced by #55",
+  });
+
+  // Bare pre-finding pr.merged must not count as proof.
+  expect((await resolve(repo.cwd, findingId, "fixed")).code).toBe(1);
+
+  // Later pr.status / delivery.verified observations must not advance the PR's merge timestamp.
+  const future = new Date(Date.now() + 2_000);
+  appendObserved(
+    repo.cwd,
+    {
+      type: "pr.status",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/earlier",
+      pr: 55,
+      state: "merged",
+    },
+    { now: future },
+  );
+  appendObserved(
+    repo.cwd,
+    {
+      type: "delivery.verified",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/earlier",
+      pr: 55,
+      expect: "merged",
+    },
+    { now: new Date(Date.now() + 3_000) },
+  );
+  expect((await resolve(repo.cwd, findingId, "fixed")).code).toBe(1);
+});
+
+test("Given a post-finding pr.merged followed by delivery.verified without mergeSha, When resolved as fixed, Then mergeSha and pr.merged rowId are preserved", async () => {
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const findingId = await recordFinding(repo.cwd, {
+    claim: "timeout bug fixed in #61",
+  });
+  const mergeSha = repo.pushFromElsewhere("main");
+  const merged = appendObserved(
+    repo.cwd,
+    {
+      type: "pr.merged",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/timeout-61",
+      head: mergeSha,
+      pr: 61,
+      base: "main",
+      mergeSha,
+      method: "squash",
+      verdictId: null,
+      review: "verified",
+      lane: "focused",
+    },
+    { now: new Date(Date.now() + 2_000) },
+  );
+  expect(merged.ok).toBe(true);
+  if (!merged.ok) throw new Error(merged.error);
+
+  appendObserved(
+    repo.cwd,
+    {
+      type: "delivery.verified",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/timeout-61",
+      pr: 61,
+      expect: "merged",
+    },
+    { now: new Date(Date.now() + 3_000) },
+  );
+
+  const fixed = await cli(repo.cwd, [
+    "finding",
+    "resolve",
+    ...payload({ findingId, disposition: "fixed", reason: "merged in #61" }),
+  ]);
+  expect(fixed.code, JSON.stringify(fixed.json())).toBe(0);
+  expect(fixed.json().data.data.resolution.mergedPr).toEqual({
+    pr: 61,
+    mergeSha,
+    rowId: String(merged.value.id),
+  });
+});
+
+test("Given merged PR #1 and a finding naming #10, or a spoofed non-CLI pr.merged row, When resolved as fixed, Then both are refused", async () => {
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const findingId = await recordFinding(repo.cwd, {
+    claim: "needs fix in #10",
+  });
+  const mergeSha = repo.pushFromElsewhere("main");
+  const future = new Date(Date.now() + 2_000);
+  appendObserved(
+    repo.cwd,
+    {
+      type: "pr.merged",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/pr-1",
+      head: mergeSha,
+      pr: 1,
+      base: "main",
+      mergeSha,
+      method: "squash",
+      verdictId: null,
+      review: "verified",
+      lane: "focused",
+    },
+    { now: future },
+  );
+  // #1 must not match #10.
+  expect((await resolve(repo.cwd, findingId, "fixed")).code).toBe(1);
+
+  // A non-CLI (agent_asserted) pr.merged row for #10 must be ignored.
+  const file = ledgerPath(repo.cwd);
+  expect(file.ok).toBe(true);
+  if (!file.ok) throw new Error(file.error);
+  appendFileSync(
+    file.value,
+    `${JSON.stringify({
+      v: 1,
+      id: "spoofed-row-10",
+      at: future.toISOString(),
+      type: "pr.merged",
+      observer: "agent_asserted",
+      actor: { host: "claude_code", session: "lead-1", agentId: null },
+      branch: "fix/pr-10",
+      head: mergeSha,
+      pr: 10,
+      base: "main",
+      mergeSha,
+    })}\n`,
+  );
+  expect((await resolve(repo.cwd, findingId, "fixed")).code).toBe(1);
+});
+
+test("Given a check behind fetched origin/main without a pr.merged row, or behind HEAD after an empty commit, When resolved as fixed, Then both are refused", async () => {
+  // 1. Local main strictly behind fetched origin/main (no pr.merged row in ledger).
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const mainFinding = await recordFinding(repo.cwd, {
+    claim: "stale main check must not close finding",
+  });
+  repo.pushFromElsewhere("main");
+  repo.git("fetch", "-q", "origin", "main");
+  passCheck(repo.cwd);
+  const behindRemote = await cli(repo.cwd, [
+    "finding",
+    "resolve",
+    ...payload({ findingId: mainFinding, disposition: "fixed", reason: "checked stale main" }),
+  ]);
+  expect(behindRemote.code).toBe(1);
+  expect(behindRemote.json().error).toContain("behind origin/main");
+  expect(behindRemote.json().error).toContain("workit git sync");
+
+  // 2. Check recorded on an older commit than HEAD (same tree via empty commit).
+  const root = checkout();
+  const branchFinding = await recordFinding(root, {
+    claim: "older commit check must not close finding",
+  });
+  passCheck(root);
+  git(root, ["commit", "-q", "--allow-empty", "-m", "chore: bump head"]);
+  const behindHead = await cli(root, [
+    "finding",
+    "resolve",
+    ...payload({ findingId: branchFinding, disposition: "fixed", reason: "checked older head" }),
+  ]);
+  expect(behindHead.code).toBe(1);
+  expect(behindHead.json().error).toContain("older commit");
 });
