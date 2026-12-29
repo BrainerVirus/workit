@@ -272,7 +272,7 @@ const JUDGE_AGENTS = new Set(["workit-verifier", "workit-reviewer", "workit-deci
 /** Read-only helper agents a depth-1 worker may launch when `delegation.maxDepth === 2` (#1141). */
 const READ_ONLY_NESTED_AGENTS = new Set(["explore"]);
 const FORBIDDEN_NESTED_ROLE =
-  /^[ \t]*ROLE:[ \t]*(?:verifier|reviewer|decider|implementer|babysit)\b/imu;
+  /^[ \t]*ROLE:[ \t]*(?:verifier|reviewer|decider|implementer|babysit(?:ter)?)\b/imu;
 
 const realPathOf = (value: string): string => {
   try {
@@ -1897,22 +1897,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       throw new LaunchRefused(
         `delegation_lineage_denied: a depth-1 worker cannot spawn a judge (${clip(agentRaw || selector?.role || "judge", 40)}) at depth 2: judges must be launched directly by the coordinator so verification stays independent of the author lineage`,
       );
-    if (!READ_ONLY_NESTED_AGENTS.has(agentRaw.toLowerCase()) || forbiddenRole !== undefined)
+    if (!READ_ONLY_NESTED_AGENTS.has(agentRaw) || forbiddenRole !== undefined)
       throw new LaunchRefused(
         `delegation_lineage_denied: a depth-1 worker may only spawn a read-only helper (agent "explore") at depth 2, not ${agentRaw ? clip(agentRaw, 40) : "a write-capable or unnamed agent"}: keep edits in this worker, or report back so the coordinator launches another worker`,
       );
-    if (continuation !== undefined) {
-      const childID = sessionIDOf(continuation);
-      const child = childID ? await readSession(childID) : null;
-      if (!child || parentOf(child) !== session.id || !sameWorkspace(root, child.directory))
-        throw new LaunchRefused(unknownContinuation(event.input));
-      const runsAs = child.agent ?? childAgents.get(child.id) ?? null;
-      if (runsAs !== null && !READ_ONLY_NESTED_AGENTS.has(runsAs.trim().toLowerCase()))
-        throw new LaunchRefused(
-          `delegation_lineage_denied: depth-2 continuation target ${clip(child.id, 40)} runs as ${clip(runsAs, 40)}, not a read-only helper`,
-        );
-      return;
-    }
     const listed = new TaskStore(root).listTasks();
     const parentWorker = listed.ok
       ? rowsOf(listed.data).find(
@@ -1928,9 +1916,28 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
           `delegation_lineage_denied: a depth-2 helper works inside its parent worker's worktree (${parentWorktree}) and cannot target ${clip(namedWorktree, 80)}; drop that WORKTREE: line or point it at ${parentWorktree}`,
         );
     }
+    if (continuation !== undefined) {
+      const childID = sessionIDOf(continuation);
+      const child = childID ? await readSession(childID) : null;
+      if (!child || parentOf(child) !== session.id || !sameWorkspace(root, child.directory))
+        throw new LaunchRefused(unknownContinuation(event.input));
+      const runsAs = child.agent ?? childAgents.get(child.id) ?? null;
+      if (runsAs !== null && !READ_ONLY_NESTED_AGENTS.has(runsAs.trim()))
+        throw new LaunchRefused(
+          `delegation_lineage_denied: depth-2 continuation target ${clip(child.id, 40)} runs as ${clip(runsAs, 40)}, not a read-only helper`,
+        );
+      return;
+    }
     if (fields) {
       const orders = workerOrders(parentWorktree, { maxDepth: 1 });
       const trimmed = prompt.trimStart();
+      let body = prompt;
+      if (trimmed.startsWith("WORKER ORDERS (")) {
+        const lines = trimmed.split("\n");
+        let after = 1;
+        while (after < lines.length && /^[ \t]+-/u.test(lines[after])) after += 1;
+        body = lines.slice(after).join("\n").trimStart();
+      }
       const scopePaths = (parentWorker?.data.assignment.scope.paths ?? []).filter(
         (item) =>
           item.trim() !== "" &&
@@ -1943,18 +1950,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const contextLines: string[] = [];
       if (parentWorktree !== null && namedWorktree === null)
         contextLines.push(worktreeLine(parentWorktree));
-      if (scopePaths.length > 0 && !/^[ \t]*SCOPE:/mu.test(prompt))
+      if (scopePaths.length > 0 && !/^[ \t]*SCOPE:/mu.test(body))
         contextLines.push(`SCOPE: ${scopePaths.join(", ")}`);
       const header = contextLines.length > 0 ? `${orders}\n${contextLines.join("\n")}` : orders;
-      if (!trimmed.startsWith("WORKER ORDERS (")) {
-        fields.prompt = trimmed ? `${header}\n\n${prompt}` : header;
-      } else if (contextLines.length > 0) {
-        const lines = prompt.split("\n");
-        let insertAt = 1;
-        while (insertAt < lines.length && /^[ \t]+-/u.test(lines[insertAt])) insertAt += 1;
-        lines.splice(insertAt, 0, ...contextLines);
-        fields.prompt = lines.join("\n");
-      }
+      fields.prompt = body.trim() ? `${header}\n\n${body}` : header;
     }
   };
 

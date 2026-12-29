@@ -584,11 +584,16 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     let id = sessionID;
     /** It and those above it, without the one at the top. */
     const helpers: string[] = [];
+    const seen = new Set<string>();
     for (;;) {
+      if (seen.has(id)) return { id, found: false, helpers };
+      seen.add(id);
       const session = await sessionFacts(ctx, id);
-      if (!session?.parentID) return { id, found: session !== null, helpers };
+      const parent =
+        session?.parentID ?? (session === null ? lifecycle.directChildren.get(id) : undefined);
+      if (!parent) return { id, found: session !== null, helpers };
       helpers.push(id);
-      id = session.parentID;
+      id = parent;
     }
   };
   /** The lead of a session, which of its subagents it is, and those that wait for it; the host is asked once for each. */
