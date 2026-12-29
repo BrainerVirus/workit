@@ -1,12 +1,20 @@
 // docs/specs/events-db.md#hook-denials: OpenCode denies from its own plugin
 // code, not through dispatchHook, so its deny path spools the line itself.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   DENY_HOSTS,
-  DENY_SPOOL_FILE,
+  DENY_SPOOL_DIR,
   denyRuleId,
 } from "@/packages/workit-core/src/hooks/deny-spool";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
@@ -14,7 +22,7 @@ import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permi
 const state = mkdtempSync(path.join(tmpdir(), "wk-events-opencode-"));
 const root = mkdtempSync(path.join(tmpdir(), "wk-events-opencode-root-"));
 const config = path.join(state, "config");
-const spool = path.join(state, DENY_SPOOL_FILE);
+const spoolDir = path.join(state, DENY_SPOOL_DIR);
 const saved = { state: process.env.WORKIT_STATE_DIR, config: process.env.WORKIT_CONFIG_DIR };
 beforeAll(() => {
   mkdirSync(config, { recursive: true });
@@ -38,7 +46,14 @@ const shell = (command: string) => {
 };
 
 const lines = () =>
-  existsSync(spool) ? readFileSync(spool, "utf8").split("\n").filter(Boolean) : [];
+  existsSync(spoolDir)
+    ? readdirSync(spoolDir)
+        .filter((name) => !name.startsWith(".") && name.endsWith(".jsonl"))
+        .toSorted()
+        .flatMap((name) =>
+          readFileSync(path.join(spoolDir, name), "utf8").split("\n").filter(Boolean),
+        )
+    : [];
 
 test("G the OpenCode plugin, W it allows a shell call, T nothing is spooled; W it denies one, T one numeric line names OpenCode and the rule", () => {
   expect(shell("ls")).toBe("allow");

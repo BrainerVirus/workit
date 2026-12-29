@@ -86,7 +86,9 @@ export function writeFileAtomic(file: string, content: string, mode?: number): v
     fd = fs.openSync(temporary, "wx", createMode);
     if (existing) {
       const preserved = giveOwner(fd, existing);
-      const targetMode = mode !== undefined ? mode & 0o777 & (preserved | ~0o070) : preserved;
+      const groupDropped = (preserved & 0o070) !== (existing.mode & 0o070);
+      const targetMode =
+        mode !== undefined ? (groupDropped ? mode & 0o777 & ~0o070 : mode & 0o777) : preserved;
       fchmodSync(fd, targetMode);
     } else if (
       mode !== undefined &&

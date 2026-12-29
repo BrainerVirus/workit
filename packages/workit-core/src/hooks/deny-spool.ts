@@ -102,12 +102,12 @@ export const spoolDenial = (
         renameSync(tmp, final);
         return;
       } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
         try {
           rmSync(tmp, { force: true });
         } catch {
           // Best-effort cleanup of a partial temp file.
         }
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
         return;
       }
     }

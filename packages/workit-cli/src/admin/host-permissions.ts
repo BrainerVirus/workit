@@ -1136,9 +1136,9 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
       if (options.refreshOnly) {
         // Never restore a rule the user removed by hand on upgrade (#1444).
         // When upgrading from an earlier record that had no `offered.rules`
-        // list and the file already exists, treat current canonical rules as
-        // already offered so prior hand-removals stay removed.
-        const skip = new Set(previous?.offered?.rules ?? (before !== null ? canonicalKeys : []));
+        // list, treat current canonical rules as already offered so prior
+        // hand-removals (including deleting the whole rules file) stay removed.
+        const skip = new Set(previous?.offered?.rules ?? (previous ? canonicalKeys : []));
         const present = before !== null ? codexRuleKeysIn(before) : new Set<string>();
         const toAdd = blocks.filter(({ key }) => !present.has(key) && !skip.has(key));
         if (toAdd.length === 0) {

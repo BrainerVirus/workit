@@ -77,14 +77,18 @@ describe("writeFileAtomic", () => {
           chmodSync(widened, 0o644);
           writeFileAtomic(widened, "secret\n", 0o600);
           expect(lstatSync(widened).mode & 0o777).toBe(0o600);
+          // Explicitly widening an existing 0o600 file to 0o640 honors the requested mode.
+          writeFileAtomic(widened, "shared\n", 0o640);
+          expect(lstatSync(widened).mode & 0o777).toBe(0o640);
         } finally {
           openSpy.mockRestore();
         }
         const tmpOpens = openedModes.filter((entry) => entry.file.endsWith(".tmp"));
-        expect(tmpOpens.length).toBe(3);
-        for (const entry of tmpOpens) {
+        expect(tmpOpens.length).toBe(4);
+        for (const entry of tmpOpens.slice(0, 3)) {
           expect(entry.mode).toBe(0o600);
         }
+        expect(tmpOpens[3]?.mode).toBe(0o640);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

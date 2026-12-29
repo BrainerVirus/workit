@@ -444,20 +444,22 @@ function resumeRestack(dir: string): { ok: true } | { ok: false; error: string }
 /** Remove temporary sync worktrees for `stackName` that are clean and not mid-rebase. */
 function pruneScratch(cwd: string, stackName?: string): void {
   const scratch = scratchDir(cwd, stackName);
-  if (!scratch || !fs.existsSync(scratch)) return;
-  for (const name of fs.readdirSync(scratch)) {
-    const dir = path.join(scratch, name);
-    if (!rebaseInProgress(dir) && !trackedDirt(dir))
-      gitRun(cwd, ["worktree", "remove", "--force", dir]);
-  }
-  if (stackName) {
-    try {
-      if (fs.readdirSync(scratch).length === 0) fs.rmdirSync(scratch);
-    } catch {
-      // Directory may still hold active worktrees or already be gone.
+  if (scratch && fs.existsSync(scratch)) {
+    for (const name of fs.readdirSync(scratch)) {
+      const dir = path.join(scratch, name);
+      if (!rebaseInProgress(dir) && !trackedDirt(dir))
+        gitRun(cwd, ["worktree", "remove", "--force", dir]);
+    }
+    if (stackName) {
+      try {
+        if (fs.readdirSync(scratch).length === 0) fs.rmdirSync(scratch);
+      } catch {
+        // Directory may still hold active worktrees or already be gone.
+      }
     }
   }
-  pruneStale(cwd);
+  const base = scratchDir(cwd);
+  if (base && fs.existsSync(base)) pruneStale(cwd);
 }
 
 const firstLine = (run: GitStepRun): string =>

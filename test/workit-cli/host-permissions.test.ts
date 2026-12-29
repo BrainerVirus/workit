@@ -1291,12 +1291,22 @@ test("Given Codex rules where the user removed a rule by hand, When upgrade refr
   expect(updated).not.toContain('pattern = ["workit", "pr"]');
   expect(updated).toContain('pattern = ["workit", "ci"]');
 
-  // Legacy record without `offered.rules`: hand-removed rule still stays removed on refresh.
+  // Legacy record without `offered.rules`: hand-removed rule still stays removed on refresh,
+  // and deleting the whole rules file stays absent on refresh too.
   editRecord(env, (record) => {
     delete record.hosts.codex.offered;
   });
   const legacyRefresh = planHostPermissions({ hosts: ["codex"], refreshOnly: true, env, home });
   expect(legacyRefresh.changes).toEqual([]);
+  rmSync(file, { force: true });
+  const legacyDeletedRefresh = planHostPermissions({
+    hosts: ["codex"],
+    refreshOnly: true,
+    env,
+    home,
+  });
+  expect(legacyDeletedRefresh.changes).toEqual([]);
+  expect(existsSync(file)).toBe(false);
   expect(existsSync(path.join(stateDir, "host-permissions.json.lock"))).toBe(false);
 });
 
