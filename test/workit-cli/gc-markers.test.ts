@@ -103,3 +103,18 @@ test("Given --apply with --dry-run, When workit gc runs, Then it refuses and rem
   expect(result.code).not.toBe(0);
   expect(existsSync(files.oldLive)).toBe(true);
 });
+
+test("Given old and fresh per-session hook markers in the repo store, When workit gc --apply runs, Then only the old session markers are removed", async () => {
+  const { repo, state } = world();
+  const hooks = path.join(repo, ".git", "workit", "hooks");
+  const oldJson = marker(path.join(hooks, "skills-dead.json"), 40 * DAY, "{}");
+  const oldLog = marker(path.join(hooks, "skills-dead.json.log"), 40 * DAY, "\n");
+  const freshJson = marker(path.join(hooks, "skills-live.json"), 40 * DAY, "{}");
+  const freshLog = marker(path.join(hooks, "skills-live.json.log"), 60_000, "\n");
+  const result = await gc(repo, state, "--apply");
+  expect(result.code).toBe(0);
+  expect(existsSync(oldJson)).toBe(false);
+  expect(existsSync(oldLog)).toBe(false);
+  expect(existsSync(freshJson)).toBe(true);
+  expect(existsSync(freshLog)).toBe(true);
+});

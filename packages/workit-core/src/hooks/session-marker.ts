@@ -110,34 +110,36 @@ const parseMarker = (text: string): SessionMarker => {
   }
 };
 
-const applyChange = (marker: SessionMarker, line: Record<string, unknown>): SessionMarker => {
-  const next = { ...marker };
-  const add = (line.add ?? {}) as Record<string, unknown>;
-  for (const key of LISTS) next[key] = [...new Set([...marker[key], ...list(add[key])])];
-  if (typeof line.model === "string") next.model = line.model;
-  // Two instances may append the same run end: the first one stands.
-  const runEnd = runEndOf(line.runEnd);
-  if (runEnd.order > marker.runEnd.order) next.runEnd = runEnd;
-  return next;
-};
-
 const logOf = (file: string): string => `${file}.log`;
 
 /** The marker with its logged changes, and the ids of the changes whose run end stood. */
 const readMarker = (file: string): { marker: SessionMarker; stood: Set<unknown> } => {
-  let marker = parseMarker(readRaw(file));
+  const marker = parseMarker(readRaw(file));
+  const sets = {
+    nudged: new Set(marker.nudged),
+    loaded: new Set(marker.loaded),
+    raw: new Set(marker.raw),
+    stops: new Set(marker.stops),
+  };
   const stood = new Set<unknown>();
   for (const raw of readRaw(logOf(file)).split("\n")) {
     if (!raw) continue;
     try {
       const line = JSON.parse(raw) as Record<string, unknown>;
-      const next = applyChange(marker, line);
-      if (next.runEnd !== marker.runEnd) stood.add(line.id);
-      marker = next;
+      const add = (line.add ?? {}) as Record<string, unknown>;
+      for (const key of LISTS) for (const item of list(add[key])) sets[key].add(item);
+      if (typeof line.model === "string") marker.model = line.model;
+      // Two instances may append the same run end: the first one stands.
+      const runEnd = runEndOf(line.runEnd);
+      if (runEnd.order > marker.runEnd.order) {
+        marker.runEnd = runEnd;
+        stood.add(line.id);
+      }
     } catch {
       // A line a killed hook cut short; the next one is whole again.
     }
   }
+  for (const key of LISTS) marker[key] = [...sets[key]];
   return { marker, stood };
 };
 

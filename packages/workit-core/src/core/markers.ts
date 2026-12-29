@@ -29,8 +29,17 @@ export const MARKER_RETENTION_MS = {
 } as const;
 
 export const ISSUED_RETENTION_MS = 30 * DAY_MS;
+/** Per-session hook markers in `<store>/hooks/` (`skills-*.json*`, `turn-*.json`, `catch-up-*.shown`). */
+const HOOK_MARKER_RETENTION_MS = 30 * DAY_MS;
+/** Set-aside `model-limits.jsonl.old`: past a monthly limit's reset (core/model-fallback.ts). */
+const LIMITS_OLD_RETENTION_MS = 35 * DAY_MS;
 
-type MarkerDir = keyof typeof MARKER_RETENTION_MS | "issued" | "issued-tokens";
+type MarkerDir =
+  | keyof typeof MARKER_RETENTION_MS
+  | "issued"
+  | "issued-tokens"
+  | "hooks"
+  | "model-limits";
 
 export type MarkerCount = { removed: number; kept: number };
 
@@ -111,7 +120,7 @@ const boundWorktree = (file: string): string | null => {
  */
 export function pruneMarkers(
   state: string,
-  options: { now?: number; dryRun?: boolean } = {},
+  options: { now?: number; dryRun?: boolean; storeDir?: string } = {},
 ): MarkerPrune {
   const now = options.now ?? Date.now();
   const dryRun = options.dryRun ?? false;
@@ -155,6 +164,43 @@ export function pruneMarkers(
       const at = mtime(target);
       const expired = bound !== null ? !fs.existsSync(bound) : at !== null && now - at > retention;
       count(dir, expired ? target : null);
+    }
+  }
+
+  // Set-aside model-limits file past a monthly limit's reset.
+  const oldLimits = path.join(state, "model-limits.jsonl.old");
+  const oldLimitsAt = mtime(oldLimits);
+  if (oldLimitsAt !== null)
+    count("model-limits", now - oldLimitsAt > LIMITS_OLD_RETENTION_MS ? oldLimits : null);
+
+  // Per-session hook markers under `<store>/hooks/`: group `skills-<id>.json` with
+  // its `.log` and companion files so an active session's base file stays as long
+  // as any file in its group is fresh; repo-wide singletons stay untouched.
+  if (options.storeDir) {
+    const hooksRoot = path.join(options.storeDir, "hooks");
+    const groups = new Map<string, string[]>();
+    const singles: string[] = [];
+    for (const name of entries(hooksRoot)) {
+      const skill = /^(skills-[^./]+\.json)(?:\..+)?$/u.exec(name);
+      if (skill) {
+        const list = groups.get(skill[1]) ?? [];
+        list.push(name);
+        groups.set(skill[1], list);
+      } else if (/^(?:turn-[^./]+\.json|catch-up-.+\.shown)$/u.test(name)) {
+        singles.push(name);
+      }
+    }
+    for (const files of groups.values()) {
+      const times = files.map((name) => mtime(path.join(hooksRoot, name)));
+      const expired =
+        times.every((at): at is number => at !== null) &&
+        now - Math.max(...times) > HOOK_MARKER_RETENTION_MS;
+      for (const name of files) count("hooks", expired ? path.join(hooksRoot, name) : null);
+    }
+    for (const name of singles) {
+      const target = path.join(hooksRoot, name);
+      const at = mtime(target);
+      count("hooks", at !== null && now - at > HOOK_MARKER_RETENTION_MS ? target : null);
     }
   }
   return report;

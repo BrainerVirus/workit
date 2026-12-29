@@ -587,13 +587,20 @@ const lockAgeMs = (lock: string): number | null => {
  * back otherwise. So of two takers racing for one stale lock, at most one
  * removes it, and neither removes a lock the other has since acquired.
  */
+const TRANSIENT_LOCK_FS = new Set(["EPERM", "EBUSY", "EACCES"]);
+
 export const ledgerLock = {
   /** mkdir + token; null when the lock is held. */
   acquire(lock: string): string | null {
     try {
       fs.mkdirSync(lock);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (
+        code === "EEXIST" ||
+        (process.platform === "win32" && TRANSIENT_LOCK_FS.has(code) && fs.existsSync(lock))
+      )
+        return null;
       throw error;
     }
     const token = `${process.pid}-${randomBytes(8).toString("hex")}`;
@@ -604,11 +611,22 @@ export const ledgerLock = {
   release(lock: string, token: string): boolean {
     if (lockToken(lock) !== token) return false;
     const tomb = `${lock}.release-${randomBytes(6).toString("hex")}`;
-    try {
-      fs.renameSync(lock, tomb);
-    } catch {
-      return false;
+    let renamed = false;
+    // On Windows NTFS, renaming a lock directory while another process briefly
+    // stats or reads inside it throws EPERM/EBUSY; retry briefly so the lock
+    // is not leaked until LOCK_STALE_MS.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        fs.renameSync(lock, tomb);
+        renamed = true;
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (!TRANSIENT_LOCK_FS.has(code) || lockToken(lock) !== token) return false;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
     }
+    if (!renamed) return false;
     if (lockToken(tomb) !== token) {
       // Lost a race with a reaper and a new holder: give the lock back.
       try {
@@ -661,11 +679,17 @@ export function withLedgerLock<T>(
   for (;;) {
     token = ledgerLock.acquire(lock);
     if (token) break;
-    const observed = lockToken(lock);
+    // Only open `owner` once the lock is old enough to reap: on Windows,
+    // concurrent reads inside the lock dir contend with `release`'s rename.
     const age = lockAgeMs(lock);
-    if (age !== null && age > LOCK_STALE_MS && ledgerLock.reap(lock, observed)) continue;
+    if (age !== null && age > LOCK_STALE_MS) {
+      const observed = lockToken(lock);
+      const ageAfter = lockAgeMs(lock);
+      if (ageAfter !== null && ageAfter > LOCK_STALE_MS && ledgerLock.reap(lock, observed))
+        continue;
+    }
     if (Date.now() >= deadline) return null;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
   try {
     return fn();

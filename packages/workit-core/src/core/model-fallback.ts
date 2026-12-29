@@ -15,13 +15,16 @@
 //
 // A limit makes many hook processes write at the same moment, so a record is
 // one appended line and nothing is read, changed and written back: no mark is
-// lost, no lock is waited for, and the first line of a claim wins it. What ends
-// a mark stands after it in the file; an answer also began after it by the clock.
+// lost, regular appends wait for no lock, and `claim()` serializes with
+// set-aside rotation via `withLedgerLock` so the first line of a claim wins it
+// without splitting across `.old`. What ends a mark stands after it in the
+// file; an answer also began after it by the clock.
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import { withLedgerLock } from "../ledger";
 import { resolveStateDir } from "./logger";
+import { hostAwareLockTimeout } from "./store-lock";
 import { hostFamily, modelSources } from "./workspaces";
 
 export const LIMITS_FILE = "model-limits.jsonl";
@@ -94,7 +97,7 @@ const storePath = (stateDir?: string) => path.join(stateDir ?? resolveStateDir()
 
 const readText = (file: string): string => {
   try {
-    return readFileSync(file, "utf8");
+    return fs.readFileSync(file, "utf8");
   } catch {
     return "";
   }
@@ -134,39 +137,45 @@ const readLines = (stateDir?: string): Line[] => {
 
 const replaceable = (file: string): boolean => {
   try {
-    return Date.now() - statSync(file).mtimeMs > SET_ASIDE_MS;
+    return Date.now() - fs.statSync(file).mtimeMs > SET_ASIDE_MS;
   } catch {
     return true;
   }
 };
 
+const rotateLocked = (file: string): void => {
+  if (fs.statSync(file).size >= ROTATE_BYTES && replaceable(`${file}.old`))
+    fs.renameSync(file, `${file}.old`);
+};
+
 /**
- * Set a full file aside by a rename, which takes a concurrent append along.
- * It replaces the last one only when everything in that is past SET_ASIDE_MS. The
- * lock is never waited for: another process is rotating then.
+ * Set a full file aside by a rename, serialized with `claim` so a concurrent
+ * claimant never writes to the renamed inode after a new claimant won on the
+ * live file. It replaces the last set-aside file only once it is past
+ * SET_ASIDE_MS. The lock is never waited for here: another process is rotating
+ * or claiming then.
  */
 const rotate = (file: string): void => {
-  if (statSync(file).size < ROTATE_BYTES || !replaceable(`${file}.old`)) return;
-  withLedgerLock(
-    file,
-    () => {
-      if (statSync(file).size >= ROTATE_BYTES && replaceable(`${file}.old`))
-        renameSync(file, `${file}.old`);
-    },
-    0,
-  );
+  if (fs.statSync(file).size < ROTATE_BYTES || !replaceable(`${file}.old`)) return;
+  withLedgerLock(file, () => rotateLocked(file), 0);
+};
+
+/** One write in append mode without rotating; false when the state dir takes none. */
+const appendRaw = (file: string, line: Line): boolean => {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // The leading newline ends a line a killed writer cut short.
+    fs.appendFileSync(file, `\n${JSON.stringify(line)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /** One write in append mode; false when the state dir takes none, which never fails a hook. */
 const append = (line: Line, stateDir?: string): boolean => {
   const file = storePath(stateDir);
-  try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    // The leading newline ends a line a killed writer cut short.
-    appendFileSync(file, `\n${JSON.stringify(line)}\n`);
-  } catch {
-    return false;
-  }
+  if (!appendRaw(file, line)) return false;
   try {
     rotate(file);
   } catch {
@@ -183,14 +192,50 @@ const claimed = (kind: ClaimKind, id: string, now: Date, stateDir?: string): Lin
   );
 };
 
-/** Claim `id` once among all processes: the first line in the file wins. */
+/** Max time `claim()` waits across short lock slices before giving up. */
+const CLAIM_WAIT_MS = 10_000;
+/** Short lock slice so waiting claimants re-check the log lock-free once a peer finishes. */
+const CLAIM_SLICE_MS = 50;
+
+/**
+ * Claim `id` once among all processes: serialized with set-aside rotation on
+ * the store lock so a concurrent rename never splits two claimants across
+ * `model-limits.jsonl.old` and the new live file.
+ */
 const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boolean => {
   const holder = () => claimed(kind, id, now, stateDir);
   if (holder()) return false;
-  const mine: Line = { kind, id, at: now.toISOString(), by: randomUUID() };
-  if (!append(mine, stateDir)) return true;
-  const first = holder();
-  return !first || (first.kind === kind && first.by === mine.by);
+  const file = storePath(stateDir);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const deadline = Date.now() + hostAwareLockTimeout(CLAIM_WAIT_MS);
+    for (;;) {
+      if (holder()) return false;
+      const remaining = Math.max(0, deadline - Date.now());
+      const won = withLedgerLock(
+        file,
+        () => {
+          if (holder()) return false;
+          const mine: Line = { kind, id, at: now.toISOString(), by: randomUUID() };
+          if (!appendRaw(file, mine)) return true;
+          const first = holder();
+          const result = !first || (first.kind === kind && first.by === mine.by);
+          try {
+            rotateLocked(file);
+          } catch {
+            // The next record tries again.
+          }
+          return result;
+        },
+        Math.min(CLAIM_SLICE_MS, remaining),
+      );
+      if (won !== null) return won;
+      if (Date.now() >= deadline) return false;
+    }
+  } catch {
+    // Read-only state dir: fail open like append.
+    return true;
+  }
 };
 
 const timeOf = (iso: string): number => Date.parse(iso) || 0;
@@ -318,25 +363,63 @@ const blocks = (mark: Held, model: string): boolean => {
  * nothing but the reset.
  */
 const heldMarks = (now: Date, stateDir?: string): Held[] => {
-  const standing: Held[] = [];
+  const byOwner = new Map<string, Map<string, Held[]>>();
+  const hasLasting = new Set<string>();
   for (const line of readLines(stateDir)) {
     if (line.kind === "exhausted" && timeOf(line.until) > 0) {
       const mark = heldOf(line);
-      // A limit that resets again: what kept its models out for good is over.
-      const over = (one: Held) => one.lasting && !mark.lasting && one.provider === mark.provider;
-      standing.splice(0, standing.length, ...standing.filter((one) => !over(one)), mark);
-    }
-    if (line.kind !== "answered" && line.kind !== "cleared") continue;
-    for (let at = standing.length - 1; at >= 0; at--) {
-      const mark = standing[at];
-      if (line.kind === "cleared") {
-        if (mark.provider === line.id) standing.splice(at, 1);
-      } else if (ownerOf(mark.provider) === line.id && timeOf(mark.since) < timeOf(line.at)) {
-        if (endedBy(mark, line.model)) standing.splice(at, 1);
-        else mark.answered.push(line.model);
+      const owner = ownerOf(mark.provider);
+      let providers = byOwner.get(owner);
+      if (!providers) {
+        providers = new Map();
+        byOwner.set(owner, providers);
+      }
+      let list = providers.get(mark.provider);
+      if (!list) {
+        list = [];
+        providers.set(mark.provider, list);
+      }
+      if (!mark.lasting && hasLasting.has(mark.provider)) {
+        // A limit that resets again: what kept its models out for good is over.
+        list = list.filter((one) => !one.lasting);
+        providers.set(mark.provider, list);
+        hasLasting.delete(mark.provider);
+      }
+      if (mark.lasting) hasLasting.add(mark.provider);
+      list.push(mark);
+    } else if (line.kind === "cleared") {
+      byOwner.get(ownerOf(line.id))?.delete(line.id);
+      hasLasting.delete(line.id);
+    } else if (line.kind === "answered") {
+      const providers = byOwner.get(line.id);
+      if (!providers) continue;
+      const lineAt = timeOf(line.at);
+      for (const [provider, list] of providers) {
+        let kept: Held[] | null = null;
+        let stillLasting = false;
+        for (let at = 0; at < list.length; at++) {
+          const mark = list[at];
+          if (timeOf(mark.since) < lineAt) {
+            if (endedBy(mark, line.model)) {
+              if (!kept) kept = list.slice(0, at);
+              continue;
+            }
+            mark.answered.push(line.model);
+          }
+          if (mark.lasting) stillLasting = true;
+          if (kept) kept.push(mark);
+        }
+        if (kept) {
+          if (kept.length) providers.set(provider, kept);
+          else providers.delete(provider);
+          if (!stillLasting) hasLasting.delete(provider);
+        }
       }
     }
   }
+  const standing: Held[] = [];
+  for (const providers of byOwner.values())
+    for (const list of providers.values()) standing.push(...list);
   const held = new Map<string, Held>();
   for (const mark of standing.toSorted((a, b) => timeOf(a.since) - timeOf(b.since))) {
     const alone = mark.covers === "unknown" || mark.covers === "free" || mark.covers === "paid";

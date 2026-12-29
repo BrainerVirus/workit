@@ -159,3 +159,25 @@ test("G a judge ends in the launcher's way while other hooks record, W it rewrit
     stops: ["verdict:a"],
   });
 });
+
+test("G a session marker log with thousands of appended entries, W it is replayed, T every entry and the highest runEnd stand without quadratic blowup", () => {
+  const file = markerFile();
+  const count = 4000;
+  const lines: string[] = [];
+  for (let i = 1; i <= count; i++) {
+    lines.push(
+      JSON.stringify({
+        id: `id-${i}`,
+        add: { stops: [`stop:${i}`], nudged: i % 10 === 0 ? [`skill-${i}`] : [] },
+        runEnd: { order: i, free: i % 2 === 0 },
+      }),
+    );
+  }
+  writeFileSync(`${file}.log`, `${lines.join("\n")}\n`);
+  const marker = readSessionMarker(file);
+  expect(marker.stops).toHaveLength(count);
+  expect(marker.stops[0]).toBe("stop:1");
+  expect(marker.stops[count - 1]).toBe(`stop:${count}`);
+  expect(marker.nudged).toHaveLength(count / 10);
+  expect(marker.runEnd).toEqual({ order: count, free: true });
+});
