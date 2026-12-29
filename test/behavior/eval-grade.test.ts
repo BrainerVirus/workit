@@ -1148,4 +1148,110 @@ describe("Given a multi-turn transcript (#1447)", () => {
       stop: "success",
     });
   });
+
+  test("When turn 1 made a tool call and turn 2 hits a host auth failure or Claude usage limit, Then authFailureOf and claudeLimitOf still detect turn 2", () => {
+    const ocAuthAfterTool = [
+      JSON.stringify({ type: "eval_turn", turn: 1 }),
+      JSON.stringify({
+        type: "tool_use",
+        timestamp: 1000,
+        sessionID: "ses_multi",
+        part: {
+          id: "c1",
+          type: "tool",
+          tool: "read",
+          state: { status: "completed", input: { filePath: "README.md" }, output: "# demo" },
+        },
+      }),
+      JSON.stringify({
+        type: "step_finish",
+        timestamp: 1100,
+        sessionID: "ses_multi",
+        part: { type: "step-finish", reason: "stop", cost: 0 },
+      }),
+      JSON.stringify({ type: "eval_turn", turn: 2 }),
+      JSON.stringify({
+        type: "error",
+        timestamp: 2000,
+        sessionID: "ses_multi",
+        error: { type: "provider.auth", status: 401, message: "Reconnect OpenCode Console." },
+      }),
+    ].join("\n");
+    expect(authFailureOf(ocAuthAfterTool)).toContain("provider.auth");
+
+    const claudeTurn1WithTool = [
+      JSON.stringify({ type: "eval_turn", turn: 1 }),
+      JSON.stringify({ type: "system", subtype: "init", session_id: "cc_ses_1" }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: "t1", name: "Read", input: { file_path: "README.md" } },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "t1", content: "# demo", is_error: false }],
+        },
+      }),
+      JSON.stringify({ type: "result", subtype: "success", num_turns: 1, result: "ok" }),
+    ];
+
+    const claudeAuthTurn2 = [
+      ...claudeTurn1WithTool,
+      JSON.stringify({ type: "eval_turn", turn: 2 }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        num_turns: 0,
+        result: "Invalid API key · Please run /login",
+      }),
+    ].join("\n");
+    expect(authFailureOf(claudeAuthTurn2)).toContain("/login");
+
+    const claudeLimitTurn2 = [
+      ...claudeTurn1WithTool,
+      JSON.stringify({ type: "eval_turn", turn: 2 }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        num_turns: 0,
+        api_error_status: 429,
+        api_error: "usage_limit_reached",
+        result: "You've hit your 5-hour limit",
+      }),
+    ].join("\n");
+    expect(claudeLimitOf(claudeLimitTurn2)).toContain("5-hour limit");
+    expect(authFailureOf(claudeLimitTurn2)).toBeNull();
+
+    // If turn 2 itself ran a tool call before ending in an error, it is not a pre-model auth/limit failure.
+    const claudeToolInTurn2 = [
+      ...claudeTurn1WithTool,
+      JSON.stringify({ type: "eval_turn", turn: 2 }),
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id: "t2", name: "Read", input: { file_path: "a.ts" } }],
+        },
+      }),
+      JSON.stringify({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "t2", content: "ok", is_error: false }],
+        },
+      }),
+      JSON.stringify({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        api_error_status: 429,
+        result: "You've hit your 5-hour limit",
+      }),
+    ].join("\n");
+    expect(claudeLimitOf(claudeToolInTurn2)).toBeNull();
+  });
 });

@@ -1098,6 +1098,8 @@ test("Given a multi-turn OpenCode case, When run, Then turn 2+ continues with --
   // All three turns ran in the exact same world repo.
   const cwds = runs.map((line) => /cwd=(\S+)/.exec(line)?.[1]);
   expect(new Set(cwds).size).toBe(1);
+  const transcriptText = readFileSync(path.join(results(), "multi.transcript.jsonl"), "utf8");
+  expect(transcriptText.trimEnd().split("\n")).not.toContain("");
   expect(stored("multi").grade.pass).toBe(true);
   expect(await main(["--replay", "--check", ...argv], quiet([]))).toBe(0);
 });

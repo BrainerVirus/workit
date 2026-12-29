@@ -963,7 +963,7 @@ const attempt = async (
     if (multi) {
       const marker = JSON.stringify({ type: "eval_turn", turn: turn + 1 });
       const body = one.stdout.replace(/\n$/u, "");
-      stdout += `${stdout ? "\n" : ""}${marker}${body ? `\n${body}` : ""}\n`;
+      stdout += `${marker}${body ? `\n${body}` : ""}\n`;
       if (sessionId === null) sessionId = sessionIdOf(one.stdout, opts.host);
     } else {
       stdout = one.stdout;

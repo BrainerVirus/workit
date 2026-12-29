@@ -857,6 +857,11 @@ test("Given a multi-turn Claude Code case, When run, Then turn 1 persists in the
   const stored = JSON.parse(
     readFileSync(path.join(root, "results", "haiku", "multi.json"), "utf8"),
   );
+  const transcriptText = readFileSync(
+    path.join(root, "results", "haiku", "multi.transcript.jsonl"),
+    "utf8",
+  );
+  expect(transcriptText.trimEnd().split("\n")).not.toContain("");
   expect(stored.grade.pass).toBe(true);
   expect(stored.usage).toEqual({
     turns: 2,

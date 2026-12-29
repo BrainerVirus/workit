@@ -235,8 +235,7 @@ const opencodeCalls = (list: Event[]): ToolCall[] => {
   return calls.map((call, at) => ({ ...call, index: at + 1 }));
 };
 
-const toolCalls = (transcript: string): ToolCall[] => {
-  const list = events(transcript);
+const toolCallsOf = (list: Event[]): ToolCall[] => {
   if (isOpencode(list)) return opencodeCalls(list);
   const calls: ToolCall[] = [];
   const byId = new Map<string, ToolCall>();
@@ -278,6 +277,8 @@ const toolCalls = (transcript: string): ToolCall[] => {
     }
   return calls;
 };
+
+const toolCalls = (transcript: string): ToolCall[] => toolCallsOf(events(transcript));
 
 const rootEvents = (list: Event[]): Event[] => {
   const root = list.find((event) => event.sessionID)?.sessionID;
@@ -325,46 +326,6 @@ export const runErrorOf = (transcript: string): string | null => {
 const AUTH =
   /provider\.auth|reconnect|\/login|log ?in again|unauthori[sz]ed|authenticat|invalid api key|oauth token|\b401\b/iu;
 
-/**
- * Why the run never reached the model: its login failed (an expired OpenCode
- * console login, a Claude Code that asks for /login) before any tool call.
- * Such a run is void: never graded, never a pass or a fail. Null otherwise.
- */
-export const authFailureOf = (transcript: string): string | null => {
-  const list = events(transcript);
-  if (toolCalls(transcript).length > 0) return null;
-  if (isOpencode(list)) {
-    const error = opencodeError(list);
-    return error && AUTH.test(error) ? error : null;
-  }
-  const result = list.findLast((event) => event.type === "result") as
-    | (Event & { is_error?: boolean })
-    | undefined;
-  const text = result?.result ?? "";
-  return result?.is_error === true && AUTH.test(text) ? text.slice(0, 200) : null;
-};
-
-/**
- * The usage or rate limit a Claude Code run stopped on before any tool call
- * ("You've hit your 5-hour limit", an API 429), or null. Such a run never
- * reached the model: it is skipped like an OpenCode provider's limit, never
- * graded as a fail.
- */
-export const claudeLimitOf = (transcript: string): string | null => {
-  const list = events(transcript);
-  if (isOpencode(list) || toolCalls(transcript).length > 0) return null;
-  const result = list.findLast((event) => event.type === "result") as
-    | (Event & { is_error?: boolean; api_error_status?: unknown; api_error?: unknown })
-    | undefined;
-  if (result?.is_error !== true) return null;
-  const text = result.result ?? "";
-  return result.api_error_status === 429 ||
-    /rate.?limit|usage.?limit/iu.test(String(result.api_error ?? "")) ||
-    /hit your .*limit/iu.test(text)
-    ? text.slice(0, 200) || "rate limit"
-    : null;
-};
-
 /** Split a transcript's events by synthetic `eval_turn` markers (multi-turn cases); a plain transcript is one turn. */
 const turnsOf = (list: Event[]): Event[][] => {
   if (!list.some((event) => event.type === "eval_turn")) return [list];
@@ -379,6 +340,49 @@ const turnsOf = (list: Event[]): Event[][] => {
     }
   }
   return turns;
+};
+
+/**
+ * Why the run (or the last turn of a multi-turn run) never reached the model:
+ * its login failed (an expired OpenCode console login, a Claude Code that asks
+ * for /login) before any tool call in that turn. Such a run is void: never
+ * graded, never a pass or a fail. Null otherwise.
+ */
+export const authFailureOf = (transcript: string): string | null => {
+  const list = events(transcript);
+  const last = turnsOf(list).at(-1) ?? list;
+  if (toolCallsOf(last).length > 0) return null;
+  if (isOpencode(list)) {
+    const error = opencodeError(last);
+    return error && AUTH.test(error) ? error : null;
+  }
+  const result = last.findLast((event) => event.type === "result") as
+    | (Event & { is_error?: boolean })
+    | undefined;
+  const text = result?.result ?? "";
+  return result?.is_error === true && AUTH.test(text) ? text.slice(0, 200) : null;
+};
+
+/**
+ * The usage or rate limit a Claude Code run (or the last turn of a multi-turn
+ * run) stopped on before any tool call in that turn ("You've hit your 5-hour
+ * limit", an API 429), or null. Such a run never reached the model: it is
+ * skipped like an OpenCode provider's limit, never graded as a fail.
+ */
+export const claudeLimitOf = (transcript: string): string | null => {
+  const list = events(transcript);
+  const last = turnsOf(list).at(-1) ?? list;
+  if (isOpencode(list) || toolCallsOf(last).length > 0) return null;
+  const result = last.findLast((event) => event.type === "result") as
+    | (Event & { is_error?: boolean; api_error_status?: unknown; api_error?: unknown })
+    | undefined;
+  if (result?.is_error !== true) return null;
+  const text = result.result ?? "";
+  return result.api_error_status === 429 ||
+    /rate.?limit|usage.?limit/iu.test(String(result.api_error ?? "")) ||
+    /hit your .*limit/iu.test(text)
+    ? text.slice(0, 200) || "rate limit"
+    : null;
 };
 
 /** The host's session id as reported by the first turn's transcript, or null. */
