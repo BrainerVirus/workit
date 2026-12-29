@@ -253,7 +253,7 @@ test("Given a subagent of a subagent, When it runs, Then its stamp and the serve
   expect(existsSync(stamp)).toBe(true);
   expect(existsSync(path.join(dir, CHILD))).toBe(false);
   const env = await plugin.shell("ses_grandchild", "true");
-  expect(env.WORKIT_SESSION_ID).toBe(`${LEAD}:ses_grandchild`);
+  expect(env.WORKIT_SESSION_ID).toBe(`${LEAD}:${CHILD}:ses_grandchild`);
 });
 
 test("Given a background command of a session, When the turn is over, Then the session is at work until the command ends", async () => {
