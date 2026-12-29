@@ -36,7 +36,7 @@ const build = spawnSync(
   { encoding: "utf8", timeout: 60_000 },
 );
 if (build.status !== 0) {
-  console.error(build.stderr || build.stdout);
+  console.error(build.stderr || build.stdout || build.error?.message || "bun build failed");
   process.exit(1);
 }
 if (process.platform !== "win32") {

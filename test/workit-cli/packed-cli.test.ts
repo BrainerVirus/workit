@@ -479,8 +479,11 @@ test("packed CLI ships completion guidance and hygiene templates", () => {
     const nm = path.join(install, "node_modules");
     mkdirSync(nm, { recursive: true });
     const cliDir = installPackedPackage(nm, byName(packs, CLI));
-    // the ytrack + doctor completion guidance is compiled into the shipped CLI
-    const bundle = readFileSync(path.join(cliDir, "dist", "index.js"), "utf8");
+    const distDir = path.join(cliDir, "dist");
+    const bundle = readdirSync(distDir)
+      .filter((name) => name.endsWith(".js"))
+      .map((name) => readFileSync(path.join(distDir, name), "utf8"))
+      .join("\n");
     expect(bundle).toContain("ytrack auth login --host");
     expect(bundle).toContain("workit doctor");
     // hygiene templates ship package-locally under the CLI assets

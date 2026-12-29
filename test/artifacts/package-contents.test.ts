@@ -94,7 +94,6 @@ test(
   () => {
     const packs = packWorkspacePackages();
     const tarball = byName(packs, CLI).tarball;
-    const entries = listTarball(tarball);
 
     const jsEntries = distJs(tarball);
     expect(jsEntries).toContain("dist/index.js");
@@ -126,7 +125,9 @@ test(
       expect(body, `${current} must not pull ink onto cold CLI startup`).not.toContain(
         "// node_modules/ink/",
       );
-      for (const m of body.matchAll(/^import\s[\s\S]*?from\s*["']\.\/([^"']+\.js)["']/gmu)) {
+      for (const m of body.matchAll(
+        /^(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']\.\/([^"']+\.js)["']/gmu,
+      )) {
         queue.push(`dist/${m[1]}`);
       }
     }
@@ -134,7 +135,6 @@ test(
 
     const pkg = JSON.parse(readTarballFile(tarball, "package.json"));
     expect(pkg.bin.workit).toBe("dist/index.js");
-    expect(entries).toContain("dist/index.js");
     expect(tsEntries(tarball)).toEqual([]);
   },
   SLOW_TEST_TIMEOUT_MS,

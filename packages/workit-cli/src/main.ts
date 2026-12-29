@@ -198,6 +198,7 @@ export async function main(
       moved,
     );
   if (parsed.error) return emit(io, fail("invalid_input", parsed.error));
+  const stampEnv = parsed.session !== undefined ? { ...io.env } : io.env;
   if (parsed.session !== undefined) {
     // The same gate the env var meets (verdicts, commits): where the host's
     // session is checked, the flag cannot name another one.
@@ -252,8 +253,8 @@ export async function main(
   // host, an exported WORKIT_AGENT_ID never stands in for the stamp; a check
   // row records which of the two named its agent (#972).
   const { agentIdFromHostOnly, claimAgentStamp } = await import("@workit-dev/core/src/agent-stamp");
-  if (agentIdFromHostOnly(io.env)) {
-    const claimed = claimAgentStamp(io.env, argv);
+  if (agentIdFromHostOnly(stampEnv)) {
+    const claimed = claimAgentStamp(stampEnv, argv);
     const agent = claimed?.agentId ?? undefined;
     io.env = { ...io.env, WORKIT_AGENT_ID: agent };
     io.agentFrom = claimed ? "stamp" : "none";
