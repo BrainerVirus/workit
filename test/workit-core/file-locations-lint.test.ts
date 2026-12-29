@@ -64,6 +64,11 @@ const ALLOW: Allow[] = [
     why: HOST_HOME,
   },
   {
+    file: "packages/workit-cli/src/wizard-state.ts",
+    match: "os.homedir()",
+    why: "infers the user's default workspace root under common project folders in HOME, not a Workit location",
+  },
+  {
     file: "packages/workit-core/src/hooks/t3-state.ts",
     match: "os.homedir()",
     why: "T3 Code's own local userdata store (~/.t3/userdata/statev2.sqlite), not a Workit location",

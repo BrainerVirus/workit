@@ -21,6 +21,7 @@ import { cleanupLiveInkInstances } from "@/test/shared/helpers/ink-clean-probe";
 // literal target: process.stdout.write.
 
 const CLEAR = "\x1b[2J\x1b[H";
+const DOWN = "\x1b[B";
 const ENTER = "\r";
 // Ink's input parser emits the first two ESCs of a triple-ESC chunk as an
 // escape keypress synchronously (a leading pair can't start a CSI sequence);
@@ -160,13 +161,19 @@ async function driveRunInit(keys: DriveStep[], options: DriveOptions = {}): Prom
     };
 
     const { runInit } = await import("@/packages/workit-cli/src/index");
+    const { emptyDetection } = await import("@/packages/workit-cli/src/admin/detect-hosts");
     // A real-timer beat per step: ink throttles frame writes on wall-clock
     // timers, so setImmediate-only flushing observes stale screens.
     const flush = async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       await new Promise((resolve) => setImmediate(resolve));
     };
-    const running = runInit();
+    const running = runInit({
+      detection: {
+        ...emptyDetection(),
+        opencode: { detected: true, configured: false },
+      },
+    });
     // Attach a no-op handler immediately so bun does not report an
     // unhandled rejection while the key loop below is still awaiting.
     running.catch(() => {});
@@ -269,17 +276,9 @@ function clearCount(joined: string): number {
 test("apply path: first chunk clears, exactly one post-exit clear precedes the first summary line", () =>
   retryOnce(async () => {
     const { chunks, exitCode } = await driveRunInit([
-      { waitFor: "OpenCode · detected" },
-      ENTER, // accept the detected OpenCode host and enter the wizard
-      { waitFor: "Locale" },
-      ENTER, // locale -> branchPreset
-      ENTER, // branchPreset -> issueTracker
-      ENTER, // issueTracker (YouTrack) -> youtrack
-      "https://yt.example.com",
-      ENTER, // youtrack -> vcs
-      ENTER, // vcs -> workspaces
-      ENTER, // workspaces (Done) -> project
-      "y", // project -> summary
+      { waitFor: "Set up with the defaults" },
+      ENTER, // accept defaults -> summary
+      { waitFor: "Review", nudge: ENTER },
       "y", // apply
     ]);
     expect(exitCode).toBe(0);
@@ -308,6 +307,9 @@ test("apply path: first chunk clears, exactly one post-exit clear precedes the f
 test("cancel path: still exactly two clears; exit output never sits atop stale frames", () =>
   retryOnce(async () => {
     const { chunks, exitCode } = await driveRunInit([
+      { waitFor: "Set up with the defaults" },
+      DOWN,
+      ENTER, // choose each step -> platforms
       { waitFor: "OpenCode · detected" },
       ENTER, // accept the detected OpenCode host
       { waitFor: "Locale", nudge: ENTER },
