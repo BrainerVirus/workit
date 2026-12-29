@@ -66,7 +66,7 @@ import { isWorkitMarkerPath } from "./task-store";
 import { legacyWorktreesDir, stateDir, worktreesDir } from "./workit-paths.mjs";
 import { matchWorkspace, workspaceCleanup } from "./workspaces";
 import { decisionRows } from "../ledger-queries";
-import { askGitBytes, unlessStopped } from "../git/run";
+import { askGitBytes, gitStep, unlessStopped } from "../git/run";
 
 const SLOW = GIT_TIMEOUTS.worktree;
 /** Dirty paths named in output and ledger rows. */
@@ -2870,19 +2870,37 @@ const shortBranch = (ref: string | null): string | null =>
   ref?.startsWith("refs/heads/") ? ref.slice(11) : ref;
 
 /** Local branches whose upstream is configured but gone: name → tip. */
-function goneUpstreams(cwd: string): Map<string, string> {
+function goneUpstreams(cwd: string): { gone: Map<string, string>; error: string | null } {
   const out = new Map<string, string>();
-  const refs = gitRun(cwd, [
-    "for-each-ref",
-    "--format=%(refname:short)%09%(objectname)%09%(upstream:track)",
-    "refs/heads",
-  ]);
-  if (!refs.ok) return out;
+  const refs = gitStep(
+    cwd,
+    ["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(upstream:track)", "refs/heads"],
+    {
+      mayCrash: true,
+      maxBuffer: 64 * 1024 * 1024,
+      env: {
+        ...process.env,
+        PATH: process.env.PATH ?? "",
+        GIT_TERMINAL_PROMPT: "0",
+        LC_ALL: "C",
+        LANGUAGE: "C",
+      },
+    },
+  );
+  if (!refs.ok) {
+    const detail = refs.signal
+      ? `git for-each-ref crashed (${refs.signal})`
+      : `git for-each-ref failed${refs.stderr.trim() ? ` (${refs.stderr.trim().slice(0, 200)})` : ""}`;
+    return {
+      gone: out,
+      error: `${detail} while listing gone upstreams; the repository may be damaged — run \`git fsck\``,
+    };
+  }
   for (const line of refs.stdout.split("\n")) {
     const [name, sha, track] = line.split("\t");
     if (name && sha && track === "[gone]") out.set(name, sha);
   }
-  return out;
+  return { gone: out, error: null };
 }
 
 /**
@@ -2926,12 +2944,17 @@ export function sweepWorktrees(
     out.notes.push(elsewhere);
     return out;
   }
+  const upstreams = goneUpstreams(cwd);
+  if (upstreams.error) {
+    out.notes.push(upstreams.error);
+    return out;
+  }
+  const gone = upstreams.gone;
   const patches: TrunkPatches = new Map();
   const proven = (tip: string | null): MergeProof | null =>
     tip && trunk ? mergeProof(cwd, tip, trunk, patches) : null;
   if (options.apply) finishTrash(cwd);
   const trees = nativeWorktrees(cwd);
-  const gone = goneUpstreams(cwd);
   const regenerable = repoRegenerable(cwd);
   const { keeps, error: unreadable } = readKeeps(cwd);
   for (const [index, entry] of trees.entries()) {

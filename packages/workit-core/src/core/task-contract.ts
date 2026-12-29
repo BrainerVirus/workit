@@ -539,6 +539,13 @@ export const decisionSchema = z.strictObject({
 });
 export type Decision = z.infer<typeof decisionSchema>;
 
+export const mergedPrProofSchema = z.strictObject({
+  pr: safeInteger.check(z.gt(0)),
+  mergeSha: z.nullable(nonEmpty),
+  rowId: nonEmpty,
+});
+export type MergedPrProof = z.infer<typeof mergedPrProofSchema>;
+
 export const findingSchema = z.strictObject({
   claim: text,
   consequence: text,
@@ -547,7 +554,12 @@ export const findingSchema = z.strictObject({
   refs: z.array(refSchema),
   disposition: z.enum(["open", "fixed", "dismissed", "deferred"]),
   resolution: z.nullable(
-    z.strictObject({ reason: text, evidenceIds: z.array(id), decisionIds: z.array(id) }),
+    z.strictObject({
+      reason: text,
+      evidenceIds: z.array(id),
+      decisionIds: z.array(id),
+      mergedPr: z.optional(mergedPrProofSchema),
+    }),
   ),
   /** Set when the lead resolved a helper's finding; the helper cannot resolve it again. */
   leadOwned: z.optional(z.literal(true)),

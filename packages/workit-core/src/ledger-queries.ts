@@ -345,6 +345,33 @@ export const lastMergeOf = (cwd: string, pr: number): StoredRow | null => {
   return read.ok ? read.value : null;
 };
 
+/** CLI-observed rows that record a merged PR, oldest first; empty when the ledger cannot be read. */
+export const mergedPrHistory = (cwd: string): StoredRow[] => {
+  const read = every(cwd, {
+    types: ["pr.merged", "pr.merge.verified", "pr.status", "delivery.verified"],
+  });
+  if (!read.ok) return [];
+  return read.value.filter(
+    (row) =>
+      byCli(row) &&
+      typeof row.pr === "number" &&
+      (row.type === "pr.merged" ||
+        row.type === "pr.merge.verified" ||
+        (row.type === "pr.status" && row.state === "merged") ||
+        (row.type === "delivery.verified" && row.expect === "merged")),
+  );
+};
+
+/** Verdict rows matching `ids`, indexed by id; empty when the ledger cannot be read. */
+export const verdictRowsByIds = (cwd: string, ids: ReadonlySet<string>): Map<string, StoredRow> => {
+  const out = new Map<string, StoredRow>();
+  if (!ids.size) return out;
+  const read = every(cwd, { types: ["verdict"] });
+  if (!read.ok) return out;
+  for (const row of read.value) if (ids.has(row.id)) out.set(row.id, row);
+  return out;
+};
+
 /** Merges and verified deliveries on any of `branches`, oldest first. */
 export const deliveryRows = (cwd: string, branches: ReadonlySet<string>): LedgerResult<ReadRow[]> =>
   rowsOf(

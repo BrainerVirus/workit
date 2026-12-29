@@ -38,6 +38,7 @@ afterAll(() => {
 /** An end as this version writes it. */
 const DONE = `idle - ${WHOLE}`;
 const LEAD = "ses_lead";
+const LEADS = [LEAD, "ses_lead_2"] as const;
 const BRANCHES = ["fix/a", "fix/b"];
 const BEGAN = 1_800_000_000_000;
 /** No system has a process with this id. */
@@ -49,15 +50,21 @@ const HOUR = 60 * 60_000;
  * The rule before a finished helper left: the same stamps with no word that an
  * end is the whole, as 4.3.0 wrote them, and nothing beside a helper.
  */
-const asBefore = (env: { WORKIT_STATE_DIR: string }) => {
+const asBefore = (env: { WORKIT_STATE_DIR: string }, leads: readonly string[] = [LEAD]) => {
   const old = newState();
-  const from = path.dirname(activityFile(env, LEAD, "x"));
-  const to = path.dirname(activityFile(old, LEAD, "x"));
-  cpSync(from, to, { recursive: true });
-  for (const name of readdirSync(to)) {
-    const file = path.join(to, name);
-    if (name.includes("+")) rmSync(file);
-    else writeFileSync(file, readFileSync(file, "utf8").replace(DONE, "idle - -"));
+  for (const lead of leads) {
+    const from = path.dirname(activityFile(env, lead, "x"));
+    const to = path.dirname(activityFile(old, lead, "x"));
+    try {
+      cpSync(from, to, { recursive: true });
+    } catch {
+      continue;
+    }
+    for (const name of readdirSync(to)) {
+      const file = path.join(to, name);
+      if (name.includes("+")) rmSync(file);
+      else writeFileSync(file, readFileSync(file, "utf8").replace(DONE, "idle - -"));
+    }
   }
   return old;
 };
@@ -77,6 +84,7 @@ const seededRandom = (seed: number) => {
 };
 
 type Model = {
+  lead: string;
   id: string;
   /** The branch of its WORKTREE line. */
   home: string | null;
@@ -111,9 +119,11 @@ type Model = {
 const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
   const random = seededRandom(seed);
   const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)];
-  const stateDir = path.dirname(activityFile(env, LEAD, "x"));
-  rmSync(stateDir, { recursive: true, force: true });
-  mkdirSync(stateDir, { recursive: true });
+  for (const lead of LEADS) {
+    const stateDir = path.dirname(activityFile(env, lead, "x"));
+    rmSync(stateDir, { recursive: true, force: true });
+    mkdirSync(stateDir, { recursive: true });
+  }
   let now = BEGAN;
   const rows: StoredRow[] = [];
   const log: string[] = [];
@@ -127,17 +137,19 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
       ...more,
     } as unknown as StoredRow);
   const life = (type: string, helper: Model) => {
-    const { id, home } = helper;
+    const { lead, id, home } = helper;
     if (home) helper.isPlaced = true;
-    row(type, home, LEAD, { helper: id, actor: { host: "opencode", session: LEAD, agentId: id } });
+    row(type, home, lead, { helper: id, actor: { host: "opencode", session: lead, agentId: id } });
   };
   const stamp = (helper: Model, line: string) => {
-    writeFileSync(activityFile(env, LEAD, helper.id), `${line} ${now}\n`);
+    writeFileSync(activityFile(env, helper.lead, helper.id), `${line} ${now}\n`);
     helper.hasSign = true;
     helper.isTorn = false;
     helper.signAt = now;
   };
-  const helpers = ["ses_1", "ses_2", "ses_3"].map((id): Model => ({
+  const helpers = ["ses_1", "ses_2", "ses_3"].map((id, index): Model => ({
+    // Ensure a second lead appears often while keeping single-lead histories too.
+    lead: index === 0 ? LEADS[0] : pick(LEADS),
     id,
     home: random() < 0.5 ? pick(BRANCHES) : null,
     state: "new",
@@ -155,7 +167,8 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
     isTorn: false,
     isElsewhere: random() < 0.2,
   }));
-  const besideFile = ({ id }: Model, work: string) => activityFile(env, LEAD, besideOf(id, work));
+  const besideFile = ({ lead, id }: Model, work: string) =>
+    activityFile(env, lead, besideOf(id, work));
   const runsBeside = ({ besides }: Model): boolean =>
     [...besides.values()].some(({ isAlive }) => isAlive);
   const beside = (helper: Model, work: string) => {
@@ -163,6 +176,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
     helper.besides.set(work, { at: now, isAlive: true });
   };
   const leads = new Map<string, number>();
+  for (const lead of LEADS) row("person.seen", null, lead);
   for (const branch of BRANCHES) row("fanout.worktree.created", branch, LEAD);
 
   const starts = (helper: Model) => {
@@ -182,7 +196,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
   const step = (helper: Model) => {
     const branch = helper.home && random() < 0.8 ? helper.home : pick(BRANCHES);
     if (helper.hasSign && random() < 0.5) stamp(helper, `busy ${ALIVE}`);
-    row("commit.recorded", branch, `${LEAD}:${helper.id}`);
+    row("commit.recorded", branch, `${helper.lead}:${helper.id}`);
     helper.touched.set(branch, now);
     helper.last = branch;
     helper.isTold = true;
@@ -248,7 +262,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
         now += 1000;
         const cut = { type: "check", result: "interrupted" };
         // A commit so late is told from work only by the host's word.
-        row("commit.recorded", helper.last, `${LEAD}:${helper.id}`, isMute ? cut : {});
+        row("commit.recorded", helper.last, `${helper.lead}:${helper.id}`, isMute ? cut : {});
         helper.hasTail = !isMute;
       }
       return true;
@@ -256,7 +270,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
     done: (helper) => {
       if (helper.state !== "works") return false;
       helper.state = "done";
-      if (random() < 0.3) row("commit.recorded", helper.last, `${LEAD}:${helper.id}`);
+      if (random() < 0.3) row("commit.recorded", helper.last, `${helper.lead}:${helper.id}`);
       if (random() < 0.2) {
         writeFileSync(besideFile(helper, MAYBE), `${DONE} ${now}\n`);
         helper.isMaybe = true;
@@ -272,8 +286,8 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
       now += 300;
       stamp(helper, DONE);
       now += 300;
-      const actor = { host: "opencode", session: LEAD, agentId: helper.id };
-      row("helper.started", helper.home, LEAD, { helper: helper.id, actor, began });
+      const actor = { host: "opencode", session: helper.lead, agentId: helper.id };
+      row("helper.started", helper.home, helper.lead, { helper: helper.id, actor, began });
       helper.isPlaced = true;
       helper.state = "done";
       helper.touched.set(helper.home, now);
@@ -296,7 +310,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
       if (!work) return false;
       // What a command wrote as its last word, long after the helper's own run.
       if (work === "sh_1" && helper.besides.get(work)!.isAlive && helper.last) {
-        row("check", helper.last, `${LEAD}:${helper.id}`, { result: "passed" });
+        row("check", helper.last, `${helper.lead}:${helper.id}`, { result: "passed" });
         helper.touched.set(helper.last, now);
         helper.hasTail ||= helper.state === "stopped";
       }
@@ -307,7 +321,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
     },
     lead: () => {
       const branch = pick(BRANCHES);
-      row("commit.recorded", branch, LEAD);
+      row("commit.recorded", branch, pick(LEADS));
       leads.set(branch, now);
       return true;
     },
@@ -333,16 +347,17 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
     },
     mute: (helper) => {
       if (!helper.hasSign) return false;
-      if (random() < 0.5) rmSync(activityFile(env, LEAD, helper.id));
+      if (random() < 0.5) rmSync(activityFile(env, helper.lead, helper.id));
       else {
-        writeFileSync(activityFile(env, LEAD, helper.id), "bu");
+        writeFileSync(activityFile(env, helper.lead, helper.id), "bu");
         helper.isTorn = true;
       }
       helper.hasSign = false;
       // Only a row can tell of it now: one after its last start, or a step.
       if (helper.state === "works") {
         const own = rows.findLast(
-          ({ type, helper: of }) => of === helper.id && type.startsWith("helper."),
+          ({ type, helper: of, actor }) =>
+            of === helper.id && actor.session === helper.lead && type.startsWith("helper."),
         );
         helper.isTold = own?.type === "helper.started" || helper.at >= startOf(helper);
       }
@@ -422,7 +437,7 @@ const history = (seed: number, env: { WORKIT_STATE_DIR: string }) => {
       const isThere = ({ state, hidden, hasSign, isTorn }: Model): boolean =>
         state === "works" && hidden === branch && (hasSign || isTorn);
       if (!shows && helpers.some(isThere)) {
-        const old = asBefore(env);
+        const old = asBefore(env, LEADS);
         const was = handsOn(rows, old, { now, booted: 0 })(branch).last;
         rmSync(states.pop()!, { recursive: true, force: true });
         expect(isRecent(was), `less than before: ${where}`).toBe(false);
@@ -627,4 +642,58 @@ test("Given each way that a helper starts in the place of one that is done, Then
   expect(table).toEqual(
     STARTS.map(({ how, isLong = false }) => ({ how, minute: true, hours: isLong })),
   );
+});
+
+// #1432: after /clear or in a second terminal, a new helper without a WORKTREE: line
+// in a finished helper's worktree must keep the doubt in the repository view.
+test("Given two sessions and a new helper without a worktree line in a finished helper's worktree, Then it shows in Now of the repository's view", () => {
+  const env = newState();
+  const now = BEGAN + 10 * HOUR;
+  const lead1 = LEADS[0];
+  const lead2 = LEADS[1];
+  for (const lead of LEADS)
+    mkdirSync(path.dirname(activityFile(env, lead, "x")), { recursive: true });
+  const rows: StoredRow[] = [
+    {
+      id: "0",
+      at: new Date(now - 120_000).toISOString(),
+      type: "fanout.worktree.created",
+      branch: BRANCHES[0],
+      actor: { host: "claude_code", session: lead1, agentId: null },
+    } as unknown as StoredRow,
+    {
+      id: "1",
+      at: new Date(now - 90_000).toISOString(),
+      type: "helper.started",
+      branch: BRANCHES[0],
+      helper: "a1",
+      actor: { host: "claude_code", session: lead1, agentId: "a1" },
+    } as unknown as StoredRow,
+    {
+      id: "2",
+      at: new Date(now - 60_000).toISOString(),
+      type: "commit.recorded",
+      branch: BRANCHES[0],
+      actor: { host: "claude_code", session: `${lead1}:a1`, agentId: null },
+    } as unknown as StoredRow,
+    // Second session (e.g. after /clear or in a second terminal) typed a prompt in the checkout.
+    {
+      id: "3",
+      at: new Date(now - 20_000).toISOString(),
+      type: "person.seen",
+      branch: null,
+      actor: { host: "claude_code", session: lead2, agentId: null },
+    } as unknown as StoredRow,
+  ];
+  // Lead 1's helper finished cleanly.
+  writeFileSync(activityFile(env, lead1, "a1"), `${DONE} ${now - 55_000}\n`);
+  // Without Lead 2's unplaced helper, the finished piece leaves Now.
+  expect(now - handsOn(rows, env, { now, booted: 0 })(BRANCHES[0]).last <= QUIET_MS).toBe(false);
+  // Lead 2 starts a helper without a WORKTREE: line in the used worktree (busy stamp, no row yet).
+  writeFileSync(activityFile(env, lead2, "b1"), `${BUSY} ${now - 10_000}\n`);
+  writeFileSync(activityFile(env, lead2, besideOf("b1", PLACED)), `${DONE} ${now - 9_000}\n`);
+  expect(now - handsOn(rows, env, { now, booted: 0 })(BRANCHES[0]).last <= QUIET_MS).toBe(true);
+  // Once Lead 2's helper finishes too, the piece leaves Now again.
+  writeFileSync(activityFile(env, lead2, "b1"), `${DONE} ${now - 5_000}\n`);
+  expect(now - handsOn(rows, env, { now, booted: 0 })(BRANCHES[0]).last <= QUIET_MS).toBe(false);
 });

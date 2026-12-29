@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { forgetGitDirs, gitDirs, originUrl } from "@/packages/workit-core/src/git/facts";
 import { defaultBase } from "@/packages/workit-core/src/git/default-base";
-import { gitBranch, gitError } from "@/packages/workit-core/src/git/ops";
+import { sweepWorktrees } from "@/packages/workit-core/src/core/cleanup";
+import { gitBranch, gitCommit, gitError } from "@/packages/workit-core/src/git/ops";
 import { currentBranch, remoteNames, resolveRef } from "@/packages/workit-core/src/git/rev";
 import {
   callGit,
@@ -195,4 +196,53 @@ test("Given a repository, When git hangs, Then workit git branch does not say th
   const root = repo();
   hangGit();
   expect(() => gitBranch(root, { name: "feature/x" })).toThrow(GitStopped);
+});
+
+// #1432: a git that crashes on a damaged repository in for-each-ref --contains
+// (branchesContaining) or goneUpstreams is a refusal naming `git fsck`, never "run it again".
+test("Given a for-each-ref that crashes during git commit --amend, Then it refuses and names git fsck; SIGTERM still stops", () => {
+  const cwd = repo();
+  const git = (...args: string[]) =>
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], {
+      cwd,
+      timeout: 60_000,
+    });
+  git("switch", "-q", "-c", "feature/amend-crash");
+  writeFileSync(path.join(cwd, "f"), "2\n");
+  git("add", "f");
+  git("commit", "-q", "-m", "feat: two");
+
+  const actor = { host: "test", session: "s-amend", agentId: null };
+  const notContains = (args: string[]) =>
+    !(args.includes("for-each-ref") && args.includes("--contains"));
+  for (const signal of ["SIGABRT", "SIGSEGV", "SIGBUS", "SIGTRAP", "SIGILL", "SIGFPE"] as const) {
+    killGit(signal, notContains);
+    const result = gitCommit(cwd, { amend: true, message: "feat: two edited", actor });
+    restoreGit();
+    expect(result.ok, signal).toBe(false);
+    if (!result.ok) {
+      expect(result.error, signal).toContain("git fsck");
+      expect(result.unblock, signal).toContain("git fsck");
+    }
+  }
+  killGit("SIGTERM", notContains);
+  expect(() => gitCommit(cwd, { amend: true, message: "feat: two edited", actor })).toThrow(
+    GitStopped,
+  );
+});
+
+test("Given a for-each-ref that crashes during sweepWorktrees (goneUpstreams), Then it refuses with a note naming git fsck; SIGTERM still stops", () => {
+  const cwd = repo();
+  const actor = { host: "test", session: "s-sweep", agentId: null };
+  const notGoneUpstreams = (args: string[]) =>
+    !(args.includes("for-each-ref") && args.some((arg) => arg.includes("upstream:track")));
+  for (const signal of ["SIGABRT", "SIGSEGV", "SIGBUS", "SIGTRAP", "SIGILL", "SIGFPE"] as const) {
+    killGit(signal, notGoneUpstreams);
+    const sweep = sweepWorktrees(cwd, { apply: false, actor });
+    restoreGit();
+    expect(sweep.notes.join("\n"), signal).toContain("git fsck");
+    expect(sweep.removed, signal).toEqual([]);
+  }
+  killGit("SIGTERM", notGoneUpstreams);
+  expect(() => sweepWorktrees(cwd, { apply: false, actor })).toThrow(GitStopped);
 });

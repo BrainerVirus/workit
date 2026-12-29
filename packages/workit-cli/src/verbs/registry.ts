@@ -875,7 +875,7 @@ export const VERBS: readonly VerbEntry[] = [
       switch: switchGuess,
       checkout: switchGuess,
       pull: (rest) =>
-        `workit git rebase brings the trunk's new commits into this branch (workit help git rebase), or workit git merge without rewriting it${gitRest(rest).includes("--ff-only") ? "; a fresh branch from the trunk is workit git branch <name>, which fetches the base first" : ""}`,
+        `workit git rebase brings the trunk's new commits into this branch (workit help git rebase), or workit git merge without rewriting it${gitRest(rest).includes("--ff-only") ? "; on a protected branch like main, workit git sync fast-forwards it to its remote; a fresh branch from the trunk is workit git branch <name>, which fetches the base first" : ""}`,
       status: readOnlyGuess("status", "status --short"),
       diff: readOnlyGuess("diff", "diff"),
       log: readOnlyGuess("log", "log --oneline -20"),
@@ -931,6 +931,12 @@ export const VERBS: readonly VerbEntry[] = [
           "Merge the freshly fetched base (the default base, or <base>) into the current branch through the repo's hooks, when a rebase is unwanted or conflicts; a conflict stops with the merge in progress and lists the paths, --continue commits the resolution (linted message, session trailer), --abort restores the branch; the next push needs no force",
       },
       {
+        name: "sync",
+        usage: "workit git sync [<remote>]",
+        summary:
+          "Fast-forward the current branch (including a protected branch like main) to its freshly fetched remote (--ff-only); requires a clean working tree and refuses if the branch has local commits of its own",
+      },
+      {
         name: "hold",
         usage: 'workit git hold --why "<the user\'s words>" | --clear',
         summary:
@@ -954,6 +960,7 @@ export const VERBS: readonly VerbEntry[] = [
       "workit git push --set-upstream",
       "workit git rebase  # then: workit git push --force-with-lease",
       "workit git merge  # a conflict stops; resolve, then: workit git merge --continue",
+      "workit git sync  # fast-forward a clean main to origin/main",
     ],
     load: () => import("./git"),
   }),

@@ -61,6 +61,7 @@ const FLAT: Record<OperationFamily, FamilySpec> = {
       disposition: str(undefined, ["open", "fixed", "dismissed", "deferred"]),
       reason: str(),
       decisionIds: list(),
+      pr: int(),
     },
   },
   decision: {

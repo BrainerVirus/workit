@@ -8,7 +8,11 @@ import { findSubcommand, findVerb } from "@/packages/workit-cli/src/verbs/regist
 import { runTaskCommand } from "@/packages/workit-cli/src/task";
 import { TaskStore, WorkitCore } from "@/packages/workit-core/src/core";
 import { worktreeTree } from "@/packages/workit-core/src/git/rev";
+import { appendObserved, recordVerdict } from "@/packages/workit-core/src/ledger";
 import { checkObservation } from "../workit-core/task-fixtures";
+import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
+import { main } from "@/packages/workit-cli/src/main";
+import type { Io } from "@/packages/workit-cli/src/output";
 
 // #317: the finding round-trip in one turn: a dismissal or a deferral needs a
 // reason, a fix a passing check.
@@ -16,8 +20,10 @@ import { checkObservation } from "../workit-core/task-fixtures";
 const scope = { description: "checkout", paths: ["."], exclusions: [] };
 const ref = { kind: "file", path: "src/retry.ts", digest: null };
 const roots: string[] = [];
+const remoteRepos: RemoteRepo[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const repo of remoteRepos.splice(0)) repo.cleanup();
 });
 
 const git = (root: string, args: string[]) =>
@@ -72,13 +78,14 @@ const resolve = (root: string, findingId: string, disposition = "dismissed") =>
   ]);
 
 /** A `workit check` the CLI observed on `root`'s current tree. */
-const passCheck = (root: string) => {
+const passCheck = (root: string, head?: string) => {
   const store = new TaskStore(root);
   const found = store.implicitTask({
     provenance: { kind: "host_observed", host: "workit_cli", session: null, workerId: null },
     create: false,
   });
   if (!found.ok || !found.data) throw new Error("no task");
+  const currentHead = head ?? git(root, ["rev-parse", "HEAD"]).stdout.toString().trim();
   const recorded = new WorkitCore(store, {
     root,
     caller: { host: "workit_cli", actor: "cli" },
@@ -87,7 +94,7 @@ const passCheck = (root: string) => {
     now: () => new Date().toISOString(),
   }).observeCheck({
     taskId: found.data.task.id,
-    observation: checkObservation({ tree: worktreeTree(root)!.key }),
+    observation: checkObservation({ tree: worktreeTree(root)!.key, head: currentHead || null }),
   });
   if (!recorded.ok) throw new Error(recorded.error);
   return recorded.data.id;
@@ -248,3 +255,176 @@ test.each([
     });
   },
 );
+
+// #1428: a merged PR named by a finding (or whose verdict lists the finding as gone)
+// closes it as fixed with the merged PR recorded as proof, even from a stale main checkout.
+test("Given a merged PR that a finding names, When resolved as fixed, Then it closes recording the merged PR as proof", async () => {
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const findingId = await recordFinding(repo.cwd, {
+    claim: "timeout swallowed in retry loop (fixed in #42)",
+  });
+  // Before PR #42 merges, resolving as fixed without a check is refused.
+  const beforeMerge = await resolve(repo.cwd, findingId, "fixed");
+  expect(beforeMerge.code).toBe(1);
+
+  // Remote main advances via PR #42 while local main stays behind.
+  const mergeSha = repo.pushFromElsewhere("main");
+  const merged = appendObserved(
+    repo.cwd,
+    {
+      type: "pr.merged",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/retry-timeout",
+      head: mergeSha,
+      pr: 42,
+      base: "main",
+      mergeSha,
+      method: "squash",
+      verdictId: null,
+      review: "verified",
+      lane: "focused",
+    },
+    { now: new Date(Date.now() + 2_000) },
+  );
+  expect(merged.ok).toBe(true);
+  if (!merged.ok) throw new Error(merged.error);
+
+  const fixed = await cli(repo.cwd, [
+    "finding",
+    "resolve",
+    ...payload({ findingId, disposition: "fixed", reason: "merged in #42" }),
+  ]);
+  expect(fixed.code, JSON.stringify(fixed.json())).toBe(0);
+  expect(fixed.json().data.data).toMatchObject({
+    disposition: "fixed",
+    resolution: {
+      reason: "merged in #42",
+      evidenceIds: [],
+      mergedPr: { pr: 42, mergeSha, rowId: String(merged.value.id) },
+    },
+  });
+});
+
+test("Given a merged PR whose verdict names an open finding, When resolved as fixed, Then it closes with that merged PR as proof", async () => {
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const findingId = await recordFinding(repo.cwd, {
+    claim: "missing validation on header",
+  });
+  // Record the verifier's verdict on the PR branch, then return to stale main.
+  repo.git("switch", "-q", "-c", "fix/header");
+  repo.write("header.ts", "export const ok = true;\n");
+  repo.git("add", "header.ts");
+  repo.git("commit", "-q", "-m", "fix: validate header");
+  const prHead = repo.git("rev-parse", "HEAD");
+  const future = new Date(Date.now() + 2_000);
+  const verdict = recordVerdict(
+    {
+      cwd: repo.cwd,
+      actor: { host: "workit_cli", session: "verifier-1", agentId: null },
+      now: future,
+    },
+    {
+      kind: "review",
+      result: "verified",
+      how: `verified fix; finding ${findingId.slice(0, 8)} is gone`,
+    },
+  );
+  expect(verdict.ok, verdict.ok ? "" : verdict.error).toBe(true);
+  if (!verdict.ok) throw new Error(verdict.error);
+  repo.git("switch", "-q", "main");
+  const mergeSha = repo.pushFromElsewhere("main");
+  const merged = appendObserved(
+    repo.cwd,
+    {
+      type: "pr.merged",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/header",
+      head: prHead,
+      pr: 77,
+      base: "main",
+      mergeSha,
+      method: "squash",
+      verdictId: verdict.value.id,
+      review: "verified",
+      lane: "focused",
+    },
+    { now: future },
+  );
+  expect(merged.ok).toBe(true);
+  if (!merged.ok) throw new Error(merged.error);
+
+  const fixed = await cli(repo.cwd, [
+    "finding",
+    "resolve",
+    ...payload({ findingId, disposition: "fixed", reason: "merged in #77" }),
+  ]);
+  expect(fixed.code, JSON.stringify(fixed.json())).toBe(0);
+  expect(fixed.json().data.data.resolution).toMatchObject({
+    evidenceIds: [],
+    mergedPr: { pr: 77, mergeSha, rowId: String(merged.value.id) },
+  });
+});
+
+// #1428: a check run on an older tree (local main behind the fixing merge / origin/main)
+// must not close a finding; syncing main and re-running the check on the updated tree does.
+test("Given a check run on an older tree than the fixing merge on main, When resolved as fixed, Then it refuses until main is synced and checked", async () => {
+  const repo = makeRemoteRepo();
+  remoteRepos.push(repo);
+  const findingId = await recordFinding(repo.cwd, {
+    claim: "parser drops trailing blank line",
+  });
+  const mergeSha = repo.pushFromElsewhere("main");
+  const merged = appendObserved(
+    repo.cwd,
+    {
+      type: "pr.merged",
+      actor: { host: "workit_cli", session: "lead-1", agentId: null },
+      branch: "fix/parser-blank",
+      head: mergeSha,
+      pr: 88,
+      base: "main",
+      mergeSha,
+      method: "squash",
+      verdictId: null,
+      review: "verified",
+      lane: "focused",
+    },
+    { now: new Date(Date.now() + 2_000) },
+  );
+  expect(merged.ok).toBe(true);
+
+  // Run a passing check on the OLD local main (before `workit git sync`).
+  passCheck(repo.cwd);
+  const refused = await cli(repo.cwd, [
+    "finding",
+    "resolve",
+    ...payload({ findingId, disposition: "fixed", reason: "mended in #88" }),
+  ]);
+  expect(refused.code).toBe(1);
+  expect(refused.json()).toMatchObject({
+    code: "permission_denied",
+    error: expect.stringContaining("older tree"),
+  });
+  expect(refused.json().error).toContain("workit git sync");
+
+  // Sync local main to origin/main, run a check on the updated tree, then resolve.
+  let out = "";
+  const io: Partial<Io> = {
+    cwd: repo.cwd,
+    env: { ...process.env, WORKIT_SESSION_ID: "lead-1" },
+    stdout: (chunk) => void (out += chunk),
+    stderr: () => {},
+  };
+  expect(await main(["git", "sync"], io), out).toBe(0);
+  expect(repo.git("rev-parse", "HEAD")).toBe(mergeSha);
+  const freshCheckId = passCheck(repo.cwd);
+  const resolved = await cli(repo.cwd, [
+    "finding",
+    "resolve",
+    ...payload({ findingId, disposition: "fixed", reason: "verified on synced main" }),
+  ]);
+  expect(resolved.code, JSON.stringify(resolved.json())).toBe(0);
+  expect(resolved.json().data.data.resolution.evidenceIds).toEqual([freshCheckId]);
+});

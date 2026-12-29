@@ -3,7 +3,7 @@
 // hooks/helper-failed.ts and hooks/helper-runs.ts write the rows.
 import fs from "node:fs";
 import path from "node:path";
-import { activityDir, activityFile, besideOf, MAYBE, WHOLE } from "./core/procs-stamp";
+import { activityDir, activityFile, besideOf, leadOf, MAYBE, WHOLE } from "./core/procs-stamp";
 import { processStartOf } from "./core/store-lock";
 import { str, type StoredRow } from "./ledger";
 
@@ -157,9 +157,9 @@ type Helper = {
  * hours. Work that still runs never vanishes: a stop, or the host's word that
  * the run is over, ends the steps of that helper and what the lead noted for it
  * on the branch it was on. Never a lead's own work, nor a helper of which
- * nothing is known. While somebody of the family is at work and nobody knows
- * where, it may be in the place of one that is done: that one shows for its
- * last half hour. In doubt it shows.
+ * nothing is known. While somebody of any live session of the checkout is at
+ * work and nobody knows where, it may be in the place of one that is done:
+ * that one shows for its last half hour. In doubt it shows.
  */
 export const handsOn = (
   rows: readonly StoredRow[],
@@ -168,6 +168,7 @@ export const handsOn = (
   { now, booted }: { now: number; booted: number },
 ): ((branch: string) => { last: number; helper: string | null }) => {
   const helpers = new Map<string, Helper>();
+  const leads = new Set<string>();
   /** The lead's own work, and what it noted for a helper. */
   const work = new Map<string, number>();
   const notes = new Map<string, number>();
@@ -181,6 +182,7 @@ export const handsOn = (
   for (const row of rows) {
     const { type, branch } = row;
     const at = Date.parse(row.at);
+    if (row.actor.session) leads.add(leadOf(row.actor.session));
     if (branch && type === "fanout.worktree.created") {
       // A piece that begins anew has nobody from before.
       notes.set(branch, at);
@@ -227,19 +229,21 @@ export const handsOn = (
   }
   const signs = new Map<string, Sign | null>();
   const stamps = new Map<string, string[]>();
-  /** The leads that have somebody at work of whom no start named the place. */
-  const unsure = new Set<string>();
   for (const [id, helper] of helpers) {
-    const [lead, agent] = id.split(":");
+    const [rawLead, agent] = id.split(":");
+    const lead = leadOf(rawLead);
     if (!stamps.has(lead)) stamps.set(lead, stampsIn(env, lead));
     const sign = helper.steps.length ? wholeSignOf(env, lead, agent, stamps.get(lead)) : null;
     signs.set(id, sign);
     if (sign?.state === "lost") end(placeOf(helper), Math.max(sign.at, helper.steps.at(-1)!.at));
   }
+  for (const lead of leads) if (!stamps.has(lead)) stamps.set(lead, stampsIn(env, lead));
+  /** Any live session of the checkout has somebody at work of whom no start named the place. */
+  let hasHidden = false;
   for (const [lead, names] of stamps) {
     const placed = new Set<string>();
     for (const [id, { home }] of helpers)
-      if (home && id.startsWith(`${lead}:`)) placed.add(nameIn(env, lead, id.split(":")[1]));
+      if (home && leadOf(id) === lead) placed.add(nameIn(env, lead, id.split(":")[1]));
     // A command of the lead's own (OpenCode) is nobody at work in a worktree.
     const isHidden = names.some((name) => {
       if (name.includes("+") || name.startsWith("sh_") || placed.has(name)) return false;
@@ -247,11 +251,13 @@ export const handsOn = (
       // However old: all it does is to let the last half hour of the others show.
       return !sign || (sign.state === "busy" && sign.at > booted);
     });
-    if (isHidden) unsure.add(lead);
+    if (isHidden) {
+      hasHidden = true;
+      break;
+    }
   }
   /** That its run is over is all there is to know of it. */
-  const isDone = (id: string): boolean =>
-    signs.get(id)?.isWhole === true && !unsure.has(id.split(":")[0]);
+  const isDone = (id: string): boolean => signs.get(id)?.isWhole === true && !hasHidden;
   for (const [id, helper] of helpers) {
     const place = isDone(id) ? placeOf(helper) : null;
     if (place) finished.set(place, Math.max(signs.get(id)!.at, finished.get(place) ?? 0));
