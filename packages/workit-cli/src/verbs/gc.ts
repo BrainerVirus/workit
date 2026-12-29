@@ -95,6 +95,7 @@ import {
   referencedDigests,
   type StoreDbGcReport,
 } from "@workit-dev/core/src/core/blob-store";
+import { isNativeOpsEnabled, nativeGcStore } from "@workit-dev/core/src/core/native-ops";
 import { announceResolution, forgeDeps, forgeFail, pushAuth } from "./forge-common";
 import { KEEP_DAYS, KEEP_NEWEST, sweepConfigBackups, type BackupSweep } from "../upgrade/backups";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
@@ -556,6 +557,21 @@ const storeDbLines = (data: StoreDbGc): string[] => {
 
 /** `gc --store`: a ledger it cannot read drops nothing, since a blob may be named there. */
 const storeDbGc = (io: Io, apply: boolean): number => {
+  if (isNativeOpsEnabled(io.env)) {
+    const native = nativeGcStore({ env: io.env, cwd: io.cwd, apply, repo: io.cwd });
+    if (native.ok) {
+      const payload: StoreDbGc = native.data.missing
+        ? { apply, blobs: null }
+        : {
+            apply,
+            blobs: native.data.blobs,
+            tasks: native.data.tasks,
+            reclaimedBytes: native.data.reclaimedBytes,
+            ...(native.data.vacuumError ? { vacuumError: native.data.vacuumError } : {}),
+          };
+      return emit(io, ok<StoreDbGc>(payload), storeDbLines);
+    }
+  }
   const root = storeRoot(io.cwd);
   if (!root.ok) return emit(io, fail("unavailable", root.error));
   // Every row: any of them may name a blob.
