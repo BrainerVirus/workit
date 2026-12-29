@@ -20,6 +20,9 @@ use wk_core::hook::prefilter::{
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
     may_run_user_only, maybe_heavy_word, mentions_guarded_text, names_ytrack,
 };
+use wk_core::hook::raw_git::{
+    DirState, ExpandedArgs, RawAction, RawInvocation, raw_action, raw_invocations,
+};
 use wk_core::hook::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of};
 
 use crate::Failure;
@@ -1515,6 +1518,23 @@ pub fn run_judge(args: &[&str]) -> Result<ExitCode, Failure> {
         Ok(None) => (None, false),
         Err(_) => (None, true),
     };
+    let home = os_home_dir();
+    let (raw_invs, raw_actions, raw_analysis_error) =
+        match raw_invocations(&command, opts.dialect, home.as_deref()) {
+            Ok(invs) => {
+                let inv_json: Vec<Value> = invs.iter().map(raw_invocation_to_json).collect();
+                let act_json: Vec<Value> = invs
+                    .iter()
+                    .map(|inv| {
+                        raw_action(inv)
+                            .as_ref()
+                            .map_or(Value::Null, raw_action_to_json)
+                    })
+                    .collect();
+                (inv_json, act_json, Value::Null)
+            }
+            Err(err) => (Vec::new(), Vec::new(), Value::String(err.reason)),
+        };
     println!(
         "{}",
         json!({
@@ -1527,9 +1547,200 @@ pub fn run_judge(args: &[&str]) -> Result<ExitCode, Failure> {
             "mayRunUserOnly": may_run_user_only(&command),
             "namesYtrack": names_ytrack(&command),
             "maybeHeavyWord": maybe_heavy_word(&command, &[]),
+            "rawInvocations": raw_invs,
+            "rawActions": raw_actions,
+            "rawAnalysisError": raw_analysis_error,
         })
     );
     Ok(ExitCode::SUCCESS)
+}
+
+fn os_home_dir() -> Option<String> {
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = env::var("USERPROFILE")
+            && !profile.is_empty()
+        {
+            return Some(profile);
+        }
+        if let (Ok(drive), Ok(path)) = (env::var("HOMEDRIVE"), env::var("HOMEPATH"))
+            && (!drive.is_empty() || !path.is_empty())
+        {
+            return Some(format!("{drive}{path}"));
+        }
+        env::var("HOME").ok().filter(|v| !v.is_empty())
+    }
+    #[cfg(not(windows))]
+    {
+        env::var("HOME").ok().filter(|v| !v.is_empty())
+    }
+}
+
+fn raw_invocation_to_json(inv: &RawInvocation) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("tool".to_owned(), json!(inv.tool.as_str()));
+    match &inv.dir {
+        DirState::Current => {
+            map.insert("dir".to_owned(), Value::Null);
+        }
+        DirState::Known(path) => {
+            map.insert("dir".to_owned(), json!(path));
+        }
+        DirState::Unknown => {}
+    }
+    map.insert("args".to_owned(), json!(inv.args));
+    if !inv.config.is_empty() {
+        map.insert("config".to_owned(), json!(inv.config));
+    }
+    if !inv.env.is_empty() {
+        map.insert("env".to_owned(), json!(inv.env));
+    }
+    if let Some(stdin) = &inv.stdin {
+        map.insert("stdin".to_owned(), json!(stdin));
+    }
+    match &inv.expanded {
+        ExpandedArgs::None => {}
+        ExpandedArgs::Indices(indices) if !indices.is_empty() => {
+            map.insert("expanded".to_owned(), json!(indices));
+        }
+        ExpandedArgs::Indices(_) => {}
+        ExpandedArgs::All => {
+            map.insert("expanded".to_owned(), json!("all"));
+        }
+    }
+    Value::Object(map)
+}
+
+fn raw_action_to_json(action: &RawAction) -> Value {
+    let mut map = serde_json::Map::new();
+    match action {
+        RawAction::Commit { amend } => {
+            map.insert("kind".to_owned(), json!("commit"));
+            map.insert("amend".to_owned(), json!(amend));
+        }
+        RawAction::History { verb } => {
+            map.insert("kind".to_owned(), json!("history"));
+            map.insert("verb".to_owned(), json!(verb));
+        }
+        RawAction::Push {
+            targets,
+            blind_force,
+            remote,
+            tags,
+            all_tags,
+            deletes,
+            deleted,
+            all_branches,
+            mirror,
+            implicit,
+            globs,
+            matching,
+            follow_tags,
+            transport,
+        } => {
+            map.insert("kind".to_owned(), json!("push"));
+            map.insert("targets".to_owned(), json!(targets));
+            map.insert("blindForce".to_owned(), json!(blind_force));
+            map.insert("remote".to_owned(), json!(remote));
+            if !tags.is_empty() {
+                map.insert("tags".to_owned(), json!(tags));
+            }
+            if *all_tags {
+                map.insert("allTags".to_owned(), json!(true));
+            }
+            if *deletes {
+                map.insert("deletes".to_owned(), json!(true));
+            }
+            if !deleted.is_empty() {
+                map.insert("deleted".to_owned(), json!(deleted));
+            }
+            if *all_branches {
+                map.insert("allBranches".to_owned(), json!(true));
+            }
+            if *mirror {
+                map.insert("mirror".to_owned(), json!(true));
+            }
+            if *implicit {
+                map.insert("implicit".to_owned(), json!(true));
+            }
+            if !globs.is_empty() {
+                let g: Vec<Value> = globs
+                    .iter()
+                    .map(|g| json!({ "source": g.source, "destination": g.destination }))
+                    .collect();
+                map.insert("globs".to_owned(), Value::Array(g));
+            }
+            if *matching {
+                map.insert("matching".to_owned(), json!(true));
+            }
+            if *follow_tags {
+                map.insert("followTags".to_owned(), json!(true));
+            }
+            if *transport {
+                map.insert("transport".to_owned(), json!(true));
+            }
+        }
+        RawAction::Merge {
+            forge,
+            via_api,
+            repo,
+        } => {
+            map.insert("kind".to_owned(), json!("merge"));
+            map.insert("forge".to_owned(), json!(forge.as_str()));
+            if *via_api {
+                map.insert("via".to_owned(), json!("api"));
+            }
+            if let Some(r) = repo {
+                map.insert("repo".to_owned(), json!(r));
+            }
+        }
+        RawAction::PrCreate { forge, repo } => {
+            map.insert("kind".to_owned(), json!("pr-create"));
+            map.insert("forge".to_owned(), json!(forge.as_str()));
+            if let Some(r) = repo {
+                map.insert("repo".to_owned(), json!(r));
+            }
+        }
+        RawAction::Forge { forge, grant, repo } => {
+            map.insert("kind".to_owned(), json!("forge"));
+            map.insert("forge".to_owned(), json!(forge.as_str()));
+            map.insert("grant".to_owned(), json!(grant.as_str()));
+            if let Some(r) = repo {
+                map.insert("repo".to_owned(), json!(r));
+            }
+        }
+        RawAction::PrRead { forge } => {
+            map.insert("kind".to_owned(), json!("pr-read"));
+            map.insert("forge".to_owned(), json!(forge.as_str()));
+        }
+        RawAction::RefWrite {
+            forge,
+            tag,
+            branch,
+            ref_name,
+            repo,
+            setting,
+            unread,
+        } => {
+            map.insert("kind".to_owned(), json!("ref-write"));
+            map.insert("forge".to_owned(), json!(forge.as_str()));
+            map.insert("tag".to_owned(), json!(tag));
+            map.insert("branch".to_owned(), json!(branch));
+            if let Some(r) = ref_name {
+                map.insert("ref".to_owned(), json!(r));
+            }
+            if let Some(r) = repo {
+                map.insert("repo".to_owned(), json!(r));
+            }
+            if *setting {
+                map.insert("setting".to_owned(), json!(true));
+            }
+            if *unread {
+                map.insert("unread".to_owned(), json!(true));
+            }
+        }
+    }
+    Value::Object(map)
 }
 
 fn parse_judge_options(args: &[&str]) -> Option<JudgeOptions> {

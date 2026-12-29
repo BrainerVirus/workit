@@ -56,7 +56,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), and the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
+| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`), and the raw git/gh/glab invocation & action classifier (`hook::raw_git`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity (including read-only `find_repo`), incrementally imports ledger/mirror/set files with projections (`import`), serves indexed read-only queries, FTS5 search, and check retention pruning (`query`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
 | `crates/workit-native/scripts/npm-delivery.mjs` | Installs a built binary through npm and reports what the system did with it (CI) |
@@ -128,11 +128,12 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   `--max-bytes` or is invalid UTF-8, 2 on bad arguments, and 1 on stdin I/O
   error.
 - `workit-native hook judge [--dialect posix|powershell] [--max-bytes N]`:
-  evaluates pure `wk-core::hook::delivery_verbs` and `prefilter` judges on a
-  bounded stdin shell command (`allowedWorkit`, `bypassFlag`, `userOnly`,
-  `asked`, `scriptDepthExceeded`, `mayRunUserOnly`, `namesYtrack`,
-  `maybeHeavyWord`) and prints JSON. Exits 0 on success, 4 on oversized or
-  invalid UTF-8 stdin, and 2 on bad arguments.
+  evaluates pure `wk-core::hook::delivery_verbs`, `prefilter`, and `raw_git`
+  judges on a bounded stdin shell command (`allowedWorkit`, `bypassFlag`,
+  `userOnly`, `asked`, `scriptDepthExceeded`, `mayRunUserOnly`, `namesYtrack`,
+  `maybeHeavyWord`, `rawInvocations`, `rawActions`, `rawAnalysisError`) and
+  prints JSON. Exits 0 on success, 4 on oversized or invalid UTF-8 stdin, and 2
+  on bad arguments.
 - `workit-native store doctor [--json]`: what the user's store is, without
   changing a byte of it. Exit 0 healthy, 1 a problem, 3 no store yet
   ([states](../specs/store.md#store-doctor)).
