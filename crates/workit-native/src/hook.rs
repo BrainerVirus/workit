@@ -600,7 +600,15 @@ fn evaluate_with_fs(
                 if hook_state::has_pending_inline_asks(&dirs.state) {
                     return PreFilterDecision::NeedsRuntime("inline_asks");
                 }
-                if !no_transcript && dirs.state.join("model-limits.json").exists() {
+                if !no_transcript
+                    && [
+                        "model-limits.jsonl",
+                        "model-limits.jsonl.old",
+                        "model-limits.json",
+                    ]
+                    .iter()
+                    .any(|f| dirs.state.join(f).exists())
+                {
                     return PreFilterDecision::NeedsRuntime("model_limits");
                 }
             }
@@ -844,6 +852,9 @@ fn evaluate_antigravity_with_fs(
             if payload.get("fullyIdle").and_then(Value::as_bool) == Some(false) {
                 return PreFilterDecision::NeedsRuntime("background_tasks");
             }
+            if is_t3_subagent {
+                return PreFilterDecision::NeedsRuntime("t3_subagent");
+            }
             if is_t3_lead {
                 return PreFilterDecision::NeedsRuntime("t3_lead_stop");
             }
@@ -866,10 +877,7 @@ fn evaluate_antigravity_with_fs(
                 .and_then(Value::as_str)
                 .is_none_or(|s| s.trim().is_empty());
             if (outside_workspace || no_last_msg)
-                && (continuation_active
-                    || agent_id.is_some()
-                    || is_t3_subagent
-                    || outside_workspace)
+                && (continuation_active || agent_id.is_some() || outside_workspace)
             {
                 PreFilterDecision::FastAllow
             } else {

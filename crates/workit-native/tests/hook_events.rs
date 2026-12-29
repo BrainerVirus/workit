@@ -473,6 +473,37 @@ fn given_stop_and_antigravity_post_invocation_when_safe_then_fast_allows_else_ro
         "t3_lead_stop"
     );
 
+    let (code, stdout, _) = sb.run_hook_with_env(
+        "antigravity",
+        &ag_stop,
+        &["--check-only", "--json"],
+        &[("T3CODE_THREAD_ID", "thread:delegated-task:child-9")],
+    );
+    assert_eq!(code, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
+        "t3_subagent"
+    );
+
+    fs::write(sb.state.join("model-limits.jsonl"), "{}\n").expect("write model-limits.jsonl");
+    let stop_with_transcript = json!({
+        "hook_event_name": "Stop",
+        "session_id": "ses-stop",
+        "cwd": sb.outside,
+        "transcript_path": "/tmp/transcript.jsonl"
+    });
+    let (code, stdout, _) = sb.run_hook(
+        "claude-code",
+        &stop_with_transcript,
+        &["--check-only", "--json"],
+    );
+    assert_eq!(code, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
+        "model_limits"
+    );
+    fs::remove_file(sb.state.join("model-limits.jsonl")).expect("rm model-limits.jsonl");
+
     let codex_stop = json!({
         "hook_event_name": "Stop",
         "session_id": "codex-s1",
