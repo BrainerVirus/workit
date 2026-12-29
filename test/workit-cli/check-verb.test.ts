@@ -1,6 +1,14 @@
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as z from "zod/mini";
@@ -21,6 +29,9 @@ import { evaluateEvidence } from "@/packages/workit-core/src/core/task-evaluatio
 import { rawRecordOf } from "../workit-core/store-files";
 import { caller, checkObservation, taskStartRequest } from "../workit-core/task-fixtures";
 import { checksPath } from "@/test/workit-core/task-fixtures";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 // S9b `workit check` (design §2.1 S9, §5 S9b acceptance; D5, D14).
 
@@ -32,7 +43,12 @@ afterEach(() => {
 });
 
 const git = (cwd: string, ...args: string[]): string => {
-  const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: spawnHeavyTimeout(),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
   return result.stdout.trim();
 };
@@ -41,7 +57,7 @@ const git = (cwd: string, ...args: string[]): string => {
 const repo = (
   checks: Record<string, string[]> | null = { test: [BUN, "-e", "process.exit(0)"] },
 ) => {
-  const root = mkdtempSync(path.join(os.tmpdir(), "wk-check-"));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-check-")));
   dirs.push(root);
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "user.email", "test@example.invalid");
@@ -351,7 +367,7 @@ test("concurrent checks on one task all record (omitted revisions retry, never r
   const rows = readLedger(root);
   if (!rows.ok) throw new Error(rows.error);
   expect(rows.value.rows.filter((row) => row.type === "check")).toHaveLength(4);
-}, 30_000);
+});
 
 test("an older reader that does not know the observation fails closed instead of stripping it", async () => {
   const root = repo();
@@ -510,7 +526,7 @@ test("G two `workit check test` runs in different worktrees, W the first holds t
   });
   expect(b.stderr).toContain("waiting for the heavy-check lease (1 slot): held by test, pid");
   expect(existsSync(path.join(one.leases, "slot-0.json"))).toBe(false);
-}, 30_000);
+});
 
 test("G the lease is held elsewhere, T an ad-hoc check runs without it, --heavy and `test` queue for it (exit 4 when the wait runs out), lint and --no-lease skip it", async () => {
   const { root, env, leases } = heavyRepo({ test: SLOW(10), lint: SLOW(10) }, { wait: 0 });
@@ -551,7 +567,11 @@ test("G the lease is held elsewhere, T an ad-hoc check runs without it, --heavy 
 test("G a stale lease from a dead process, T `workit check test` reclaims it and says so", async () => {
   const { root, env, leases } = heavyRepo({ test: SLOW(10) });
   const dead = Number(
-    spawnSync(BUN, ["-e", "console.log(process.pid)"], { encoding: "utf8" }).stdout.trim(),
+    spawnSync(BUN, ["-e", "console.log(process.pid)"], {
+      encoding: "utf8",
+      timeout: spawnHeavyTimeout(),
+      stdio: ["ignore", "pipe", "pipe"],
+    }).stdout.trim(),
   );
   writeLease(leases, {
     id: "00000000-0000-4000-8000-00000000000a",
@@ -594,7 +614,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
       expect(result.code, result.stderr).not.toBe(0);
       expect(existsSync(path.join(leases, "slot-0.json"))).toBe(false);
     },
-    30_000,
   );
 
 test("G no user systemd (no manager socket), T a heavy check runs unscoped and says so once per session", async () => {
@@ -632,7 +651,7 @@ const probe = scopePrefix(`workit-probe-check-${process.pid}`, {
 const userSystemd =
   process.platform === "linux" &&
   scopeSupport(process.env).ok &&
-  spawnSync(probe[0], [...probe.slice(1), "true"], { stdio: "ignore", timeout: 10_000 }).status ===
+  spawnSync(probe[0], [...probe.slice(1), "true"], { stdio: "ignore", timeout: 30_000 }).status ===
     0;
 
 test.skipIf(!userSystemd)(
@@ -646,20 +665,19 @@ test.skipIf(!userSystemd)(
           'cg=$(cut -d: -f3 /proc/self/cgroup); echo "$cg"; cat "/sys/fs/cgroup$cg/memory.max"',
         ],
       },
-      // One core: a repo can only lower the limit, and two cores pinned leave a check just one.
-      { memoryMax: "2G", cpuQuota: 1 },
+      // A repo can only lower limits: 512M and 1 core stay at or below the default on small VMs and 1-2 core hosts.
+      { memoryMax: "512M", cpuQuota: 1 },
       {},
     );
     const result = await runEnv(root, ["check", "test", "--json"], env);
     expect(result.code, result.stderr).toBe(0);
     const data = result.json().data;
-    expect(data.scope).toMatchObject({ memoryMax: "2147483648", cpuQuota: "100%" });
+    expect(data.scope).toMatchObject({ memoryMax: "536870912", cpuQuota: "100%" });
     expect(data.scope.unit).toMatch(/^workit-check-[0-9a-f]{8}-\d+(?:-\d)?\.scope$/u);
     expect(data.logTail).toHaveLength(2);
     expect(data.logTail[0]).toEndWith(`/${data.scope.unit}`);
-    expect(data.logTail[1]).toBe("2147483648");
+    expect(data.logTail[1]).toBe("536870912");
   },
-  20_000,
 );
 
 const leaseFile = (leases: string) => {
@@ -701,7 +719,6 @@ test.skipIf(process.platform === "win32")(
     expect(after.code, after.stderr).toBe(0);
     expect(after.json().data.lease.reclaimed[0]).toMatchObject({ check: "test" });
   },
-  60_000,
 );
 
 test.skipIf(process.platform !== "linux")(

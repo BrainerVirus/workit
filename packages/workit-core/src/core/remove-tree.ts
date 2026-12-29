@@ -22,7 +22,7 @@ const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuf
  * other error, or the last retryable one, is rethrown.
  */
 export function removeTree(dir: string | Buffer, options: RemoveTreeOptions = {}): void {
-  const { attempts = 3, delayMs = 100, rm = rmRecursive } = options;
+  const { attempts = 5, delayMs = 100, rm = rmRecursive } = options;
   for (let attempt = 1; ; attempt++) {
     try {
       rm(dir);

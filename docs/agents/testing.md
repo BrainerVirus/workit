@@ -287,9 +287,15 @@ keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
 
 Every shard uploads the durations it measured (`timings-<leg>-<i>` artifacts).
 `bun scripts/refresh-timings.ts` writes the median of the last three green main
-runs into `test/timings/<leg>.json`. A file missing from the timings lands on a
-shard unweighted, which is how the Windows shards drifted twice; more than 15%
-missing fails `test/scripts/timings.test.ts`.
+runs into `test/timings/<leg>.json`. Before Bun partitions shards,
+`scripts/test.ts ci` writes a temporary timings file seeding any file missing
+from `test/timings/<leg>.json` with the median known duration, leaving the
+committed file untouched while tests run (so `test/scripts/timings.test.ts`
+still checks the committed file), and copies the temp file back to
+`test/timings/<leg>.json` only after Bun's `--update-timings` rewrites it with
+the shard's real measured durations. That balances new unmeasured test files
+across shards without leaking synthetic weights; more than 15% missing still
+fails `test/scripts/timings.test.ts`.
 
 ### The checkout's own store
 

@@ -10,6 +10,7 @@
 //
 // `ci <leg> <i>/<n>` runs one shard of a CI leg (.github/workflows/ci.yml).
 import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { changedStoreFiles, storeFiles, storeOf } from "../test/shared/store-dir";
@@ -102,16 +103,125 @@ export const bunTest = (args: string[], store = ownStore): number => {
   return comparingStore(store(), run);
 };
 
+type CiLeg = keyof typeof LEGS;
+type TimingsFile = { version: 1; files: Record<string, number> };
+
+const REPO_ROOT = path.resolve(import.meta.dir, "..");
+const TEST_FILE = /\.test\.tsx?$/u;
+/** Default weight (ms) when a timings file has no measured entries yet. */
+const DEFAULT_FALLBACK_MS = 1_000;
+
+const walkTests = (root: string, rel: string, out: string[]): void => {
+  const dir = path.join(root, rel);
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const next = `${rel}/${entry.name}`;
+    if (entry.isDirectory()) walkTests(root, next, out);
+    else if (entry.isFile() && TEST_FILE.test(entry.name)) out.push(next);
+  }
+};
+
+const isPackagingTest = (file: string): boolean =>
+  PACKAGING.some((pattern) => file === pattern || file.startsWith(pattern.replace("**", "")));
+
+/** The repo-relative test files that `leg` runs in sharded CI. */
+export function legTestFiles(root: string, leg: CiLeg): string[] {
+  const all: string[] = [];
+  walkTests(root, "test", all);
+  all.sort();
+  if (leg === "ubuntu") return all.filter((file) => !isPackagingTest(file));
+  return all.filter((file) => /^test\/(?:workit-core|artifacts)\//u.test(file));
+}
+
+/**
+ * Assigns a deterministic median fallback weight to any test file missing from
+ * `timings`, so every shard partitions unmeasured files evenly instead of
+ * piling them unweighted onto one shard (#1443). Existing entries stay as is.
+ */
+export function seedMissingTimings(
+  timings: TimingsFile,
+  files: readonly string[],
+): { timings: TimingsFile; missing: string[]; fallbackMs: number } {
+  const missing = files.filter((file) => timings.files[file] === undefined);
+  const known = Object.values(timings.files)
+    .filter((ms) => Number.isFinite(ms) && ms > 0)
+    .toSorted((a, b) => a - b);
+  const fallbackMs =
+    known.length > 0 ? Math.round(known[Math.floor((known.length - 1) / 2)]) : DEFAULT_FALLBACK_MS;
+  if (missing.length === 0) return { timings, missing, fallbackMs };
+  const merged: Record<string, number> = { ...timings.files };
+  for (const file of missing) merged[file] = fallbackMs;
+  const sorted = Object.fromEntries(
+    Object.entries(merged).toSorted(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  return { timings: { version: 1, files: sorted }, missing, fallbackMs };
+}
+
+/**
+ * Seeds missing test files with the median known duration in a temporary
+ * timings file so `test/timings/<leg>.json` stays untouched while `bun test`
+ * runs (keeping `test/scripts/timings.test.ts` honest and avoiding leaking
+ * synthetic weights if Bun exits before `--update-timings` rewrites it).
+ * `commit()` copies the temp file to `test/timings/<leg>.json` only when Bun
+ * actually rewrote it; `cleanup()` removes the temp dir.
+ */
+export function prepareCiTimings(
+  leg: CiLeg,
+  root = REPO_ROOT,
+): { timingsFile: string; commit: () => void; cleanup: () => void } {
+  const defaultRel = `test/timings/${leg}.json`;
+  const target = path.join(root, defaultRel);
+  let current: TimingsFile = { version: 1, files: {} };
+  if (existsSync(target)) {
+    try {
+      const parsed = JSON.parse(readFileSync(target, "utf8")) as Partial<TimingsFile>;
+      if (
+        parsed &&
+        typeof parsed.files === "object" &&
+        parsed.files !== null &&
+        !Array.isArray(parsed.files)
+      )
+        current = { version: 1, files: parsed.files };
+    } catch {
+      // Malformed timings file: treat as empty so shards still balance evenly.
+    }
+  }
+  const { timings, missing, fallbackMs } = seedMissingTimings(current, legTestFiles(root, leg));
+  if (missing.length === 0) return { timingsFile: defaultRel, commit: () => {}, cleanup: () => {} };
+  const dir = mkdtempSync(path.join(os.tmpdir(), "workit-timings-seed-"));
+  const tempFile = path.join(dir, `${leg}.json`);
+  const seededPayload = `${JSON.stringify(timings, null, 2)}\n`;
+  writeFileSync(tempFile, seededPayload);
+  console.log(
+    `timings (${leg}): seeded ${missing.length} unmeasured file(s) with median ${fallbackMs} ms (run bun scripts/refresh-timings.ts to commit measured timings)`,
+  );
+  return {
+    timingsFile: tempFile,
+    commit: () => {
+      if (!existsSync(tempFile)) return;
+      const after = readFileSync(tempFile, "utf8");
+      if (after !== seededPayload) writeFileSync(target, after);
+    },
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
 // bun picks this shard's files, balanced by the per-file durations in
 // test/timings/<leg>.json, then rewrites that file with what this shard
 // measured; CI uploads it, and scripts/refresh-timings.ts reads those back.
 /** The `bun test` arguments for one CI shard; null for an unknown leg or a bad spec. */
-export function ciShardArgs(leg: string | undefined, spec: string | undefined): string[] | null {
-  const config = LEGS[leg as keyof typeof LEGS];
+export function ciShardArgs(
+  leg: string | undefined,
+  spec: string | undefined,
+  timingsFile?: string,
+): string[] | null {
+  const config = LEGS[leg as CiLeg];
   if (!config || !/^\d+\/\d+$/.test(spec ?? "")) return null;
   return [
     `--shard=${spec}`,
-    `--timings=test/timings/${leg}.json`,
+    `--timings=${timingsFile ?? `test/timings/${leg}.json`}`,
     "--update-timings",
     // Serial legs isolate each file too (--parallel implies it): without it a
     // file's process.env, cwd and globals leaked into every later file of the
@@ -244,12 +354,22 @@ export const CI_LEGS = Object.keys(LEGS);
 if (import.meta.main) {
   const [tier, ...rest] = process.argv.slice(2);
   if (tier === "ci") {
-    const args = ciShardArgs(rest[0], rest[1]);
-    if (!args) {
+    const leg = rest[0];
+    const baseArgs = ciShardArgs(leg, rest[1]);
+    if (!baseArgs) {
       console.error(`usage: bun scripts/test.ts ci <${CI_LEGS.join("|")}> <i>/<n>`);
       process.exit(2);
     }
-    process.exit(bunTest(args));
+    const prepared = prepareCiTimings(leg as CiLeg);
+    let status: number;
+    try {
+      const args = ciShardArgs(leg, rest[1], prepared.timingsFile) ?? baseArgs;
+      status = bunTest(args);
+      prepared.commit();
+    } finally {
+      prepared.cleanup();
+    }
+    process.exit(status);
   }
   if (tier === "ci-affected") {
     const leg = rest[0];

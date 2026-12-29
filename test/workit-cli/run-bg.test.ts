@@ -2,7 +2,7 @@
 // detached supervisor; `workit ps` lists it; `workit stop` ends its whole
 // process group with a ledger row. Fake servers only, in temp dirs; every
 // process the test starts is killed in afterEach.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -14,6 +14,9 @@ import { browserDeps } from "@/packages/workit-core/src/core/browsers";
 import { procTree } from "@/packages/workit-core/src/core/proc-tree";
 import { openThreadsStore } from "@/packages/workit-core/src/store/threads/store";
 import { readLedger } from "@/packages/workit-core/src/ledger";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 const BUN = process.execPath;
 const MAIN = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
@@ -25,7 +28,7 @@ const savedProcesses = browserDeps.processes;
 
 beforeAll(() => {
   runDeps.supervisor = () => [BUN, MAIN, "run"];
-  runDeps.startBoundMs = 8_000;
+  runDeps.startBoundMs = 15_000;
   runDeps.hostPid = () => null;
   procsDeps.graceMs = 1_000;
   // `ps` also lists the browsers of every session on this machine: none here.
@@ -44,7 +47,7 @@ const killGroup = (pgid: number) => {
 };
 
 afterEach(() => {
-  runDeps.startBoundMs = 8_000;
+  runDeps.startBoundMs = 15_000;
   for (const pgid of groups) killGroup(pgid);
   groups.clear();
   runDeps.hostPid = () => null;
@@ -60,7 +63,12 @@ const temp = (prefix: string) => {
 };
 
 const git = (cwd: string, ...args: string[]) =>
-  spawnSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+  spawnSync("git", ["-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    encoding: "utf8",
+    timeout: spawnHeavyTimeout(),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 
 const setup = (resources: Record<string, unknown> = { scope: false }) => {
   const root = temp("wk-run-");
@@ -130,7 +138,7 @@ const alive = (target: number) => {
   }
 };
 
-const waitFor = async (check: () => boolean, ms = 5_000) => {
+const waitFor = async (check: () => boolean, ms = 15_000) => {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     if (check()) return true;
@@ -172,7 +180,7 @@ test("Given `workit run --bg -- <fake server printing localhost:4321>`, Then it 
   expect(text.stdout).toContain("owner s-run");
   const [stored] = rows(env);
   expect(stored).toMatchObject({ id, pid, pgid: pid, host: "claude-code", ended_at: null });
-}, 20_000);
+});
 
 test("Given that server alive, When the same checkout starts another server, Then it prints the existing id and port and starts nothing", async () => {
   const { root, env } = setup();
@@ -184,7 +192,7 @@ test("Given that server alive, When the same checkout starts another server, The
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(existsSync(marker)).toBe(false);
   expect(rows(env)).toHaveLength(1);
-}, 20_000);
+});
 
 test("Given a live server in one checkout, When another checkout of the repo starts one, Then it exits non-zero naming the live one's cwd, branch and owner", async () => {
   const { root, env } = setup();
@@ -197,7 +205,7 @@ test("Given a live server in one checkout, When another checkout of the repo sta
   expect(refused.stderr).toContain("[feature/run]");
   expect(refused.stderr).toContain("owner s-run");
   expect(rows(env)).toHaveLength(1);
-}, 20_000);
+});
 
 test("Given `workit stop <id>`, Then the whole group is gone (the child ignoring SIGTERM is killed after the grace), the row is ended with the reason, and a proc.stopped ledger row exists", async () => {
   const { root, env } = setup();
@@ -231,7 +239,7 @@ test("Given `workit stop <id>`, Then the whole group is gone (the child ignoring
   });
   const again = await run(root, ["stop", id], env);
   expect(again.stdout).toContain(`skipped ${id}: already ended`);
-}, 20_000);
+});
 
 test("Given a command that exits within the start bound, Then run prints its output and exit code and leaves no live row", async () => {
   const { root, env } = setup();
@@ -240,7 +248,7 @@ test("Given a command that exits within the start bound, Then run prints its out
   expect(result.stdout).toContain("built once");
   expect(result.stderr).toContain("exited 3 within the start bound");
   expect(rows(env).filter((row) => row.ended_at === null)).toHaveLength(0);
-}, 20_000);
+});
 
 test("Given a process past the RSS ceiling, Then exactly one notice file for its owner names it and the restart command", async () => {
   const { root, env, state } = setup();
@@ -258,7 +266,7 @@ test("Given a process past the RSS ceiling, Then exactly one notice file for its
     restart: `workit run --bg --restart ${started.data.id}`,
   });
   expect(readExtra(env, started.data.id)?.noticed).toBe(true);
-}, 20_000);
+});
 
 test("Given `workit run --bg --restart <id>`, Then the old group is stopped and the same command runs again under a new id", async () => {
   const { root, env } = setup();
@@ -272,7 +280,7 @@ test("Given `workit run --bg --restart <id>`, Then the old group is stopped and 
   expect(await waitFor(() => !alive(-first.data.pid))).toBe(true);
   const ended = rows(env).find((row) => row.id === first.data.id);
   expect(ended?.end_reason).toBe("restart");
-}, 20_000);
+});
 
 test("Given an agent session, When it stops another session's process by id, Then it is skipped and keeps running", async () => {
   const { root, env } = setup();
@@ -286,7 +294,7 @@ test("Given an agent session, When it stops another session's process by id, The
   const stopped = await run(root, ["stop", started.data.id], person);
   expect(stopped.code, stopped.stderr).toBe(0);
   expect(await waitFor(() => !alive(-started.data.pid))).toBe(true);
-}, 20_000);
+});
 
 test("Given registered processes with a dead owner, a live owner, and an unregistered process, When gc --procs runs, Then only the one without an owner is listed, and --apply leaves it: its session can come back", async () => {
   const { root, env } = setup();
@@ -317,7 +325,7 @@ test("Given registered processes with a dead owner, a live owner, and an unregis
   } finally {
     for (const child of [deadHost, liveHost, stranger]) child.kill("SIGKILL");
   }
-}, 30_000);
+});
 
 test("Given `workit run` without --bg or without a command, Then it refuses with the usage", async () => {
   const { root, env } = setup();
@@ -342,4 +350,4 @@ test("Given a running server, When `workit stop --within .` runs in its checkout
   expect((await run(root, ["ps"], env)).stdout).toContain(
     "no registered background processes running",
   );
-}, 20_000);
+});

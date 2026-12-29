@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { runDeps } from "@/packages/workit-cli/src/verbs/run";
+import { browserDeps } from "@/packages/workit-core/src/core/browsers";
 
 const docker = (...args: string[]) =>
   spawnSync("docker", args, { encoding: "utf8", timeout: 60_000 });
@@ -25,6 +26,7 @@ const image =
     : undefined;
 
 const saved = { ...runDeps };
+const savedProcesses = browserDeps.processes;
 const dirs: string[] = [];
 const projects: string[] = [];
 
@@ -32,8 +34,13 @@ beforeAll(() => {
   const cli = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
   runDeps.supervisor = () => [process.execPath, cli, "run"];
   runDeps.hostPid = () => null;
+  // Never scan host automation browsers of other sessions during `ps` / `gc --procs`.
+  browserDeps.processes = () => [];
 });
-afterAll(() => void Object.assign(runDeps, saved));
+afterAll(() => {
+  Object.assign(runDeps, saved);
+  browserDeps.processes = savedProcesses;
+});
 afterEach(() => {
   for (const project of projects.splice(0)) {
     const mine = ["--filter", `label=com.docker.compose.project=${project}`];

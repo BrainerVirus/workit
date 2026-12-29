@@ -171,30 +171,29 @@ test("Given an answer that was cut off, When its list lacks an item, Then it add
     const input = inputOf(repo());
     recordAnswerAsks(input, list(COLOR, PASSWORD));
     recordPersonSeen(input, "blue");
-    return input;
+    return { input, at: Date.now() + 60_000 };
   };
-  const at = Date.now() + 1000;
   const [first, second] = [list("Pick a layout", "Change the la"), "b password"];
   const alone = start();
-  recordRunAsks(alone, [{ text: first, at, cut: true }]);
-  expect(texts(alone.cwd).slice(0, 3)).toEqual([BLUE, PASSWORD, "Pick a layout"]);
+  recordRunAsks(alone.input, [{ text: first, at: alone.at, cut: true }]);
+  expect(texts(alone.input.cwd).slice(0, 3)).toEqual([BLUE, PASSWORD, "Pick a layout"]);
   const silent = start();
-  recordPersonSeen(silent, "go on");
-  recordRunAsks(silent, [{ text: "Nothing needs you.", at, cut: true }]);
-  expect(texts(silent.cwd)).toEqual([BLUE, PASSWORD]);
+  recordPersonSeen(silent.input, "go on");
+  recordRunAsks(silent.input, [{ text: "Nothing needs you.", at: Date.now() + 60_000, cut: true }]);
+  expect(texts(silent.input.cwd)).toEqual([BLUE, PASSWORD]);
   const joined = start();
-  recordRunAsks(joined, [
-    { text: first, at, cut: true, goesOn: true },
-    { text: second, at: at + 1 },
+  recordRunAsks(joined.input, [
+    { text: first, at: joined.at, cut: true, goesOn: true },
+    { text: second, at: joined.at + 1 },
   ]);
-  expect(texts(joined.cwd)).toEqual([PASSWORD, "Pick a layout"]);
+  expect(texts(joined.input.cwd)).toEqual([PASSWORD, "Pick a layout"]);
   // One that starts over is a list of its own.
   const again = start();
-  recordRunAsks(again, [
-    { text: list("Pick a layout"), at, cut: true, goesOn: true },
-    { text: list("Pick a layout", PASSWORD), at: at + 1 },
+  recordRunAsks(again.input, [
+    { text: list("Pick a layout"), at: again.at, cut: true, goesOn: true },
+    { text: list("Pick a layout", PASSWORD), at: again.at + 1 },
   ]);
-  expect(texts(again.cwd)).toEqual([PASSWORD, "Pick a layout"]);
+  expect(texts(again.input.cwd)).toEqual([PASSWORD, "Pick a layout"]);
 });
 
 test("Given an answer that was cut in an item, When the next one writes that item anew, Then its first part is no item", () => {
@@ -262,7 +261,7 @@ test("Given an answer that was cut in an item, When the next one writes that ite
   const input = inputOf(repo());
   recordAnswerAsks(input, list(PASSWORD));
   recordPersonSeen(input, "go on");
-  const at = Date.now() + 1000;
+  const at = Date.now() + 60_000;
   recordRunAsks(input, [
     { text: half, at, cut: true, goesOn: true },
     { text: "Continuing:\n3. Tabs?", at: at + 1 },
@@ -327,7 +326,7 @@ test("Given a run with several answers, When the person wrote after the one that
   expect(texts(input.cwd)).toEqual([BLUE, PASSWORD]);
   recordRunAsks(input, [
     { text: list(COLOR, PASSWORD), at: before },
-    { text: list(PASSWORD), at: Date.now() + 1000 },
+    { text: list(PASSWORD), at: Date.now() + 60_000 },
   ]);
   expect(texts(input.cwd)).toEqual([PASSWORD]);
 });
