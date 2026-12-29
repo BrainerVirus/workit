@@ -5,7 +5,7 @@
 // Deno is intentionally not part of the matrix (PT-12): nothing advertises a
 // host that has no executable artifact/test evidence.
 export const SUPPORT_MATRIX = {
-  bun: "1.4.5",
+  bun: "1.5.0",
   node: { minimum: "24", current: "24.22.3" },
   // OpenCode V2 plugin API only: the entry exports `setup()` (Workit 3.0
   // retired the V1 `server()` adapter), so 1.x hosts cannot load it. 2.0.18 is the floor;
