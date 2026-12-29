@@ -134,6 +134,7 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   writeFileSync(endedPayload, Buffer.alloc(64 * 1024));
   writeScratchOwner(endedDir, { session: "sess-ended", now: now - 2 * 3_600_000 });
   ageDir(endedPayload, 2 * 3_600_000, now);
+  ageDir(path.join(endedDir, ".workit-owner.json"), 2 * 3_600_000, now);
   ageDir(endedDir, 2 * 3_600_000, now);
 
   // 2. Active-session owned folder (KEPT).
@@ -170,8 +171,12 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   // 7. Checkout `.workit-scratch/` subfolders: one owned by ended session (REMOVABLE), one unknown (KEPT).
   const checkoutEnded = path.join(main, ".workit-scratch", "verifier-ended");
   mkdirSync(checkoutEnded, { recursive: true });
-  writeFileSync(path.join(checkoutEnded, "probe.bin"), Buffer.alloc(32 * 1024));
+  const checkoutProbe = path.join(checkoutEnded, "probe.bin");
+  writeFileSync(checkoutProbe, Buffer.alloc(32 * 1024));
   writeScratchOwner(checkoutEnded, { session: "sess-ended", now: now - 2 * 3_600_000 });
+  ageDir(checkoutProbe, 2 * 3_600_000, now);
+  ageDir(path.join(checkoutEnded, ".workit-owner.json"), 2 * 3_600_000, now);
+  ageDir(checkoutEnded, 2 * 3_600_000, now);
 
   const checkoutUnknown = path.join(main, ".workit-scratch", "manual-notes");
   mkdirSync(checkoutUnknown, { recursive: true });
@@ -214,6 +219,86 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   expect(existsSync(unknownDir)).toBe(true);
   expect(existsSync(liveWtScratch)).toBe(true);
   expect(existsSync(checkoutUnknown)).toBe(true);
+});
+
+test("Given a recently modified scratch folder whose live-session marker was just marked endedAt by a Stop hook, Then it is kept until idleMs elapses", () => {
+  const { main } = setupRepo();
+  const now = Date.now();
+  const env = { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STATE_DIR: stateDirPath };
+
+  // Simulate a Turn-1 Stop hook setting endedAt on a shared-PID host (pid: null).
+  claimLiveSession(
+    main,
+    { host: "opencode", session: "sess-turn1", leads: ["sess-turn1"], pid: () => null },
+    { now: new Date(now - 30_000) },
+  );
+  endLiveSession("sess-turn1", { state: stateDirPath, now: new Date(now - 5_000) });
+
+  const scratch = path.join(stateDirPath, "scratch", "sessions", "sess-turn1");
+  mkdirSync(scratch, { recursive: true });
+  const artifact = path.join(scratch, "target.bin");
+  writeFileSync(artifact, "live turn-1 build");
+  writeScratchOwner(scratch, { session: "sess-turn1", now: now - 10_000 });
+
+  // Immediately after Turn 1 Stop: MUST be kept!
+  const rightAfterStop = sweepScratch(main, {
+    apply: true,
+    env,
+    callerSession: "other-session",
+    now,
+    idleMs: 15 * 60_000,
+  });
+  expect(rightAfterStop.removed).toEqual([]);
+  expect(rightAfterStop.entries).toHaveLength(1);
+  expect(rightAfterStop.entries[0]).toMatchObject({
+    action: "keep",
+    ownerState: "active",
+  });
+  expect(existsSync(scratch)).toBe(true);
+
+  // Once both endedAt and folder mtime are older than idleMs: safely removed.
+  const later = sweepScratch(main, {
+    apply: true,
+    env,
+    callerSession: "other-session",
+    now: now + 20 * 60_000,
+    idleMs: 15 * 60_000,
+  });
+  expect(later.removed).toEqual([scratch]);
+  expect(existsSync(scratch)).toBe(false);
+});
+
+test("Given a process enters a scratch folder between initial scan and pre-delete TOCTOU re-check, Then the fresh snapshot keeps it", () => {
+  const { main } = setupRepo();
+  const now = Date.now();
+  const env = { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STATE_DIR: stateDirPath };
+
+  const dir = path.join(stateDirPath, "scratch", "sessions", "sess-race");
+  mkdirSync(dir, { recursive: true });
+  const payload = path.join(dir, "out.bin");
+  writeFileSync(payload, "data");
+  writeScratchOwner(dir, { session: "sess-race", now: now - 2 * 3_600_000 });
+  ageDir(payload, 2 * 3_600_000, now);
+  ageDir(path.join(dir, ".workit-owner.json"), 2 * 3_600_000, now);
+  ageDir(dir, 2 * 3_600_000, now);
+
+  let probeCalls = 0;
+  cwdProbe.list = () => {
+    probeCalls += 1;
+    // Initial snapshot sees no process; pre-delete re-check sees a live process enter!
+    return probeCalls === 1 ? [] : [{ pid: 4242, name: "cargo", cwd: dir }];
+  };
+
+  const report = sweepScratch(main, {
+    apply: true,
+    env,
+    callerSession: "other-session",
+    now,
+  });
+  expect(probeCalls).toBe(2);
+  expect(report.removed).toEqual([]);
+  expect(report.entries[0]).toMatchObject({ action: "keep", inUse: true });
+  expect(existsSync(dir)).toBe(true);
 });
 
 test("Given a platform without /proc (cwdProbe.list returns null), Then sweepScratch marks processProbeLimited and reports use unknown", () => {

@@ -110,12 +110,15 @@ const discoverRepos = (cwd: string, env: NodeJS.ProcessEnv): string[] => {
   const repos: string[] = [];
   const add = (dir: string) => {
     if (repos.length >= MAX_REPOS) return;
-    const top = gitDirs(dir)?.top;
-    if (!top) return;
-    const key = canonical(top);
+    const dirs = gitDirs(dir);
+    if (!dirs?.top) return;
+    // Deduplicate by git commonDir so adding `cwd` (when inside a linked worktree)
+    // prevents also sweeping from the main checkout, which would otherwise fail
+    // the `inside(cwd, entry.path)` guard for the active linked worktree (#1248).
+    const key = canonical(dirs.commonDir || dirs.top);
     if (seen.has(key)) return;
     seen.add(key);
-    repos.push(top);
+    repos.push(dirs.top);
   };
   if (cwd) add(cwd);
   const wtRoot = worktreesDir(env);

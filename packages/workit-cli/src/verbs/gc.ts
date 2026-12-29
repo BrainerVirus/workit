@@ -103,8 +103,8 @@ import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/marker
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { sweepScratch, type ScratchSweep } from "@workit-dev/core/src/core/cleanup-scratch";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
+import { samePath } from "@workit-dev/core/src/fanout-worktree";
 import { gcStateDir } from "@workit-dev/core/src/hooks/auto-gc";
-import path from "node:path";
 import {
   sweepUnstagedBackups,
   type UnstagedSweep,
@@ -658,8 +658,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   if (form === "auto") {
     const envCwd = io.env.WORKIT_AUTO_GC_CWD?.trim();
-    const targetCwd =
-      envCwd && path.resolve(io.cwd) === path.resolve(gcStateDir(io.env)) ? envCwd : io.cwd;
+    const targetCwd = envCwd && samePath(io.cwd, gcStateDir(io.env)) ? envCwd : io.cwd;
     const report = runAutoGc(targetCwd, {
       actor: actorFromEnv(io.env),
       env: io.env,

@@ -41,7 +41,9 @@
 // directory that existed before `create` is left in place.
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { leadOf } from "./core/procs-stamp";
 import { gitBranch } from "./git/ops";
 import { GIT_TIMEOUTS, gitCommonDir, pushRemoteName, resolveRef } from "./git/rev";
 import type { ResolvedForge } from "./forge/resolve";
@@ -1108,6 +1110,63 @@ const scratchBlocked = (problem: Error) =>
     "move that path away (Workit makes it as a real directory this user owns), then run create again",
   );
 
+/** Metadata file identifying the session that created a scratch subfolder. */
+export const SCRATCH_OWNER_FILE = ".workit-owner.json";
+
+const isOwnedRealScratchDir = (dir: string): boolean => {
+  try {
+    const stat = fs.lstatSync(dir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    return uid === null || stat.uid === uid;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Record the owning session inside a scratch subfolder (`.workit-owner.json`,
+ * mode 0o600, atomic `wx` temp file + rename). Never follows symlinks and never throws.
+ */
+export function writeScratchOwner(
+  dir: string,
+  owner: {
+    session: string;
+    host?: string | null;
+    pid?: number | null;
+    pidStart?: string | null;
+    now?: number;
+  },
+): boolean {
+  const raw = owner.session.trim();
+  if (!raw || !isOwnedRealScratchDir(dir)) return false;
+  const session = raw.replace(/[^A-Za-z0-9_.:@/+-]/gu, "-");
+  const marker = {
+    version: 1 as const,
+    session,
+    lead: leadOf(session),
+    ...(owner.host ? { host: owner.host } : {}),
+    ...(owner.pid !== undefined ? { pid: owner.pid } : {}),
+    ...(owner.pidStart !== undefined ? { pidStart: owner.pidStart } : {}),
+    machine: os.hostname(),
+    createdAt: new Date(owner.now ?? Date.now()).toISOString(),
+  };
+  const file = path.join(dir, SCRATCH_OWNER_FILE);
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(temp, `${JSON.stringify(marker)}\n`, { flag: "wx", mode: 0o600 });
+    fs.renameSync(temp, file);
+    return true;
+  } catch {
+    try {
+      fs.rmSync(temp, { force: true });
+    } catch {
+      // Best effort cleanup.
+    }
+    return false;
+  }
+}
+
 /** Make the worker's scratch dir (mode 0700); an Error when its place is not safe to use. */
 function ensureScratch(dir: string): string | Error {
   const problem = scratchProblem(dir, process.env);
@@ -1121,18 +1180,13 @@ function ensureScratch(dir: string): string | Error {
     process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() ||
     "";
   if (session) {
-    const marker = path.join(dir, ".workit-owner.json");
-    if (!fs.existsSync(marker)) {
-      try {
-        fs.writeFileSync(
-          marker,
-          `${JSON.stringify({ version: 1, session, createdAt: new Date().toISOString() })}\n`,
-          { mode: 0o600 },
-        );
-      } catch {
-        // Best effort: scratch creation still succeeds without the owner hint.
-      }
+    let missing = false;
+    try {
+      fs.lstatSync(path.join(dir, SCRATCH_OWNER_FILE));
+    } catch (error) {
+      missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     }
+    if (missing) writeScratchOwner(dir, { session });
   }
   return dir;
 }

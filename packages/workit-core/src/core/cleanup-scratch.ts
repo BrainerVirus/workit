@@ -16,7 +16,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SCRATCH_DIR, scratchRoot } from "../fanout-worktree";
+import {
+  SCRATCH_DIR,
+  SCRATCH_OWNER_FILE,
+  scratchRoot,
+  writeScratchOwner,
+} from "../fanout-worktree";
 import { gitDirs } from "../git/facts";
 import { cwdProbe, type ProcessCwd } from "./cleanup";
 import {
@@ -29,8 +34,7 @@ import {
 import { leaseDir, parseLease, staleReason } from "./resources";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
 
-/** Metadata file identifying the session that created a scratch subfolder. */
-const SCRATCH_OWNER_FILE = ".workit-owner.json";
+export { writeScratchOwner };
 
 /** Default idle window after which an owned scratch folder without a live marker is considered idle/ended. */
 const SCRATCH_IDLE_MS = LIVE_SESSION_TTL_MS;
@@ -41,7 +45,7 @@ export const SCRATCH_ATTENTION_BYTES = 100 * 1024 * 1024;
 const KEEP_FILE = "KEEP";
 const SAFE_SESSION_DIR = /^[A-Za-z0-9_.@+][A-Za-z0-9_.:@/+-]{0,127}$/u;
 
-export type ScratchOwnerMarker = {
+type ScratchOwnerMarker = {
   version: 1;
   session: string;
   lead?: string;
@@ -105,8 +109,11 @@ const canonical = (target: string): string => {
   }
 };
 
+const foldPath = (target: string): string =>
+  process.platform === "darwin" || process.platform === "win32" ? target.toLowerCase() : target;
+
 const inside = (child: string, parent: string): boolean => {
-  const rel = path.relative(canonical(parent), canonical(child));
+  const rel = path.relative(foldPath(canonical(parent)), foldPath(canonical(child)));
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
 
@@ -130,50 +137,9 @@ const safeDirUnder = (target: string, root: string): boolean => {
   for (let probe = absTarget; ; probe = path.dirname(probe)) {
     if (!isOwnedRealDir(probe)) return false;
     if (probe === absRoot) return true;
+    if (path.dirname(probe) === probe) return false;
   }
 };
-
-/**
- * Record the owning session inside a scratch subfolder (`.workit-owner.json`,
- * mode 0o600). Never follows symlinks and never throws.
- */
-export function writeScratchOwner(
-  dir: string,
-  owner: {
-    session: string;
-    host?: string | null;
-    pid?: number | null;
-    pidStart?: string | null;
-    now?: number;
-  },
-): boolean {
-  const session = owner.session.trim();
-  if (!session || !isOwnedRealDir(dir)) return false;
-  const marker: ScratchOwnerMarker = {
-    version: 1,
-    session: sessionSafe(session),
-    lead: leadOf(sessionSafe(session)),
-    ...(owner.host ? { host: owner.host } : {}),
-    ...(owner.pid !== undefined ? { pid: owner.pid } : {}),
-    ...(owner.pidStart !== undefined ? { pidStart: owner.pidStart } : {}),
-    machine: os.hostname(),
-    createdAt: new Date(owner.now ?? Date.now()).toISOString(),
-  };
-  const file = path.join(dir, SCRATCH_OWNER_FILE);
-  const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
-  try {
-    fs.writeFileSync(temp, `${JSON.stringify(marker)}\n`, { mode: 0o600 });
-    fs.renameSync(temp, file);
-    return true;
-  } catch {
-    try {
-      fs.rmSync(temp, { force: true });
-    } catch {
-      // Best effort cleanup.
-    }
-    return false;
-  }
-}
 
 /** Lenient reader for `.workit-owner.json` (coding standard D17). */
 const readScratchOwner = (dir: string): ScratchOwnerMarker | null => {
@@ -345,7 +311,8 @@ const measureDir = (dir: string): DirStats => {
       let stat: fs.Stats;
       try {
         stat = fs.lstatSync(full);
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable = true;
         continue;
       }
       if (stat.mtimeMs > newestMtimeMs) newestMtimeMs = stat.mtimeMs;
@@ -406,8 +373,8 @@ const discoverCandidates = (
         }
         continue;
       }
-      // If the top-level directory itself has an owner marker, treat it directly as a scratch folder.
-      if (fs.existsSync(path.join(topPath, SCRATCH_OWNER_FILE))) {
+      // If the top-level directory itself has a valid owner marker, treat it directly as a scratch folder.
+      if (readScratchOwner(topPath) !== null) {
         out.push({
           path: topPath,
           root,
@@ -464,9 +431,23 @@ const sameSessionFamily = (a: string, b: string): boolean => {
   return safeA === safeB || leadOf(safeA) === leadOf(safeB);
 };
 
+const markerPidVerifiedDead = (
+  marker: { pid?: number | null; pidStart?: string | null; machine?: string },
+  alive: (pid: number) => boolean,
+  machine: string,
+): boolean => {
+  if (typeof marker.pid !== "number") return false;
+  if (marker.machine && marker.machine !== machine) return false;
+  if (!alive(marker.pid)) return true;
+  if (marker.pidStart == null) return false;
+  const current = liveProbe.start(marker.pid);
+  return current !== null && current !== marker.pidStart;
+};
+
 const judgeOwner = (
   candidate: CandidateDir,
   ageMs: number,
+  newestMtimeMs: number,
   live: LiveIndex,
   options: {
     callerSession: string | null;
@@ -504,28 +485,55 @@ const judgeOwner = (
     const anyLive = liveMarkers.some((m) =>
       markerIsLive(m, options.now, options.alive, options.machine),
     );
-    return anyLive
-      ? { ownerSession, ownerState: "active", detail: `owner session ${ownerSession} is active` }
-      : { ownerSession, ownerState: "ended", detail: `owner session ${ownerSession} ended` };
+    if (anyLive)
+      return {
+        ownerSession,
+        ownerState: "active",
+        detail: `owner session ${ownerSession} is active`,
+      };
+    // `Stop` and OpenCode turn completion set `endedAt` after a single turn while
+    // the session (or a background helper) may still continue using its scratch.
+    // Require either a verified dead host pid with no later writes, OR both the
+    // scratch folder and every `endedAt` timestamp to be past `idleMs` (#1248).
+    const allDeadAndQuiet =
+      liveMarkers.every((m) => markerPidVerifiedDead(m, options.alive, options.machine)) &&
+      liveMarkers.every((m) => {
+        const at = Date.parse(m.endedAt ?? m.heartbeatAt);
+        return Number.isFinite(at) && newestMtimeMs <= at;
+      });
+    const allEndedPastIdle =
+      ageMs >= options.idleMs &&
+      liveMarkers.every((m) => !m.endedAt || options.now - Date.parse(m.endedAt) >= options.idleMs);
+    if (allDeadAndQuiet || allEndedPastIdle)
+      return { ownerSession, ownerState: "ended", detail: `owner session ${ownerSession} ended` };
+    return {
+      ownerSession,
+      ownerState: "active",
+      detail: `owner session ${ownerSession} recently stopped/active`,
+    };
   }
 
-  if (marker?.endedAt)
-    return { ownerSession, ownerState: "ended", detail: `owner session ${ownerSession} ended` };
+  if (marker?.endedAt) {
+    const endedMs = Date.parse(marker.endedAt);
+    const deadAndQuiet =
+      markerPidVerifiedDead(marker, options.alive, options.machine) &&
+      Number.isFinite(endedMs) &&
+      newestMtimeMs <= endedMs;
+    if (deadAndQuiet || (ageMs >= options.idleMs && options.now - endedMs >= options.idleMs))
+      return { ownerSession, ownerState: "ended", detail: `owner session ${ownerSession} ended` };
+    return {
+      ownerSession,
+      ownerState: "active",
+      detail: `owner session ${ownerSession} recently stopped/active`,
+    };
+  }
 
   if (
     marker &&
     typeof marker.pid === "number" &&
     (!marker.machine || marker.machine === options.machine)
   ) {
-    const ownerPid = marker.pid;
-    const pidRunning =
-      options.alive(ownerPid) &&
-      (marker.pidStart == null ||
-        (() => {
-          const current = liveProbe.start(ownerPid);
-          return current === null || current === marker.pidStart;
-        })());
-    if (!pidRunning)
+    if (markerPidVerifiedDead(marker, options.alive, options.machine))
       return {
         ownerSession,
         ownerState: "ended",
@@ -581,17 +589,26 @@ const processHoldFrom = (
  */
 export function sweepScratch(cwd: string, options: ScratchSweepOptions): ScratchSweep {
   const env = options.env ?? process.env;
-  const now = options.now ?? Date.now();
   const idleMs = options.idleMs ?? SCRATCH_IDLE_MS;
   const alive = options.alive ?? processAlive;
   const machine = options.machine ?? os.hostname();
   const callerSession = options.callerSession ?? null;
 
-  const procs = cwdProbe.list();
-  const processProbeLimited = procs === null;
+  type EvalSnapshot = {
+    procs: ProcessCwd[] | null;
+    live: LiveIndex;
+    leases: { cwds: string[]; unreadable: boolean };
+    now: number;
+  };
+  const takeSnapshot = (): EvalSnapshot => ({
+    procs: cwdProbe.list(),
+    live: readLiveIndex(stateDir(env)),
+    leases: activeLeaseCwds(env),
+    now: options.now ?? Date.now(),
+  });
+  const initialSnapshot = takeSnapshot();
+  const processProbeLimited = initialSnapshot.procs === null;
   const ownCwd = process.cwd();
-  const live = readLiveIndex(stateDir(env));
-  const leases = activeLeaseCwds(env);
   const candidates = discoverCandidates(cwd, env, options.skipCheckout ?? false);
 
   const out: ScratchSweep = {
@@ -607,13 +624,13 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       `process-cwd probe unavailable on ${process.platform}; relies on live-session markers, heavy leases, KEEP files and idle age`,
     );
 
-  const evaluate = (candidate: CandidateDir): ScratchEntry => {
+  const evaluate = (candidate: CandidateDir, snap: EvalSnapshot): ScratchEntry => {
     const stats = measureDir(candidate.path);
-    const ageMs = stats.newestMtimeMs > 0 ? Math.max(0, now - stats.newestMtimeMs) : 0;
-    const proc = processHoldFrom(candidate.path, procs, ownCwd);
-    const owner = judgeOwner(candidate, ageMs, live, {
+    const ageMs = stats.newestMtimeMs > 0 ? Math.max(0, snap.now - stats.newestMtimeMs) : 0;
+    const proc = processHoldFrom(candidate.path, snap.procs, ownCwd);
+    const owner = judgeOwner(candidate, ageMs, stats.newestMtimeMs, snap.live, {
       callerSession,
-      now,
+      now: snap.now,
       idleMs,
       alive,
       machine,
@@ -633,9 +650,9 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       return { ...base, action: "keep", reason: "cannot read a file or directory inside it" };
     if (stats.hasKeep) return { ...base, action: "keep", reason: `holds a ${KEEP_FILE} file` };
     if (proc.hold) return { ...base, action: "keep", reason: proc.hold };
-    if (leases.unreadable)
+    if (snap.leases.unreadable)
       return { ...base, action: "keep", reason: "heavy leases cannot be read" };
-    if (leases.cwds.some((leaseCwd) => inside(leaseCwd, candidate.path)))
+    if (snap.leases.cwds.some((leaseCwd) => inside(leaseCwd, candidate.path)))
       return { ...base, action: "keep", reason: "a heavy lease holder runs in it" };
     if (candidate.worktreePath && fs.existsSync(candidate.worktreePath))
       return {
@@ -648,13 +665,13 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
   };
 
   for (const candidate of candidates) {
-    const entry = evaluate(candidate);
+    const entry = evaluate(candidate, initialSnapshot);
     if (!options.apply || entry.action !== "remove") {
       out.entries.push(entry);
       if (entry.action === "remove") out.reclaimedBytes += entry.bytes;
       continue;
     }
-    // Re-check right before deletion to prevent TOCTOU races.
+    // Re-check right before deletion with fresh process, live-session, and lease snapshots to prevent TOCTOU races.
     if (!safeDirUnder(candidate.path, candidate.root)) {
       out.entries.push({
         ...entry,
@@ -663,7 +680,7 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       });
       continue;
     }
-    const freshCheck = evaluate(candidate);
+    const freshCheck = evaluate(candidate, takeSnapshot());
     if (freshCheck.action !== "remove") {
       out.entries.push(freshCheck);
       continue;

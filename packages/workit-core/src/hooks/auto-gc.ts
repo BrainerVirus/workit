@@ -64,11 +64,22 @@ export const claimStampLock = (
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
       let held = Number.NaN;
       try {
-        held = Number(fs.readFileSync(lockFile, "utf8").trim());
+        const text = fs.readFileSync(lockFile, "utf8").trim();
+        held = text.length > 0 ? Number(text) : Number.NaN;
       } catch {
         // Released meanwhile: retry once.
       }
-      if (Number.isFinite(held) && now - held < intervalMs && held <= now) return false;
+      if (!Number.isFinite(held) || held <= 0) {
+        try {
+          held = fs.statSync(lockFile).mtimeMs;
+        } catch {
+          // Released meanwhile: retry once.
+        }
+      }
+      // Compare `now - held < intervalMs` without `held <= now` so sub-millisecond
+      // filesystem mtimes (e.g. APFS) slightly above integer `Date.now()` are never
+      // mistaken for stale locks (#1248).
+      if (Number.isFinite(held) && held > 0 && now - held < intervalMs) return false;
       try {
         fs.rmSync(lockFile, { force: true });
       } catch {
@@ -102,6 +113,7 @@ export const writeStamp = (stampFile: string, now: number): void => {
  * needs shell path quoting on Windows.
  */
 export function triggerAutoGc(cwd: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.WORKIT_AUTO_GC === "0") return false;
   const now = autoGcDeps.now();
   const runStamp = autoGcStamp(env);
   const triggerStamp = autoGcTriggerStamp(env);

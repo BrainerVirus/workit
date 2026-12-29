@@ -3721,6 +3721,29 @@ export function sweepBranches(
     if (paused) break;
   }
 
+  if (options.apply) {
+    for (const entry of out.deletable) {
+      const failed = deleteBranch(cwd, entry.name, entry.tip);
+      if (failed) out.notes.push(failed);
+      else out.deleted.push(entry.name);
+    }
+    if (out.deleted.length) {
+      const row = appendObserved(cwd, {
+        type: "cleanup.removed",
+        actor: options.actor,
+        trigger: "gc --branches",
+        worktrees: [],
+        branches: out.deleted,
+        heads: Object.fromEntries(
+          out.deletable
+            .filter((entry) => out.deleted.includes(entry.name))
+            .map((entry) => [entry.name, entry.tip]),
+        ),
+      });
+      out.recorded = row.ok ? { id: String(row.value.id) } : { error: row.error };
+    }
+  }
+
   const remaining = candidates.length - processed;
   if (paused && remaining > 0 && lastProcessed !== null) {
     out.stoppedAt = lastProcessed;
@@ -3740,27 +3763,6 @@ export function sweepBranches(
     clearBranchCursor(cwd);
   }
 
-  if (!options.apply) return out;
-  for (const entry of out.deletable) {
-    const failed = deleteBranch(cwd, entry.name, entry.tip);
-    if (failed) out.notes.push(failed);
-    else out.deleted.push(entry.name);
-  }
-  if (out.deleted.length) {
-    const row = appendObserved(cwd, {
-      type: "cleanup.removed",
-      actor: options.actor,
-      trigger: "gc --branches",
-      worktrees: [],
-      branches: out.deleted,
-      heads: Object.fromEntries(
-        out.deletable
-          .filter((entry) => out.deleted.includes(entry.name))
-          .map((entry) => [entry.name, entry.tip]),
-      ),
-    });
-    out.recorded = row.ok ? { id: String(row.value.id) } : { error: row.error };
-  }
   return out;
 }
 

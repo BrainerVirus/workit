@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { cwdProbe } from "@/packages/workit-core/src/core/cleanup";
 import { runAutoGc } from "@/packages/workit-core/src/core/cleanup-auto";
 import { writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
 import { LAUNCHER_MARKER, ownedLauncherPath } from "@/packages/workit-core/src/core/cli-locate";
@@ -29,6 +30,7 @@ import {
   autoGcDeps,
   autoGcNoticeFile,
   autoGcStamp,
+  claimStampLock,
   gcStateDir,
   takeAutoGcNotice,
   triggerAutoGc,
@@ -53,6 +55,7 @@ setDefaultTimeout(spawnHeavyTimeout());
 
 let home: ConfigHome;
 const savedAutoDeps = { ...autoGcDeps };
+const savedProbe = cwdProbe.list;
 const savedEnv = {
   WORKIT_STATE_DIR: process.env.WORKIT_STATE_DIR,
   WORKIT_INSTALL_ROOT: process.env.WORKIT_INSTALL_ROOT,
@@ -100,6 +103,7 @@ beforeEach(() => {
 
 afterEach(() => {
   Object.assign(autoGcDeps, savedAutoDeps);
+  cwdProbe.list = savedProbe;
   if (savedEnv.WORKIT_STATE_DIR === undefined) delete process.env.WORKIT_STATE_DIR;
   else process.env.WORKIT_STATE_DIR = savedEnv.WORKIT_STATE_DIR;
   if (savedEnv.WORKIT_INSTALL_ROOT === undefined) delete process.env.WORKIT_INSTALL_ROOT;
@@ -212,11 +216,16 @@ test("Given a merged worktree, expired marker, ended scratch, PLUS uncommitted w
   const oldTime = new Date(clock - 10 * 86_400_000);
   utimesSync(oldMarker, oldTime, oldTime);
 
-  // 4. Ended-session owned scratch dir (should be removed).
+  // 4. Ended-session owned scratch dir (past idleMs, should be removed).
   const endedScratch = path.join(stateDirPath, "scratch", "sessions", "sess-ended");
   mkdirSync(endedScratch, { recursive: true });
-  writeFileSync(path.join(endedScratch, "target.bin"), "build output");
+  const endedTarget = path.join(endedScratch, "target.bin");
+  writeFileSync(endedTarget, "build output");
   writeScratchOwner(endedScratch, { session: "sess-ended", now: clock - 3_600_000 });
+  const oldScratchTime = new Date(clock - 3_600_000);
+  utimesSync(endedTarget, oldScratchTime, oldScratchTime);
+  utimesSync(path.join(endedScratch, ".workit-owner.json"), oldScratchTime, oldScratchTime);
+  utimesSync(endedScratch, oldScratchTime, oldScratchTime);
   claimLiveSession(
     main,
     { host: "opencode", session: "sess-ended", leads: ["sess-ended"], pid: () => null },
@@ -297,10 +306,52 @@ test("Given SessionStart and Stop hooks, Then triggerAutoGc spawns detached work
   };
   expect(triggerAutoGc(main)).toBe(false);
 
+  // WORKIT_AUTO_GC=0 disables triggerAutoGc completely.
+  autoGcDeps.spawn = (req) => {
+    spawned.push(req);
+    return true;
+  };
+  clock += AUTO_GC_INTERVAL_MS;
+  expect(triggerAutoGc(main, { ...process.env, WORKIT_AUTO_GC: "0" })).toBe(false);
+  expect(spawned).toHaveLength(2);
+
+  // A freshly created 0-byte claim lock file is not stolen as stale.
+  const emptyLock = path.join(gcStateDir(process.env), "empty.claim");
+  mkdirSync(path.dirname(emptyLock), { recursive: true });
+  writeFileSync(emptyLock, "");
+  expect(claimStampLock(emptyLock, Date.now())).toBe(false);
+
   // takeAutoGcNotice is atomic and one-shot.
   writeAutoGcNotice("Workit auto-cleanup: pruned 2 expired markers.", process.env, clock);
   expect(takeAutoGcNotice(process.env)).toBe("Workit auto-cleanup: pruned 2 expired markers.");
   expect(takeAutoGcNotice(process.env)).toBeNull();
+});
+
+test("Given runAutoGc invoked from inside a clean merged managed worktree on macOS/Windows (cwdProbe null), Then the current worktree is never trashed while a merged sibling is", () => {
+  const { main } = setupRepo();
+  const env = { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STATE_DIR: stateDirPath };
+  const actor = { host: "cli", session: "lead-auto", agentId: null };
+  cwdProbe.list = () => null;
+
+  for (const slug of ["current-wt", "sibling-wt"]) {
+    git(main, "switch", "-q", "-c", `feature/${slug}`);
+    commit(main, `${slug}.txt`, `${slug}\n`);
+    git(main, "switch", "-q", "main");
+    git(main, "merge", "-q", "--no-ff", `feature/${slug}`, "-m", `merge ${slug}`);
+  }
+  const currentWt = path.join(worktreesDir(env), "proj", "current-wt");
+  const siblingWt = path.join(worktreesDir(env), "proj", "sibling-wt");
+  mkdirSync(path.dirname(currentWt), { recursive: true });
+  git(main, "worktree", "add", "-q", currentWt, "feature/current-wt");
+  git(main, "worktree", "add", "-q", siblingWt, "feature/sibling-wt");
+
+  const report = runAutoGc(currentWt, { actor, env, now: clock, force: true });
+  expect(report.ran).toBe(true);
+  expect(report.counts.reposChecked).toBe(1);
+  expect(report.counts.worktreesTrashed).toBe(1);
+  // Active linked worktree MUST stay intact; only its sibling is trashed.
+  expect(existsSync(currentWt)).toBe(true);
+  expect(existsSync(siblingWt)).toBe(false);
 });
 
 test("Given an unknown flag on workit gc --auto, Then it exits 2 and changes nothing", async () => {
