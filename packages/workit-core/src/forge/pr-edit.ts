@@ -20,6 +20,7 @@ import type { ResolvedForge } from "./resolve";
 import {
   failure,
   success,
+  type ForgeErrorCode,
   type ForgeResult,
   type ForgeThread,
   type PrEdit,
@@ -289,10 +290,7 @@ export function closePullRequest(
     const posted = resolved.forge.commentPr(meta.data.number, input.comment);
     if (!posted.ok) return posted;
   }
-  const stillOpen = (
-    code: ForgeResult<CloseOutcome> extends { ok: false; code: infer C } ? C : never,
-    error: string,
-  ): ForgeResult<CloseOutcome> =>
+  const stillOpen = (code: ForgeErrorCode, error: string): ForgeResult<CloseOutcome> =>
     commented
       ? failure(
           code,
