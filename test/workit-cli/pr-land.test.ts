@@ -61,6 +61,12 @@ const runCli = async (argv: string[], cwd: string, session = "lander-1") => {
   return { code, stdout, stderr, json: () => JSON.parse(stdout) };
 };
 
+type FakeCheck = {
+  name: string;
+  state: "passing" | "pending" | "failing";
+  required: boolean;
+};
+
 type FakePr = {
   number: number;
   branch: string;
@@ -68,6 +74,8 @@ type FakePr = {
   state: "open" | "closed" | "merged";
   title: string;
   author: string;
+  inMergeQueue?: boolean;
+  checks?: FakeCheck[];
 };
 
 type LandHarness = {
@@ -285,6 +293,48 @@ function makeHarness(
       const baseTip = tip(pr.base);
       const ci = pr.state === "open" ? ciMode(head, nowMs) : "passing";
       const dirty = pr.state === "open" && baseTip !== null && conflicts(baseTip, head);
+      const customChecks = pr.checks;
+      const checkNodes = customChecks
+        ? customChecks.map((check, index) => ({
+            __typename: "CheckRun",
+            name: check.name,
+            status: check.state === "pending" ? "IN_PROGRESS" : "COMPLETED",
+            conclusion:
+              check.state === "pending" ? null : check.state === "passing" ? "SUCCESS" : "FAILURE",
+            detailsUrl: null,
+            databaseId: index + 1,
+            checkSuite: null,
+            isRequired: check.required,
+          }))
+        : [
+            {
+              __typename: "CheckRun",
+              name: "test",
+              status: ci === "pending" ? "IN_PROGRESS" : "COMPLETED",
+              conclusion: ci === "pending" ? null : ci === "passing" ? "SUCCESS" : "FAILURE",
+              detailsUrl: null,
+              databaseId: 1,
+              checkSuite: null,
+              isRequired: false,
+            },
+          ];
+      const anyFailing = customChecks
+        ? customChecks.some((check) => check.state === "failing")
+        : ci === "failing";
+      const anyRequiredFailing = customChecks
+        ? customChecks.some((check) => check.required && check.state === "failing")
+        : ci === "failing";
+      const anyPending = customChecks
+        ? customChecks.some((check) => check.state === "pending")
+        : ci === "pending";
+      const rollupState = anyFailing ? "FAILURE" : anyPending ? "PENDING" : "SUCCESS";
+      const mergeState = dirty
+        ? "DIRTY"
+        : anyRequiredFailing || anyPending
+          ? "BLOCKED"
+          : anyFailing
+            ? "UNSTABLE"
+            : "CLEAN";
       return out({
         data: {
           repository: {
@@ -294,9 +344,9 @@ function makeHarness(
               url: `https://github.com/o/r/pull/${pr.number}`,
               state: pr.state.toUpperCase(),
               isDraft: false,
-              isInMergeQueue: false,
+              isInMergeQueue: pr.inMergeQueue === true,
               mergeable: dirty ? "CONFLICTING" : "MERGEABLE",
-              mergeStateStatus: dirty ? "DIRTY" : ci === "passing" ? "CLEAN" : "BLOCKED",
+              mergeStateStatus: mergeState,
               baseRefName: pr.base,
               baseRefOid: baseTip,
               baseRef: baseTip ? { target: { oid: baseTip } } : null,
@@ -310,23 +360,10 @@ function makeHarness(
                     commit: {
                       oid: head,
                       statusCheckRollup: {
-                        state:
-                          ci === "passing" ? "SUCCESS" : ci === "failing" ? "FAILURE" : "PENDING",
+                        state: rollupState,
                         contexts: {
                           pageInfo: { hasNextPage: false, endCursor: null },
-                          nodes: [
-                            {
-                              __typename: "CheckRun",
-                              name: "test",
-                              status: ci === "pending" ? "IN_PROGRESS" : "COMPLETED",
-                              conclusion:
-                                ci === "pending" ? null : ci === "passing" ? "SUCCESS" : "FAILURE",
-                              detailsUrl: null,
-                              databaseId: 1,
-                              checkSuite: null,
-                              isRequired: false,
-                            },
-                          ],
+                          nodes: checkNodes,
                         },
                       },
                     },
@@ -808,4 +845,185 @@ test("parseLandArgs validates positional PR numbers, --after forms, duplicates a
     "PR #11 depends on PR #10, which appears later in the list; put 10 before 11",
   );
   expect(parseLandArgs([])).toBe("pass at least one PR number to land");
+});
+
+test("Given a PR with a failing optional check, When --allow-failing + --reason is passed, Then it lands with the waiver; naming a required check refuses without merging", async () => {
+  const h = makeHarness();
+  const h1 = h.addPr(11, "feature/optional-fail", (dir) => {
+    writeFileSync(path.join(dir, "opt.txt"), "ok\n");
+    runGit(dir, "add", "-A");
+    runGit(dir, "commit", "-q", "-m", "feat: optional check");
+  });
+  const h2 = h.addPr(12, "feature/required-fail", (dir) => {
+    writeFileSync(path.join(dir, "req.txt"), "ok\n");
+    runGit(dir, "add", "-A");
+    runGit(dir, "commit", "-q", "-m", "feat: required check");
+  });
+  // Without branch protection listing required checks, all checks gate unless waived;
+  // setting isRequired: false marks flake-opt as optional and test as required on PR #12.
+  h.prs.get(11)!.checks = [
+    { name: "test", state: "passing", required: false },
+    { name: "flake-opt", state: "failing", required: false },
+  ];
+  h.prs.get(12)!.checks = [
+    { name: "test", state: "passing", required: true },
+    { name: "required-lint", state: "failing", required: true },
+  ];
+
+  await h.verdict("feature/optional-fail", h1);
+  await h.verdict("feature/required-fail", h2);
+
+  const okRes = await runCli(
+    [
+      "pr",
+      "land",
+      "11",
+      "--allow-failing",
+      "flake-opt",
+      "--reason",
+      "known optional flake",
+      "--json",
+    ],
+    h.cwd,
+  );
+  expect(okRes.code, okRes.stdout + okRes.stderr).toBe(0);
+  expect(okRes.json().data.landed).toHaveLength(1);
+  expect(okRes.json().data.landed[0]).toMatchObject({
+    pr: 11,
+    waived: [expect.objectContaining({ check: "flake-opt" })],
+  });
+  expect(h.mergedPrs).toEqual([11]);
+
+  const refusedRes = await runCli(
+    [
+      "pr",
+      "land",
+      "12",
+      "--allow-failing",
+      "required-lint",
+      "--reason",
+      "try waiving required",
+      "--json",
+    ],
+    h.cwd,
+  );
+  expect(refusedRes.code, refusedRes.stdout + refusedRes.stderr).toBe(0);
+  expect(refusedRes.json().data.landed).toEqual([]);
+  expect(refusedRes.json().data.skipped).toEqual([
+    expect.objectContaining({ pr: 12, reason: "waiver_refused" }),
+  ]);
+  expect(h.mergedPrs).toEqual([11]);
+});
+
+test("Given a pre-existing failed verdict, When workit pr land runs with --verdict-wait 30m, Then it skips immediately with failed_verdict and zero sleeps; a failed verdict arriving mid-wait also stops early", async () => {
+  const h = makeHarness();
+  const h1 = h.addPr(11, "feature/already-failed", (dir) => {
+    writeFileSync(path.join(dir, "f1.txt"), "bad\n");
+    runGit(dir, "add", "-A");
+    runGit(dir, "commit", "-q", "-m", "feat: already failed");
+  });
+  const h2 = h.addPr(12, "feature/fails-mid-wait", (dir) => {
+    writeFileSync(path.join(dir, "f2.txt"), "bad2\n");
+    runGit(dir, "add", "-A");
+    runGit(dir, "commit", "-q", "-m", "feat: fails mid wait");
+  });
+  h.ciMode = () => "passing";
+  await h.verdict("feature/already-failed", h1, "failed");
+
+  const immediate = await runCli(
+    ["pr", "land", "11", "--verdict-wait", "30m", "--interval", "1m", "--json"],
+    h.cwd,
+  );
+  expect(immediate.code, immediate.stdout + immediate.stderr).toBe(0);
+  expect(immediate.json().data.skipped).toEqual([
+    expect.objectContaining({ pr: 11, reason: "failed_verdict" }),
+  ]);
+  expect(h.clock()).toBe(0);
+
+  let failedMidWait = false;
+  h.onSleep(async (nowMs) => {
+    if (!failedMidWait && nowMs >= 2 * 60_000) {
+      failedMidWait = true;
+      await h.verdict("feature/fails-mid-wait", h2, "failed");
+    }
+  });
+  const midWait = await runCli(
+    ["pr", "land", "12", "--verdict-wait", "30m", "--interval", "1m", "--json"],
+    h.cwd,
+  );
+  expect(midWait.code, midWait.stdout + midWait.stderr).toBe(0);
+  expect(midWait.json().data.skipped).toEqual([
+    expect.objectContaining({ pr: 12, reason: "failed_verdict" }),
+  ]);
+  expect(h.clock()).toBe(2 * 60_000);
+  expect(h.mergedPrs).toEqual([]);
+});
+
+test("Given a PR already in a merge queue, When workit pr land runs, Then it skips with in_merge_queue without rebasing or force-pushing", async () => {
+  const h = makeHarness();
+  const oldHead = h.addPr(11, "feature/queued", (dir) => {
+    writeFileSync(path.join(dir, "q.txt"), "queued\n");
+    runGit(dir, "add", "-A");
+    runGit(dir, "commit", "-q", "-m", "feat: queued");
+  });
+  h.prs.get(11)!.inMergeQueue = true;
+
+  // Advance main so PR #11 would be behind main if not guarded.
+  writeFileSync(path.join(h.cwd, "main-extra.txt"), "x\n");
+  h.git("add", "-A");
+  h.git("commit", "-q", "-m", "feat: main extra");
+  h.git("push", "-q", h.bare, "refs/heads/main:refs/heads/main");
+  h.git("fetch", "-q", "origin", "main");
+
+  const res = await runCli(["pr", "land", "11", "--json"], h.cwd);
+  expect(res.code, res.stdout + res.stderr).toBe(0);
+  expect(res.json().data.skipped).toEqual([
+    expect.objectContaining({ pr: 11, reason: "in_merge_queue" }),
+  ]);
+  expect(h.tip("feature/queued")).toBe(oldHead);
+});
+
+test("Given an existing clean worktree behind the remote PR head that hits a rebase conflict, When workit pr land runs, Then the worktree is restored back to its previousLocalTip", async () => {
+  const h = makeHarness();
+  const branch = "feature/owner-restore";
+  const ownerDir = path.join(h.root, "owner-wt");
+  runGit(h.cwd, "worktree", "add", "-q", "-b", branch, ownerDir, "refs/remotes/origin/main");
+
+  // Commit 1 is where ownerDir stays (previousLocalTip).
+  writeFileSync(path.join(ownerDir, "shared.txt"), "branch-c1\n");
+  runGit(ownerDir, "add", "-A");
+  runGit(ownerDir, "commit", "-q", "-m", "feat: c1");
+  const previousLocalTip = runGit(ownerDir, "rev-parse", "HEAD");
+
+  // Commit 2 is pushed to the bare remote as the PR head, then ownerDir resets back to c1.
+  writeFileSync(path.join(ownerDir, "extra.txt"), "branch-c2\n");
+  runGit(ownerDir, "add", "-A");
+  runGit(ownerDir, "commit", "-q", "-m", "feat: c2");
+  runGit(ownerDir, "push", "-q", h.bare, `refs/heads/${branch}:refs/heads/${branch}`);
+  const prHead = runGit(ownerDir, "rev-parse", "HEAD");
+  h.git("update-ref", `refs/remotes/origin/${branch}`, prHead);
+  runGit(ownerDir, "reset", "--quiet", "--hard", previousLocalTip);
+  h.prs.set(11, {
+    number: 11,
+    branch,
+    base: "main",
+    state: "open",
+    title: "feat: owner restore",
+    author: "octo",
+  });
+
+  // Advance main modifying shared.txt so rebase conflicts.
+  writeFileSync(path.join(h.cwd, "shared.txt"), "main-conflict\n");
+  h.git("add", "-A");
+  h.git("commit", "-q", "-m", "feat: main conflict");
+  h.git("push", "-q", h.bare, "refs/heads/main:refs/heads/main");
+  h.git("fetch", "-q", "origin", "main");
+
+  const res = await runCli(["pr", "land", "11", "--json"], h.cwd);
+  expect(res.code, res.stdout + res.stderr).toBe(0);
+  expect(res.json().data.skipped).toEqual([
+    expect.objectContaining({ pr: 11, reason: "conflict", conflicts: ["shared.txt"] }),
+  ]);
+  // Owner worktree must be cleanly restored back to previousLocalTip, not left at prHead.
+  expect(runGit(ownerDir, "rev-parse", "HEAD")).toBe(previousLocalTip);
 });

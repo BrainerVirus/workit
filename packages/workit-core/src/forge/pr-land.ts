@@ -69,6 +69,7 @@ import {
   PUSH_LAG_MS,
   recordPrStatus,
   waitVerdict,
+  waiveChecks,
   type CheckWaiver,
   type PrStatusDoc,
   type WaivedCheck,
@@ -417,6 +418,7 @@ function updateBranchOntoBase(
     const target = previousLocalTip ?? headSha;
     git(workDir, ["reset", "--quiet", "--hard", target]);
   };
+  let committedUpdate = false;
 
   try {
     // Check remote tip before rewriting so we never overwrite a newer push.
@@ -500,7 +502,8 @@ function updateBranchOntoBase(
     if (!rebaseRun.ok) {
       const rebaseConflicts = conflictedPaths(workDir);
       if (operationInProgress(workDir)) git(workDir, ["rebase", "--abort"]);
-      if (resolveRef(workDir, "HEAD") !== headSha) restoreBranch();
+      if (resolveRef(workDir, "HEAD") !== headSha)
+        git(workDir, ["reset", "--quiet", "--hard", headSha]);
 
       if (rebaseConflicts.length > 0 && hasEarlierMerge) {
         // An earlier merge of base was already resolved on this branch: fall back to merging base.
@@ -635,8 +638,16 @@ function updateBranchOntoBase(
     // Keep the remote tracking ref aligned so `branchHead` sees `newHead` even
     // when a temporary local branch is removed right after.
     git(cwd, ["update-ref", `refs/remotes/${resolved.remote}/${branch}`, newHead]);
+    committedUpdate = true;
     return { ok: true, head: newHead, mode, pushed: true };
   } finally {
+    if (!committedUpdate && !tempDir && previousLocalTip) {
+      if (operationInProgress(workDir)) {
+        git(workDir, ["rebase", "--abort"]);
+        git(workDir, ["merge", "--abort"]);
+      }
+      if (resolveRef(workDir, "HEAD") !== previousLocalTip) restoreBranch();
+    }
     if (tempDir) {
       git(cwd, ["worktree", "remove", "--force", tempDir]);
       if (createdLocalBranch) git(cwd, ["update-ref", "-d", `refs/heads/${branch}`]);
@@ -700,7 +711,13 @@ async function awaitPrCi(
       const elapsedMs = now() - started;
       if (read.ok) {
         errors = 0;
-        const raw: ForgePrStatus = read.data;
+        let raw: ForgePrStatus = read.data;
+        if (input.allowFailing && raw.state === "open") {
+          const waived = waiveChecks(raw, input.allowFailing, { perPr: true });
+          if (!waived.ok)
+            return { ok: false, reason: "waiver_refused", detail: waived.error, joined };
+          raw = waived.data.status;
+        }
         const built = buildStatusDoc(cwd, resolved, raw, {
           logLines: 0,
           behind: false,
@@ -813,7 +830,7 @@ function probeLocalVerdict(
       head,
       ci: doc.checks.state,
     });
-    if (check.accepted.reasons.includes("failing_verdict")) return "failed";
+    if (check.head === head && check.accepted.reasons.includes("failing_verdict")) return "failed";
     if (gate.satisfied && (gate.need === "none" || check.head === head)) return "ready";
     return "waiting";
   } finally {
@@ -989,6 +1006,15 @@ export async function landPullRequests(
         reason: "draft",
         detail: `${label} is a draft`,
         unblock: `workit pr ready --pr ${item.pr}`,
+      });
+      continue;
+    }
+    if (doc.inMergeQueue) {
+      skip({
+        pr: item.pr,
+        branch,
+        reason: "in_merge_queue",
+        detail: `${label} is already in the merge queue`,
       });
       continue;
     }
@@ -1235,6 +1261,21 @@ export async function landPullRequests(
         continue;
       }
 
+      if (
+        refusal?.reason === "needs_verdict" &&
+        refusal.verdict?.accepted.reasons.includes("failing_verdict")
+      ) {
+        skip({
+          pr: item.pr,
+          branch,
+          reason: "failed_verdict",
+          detail: merged.error,
+          ...(merged.unblock ? { unblock: merged.unblock } : {}),
+        });
+        settled = true;
+        break;
+      }
+
       if (refusal?.reason === "needs_verdict" && now() < verdictDeadline) {
         // Poll the local ledger with zero forge calls until a valid verdict arrives or deadline passes.
         let arrived = false;
@@ -1282,7 +1323,7 @@ export async function landPullRequests(
       skip({
         pr: item.pr,
         branch,
-        reason: refusal?.reason ?? merged.code,
+        reason: landedBase.refusal()?.data.reason ?? refusal?.reason ?? merged.code,
         detail: merged.error,
         ...(refusal?.conflicts?.length ? { conflicts: refusal.conflicts } : {}),
         ...(merged.unblock ? { unblock: merged.unblock } : {}),
