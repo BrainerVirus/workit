@@ -20,6 +20,7 @@ import { checkoutRemotes, remoteMatches, remotePattern } from "./remotes";
 import { canonical as canonicalJson, checkSeal, SEAL_COMMAND } from "./grant-seal";
 import { parseDuration } from "../duration";
 import { LOCALE_RE } from "./config";
+import { callMemo } from "../git/facts";
 import { askGit, unlessStopped } from "../git/run";
 
 export type VcsProvider = "gitlab" | "github";
@@ -394,43 +395,44 @@ export const validateWorkspacesDocument = (parsed: unknown, file: string): Works
   };
 };
 
-export const readWorkspacesResult = (dir: string = configDir()): WorkspacesResult => {
-  const file = path.join(dir, "workspaces.json");
-  let raw: string;
-  try {
-    raw = readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+export const readWorkspacesResult = (dir: string = configDir()): WorkspacesResult =>
+  callMemo("workspaces", path.resolve(dir), () => {
+    const file = path.join(dir, "workspaces.json");
+    let raw: string;
+    try {
+      raw = readFileSync(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return {
+          status: "missing",
+          path: file,
+          entries: [],
+          revision: workspacesRevision(null),
+        };
       return {
-        status: "missing",
+        status: "malformed",
         path: file,
         entries: [],
-        revision: workspacesRevision(null),
+        error: `${file} could not be read: ${error instanceof Error ? error.message : String(error)}`,
       };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return {
+        status: "malformed",
+        path: file,
+        entries: [],
+        revision: workspacesRevision(raw),
+        error: `${file} is not valid JSON`,
+      };
+    }
     return {
-      status: "malformed",
-      path: file,
-      entries: [],
-      error: `${file} could not be read: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return {
-      status: "malformed",
-      path: file,
-      entries: [],
+      ...validateWorkspacesDocument(parsed, file),
       revision: workspacesRevision(raw),
-      error: `${file} is not valid JSON`,
     };
-  }
-  return {
-    ...validateWorkspacesDocument(parsed, file),
-    revision: workspacesRevision(raw),
-  };
-};
+  });
 
 /** Parse the workspaces.json list under an explicit config dir; [] when missing/malformed. */
 export const loadWorkspacesFrom = (dir: string): WorkspaceConfig[] =>

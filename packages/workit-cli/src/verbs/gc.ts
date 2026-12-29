@@ -89,7 +89,7 @@ import {
   type GitNetworkAuth,
 } from "@workit-dev/core/src/git/rev";
 import { actorFromEnv, storeRoot } from "@workit-dev/core/src/ledger";
-import { readLedger } from "@workit-dev/core/src/ledger-file";
+import { pruneLedgerChecks, readLedger } from "@workit-dev/core/src/ledger-file";
 import {
   gcStoreDb,
   referencedDigests,
@@ -701,6 +701,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const requestWords = endOld(io.env, { dryRun });
   const logs = location.ok ? pruneCheckLogs(location.data.dir, { dryRun }) : null;
   const captures = location.ok ? pruneCaptures(location.data.dir, { dryRun }) : null;
+  const ledgerPrune = pruneLedgerChecks(io.cwd, { dryRun });
+  const ledgerChecks = ledgerPrune.ok ? ledgerPrune.value : null;
+  const ledgerChecksError = ledgerPrune.ok ? undefined : ledgerPrune.error;
   const result = progressFor(io).runSync(
     "Collecting garbage",
     () => store.collectGarbage({ dryRun, pruneRecovery }),
@@ -717,7 +720,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const configBackups = sweepConfigBackups(stateDir(io.env), { dryRun });
   return emit(
     io,
-    ok({ ...result.data, logs, captures, markers, requestWords, configBackups }),
+    ok({
+      ...result.data,
+      logs,
+      captures,
+      ledgerChecks,
+      ...(ledgerChecksError ? { ledgerChecksError } : {}),
+      markers,
+      requestWords,
+      configBackups,
+    }),
     (data) => {
       const verb = data.dryRun ? "would" : "did";
       const { compacted, blobs, legacyRecovery } = data;
@@ -750,6 +762,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
               `verdict captures: ${verb} remove ${data.captures.removed} (${megabytes(data.captures.removedBytes)} MB), kept ${data.captures.kept} (newest ${LOG_RETENTION.maxCount}, ≤${LOG_RETENTION.maxAgeMs / 86_400_000} days)`,
             ]
           : []),
+        ...(data.ledgerChecks
+          ? [
+              `ledger checks: ${verb} prune ${data.ledgerChecks.pruned} merged >${data.ledgerChecks.retentionDays}d (${megabytes(data.ledgerChecks.bytesBefore)} → ${megabytes(data.ledgerChecks.bytesAfter)} MB), kept ${data.ledgerChecks.kept}`,
+            ]
+          : data.ledgerChecksError
+            ? [`ledger checks: skipped (${data.ledgerChecksError})`]
+            : []),
       ];
     },
   );

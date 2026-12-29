@@ -98,7 +98,6 @@ import {
   summarizeRow,
   supersedeAllowed,
   unboundRecovery,
-  verdictVoids,
   personVoidCommand,
   voidCommand,
   dirtyRunRemedy,
@@ -166,12 +165,10 @@ import { ledgerKeys } from "@workit-dev/core/src/ledger-file";
 import {
   branchRecorded,
   checksAt,
-  hiddenRowCount,
-  listedRows,
   rowNamed,
   standingRows,
+  tailListedRows,
   verdictRows,
-  voidRows,
 } from "@workit-dev/core/src/ledger-queries";
 
 /** The registered process ids a decision's `--keep proc:<id>` names; an Error naming one the registry lacks. */
@@ -853,20 +850,18 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
   if (sub === "list" || sub === "show") {
     if (rest.length) return usage(io, `unexpected argument: ${rest[0]}`);
     // A voided verdict stays listed, with who voided it and why (#759).
-    const ledger = listedRows(io.cwd, {
+    const ledger = tailListedRows(io.cwd, {
       branch: values.branch,
       pr,
       type: values.type,
       last: last ?? 50,
     });
     if (!ledger.ok) return failed(io, ledger);
-    const retired = voidRows(io.cwd);
-    const voids = verdictVoids(retired.ok ? retired.value : []);
+    const { voids, hidden } = ledger.value;
     const listed = ledger.value.rows.map((row) => {
       const voided = voids.get(row.id);
       return voided ? { ...row, voided } : row;
     });
-    const hidden = values.type || listed.length ? 0 : hiddenRowCount(io.cwd);
     // Findings live in the task record, not the ledger: say so instead of a bare empty list.
     const note =
       values.type === "finding" && listed.length === 0
@@ -890,7 +885,8 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
                 const line = summarizeRow(row);
                 const voidedBy = voids.get(row.id);
                 const voided = voidedBy ? ` (voided: ${voidedBy.reason})` : "";
-                return `#${line.seq} ${line.at} ${line.type}${line.branch ? ` [${line.branch}]` : ""}${line.labels.length ? ` (${line.labels.join(", ")})` : ""}${voided}${line.summary === line.type ? "" : `  ${line.summary}`}`;
+                const prefix = line.seq > 0 ? `#${line.seq}` : line.id;
+                return `${prefix} ${line.at} ${line.type}${line.branch ? ` [${line.branch}]` : ""}${line.labels.length ? ` (${line.labels.join(", ")})` : ""}${voided}${line.summary === line.type ? "" : `  ${line.summary}`}`;
               })
             : "ledger is empty",
     );

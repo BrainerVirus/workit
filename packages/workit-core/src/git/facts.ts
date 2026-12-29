@@ -113,16 +113,30 @@ export function forgeCwdOf(cwd: string): string {
 // Inside `withinCall`, the first answer per directory is reused until `fn`
 // returns; outside it every read asks git.
 let callReads: Map<string, string | null> | null = null;
+let callBuckets: Map<string, Map<string, unknown>> | null = null;
 
-/** Run `fn` with per-call reads (originUrl) shared, and forgotten when it returns. Nested calls join the outer one. */
+/** Run `fn` with per-call reads (originUrl, callMemo) shared, and forgotten when it returns. Nested calls join the outer one. */
 export function withinCall<T>(fn: () => T): T {
   if (callReads) return fn();
   callReads = new Map();
+  callBuckets = new Map();
   try {
     return fn();
   } finally {
     callReads = null;
+    callBuckets = null;
   }
+}
+
+/** Share a read-only computation across helpers inside one `withinCall`; outside it, runs `compute` directly. */
+export function callMemo<T>(bucket: string, key: string, compute: () => T): T {
+  if (!callBuckets) return compute();
+  let map = callBuckets.get(bucket);
+  if (!map) callBuckets.set(bucket, (map = new Map()));
+  if (map.has(key)) return map.get(key) as T;
+  const value = compute();
+  map.set(key, value);
+  return value;
 }
 
 /** `git remote get-url origin`, trimmed; null without an origin. */

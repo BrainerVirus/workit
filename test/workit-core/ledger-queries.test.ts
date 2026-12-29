@@ -433,7 +433,7 @@ function compare(root: string, file: string, cold: () => void): number {
     );
     same(
       ask.releaseRows(root),
-      rows.filter((r) => r.type.startsWith("release.")),
+      rows.filter((r) => r.type.startsWith("release.")).map(strip),
       `${label} release`,
     );
     same(

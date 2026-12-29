@@ -74,6 +74,7 @@ import {
 import { SEAL_COMMAND } from "@workit-dev/core/src/core/grant-seal";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import { roleModelIssues } from "@workit-dev/core/src/core/role-models";
+import { withinCall } from "@workit-dev/core/src/git/facts";
 import { pushRemoteName } from "@workit-dev/core/src/git/rev";
 import {
   CHANGELOG_MODES,
@@ -390,6 +391,10 @@ const ownSteps = (
 };
 
 function show(argv: string[], io: Io): number {
+  return withinCall(() => showInCall(argv, io));
+}
+
+function showInCall(argv: string[], io: Io): number {
   const all = argv.includes("--all");
   const named = argv.filter((arg) => !arg.startsWith("--"));
   if (named.length > 1) return usage(io, `unexpected argument ${named[1]}`);
