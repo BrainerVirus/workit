@@ -417,12 +417,12 @@ const configFileSchema = z
           .union([z.literal(1), z.literal(2)])
           .optional()
           .describe(
-            "Maximum subagent delegation depth: 1 (default, direct children of the lead only) or 2 (opt-in: a depth-1 worker may spawn a read-only helper child within its worktree and scope; depth 3 is refused).",
+            "Maximum subagent delegation depth: 2 (default: a depth-1 worker may spawn a read-only helper child within its worktree and scope; depth 3 is refused) or 1 (opt out: direct children of the lead only).",
           ),
       })
       .strict()
       .optional()
-      .describe("Nested subagent delegation settings (opt-in; default maxDepth 1)."),
+      .describe("Nested subagent delegation settings (default maxDepth 2; opt out with 1)."),
     telemetry: z
       .object({
         dir: z

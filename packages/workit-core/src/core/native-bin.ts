@@ -1,9 +1,9 @@
-// Discovery, health probing, fallback telemetry, and opt-in fast-path execution
-// for the native Rust binary (`workit-native`, #1254; docs/agents/native.md).
+// Discovery, health probing, fallback telemetry, and default-on (opt-out)
+// fast-path execution for the native Rust binary (`workit-native`, #1254;
+// docs/agents/native.md).
 //
 // Dependency-light on purpose (node: builtins only) so host hook launchers can
-// import it lazily only when `WORKIT_NATIVE_HOOK=1` is set without adding
-// startup overhead to the default JS path.
+// import it lazily without adding startup overhead when opted out.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -11,9 +11,48 @@ import path from "node:path";
 import { installRoot } from "./cli-locate";
 import { stateDir } from "./workit-paths.mjs";
 
+export const NATIVE_ENV = "WORKIT_NATIVE";
 export const NATIVE_BIN_ENV = "WORKIT_NATIVE_BIN";
 export const NATIVE_HOOK_ENV = "WORKIT_NATIVE_HOOK";
 export const NATIVE_NEEDS_RUNTIME_EXIT = 4;
+
+const OPT_OUT_VALUES = new Set(["0", "false", "off", "no"]);
+const OPT_IN_VALUES = new Set(["1", "true", "on", "yes"]);
+
+export interface NativeToggleState {
+  enabled: boolean;
+  explicit: "on" | "off" | "default";
+}
+
+/**
+ * Parses a default-on native runtime toggle: a specific env var overrides the
+ * master `WORKIT_NATIVE` switch when recognized; `0`/`false`/`off`/`no` opts
+ * out, `1`/`true`/`on`/`yes` explicitly forces on, and unset defaults to on.
+ */
+export const parseNativeToggle = (
+  specificValue: string | undefined,
+  masterValue: string | undefined,
+): NativeToggleState => {
+  const spec = specificValue?.trim().toLowerCase();
+  if (spec) {
+    if (OPT_OUT_VALUES.has(spec)) return { enabled: false, explicit: "off" };
+    if (OPT_IN_VALUES.has(spec)) return { enabled: true, explicit: "on" };
+  }
+  const master = masterValue?.trim().toLowerCase();
+  if (master) {
+    if (OPT_OUT_VALUES.has(master)) return { enabled: false, explicit: "off" };
+    if (OPT_IN_VALUES.has(master)) return { enabled: true, explicit: "on" };
+  }
+  return { enabled: true, explicit: "default" };
+};
+
+/** Returns the effective toggle state for native hook execution (`WORKIT_NATIVE_HOOK` / `WORKIT_NATIVE`). */
+export const nativeHookToggle = (env: NodeJS.ProcessEnv = process.env): NativeToggleState =>
+  parseNativeToggle(env[NATIVE_HOOK_ENV], env[NATIVE_ENV]);
+
+/** Returns true when native hook execution is enabled (default-on; opt out with `=0`/`false`/`off`). */
+export const isNativeHookEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  nativeHookToggle(env).enabled;
 
 const VERSION_PATTERN = /^workit-native \d+\.\d+\.\d+/u;
 const PROBE_TIMEOUT_MS = 1500;
@@ -318,10 +357,13 @@ export const readNativeFallbacks = (
 };
 
 /**
- * Opt-in (`WORKIT_NATIVE_HOOK=1`) fast-path hook execution via `workit-native hook run`.
- * Returns `{ handled: false, reason: "disabled" }` with zero I/O when opt-in is off.
- * Any missing or broken binary records a fallback row and returns `{ handled: false }`
- * so the caller transparently continues on the existing JS/TS launcher path.
+ * Default-on (opt-out via `WORKIT_NATIVE_HOOK=0` or `WORKIT_NATIVE=0`) fast-path
+ * hook execution via `workit-native hook run`.
+ * Returns `{ handled: false, reason: "disabled" }` with zero I/O when opted out.
+ * When no binary is installed under the default setting, falls back silently to
+ * the JS/TS launcher; an explicitly forced flag, an explicit missing
+ * `WORKIT_NATIVE_BIN`, or a broken/crashing binary records a fallback row so
+ * `workit doctor` can surface it.
  */
 export const runNativeHookFastPath = (
   host: NativeHostArg,
@@ -329,13 +371,20 @@ export const runNativeHookFastPath = (
   options: NativeHookOptions = {},
 ): NativeHookFastPathResult => {
   const env = options.env ?? process.env;
-  if (env[NATIVE_HOOK_ENV] !== "1") return { handled: false, reason: "disabled" };
+  const toggle = nativeHookToggle(env);
+  if (!toggle.enabled) return { handled: false, reason: "disabled" };
 
   const hostLabel = options.hostLabel ?? host;
   const resolved = resolveNativeBinary(options);
   if (!resolved) {
-    recordNativeFallback(hostLabel, "workit-native binary not found", env);
-    return { handled: false, reason: "missing", cause: "workit-native binary not found" };
+    const explicitBin = env[NATIVE_BIN_ENV]?.trim();
+    const cause = explicitBin
+      ? `${NATIVE_BIN_ENV} points to missing binary ${explicitBin}`
+      : "workit-native binary not found";
+    if (toggle.explicit === "on" || Boolean(explicitBin)) {
+      recordNativeFallback(hostLabel, cause, env);
+    }
+    return { handled: false, reason: "missing", cause };
   }
 
   const runEnv = options.extraEnv ? { ...env, PATH: env.PATH ?? "", ...options.extraEnv } : env;
@@ -351,8 +400,18 @@ export const runNativeHookFastPath = (
         env: runEnv,
       });
 
-  if (run.error) {
-    const cause = `spawn error: ${run.error.message}`;
+  const spawnErr =
+    run.error &&
+    !(
+      (run.error as NodeJS.ErrnoException).code === "EPIPE" &&
+      !run.signal &&
+      (run.status === 0 || run.status === NATIVE_NEEDS_RUNTIME_EXIT)
+    )
+      ? run.error
+      : null;
+
+  if (spawnErr) {
+    const cause = `spawn error: ${spawnErr.message}`;
     recordNativeFallback(hostLabel, cause, env);
     return { handled: false, reason: "broken", cause };
   }

@@ -146,7 +146,9 @@ import {
 import { readHookRuns, type HookRun } from "@workit-dev/core/src/hooks/hook-runs";
 import {
   NATIVE_BIN_ENV,
+  NATIVE_ENV,
   NATIVE_HOOK_ENV,
+  nativeHookToggle,
   nativePlatformPackage,
   probeNativeBinary,
   readNativeFallbacks,
@@ -155,11 +157,13 @@ import {
 import {
   NATIVE_WASM_ENV,
   NATIVE_WASM_PATH_ENV,
+  nativeWasmToggle,
   resolveWkWasmPath,
 } from "@workit-dev/core/src/core/wk-wasm-optin";
 import {
   NATIVE_STORE_ENV,
   nativeStoreDoctor,
+  nativeStoreToggle,
   storeDir as workitStoreDir,
 } from "@workit-dev/core/src/core/native-store";
 import { issueTrackerOf } from "@workit-dev/core/src/core/vcs-config";
@@ -4092,11 +4096,12 @@ const isDirWritable = (dir: string): boolean => {
 };
 
 /**
- * Native Rust runtime (`workit-native`, #1253/#1254): binary discovery,
- * `--version` health probe, `store doctor` status, central `storeDir`
- * sandbox writability prep, and recorded native-to-JS hook fallback telemetry.
- * Stays informational (never fails `workit doctor`) when no binary is installed
- * and opt-in flags are off.
+ * Native Rust/Wasm runtime (`workit-native` & `wk_wasm.wasm`, #1253/#1254):
+ * binary and Wasm discovery, `--version` health probe, `store doctor` status,
+ * central `storeDir` sandbox writability prep, default-on vs opt-out status,
+ * and recorded native-to-JS fallback telemetry. Stays informational (never
+ * fails `workit doctor`) when no artifacts are installed under default-on
+ * fallback or when opted out via `WORKIT_NATIVE=0`.
  */
 const checkNativeRuntime = (res: Resolved): DoctorCheck => {
   const nativeEnv: NodeJS.ProcessEnv = {
@@ -4105,9 +4110,9 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
     PATH: res.env.PATH ?? "",
   };
   const fallbacks = readNativeFallbacks(nativeEnv, res.stateDir);
-  const hookOptIn = nativeEnv[NATIVE_HOOK_ENV] === "1";
-  const storeOptIn = nativeEnv[NATIVE_STORE_ENV] === "1";
-  const wasmOptIn = nativeEnv[NATIVE_WASM_ENV] === "1";
+  const hook = nativeHookToggle(nativeEnv);
+  const store = nativeStoreToggle(nativeEnv);
+  const wasm = nativeWasmToggle(nativeEnv);
   const targetStoreDir = workitStoreDir(nativeEnv, res.platform);
   const pkg = nativePlatformPackage(res.platform, process.arch);
   const resolved = resolveNativeBinary({
@@ -4130,28 +4135,57 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
         }
       })()
     : null;
-  const activeSoakFlags = [
-    hookOptIn ? "hook" : "",
-    storeOptIn ? "store" : "",
-    wasmOptIn ? "wasm" : "",
+  const optedOutComponents = [
+    !hook.enabled ? "hook" : "",
+    !store.enabled ? "store" : "",
+    !wasm.enabled ? "wasm" : "",
   ].filter(Boolean);
-  const soakSuffix =
-    activeSoakFlags.length > 0
-      ? `; soak: ${activeSoakFlags.join("+")} (${fallbacks.length} fallback${fallbacks.length === 1 ? "" : "s"})`
-      : "";
+  const optedOutSuffix =
+    optedOutComponents.length > 0 ? `; opted out: ${optedOutComponents.join("+")}` : "";
   const fallbackSummary = fallbacks
     .map((f) => `${f.host}: ${f.count} fallback${f.count === 1 ? "" : "s"} (${f.failure})`)
     .join("; ");
+
+  if (!hook.enabled && !store.enabled && !wasm.enabled) {
+    const writable = isDirWritable(targetStoreDir);
+    const optOutNames = [
+      nativeEnv[NATIVE_ENV]?.trim() ? `${NATIVE_ENV}=${nativeEnv[NATIVE_ENV]?.trim()}` : "",
+      nativeEnv[NATIVE_HOOK_ENV]?.trim()
+        ? `${NATIVE_HOOK_ENV}=${nativeEnv[NATIVE_HOOK_ENV]?.trim()}`
+        : "",
+      nativeEnv[NATIVE_STORE_ENV]?.trim()
+        ? `${NATIVE_STORE_ENV}=${nativeEnv[NATIVE_STORE_ENV]?.trim()}`
+        : "",
+      nativeEnv[NATIVE_WASM_ENV]?.trim()
+        ? `${NATIVE_WASM_ENV}=${nativeEnv[NATIVE_WASM_ENV]?.trim()}`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (fallbacks.length > 0) {
+      return {
+        id: "native_runtime",
+        status: "warn",
+        detail: `native runtime opted out (${optOutNames || `${NATIVE_ENV}=0`}; JS runtime active); recorded fallbacks (${fallbackSummary}); storeDir ${targetStoreDir}${wasmLabel ? `; ${wasmLabel}` : ""}`,
+        fix: `Inspect native fallback logs in ${path.join(res.stateDir, "hook-runs")}`,
+      };
+    }
+    return {
+      id: "native_runtime",
+      status: "info",
+      detail: `native runtime opted out (${optOutNames || `${NATIVE_ENV}=0`}; JS runtime active; storeDir ${targetStoreDir} ${writable ? "writable" : "not writable"}${wasmLabel ? `; ${wasmLabel}` : ""})`,
+    };
+  }
 
   if (!resolved) {
     if (fallbacks.length > 0) {
       const wasmOnlyFallbacks = fallbacks.every((f) => f.host === "opencode_wasm");
       const hasWasmFallback = fallbacks.some((f) => f.host === "opencode_wasm");
       const fix = wasmOnlyFallbacks
-        ? `Set ${NATIVE_WASM_PATH_ENV} to a valid wk_wasm.wasm or unset ${NATIVE_WASM_ENV}`
+        ? `Set ${NATIVE_WASM_PATH_ENV} to a valid wk_wasm.wasm or set ${NATIVE_WASM_ENV}=0`
         : hasWasmFallback
-          ? `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}/${NATIVE_WASM_PATH_ENV}, or unset ${NATIVE_HOOK_ENV}/${NATIVE_WASM_ENV}`
-          : `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}, or unset ${NATIVE_HOOK_ENV}`;
+          ? `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}/${NATIVE_WASM_PATH_ENV}, or set ${NATIVE_ENV}=0`
+          : `Install ${pkg ?? "workit-native"}, set ${NATIVE_BIN_ENV}, or set ${NATIVE_HOOK_ENV}=0`;
       return {
         id: "native_runtime",
         status: "warn",
@@ -4159,17 +4193,20 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
         fix,
       };
     }
-    if (hookOptIn || storeOptIn || (wasmOptIn && !wasmResolved)) {
+    const forcedHook = hook.explicit === "on";
+    const forcedStore = store.explicit === "on";
+    const forcedWasmMissing = wasm.explicit === "on" && !wasmResolved;
+    if (forcedHook || forcedStore || forcedWasmMissing) {
       const flags = [
-        hookOptIn ? `${NATIVE_HOOK_ENV}=1` : "",
-        storeOptIn ? `${NATIVE_STORE_ENV}=1` : "",
-        wasmOptIn && !wasmResolved ? `${NATIVE_WASM_ENV}=1` : "",
+        forcedHook ? `${NATIVE_HOOK_ENV}=${nativeEnv[NATIVE_HOOK_ENV]?.trim() || "1"}` : "",
+        forcedStore ? `${NATIVE_STORE_ENV}=${nativeEnv[NATIVE_STORE_ENV]?.trim() || "1"}` : "",
+        forcedWasmMissing ? `${NATIVE_WASM_ENV}=${nativeEnv[NATIVE_WASM_ENV]?.trim() || "1"}` : "",
       ]
         .filter(Boolean)
         .join(", ");
       const missingParts = [
-        hookOptIn || storeOptIn ? "workit-native" : "",
-        wasmOptIn && !wasmResolved ? "wk_wasm.wasm" : "",
+        forcedHook || forcedStore ? "workit-native" : "",
+        forcedWasmMissing ? "wk_wasm.wasm" : "",
       ]
         .filter(Boolean)
         .join(" and ");
@@ -4177,8 +4214,17 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
         ? `storeDir ${targetStoreDir} writable`
         : `storeDir ${targetStoreDir} not writable (grant sandbox write access)`;
       const fixHints = [
-        hookOptIn || storeOptIn ? `Install ${pkg ?? "workit-native"} or set ${NATIVE_BIN_ENV}` : "",
-        wasmOptIn && !wasmResolved ? `set ${NATIVE_WASM_PATH_ENV}` : "",
+        forcedHook || forcedStore
+          ? `Install ${pkg ?? "workit-native"} or set ${NATIVE_BIN_ENV}`
+          : "",
+        forcedWasmMissing ? `set ${NATIVE_WASM_PATH_ENV}` : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const optOutHints = [
+        forcedHook ? `${NATIVE_HOOK_ENV}=0` : "",
+        forcedStore ? `${NATIVE_STORE_ENV}=0` : "",
+        forcedWasmMissing ? `${NATIVE_WASM_ENV}=0` : "",
       ]
         .filter(Boolean)
         .join(", ");
@@ -4186,14 +4232,14 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
         id: "native_runtime",
         status: "warn",
         detail: `${missingParts} not found while ${flags} is set (${writableNote})${wasmLabel ? `; ${wasmLabel}` : ""}`,
-        fix: `${fixHints}, or unset ${flags}`,
+        fix: `${fixHints}, or set ${optOutHints}`,
       };
     }
-    if (wasmOptIn && wasmResolved) {
+    if (wasm.enabled && wasmResolved) {
       return {
         id: "native_runtime",
         status: "pass",
-        detail: `${wasmLabel ?? `wasm ${wasmResolved.source}`}; workit-native not installed (optional); storeDir ${targetStoreDir}${soakSuffix}`,
+        detail: `${wasmLabel ?? `wasm ${wasmResolved.source}`}; workit-native not installed (JS hook fallback active); storeDir ${targetStoreDir}; active: wasm (${fallbacks.length} fallback${fallbacks.length === 1 ? "" : "s"})${optedOutSuffix}`,
       };
     }
     const writable = isDirWritable(targetStoreDir);
@@ -4201,8 +4247,8 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
       id: "native_runtime",
       status: "info",
       detail: writable
-        ? `workit-native not installed (optional; JS runtime active; storeDir ${targetStoreDir} writable${wasmLabel ? `; ${wasmLabel}` : ""})`
-        : `workit-native not installed (optional; JS runtime active); storeDir ${targetStoreDir} is not writable in this sandbox (sandbox write grant needed for native store)${wasmLabel ? `; ${wasmLabel}` : ""}`,
+        ? `workit-native not installed (default-on; JS fallback active; storeDir ${targetStoreDir} writable${wasmLabel ? `; ${wasmLabel}` : ""}${optedOutSuffix})`
+        : `workit-native not installed (default-on; JS fallback active); storeDir ${targetStoreDir} is not writable in this sandbox (sandbox write grant needed for native store)${wasmLabel ? `; ${wasmLabel}` : ""}${optedOutSuffix}`,
     };
   }
 
@@ -4212,7 +4258,7 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
       id: "native_runtime",
       status: "warn",
       detail: `workit-native (${resolved.source}: ${resolved.path}) failed probe: ${probe.reason}${fallbackSummary ? `; fallbacks: ${fallbackSummary}` : ""}`,
-      fix: `Reinstall ${pkg ?? "workit-native"} or unset ${NATIVE_BIN_ENV}`,
+      fix: `Reinstall ${pkg ?? "workit-native"}, unset ${NATIVE_BIN_ENV}, or set ${NATIVE_ENV}=0`,
     };
   }
 
@@ -4236,29 +4282,39 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
 
   const fallbackSuffix = fallbackSummary ? `; fallbacks: ${fallbackSummary}` : "";
   const wasmSuffix = wasmLabel ? `; ${wasmLabel}` : "";
+  const activeComponents = [
+    hook.enabled ? "hook" : "",
+    store.enabled ? "store" : "",
+    wasm.enabled && wasmResolved ? "wasm" : "",
+  ].filter(Boolean);
+  const activeSuffix =
+    activeComponents.length > 0
+      ? `; active: ${activeComponents.join("+")} (${fallbacks.length} fallback${fallbacks.length === 1 ? "" : "s"})`
+      : "";
+  const wasmFallbackSuffix = wasm.enabled && !wasmResolved ? "; wasm: JS fallback" : "";
 
   if (storeState === "read-only") {
     return {
       id: "native_runtime",
-      status: storeOptIn ? "fail" : "warn",
+      status: store.enabled ? "fail" : "warn",
       detail: `${probe.version} (${resolved.source}); store read-only at ${targetStoreDir} (${storeProblem ?? "not writable"}) — grant sandbox write access to storeDir${wasmSuffix}${fallbackSuffix}`,
-      fix: `Grant write access to ${targetStoreDir} in your host sandbox or set WORKIT_STORE_DIR to a writable local directory`,
+      fix: `Grant write access to ${targetStoreDir} in your host sandbox, set WORKIT_STORE_DIR to a writable local directory, or set ${NATIVE_STORE_ENV}=0`,
     };
   }
   if (storeState !== "healthy" && storeState !== "missing") {
     return {
       id: "native_runtime",
-      status: storeOptIn ? "fail" : "warn",
+      status: store.enabled ? "fail" : "warn",
       detail: `${probe.version} (${resolved.source}); store ${storeState} (${storeProblem ?? "problem"})${wasmSuffix}${fallbackSuffix}`,
       fix: `Run \`workit-native store doctor\` to inspect ${targetStoreDir}`,
     };
   }
-  if (wasmOptIn && !wasmResolved) {
+  if (wasm.explicit === "on" && !wasmResolved) {
     return {
       id: "native_runtime",
       status: "warn",
-      detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir}); wk_wasm.wasm not found while ${NATIVE_WASM_ENV}=1 is set${fallbackSuffix}`,
-      fix: `Set ${NATIVE_WASM_PATH_ENV} to a built wk_wasm.wasm or unset ${NATIVE_WASM_ENV}`,
+      detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir}); wk_wasm.wasm not found while ${NATIVE_WASM_ENV}=${nativeEnv[NATIVE_WASM_ENV]?.trim() || "1"} is set${fallbackSuffix}`,
+      fix: `Set ${NATIVE_WASM_PATH_ENV} to a built wk_wasm.wasm or set ${NATIVE_WASM_ENV}=0`,
     };
   }
   if (fallbacks.length > 0) {
@@ -4266,13 +4322,13 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
       id: "native_runtime",
       status: "warn",
       detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir})${wasmSuffix}; fallbacks: ${fallbackSummary}`,
-      fix: `Inspect native hook fallback logs in ${path.join(res.stateDir, "hook-runs")} or unset ${NATIVE_HOOK_ENV}`,
+      fix: `Inspect native hook fallback logs in ${path.join(res.stateDir, "hook-runs")} or set ${NATIVE_HOOK_ENV}=0`,
     };
   }
   return {
     id: "native_runtime",
     status: "pass",
-    detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir})${wasmSuffix}${soakSuffix}`,
+    detail: `${probe.version} (${resolved.source}); store ${storeState} (${targetStoreDir})${wasmSuffix}${activeSuffix}${optedOutSuffix}${wasmFallbackSuffix}`,
   };
 };
 

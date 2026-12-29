@@ -584,7 +584,7 @@ export function renderBrief(
         ];
 
   const lines = [
-    workerOrders(exists ? planned : null),
+    workerOrders(exists ? planned : null, host === "opencode" ? undefined : { maxDepth: 1 }),
     "STANDING:",
     ...(standing.length
       ? standing.map((order) => `  - ${order.what}`)

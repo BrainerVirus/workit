@@ -35,7 +35,7 @@ export type ToolkitConfig = {
   requests?: RequestsMode;
   /** The small model that reads for it, by provider id. */
   requestsModels?: Record<string, string>;
-  /** Nested subagent delegation settings (opt-in; default maxDepth 1). */
+  /** Nested subagent delegation settings (default maxDepth 2; opt out with 1). */
   delegation?: DelegationConfig;
   /** Optional cross-machine anonymous counter sync settings (`workit stats sync --setup`). */
   telemetry?: TelemetryConfig;
@@ -68,7 +68,7 @@ const parseTelemetry = (value: unknown): TelemetryConfig | null => {
   };
 };
 
-/** Maximum subagent delegation depth: 1 (default) or 2 (opt-in read-only helper). */
+/** Maximum subagent delegation depth: 2 (default, read-only helper) or 1 (opt-out). */
 export type DelegationMaxDepth = 1 | 2;
 type DelegationConfig = { maxDepth?: DelegationMaxDepth };
 const isDelegationMaxDepth = (value: unknown): value is DelegationMaxDepth =>
@@ -517,9 +517,9 @@ export const writeConfig = (config: ToolkitConfig): void => {
 /** The `catchUp` setting; `auto` when it is missing or cannot be read. */
 export const catchUpMode = (): CatchUpMode => readConfigTyped().config?.catchUp ?? "auto";
 
-/** The configured nested delegation max depth; 1 when unset or unreadable. */
+/** The configured nested delegation max depth; 2 when unset or unreadable (opt out with 1). */
 export const delegationMaxDepth = (dir?: string): DelegationMaxDepth =>
-  readConfigTyped(dir).config?.delegation?.maxDepth ?? 1;
+  readConfigTyped(dir).config?.delegation?.maxDepth ?? 2;
 
 /** The configured cross-machine telemetry destination; null when unset or unreadable. */
 export const readTelemetryConfig = (env: NodeJS.ProcessEnv = process.env): TelemetryConfig | null =>

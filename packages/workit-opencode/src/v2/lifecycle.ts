@@ -1864,11 +1864,12 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /**
-   * Opt-in nested delegation (`delegation.maxDepth === 2`, #1141): a depth-1
-   * worker may spawn a read-only `explore` helper inside its own worktree and
-   * scope (no new worktree or worker identity), with worker orders on line 1.
-   * Write-capable/implementer agents and judges are refused at depth 2, and
-   * any depth-2 helper trying to spawn depth 3 is refused with "solve it yourself".
+   * Nested delegation (`delegation.maxDepth === 2`, default; opt out with `1`,
+   * #1141): a depth-1 worker may spawn a read-only `explore` helper inside its
+   * own worktree and scope (no new worktree or worker identity), with worker
+   * orders on line 1. Write-capable/implementer agents and judges are refused
+   * at depth 2, and any depth-2 helper trying to spawn depth 3 is refused with
+   * "solve it yourself".
    */
   const vetoNestedLaunch = async (event: V2ToolEvent, session: V2SessionInfo): Promise<void> => {
     const parentID = parentOf(session)!;
