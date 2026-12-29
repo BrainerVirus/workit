@@ -941,7 +941,7 @@ pub fn auto_gc_due(state_dir: &Path) -> bool {
 /// (meaning `awayNote`, `awayShown`, or the "user is back" line may fire).
 pub fn away_pending(
     state_dir: &Path,
-    cwd: &Path,
+    cwd: Option<&Path>,
     host_name: &str,
     session: Option<&str>,
     agent_id: Option<&str>,
@@ -949,7 +949,7 @@ pub fn away_pending(
     if state_dir.join("away.json").exists() {
         return true;
     }
-    let Some(ses) = session.filter(|s| !s.is_empty()) else {
+    let (Some(cwd), Some(ses)) = (cwd, session.filter(|s| !s.is_empty())) else {
         return false;
     };
     let Some(store) = git_store_dir(cwd) else {
@@ -964,6 +964,16 @@ pub fn away_pending(
         .join("hooks")
         .join(format!("skills-{key}.json.away"))
         .exists()
+}
+
+/// Whether `<state>/approvals/inline` has any pending inline approval ticket files.
+pub fn has_pending_inline_asks(state_dir: &Path) -> bool {
+    let dir = state_dir.join("approvals").join("inline");
+    match fs::read_dir(&dir) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(err) if err.kind() == ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
 }
 
 /// Whether a pending compaction mark awaits `PostCompact` in `<store>/hooks/skills-<hash>.json.compact`.

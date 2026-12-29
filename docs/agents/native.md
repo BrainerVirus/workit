@@ -2,7 +2,7 @@
 
 Read before touching `crates/`, `Cargo.toml` or `.github/workflows/rust.yml`.
 
-Status: slices 0–12 of #1254 are wired behind opt-in flags (`WORKIT_NATIVE_HOOK=1`,
+Status: slices 0–14 of #1254 are wired behind opt-in flags (`WORKIT_NATIVE_HOOK=1`,
 `WORKIT_NATIVE_STORE=1`, `WORKIT_NATIVE_WASM=1`) with side-by-side fixture
 parity: the per-user SQLite store (`open`, `identity`, `inspect`, incremental
 `import`, `query`, FTS5 `search`, `prune`, `stats`, `gate_dir` `journal`, and

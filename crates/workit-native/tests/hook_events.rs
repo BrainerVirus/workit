@@ -49,7 +49,13 @@ impl Sandbox {
         }
     }
 
-    fn run_hook(&self, host: &str, payload: &Value, extra_args: &[&str]) -> (i32, String, String) {
+    fn run_hook_with_env(
+        &self,
+        host: &str,
+        payload: &Value,
+        extra_args: &[&str],
+        extra_env: &[(&str, &str)],
+    ) -> (i32, String, String) {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_workit-native"));
         cmd.arg("hook").arg("run").arg("--host").arg(host);
         for arg in extra_args {
@@ -63,8 +69,11 @@ impl Sandbox {
             .env_remove("WORKIT_PLUGIN_ROOT")
             .env_remove("WORKIT_YOUTRACK_CONFIG")
             .env_remove("T3CODE_THREAD_ID")
-            .env_remove("ANTIGRAVITY_ROOT_CONVERSATION_ID")
-            .stdin(Stdio::piped())
+            .env_remove("ANTIGRAVITY_ROOT_CONVERSATION_ID");
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().expect("spawn workit-native");
@@ -80,6 +89,10 @@ impl Sandbox {
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         )
+    }
+
+    fn run_hook(&self, host: &str, payload: &Value, extra_args: &[&str]) -> (i32, String, String) {
+        self.run_hook_with_env(host, payload, extra_args, &[])
     }
 
     fn write_live_marker(&self, name: &str, session: &str) -> PathBuf {
@@ -158,6 +171,7 @@ fn given_claude_read_only_pre_and_post_tools_when_run_then_fast_allows_while_rou
     for (tool, expected_reason) in [
         ("Skill", "skill_tool"),
         ("AskUserQuestion", "question_tool"),
+        ("write_file", "write_gate"),
     ] {
         let pre = json!({
             "hook_event_name": "PreToolUse",
@@ -288,6 +302,23 @@ fn given_claude_pre_and_post_compact_when_no_work_needed_then_fast_allows_with_e
         serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
         "post_compact"
     );
+
+    let post_empty_with_mark = json!({
+        "hook_event_name": "PostCompact",
+        "session_id": "s-c",
+        "cwd": sb.repo,
+        "compact_summary": ""
+    });
+    let (code, stdout, _) = sb.run_hook(
+        "claude-code",
+        &post_empty_with_mark,
+        &["--check-only", "--json"],
+    );
+    assert_eq!(code, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
+        "post_compact"
+    );
 }
 
 #[test]
@@ -316,8 +347,7 @@ fn given_codex_and_claude_subagent_stop_when_no_limit_hint_then_fast_allows_and_
     });
     let (code, stdout, _) = sb.run_hook("codex_cli", &payload, &[]);
     assert_eq!(code, 0);
-    let out: Value = serde_json::from_str(&stdout).expect("codex json");
-    assert_eq!(out["hookSpecificOutput"]["hookEventName"], "SubagentStop");
+    assert_eq!(stdout.trim(), "{}");
 
     assert!(read_json_file(&sub_marker)["endedAt"].is_string());
     assert!(read_json_file(&direct_marker)["endedAt"].is_string());
@@ -417,4 +447,76 @@ fn given_stop_and_antigravity_post_invocation_when_safe_then_fast_allows_else_ro
     let (code, stdout, _) = sb.run_hook("antigravity", &ag_stop, &[]);
     assert_eq!(code, 0);
     assert_eq!(stdout.trim(), "{}");
+
+    let ag_busy_stop = json!({
+        "hookEventName": "Stop",
+        "conversationId": "conv-1",
+        "cwd": sb.outside,
+        "fullyIdle": false
+    });
+    let (code, stdout, _) = sb.run_hook("antigravity", &ag_busy_stop, &["--check-only", "--json"]);
+    assert_eq!(code, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
+        "background_tasks"
+    );
+
+    let (code, stdout, _) = sb.run_hook_with_env(
+        "antigravity",
+        &ag_stop,
+        &["--check-only", "--json"],
+        &[("T3CODE_THREAD_ID", "thread:lead-123")],
+    );
+    assert_eq!(code, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
+        "t3_lead_stop"
+    );
+
+    let codex_stop = json!({
+        "hook_event_name": "Stop",
+        "session_id": "codex-s1",
+        "cwd": sb.outside
+    });
+    let (code, stdout, _) = sb.run_hook("codex_cli", &codex_stop, &[]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout.trim(), "{}");
+
+    let subagent_stop = json!({
+        "hook_event_name": "Stop",
+        "session_id": "lead-busy",
+        "agent_id": "worker-7",
+        "cwd": sb.outside
+    });
+    let lead_stamp = sb
+        .state
+        .join("procs")
+        .join("idle")
+        .join("sessions")
+        .join("lead-busy")
+        .join("lead");
+    fs::create_dir_all(lead_stamp.parent().expect("parent")).expect("mkdir");
+    fs::write(&lead_stamp, "busy 123\n").expect("write lead busy");
+    let (code, _, _) = sb.run_hook("claude-code", &subagent_stop, &[]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        fs::read_to_string(&lead_stamp).expect("read lead"),
+        "busy 123\n"
+    );
+    let worker_stamp = lead_stamp.parent().expect("parent").join("a-worker-7");
+    assert!(
+        fs::read_to_string(&worker_stamp)
+            .expect("read worker")
+            .starts_with("idle ")
+    );
+
+    let inline_dir = sb.state.join("approvals").join("inline");
+    fs::create_dir_all(&inline_dir).expect("mkdir inline");
+    fs::write(inline_dir.join("ticket.json"), "{}").expect("write ticket");
+    let (code, stdout, _) = sb.run_hook("claude-code", &outside_stop, &["--check-only", "--json"]);
+    assert_eq!(code, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).expect("json")["reason"],
+        "inline_asks"
+    );
 }
