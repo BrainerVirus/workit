@@ -154,6 +154,7 @@ import { issueTarget } from "@workit-dev/core/src/forge/issue-ops";
 import { closest } from "../help";
 import { run as runGit } from "./git";
 import { land } from "./pr-land";
+import { triggerAutoGc } from "@workit-dev/core/src/hooks/auto-gc";
 import { emit, fail, ok, type Io } from "../output";
 import {
   announce,
@@ -2111,6 +2112,8 @@ async function merge(argv: string[], io: Io): Promise<number> {
               : null;
           },
         });
+  // #1248: trigger rate-limited detached auto-cleanup after a merge.
+  triggerAutoGc(io.cwd, io.env);
   // #1428: offer to close open findings that name the merged PR or whose verdict lists them as gone.
   let closableFindings: ClosableFinding[] = [];
   try {

@@ -1114,6 +1114,26 @@ function ensureScratch(dir: string): string | Error {
   if (problem) return new Error(problem);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
+  const session =
+    process.env.WORKIT_SESSION_ID?.trim() ||
+    process.env.OPENCODE_SESSION_ID?.trim() ||
+    process.env.CODEX_THREAD_ID?.trim() ||
+    process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() ||
+    "";
+  if (session) {
+    const marker = path.join(dir, ".workit-owner.json");
+    if (!fs.existsSync(marker)) {
+      try {
+        fs.writeFileSync(
+          marker,
+          `${JSON.stringify({ version: 1, session, createdAt: new Date().toISOString() })}\n`,
+          { mode: 0o600 },
+        );
+      } catch {
+        // Best effort: scratch creation still succeeds without the owner hint.
+      }
+    }
+  }
   return dir;
 }
 

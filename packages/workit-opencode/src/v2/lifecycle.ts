@@ -30,6 +30,7 @@ import { CONTINUATION_LINE } from "../runtime";
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
+import { triggerAutoGc } from "@workit-dev/core/src/hooks/auto-gc";
 import { endLiveSession } from "@workit-dev/core/src/core/live-session";
 import { redactProse, redactText } from "@workit-dev/core/src/forge/redact";
 import { roleForAgentType } from "@workit-dev/core/src/core/role-models";
@@ -2237,6 +2238,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (!reaped) {
       reaped = true;
       reapAtStart(root);
+      triggerAutoGc(root);
     }
     if (type === "session.created") {
       const data = record(event.data);
@@ -2282,6 +2284,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     if (terminal) {
       endedLeads.add(sessionID);
       endLiveSession(sessionID);
+      triggerAutoGc(root);
     }
     if (type === "session.deleted") {
       const directory = event.location?.directory;
@@ -2295,6 +2298,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
         reason: "deleted",
         cwd: root,
       });
+      triggerAutoGc(root);
       // Sparse deletion carries no session facts; the persisted child binding
       // is the identity proof, and only deletion may skip a live read.
       await syncRow(sessionID, { deleted: true });

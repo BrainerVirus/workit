@@ -101,6 +101,10 @@ import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs"
 import { endOld } from "@workit-dev/core/src/requests-texts";
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
+import { sweepScratch, type ScratchSweep } from "@workit-dev/core/src/core/cleanup-scratch";
+import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
+import { gcStateDir } from "@workit-dev/core/src/hooks/auto-gc";
+import path from "node:path";
 import {
   sweepUnstagedBackups,
   type UnstagedSweep,
@@ -108,7 +112,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] | --remote [--apply | --dry-run] [--include-others] [--remote-name <name>] | --procs [--apply] | --unstaged [--apply] | --store [--apply]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] [--continue] | --remote [--apply | --dry-run] [--include-others] [--remote-name <name>] | --procs [--apply] | --unstaged [--apply] | --store [--apply] | --scratch [--apply | --dry-run] | --auto [--force]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
@@ -225,6 +229,9 @@ export const gcDeps = {
     });
     if (!resolved.ok) return { skipped: resolved.error };
     announceResolution(io, resolved.data);
+    // Clear the resolve-phase deadline so per-batch PR lookups get their own
+    // FORGE_BUDGET_MS instead of expiring if local git checks ran first (#1248).
+    resolved.data.limits.deadline = null;
     return { listPrs: (names) => listBranchPrs(resolved.data, names) };
   },
   remoteForge: (io: Io, remoteName?: string): ForgeResult<RemoteForgeConnection> => {
@@ -296,16 +303,20 @@ type Form =
   | "procs"
   | "unstaged"
   | "storeDb"
+  | "scratch"
+  | "auto"
   | "store";
 
 const ALLOWED: Record<Form, ReadonlySet<string>> = {
   unstaged: new Set(["--unstaged", "--apply", "--dry-run", "--json"]),
   storeDb: new Set(["--store", "--apply", "--dry-run", "--json"]),
+  scratch: new Set(["--scratch", "--apply", "--dry-run", "--json"]),
+  auto: new Set(["--auto", "--force", "--json"]),
   procs: new Set(["--procs", "--apply", "--dry-run", "--json"]),
   worktrees: new Set(["--worktrees", "--apply", "--dry-run", "--json"]),
   trash: new Set(["--trash", "--purge-now", "--json"]),
   restore: new Set(["--restore", "--json"]),
-  branches: new Set(["--branches", "--apply", "--dry-run", "--json"]),
+  branches: new Set(["--branches", "--apply", "--dry-run", "--continue", "--json"]),
   remote: new Set([
     "--remote",
     "--apply",
@@ -397,6 +408,40 @@ const unstagedLines = (data: UnstagedSweep): string[] => [
 ];
 
 const megabytes = (bytes: number): string => (bytes / 1_048_576).toFixed(1);
+
+const ageLabel = (ms: number): string =>
+  ms < 60_000
+    ? "<1 min"
+    : ms < 3_600_000
+      ? `${Math.round(ms / 60_000)} min`
+      : ms < 48 * 3_600_000
+        ? `${(ms / 3_600_000).toFixed(1)} h`
+        : `${Math.round(ms / 86_400_000)} d`;
+
+const scratchLines = (data: ScratchSweep): string[] => {
+  const removed = new Set(data.removed);
+  return [
+    `workit gc --scratch${data.apply ? "" : " (dry run; --apply removes ended-session folders)"}`,
+    ...(data.entries.length ? [] : ["no scratch folders found"]),
+    ...data.entries.map((entry) => {
+      const verb =
+        entry.action === "keep"
+          ? "kept"
+          : !data.apply
+            ? "would remove"
+            : removed.has(entry.path)
+              ? "removed"
+              : "not removed";
+      const owner = entry.ownerSession ? `owner ${entry.ownerSession}` : "owner unknown";
+      const use =
+        entry.inUse === true ? "in use" : entry.inUse === false ? "not in use" : "use unknown";
+      return `${verb} ${entry.path} (${megabytes(entry.bytes)} MB, ${ageLabel(entry.ageMs)} old, ${owner}, ${use}): ${entry.reason}`;
+    }),
+    ...data.notes,
+  ];
+};
+
+const autoGcLines = (data: AutoGcReport): string[] => (data.summary ? [data.summary] : []);
 
 const markerLine = (data: MarkerPrune): string => {
   const removed = Object.entries(data.dirs)
@@ -546,7 +591,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
                 ? "unstaged"
                 : argv.includes("--store")
                   ? "storeDb"
-                  : "store";
+                  : argv.includes("--scratch")
+                    ? "scratch"
+                    : argv.includes("--auto")
+                      ? "auto"
+                      : "store";
   const name = form === "restore" ? argv[argv.indexOf("--restore") + 1] : undefined;
   if (form === "restore" && (!name || name.startsWith("-")))
     return emit(io, fail("invalid_input", `--restore needs a name (workit gc --trash lists them)`));
@@ -599,6 +648,25 @@ export async function run(argv: string[], io: Io): Promise<number> {
       : emit(io, ok(restored), restoreLines);
   }
   if (form === "storeDb") return storeDbGc(io, argv.includes("--apply"));
+  if (form === "scratch") {
+    const report = sweepScratch(io.cwd, {
+      apply: argv.includes("--apply"),
+      env: io.env,
+      callerSession: actorFromEnv(io.env).session,
+    });
+    return emit(io, ok(report), scratchLines);
+  }
+  if (form === "auto") {
+    const envCwd = io.env.WORKIT_AUTO_GC_CWD?.trim();
+    const targetCwd =
+      envCwd && path.resolve(io.cwd) === path.resolve(gcStateDir(io.env)) ? envCwd : io.cwd;
+    const report = runAutoGc(targetCwd, {
+      actor: actorFromEnv(io.env),
+      env: io.env,
+      force: argv.includes("--force"),
+    });
+    return emit(io, ok(report), autoGcLines);
+  }
   if (form === "unstaged")
     return emit(
       io,
@@ -662,6 +730,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       () =>
         sweepBranches(io.cwd, {
           apply: argv.includes("--apply"),
+          continue: argv.includes("--continue"),
           actor: actorFromEnv(io.env),
           forge,
           ...("skipped" in reached ? { forgeSkipped: reached.skipped } : {}),

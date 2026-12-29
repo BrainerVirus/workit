@@ -21,6 +21,7 @@ import {
 } from "@workit-dev/core/hooks";
 import { repeatedCliFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import { takeProcNotice } from "@workit-dev/core/src/hooks/server-gate";
+import { takeAutoGcNotice } from "@workit-dev/core/src/hooks/auto-gc";
 import { npxWorkit } from "@workit-dev/core/src/hooks/cwd-normalize";
 import { workitOnPath } from "@workit-dev/core/src/core/heavy";
 
@@ -164,6 +165,7 @@ export const observeShellResult = (
       nudge.kind === "context" ? nudge.text : null,
       repeated,
       takeProcNotice(String(event.sessionID)),
+      takeAutoGcNotice(),
     ].filter((text): text is string => text !== null);
     if (extra.length > 0) event.result = appendText(result, extra.join("\n\n"));
   } catch {

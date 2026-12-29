@@ -61,6 +61,7 @@ import {
   type LedgerActor,
   type ReadRow,
 } from "../ledger";
+import { resolveStore } from "../store/paths";
 import { gitFlowOf, isProtectedTarget, resolveBranchPolicyFor } from "./branch";
 import { activeSession } from "./live-session";
 import { workspaceReleaseTracks, trackBranches } from "./release-tracks";
@@ -3339,6 +3340,79 @@ export type BranchForge = {
   listPrs: (names: readonly string[]) => ForgeResult<Map<string, BranchPr[] | "truncated">>;
 };
 
+/** Default time budget for `sweepBranches` before pausing with a resume cursor. */
+const BRANCH_SWEEP_BUDGET_MS = 45_000;
+
+/** Maximum branch names queried in a single forge GraphQL request. */
+const BRANCH_PR_BATCH_SIZE = 40;
+
+const BRANCH_CURSOR_FILE = "gc-branches-cursor.json";
+const BRANCH_CURSOR_TTL_MS = 24 * 60 * 60 * 1000;
+
+type BranchSweepCursor = {
+  version: 1;
+  apply: boolean;
+  lastBranch: string;
+  updatedAt: string;
+  remaining: number;
+  total: number;
+};
+
+const branchCursorPath = (cwd: string): string | null => {
+  const store = resolveStore(cwd);
+  return store instanceof Error ? null : path.join(store.dir, BRANCH_CURSOR_FILE);
+};
+
+const readBranchCursor = (cwd: string, now: number): BranchSweepCursor | null => {
+  const cursorPath = branchCursorPath(cwd);
+  if (!cursorPath) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(cursorPath, "utf8")) as Partial<BranchSweepCursor>;
+    if (
+      raw?.version !== 1 ||
+      typeof raw.lastBranch !== "string" ||
+      !raw.lastBranch ||
+      typeof raw.updatedAt !== "string" ||
+      Number.isNaN(Date.parse(raw.updatedAt))
+    )
+      return null;
+    if (now - Date.parse(raw.updatedAt) > BRANCH_CURSOR_TTL_MS) return null;
+    return {
+      version: 1,
+      apply: raw.apply === true,
+      lastBranch: raw.lastBranch,
+      updatedAt: raw.updatedAt,
+      remaining: typeof raw.remaining === "number" ? raw.remaining : 0,
+      total: typeof raw.total === "number" ? raw.total : 0,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const writeBranchCursor = (cwd: string, cursor: BranchSweepCursor): void => {
+  const cursorPath = branchCursorPath(cwd);
+  if (!cursorPath) return;
+  try {
+    fs.mkdirSync(path.dirname(cursorPath), { recursive: true });
+    const temp = `${cursorPath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(cursor)}\n`, { mode: 0o600 });
+    fs.renameSync(temp, cursorPath);
+  } catch {
+    // Fail open: a missing cursor only restarts the next sweep from the beginning.
+  }
+};
+
+const clearBranchCursor = (cwd: string): void => {
+  const cursorPath = branchCursorPath(cwd);
+  if (!cursorPath) return;
+  try {
+    fs.rmSync(cursorPath, { force: true });
+  } catch {
+    // Best effort cleanup.
+  }
+};
+
 export type BranchSweep = {
   apply: boolean;
   trunk: string | null;
@@ -3349,6 +3423,14 @@ export type BranchSweep = {
   kept: { name: string; reason: string }[];
   /** --apply only: what went. */
   deleted: string[];
+  /** Branch name this run resumed after, or null when started from the beginning. */
+  resumedFrom?: string | null;
+  /** Last branch checked when paused by the time budget, or null when finished. */
+  stoppedAt?: string | null;
+  /** Branches left unchecked when paused by the time budget. */
+  remaining?: number;
+  /** Total non-trunk local branches in this repository. */
+  total?: number;
   notes: string[];
   recorded: { id: string } | { error: string } | null;
 };
@@ -3463,6 +3545,12 @@ export function sweepBranches(
     forge: BranchForge | null;
     forgeSkipped?: string;
     now?: number;
+    /** Explicitly continue from the saved resume cursor. */
+    continue?: boolean;
+    /** Maximum wall-clock budget in ms before pausing and saving a resume cursor. */
+    budgetMs?: number;
+    /** Clock source for deterministic budget checks (defaults to Date.now). */
+    clock?: () => number;
   },
 ): BranchSweep {
   const trunkName = defaultTrunk(cwd);
@@ -3474,6 +3562,10 @@ export function sweepBranches(
     deletable: [],
     kept: [],
     deleted: [],
+    resumedFrom: null,
+    stoppedAt: null,
+    remaining: 0,
+    total: 0,
     notes: [],
     recorded: null,
   };
@@ -3506,12 +3598,47 @@ export function sweepBranches(
     if (name) checkedOut.set(name, path.resolve(entry.path));
   }
   const isLongLived = longLived(cwd, trunkName);
-  const now = options.now ?? Date.now();
-  const patches: TrunkPatches = new Map();
-  const candidates: { name: string; tip: string; unlanded: number | null; noneOwn: boolean }[] = [];
-  for (const line of refs.stdout.split("\n")) {
-    const [name, tip] = line.split("\t");
-    if (!name || !tip || name === trunkName || name.startsWith("-")) continue;
+  const clock = options.clock ?? Date.now;
+  const now = options.now ?? clock();
+  const budgetMs = options.budgetMs ?? BRANCH_SWEEP_BUDGET_MS;
+  const deadline = clock() + budgetMs;
+
+  const allBranches = refs.stdout
+    .split("\n")
+    .map((line) => line.split("\t"))
+    .filter(([name, tip]) => Boolean(name && tip && name !== trunkName && !name.startsWith("-")))
+    .map(([name, tip]) => ({ name, tip }))
+    .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  out.total = allBranches.length;
+
+  const savedCursor = readBranchCursor(cwd, now);
+  let activeBranches = allBranches;
+  if (savedCursor && (options.continue || savedCursor.apply === options.apply)) {
+    const after = allBranches.filter((entry) => entry.name > savedCursor.lastBranch);
+    const skipped = allBranches.length - after.length;
+    if (skipped > 0) {
+      out.resumedFrom = savedCursor.lastBranch;
+      out.notes.push(
+        `resumed after ${savedCursor.lastBranch} (${skipped} earlier branch${skipped === 1 ? "" : "es"} skipped)`,
+      );
+      activeBranches = after;
+    }
+  } else if (options.continue) {
+    out.notes.push("no saved resume point; checking from the beginning");
+  }
+
+  // One git call identifies every local branch already an ancestor of `trunk`
+  // (`rev-list --count trunk..tip === 0`), avoiding per-branch `rev-list` spawns.
+  const mergedRefs = gitRun(cwd, [
+    "for-each-ref",
+    `--merged=${trunk}`,
+    "--format=%(refname:short)",
+    "refs/heads",
+  ]);
+  const mergedSet = mergedRefs.ok ? new Set(mergedRefs.stdout.split("\n").filter(Boolean)) : null;
+
+  const candidates: { name: string; tip: string; noneOwn: boolean }[] = [];
+  for (const { name, tip } of activeBranches) {
     const keep = (reason: string) => out.kept.push({ name, reason });
     if (isLongLived(name)) {
       keep("a long-lived branch of the branch policy");
@@ -3528,40 +3655,91 @@ export function sweepBranches(
       keep(held);
       continue;
     }
-    const unlanded = unlandedCommits(cwd, trunk, tip, patches);
-    const own = gitRun(cwd, ["rev-list", "--count", `${trunk}..${tip}`]);
-    const noOwn = own.ok && own.stdout.trim() === "0" && !committedOn(cwd, name);
+    const noneOwn =
+      mergedSet !== null
+        ? mergedSet.has(name)
+        : (() => {
+            const own = gitRun(cwd, ["rev-list", "--count", `${trunk}..${tip}`]);
+            return own.ok && own.stdout.trim() === "0";
+          })();
+    const noOwn = noneOwn && !committedOn(cwd, name);
     if (noOwn && now - branchMovedMs(cwd, name) < FRESH_MS) {
       keep("no commits of its own and created or moved in the last 24 hours (fresh)");
       continue;
     }
-    candidates.push({ name, tip, unlanded, noneOwn: own.ok && own.stdout.trim() === "0" });
+    candidates.push({ name, tip, noneOwn });
   }
-  const answer =
-    options.forge && candidates.length
-      ? options.forge.listPrs(candidates.map((entry) => entry.name))
-      : null;
-  for (const { name, tip, unlanded, noneOwn } of candidates) {
-    const keep = (reason: string) => out.kept.push({ name, reason });
-    const pr = answer ? prProof(answer, name, tip, trunkName, isLongLived) : null;
-    if (pr && "keep" in pr) {
-      keep(pr.keep);
-      continue;
+
+  // Query the forge FIRST (in batches of BRANCH_PR_BATCH_SIZE) so branches
+  // settled by a merged or open PR skip expensive git patch-id / diff scans.
+  const patches: TrunkPatches = new Map();
+  let processed = 0;
+  let lastProcessed: string | null = null;
+  let paused = false;
+
+  for (let offset = 0; offset < candidates.length; offset += BRANCH_PR_BATCH_SIZE) {
+    if (processed > 0 && clock() >= deadline) {
+      paused = true;
+      break;
     }
-    let reason: string | null = pr?.proof ?? null;
-    if (!reason && unlanded === 0)
-      reason = noneOwn ? `no commits off ${trunk}` : `every commit is on ${trunk} by patch id`;
-    if (!reason) reason = mergeProof(cwd, tip, trunk, patches);
-    if (!reason) {
-      keep(
-        unlanded === null
-          ? `cannot tell whether its commits are on ${trunk}`
-          : `${unlanded} commit${unlanded === 1 ? "" : "s"} not on ${trunk} by patch id`,
-      );
-      continue;
+    const chunk = candidates.slice(offset, offset + BRANCH_PR_BATCH_SIZE);
+    const answer = options.forge ? options.forge.listPrs(chunk.map((entry) => entry.name)) : null;
+    for (const { name, tip, noneOwn } of chunk) {
+      if (processed > 0 && clock() >= deadline) {
+        paused = true;
+        break;
+      }
+      const keep = (reason: string) => out.kept.push({ name, reason });
+      const pr = answer ? prProof(answer, name, tip, trunkName, isLongLived) : null;
+      if (pr && "keep" in pr) {
+        keep(pr.keep);
+        lastProcessed = name;
+        processed += 1;
+        continue;
+      }
+      let reason: string | null = pr?.proof ?? null;
+      if (!reason && noneOwn) reason = `no commits off ${trunk}`;
+      if (!reason) {
+        const unlanded = unlandedCommits(cwd, trunk, tip, patches);
+        if (unlanded === 0) reason = `every commit is on ${trunk} by patch id`;
+        if (!reason) reason = mergeProof(cwd, tip, trunk, patches);
+        if (!reason) {
+          keep(
+            unlanded === null
+              ? `cannot tell whether its commits are on ${trunk}`
+              : `${unlanded} commit${unlanded === 1 ? "" : "s"} not on ${trunk} by patch id`,
+          );
+          lastProcessed = name;
+          processed += 1;
+          continue;
+        }
+      }
+      out.deletable.push({ name, tip, reason });
+      lastProcessed = name;
+      processed += 1;
     }
-    out.deletable.push({ name, tip, reason });
+    if (paused) break;
   }
+
+  const remaining = candidates.length - processed;
+  if (paused && remaining > 0 && lastProcessed !== null) {
+    out.stoppedAt = lastProcessed;
+    out.remaining = remaining;
+    writeBranchCursor(cwd, {
+      version: 1,
+      apply: options.apply,
+      lastBranch: lastProcessed,
+      updatedAt: new Date(now).toISOString(),
+      remaining,
+      total: out.total,
+    });
+    out.notes.push(
+      `time budget reached (${processed} checked, ${remaining} remaining); run \`workit gc --branches${options.apply ? " --apply" : ""} --continue\` to resume after ${lastProcessed}`,
+    );
+  } else {
+    clearBranchCursor(cwd);
+  }
+
   if (!options.apply) return out;
   for (const entry of out.deletable) {
     const failed = deleteBranch(cwd, entry.name, entry.tip);
