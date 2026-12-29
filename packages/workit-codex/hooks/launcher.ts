@@ -119,7 +119,7 @@ const mayRunUserOnly = (text: string): boolean => {
 
 const rawPayload = await readLauncherStdin(process.stdin, {
   host: codexHost(),
-  defaultMs: 45_000,
+  defaultMs: 16_000,
 });
 const payload = rawPayload ?? "";
 

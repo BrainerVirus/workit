@@ -83,9 +83,10 @@ if (tooOld) {
     );
   };
 
+  // Bound stdin below the shortest host timeout (Stop: 20 s; deadline 16 s) so a stalled pipe fails open first.
   const rawPayload = await readLauncherStdin(process.stdin, {
     host: antigravityHost(),
-    defaultMs: 20_000,
+    defaultMs: 16_000,
   });
   const payload = rawPayload ?? "";
 
