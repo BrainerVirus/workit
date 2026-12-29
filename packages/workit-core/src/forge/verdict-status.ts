@@ -13,10 +13,58 @@
 //   verdict none lane=<lane> unverified[ unreported-ok]  (--unverified bypass)
 import type { ReadRow } from "../ledger";
 import type { ReviewLane } from "../core/policy/lane";
-import type { Forge } from "./types";
+import type { CommitStatus, Forge } from "./types";
 
 const CONTEXT = "workit/verdict";
 const MAX_DESCRIPTION = 140;
+
+/** Parsed facts from a `workit/verdict` commit status posted by `workit pr merge`. */
+type ParsedVerdictStatus = {
+  verdictId: string | null;
+  kind: string | null;
+  result: string | null;
+  lane: string | null;
+  freshness: "fresh" | "carried" | null;
+  self: boolean;
+  exempt: boolean;
+  unverified: boolean;
+  unreportedOk: boolean;
+};
+
+/**
+ * Parse the newest `workit/verdict` commit status on a head commit. Returns
+ * null when no passing `workit/verdict` status with a recognizable description
+ * is present.
+ */
+export function parseVerdictStatus(statuses: readonly CommitStatus[]): ParsedVerdictStatus | null {
+  const entry = statuses.find((status) => status.context === CONTEXT);
+  if (!entry || entry.state !== "success" || !entry.description) return null;
+  const tokens = entry.description.trim().split(/\s+/u);
+  if (tokens[0] !== "verdict" || tokens.length < 3) return null;
+  const verdictId = tokens[1] === "none" ? null : tokens[1];
+  const parsed: ParsedVerdictStatus = {
+    verdictId,
+    kind: null,
+    result: null,
+    lane: null,
+    freshness: null,
+    self: false,
+    exempt: false,
+    unverified: false,
+    unreportedOk: false,
+  };
+  for (const part of tokens.slice(2)) {
+    if (part.startsWith("kind=")) parsed.kind = part.slice(5) || null;
+    else if (part.startsWith("result=")) parsed.result = part.slice(7) || null;
+    else if (part.startsWith("lane=")) parsed.lane = part.slice(5) || null;
+    else if (part === "fresh" || part === "carried") parsed.freshness = part;
+    else if (part === "self") parsed.self = true;
+    else if (part === "exempt") parsed.exempt = true;
+    else if (part === "unverified") parsed.unverified = true;
+    else if (part === "unreported-ok") parsed.unreportedOk = true;
+  }
+  return parsed;
+}
 
 /** What the merge result records about the status: posted, or why not (the merge stands). */
 export type VerdictStatusOutcome = { context: string; description: string } & (

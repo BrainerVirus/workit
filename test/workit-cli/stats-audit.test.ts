@@ -6,16 +6,23 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { statsDeps } from "@/packages/workit-cli/src/verbs/stats";
-import type { ForgeMerged } from "@/packages/workit-core/src/stats/audit";
+import type { CommitStatus } from "@/packages/workit-core/src/forge/types";
+import type { ForgeCommitStatuses, ForgeMerged } from "@/packages/workit-core/src/stats/audit";
+import { replayRunner } from "@/test/shared/helpers/forge-replay";
 
 const WINDOW = ["--since", "2026-12-01", "--until", "2026-12-07"];
 const IN = "2026-12-03T10:00:00.000Z";
 
 const realMerged = statsDeps.merged;
+const realCommitStatuses = statsDeps.commitStatuses;
+const realRunner = forgeDeps.runner;
 const dirs: string[] = [];
 afterEach(() => {
   statsDeps.merged = realMerged;
+  statsDeps.commitStatuses = realCommitStatuses;
+  forgeDeps.runner = realRunner;
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -30,6 +37,15 @@ const clone = (rows: object[]): string => {
     `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
   );
   return path.join(root, "repo");
+};
+
+/** A clone with no local ledger (as on a CI runner). */
+const cloneWithoutLedger = (): string => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "workit-stats-audit-noledger-"));
+  dirs.push(root);
+  const repo = path.join(root, "repo");
+  mkdirSync(path.join(repo, ".git"), { recursive: true });
+  return repo;
 };
 
 const verdict = (id: string, head: string, extra: object = {}) => ({
@@ -51,16 +67,26 @@ const merged = (pr: number, head: string, verdictId: string | null, lane = "full
   lane,
 });
 
-const audit = async (cwd: string, forge: ForgeMerged, json = false) => {
+const audit = async (
+  cwd: string,
+  forge: ForgeMerged,
+  json = false,
+  extraArgs: string[] = [],
+  statuses?: ForgeCommitStatuses,
+) => {
   statsDeps.merged = () => forge;
+  if (statuses) statsDeps.commitStatuses = () => statuses;
   let stdout = "";
   let stderr = "";
-  const code = await main(["stats", "--audit", ...WINDOW, ...(json ? ["--json"] : [])], {
-    cwd,
-    env: process.env,
-    stdout: (text) => void (stdout += text),
-    stderr: (text) => void (stderr += text),
-  });
+  const code = await main(
+    ["stats", "--audit", ...WINDOW, ...extraArgs, ...(json ? ["--json"] : [])],
+    {
+      cwd,
+      env: process.env,
+      stdout: (text) => void (stdout += text),
+      stderr: (text) => void (stderr += text),
+    },
+  );
   return { code, stdout, stderr };
 };
 
@@ -154,4 +180,174 @@ test("Given a cwd outside any clone, When the audit runs, Then it exits 2 naming
   const run = await audit(root, prs());
   expect(run.code).toBe(2);
   expect(run.stderr).toContain("is not inside a git clone");
+});
+
+const verdictStatus = (description: string): CommitStatus => ({
+  context: "workit/verdict",
+  state: "success",
+  description,
+});
+
+test("Given a local ledger is present, When `workit stats --audit` runs without --source, Then it uses the local ledger authoritatively and never queries commit statuses", async () => {
+  let statusCalls = 0;
+  statsDeps.commitStatuses = () => {
+    statusCalls += 1;
+    return { bySha: new Map() };
+  };
+  const cwd = clone([verdict("v1", "aaa"), merged(1, "aaa", "v1")]);
+  const run = await audit(cwd, prs([1, "aaa"]));
+  expect(run.code).toBe(0);
+  expect(statusCalls).toBe(0);
+  expect(run.stdout.split("\n")[0]).toBe("verdict audit: 1/1 merged PRs covered");
+  expect(run.stdout).toContain("source: local ledger (authoritative)");
+  const jsonRun = await audit(cwd, prs([1, "aaa"]), true);
+  expect(JSON.parse(jsonRun.stdout).data.audit.source).toBe("ledger");
+});
+
+test("Given no local ledger, When `workit stats --audit` runs, Then it falls back to forge commit statuses, names the source explicitly, counts covered vs gaps, and classifies pre-status PRs as unknown_pre_status", async () => {
+  const cwd = cloneWithoutLedger();
+  const forge: ForgeMerged = {
+    prs: [
+      { number: 10, head: "h10", mergedAt: "2026-12-01T10:00:00.000Z" },
+      { number: 11, head: "h11", mergedAt: "2026-12-02T10:00:00.000Z" },
+      { number: 12, head: "h12", mergedAt: "2026-12-03T10:00:00.000Z" },
+      { number: 13, head: "h13", mergedAt: "2026-12-04T10:00:00.000Z" },
+    ],
+    truncated: false,
+  };
+  const statuses: ForgeCommitStatuses = {
+    bySha: new Map([
+      ["h10", []],
+      ["h11", [verdictStatus("verdict v11 kind=live result=verified lane=full fresh")]],
+      ["h12", []],
+      ["h13", [verdictStatus("verdict none lane=full unverified")]],
+    ]),
+  };
+  const run = await audit(cwd, forge, false, [], statuses);
+  expect(run.code).toBe(0);
+  expect(run.stdout.split("\n")[0]).toBe("verdict audit: 1/3 merged PRs covered");
+  expect(run.stdout).toContain("source: forge commit statuses (attestation, not ledger proof)");
+  expect(run.stdout).toContain("  outside_workit 1: #12\n");
+  expect(run.stdout).toContain("  no_verdict 1: #13\n");
+  expect(run.stdout).toContain("  unknown_pre_status 1: #10\n");
+
+  const jsonRun = await audit(cwd, forge, true, [], statuses);
+  expect(jsonRun.code).toBe(0);
+  const doc = JSON.parse(jsonRun.stdout);
+  expect(doc.data.audit).toMatchObject({
+    source: "commit-statuses",
+    denominator: "forge",
+    n: 4,
+    covered: { total: 1, fresh: 1, carried: 0 },
+    rate: 0.333,
+    unknownPreStatus: [10],
+    misses: { outside_workit: [12], no_verdict: [13], self_only: [], head_mismatch: [] },
+  });
+});
+
+test("Given a local ledger is present, When `--source statuses` is passed, Then it audits via forge commit statuses instead of the ledger", async () => {
+  const cwd = clone([verdict("v1", "aaa"), merged(1, "aaa", "v1")]);
+  const statuses: ForgeCommitStatuses = {
+    bySha: new Map([
+      ["aaa", [verdictStatus("verdict v1 kind=unit result=verified lane=full carried")]],
+    ]),
+  };
+  const run = await audit(cwd, prs([1, "aaa"]), false, ["--source", "statuses"], statuses);
+  expect(run.code).toBe(0);
+  expect(run.stdout).toContain("source: forge commit statuses (attestation, not ledger proof)");
+  expect(run.stdout).toContain("  covered 1: fresh 0 (verdict on the merged head), carried 1");
+});
+
+test("Given invalid --source or --source without --audit, When `workit stats` runs, Then it exits 2", async () => {
+  const cwd = cloneWithoutLedger();
+  const bad = await audit(cwd, prs(), false, ["--source", "bogus"]);
+  expect(bad.code).toBe(2);
+  expect(bad.stderr).toContain("--source takes ledger or statuses");
+
+  let stderr = "";
+  const noAudit = await main(["stats", "--source", "statuses"], {
+    cwd,
+    env: process.env,
+    stdout: () => {},
+    stderr: (text) => void (stderr += text),
+  });
+  expect(noAudit).toBe(2);
+  expect(stderr).toContain("--source is only used with --audit");
+});
+
+test("Given no local ledger and a real GitHub forge replay where a prior PR before the window carried workit/verdict, When `workit stats --audit` runs, Then an uncovered PR at the start of the window is outside_workit", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "workit-stats-audit-replay-"));
+  dirs.push(root);
+  const cwd = path.join(root, "repo");
+  mkdirSync(cwd, { recursive: true });
+  const git = (...args: string[]) =>
+    expect(
+      Bun.spawnSync(["git", ...args], { cwd, env: process.env, timeout: 15_000 }).exitCode,
+    ).toBe(0);
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "https://github.com/acme/workit.git");
+
+  const shaPrev = "1111111111111111111111111111111111111111";
+  const shaGap = "2222222222222222222222222222222222222222";
+  const shaGood = "3333333333333333333333333333333333333333";
+
+  forgeDeps.runner = replayRunner({
+    "GET repos/acme/workit": JSON.stringify({ id: 1, parent: null }),
+    'graphql status {"q":"repo:acme/workit is:pr is:merged merged:2026-12-01T00:00:00Z..2026-12-08T00:00:00Z"}':
+      JSON.stringify({
+        data: {
+          search: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              { number: 20, headRefOid: shaGap, mergedAt: "2026-12-01T12:00:00Z" },
+              { number: 21, headRefOid: shaGood, mergedAt: "2026-12-02T12:00:00Z" },
+            ],
+          },
+        },
+      }),
+    'graphql status {"q":"repo:acme/workit is:pr is:merged merged:2026-11-01T00:00:00Z..2026-12-01T00:00:00Z"}':
+      JSON.stringify({
+        data: {
+          search: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [{ number: 19, headRefOid: shaPrev, mergedAt: "2026-11-28T12:00:00Z" }],
+          },
+        },
+      }),
+    [`GET repos/acme/workit/commits/${shaGap}/statuses?per_page=100`]: JSON.stringify([]),
+    [`GET repos/acme/workit/commits/${shaGood}/statuses?per_page=100`]: JSON.stringify([
+      {
+        context: "workit/verdict",
+        state: "success",
+        description: "verdict v21 kind=live result=verified lane=full fresh",
+      },
+    ]),
+    [`GET repos/acme/workit/commits/${shaPrev}/statuses?per_page=100`]: JSON.stringify([
+      {
+        context: "workit/verdict",
+        state: "success",
+        description: "verdict v19 kind=live result=verified lane=full fresh",
+      },
+    ]),
+  });
+
+  let stdout = "";
+  let stderr = "";
+  const code = await main(["stats", "--audit", ...WINDOW, "--json"], {
+    cwd,
+    env: process.env,
+    stdout: (text) => void (stdout += text),
+    stderr: (text) => void (stderr += text),
+  });
+  expect(code, stderr).toBe(0);
+  const doc = JSON.parse(stdout);
+  expect(doc.data.audit).toMatchObject({
+    source: "commit-statuses",
+    denominator: "forge",
+    n: 2,
+    covered: { total: 1, fresh: 1, carried: 0 },
+    rate: 0.5,
+    unknownPreStatus: [],
+    misses: { outside_workit: [20], no_verdict: [], self_only: [], head_mismatch: [] },
+  });
 });

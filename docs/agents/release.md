@@ -337,7 +337,14 @@ measured: re-login and rerun it.
 
 ### Weekly verdict audit
 
-Once a week, and before a release, run from this checkout:
+On every Monday release train (and manual dispatch on `main`), `.github/workflows/ci.yml`
+runs a separate, non-blocking, read-only `verdict-audit` job (`continue-on-error: true`,
+not in `release.needs`). Because a CI runner has no local ledger, it reads GitHub
+`workit/verdict` commit statuses (attestation, not ledger proof) and writes the
+coverage summary and any gaps to the job summary.
+
+For the authoritative audit from the local ledger, run from this checkout once a week
+and before a release:
 
 ```bash
 workit stats --audit            # the last 7 days; --since/--until for another window
@@ -350,7 +357,7 @@ to it by the gate), and every miss by class
 `outside_workit`, `no_verdict`, `self_only` or `head_mismatch` PR that the
 user did not merge on purpose is a hole in the merge gate, so file an issue
 for it. A line that says the denominator is unknown means the forge could not
-be read: fix the login and run it again. Nothing schedules it.
+be read: fix the login and run it again.
 
 ## Branches and commits
 

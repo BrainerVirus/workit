@@ -319,3 +319,40 @@ test(
   },
   { timeout: 60_000 },
 );
+
+// #1133: the Monday release train runs a separate, non-blocking, read-only
+// verdict-audit job alongside (never inside or blocking) the release job.
+test("weekly verdict audit job is separate from release, non-blocking, and read-only (#1133)", () => {
+  type CiJob = {
+    needs?: string | string[];
+    if?: string;
+    "continue-on-error"?: boolean;
+    permissions?: Record<string, string>;
+    steps?: Array<{ name?: string; run?: string; env?: Record<string, string> }>;
+  };
+  const ci = Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+    on: { schedule?: Array<{ cron: string }> };
+    jobs: Record<string, CiJob>;
+  };
+  const releaseNeeds = Array.isArray(ci.jobs.release.needs)
+    ? ci.jobs.release.needs
+    : ci.jobs.release.needs
+      ? [ci.jobs.release.needs]
+      : [];
+  const audit = ci.jobs["verdict-audit"];
+  expect(audit).toBeDefined();
+  expect(releaseNeeds).not.toContain("verdict-audit");
+  expect(audit.needs).toBeUndefined();
+  expect(audit["continue-on-error"]).toBe(true);
+  expect(audit.permissions).toEqual({
+    contents: "read",
+    "pull-requests": "read",
+    statuses: "read",
+  });
+  for (const level of Object.values(audit.permissions ?? {})) expect(level).toBe("read");
+  expect(audit.if).toContain("schedule");
+  expect(audit.if).toContain("refs/heads/main");
+  const script = (audit.steps ?? []).map((s) => s.run ?? "").join("\n");
+  expect(script).toContain("stats --audit");
+  expect(script).toContain("GITHUB_STEP_SUMMARY");
+});

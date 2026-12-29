@@ -62,9 +62,12 @@ status on the merged head naming the verdict it accepted, the lane, and any over
 (#1133). It is attestation, not proof: anyone with push rights (the author
 included) can write a status with that context, and the post is best effort,
 so a missing one fails nothing. GitLab gets none: its status API would add an
-external pipeline job to a shared project. An audit may read it where no ledger exists (a
-CI runner), but the local ledger stays authoritative: its rows are hash-chained
-and signed, and the audit run from the lead's checkout is the one that counts.
+external pipeline job to a shared project. When no local ledger exists (such as
+the Monday release train's non-blocking, read-only `verdict-audit` job in
+`.github/workflows/ci.yml`), `workit stats --audit` falls back to reading those
+commit statuses and names them explicitly as attestation; the local ledger stays
+authoritative whenever present: its rows are hash-chained and signed, and the
+audit run from the lead's checkout is the one that counts.
 
 ### Refusals at the point of effect
 

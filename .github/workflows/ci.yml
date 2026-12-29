@@ -841,3 +841,66 @@ jobs:
       id-token: write # npm trusted publishing (OIDC auth) and provenance
     # `$/` self-repository syntax is not understood by actionlint 1.7.12 yet.
     uses: ./.github/workflows/release.yml # zizmor: ignore[self-repository]
+
+  # Weekly verdict audit (#1133): runs on the Monday release train (and manual
+  # dispatches on main) without blocking the release. A CI runner has no local
+  # ledger, so `workit stats --audit` reads `workit/verdict` commit statuses
+  # (attestation, not ledger proof) and posts the coverage and gaps to the job
+  # summary.
+  verdict-audit:
+    name: weekly verdict audit
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Restore bun cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Run weekly verdict audit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          tmp_out=$(mktemp)
+          tmp_err=$(mktemp)
+          rc=0
+          bun packages/workit-cli/src/main.ts stats --audit >"$tmp_out" 2>"$tmp_err" || rc=$?
+          cat "$tmp_out"
+          cat "$tmp_err" >&2
+          {
+            printf '## Weekly verdict audit\n\n'
+            if [[ "$rc" -ne 0 ]]; then
+              printf '_Audit exited with status %s._\n\n' "$rc"
+            fi
+            if [[ -s "$tmp_out" ]]; then
+              printf '```text\n'
+              cat "$tmp_out"
+              printf '```\n'
+            elif [[ -s "$tmp_err" ]]; then
+              printf '```text\n'
+              cat "$tmp_err"
+              printf '```\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$tmp_out" "$tmp_err"
+          exit "$rc"
