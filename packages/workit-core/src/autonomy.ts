@@ -262,7 +262,8 @@ export const youTrackWritesPolicy = (cwd: string): YouTrackWritesPolicy => {
       hosts: a === null ? b : b === null ? a : a.filter((host) => youTrackHostAllowed(b, host)),
       baseUrl: typeof base === "string" && base.trim() ? base.trim() : null,
     };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return ASK;
   }
 };
@@ -317,7 +318,8 @@ export const externalReposPolicy = (
       workspace,
       sealed: true,
     };
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return { repos: [], configured: [], workspace: null, sealed: false };
   }
 };
@@ -354,7 +356,8 @@ export const additiveRiskPathsPolicy = (cwd: string): AdditiveRiskPathsPolicy =>
       workspace = folder?.name ?? null;
       sealed = checkSeal(dir).state === "valid";
     }
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     // unreadable: none configured
   }
   return { paths: sealedAdditiveRiskPaths(cwd), configured, workspace, sealed };
@@ -370,7 +373,8 @@ export const sealedAdditiveRiskPaths = (cwd: string): string[] => {
     const name = process.env.WORKIT_WORKSPACE_NAME?.trim();
     const named = name ? additiveRiskPathsOf(resolveWorkspaceFrom(cwd, dir, name)) : own;
     return own.filter((glob) => named.includes(glob));
-  } catch {
+  } catch (error) {
+    unlessStopped(error);
     return [];
   }
 };

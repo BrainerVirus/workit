@@ -284,19 +284,30 @@ export function closePullRequest(
       changed: false,
       commented: false,
     });
+  const commented = input.comment !== undefined;
   if (input.comment !== undefined) {
-    const commented = resolved.forge.commentPr(meta.data.number, input.comment);
-    if (!commented.ok) return commented;
+    const posted = resolved.forge.commentPr(meta.data.number, input.comment);
+    if (!posted.ok) return posted;
   }
+  const stillOpen = (
+    code: ForgeResult<CloseOutcome> extends { ok: false; code: infer C } ? C : never,
+    error: string,
+  ): ForgeResult<CloseOutcome> =>
+    commented
+      ? failure(
+          code,
+          `${error}; the comment was already posted and ${label(resolved, meta.data.number)} is still open`,
+          `workit pr close --pr ${meta.data.number}  # no --comment: it is already posted; or workit pr status --pr ${meta.data.number}`,
+        )
+      : failure(code, error, `workit pr status --pr ${meta.data.number}`);
   const closed = resolved.forge.closePr(meta.data.number);
-  if (!closed.ok) return closed;
+  if (!closed.ok) return commented ? stillOpen(closed.code, closed.error) : closed;
   const after = resolved.forge.prMeta(meta.data.number);
   if (!after.ok) return after;
   if (after.data.state !== "closed")
-    return failure(
+    return stillOpen(
       "failed",
       `close_unverified: the forge accepted the close but ${label(resolved, meta.data.number)} still reads ${after.data.state}`,
-      `workit pr status --pr ${meta.data.number}`,
     );
   return success({
     number: after.data.number,
@@ -304,7 +315,7 @@ export function closePullRequest(
     title: after.data.title,
     state: "closed",
     changed: true,
-    commented: input.comment !== undefined,
+    commented,
   });
 }
 

@@ -157,7 +157,7 @@ function pytestConfigUnsafe(cwd: string, argv: readonly string[]): boolean {
 }
 
 /** Bun under CI=true refuses new snapshots yet still writes a header-only `.snap` file. */
-const BUN_HEADER_ONLY_SNAP = /^\/\/ Bun Snapshot v1[^\n]*\r?\n?$/u;
+const BUN_HEADER_ONLY_SNAP = /^\/\/ Bun Snapshot v1[^\n]*(?:\r?\n)*$/u;
 
 function bunSnapPaths(cwd: string, files: readonly string[]): Array<{ dir: string; file: string }> {
   return files.map((file) => {

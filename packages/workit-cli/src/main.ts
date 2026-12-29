@@ -456,7 +456,7 @@ function returnTo(dir: string): void {
 const GRANT_GATED: Record<string, ReadonlySet<string>> = {
   git: new Set(["push"]),
   release: new Set(["start", "finish", "publish"]),
-  pr: new Set(["create", "merge", "land", "ready", "edit"]),
+  pr: new Set(["create", "merge", "land", "ready", "edit", "close"]),
   stack: new Set(["sync", "restack", "land"]),
   ci: new Set(["rerun"]),
 };

@@ -13,6 +13,7 @@ import {
   fixture,
   makeForgeRepo,
   replayRunner,
+  replyError,
   type ForgeRepo,
 } from "@/test/shared/helpers/forge-replay";
 
@@ -250,4 +251,41 @@ test("Given a workspace with pr: false grant or a --comment holding a secret, Wh
   ]);
   expect(secret.code).toBe(3);
   expect(secret.json().error).toContain("secret");
+});
+
+test("Given GIT_DIR or GIT_WORK_TREE in the environment, When workit pr close runs, Then it is refused by the grant-gated redirect guard before calling the forge", async () => {
+  const repo = makeForgeRepo("github");
+  repos.push(repo);
+  const runner = replayRunner({}, repo.subs);
+  Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+
+  for (const extra of [{ GIT_DIR: "/tmp/other.git" }, { GIT_WORK_TREE: "/tmp/other" }]) {
+    const refused = await run(repo.cwd, ["pr", "close", "12", "--json"], extra);
+    expect(refused.code).toBe(3);
+    expect(refused.json().error).toContain("git_env_redirect");
+    expect(runner.calls).toEqual([]);
+  }
+});
+
+test("Given --comment posts successfully and closePr then fails, When workit pr close runs, Then the error notes the comment was already posted and advises retrying without --comment", async () => {
+  const repo = makeForgeRepo("github");
+  repos.push(repo);
+  const runner = replayRunner(
+    {
+      "GET user": fixture("github/user.json"),
+      "GET repos/o/r": fixture("github/repo.json"),
+      "GET repos/o/r/pulls/12": ghPr("open"),
+      "POST repos/o/r/issues/12/comments": JSON.stringify({ id: 99 }),
+      "PATCH repos/o/r/pulls/12": replyError("HTTP 500: server error"),
+    },
+    repo.subs,
+  );
+  Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+
+  const out = await run(repo.cwd, ["pr", "close", "12", "--comment", "Closing now", "--json"]);
+  expect(out.code).not.toBe(0);
+  expect(out.json().error).toContain("comment was already posted");
+  expect(out.json().error).toContain("PR #12 is still open");
+  expect(out.json().unblock).toContain("workit pr close --pr 12");
+  expect(out.json().unblock).toContain("no --comment");
 });
