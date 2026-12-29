@@ -903,6 +903,7 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
     const native = makeNativeReleaseDir();
     const published: string[] = [];
     const pauses: number[] = [];
+    const log = spyOn(console, "log");
     try {
       let err: Error | undefined;
       try {
@@ -925,11 +926,16 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
       } catch (e) {
         err = e as Error;
       }
+      const lines = log.mock.calls.map((c) => String(c[0]));
       expect(pauses).toEqual([10_000, 30_000, 90_000]);
       expect(published).not.toContain("@workit-dev/cli");
       expect(err?.message).toContain("@workit-dev/native-darwin-x64");
       expect(err?.message).toContain("workit-cli");
+      expect(lines).toContain(
+        "publish failed workit-cli: not published: the native package @workit-dev/native-darwin-x64 failed to publish",
+      );
     } finally {
+      log.mockRestore();
       native.cleanup();
       r.cleanup();
     }
@@ -954,6 +960,109 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
     } finally {
       native.cleanup();
       r.cleanup();
+    }
+  });
+
+  test("Rust-only changes select workit-cli and Wasm-only changes select workit-opencode in changedPackages", () => {
+    const r = repo();
+    try {
+      r.change("crates/workit-native/src/main.rs", "fn main() {}\n");
+      expect(changedPackages(r.root, "workit-dev-v0.8.10")).toEqual(["workit-cli"]);
+    } finally {
+      r.cleanup();
+    }
+    const r2 = repo();
+    try {
+      r2.change("crates/wk-wasm/src/lib.rs", "pub fn judge() {}\n");
+      expect(changedPackages(r2.root, "workit-dev-v0.8.10")).toEqual(["workit-opencode"]);
+    } finally {
+      r2.cleanup();
+    }
+  });
+
+  test("Given a non-CLI-only release with WORKIT_NATIVE_RELEASE_DIR set, When publishChanged runs, Then all six native packages and workit-cli are skipped with skip lines", () => {
+    const r = repo();
+    const native = makeNativeReleaseDir();
+    const published: string[] = [];
+    const log = spyOn(console, "log");
+    try {
+      r.change("packages/workit-opencode/src/i.ts", "updated\n");
+      const result = publishChanged({
+        root: r.root,
+        nativeReleaseDir: native.dir,
+        run: (_cmd, args, opts) => {
+          if (args[0] === "publish") {
+            const manifest = JSON.parse(
+              readFileSync(path.join(opts.cwd, "package.json"), "utf8"),
+            ) as { name: string };
+            published.push(manifest.name);
+          }
+          return "";
+        },
+      });
+      const lines = log.mock.calls.map((c) => String(c[0]));
+      expect(result.published).toEqual(["workit-opencode"]);
+      expect(published).toEqual(["@workit-dev/opencode"]);
+      for (const name of NATIVE_NAMES) {
+        expect(result.skipped).toContain(name);
+        expect(lines).toContain(`skip ${name} (workit-cli unchanged since workit-dev-v0.8.10)`);
+      }
+      expect(result.skipped).toContain("workit-cli");
+    } finally {
+      log.mockRestore();
+      native.cleanup();
+      r.cleanup();
+    }
+  });
+
+  test("Given registryBaseline with an unpublished or 0.0.1 placeholder native package, When publishChanged runs on a non-CLI diff, Then workit-cli and all six native packages publish together", () => {
+    for (const missingMode of ["absent", "placeholder"] as const) {
+      const r = repo();
+      const native = makeNativeReleaseDir();
+      const published: string[] = [];
+      try {
+        r.change("packages/workit-opencode/src/i.ts", "updated\n");
+        const registryVersions: Record<string, string> = {
+          ...Object.fromEntries(RELEASE_PACKAGES.map((pkg) => [npmName(pkg), "0.8.10"])),
+          ...Object.fromEntries(NATIVE_NAMES.map((name) => [name, "0.8.10"])),
+        };
+        if (missingMode === "absent") delete registryVersions["@workit-dev/native-win32-arm64"];
+        else registryVersions["@workit-dev/native-win32-arm64"] = "0.0.1";
+
+        const result = publishChanged({
+          root: r.root,
+          fromTag: "workit-dev-v0.8.10",
+          registryBaseline: true,
+          nativeReleaseDir: native.dir,
+          run: (_cmd, args, opts) => {
+            if (args[0] === "view") {
+              if (/^@[^@]+@/.test(args[1])) return visible(args);
+              const ver = registryVersions[args[1]];
+              if (ver === undefined) throw new Error(`E404 ${args[1]}`);
+              return `${ver}\n`;
+            }
+            const manifest = JSON.parse(
+              readFileSync(path.join(opts.cwd, "package.json"), "utf8"),
+            ) as { name: string };
+            published.push(manifest.name);
+            return "";
+          },
+        });
+
+        const cliIdx = result.published.indexOf("workit-cli");
+        expect(cliIdx, missingMode).toBe(result.published.length - 1);
+        for (const name of NATIVE_NAMES) {
+          expect(result.published.indexOf(name), `${missingMode}:${name}`).toBeGreaterThanOrEqual(
+            0,
+          );
+          expect(result.published.indexOf(name), `${missingMode}:${name}`).toBeLessThan(cliIdx);
+        }
+        expect(result.published).toContain("workit-opencode");
+        expect(published.at(-1)).toBe("@workit-dev/cli");
+      } finally {
+        native.cleanup();
+        r.cleanup();
+      }
     }
   });
 });

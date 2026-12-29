@@ -57,6 +57,14 @@ test(
     });
     expect(dirRun.status).not.toBe(0);
     expect(dirRun.stderr).toContain("WORKIT_WASM_SOURCE is not a regular file");
+
+    const emptyRun = spawnSync("bun", [BUILD_SCRIPT, target], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, PATH: process.env.PATH ?? "", WORKIT_WASM_SOURCE: "" },
+    });
+    expect(emptyRun.status).not.toBe(0);
+    expect(emptyRun.stderr).toContain("WORKIT_WASM_SOURCE is set but empty");
   },
   SLOW_TEST_TIMEOUT_MS,
 );

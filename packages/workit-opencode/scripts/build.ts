@@ -79,11 +79,15 @@ const packagedWorkitError = validateSkillManifests(
 if (packagedWorkitError) throw new Error(packagedWorkitError);
 
 // Bundle wk_wasm.wasm into assets/wk_wasm.wasm when supplied by release CI
-// (WORKIT_WASM_SOURCE — fails hard if missing so a release never ships without
-// Wasm) or automatically when a local release Wasm artifact exists.
-const envWasmSource = process.env.WORKIT_WASM_SOURCE?.trim();
+// (WORKIT_WASM_SOURCE — fails hard if empty or missing so a release never
+// ships without Wasm) or automatically when a local release Wasm artifact
+// exists.
 let bundledWasm = false;
-if (envWasmSource) {
+if (process.env.WORKIT_WASM_SOURCE !== undefined) {
+  const envWasmSource = process.env.WORKIT_WASM_SOURCE.trim();
+  if (!envWasmSource) {
+    throw new Error("WORKIT_WASM_SOURCE is set but empty");
+  }
   const resolvedWasm = path.resolve(envWasmSource);
   if (!isRegularFile(resolvedWasm)) {
     throw new Error(`WORKIT_WASM_SOURCE is not a regular file: ${resolvedWasm}`);
