@@ -311,6 +311,30 @@ test("G default-on, opted-out, missing, broken, fast-allow, and needs-runtime ca
     expect(needsRuntime).toEqual({ handled: false, reason: "needs_runtime" });
     expect(JSON.parse(readFileSync(fallbackFile, "utf8")).count).toBe(1);
 
+    // Child exiting cleanly (0 or 4) before draining stdin can surface EPIPE on Linux; treat as clean.
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    const epipeAllowed = runNativeHookFastPath("codex_cli", '{"hook_event_name":"PreToolUse"}', {
+      env: { [NATIVE_BIN_ENV]: fakeBin, WORKIT_STATE_DIR: state },
+      spawn: () => ({
+        status: 0,
+        signal: null,
+        stdout: '{"hookSpecificOutput":{"hookEventName":"PreToolUse"}}\n',
+        stderr: "",
+        error: epipe,
+      }),
+    });
+    expect(epipeAllowed).toEqual({
+      handled: true,
+      stdout: '{"hookSpecificOutput":{"hookEventName":"PreToolUse"}}\n',
+      exitCode: 0,
+    });
+    const epipeNeedsRuntime = runNativeHookFastPath("codex_cli", "{}", {
+      env: { [NATIVE_BIN_ENV]: fakeBin, WORKIT_STATE_DIR: state },
+      spawn: () => ({ status: 4, signal: null, stdout: "", stderr: "", error: epipe }),
+    });
+    expect(epipeNeedsRuntime).toEqual({ handled: false, reason: "needs_runtime" });
+    expect(JSON.parse(readFileSync(fallbackFile, "utf8")).count).toBe(1);
+
     // Crashing binary always records fallback telemetry even under default-on.
     const crashed = runNativeHookFastPath("codex_cli", "{}", {
       env: {
@@ -396,6 +420,7 @@ test.skipIf(process.platform === "win32")(
       writeFileSync(
         stub,
         `#!/bin/sh
+cat >/dev/null
 printf "ran" > "${marker}"
 printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"from-native"}}\\n'
 exit 0

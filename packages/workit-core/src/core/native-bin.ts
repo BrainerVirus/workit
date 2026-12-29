@@ -400,8 +400,18 @@ export const runNativeHookFastPath = (
         env: runEnv,
       });
 
-  if (run.error) {
-    const cause = `spawn error: ${run.error.message}`;
+  const spawnErr =
+    run.error &&
+    !(
+      (run.error as NodeJS.ErrnoException).code === "EPIPE" &&
+      !run.signal &&
+      (run.status === 0 || run.status === NATIVE_NEEDS_RUNTIME_EXIT)
+    )
+      ? run.error
+      : null;
+
+  if (spawnErr) {
+    const cause = `spawn error: ${spawnErr.message}`;
     recordNativeFallback(hostLabel, cause, env);
     return { handled: false, reason: "broken", cause };
   }

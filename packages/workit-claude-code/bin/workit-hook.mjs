@@ -279,7 +279,12 @@ if (nativeAnswer === null && nativeHook.enabled) {
       windowsHide: true,
       env: { ...process.env, PATH: process.env.PATH ?? "", WORKIT_PLUGIN_ROOT: root },
     });
-    if (!run.error && !run.signal && run.status === 0) {
+    const spawnErr =
+      run.error &&
+      !(run.error.code === "EPIPE" && !run.signal && (run.status === 0 || run.status === 4))
+        ? run.error
+        : null;
+    if (!spawnErr && !run.signal && run.status === 0) {
       const trimmed = (run.stdout ?? "").trim();
       let silentCompact = false;
       if (trimmed === "") {
@@ -300,11 +305,11 @@ if (nativeAnswer === null && nativeHook.enabled) {
           recordFailure("native_fallback", "workit-native returned invalid JSON on exit 0");
         }
       }
-    } else if (run.error || run.signal || run.status !== 4) {
+    } else if (spawnErr || run.signal || run.status !== 4) {
       recordFailure(
         "native_fallback",
-        run.error
-          ? `spawn error: ${run.error.message}`
+        spawnErr
+          ? `spawn error: ${spawnErr.message}`
           : run.signal
             ? `killed by signal ${run.signal}`
             : `unexpected exit ${run.status ?? "unknown"}`,
