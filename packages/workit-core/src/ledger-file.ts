@@ -483,7 +483,7 @@ export function readLedgerTail(
   const needles = [types, branch, heads, text].flatMap((value) =>
     value === undefined ? [] : [[value].flat().map((each) => JSON.stringify(each))],
   );
-  const prefixNeedle = typePrefix === undefined ? null : `"${typePrefix}`;
+  const prefixNeedle = typePrefix === undefined ? null : JSON.stringify(typePrefix).slice(0, -1);
   const prNeedle = pr === undefined ? null : String(pr);
   const possible = (line: string): boolean => {
     if (hasJsonEscape(line)) return true;
@@ -609,13 +609,23 @@ export function tailListAt(
     const branchNeedle = branch === undefined ? null : JSON.stringify(branch);
     const typeNeedle = type === undefined ? null : JSON.stringify(type);
     const prNeedle = pr === undefined ? null : String(pr);
-    const matched: StoredRow[] = [];
-    // Because we scan backwards from EOF, every row that could void or supersede
-    // a matched row is seen before the matched row itself.
+    type Positioned = { pos: number; row: StoredRow };
+    const matched: Positioned[] = [];
+    // Because we scan backwards from EOF, `pos` increases going older:
+    // row A is strictly later than row B iff A.pos < B.pos. Every row that could
+    // void or supersede a matched row is seen before the matched row itself.
     const voidRowsSeen: StoredRow[] = [];
-    const superseders: StoredRow[] = [];
+    const superseders: Positioned[] = [];
     let hidden = 0;
-    for (const { text } of linesOf(fd, stat.size, true)) {
+    let pos = 0;
+    const stream = linesOf(fd, stat.size, true);
+    // Manual `.next()` loop so `break` does not close the generator: if any
+    // returned row has an unresolved `supersedes` target, we resume seamlessly.
+    for (;;) {
+      const step = stream.next();
+      if (step.done) break;
+      const { text } = step.value;
+      const currentPos = pos++;
       const escaped = hasJsonEscape(text);
       const hasVoid = escaped || text.includes('"verdict.voided"');
       const hasSupersedes = escaped || text.includes('"supersedes"');
@@ -632,41 +642,78 @@ export function tailListAt(
       if (!parsed) continue;
       const row = normalize(parsed);
       if (row.type === "verdict.voided") voidRowsSeen.push(row);
-      if (row.supersedes) superseders.push(row);
+      if (row.supersedes) superseders.push({ pos: currentPos, row });
       if (!type && !isStepType(row.type)) hidden += 1;
       const hit =
         (branch === undefined || row.branch === branch) &&
         (pr === undefined || row.pr === pr) &&
         (type === undefined ? isStepType(row.type) : row.type === type);
       if (hit) {
-        matched.push(row);
+        matched.push({ pos: currentPos, row });
         if (matched.length === last) break;
       }
     }
     const ordered = matched.toReversed();
+    const earliestInMatched = new Map<string, Positioned>();
+    for (const entry of ordered)
+      if (!earliestInMatched.has(entry.row.id)) earliestInMatched.set(entry.row.id, entry);
+
+    // If any returned row (or a superseder targeting a returned row) names a
+    // `supersedes` target not found strictly earlier in `ordered`, continue
+    // scanning backwards with fast ID substring filtering so `supersedeIgnored`
+    // and duplicate-ID target resolution match `selectRows` exactly.
+    const needTargets = new Set<string>();
+    for (const entry of ordered) {
+      const targetId = entry.row.supersedes;
+      if (!targetId) continue;
+      const inMatched = earliestInMatched.get(targetId);
+      if (!inMatched || inMatched.pos <= entry.pos) needTargets.add(targetId);
+    }
+    const earlierTargets = new Map<string, Positioned>();
+    if (needTargets.size > 0) {
+      const targetNeedles = [...needTargets].map((id) => JSON.stringify(id));
+      for (const { text } of stream) {
+        const currentPos = pos++;
+        if (!hasJsonEscape(text) && !targetNeedles.some((needle) => text.includes(needle)))
+          continue;
+        const parsed = parseRow(text);
+        if (!parsed) continue;
+        const id = parsed.id as string;
+        if (!needTargets.has(id)) continue;
+        // Reverse scan: later iteration is older, so overwriting keeps the file's first occurrence.
+        earlierTargets.set(id, { pos: currentPos, row: normalize(parsed) });
+      }
+    }
+
     const scopes = new Map<string, BranchScope>();
     const scopeOf = (name: string): BranchScope => {
       let scope = scopes.get(name);
       if (!scope) scopes.set(name, (scope = branchScope(cwd, name)));
       return scope;
     };
-    const retiredIds = new Set<string>();
+    const retiredPos = new Set<number>();
+    const countedPos = new Set<number>();
     if (superseders.length && ordered.length) {
-      const byId = new Map(ordered.map((row) => [row.id, row]));
       for (const later of superseders) {
-        const target = later.supersedes ? byId.get(later.supersedes) : undefined;
+        const targetId = later.row.supersedes;
+        if (!targetId) continue;
+        const target = earlierTargets.get(targetId) ?? earliestInMatched.get(targetId);
+        // Must target a strictly earlier row (larger `pos`), never self or a later row.
+        if (!target || later.pos >= target.pos) continue;
         if (
-          target &&
-          supersedeAllowed(later, target, renameAwareBranch(scopeOf, later.branch)) === null
-        )
-          retiredIds.add(target.id);
+          supersedeAllowed(later.row, target.row, renameAwareBranch(scopeOf, later.row.branch)) ===
+          null
+        ) {
+          countedPos.add(later.pos);
+          if (!earlierTargets.has(targetId)) retiredPos.add(target.pos);
+        }
       }
     }
-    const rows: ReadRow[] = ordered.map((row) => ({
+    const rows: ReadRow[] = ordered.map(({ pos: rowPos, row }) => ({
       ...row,
       seq: 0,
-      superseded: retiredIds.has(row.id),
-      supersedeIgnored: false,
+      superseded: retiredPos.has(rowPos),
+      supersedeIgnored: Boolean(row.supersedes) && !countedPos.has(rowPos),
     }));
     const voids = rows.some((row) => row.type === "verdict")
       ? verdictVoids(
@@ -788,24 +835,60 @@ export function pruneLedgerChecksAt(
       const mode = stat.mode & 0o777;
       if (sizeBefore === 0) return { ok: true, value: emptyReport() };
 
-      // Pass 1: collect CLI-observed merges per branch and verdict citations.
-      // Non-merge, non-verdict lines (including all check rows) are skipped without JSON.parse.
+      // Pass 1: collect CLI-observed merges per branch, verdict citations,
+      // duplicate row IDs, and whether any unsigned row appears after the chain starts.
+      // Normal signed check rows avoid `JSON.parse` via quick field extraction.
+      const ID_NEEDLE = '"id":"';
+      const quickIdOf = (line: string): string | null => {
+        const at = line.indexOf(ID_NEEDLE);
+        if (at < 0) return null;
+        const from = at + ID_NEEDLE.length;
+        const end = line.indexOf('"', from);
+        return end > from ? line.slice(from, end) : null;
+      };
       const mergedAtByBranch = new Map<string, number[]>();
       const verdicts: { branch: string | null; at: number; ids: string[] }[] = [];
+      const seenPass1Ids = new Set<string>();
+      const duplicateIds = new Set<string>();
+      let pass1ChainStarted = false;
+      let hasNonCheckSignedBeforeUnsigned = false;
+      let hasUnsignedAfterChain = false;
       for (const { text } of linesOf(fd, sizeBefore)) {
         const escaped = hasJsonEscape(text);
         const quick = escaped ? null : quickTypeOf(text);
-        const relevant =
+        const quickId = escaped ? null : quickIdOf(text);
+        const quickSigned = !escaped && text.includes('"rowHash":"');
+        const needParse =
           escaped ||
           quick === null ||
+          quickId === null ||
+          (!quickSigned && (pass1ChainStarted || text.includes('"rowHash"'))) ||
           quick === "pr.merged" ||
           quick === "pr.merge.verified" ||
           quick === "verdict" ||
           (quick === "pr.status" && text.includes('"merged"')) ||
           (quick === "delivery.verified" && text.includes('"merged"'));
-        if (!relevant) continue;
+        if (!needParse) {
+          if (quickSigned) {
+            pass1ChainStarted = true;
+            if (!hasUnsignedAfterChain && quick !== "check") hasNonCheckSignedBeforeUnsigned = true;
+          }
+          if (seenPass1Ids.has(quickId)) duplicateIds.add(quickId);
+          else seenPass1Ids.add(quickId);
+          continue;
+        }
         const parsed = parseRow(text);
         if (!parsed) continue;
+        const id = parsed.id as string;
+        if (seenPass1Ids.has(id)) duplicateIds.add(id);
+        else seenPass1Ids.add(id);
+        if (typeof parsed.rowHash === "string") {
+          pass1ChainStarted = true;
+          if (!hasUnsignedAfterChain && parsed.type !== "check")
+            hasNonCheckSignedBeforeUnsigned = true;
+        } else if (pass1ChainStarted) {
+          hasUnsignedAfterChain = true;
+        }
         const atMs = Date.parse(parsed.at as string);
         if (isMergeRow(parsed)) {
           const branch = str(parsed.branch);
@@ -819,6 +902,9 @@ export function pruneLedgerChecksAt(
           if (ids.length) verdicts.push({ branch: str(parsed.branch), at: atMs, ids });
         }
       }
+      // Only anchor the first signed check when an unsigned row appears after
+      // the chain starts and no kept non-check signed row already precedes it.
+      const needSignedAnchor = hasUnsignedAfterChain && !hasNonCheckSignedBeforeUnsigned;
 
       const mergedLongAgo = (branch: string | null, atMs: number): boolean => {
         if (!branch || TRUNK_BRANCH.test(branch) || !Number.isFinite(atMs)) return false;
@@ -827,7 +913,9 @@ export function pruneLedgerChecksAt(
         return merges.some((mergedAt) => atMs <= mergedAt && now - mergedAt > retentionMs);
       };
 
-      const protectedIds = new Set<string>();
+      // Protect duplicate IDs so pruning an original check row never turns a
+      // later duplicate_id row into verified, and protect cited check IDs.
+      const protectedIds = new Set<string>(duplicateIds);
       for (const verdict of verdicts) {
         const recent = !Number.isFinite(verdict.at) || now - verdict.at <= retentionMs;
         if (recent || !mergedLongAgo(verdict.branch, verdict.at))
@@ -839,18 +927,19 @@ export function pruneLedgerChecksAt(
       const earlier = new Set<string | null>([null]);
       const seenIds = new Set<string>();
       let chainStarted = false;
+      let emittedSigned = false;
       const emittedHashes = new Set<string | null>([null]);
       let lastEmitted: string | null = null;
       const output: string[] = [];
       let pruned = 0;
       let kept = 0;
 
-      const processLine = (text: string, allowPrune: boolean): void => {
+      const processLine = (text: string, allowPrune: boolean, sink: string[] = output): void => {
         const originalHash = sha256(text);
         const parsed = parseRow(text);
         if (!parsed) {
           earlier.add(originalHash);
-          output.push(text);
+          sink.push(text);
           emittedHashes.add(originalHash);
           lastEmitted = text;
           return;
@@ -874,7 +963,10 @@ export function pruneLedgerChecksAt(
         earlier.add(originalHash);
         seenIds.add(id);
 
-        if (allowPrune && parsed.type === "check") {
+        // Keep at least one signed row before any unsigned post-chain row when
+        // no non-check signed row already precedes it, so `chainStarted` stays true.
+        const anchorsChain = signed && !emittedSigned && needSignedAnchor;
+        if (allowPrune && parsed.type === "check" && status !== "unverified" && !anchorsChain) {
           const atMs = Date.parse(parsed.at as string);
           const branch = str(parsed.branch);
           const head = str(parsed.head);
@@ -891,16 +983,17 @@ export function pruneLedgerChecksAt(
         }
 
         kept += 1;
+        if (signed) emittedSigned = true;
         if (status !== "verified") {
           // Legacy and unverified rows stay verbatim (never laundered).
-          output.push(text);
+          sink.push(text);
           emittedHashes.add(originalHash);
           lastEmitted = text;
           return;
         }
         const prevHash = str(parsed.prevHash);
         if (emittedHashes.has(prevHash)) {
-          output.push(text);
+          sink.push(text);
           emittedHashes.add(originalHash);
           lastEmitted = text;
           return;
@@ -912,7 +1005,7 @@ export function pruneLedgerChecksAt(
           ...body,
           rowHash: chainHash(nextPrev, JSON.stringify(body)),
         });
-        output.push(resealed);
+        sink.push(resealed);
         emittedHashes.add(sha256(resealed));
         lastEmitted = resealed;
       };
@@ -952,22 +1045,52 @@ export function pruneLedgerChecksAt(
       }
 
       // Carry forward any lock-free appends written between sizeBefore and now.
-      const latestSize = fs.fstatSync(fd).size;
-      if (latestSize > sizeBefore) {
-        const tailBuf = Buffer.allocUnsafe(latestSize - sizeBefore);
-        const got = fs.readSync(fd, tailBuf, 0, tailBuf.length, sizeBefore);
+      let drainedOffset = sizeBefore;
+      const drainFromOld = (sink: string[]): void => {
+        const latestSize = fs.fstatSync(fd!).size;
+        if (latestSize <= drainedOffset) return;
+        const tailBuf = Buffer.allocUnsafe(latestSize - drainedOffset);
+        const got = fs.readSync(fd!, tailBuf, 0, tailBuf.length, drainedOffset);
+        drainedOffset += got;
         for (const raw of tailBuf.subarray(0, got).toString("utf8").split("\n")) {
           const text = raw.trim();
-          if (text) processLine(text, false);
+          if (text) processLine(text, false, sink);
         }
-      }
+      };
+      drainFromOld(output);
 
-      fs.closeSync(fd);
-      fd = null;
+      // On Windows, renaming over an open handle fails (EBUSY/EPERM), so close
+      // before `writeFileAtomic`. On POSIX, keep `fd` open across `renameSync`
+      // so we can drain any lock-free write that landed on the old inode right
+      // before or during the rename while still holding `withLedgerLock`.
+      if (process.platform === "win32") {
+        fs.closeSync(fd);
+        fd = null;
+      }
 
       const content = output.length === 0 ? "" : `${output.join("\n")}\n`;
       const realFile = fs.realpathSync(file);
       writeFileAtomic(realFile, content, mode);
+      let bytesAfter = Buffer.byteLength(content, "utf8");
+
+      if (fd !== null) {
+        const lateLines: string[] = [];
+        drainFromOld(lateLines);
+        fs.closeSync(fd);
+        fd = null;
+        if (lateLines.length > 0) {
+          const appended = `${lateLines.join("\n")}\n`;
+          const newFd = fs.openSync(realFile, "a", mode);
+          try {
+            fs.writeSync(newFd, appended, null, "utf8");
+            fs.fsyncSync(newFd);
+          } finally {
+            fs.closeSync(newFd);
+          }
+          bytesAfter += Buffer.byteLength(appended, "utf8");
+        }
+      }
+
       indexes.delete(file);
       indexes.delete(realFile);
 
@@ -979,7 +1102,7 @@ export function pruneLedgerChecksAt(
           pruned,
           kept,
           bytesBefore: sizeBefore,
-          bytesAfter: Buffer.byteLength(content, "utf8"),
+          bytesAfter,
           retentionDays,
         },
       };

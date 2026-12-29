@@ -703,6 +703,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const captures = location.ok ? pruneCaptures(location.data.dir, { dryRun }) : null;
   const ledgerPrune = pruneLedgerChecks(io.cwd, { dryRun });
   const ledgerChecks = ledgerPrune.ok ? ledgerPrune.value : null;
+  const ledgerChecksError = ledgerPrune.ok ? undefined : ledgerPrune.error;
   const result = progressFor(io).runSync(
     "Collecting garbage",
     () => store.collectGarbage({ dryRun, pruneRecovery }),
@@ -719,7 +720,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const configBackups = sweepConfigBackups(stateDir(io.env), { dryRun });
   return emit(
     io,
-    ok({ ...result.data, logs, captures, ledgerChecks, markers, requestWords, configBackups }),
+    ok({
+      ...result.data,
+      logs,
+      captures,
+      ledgerChecks,
+      ...(ledgerChecksError ? { ledgerChecksError } : {}),
+      markers,
+      requestWords,
+      configBackups,
+    }),
     (data) => {
       const verb = data.dryRun ? "would" : "did";
       const { compacted, blobs, legacyRecovery } = data;
@@ -756,7 +766,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
           ? [
               `ledger checks: ${verb} prune ${data.ledgerChecks.pruned} merged >${data.ledgerChecks.retentionDays}d (${megabytes(data.ledgerChecks.bytesBefore)} → ${megabytes(data.ledgerChecks.bytesAfter)} MB), kept ${data.ledgerChecks.kept}`,
             ]
-          : []),
+          : data.ledgerChecksError
+            ? [`ledger checks: skipped (${data.ledgerChecksError})`]
+            : []),
       ];
     },
   );

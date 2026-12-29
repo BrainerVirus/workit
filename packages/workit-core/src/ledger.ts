@@ -764,12 +764,42 @@ const tighten = (fd: number): void => {
 /** The line to write, given the file's current last line (null: empty file). */
 export type LineBuilder = (previous: string | null) => LedgerResult<string>;
 
+/** Row id inside a serialized ledger line, or null. */
+const lineIdOf = (line: string): string | null => {
+  try {
+    const parsed = JSON.parse(line) as { id?: unknown };
+    return typeof parsed.id === "string" && parsed.id ? parsed.id : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether `file`'s tail already contains a row with `id` (e.g. drained during compaction). */
+const tailContainsId = (file: string, id: string): boolean => {
+  const needle = JSON.stringify(id);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    const span = Math.min(size, TAIL_BYTES);
+    if (span <= 0) return false;
+    const buffer = Buffer.alloc(span);
+    const got = fs.readSync(fd, buffer, 0, span, size - span);
+    return buffer.subarray(0, got).toString("utf8").includes(needle);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+};
+
 export function appendLine(
   file: string,
   build: LineBuilder,
   options: AppendOptions,
 ): LedgerResult<void> {
-  const write = (): LedgerResult<void> => {
+  const lockDir = `${file}.lock`;
+  const writeLocked = (): LedgerResult<void> => {
     // a+ = O_APPEND|O_RDWR: every write lands at the end, and we can still
     // peek at the tail to chain onto the last row.
     // 0600: rows name sessions, branches and verdict notes (audit N14).
@@ -793,19 +823,68 @@ export function appendLine(
       fs.closeSync(fd);
     }
   };
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (options.heldLock || (!options.forceLock && !onNetworkFs(path.dirname(file))))
-      return write();
-    const locked = withLedgerLock(file, write);
+  const runLocked = (onlyIfMissingId?: string | null): LedgerResult<void> => {
+    const locked = withLedgerLock(file, () => {
+      if (onlyIfMissingId && tailContainsId(file, onlyIfMissingId))
+        return { ok: true as const, value: undefined };
+      return writeLocked();
+    });
     return (
       locked ??
       err(
         "busy",
-        `ledger lock ${file}.lock is held`,
+        `ledger lock ${lockDir} is held`,
         "retry; remove the .lock directory if no workit process is running",
       )
     );
+  };
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (options.heldLock) return writeLocked();
+    if (options.forceLock || onNetworkFs(path.dirname(file)) || fs.existsSync(lockDir))
+      return runLocked();
+    const fd = fs.openSync(file, "a+", 0o600);
+    let writtenId: string | null = null;
+    let retryUnderLock = false;
+    let replacedAfterWrite = false;
+    try {
+      if (process.platform !== "win32") tighten(fd);
+      // If a compactor acquired the lock while we opened `file`, wait on the lock
+      // instead of writing to an inode about to be replaced.
+      if (fs.existsSync(lockDir)) {
+        retryUnderLock = true;
+      } else {
+        const line = build(lastLine(fd, fs.fstatSync(fd).size));
+        if (!line.ok) return line;
+        const bytes = Buffer.from(`\n${line.value}`);
+        const written = fs.writeSync(fd, bytes);
+        if (written !== bytes.length)
+          return err(
+            "unavailable",
+            `short write to ${file}: ${written} of ${bytes.length} bytes; the row is torn and will be skipped`,
+          );
+        if (process.platform !== "win32") {
+          // If compaction replaced `file` before or during our write, verify under
+          // the lock that our row landed in the new inode (re-appending if not).
+          const fdIno = fs.fstatSync(fd).ino;
+          let pathIno: number | null = null;
+          try {
+            pathIno = fs.statSync(file).ino;
+          } catch {
+            pathIno = null;
+          }
+          if (pathIno !== fdIno) {
+            writtenId = lineIdOf(line.value);
+            replacedAfterWrite = true;
+          }
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (retryUnderLock) return runLocked();
+    if (replacedAfterWrite) return runLocked(writtenId);
+    return { ok: true, value: undefined };
   } catch (error) {
     return err("unavailable", `cannot append to ${file}: ${(error as Error).message}`);
   }

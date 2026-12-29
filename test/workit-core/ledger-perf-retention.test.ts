@@ -1,12 +1,13 @@
 // #1442: reverse tail-reading (`readLedgerTail`, `tailListedRows`) and 30-day
 // post-merge retention for `check` rows (`pruneLedgerChecks`, `workit gc`).
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import {
+  appendObserved,
   checkVerdicts,
   ledgerPath,
   readLedger,
@@ -24,6 +25,7 @@ import {
 import {
   branchRecorded,
   checksAt,
+  listedRows,
   newestCheckOnTree,
   releaseRows,
   tailListedRows,
@@ -698,4 +700,390 @@ test("Given a missing or empty ledger file, When pruneLedgerChecksAt runs, Then 
   expect(okValue(pruneLedgerChecksAt(file))).toMatchObject({ pruned: 0, kept: 0, bytesBefore: 0 });
   fs.writeFileSync(file, "", { mode: 0o600 });
   expect(okValue(pruneLedgerChecksAt(file))).toMatchObject({ pruned: 0, kept: 0, bytesBefore: 0 });
+});
+
+// ---------------------------------------------------------------------------
+// Regression tests for review findings (blockers 1-2, major 3, minor 4)
+
+test("Given a >30d merged signed check followed by an unsigned row, and a replayed duplicate check id, When pruneLedgerChecks runs, Then neither unsigned nor duplicate_id is laundered", () => {
+  const { root, file } = makeRepo();
+  const now = Date.now();
+  let prev: string | null = null;
+  const lines: string[] = [];
+  const add = (id: string, row: Record<string, unknown>, atMs: number) => {
+    const { line } = sealed(
+      {
+        actor: { host: "opencode", session: "lead", agentId: null },
+        observer: "workit_cli",
+        ...row,
+      },
+      id,
+      new Date(atMs).toISOString(),
+      prev,
+    );
+    prev = line.trim();
+    lines.push(prev);
+    return prev;
+  };
+
+  // First signed row in the file is an old merged check; it starts the chain.
+  add(
+    "chk-first-signed",
+    { type: "check", branch: "feature/done", head: "a".repeat(40), name: "test", result: "passed" },
+    now - 50 * DAY,
+  );
+  // Hand-appended unsigned row right after the first signed row -> unverified: unsigned.
+  lines.push(
+    JSON.stringify({
+      v: 1,
+      id: "hand-unsigned",
+      at: new Date(now - 49 * DAY).toISOString(),
+      type: "decision",
+      what: "sneaky unsigned",
+      branch: "feature/done",
+    }),
+  );
+  // Second old merged check with a duplicate copy later -> second copy is unverified: duplicate_id.
+  const dupLine = add(
+    "chk-dup",
+    { type: "check", branch: "feature/done", head: "a".repeat(40), name: "lint", result: "passed" },
+    now - 48 * DAY,
+  );
+  lines.push(dupLine);
+  // Third old merged check with no anchor/dup obligations -> SHOULD be pruned.
+  add(
+    "chk-prunable",
+    {
+      type: "check",
+      branch: "feature/done",
+      head: "a".repeat(40),
+      name: "build",
+      result: "passed",
+    },
+    now - 47 * DAY,
+  );
+  add(
+    "merge-done",
+    { type: "pr.merged", branch: "feature/done", head: "a".repeat(40), pr: 50, base: "main" },
+    now - 40 * DAY,
+  );
+
+  fs.writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  settle(file);
+
+  const before = okValue(readLedger(root, { integrity: true }));
+  expect(before.integrity?.unverified.map((r) => ({ id: r.id, reason: r.reason }))).toEqual([
+    { id: "hand-unsigned", reason: "unsigned" },
+    { id: "chk-dup", reason: "duplicate_id" },
+  ]);
+
+  const result = okValue(pruneLedgerChecks(root, { dryRun: false, now }));
+  expect(result.pruned).toBe(1);
+
+  const after = okValue(readLedger(root, { integrity: true }));
+  const ids = after.rows.map((r) => r.id);
+  expect(ids).not.toContain("chk-prunable");
+  expect(ids).toContain("chk-first-signed");
+  expect(after.integrity?.legacy).toBe(0);
+  expect(after.integrity?.unverified.map((r) => ({ id: r.id, reason: r.reason }))).toEqual([
+    { id: "hand-unsigned", reason: "unsigned" },
+    { id: "chk-dup", reason: "duplicate_id" },
+  ]);
+});
+
+test("Given a concurrent write to the old inode during compaction rename and a stale-inode appendLine, When pruneLedgerChecks runs, Then no row is lost, no duplicate is written, and the hash chain stays intact", () => {
+  const { root, file } = makeRepo();
+  const now = Date.now();
+  let prev: string | null = null;
+  const lines: string[] = [];
+  const add = (id: string, row: Record<string, unknown>, atMs: number) => {
+    const { line } = sealed(
+      {
+        actor: { host: "opencode", session: "lead", agentId: null },
+        observer: "workit_cli",
+        ...row,
+      },
+      id,
+      new Date(atMs).toISOString(),
+      prev,
+    );
+    prev = line.trim();
+    lines.push(prev);
+  };
+  add(
+    "chk-old-1",
+    { type: "check", branch: "feature/old", head: "a".repeat(40), name: "test", result: "passed" },
+    now - 50 * DAY,
+  );
+  add(
+    "merge-old-1",
+    { type: "pr.merged", branch: "feature/old", head: "a".repeat(40), pr: 10, base: "main" },
+    now - 40 * DAY,
+  );
+  fs.writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  settle(file);
+
+  // Case 1 (POSIX): another writer opened the old inode before renameSync and
+  // wrote a row into it right as renameSync completed; pruneLedgerChecks drains it.
+  if (process.platform !== "win32") {
+    const racingFd = fs.openSync(file, "a+", 0o600);
+    const racingLine = sealed(
+      {
+        type: "decision",
+        actor: { host: "opencode", session: "lead", agentId: null },
+        observer: "workit_cli",
+        branch: "feature/active",
+        what: "raced with rename",
+        why: "concurrent hook",
+      },
+      "race-during-rename",
+      new Date(now).toISOString(),
+      prev,
+    ).line;
+    // Trigger the concurrent old-inode write right inside `writeFileAtomic` (after
+    // pre-write drain has run and while compaction is creating/renaming the temp file).
+    const origOpen = fs.openSync;
+    let raced = false;
+    const spy = spyOn(fs, "openSync").mockImplementation((...args: Parameters<typeof origOpen>) => {
+      const target = String(args[0]);
+      if (!raced && target.endsWith(".tmp")) {
+        raced = true;
+        fs.writeSync(racingFd, `\n${racingLine}`);
+      }
+      return origOpen(...args);
+    });
+    try {
+      const pruned = okValue(pruneLedgerChecks(root, { dryRun: false, now }));
+      expect(pruned.pruned).toBe(1);
+    } finally {
+      spy.mockRestore();
+      fs.closeSync(racingFd);
+    }
+    const after = okValue(readLedger(root, { integrity: true }));
+    expect(after.rows.filter((r) => r.id === "race-during-rename")).toHaveLength(1);
+    expect(after.integrity?.unverified).toEqual([]);
+  }
+
+  // Case 2: appendObserved runs while the ledger was swapped between openSync and writeSync;
+  // stale-inode detection recovers it under the lock without losing or duplicating it.
+  if (process.platform !== "win32") {
+    const realFile = fs.realpathSync(file);
+    const origWrite = fs.writeSync;
+    let swapped = false;
+    const spy = spyOn(fs, "writeSync").mockImplementation(((
+      ...args: Parameters<typeof origWrite>
+    ) => {
+      const res = origWrite(...args);
+      if (!swapped) {
+        swapped = true;
+        // Atomically replace `file` with a copy of its pre-write contents (new inode).
+        const pre = fs.readFileSync(realFile, "utf8").split("\n").slice(0, -2).join("\n") + "\n";
+        const tmp = `${realFile}.swap-test`;
+        fs.writeFileSync(tmp, pre, { mode: 0o600 });
+        fs.renameSync(tmp, realFile);
+      }
+      return res;
+    }) as typeof origWrite);
+    let appendedId = "";
+    try {
+      const written = okValue(
+        appendObserved(root, {
+          type: "decision",
+          actor: { host: "opencode", session: "lead", agentId: null },
+          branch: "feature/active",
+          what: "recovered after inode swap",
+          why: "concurrent compaction",
+        }),
+      );
+      appendedId = String(written.id);
+    } finally {
+      spy.mockRestore();
+    }
+    const after = okValue(readLedger(root, { integrity: true }));
+    expect(after.rows.filter((r) => r.id === appendedId)).toHaveLength(1);
+    expect(after.integrity?.unverified).toEqual([]);
+  }
+});
+
+test("Given a >64KB uncached ledger with valid, cross-window, self, backward, invalid-type, and missing-target supersedes, When tailListedRows runs, Then superseded and supersedeIgnored match listedRows exactly", () => {
+  const { root, file, head } = makeRepo();
+  const baseMs = Date.now() - 5 * DAY;
+  let prev: string | null = null;
+  const lines: string[] = [];
+  const add = (id: string, row: Record<string, unknown>, offsetMs: number) => {
+    const { line } = sealed(
+      {
+        actor: { host: "opencode", session: "lead", agentId: null },
+        observer: "workit_cli",
+        ...row,
+      },
+      id,
+      new Date(baseMs + offsetMs).toISOString(),
+      prev,
+    );
+    prev = line.trim();
+    lines.push(prev);
+  };
+
+  // Early decision before the >64KB padding (cross-window supersede target).
+  add(
+    "dec-early",
+    { type: "decision", branch: "feature/active", what: "early choice", why: "v1" },
+    1_000,
+  );
+  for (let i = 1; i <= 180; i += 1) {
+    add(
+      `pad-${i}`,
+      {
+        type: "check",
+        branch: "feature/old",
+        head: "1".repeat(40),
+        name: "test",
+        result: "passed",
+        summary: "x".repeat(500),
+      },
+      (i + 1) * 1_000,
+    );
+  }
+  const judge = { host: "opencode", session: "lead:verifier", agentId: "v1" };
+  // In-window valid supersede.
+  add(
+    "v-old",
+    {
+      type: "verdict",
+      actor: judge,
+      observer: "agent_asserted",
+      kind: "review",
+      result: "failed",
+      branch: "feature/active",
+      head,
+      base: "main",
+      how: "first",
+    },
+    200_000,
+  );
+  add(
+    "v-new",
+    {
+      type: "verdict",
+      actor: judge,
+      observer: "agent_asserted",
+      kind: "review",
+      result: "verified",
+      branch: "feature/active",
+      head,
+      base: "main",
+      how: "second",
+      supersedes: "v-old",
+    },
+    201_000,
+  );
+  // Self-supersede (must be ignored, must NOT mark itself superseded).
+  add(
+    "dec-self",
+    {
+      type: "decision",
+      branch: "feature/active",
+      what: "self",
+      why: "bug",
+      supersedes: "dec-self",
+    },
+    202_000,
+  );
+  // Backward supersede (targets a row that appears later -> must be ignored).
+  add(
+    "dec-back",
+    {
+      type: "decision",
+      branch: "feature/active",
+      what: "backward",
+      why: "bug",
+      supersedes: "dec-future",
+    },
+    203_000,
+  );
+  add(
+    "dec-future",
+    { type: "decision", branch: "feature/active", what: "later", why: "exists later" },
+    204_000,
+  );
+  // Invalid-type supersede (decision targeting a verdict -> must be ignored).
+  add(
+    "dec-wrong-type",
+    {
+      type: "decision",
+      branch: "feature/active",
+      what: "wrong type",
+      why: "bug",
+      supersedes: "v-new",
+    },
+    205_000,
+  );
+  // Missing-target supersede -> must be ignored.
+  add(
+    "dec-missing",
+    {
+      type: "decision",
+      branch: "feature/active",
+      what: "missing target",
+      why: "bug",
+      supersedes: "does-not-exist",
+    },
+    206_000,
+  );
+  // Cross-window valid supersede (targets dec-early before the 64 KB padding -> must NOT be ignored).
+  add(
+    "dec-cross",
+    {
+      type: "decision",
+      branch: "feature/active",
+      what: "replaces early",
+      why: "v2",
+      supersedes: "dec-early",
+    },
+    207_000,
+  );
+
+  fs.writeFileSync(file, `${lines.join("\n")}\n`, { mode: 0o600 });
+  settle(file);
+  expect(fs.statSync(file).size).toBeGreaterThan(64 * 1024);
+
+  // Invalidate index cache so tailListedRows takes the cold >64KB reverse path.
+  const cold = () => {
+    const at = new Date(fs.statSync(file).mtimeMs - 1_000);
+    fs.utimesSync(file, at, at);
+  };
+
+  cold();
+  const tail = okValue(tailListedRows(root, { last: 8 })).rows;
+  cold();
+  const full = okValue(listedRows(root, { last: 8 })).rows;
+
+  const shape = (rows: readonly ReadRow[]) =>
+    rows.map(({ id, superseded, supersedeIgnored }) => ({ id, superseded, supersedeIgnored }));
+  expect(shape(tail)).toEqual(shape(full));
+  expect(shape(tail)).toEqual([
+    { id: "v-old", superseded: true, supersedeIgnored: false },
+    { id: "v-new", superseded: false, supersedeIgnored: false },
+    { id: "dec-self", superseded: false, supersedeIgnored: true },
+    { id: "dec-back", superseded: false, supersedeIgnored: true },
+    { id: "dec-future", superseded: false, supersedeIgnored: false },
+    { id: "dec-wrong-type", superseded: false, supersedeIgnored: true },
+    { id: "dec-missing", superseded: false, supersedeIgnored: true },
+    { id: "dec-cross", superseded: false, supersedeIgnored: false },
+  ]);
+});
+
+test("Given an unreadable ledger path (non-regular file), When workit gc runs, Then gc succeeds and surfaces ledgerChecksError instead of silently returning null", async () => {
+  const { root, file } = makeRepo();
+  fs.mkdirSync(file, { recursive: true });
+
+  const jsonRun = await runCli(root, ["gc", "--json"]);
+  expect(jsonRun.code).toBe(0);
+  expect(jsonRun.json().data.ledgerChecks).toBeNull();
+  expect(jsonRun.json().data.ledgerChecksError).toContain("not a regular file");
+
+  const humanRun = await runCli(root, ["gc"]);
+  expect(humanRun.code).toBe(0);
+  expect(humanRun.stdout).toContain("ledger checks: skipped (");
 });
