@@ -428,6 +428,47 @@ Every `workit gc` form refuses an option it does not know (exit 2) and changes
 nothing, so a script written for another Workit version never runs the wrong
 cleanup.
 
+## Sweeping remote branches: `workit gc --remote`
+
+```bash
+workit gc --remote                             # dry run: list merged, unmoved remote branches
+workit gc --remote --apply                     # back up locally (14 days) and delete them
+workit gc --remote --include-others            # include merged branches authored by others
+workit gc --remote --remote-name upstream      # target a specific remote
+```
+
+`workit gc --remote` cleans up remote branches whose PR/MR was already merged
+(for example merged on the web or before merge cleanup ran), using the normal
+`push` grant rather than the `release` grant.
+
+Without `--apply` (or with `--dry-run`), it only lists eligible branches and
+deletes nothing. A remote branch is eligible only when **all** of the following
+hold:
+
+- it is a branch under `refs/heads/*` (tags are never listed or deleted);
+- it is not the default branch, a long-lived or policy-protected branch
+  (`main`, `master`, `develop`, `production`, `staging`, `release/*`,
+  `hotfix/*`, release track branches, or configured protected branches), or
+  marked protected by the forge;
+- no open PR/MR uses it as its base (`baseRefName`) or head branch, and no
+  ledger `--keep` decision holds it;
+- its merged PR/MR belongs to this repository (never a fork / cross-repository
+  PR);
+- its PR/MR author matches your authenticated forge login (pass
+  `--include-others` to include other authors);
+- its live remote tip SHA still equals the merged PR's head SHA (a branch with
+  new commits pushed after merge is never listed or deleted).
+
+Unmoved branches whose PR/MR was closed without merging are listed separately
+under `closed (not merged) — never deleted:` and are never deleted, even with
+`--apply`.
+
+With `--apply`, Workit first fetches any missing commit objects and writes a
+14-day local backup ref under `refs/workit/trash/` (`workit gc --restore <name>`
+recovers it), then atomically deletes each remote branch with
+`--force-with-lease=refs/heads/<branch>:<sha>` so a concurrent push aborts the
+delete safely. One `cleanup.removed` ledger row records everything deleted.
+
 ## Sweeping stored logs: `workit gc --store`
 
 `workit check` keeps each log in the clone's `store.db`

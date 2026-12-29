@@ -463,6 +463,8 @@ const GRANT_GATED: Record<string, ReadonlySet<string>> = {
 
 /** `<verb> <subcommand>` when it is grant-gated, else null. */
 const gatedVerb = (entry: VerbEntry, args: readonly string[]): string | null => {
+  if (entry.name === "gc" && args.includes("--remote") && args.includes("--apply"))
+    return "gc --remote";
   const word = firstWord(args);
   const sub = word === undefined ? undefined : findSubcommand(entry, word);
   const name = sub?.name ?? word;
