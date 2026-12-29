@@ -135,7 +135,7 @@
       ]
     },
     {
-      "name": "git am continue ignored",
+      "name": "git am continue commits",
       "dialect": "posix",
       "command": "git am --continue",
       "invocations": [
@@ -1350,6 +1350,258 @@
       "analysisError": true,
       "invocations": [],
       "actions": []
+    },
+    {
+      "name": "gh api REST branch protection with protection in branch name",
+      "dialect": "posix",
+      "command": "gh api -X PUT repos/o/r/branches/feat/protection-fix/protection",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PUT", "repos/o/r/branches/feat/protection-fix/protection"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": false,
+          "branch": true,
+          "setting": true,
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST branch rename with rename in branch name",
+      "dialect": "posix",
+      "command": "gh api -X POST repos/o/r/branches/feat/rename-api/rename -f new_name=other",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": [
+            "api",
+            "-X",
+            "POST",
+            "repos/o/r/branches/feat/rename-api/rename",
+            "-f",
+            "new_name=other"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": false,
+          "branch": true,
+          "repo": "o/r"
+        }
+      ]
+    },
+    {
+      "name": "glab api REST tag with repository in project path",
+      "dialect": "posix",
+      "command": "glab api -X POST https://gitlab.com/api/v4/projects/my/repository/proj/repository/tags -f tag_name=v1",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": [
+            "api",
+            "-X",
+            "POST",
+            "https://gitlab.com/api/v4/projects/my/repository/proj/repository/tags",
+            "-f",
+            "tag_name=v1"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "glab",
+          "tag": true,
+          "branch": false,
+          "repo": "my"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST git/refs with repos in repo name",
+      "dialect": "posix",
+      "command": "gh api -X PUT https://api.github.com/repos/my/repos/a/b/git/refs/heads/main",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": [
+            "api",
+            "-X",
+            "PUT",
+            "https://api.github.com/repos/my/repos/a/b/git/refs/heads/main"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": false,
+          "branch": true,
+          "ref": "refs/heads/main",
+          "repo": "my/repos"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST org rulesets with nested orgs segment",
+      "dialect": "posix",
+      "command": "gh api -X POST /orgs/a/orgs/b/rulesets",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "POST", "/orgs/a/orgs/b/rulesets"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": false,
+          "branch": true,
+          "setting": true
+        }
+      ]
+    },
+    {
+      "name": "glab api REST protected branches with nested projects segment",
+      "dialect": "posix",
+      "command": "glab api -X POST /projects/a/projects/b/protected_branches",
+      "invocations": [
+        {
+          "tool": "glab",
+          "dir": null,
+          "args": ["api", "-X", "POST", "/projects/a/projects/b/protected_branches"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "glab",
+          "tag": false,
+          "branch": true,
+          "setting": true,
+          "repo": "a"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST placeholder repos followed by concrete repos",
+      "dialect": "posix",
+      "command": "gh api -X PUT repos/{owner}/{repo}/repos/c/d/pulls/1/merge",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PUT", "repos/{owner}/{repo}/repos/c/d/pulls/1/merge"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "via": "api",
+          "repo": "c/d"
+        }
+      ]
+    },
+    {
+      "name": "gh api graphql stdin invalid leading zero number",
+      "dialect": "posix",
+      "command": "echo '{\"a\": 01}' | gh api graphql --input -",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "graphql", "--input", "-"],
+          "stdin": "{\"a\": 01}"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": true,
+          "branch": true,
+          "unread": true
+        }
+      ]
+    },
+    {
+      "name": "gh api graphql stdin invalid negative leading zero number",
+      "dialect": "posix",
+      "command": "echo '{\"a\": -01}' | gh api graphql --input -",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "graphql", "--input", "-"],
+          "stdin": "{\"a\": -01}"
+        }
+      ],
+      "actions": [
+        {
+          "kind": "ref-write",
+          "forge": "gh",
+          "tag": true,
+          "branch": true,
+          "unread": true
+        }
+      ]
+    },
+    {
+      "name": "rebind read with equals before plus-equals",
+      "dialect": "posix",
+      "command": "A=main; read A=foo+=bar; git push origin \"$A\"",
+      "invocations": [
+        {
+          "tool": "git",
+          "dir": null,
+          "args": ["push", "origin", "$A"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "push",
+          "targets": ["$A"],
+          "blindForce": false,
+          "remote": "origin"
+        }
+      ]
+    },
+    {
+      "name": "gh api REST triple slash after scheme collapses",
+      "dialect": "posix",
+      "command": "gh api -X PUT https:///api.github.com/repos/o/r/pulls/1/merge",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "PUT", "https:///api.github.com/repos/o/r/pulls/1/merge"]
+        }
+      ],
+      "actions": [
+        {
+          "kind": "merge",
+          "forge": "gh",
+          "via": "api",
+          "repo": "o/r"
+        }
+      ]
     }
   ]
 }

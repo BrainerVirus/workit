@@ -724,10 +724,10 @@ fn assigns(segment: &Segment, vars: &mut BTreeMap<String, String>) -> bool {
             .any(|w| REBINDS.contains(&w.as_str()) || is_plus_assign(w));
     if clears {
         for word in words {
-            let key = word
-                .split_once("+=")
-                .or_else(|| word.split_once('='))
-                .map_or(word.as_str(), |(k, _)| k);
+            let key = match word.split_once('=') {
+                Some((lhs, _)) => lhs.strip_suffix('+').unwrap_or(lhs),
+                None => word.as_str(),
+            };
             vars.remove(key);
         }
     }
@@ -1601,6 +1601,9 @@ fn route_of(endpoint: &str) -> String {
                 continue;
             }
             collapsed.push('/');
+            if prev_slash {
+                prev_colon = false;
+            }
             prev_slash = true;
             continue;
         }
@@ -1908,8 +1911,16 @@ impl<'a> JsonScanner<'a> {
             self.pos += 1;
         }
         let digits_start = self.pos;
-        while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+        if self.peek() == Some(b'0') {
             self.pos += 1;
+            if self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                self.pos = start;
+                return false;
+            }
+        } else {
+            while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                self.pos += 1;
+            }
         }
         if self.pos == digits_start {
             self.pos = start;
@@ -2118,49 +2129,63 @@ fn rest_ref(route: &str, fields: &[String], readable: bool) -> (Vec<String>, boo
     (refs, certain)
 }
 
-fn is_gh_repo_prefix(lower: &str) -> Option<&str> {
-    let candidates = [lower.strip_prefix('/').unwrap_or(lower), lower];
-    for s in candidates {
-        if let Some(after) = s.strip_prefix("repos/") {
-            let mut segs = after.splitn(3, '/');
-            let owner = segs.next().unwrap_or("");
-            let repo = segs.next().unwrap_or("");
-            let rest = segs.next().unwrap_or("");
-            if !owner.is_empty() && !repo.is_empty() {
-                return Some(rest);
-            }
+fn after_segment_ci<'a>(haystack: &'a str, segment: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let needle_len = segment.len() + 1;
+    let bytes = haystack.as_bytes();
+    let seg_bytes = segment.as_bytes();
+    let mut pos = 0usize;
+    while pos + needle_len <= bytes.len() {
+        let at_boundary = pos == 0 || bytes.get(pos - 1) == Some(&b'/');
+        if at_boundary
+            && bytes
+                .get(pos..pos + seg_bytes.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(seg_bytes))
+            && bytes.get(pos + seg_bytes.len()) == Some(&b'/')
+            && let Some(after) = haystack.get(pos + needle_len..)
+        {
+            out.push(after);
         }
-        if let Some(after) = s.strip_prefix("repositories/") {
-            let mut segs = after.splitn(2, '/');
-            let id = segs.next().unwrap_or("");
-            let rest = segs.next().unwrap_or("");
-            if !id.is_empty() {
-                return Some(rest);
+        pos += 1;
+    }
+    out
+}
+
+fn gh_repo_rests(lower: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for after in after_segment_ci(lower, "repos") {
+        let mut segs = after.splitn(3, '/');
+        let owner = segs.next().unwrap_or("");
+        let repo = segs.next().unwrap_or("");
+        let rest = segs.next().unwrap_or("");
+        if !owner.is_empty() && !repo.is_empty() {
+            out.push(rest);
+        }
+    }
+    for after in after_segment_ci(lower, "repositories") {
+        let mut segs = after.splitn(2, '/');
+        let id = segs.next().unwrap_or("");
+        let rest = segs.next().unwrap_or("");
+        if !id.is_empty() {
+            out.push(rest);
+        }
+    }
+    out
+}
+
+fn has_branch_subpath(rest: &str, suffix: &str) -> bool {
+    let Some(after_branches) = rest.strip_prefix("branches/") else {
+        return false;
+    };
+    for (pos, _) in after_branches.match_indices(suffix) {
+        if pos > 0 {
+            let tail = after_branches.get(pos + suffix.len()..).unwrap_or("");
+            if tail.is_empty() || tail.starts_with('/') {
+                return true;
             }
         }
     }
-    for marker in ["/repos/", "/repositories/"] {
-        if let Some(pos) = lower.find(marker) {
-            let after = lower.get(pos + marker.len()..).unwrap_or("");
-            if marker == "/repos/" {
-                let mut segs = after.splitn(3, '/');
-                let owner = segs.next().unwrap_or("");
-                let repo = segs.next().unwrap_or("");
-                let rest = segs.next().unwrap_or("");
-                if !owner.is_empty() && !repo.is_empty() {
-                    return Some(rest);
-                }
-            } else {
-                let mut segs = after.splitn(2, '/');
-                let id = segs.next().unwrap_or("");
-                let rest = segs.next().unwrap_or("");
-                if !id.is_empty() {
-                    return Some(rest);
-                }
-            }
-        }
-    }
-    None
+    false
 }
 
 fn rest_path_segment_eq_or_prefix(rest: &str, needle: &str) -> bool {
@@ -2208,22 +2233,12 @@ fn is_api_merge_route(forge: Forge, lower: &str) -> bool {
 fn is_api_setting_route(forge: Forge, lower: &str) -> bool {
     match forge {
         Forge::Gh => {
-            if let Some(rest) = is_gh_repo_prefix(lower) {
+            for rest in gh_repo_rests(lower) {
                 if rest_path_segment_eq_or_prefix(rest, "rulesets")
                     || rest_path_segment_eq_or_prefix(rest, "tags/protection")
+                    || has_branch_subpath(rest, "/protection")
                 {
                     return true;
-                }
-                if let Some(after_branches) = rest.strip_prefix("branches/")
-                    && let Some(pos) = after_branches.find("/protection")
-                    && pos > 0
-                {
-                    let tail = after_branches
-                        .get(pos + "/protection".len()..)
-                        .unwrap_or("");
-                    if tail.is_empty() || tail.starts_with('/') {
-                        return true;
-                    }
                 }
                 if let Some(after_envs) = rest.strip_prefix("environments/") {
                     let mut segs = after_envs.splitn(2, '/');
@@ -2236,15 +2251,7 @@ fn is_api_setting_route(forge: Forge, lower: &str) -> bool {
                     }
                 }
             }
-            for after in [
-                lower.strip_prefix("orgs/"),
-                lower
-                    .find("/orgs/")
-                    .and_then(|p| lower.get(p + "/orgs/".len()..)),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            for after in after_segment_ci(lower, "orgs") {
                 let mut segs = after.splitn(2, '/');
                 let org = segs.next().unwrap_or("");
                 let tail = segs.next().unwrap_or("");
@@ -2255,23 +2262,15 @@ fn is_api_setting_route(forge: Forge, lower: &str) -> bool {
             false
         }
         Forge::Glab => {
-            for prefix in ["projects/", "groups/"] {
-                for after in [
-                    lower.strip_prefix(prefix),
-                    lower
-                        .find(&format!("/{prefix}"))
-                        .and_then(|p| lower.get(p + prefix.len() + 1..)),
-                ]
-                .into_iter()
-                .flatten()
-                {
+            for prefix in ["projects", "groups"] {
+                for after in after_segment_ci(lower, prefix) {
                     let mut segs = after.splitn(2, '/');
                     let id = segs.next().unwrap_or("");
                     let tail = segs.next().unwrap_or("");
                     if !id.is_empty()
                         && (rest_path_segment_eq_or_prefix(tail, "protected_branches")
                             || rest_path_segment_eq_or_prefix(tail, "protected_tags")
-                            || (prefix == "projects/"
+                            || (prefix == "projects"
                                 && rest_path_segment_eq_or_prefix(tail, "push_rule")))
                     {
                         return true;
@@ -2286,56 +2285,42 @@ fn is_api_setting_route(forge: Forge, lower: &str) -> bool {
 fn is_api_repository_route(forge: Forge, lower: &str) -> bool {
     let trimmed = lower.trim_end_matches('/');
     match forge {
-        Forge::Gh => is_gh_repo_prefix(trimmed).is_some_and(str::is_empty),
-        Forge::Glab => {
-            let after = trimmed.strip_prefix("projects/").or_else(|| {
-                trimmed
-                    .find("/projects/")
-                    .and_then(|p| trimmed.get(p + "/projects/".len()..))
-            });
-            after.is_some_and(|id| !id.is_empty() && !id.contains('/'))
-        }
+        Forge::Gh => gh_repo_rests(trimmed).into_iter().any(str::is_empty),
+        Forge::Glab => after_segment_ci(trimmed, "projects")
+            .into_iter()
+            .any(|id| !id.is_empty() && !id.contains('/')),
     }
 }
 
 fn api_ref_shape(forge: Forge, lower: &str) -> Option<RefShape> {
     match forge {
         Forge::Gh => {
-            let rest = is_gh_repo_prefix(lower)?;
-            if rest_path_segment_eq_or_prefix(rest, "git/refs")
-                || rest_path_segment_eq_or_prefix(rest, "git/ref")
-            {
-                return Some(RefShape::Ref);
+            let rests = gh_repo_rests(lower);
+            for &rest in &rests {
+                if rest_path_segment_eq_or_prefix(rest, "git/refs")
+                    || rest_path_segment_eq_or_prefix(rest, "git/ref")
+                {
+                    return Some(RefShape::Ref);
+                }
             }
-            if rest_path_segment_eq_or_prefix(rest, "merge-upstream")
-                || rest_path_segment_eq_or_prefix(rest, "contents")
-            {
-                return Some(RefShape::Branch);
-            }
-            if let Some(after_branches) = rest.strip_prefix("branches/")
-                && let Some(pos) = after_branches.find("/rename")
-                && pos > 0
-            {
-                let tail = after_branches.get(pos + "/rename".len()..).unwrap_or("");
-                if tail.is_empty() || tail.starts_with('/') {
+            for &rest in &rests {
+                if rest_path_segment_eq_or_prefix(rest, "merge-upstream")
+                    || rest_path_segment_eq_or_prefix(rest, "contents")
+                    || has_branch_subpath(rest, "/rename")
+                {
                     return Some(RefShape::Branch);
                 }
             }
             None
         }
         Forge::Glab => {
-            for after in [
-                lower.strip_prefix("repository/"),
-                lower
-                    .find("/repository/")
-                    .and_then(|p| lower.get(p + "/repository/".len()..)),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            let afters = after_segment_ci(lower, "repository");
+            for &after in &afters {
                 if rest_path_segment_eq_or_prefix(after, "tags") {
                     return Some(RefShape::Tag);
                 }
+            }
+            for &after in &afters {
                 if rest_path_segment_eq_or_prefix(after, "branches")
                     || rest_path_segment_eq_or_prefix(after, "merged_branches")
                     || rest_path_segment_eq_or_prefix(after, "files")
@@ -2343,6 +2328,8 @@ fn api_ref_shape(forge: Forge, lower: &str) -> Option<RefShape> {
                 {
                     return Some(RefShape::Branch);
                 }
+            }
+            for &after in &afters {
                 let trimmed = after.trim_end_matches('/');
                 if trimmed == "commits" {
                     return Some(RefShape::Branch);
@@ -2362,18 +2349,10 @@ fn api_ref_shape(forge: Forge, lower: &str) -> Option<RefShape> {
 }
 
 fn extract_api_repo(forge: Forge, route: &str) -> Option<String> {
-    let lower = route.to_ascii_lowercase();
     let named: Option<&str> = match forge {
         Forge::Gh => {
-            let repos_slice = lower
-                .strip_prefix("repos/")
-                .map(|_| route.get("repos/".len()..).unwrap_or(""))
-                .or_else(|| {
-                    lower
-                        .find("/repos/")
-                        .and_then(|p| route.get(p + "/repos/".len()..))
-                });
-            if let Some(after) = repos_slice {
+            let mut found = None;
+            for after in after_segment_ci(route, "repos") {
                 let mut segs = after.split('/');
                 let owner = segs.next().unwrap_or("");
                 let repo = segs.next().unwrap_or("");
@@ -2383,38 +2362,25 @@ fn extract_api_repo(forge: Forge, route: &str) -> Option<String> {
                     && !repo.contains('{')
                 {
                     let len = owner.len() + 1 + repo.len();
-                    after.get(..len)
-                } else {
-                    None
+                    found = after.get(..len);
+                    break;
                 }
+            }
+            if found.is_some() {
+                found
             } else {
-                let has_repo_id = lower
-                    .strip_prefix("repositories/")
-                    .or_else(|| {
-                        lower
-                            .find("/repositories/")
-                            .and_then(|p| lower.get(p + "/repositories/".len()..))
-                    })
-                    .is_some_and(|after| {
-                        after.split('/').next().is_some_and(|seg| !seg.is_empty())
-                    });
+                let has_repo_id = after_segment_ci(route, "repositories")
+                    .into_iter()
+                    .any(|after| after.split('/').next().is_some_and(|seg| !seg.is_empty()));
                 if has_repo_id { Some("?") } else { None }
             }
         }
-        Forge::Glab => {
-            let proj_slice = lower
-                .strip_prefix("projects/")
-                .map(|_| route.get("projects/".len()..).unwrap_or(""))
-                .or_else(|| {
-                    lower
-                        .find("/projects/")
-                        .and_then(|p| route.get(p + "/projects/".len()..))
-                });
-            proj_slice.and_then(|after| {
+        Forge::Glab => after_segment_ci(route, "projects")
+            .into_iter()
+            .find_map(|after| {
                 let seg = after.split('/').next()?;
                 if seg.is_empty() { None } else { Some(seg) }
-            })
-        }
+            }),
     };
     let raw = named?;
     match percent_decode_utf8(raw) {
