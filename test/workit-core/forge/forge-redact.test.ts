@@ -120,6 +120,15 @@ describe("S10 redaction and verdicts", () => {
     ],
     ["sshpass -p", "sshpass -p hunter22 ssh host", "hunter22"],
     ["mysql -p", "mysql -u root -pSuperSecret db", "SuperSecret"],
+    ["twilio key", `${["S", "K"].join("")}${a(32, "a")}`, a(32, "a")],
+    ["linear api key", `${["lin", "api", ""].join("_")}${a(36, "k")}`, a(36, "k")],
+    ["atlassian token", `${["ATA", "TT"].join("")}3x${a(28, "m")}`, a(28, "m")],
+    ["telegram bot token", `7492816350:${["A", "A"].join("")}${a(35, "t")}`, a(35, "t")],
+    [
+      "telegram bot url",
+      `https://api.telegram.org/bot7492816350:${["A", "A"].join("")}${a(35, "u")}/getMe`,
+      a(35, "u"),
+    ],
   ];
   // Every documented GitLab token prefix (prefixes joined at runtime).
   // Every prefix in GitLab's token table (docs.gitlab.com/security/tokens/#token-prefixes).
@@ -173,6 +182,7 @@ describe("S10 redaction and verdicts", () => {
       "(fail) Given three processes each making 40 writes",
       "password reset email sent",
       "mysql -u root -p db",
+      "section_start:1700000000:prepare_executor_long_section_name_for_gitlab_ci_job",
     ])
       expect(redactText(keep)).toBe(keep);
   });

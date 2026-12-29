@@ -39,6 +39,17 @@ export const TOKEN_FORMS: readonly (readonly [kind: string, form: RegExp])[] = [
   ["a Google OAuth secret", /\bGOCSPX-[A-Za-z0-9_-]{20,}/gu],
   // Shopify: admin, custom app and private app tokens, shared secrets.
   ["a Shopify token", /\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}/gu],
+  // Twilio API key SID (`SK` + 32 hex chars).
+  ["a Twilio key", /\bSK[0-9a-fA-F]{32}\b/gu],
+  // Linear personal API key.
+  ["a Linear API key", /\blin_api_[A-Za-z0-9]{30,}/gu],
+  // Atlassian API token.
+  ["an Atlassian token", /\bATATT[A-Za-z0-9_=-]{20,}/gu],
+  // Telegram bot token (`<digits>:<35+ chars>`, optional `bot` URL prefix; secret group checked for stand-ins).
+  [
+    "a Telegram bot token",
+    /(?<![A-Za-z0-9_:-])(?:bot)?\d{7,12}:(?<value>[A-Za-z0-9_-]{35,})(?![A-Za-z0-9_-])/gu,
+  ],
   ["a JSON web token", /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu],
 ];
 const TOKEN_PATTERNS = TOKEN_FORMS.map(([, form]) => form);

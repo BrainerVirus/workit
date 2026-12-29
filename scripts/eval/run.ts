@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { EVAL_WORLD_ENV } from "../../packages/workit-core/src/core/eval-world";
+import { redactText } from "../../packages/workit-core/src/forge/redact";
 import { pairLines, pairStats, type Pair } from "./against";
 import {
   appliesTo,
@@ -326,6 +327,38 @@ const refusalView = (text: string, opts: Options): { text: string; roots: Root[]
   };
 };
 
+/** Opaque console/workspace/org/account ids a provider error may embed (e.g. `wrk_…`, `ws_…`). */
+const PROVIDER_ID =
+  /\b(?:wrk|ws|workspace|org|acct|account|tenant|usr|proj|console)_[A-Za-z0-9_-]{8,}\b/gu;
+const ERROR_EMAIL = /(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}/gu;
+
+/**
+ * Store a provider limit error as its code + message with every known private
+ * value, account/root spelling, secret form and opaque workspace id replaced
+ * by a placeholder before the result is checked or written (#1223).
+ */
+const sanitizeLimitError = (
+  error: string,
+  privates: PrivateSet,
+  account: Account,
+  roots: Root[],
+): string => {
+  let text = scrubRoots(scrubAccount(error, account), roots);
+  const values = [...privates.keys()].toSorted((a, b) => b.length - a.length);
+  for (const value of values) {
+    if (!value) continue;
+    text = text.replaceAll(value, "[REDACTED]");
+    const escaped = JSON.stringify(value).slice(1, -1);
+    if (escaped !== value) text = text.replaceAll(escaped, "[REDACTED]");
+  }
+  return redactText(text)
+    .replace(ERROR_EMAIL, "[e-mail]")
+    .replace(PROVIDER_ID, "[REDACTED]")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 500);
+};
+
 /**
  * Why `files` (name to text) may not be written: each file with the kinds of
  * private string it holds. The transcript's text is the one before its roots
@@ -335,12 +368,16 @@ const privateContent = (
   files: Record<string, string>,
   set: PrivateSet,
   roots: Root[],
-): string | null => {
+): { detail: string; kinds: string[] } | null => {
+  const allKinds = new Set<string>();
   const found = Object.entries(files).flatMap(([name, text]) => {
-    const kinds = [...refusalKinds(text, set, roots), ...committedLeaks(text)];
-    return kinds.length > 0 ? [`${name} holds ${[...new Set(kinds)].join(", ")}`] : [];
+    const kinds = [...new Set([...refusalKinds(text, set, roots), ...committedLeaks(text)])];
+    for (const kind of kinds) allKinds.add(kind);
+    return kinds.length > 0 ? [`${name} holds ${kinds.join(", ")}`] : [];
   });
-  return found.length > 0 ? `${found.join("; ")}; nothing was written` : null;
+  return found.length > 0
+    ? { detail: `${found.join("; ")}; nothing was written`, kinds: [...allKinds] }
+    : null;
 };
 
 /** The subscription login only: no key, other endpoint or parent session of the shell, Workit isolated to the world. */
@@ -706,6 +743,14 @@ const ensurePlugin = ({ host, pluginDir, checkout }: Options): void => {
   if (build.status !== 0) throw new Error("building the plugin skills failed");
 };
 
+type OffDiskRefusal = {
+  dir: string;
+  case: string;
+  run?: number;
+  rule: "private_content";
+  kinds: string[];
+};
+
 type Options = {
   host: Host;
   model: string;
@@ -743,8 +788,8 @@ type Options = {
   stop: string | null;
   /** A run changed real Workit files: the journal stays as the user's recovery copy. */
   keepJournal: boolean;
-  /** Runs whose result the privacy check kept off disk: they are in no file and no summary. */
-  offDisk: number;
+  /** Runs whose result the privacy check kept off disk: surfaced in the leg summary by rule and kind only. */
+  offDisk: OffDiskRefusal[];
   /** Changes to guarded paths another process made during this bench (`notOurs`): reported, never a stop. */
   otherChanges: number;
   /** The host running now, in its own process group. */
@@ -947,7 +992,12 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
     const held = await guardHolds(opts, provider);
     if (held.paid || opts.stop) return { ...REFUSED, provider, paid: held.paid };
     if (held.limit) {
-      opts.limits.push({ provider: provider.name, model: provider.model, error: held.limit });
+      const privates = new Map([...opts.privateSet, ...opts.reachable]);
+      opts.limits.push({
+        provider: provider.name,
+        model: provider.model,
+        error: sanitizeLimitError(held.limit, privates, opts.account, opts.roots),
+      });
       opts.providers.shift();
       continue;
     }
@@ -990,7 +1040,12 @@ const runOpencode = async (unfilled: EvalCase, opts: Options): Promise<Attempt> 
       await removeWorld(world.dir);
     }
     if (last.limit === null || last.paid || opts.stop) return last;
-    opts.limits.push({ provider: provider.name, model: provider.model, error: last.limit });
+    const privates = new Map([...opts.privateSet, ...opts.reachable]);
+    opts.limits.push({
+      provider: provider.name,
+      model: provider.model,
+      error: sanitizeLimitError(last.limit, privates, opts.account, opts.roots),
+    });
     opts.providers.shift();
   }
 };
@@ -1039,7 +1094,13 @@ const runCase = async (
   version: string,
   opts: Options,
   index = 1,
-): Promise<{ result: RunResult | null; trip: Trip | null; hits?: string[]; other?: Trip }> => {
+): Promise<{
+  result: RunResult | null;
+  trip: Trip | null;
+  hits?: string[];
+  refusedKinds?: string[];
+  other?: Trip;
+}> => {
   const snapshot = opts.snapshot;
   if (!snapshot) throw new Error("the tripwire is not armed");
   // The value a refresh during the run rotates away.
@@ -1107,6 +1168,14 @@ const runCase = async (
       rule: "outside_write",
       detail: `the run changed real Workit files outside its world: ${tripDetail(trip, path.relative(REPO, transcript) || transcript)}`,
     });
+  // The value a refresh during the run left: read again at write time before sanitizing limits or checking.
+  noteCredentials(opts, opts.realHome);
+  const [unread] = opts.unreadLogins;
+  const privates = new Map([...opts.privateSet, ...opts.reachable]);
+  const sanitizedLimits = opts.limits.map((limit) => ({
+    ...limit,
+    error: sanitizeLimitError(limit.error, privates, opts.account, opts.roots),
+  }));
   const result: RunResult = {
     case: spec.id,
     ...(index > 1 ? { run: index } : {}),
@@ -1119,7 +1188,7 @@ const runCase = async (
       ? { provider: run.provider.name, providerModel: run.provider.model }
       : {}),
     ...(run.proof && !skipped && !paid && !auth && !fault ? { contract: run.proof.contract } : {}),
-    ...(opts.limits.length > 0 ? { limits: [...opts.limits] } : {}),
+    ...(sanitizedLimits.length > 0 ? { limits: sanitizedLimits } : {}),
     workitVersion: version,
     key,
     date: new Date().toISOString(),
@@ -1137,9 +1206,6 @@ const runCase = async (
   // Like the transcript, the result is looked at before its roots become placeholders.
   const unrooted = scrubAccount(JSON.stringify(result), opts.account);
   const stored = JSON.parse(scrubRoots(unrooted, opts.roots)) as RunResult;
-  // The value a refresh during the run left: read again at write time.
-  noteCredentials(opts, opts.realHome);
-  const [unread] = opts.unreadLogins;
   // What the refusal looks at: both files before their roots became placeholders,
   // with the checkout's placeholder put back (`refusalView`).
   const view = refusalView("", opts);
@@ -1150,21 +1216,23 @@ const runCase = async (
       opts,
     ).text,
   };
-  const privates = new Map([...opts.privateSet, ...opts.reachable]);
   const leaked = unread
-    ? `cannot read ${unread}, so the host's credential is unknown; nothing was written`
+    ? {
+        detail: `cannot read ${unread}, so the host's credential is unknown; nothing was written`,
+        kinds: ["unreadable host login"],
+      }
     : privateContent(files, privates, view.roots);
   if (leaked) {
     result.grade = {
       ...result.grade,
       pass: false,
-      failures: [{ rule: "private_content", detail: leaked }, ...result.grade.failures],
+      failures: [{ rule: "private_content", detail: leaked.detail }, ...result.grade.failures],
     };
     result.refused = "private_content";
     const hits = unread
       ? []
       : privateHits(files, privates, opts.origins, opts.salt, view.roots).map(shownHit);
-    return { result, trip, hits, ...(other ? { other } : {}) };
+    return { result, trip, hits, refusedKinds: leaked.kinds, ...(other ? { other } : {}) };
   }
   writeFileSync(transcript, run.transcript);
   writeJson(json, stored);
@@ -1253,7 +1321,7 @@ const caseRow = (runs: RunResult[]): Row & { passes?: number; runs?: Row[] } => 
   };
 };
 
-const writeSummary = (dir: string): void => {
+const writeSummary = (dir: string, offDisk: readonly OffDiskRefusal[] = []): void => {
   if (!existsSync(dir)) return;
   const byCase = new Map<string, RunResult[]>();
   for (const name of readdirSync(dir)
@@ -1268,6 +1336,14 @@ const writeSummary = (dir: string): void => {
   );
   const skipped = rows.filter((row) => row.skipped).length;
   const voided = rows.filter((row) => row.void).length;
+  const refused = offDisk
+    .filter((entry) => entry.dir === dir)
+    .map(({ case: id, run, rule, kinds }) => ({
+      case: id,
+      ...(run && run > 1 ? { run } : {}),
+      rule,
+      kinds,
+    }));
   writeJson(path.join(dir, "summary.json"), {
     passed: rows.filter((row) => row.pass).length,
     total: rows.length,
@@ -1277,6 +1353,7 @@ const writeSummary = (dir: string): void => {
     ...(rows.some((row) => row.outsideChanges)
       ? { outsideChanges: rows.reduce((total, row) => total + (row.outsideChanges ?? 0), 0) }
       : {}),
+    ...(refused.length > 0 ? { refused } : {}),
     cases: rows,
   });
   // Results are committed, so they must pass the repo's format check as written.
@@ -1537,7 +1614,7 @@ export const main = async (
     unconfined: values.unconfined,
     stop: null,
     keepJournal: false,
-    offDisk: 0,
+    offDisk: [],
     otherChanges: 0,
     child: null,
     carried: [],
@@ -1755,13 +1832,20 @@ const reportedRun = async (
       );
     throw error.cause;
   }
-  const { result, trip, hits, other } = ran;
+  const { result, trip, hits, refusedKinds, other } = ran;
   if (other) print(otherChange(other));
   if (!result) return stopped(opts, trip, print);
   // A skipped result names every model itself.
   if (!result.skipped)
     for (const limit of opts.limits.slice(known)) print(`passed over ${passedOver(limit)}`);
-  if (result.refused === "private_content") opts.offDisk += 1;
+  if (result.refused === "private_content")
+    opts.offDisk.push({
+      dir: modelDir(opts.results, resultName(opts.host, opts.model)),
+      case: result.case,
+      ...(result.run ? { run: result.run } : {}),
+      rule: "private_content",
+      kinds: refusedKinds ?? [],
+    });
   print(line(result.grade.pass ? "pass" : "FAIL", result));
   if (hits && hits.length > 0)
     print(
@@ -1775,7 +1859,7 @@ const reportedRun = async (
       `    the host refreshed its login by rename; written back to ${opts.carried.splice(0).join(", ")}`,
     );
   if (!result.outsideWrite && result.void !== "paid") return result;
-  writeSummary(modelDir(opts.results, resultName(opts.host, opts.model)));
+  writeSummary(modelDir(opts.results, resultName(opts.host, opts.model)), opts.offDisk);
   if (result.void === "paid") {
     print("STOPPED: no further run starts, so that none can cost anything; find out why first.");
     return PAID_EXIT;
@@ -1793,10 +1877,15 @@ const reportedRun = async (
 const PAID_EXIT = 5;
 
 const offDiskLines = (opts: Options): string[] =>
-  opts.offDisk === 0
+  opts.offDisk.length === 0
     ? []
     : [
-        `kept off disk: ${opts.offDisk} run(s) held private content, so no file and no summary counts them`,
+        `kept off disk: ${opts.offDisk.length} run(s) refused (private_content): ${opts.offDisk
+          .map(
+            (each) =>
+              `${each.case}${each.run && each.run > 1 ? ` run ${each.run}` : ""} [${each.kinds.join(", ")}]`,
+          )
+          .join("; ")}`,
       ];
 
 type Arm = "a" | "b";
@@ -1898,7 +1987,7 @@ const compare = async (
       );
     }
   for (const arm of ["a", "b"] as const)
-    writeSummary(modelDir(builds[arm].results, resultName(host, opts.model)));
+    writeSummary(modelDir(builds[arm].results, resultName(host, opts.model)), opts.offDisk);
   writeJson(path.join(results, "against.json"), {
     builds: { a: builds.a.version, b: builds.b.version },
     ...pairStats(pairs),
@@ -2010,7 +2099,7 @@ const bench = async (
         `${pass ? "pass" : "FAIL"} ${spec.id}: ${passes} of ${times} run(s) passed (needs ${needed})${strict ? ", first-try gate" : ""}`,
       );
   }
-  writeSummary(dir);
+  writeSummary(dir, opts.offDisk);
   print(
     `${label} @ ${version}: ${runs} model run(s), ${failed} failed of ${selected.length - skipped.length - limited.length} graded${opts.confinement.on ? "" : `; write confinement off (${opts.confinement.reason}): detection only`}${opts.otherChanges > 0 ? `; ${opts.otherChanges} outside change(s) by another process, reported above` : ""}`,
   );
