@@ -6,7 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import type { RemoteBranchForge, RemoteBranchPr } from "@/packages/workit-core/src/core/cleanup";
 import { main as workit } from "@/packages/workit-cli/src/main";
+import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { gcDeps } from "@/packages/workit-cli/src/verbs/gc";
+import { replayRunner } from "@/test/shared/helpers/forge-replay";
 import { removeDir } from "@/test/shared/helpers/remove-dir";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
@@ -346,4 +348,100 @@ test("Given GIT_DIR set in environment (#545), When workit gc --remote --apply r
   const envelope = JSON.parse(res.stdout);
   expect(envelope.code).toBe("blocked");
   expect(envelope.error).toContain("GIT_DIR");
+});
+
+test("Given a fork checkout (origin=alice/app, upstream=acme/app), When remoteForge resolves origin vs --remote-name upstream (and a fork without upstream), Then queries target the remote's own repo", () => {
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-gcremote-fork-")));
+  roots.push(root);
+  execFileSync("git", ["init", "-q", "-b", "main", root], { timeout: 10_000 });
+  git(root, "remote", "add", "origin", "https://github.com/alice/app.git");
+  git(root, "remote", "add", "upstream", "https://github.com/acme/app.git");
+
+  const savedRunner = forgeDeps.runner;
+  const runner = replayRunner({
+    "GET repos/alice/app": JSON.stringify({
+      id: 101,
+      fork: true,
+      parent: { full_name: "acme/app" },
+    }),
+    "GET user": JSON.stringify({ login: "alice" }),
+    "graphql status": (call) =>
+      JSON.stringify({
+        data: {
+          repository: {
+            defaultBranchRef: { name: "main" },
+            pullRequests: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [],
+            },
+          },
+          _seenOwner: call.vars.owner,
+        },
+      }),
+    "GET repos/alice/app/branches?protected=true&per_page=100&page=1": JSON.stringify([
+      { name: "main", protected: true },
+    ]),
+    "GET repos/acme/app/branches?protected=true&per_page=100&page=1": JSON.stringify([
+      { name: "main", protected: true },
+    ]),
+  });
+  forgeDeps.runner = runner;
+  try {
+    const io = {
+      cwd: root,
+      json: true,
+      env: { ...process.env, WORKIT_SESSION_ID: "lead-fork" },
+      stdout: () => {},
+      stderr: () => {},
+    };
+
+    // 1. origin -> queries alice/app (NOT acme/app)!
+    const originConn = originalDeps.remoteForge(io);
+    expect(originConn.ok).toBe(true);
+    if (!originConn.ok) return;
+    expect(originConn.data.remote).toBe("origin");
+    const originState = originConn.data.forge.repoState();
+    expect(originState.ok).toBe(true);
+    expect(runner.calls.some((c) => c.endpoint === "graphql" && c.vars.owner === "alice")).toBe(
+      true,
+    );
+    expect(
+      runner.calls.some((c) => c.endpoint.startsWith("repos/alice/app/branches?protected=true")),
+    ).toBe(true);
+
+    // 2. --remote-name upstream -> queries acme/app!
+    const beforeLen = runner.calls.length;
+    const upstreamConn = originalDeps.remoteForge(io, "upstream");
+    expect(upstreamConn.ok).toBe(true);
+    if (!upstreamConn.ok) return;
+    expect(upstreamConn.data.remote).toBe("upstream");
+    const upstreamState = upstreamConn.data.forge.repoState();
+    expect(upstreamState.ok).toBe(true);
+    const upstreamCalls = runner.calls.slice(beforeLen);
+    expect(upstreamCalls.some((c) => c.endpoint === "graphql" && c.vars.owner === "acme")).toBe(
+      true,
+    );
+    expect(
+      upstreamCalls.some((c) => c.endpoint.startsWith("repos/acme/app/branches?protected=true")),
+    ).toBe(true);
+
+    // 3. Fork WITHOUT upstream remote (baseRemote falls back to origin): origin STILL targets alice/app!
+    git(root, "remote", "remove", "upstream");
+    const beforeNoUpstream = runner.calls.length;
+    const forkOnlyConn = originalDeps.remoteForge(io);
+    expect(forkOnlyConn.ok).toBe(true);
+    if (!forkOnlyConn.ok) return;
+    expect(forkOnlyConn.data.remote).toBe("origin");
+    const forkOnlyState = forkOnlyConn.data.forge.repoState();
+    expect(forkOnlyState.ok).toBe(true);
+    const forkOnlyCalls = runner.calls.slice(beforeNoUpstream);
+    expect(forkOnlyCalls.some((c) => c.endpoint === "graphql" && c.vars.owner === "alice")).toBe(
+      true,
+    );
+    expect(
+      forkOnlyCalls.some((c) => c.endpoint.startsWith("repos/alice/app/branches?protected=true")),
+    ).toBe(true);
+  } finally {
+    forgeDeps.runner = savedRunner;
+  }
 });

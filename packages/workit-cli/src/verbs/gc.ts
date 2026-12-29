@@ -249,8 +249,15 @@ export const gcDeps = {
     if (!identity.ok) return identity;
     resolved.data.limits.deadline = null;
     const raw = pushUrl(io.cwd, remote);
-    let targetRepo = resolved.data.forge.repo;
-    if (remote !== resolved.data.remote && remote !== resolved.data.baseRemote) {
+    // Always bind forge queries to the repository that `remote` actually points to:
+    // on a fork checkout, `origin` (`resolved.data.remote`) is `headRepo` (the fork)
+    // while `upstream` (`resolved.data.baseRemote`) is `forge.repo` (the parent).
+    // Checking `resolved.data.remote` first also handles forks with no `upstream` remote,
+    // where `baseRemote` falls back to `resolved.data.remote`.
+    let targetRepo: string;
+    if (remote === resolved.data.remote) targetRepo = resolved.data.headRepo;
+    else if (remote === resolved.data.baseRemote) targetRepo = resolved.data.forge.repo;
+    else {
       const derived = raw
         ? deriveForge(raw, {
             hosts: {
@@ -270,7 +277,7 @@ export const gcDeps = {
       targetRepo = derived.repo;
     }
     const local = raw ? parseRemoteUrl(raw)?.protocol === "file" : false;
-    const auth = local ? null : pushAuth(io, currentBranch(io.cwd) ?? "");
+    const auth = local ? null : pushAuth(io, currentBranch(io.cwd) ?? "", remote);
     return success({
       remote,
       forge: createRemoteBranchForge(resolved.data, identity.data.login, targetRepo),

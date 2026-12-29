@@ -628,3 +628,163 @@ test("Given GitHub and GitLab replay fixtures, When createRemoteBranchForge runs
     ]);
   }
 });
+
+test("Given a missing remote commit that cannot be fetched, When apply runs, Then no backup ref is written and the remote branch is NOT deleted", () => {
+  const env = setupFixture();
+  const otherClone = path.join(env.root, "unfetchable-other");
+  execFileSync("git", ["clone", "-q", env.bare, otherClone], { timeout: 10_000 });
+  git(otherClone, "config", "user.email", "alice@acme.test");
+  git(otherClone, "config", "user.name", "alice");
+  git(otherClone, "config", "commit.gpgsign", "false");
+  git(otherClone, "switch", "-q", "-c", "feature/unfetchable");
+  const originalSha = commit(otherClone, "u1.txt", "first\n");
+  git(otherClone, "push", "-q", "origin", "refs/heads/feature/unfetchable");
+  expect(() => git(env.work, "cat-file", "-e", `${originalSha}^{commit}`)).toThrow();
+
+  let replacedSha = "";
+  const forge: RemoteBranchForge = {
+    repoState: env.forge.repoState,
+    listPrs: (names) => {
+      // Replace the remote branch tip with an unrelated commit before fetch runs so
+      // `git fetch origin refs/heads/feature/unfetchable` does NOT retrieve `originalSha`.
+      git(otherClone, "reset", "--hard", "origin/main");
+      replacedSha = commit(otherClone, "u2.txt", "replaced\n");
+      git(otherClone, "push", "-q", "--force", "origin", "refs/heads/feature/unfetchable");
+      return {
+        ok: true,
+        data: new Map(
+          names.map((name) => [
+            name,
+            name === "feature/unfetchable"
+              ? [
+                  {
+                    number: 77,
+                    state: "merged" as const,
+                    base: "main",
+                    headSha: originalSha,
+                    author: "alice",
+                    sameRepo: true,
+                  },
+                ]
+              : [],
+          ]),
+        ),
+      };
+    },
+  };
+
+  const res = sweepRemoteBranches(env.work, { apply: true, actor, forge });
+  expect(res.ok).toBe(true);
+  if (!res.ok) return;
+  expect(res.data.deleted).toEqual([]);
+  expect(res.data.failed).toEqual([
+    {
+      name: "feature/unfetchable",
+      sha: originalSha,
+      reason: "could not fetch commit for 14-day local backup ref; remote branch kept",
+    },
+  ]);
+  expect(trashedBranches(env.work)).toEqual([]);
+  expect(git(env.bare, "rev-parse", "refs/heads/feature/unfetchable")).toBe(replacedSha);
+});
+
+test("Given a GitLab MR missing targetProjectId or sourceProjectId (even when sourceProjectId matches headProjectId), Then sameRepo fails closed as false", () => {
+  const sha = "b".repeat(40);
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-gcrm-gl-fc-")));
+  roots.push(root);
+  execFileSync("git", ["init", "-q", "-b", "main", root], { timeout: 10_000 });
+  git(root, "remote", "add", "origin", "https://gitlab.com/acme/app.git");
+
+  const runner = replayRunner({
+    "GET projects/acme%2Fapp": JSON.stringify({ id: 7 }),
+    "graphql status": JSON.stringify({
+      data: {
+        repo: {
+          b0: {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              {
+                number: "51",
+                state: "merged",
+                base: "main",
+                headSha: sha,
+                sourceProjectId: 7,
+                targetProjectId: null,
+                author: { username: "alice" },
+              },
+            ],
+          },
+          b1: {
+            pageInfo: { hasNextPage: false },
+            nodes: [
+              {
+                number: "52",
+                state: "merged",
+                base: "main",
+                headSha: sha,
+                sourceProjectId: null,
+                targetProjectId: 7,
+                author: { username: "alice" },
+              },
+            ],
+          },
+        },
+      },
+    }),
+  });
+
+  const resolved = resolveForge(root, { runner });
+  expect(resolved.ok).toBe(true);
+  if (!resolved.ok) return;
+  const remoteForge = createRemoteBranchForge(resolved.data, "alice");
+  const prs = remoteForge.listPrs(["feature/no-target-id", "feature/no-source-id"]);
+  expect(prs.ok).toBe(true);
+  if (!prs.ok) return;
+  expect(prs.data.get("feature/no-target-id")).toEqual([
+    { number: 51, state: "merged", base: "main", headSha: sha, author: "alice", sameRepo: false },
+  ]);
+  expect(prs.data.get("feature/no-source-id")).toEqual([
+    { number: 52, state: "merged", base: "main", headSha: sha, author: "alice", sameRepo: false },
+  ]);
+});
+
+test("Given incomplete GitHub GraphQL replies (missing pageInfo or nodes), Then repoState fails closed and listPrs omits malformed branch lists", () => {
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-gcrm-gh-partial-")));
+  roots.push(root);
+  execFileSync("git", ["init", "-q", "-b", "main", root], { timeout: 10_000 });
+  git(root, "remote", "add", "origin", "https://github.com/acme/app.git");
+
+  const runner = replayRunner({
+    "GET repos/acme/app": JSON.stringify({ id: 7, fork: false }),
+    "graphql status": JSON.stringify({
+      data: {
+        repository: {
+          defaultBranchRef: { name: "main" },
+          pullRequests: { nodes: [] }, // missing pageInfo!
+        },
+      },
+    }),
+    "graphql find": JSON.stringify({
+      data: {
+        repo: {
+          b0: { nodes: [] }, // missing pageInfo!
+          b1: { pageInfo: { hasNextPage: false } }, // missing nodes!
+        },
+      },
+    }),
+  });
+
+  const resolved = resolveForge(root, { runner });
+  expect(resolved.ok).toBe(true);
+  if (!resolved.ok) return;
+  const remoteForge = createRemoteBranchForge(resolved.data, "alice");
+  const state = remoteForge.repoState();
+  expect(state.ok).toBe(false);
+  if (!state.ok) expect(state.error).toContain("incomplete GraphQL response");
+
+  const prs = remoteForge.listPrs(["feature/bad-a", "feature/bad-b"]);
+  expect(prs.ok).toBe(true);
+  if (!prs.ok) return;
+  expect(prs.data.has("feature/bad-a")).toBe(false);
+  expect(prs.data.has("feature/bad-b")).toBe(false);
+});

@@ -246,9 +246,10 @@ export const pushIdentity = (io: Io, branch: string): ForgeResult<PushIdentity> 
   });
 
 /** Per-call HTTPS push credential resolved from workspace or source checkout (#1168). */
-export const pushAuth = (io: Io, branch: string): GitNetworkAuth | null =>
+export const pushAuth = (io: Io, branch: string, remote?: string | null): GitNetworkAuth | null =>
   resolvePushAuth(io.cwd, {
     branch,
+    ...(remote ? { remote } : {}),
     env: io.env,
     runner: forgeDeps.runner,
     now: forgeDeps.now,

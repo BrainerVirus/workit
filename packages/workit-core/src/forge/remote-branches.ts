@@ -114,12 +114,14 @@ function githubRepoState(
     if (defaultBranch === null && repo.defaultBranchRef?.name)
       defaultBranch = repo.defaultBranchRef.name;
     const prs = repo.pullRequests;
-    for (const node of prs?.nodes ?? []) {
+    if (!prs?.pageInfo || !Array.isArray(prs.nodes))
+      return failure("failed", `open pull requests of ${targetRepo}: incomplete GraphQL response`);
+    for (const node of prs.nodes) {
       if (node.baseRefName) openBaseBranches.add(node.baseRefName);
       if (node.headRefName && node.isCrossRepository === false)
         openHeadBranches.add(node.headRefName);
     }
-    if (!prs?.pageInfo?.hasNextPage) {
+    if (!prs.pageInfo.hasNextPage) {
       after = null;
       break;
     }
@@ -294,7 +296,7 @@ function listRemoteBranchPrs(
 
     for (const [index, head] of chunk.entries()) {
       const list = lists[`b${index}`];
-      if (!list) continue;
+      if (!list?.pageInfo || !Array.isArray(list.nodes)) continue;
       out.set(
         head,
         list.pageInfo.hasNextPage
@@ -305,10 +307,8 @@ function listRemoteBranchPrs(
                   ? node.isCrossRepository === false &&
                     node.headRepository?.nameWithOwner?.toLowerCase() === targetLower
                   : typeof node.sourceProjectId === "number" &&
-                      typeof node.targetProjectId === "number"
-                    ? node.sourceProjectId === node.targetProjectId
-                    : resolved.headProjectId !== null &&
-                      node.sourceProjectId === resolved.headProjectId;
+                    typeof node.targetProjectId === "number" &&
+                    node.sourceProjectId === node.targetProjectId;
               const author =
                 kind === "github" ? (node.author?.login ?? null) : (node.author?.username ?? null);
               return {

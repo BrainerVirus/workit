@@ -612,7 +612,11 @@ export function checkPushIdentity(
  */
 export function resolvePushAuth(
   cwd: string,
-  options: Omit<ResolveOptions, "deadline"> & { budgetMs?: number } = {},
+  options: Omit<ResolveOptions, "deadline"> & {
+    budgetMs?: number;
+    /** Resolve credentials for this specific remote instead of the current branch's push remote. */
+    remote?: string | null;
+  } = {},
 ): GitNetworkAuth | null {
   let workspace: ReturnType<typeof resolveRuntimeWorkspaceVcs>;
   try {
@@ -622,13 +626,26 @@ export function resolvePushAuth(
     return null;
   }
   if (identityDenial(cwd, workspace)) return null;
-  const pushed = pushForge(cwd, {
-    branch: options.branch,
-    hosts: configuredHosts(),
-    sshConfig: options.sshConfig,
-  });
-  if (!pushed.ok || !tokenSafeOrigin(pushed.url)) return null;
-  const derived = pushed.forge;
+  const hosts = configuredHosts();
+  let targetUrl: string;
+  let derived: DerivedForge;
+  if (options.remote) {
+    const raw = pushUrl(cwd, options.remote);
+    if (!raw || !tokenSafeOrigin(raw)) return null;
+    const parsed = deriveForge(raw, { hosts, sshConfig: options.sshConfig });
+    if (!parsed) return null;
+    targetUrl = raw;
+    derived = parsed;
+  } else {
+    const pushed = pushForge(cwd, {
+      branch: options.branch,
+      hosts,
+      sshConfig: options.sshConfig,
+    });
+    if (!pushed.ok || !tokenSafeOrigin(pushed.url)) return null;
+    targetUrl = pushed.url;
+    derived = pushed.forge;
+  }
   if (forgeConflict(derived, workspace?.vcs?.provider)) return null;
 
   const source = sourceCheckoutOf(cwd);
@@ -647,7 +664,7 @@ export function resolvePushAuth(
   if (hasWorkspaceCred) {
     const credential = resolveCredential(workspace, derived, clamped, scope);
     if (credential.ok && credential.data.token)
-      return { token: credential.data.token, url: pushed.url, kind: derived.kind };
+      return { token: credential.data.token, url: targetUrl, kind: derived.kind };
     return null;
   }
 
@@ -661,7 +678,7 @@ export function resolvePushAuth(
     const value = issued.status === 0 ? issued.stdout.trim() : "";
     return { keep: Boolean(value), value: value || null };
   });
-  return token ? { token, url: pushed.url, kind: "github" } : null;
+  return token ? { token, url: targetUrl, kind: "github" } : null;
 }
 
 export type WorktreeIdentityMismatch = {
