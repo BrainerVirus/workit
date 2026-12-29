@@ -24,26 +24,32 @@ import {
   positiveInt,
   pushAuth,
   usage,
+  type FlagSpec,
 } from "./forge-common";
 
-export const LAND_USAGE =
+const LAND_USAGE =
   "workit pr land <n…> [--after <n|pr:dep>…] [--verdict-wait 30m] [--ci-timeout 30m] [--interval 30s] [--squash|--merge|--rebase | --method squash|merge|rebase] [--delete-branch | --keep-branch] [--base-red-ok --reason <why>] [--others-pr --reason <why>] [--allow-failing <check>… --reason <why>] [--dry-run] [--json]";
 
 const METHODS: ReadonlySet<string> = new Set<MergeMethod>(["squash", "merge", "rebase"]);
 const isMergeMethod = (value: string): value is MergeMethod => METHODS.has(value);
-const BOOLEANS = new Set([
-  "squash",
-  "merge",
-  "rebase",
-  "delete-branch",
-  "keep-branch",
-  "base-red-ok",
-  "others-pr",
-  "dry-run",
-]);
-const VALUES = new Set(["method", "verdict-wait", "ci-timeout", "interval", "reason"]);
-const LISTS = new Set(["allow-failing", "after"]);
-const ALL_FLAGS = [...BOOLEANS, ...VALUES, ...LISTS];
+const LAND_FLAGS: FlagSpec = {
+  squash: "boolean",
+  merge: "boolean",
+  rebase: "boolean",
+  "delete-branch": "boolean",
+  "keep-branch": "boolean",
+  "base-red-ok": "boolean",
+  "others-pr": "boolean",
+  "dry-run": "boolean",
+  method: "value",
+  "verdict-wait": "value",
+  "ci-timeout": "value",
+  interval: "value",
+  reason: "value",
+  "allow-failing": "list",
+  after: "list",
+};
+const ALL_FLAGS = Object.keys(LAND_FLAGS);
 
 const short = (sha: string | null | undefined): string => (sha ? sha.slice(0, 12) : "?");
 
@@ -126,12 +132,13 @@ export function parseLandArgs(argv: readonly string[]): ParsedLandArgs | string 
     }
     const eq = arg.indexOf("=");
     const name = arg.slice(2, eq < 0 ? undefined : eq);
-    if (BOOLEANS.has(name)) {
+    const kind = Object.hasOwn(LAND_FLAGS, name) ? LAND_FLAGS[name] : undefined;
+    if (kind === "boolean") {
       if (eq >= 0) return `--${name} takes no value`;
       booleans.add(name);
       continue;
     }
-    if (!VALUES.has(name) && !LISTS.has(name)) {
+    if (!kind) {
       const near = closest(name, ALL_FLAGS);
       return `unknown option --${name}${near ? `; did you mean --${near}?` : ""}`;
     }
@@ -153,7 +160,7 @@ export function parseLandArgs(argv: readonly string[]): ParsedLandArgs | string 
         if (typeof deps === "string") return deps;
         afterRules.push({ kind: "positional", attachTo: lastPr, deps });
       }
-    } else if (LISTS.has(name)) {
+    } else if (kind === "list") {
       (lists[name] ??= []).push(value);
     } else {
       values[name] = value;

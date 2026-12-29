@@ -67,7 +67,7 @@ const PARSERS: Record<string, string[]> = {
   models: ["verbs/models.ts"],
   sessions: ["verbs/sessions.ts"],
   stats: ["verbs/stats.ts"],
-  pr: ["verbs/pr.ts", "../../workit-core/src/forge/pr-args.ts"],
+  pr: ["verbs/pr.ts", "verbs/pr-land.ts", "../../workit-core/src/forge/pr-args.ts"],
   issue: ["verbs/issue.ts"],
   ci: ["verbs/ci.ts"],
   git: ["verbs/git.ts", "verbs/git-merge.ts"],
