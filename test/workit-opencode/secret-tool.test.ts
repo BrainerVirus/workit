@@ -232,6 +232,15 @@ test("Given a declined command, Then it is not asked again until the person writ
   expect(questions()).toBe(3);
 });
 
+test("Given a person who writes while the question waits, and then declines, Then the no counts", async () => {
+  const { ask, secret } = await server(async (event, rpc) => {
+    if (event.type === "asked") secret.typed("ses_a");
+    await types()(event, rpc);
+  });
+  expect(await ask("cat -")).toStartWith("The user declined; ");
+  expect(await ask("cat -")).toStartWith("The user declined this command before");
+});
+
 test("Given three questions since the person wrote, Then a session and its helpers ask no more; another session does", async () => {
   const { ask, secret } = await server(types(VALUE));
   const helper = { parentID: "ses_a", lead: "ses_a" };

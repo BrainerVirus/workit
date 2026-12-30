@@ -102,7 +102,7 @@ const unit = (code: number): string => String.raw`\u${code.toString(16).padStart
 const typed = (char: string): string => {
   const units = Array.from({ length: char.length }, (_, at) => char.charCodeAt(at));
   const percent = Buffer.from(char).toString("hex").replace(/../gu, "%$&");
-  const json = units.map((code) => String.raw`\\+${unit(code).slice(1)}`);
+  const json = units.map((code) => String.raw`\\{1,4}${unit(code).slice(1)}`);
   const forms = [String.raw`\\{0,3}` + units.map(unit).join(""), percent, json.join("")];
   return `(?:${[...forms, ...(char === " " ? [String.raw`\+`] : [])].join("|")})`;
 };

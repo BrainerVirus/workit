@@ -146,6 +146,11 @@ export const createSecret = async (ctx: Context) => {
       .catch(() => {});
     return !marks.delete(mark);
   };
+  const turnOf = (lead: string) => {
+    const turn = turns.get(lead) ?? { asked: 0, declined: new Set<string>() };
+    turns.set(lead, turn);
+    return turn;
+  };
   /** Why the person is not asked now, or null. */
   const barred = (lead: string, command: string): Refused | null => {
     if (readAway()) return "away";
@@ -165,11 +170,10 @@ export const createSecret = async (ctx: Context) => {
       // Again: it may have waited long for the one before it.
       const bar = barred(lead, question.command) ?? ((await isOurs()) ? null : "taken");
       if (bar) return { kind: bar };
-      const turn = turns.get(lead) ?? { asked: 0, declined: new Set() };
-      turns.set(lead, turn);
-      turn.asked += 1;
+      turnOf(lead).asked += 1;
       const answer = await ask(question, sessions, signal);
-      if (answer.kind === "declined") turn.declined.add(question.command);
+      // Looked up again: they may have written while it waited, and the no came after that.
+      if (answer.kind === "declined") turnOf(lead).declined.add(question.command);
       return answer;
     });
     last = next.catch(() => {});

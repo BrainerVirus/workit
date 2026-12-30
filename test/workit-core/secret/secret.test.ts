@@ -269,6 +269,15 @@ describe("the mask", () => {
     expect(mask(`x ${Buffer.from(`u:${long}`).toString("base64")} y`, long)).not.toContain("QjMr");
   });
 
+  // With a form that looks through the rest at every place, the first one takes a minute.
+  test.each(["\\", "P\n", "\u001B[", "%50"])(
+    "is through with all the output that is kept, made of %j",
+    (text) => {
+      const output = text.repeat((256 * 1024) / text.length);
+      expect(mask(output, RAW)).toBe(`[…]${output.slice(-8_000)}`);
+    },
+  );
+
   test.each(["12345", " 12345 "])("Given the short value %p, Then nothing is shown", (value) => {
     const shown = mask("the pin 12345 is wrong", value);
     expect(shown).not.toContain("pin");
