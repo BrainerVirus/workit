@@ -1,9 +1,4 @@
 // Open items as one list of short lines, each with the words in which it differs.
-import { askKey } from "./needs-reader";
-
-/** Whether two asks have the same words. Other words are another question. */
-export const sameQuestion = (before: string, now: string): boolean =>
-  askKey(before) === askKey(now);
 
 /** Words without which two questions still differ: "which port" and "what port" do not. */
 const SMALL = new Set(
