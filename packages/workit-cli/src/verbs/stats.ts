@@ -9,7 +9,12 @@
 import { openIndexDb } from "@workit-dev/core/src/store/index-db/schema";
 import { listSessions, syncIndex } from "@workit-dev/core/src/store/index-db/sync";
 import { eventStats, recordedHandoffs, type EventStats } from "@workit-dev/core/src/stats/events";
-import { computeStats, type Stats, type StatsWindow } from "@workit-dev/core/src/stats/stats";
+import {
+  computeStats,
+  fitReviews,
+  type Stats,
+  type StatsWindow,
+} from "@workit-dev/core/src/stats/stats";
 import {
   computeAudit,
   computeAuditFromStatuses,
@@ -45,6 +50,8 @@ const USAGE =
   "workit stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--audit [--source ledger|statuses]] [--all] [--compare <old> <new>] | workit stats export [--preview] [--month <yyyy-mm>] | workit stats sync [--setup <dest> [--account <login>]] [--month <yyyy-mm>] [--yes]";
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 7;
+/** `--json` promises under 2,000 bytes; the rest is for what `emit` adds. */
+const JSON_BYTES = 1_950;
 /** Bound on reaching the forge for the merged-PR list. */
 const FORGE_BUDGET_MS = 30_000;
 /** Bound on reading commit statuses across all merged PRs in the window (5 min for busy 200+ PR weeks). */
@@ -376,17 +383,16 @@ const eventLines = (events: EventStats | null): string[] => {
   ];
 };
 
-/** One row per role, model and effort; none without a first review in the window. */
-const reviewLines = (reviews: Stats["firstReviews"]): string[] => {
-  if (!reviews.length) return ["first reviews passed: none in the window"];
+/** One line per role, model and effort. A blocked review judged nothing, so no share counts it. */
+const reviewLines = ({ rows, leftOut }: Stats["firstReviews"]): string[] => {
+  if (!rows.length) return ["first reviews passed: none in the window"];
   const cells = [
-    ["role", "model", "effort", "passed"],
-    ...reviews.map((row) => [
-      row.role,
-      row.model,
-      row.effort,
-      `${row.passed}/${row.total}${row.passRate === null ? "" : ` (${percent(row.passRate)})`}`,
-    ]),
+    ["role", "model", "effort", "passed", "blocked"],
+    ...rows.map(({ role, model, effort, passed, failed, blocked }) => {
+      const judged = passed + failed;
+      const share = judged ? ` (${percent(passed / judged)})` : "";
+      return [role, model, effort, `${passed}/${judged}${share}`, String(blocked)];
+    }),
   ];
   const widths = cells[0].map((_, at) => Math.max(...cells.map((row) => row[at].length)));
   return [
@@ -394,6 +400,7 @@ const reviewLines = (reviews: Stats["firstReviews"]): string[] => {
     ...cells.map((row) =>
       `  ${row.map((cell, at) => cell.padEnd(widths[at])).join("  ")}`.trimEnd(),
     ),
+    ...(leftOut ? [`  ${leftOut} more with fewer reviews left out`] : []),
   ];
 };
 
@@ -668,11 +675,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const recorded = recordedHandoffs(io.env, window);
     const stats = computeStats(listSessions(store), window, recorded);
     const workit = eventStats(io.env, window);
-    const envelope = {
-      ...ok({ ...stats, workit, elapsedMs: Date.now() - started }),
+    const envelope = (data: Stats) => ({
+      ...ok({ ...data, workit, elapsedMs: Date.now() - started }),
       ...(warnings.length ? { warnings } : {}),
-    };
-    return emit(io, envelope, human);
+    });
+    const small = (data: Stats) => Buffer.byteLength(JSON.stringify(envelope(data))) < JSON_BYTES;
+    return emit(io, envelope(io.json ? fitReviews(stats, small) : stats), human);
   } finally {
     store.close();
   }

@@ -259,7 +259,6 @@ const OPTIONS = {
   evidence: { type: "string", multiple: true },
   capture: { type: "string", multiple: true },
   tier: { type: "string" },
-  model: { type: "string" },
   escalate: { type: "boolean" },
   self: { type: "boolean" },
   set: { type: "string" },
@@ -1270,8 +1269,6 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         evidenceRefs: await evidenceRows(io, values.evidence),
         ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(verdictTier !== undefined ? { tier: verdictTier } : {}),
-        ...(values.model !== undefined ? { model: values.model } : {}),
-        // What the host says of the judge wins over what it says of itself.
         ...sessionRanOn(io.env, actor, io.agentFrom),
         ...(values.escalate === true ? { escalate: true } : {}),
         ...(ci ? { headCi: ci.state } : {}),

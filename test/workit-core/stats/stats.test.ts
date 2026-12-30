@@ -474,12 +474,19 @@ test("Given builders and judges with and without a model on their rows, When sta
   writeFileSync(ledger, `${lines.join("\n")}\n`);
   const stats = computeStats([session({ cwd: repo })], { sinceMs: SINCE, untilMs: UNTIL });
   expect(
-    stats.firstReviews.map((one) => [one.role, one.model, one.effort, one.passed, one.total]),
+    stats.firstReviews.rows.map((one) => [
+      one.role,
+      one.model,
+      one.effort,
+      one.passed,
+      one.failed,
+      one.blocked,
+    ]),
   ).toEqual([
-    ["implementer", "a/small", "low", 1, 2],
-    ["implementer", "a/big", "high", 1, 1],
-    ["implementer", "unknown", "unknown", 0, 1],
-    ["reviewer", "a/big", "medium", 2, 3],
-    ["unknown", "unknown", "unknown", 0, 1],
+    ["implementer", "a/small", "low", 1, 1, 0],
+    ["implementer", "a/big", "high", 1, 0, 0],
+    ["implementer", "unknown", "unknown", 0, 0, 1],
+    ["reviewer", "a/big", "medium", 2, 1, 0],
+    ["unknown", "unknown", "unknown", 0, 0, 1],
   ]);
 });

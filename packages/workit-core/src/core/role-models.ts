@@ -450,7 +450,12 @@ export type SpawnModelChoice = {
 
 /** The Claude Code Agent tool's `model` and `effort` enums (claude 2.1.309); anything else fails its schema. */
 const CLAUDE_ALIASES = new Set(["sonnet", "opus", "haiku", "fable"]);
-export const CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const CLAUDE_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+/** An effort as the Agent tool takes it; null for one it would refuse, which is left out. */
+const claudeEffort = (effort: string | null | undefined): string | null => {
+  const level = effort?.toLowerCase() ?? "";
+  return CLAUDE_EFFORTS.has(level) ? level : null;
+};
 /** A full Claude model id (`claude-sonnet-5-5`, `anthropic/claude-opus-5`, `us.anthropic.claude-haiku-…`). */
 const FULL_CLAUDE_ID =
   /^(?:[\w.-]+[./])?claude-(?:\d[\d.-]*-)?(sonnet|opus|haiku|fable)(?:[-.@[]|$)/u;
@@ -562,7 +567,8 @@ export const chooseSpawnModel = (
   const label = roleLabel(selector);
   const configured = resolved.source !== "built-in";
   const model = accept(resolved.model);
-  const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
+  const wanted = host === "claude_code" ? claudeEffort(resolved.effort) : resolved.effort;
+  const effort = name(given.effort) ? null : wanted;
   const limits = fallbackText(resolved, whenUsedUp(cwd, dir));
   const fallback =
     limits && !quiet && limitUnsaid(`${session ?? ""}\n${cwd}`, label, resolved) ? limits : null;
@@ -602,11 +608,7 @@ export const claudeSpawnArgs = (
     quiet: true,
   });
   if (!choice.model) return null;
-  const effort = choice.effort?.toLowerCase() ?? null;
-  return {
-    model: choice.model,
-    effort: effort && CLAUDE_EFFORTS.has(effort) ? effort : null,
-  };
+  return { model: choice.model, effort: choice.effort };
 };
 
 /** Claude Code's spawn for each role. */
@@ -632,7 +634,7 @@ export const claudeSpawnTable = (cwd: string, dir?: string): string => {
   const rows = CLAUDE_SPAWNS.flatMap(({ label, selector }) => {
     const want = resolveRoleModel(cwd, selector, "claude_code", dir);
     const model = want && want.source !== "built-in" ? claudeAgentModel(want.model) : null;
-    const effort = want?.effort?.toLowerCase();
+    const effort = claudeEffort(want?.effort) ?? undefined;
     const file = label.startsWith("workit:") ? CLAUDE_AGENT_FILES[selector.role] : undefined;
     return model && (model !== file?.model || effort !== file.effort)
       ? [`${label} ${model}${effort ? `/${effort}` : ""}`]
@@ -678,13 +680,15 @@ export const uniformImplementerModel = (
 
 /**
  * Those of `hosts` where the implementer (every tier) and both judges run on
- * the lead's model: they have none of their own, or the one of `models.lead`.
+ * the lead's model, at whatever effort: they have none of their own, or the
+ * one of `models.lead`.
  */
 export const sharedModelHosts = (hosts: readonly string[], cwd: string, dir?: string): string[] =>
   hosts.filter((host) => {
-    const lead = resolveLeadModel(cwd, host, dir)?.model ?? null;
+    const plain = (one: { model: string } | null) => one?.model.split("#")[0] ?? null;
+    const lead = plain(resolveLeadModel(cwd, host, dir));
     const onLeads = (selector: RoleSelector): boolean => {
-      const own = resolveRoleModel(cwd, selector, host, dir)?.model ?? null;
+      const own = plain(resolveRoleModel(cwd, selector, host, dir));
       return own === null || own === lead;
     };
     return (

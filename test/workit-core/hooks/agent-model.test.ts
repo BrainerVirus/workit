@@ -3,6 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { claudeSpawnTable } from "@/packages/workit-core/src/core/role-models";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -290,4 +291,14 @@ test("G an unknown tier on a spawn that also asks for isolation, W it is denied,
   expect(out?.permissionDecision).toBe("deny");
   expect(out?.permissionDecisionReason).toContain("`TIER: standard`");
   expect(out?.permissionDecisionReason).toContain("Isolation goes");
+});
+
+test("G an effort that Claude Code does not have, W the role's model is set on a spawn, T the effort is neither passed nor named as set", () => {
+  withConfig({ roles: { verifier: { claude_code: { model: "haiku", effort: "ultra" } } } }, () => {
+    const decided = JSON.stringify(spawn("Agent", { subagent_type: "workit:verifier" }));
+    expect(decided).toContain("Workit set haiku on this spawn");
+    expect(decided).not.toContain("ultra");
+    expect(claudeSpawnTable(process.cwd())).toContain("workit:verifier haiku");
+    expect(claudeSpawnTable(process.cwd())).not.toContain("ultra");
+  });
 });

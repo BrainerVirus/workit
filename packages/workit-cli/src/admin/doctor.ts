@@ -1760,15 +1760,8 @@ const OBSOLETE_CONFIG_KEYS: Partial<Record<ConfigSchemaFile, Record<string, stri
   "config.json": {
     timezone:
       'the setup wizard wrote it through Workit 2.1.2 and nothing reads it since 2.1.3; a work item\'s day comes from youtrack.json "timezone", else TZ',
-    requestsModels: "`requests` reads with the small model that Workit knows for the provider",
   },
 };
-
-/** Settings of workspaces.json that nothing reads any more, wherever they stand in it. */
-const OBSOLETE_WORKSPACE_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bmodels\.(?:enforce|allowLeadOverride)$/u, "a model named on a spawn always wins"],
-  [/\bfanout\.tierModels$/u, "models.roles.implementer.<tier> names a tier's model"],
-];
 
 /**
  * Each config file checked against its published JSON Schema (#614), naming
@@ -1789,12 +1782,8 @@ const checkConfigSchema = (res: Resolved): DoctorCheck => {
     if (!parsed) continue;
     const old = new Map<string, string[]>();
     for (const issue of configSchemaIssues(name, parsed)) {
-      const gone =
-        name === "workspaces.json" && issue.message.startsWith("unknown key")
-          ? OBSOLETE_WORKSPACE_KEYS.find(([key]) => key.test(issue.path))
-          : undefined;
-      if (gone) {
-        old.set(gone[1], [...(old.get(gone[1]) ?? []), issue.path]);
+      if (issue.ignored) {
+        old.set(issue.message, [...(old.get(issue.message) ?? []), issue.path]);
         continue;
       }
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];
@@ -1804,8 +1793,8 @@ const checkConfigSchema = (res: Resolved): DoctorCheck => {
       } else problems.push(`${file} ${issue.path}: ${issue.message}`);
     }
     if (old.size) {
-      const said = [...old].map(([why, paths]) => `${paths.join(", ")} (${why})`).join(", ");
-      problems.push(`${file}: no longer read, ignored: ${said}`);
+      const said = [...old].map(([why, paths]) => `${paths.join(", ")}: ${why}`).join(" ");
+      problems.push(`${file} ${said}`);
       obsolete.push(`delete ${[...old.values()].flat().join(", ")} from ${file}`);
     }
   }

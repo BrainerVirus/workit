@@ -212,6 +212,10 @@
                 "type": "string",
                 "pattern": "^\\s*(?:\\d+(?:\\.\\d+)?\\s*|(?:\\d+(?:\\.\\d+)?\\s*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\\s*)+)$",
                 "description": "How long the own install may run before its process tree is killed and the worktree is linked instead: a duration such as `90s` or `10m` (default `5m`). `--install-timeout` overrides it."
+              },
+              "tierModels": {
+                "deprecated": true,
+                "description": "No longer read, ignored: models.roles.implementer.<tier> names a tier's model."
               }
             },
             "additionalProperties": false
@@ -318,6 +322,14 @@
                   }
                 ],
                 "description": "How long a provider stays exhausted after a usage limit that names no reset time: a duration (5h, 1d 12h) or hours (default 5h)."
+              },
+              "enforce": {
+                "deprecated": true,
+                "description": "No longer read, ignored: a model named on a spawn always wins."
+              },
+              "allowLeadOverride": {
+                "deprecated": true,
+                "description": "No longer read, ignored: a model named on a spawn always wins."
               }
             },
             "additionalProperties": false
@@ -998,6 +1010,14 @@
             }
           ],
           "description": "How long a provider stays exhausted after a usage limit that names no reset time: a duration (5h, 1d 12h) or hours (default 5h)."
+        },
+        "enforce": {
+          "deprecated": true,
+          "description": "No longer read, ignored: a model named on a spawn always wins."
+        },
+        "allowLeadOverride": {
+          "deprecated": true,
+          "description": "No longer read, ignored: a model named on a spawn always wins."
         }
       },
       "additionalProperties": false

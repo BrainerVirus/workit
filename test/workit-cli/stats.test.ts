@@ -601,7 +601,7 @@ test("Given two branches with a builder's row and a first review, When `workit s
     { type: "helper.started", branch: "b", role: "implementer", model: "x/small", effort: "low" },
     { type: "verdict", branch: "a", result: "verified", self: false, ...judge },
     { type: "verdict", branch: "b", result: "failed", self: false, ...judge },
-    { type: "verdict", branch: "c", result: "verified", self: false },
+    { type: "verdict", branch: "c", result: "blocked", self: false },
   ];
   appendFileSync(
     path.join(clone, ".git", "workit", "ledger", "ledger.jsonl"),
@@ -614,11 +614,40 @@ test("Given two branches with a builder's row and a first review, When `workit s
   const human = await cli(root, env, ["stats", ...WINDOW]);
   const [, table] = human.stdout.split("first reviews passed, by who built and by who judged:\n");
   expect(table.split("\n").slice(0, 6)).toEqual([
-    "  role         model       effort   passed",
-    "  implementer  x/small     low      1/2 (50.0%)",
-    "  implementer  unknown     unknown  1/1 (100.0%)",
-    "  reviewer     openai/big  high     1/2 (50.0%)",
-    "  unknown      unknown     unknown  1/1 (100.0%)",
+    "  role         model       effort   passed       blocked",
+    "  implementer  x/small     low      1/2 (50.0%)  0",
+    "  implementer  unknown     unknown  0/0          1",
+    "  reviewer     openai/big  high     1/2 (50.0%)  0",
+    "  unknown      unknown     unknown  0/0          1",
     expect.anything(),
   ]);
+});
+
+test("Given first reviews on forty long model names, When `workit stats` runs, Then the table stops at ten groups and says how many are left out, and --json stays under 2,000 bytes with the groups that have the most reviews", async () => {
+  const { root, clone, env } = setup();
+  const rows = Array.from({ length: 41 }, (_, n) => {
+    // Forty models judge once; the first one twice.
+    const model = `some-provider/a-model-with-a-long-name-${n % 40}`;
+    const row = { at: "2026-11-04T10:00:00Z", branch: `b${n}`, effort: "medium", model };
+    return [
+      { ...row, id: `s${n}`, type: "helper.started", role: "implementer" },
+      { ...row, id: `v${n}`, type: "verdict", role: "reviewer", result: "verified", self: false },
+    ];
+  });
+  appendFileSync(
+    path.join(clone, ".git", "workit", "ledger", "ledger.jsonl"),
+    rows
+      .flat()
+      .map((row) => `${JSON.stringify(row)}\n`)
+      .join(""),
+  );
+  const human = await cli(root, env, ["stats", ...WINDOW]);
+  expect(human.stdout.match(/a-model-with-a-long-name/gu)).toHaveLength(10);
+  expect(human.stdout).toContain("  70 more with fewer reviews left out");
+  const json = await cli(root, env, ["stats", ...WINDOW, "--json"]);
+  expect(Buffer.byteLength(json.stdout)).toBeLessThan(2000);
+  const { rows: kept, leftOut } = JSON.parse(json.stdout).data.firstReviews;
+  expect(kept.length + leftOut).toBe(80);
+  expect(kept.slice(0, 1)).toMatchObject([{ model: "some-provider/a-model-with-a-long-name-0" }]);
+  expect(kept.length).toBeGreaterThan(1);
 });

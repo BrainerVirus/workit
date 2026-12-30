@@ -76,6 +76,50 @@ export const withSchemaRef = <T extends Record<string, unknown>>(
 
 type JsonSchema = Record<string, unknown>;
 
+/** Settings that nothing reads any more, by the end of their path, and why. */
+const REMOVED_SETTINGS: Partial<Record<ConfigSchemaFile, Record<string, string>>> = {
+  "workspaces.json": {
+    "models.enforce": "a model named on a spawn always wins",
+    "models.allowLeadOverride": "a model named on a spawn always wins",
+    "fanout.tierModels": "models.roles.implementer.<tier> names a tier's model",
+  },
+  "config.json": {
+    requestsModels: "`requests` reads with the small model that Workit knows for the provider",
+  },
+};
+
+/** The removed setting that writing `value` at `keyPath` of `file` would set, or null. */
+export const removedSetting = (
+  file: ConfigSchemaFile,
+  keyPath: readonly string[],
+  value: unknown,
+): { key: string; why: string } | null => {
+  for (const [key, why] of Object.entries(REMOVED_SETTINGS[file] ?? {})) {
+    const parts = key.split(".");
+    if (!keyPath.slice(0, parts.length).every((part, at) => part === parts[at])) continue;
+    let inner = value;
+    for (const part of parts.slice(keyPath.length))
+      inner =
+        inner && typeof inner === "object" && Object.hasOwn(inner, part)
+          ? (inner as Record<string, unknown>)[part]
+          : null;
+    if (inner !== null) return { key, why };
+  }
+  return null;
+};
+
+/** The removed settings of `file` directly under `parent`, for an editor to strike through. */
+const removedUnder = (file: ConfigSchemaFile, parent: string): Record<string, JsonSchema> =>
+  Object.fromEntries(
+    Object.entries(REMOVED_SETTINGS[file] ?? {}).flatMap(([key, why]) => {
+      const parts = key.split(".");
+      const name = parts.pop() ?? key;
+      return parts.join(".") === parent
+        ? [[name, { deprecated: true, description: `No longer read, ignored: ${why}.` }]]
+        : [];
+    }),
+  );
+
 const string = (description?: string): JsonSchema => ({
   type: "string",
   ...(description ? { description } : {}),
@@ -182,6 +226,7 @@ const MODELS_EDITOR = closed({
     description:
       "How long a provider stays exhausted after a usage limit that names no reset time: a duration (5h, 1d 12h) or hours (default 5h).",
   },
+  ...removedUnder("workspaces.json", "models"),
 });
 
 /** Editor-only definitions for the leniently read fields, keyed by their zod def. */
@@ -571,6 +616,8 @@ export const configJsonSchema = (file: ConfigSchemaFile): JsonSchema => {
       if (def === nonBlank._zod.def) Object.assign(jsonSchema, { pattern: String.raw`\S` });
       if (def.type === "object" && !open && !OPEN_OBJECTS.has(def))
         jsonSchema.additionalProperties = false;
+      if (def === entry.fanout._zod.def.innerType._zod.def)
+        Object.assign(jsonSchema.properties ?? {}, removedUnder("workspaces.json", "fanout"));
     },
   }) as JsonSchema;
   const { $schema, definitions, ...body } = generated;
@@ -593,6 +640,7 @@ export const configJsonSchema = (file: ConfigSchemaFile): JsonSchema => {
     properties: {
       $schema: string("The JSON Schema this file follows; Workit writes it and keeps your value."),
       ...(body.properties as Record<string, JsonSchema>),
+      ...removedUnder(file, ""),
     },
     ...(Object.keys(all).length ? { definitions: all } : {}),
   };
@@ -628,7 +676,8 @@ const printJson = (value: unknown, indent: string, prefix: number): string => {
 export const renderConfigSchema = (file: ConfigSchemaFile): string =>
   `${printJson(configJsonSchema(file), "", 0)}\n`;
 
-export type SchemaIssue = { path: string; message: string };
+/** `ignored`: a removed setting, harmless where it stands. */
+export type SchemaIssue = { path: string; message: string; ignored?: true };
 
 /** The JSON Schema keywords validateConfigSchema understands; annotations are ignored. */
 export const SCHEMA_KEYWORDS = new Set([
@@ -638,6 +687,7 @@ export const SCHEMA_KEYWORDS = new Set([
   "definitions",
   "title",
   "description",
+  "deprecated",
   "default",
   "type",
   "enum",
@@ -716,6 +766,10 @@ const check = (
   const issue = (message: string): void => {
     out.push({ path: at || "(root)", message });
   };
+  if (schema.deprecated === true) {
+    out.push({ path: at, message: String(schema.description), ignored: true });
+    return;
+  }
   const branches = (schema.anyOf ?? schema.oneOf) as JsonSchema[] | undefined;
   if (branches) {
     const results = branches.map((branch) => {

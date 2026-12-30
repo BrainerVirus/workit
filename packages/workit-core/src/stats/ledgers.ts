@@ -153,8 +153,8 @@ export type CheckRun = { name: string; ms: number; key: string | null; passed: b
 export type VerdictStat = { tier: string; result: string; self: boolean };
 
 type Ran = ReturnType<typeof ranOf>;
-/** The first independent review of a branch: whether it passed, who judged and who built. */
-export type FirstReview = { passed: boolean; judge: Ran; builder: Ran };
+/** The first independent review of a branch: how it ended, who judged and who built. */
+export type FirstReview = { outcome: "passed" | "failed" | "blocked"; judge: Ran; builder: Ran };
 
 /**
  * What one ledger holds for the window: merged PR numbers, each with its merge
@@ -180,7 +180,8 @@ const CHECK = '"type":"check"';
 const VERDICT = '"type":"verdict"';
 const VOIDED = '"type":"verdict.voided"';
 const STARTED = `"type":"${HELPER_STARTED}"`;
-const NOT_PASSED: ReadonlySet<string> = new Set(["failed", "blocked"]);
+const outcomeOf = (result: string): FirstReview["outcome"] =>
+  result === "failed" || result === "blocked" ? result : "passed";
 const UNKNOWN_BUILDER: Ran = { role: "implementer", model: null, effort: null };
 
 /** Takes the rows of a whole ledger in order, since a branch may have begun long before the window. */
@@ -197,15 +198,15 @@ const firstReviews = () => {
       if (row.type === HELPER_STARTED && ran.role === "implementer") builders.set(branch, ran);
       if (row.type !== "verdict" || row.self === true || typeof row.result !== "string") return;
       const builder = builders.get(branch) ?? UNKNOWN_BUILDER;
-      const review = { id: row.id, at, passed: !NOT_PASSED.has(row.result), judge: ran, builder };
+      const review = { id: row.id, at, outcome: outcomeOf(row.result), judge: ran, builder };
       reviews.set(branch, [...(reviews.get(branch) ?? []), review]);
     },
     within: (sinceMs: number, untilMs: number): FirstReview[] =>
       [...reviews.values()].flatMap((all) => {
         const first = all.find(({ id }) => !voided.has(id));
         if (!first || first.at < sinceMs || first.at >= untilMs) return [];
-        const { passed, judge, builder } = first;
-        return [{ passed, judge, builder }];
+        const { outcome, judge, builder } = first;
+        return [{ outcome, judge, builder }];
       }),
   };
 };
@@ -213,7 +214,8 @@ const firstReviews = () => {
 /**
  * The `pr.merged` rows (one per PR number), timed `check` rows and `verdict`
  * rows whose `at` falls in [sinceMs, untilMs). Other rows are skipped by a
- * substring test before any parse (a first review needs the rows before it too). An unreadable ledger reads as empty.
+ * substring test before any parse (a first review needs the rows before it
+ * too). An unreadable ledger reads as empty.
  */
 export const scanLedger = (file: string, sinceMs: number, untilMs: number): LedgerWindow => {
   const found: LedgerWindow = { merged: new Map(), checks: [], verdicts: [], firstReviews: [] };

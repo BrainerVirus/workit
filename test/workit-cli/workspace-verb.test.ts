@@ -1210,3 +1210,22 @@ test("Given an agent shell with no terminal and no review line, When workspace s
   });
   expect(digest()).toBe(before);
 });
+
+test("set of a setting that is no longer read says so and writes nothing; null still takes an old one out", async () => {
+  const start = { ...WORK(), models: { enforce: "strict" } };
+  writeFileSync(file(), `${JSON.stringify({ workspaces: [start] }, null, 2)}\n`);
+  const before = readFileSync(file(), "utf8");
+  for (const [scope, spec, key] of [
+    ["work", "models.enforce=advise", "models.enforce"],
+    ["work", 'models={"allowLeadOverride":true}', "models.allowLeadOverride"],
+    ["work", "fanout.tierModels.hard=opus", "fanout.tierModels"],
+    ["--global", "models.enforce=strict", "models.enforce"],
+  ]) {
+    const result = await run(["set", scope, "models.whenUsedUp=off", spec]);
+    expect(result.code, spec).toBe(2);
+    expect(JSON.stringify(result.json()), spec).toContain(`${key} is no longer read`);
+    expect(readFileSync(file(), "utf8"), spec).toBe(before);
+  }
+  expect((await run(["set", "work", "models.enforce=null"])).code).toBe(0);
+  expect(byName("work").models).toEqual({});
+});

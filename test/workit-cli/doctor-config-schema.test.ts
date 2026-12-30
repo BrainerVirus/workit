@@ -83,7 +83,9 @@ test("Given the model settings that 5.1 took out, When doctor runs, Then one lin
     "workspaces[1].fanout.tierModels",
   ])
     expect(lines[0]).toContain(key);
-  expect(check.detail).toContain(`${path.join(dir, "config.json")} requestsModels: obsolete key`);
+  expect(check.detail).toContain(
+    `${path.join(dir, "config.json")} requestsModels: No longer read, ignored`,
+  );
 });
 
 test("Given OpenCode, When builder and judge both run on the lead's model, Then doctor says it once, and not once one of them has its own", () => {
@@ -108,6 +110,9 @@ test("Given OpenCode, When builder and judge both run on the lead's model, Then 
     "on opencode the implementer and its judge both run on the lead",
   );
   expect(helpers({ lead: "a/big", roles: { verifier: "a/big" } })).toHaveLength(1);
+  // The same model at another effort is still the lead's model.
+  const other = { model: "a/big", effort: "high" };
+  expect(helpers({ lead: "a/big#low", roles: { reviewer: other } })).toHaveLength(1);
   expect(helpers({ roles: { reviewer: { opencode: "a/other" } } })).toEqual([]);
   expect(helpers({ roles: { implementer: { standard: "a/small" } } })).toEqual([]);
 });

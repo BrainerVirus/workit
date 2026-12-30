@@ -13,7 +13,6 @@
 import fs from "node:fs";
 import {
   CLAUDE_AGENT_FILES,
-  CLAUDE_EFFORTS,
   chooseSpawnModel,
   claudeAgentModel,
   roleForAgentType,
@@ -210,11 +209,10 @@ export const agentModelDecision = (
   const file = String(tool.subagent_type).startsWith("workit:")
     ? CLAUDE_AGENT_FILES[selector.role]
     : undefined;
-  const effort = choice.effort?.toLowerCase() ?? null;
+  const { effort } = choice;
   const input: Record<string, unknown> = { ...tool };
   if (choice.model && choice.model !== file?.model) input.model = choice.model;
-  if (effort && CLAUDE_EFFORTS.has(effort) && !given(tool.effort) && effort !== file?.effort)
-    input.effort = effort;
+  if (effort && !given(tool.effort) && effort !== file?.effort) input.effort = effort;
   const needs = [
     input.model === tool.model ? null : `model ${String(input.model)}`,
     input.effort === tool.effort ? null : `effort ${String(input.effort)}`,

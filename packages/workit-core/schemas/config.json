@@ -161,6 +161,10 @@
         }
       },
       "additionalProperties": false
+    },
+    "requestsModels": {
+      "deprecated": true,
+      "description": "No longer read, ignored: `requests` reads with the small model that Workit knows for the provider."
     }
   },
   "additionalProperties": false
