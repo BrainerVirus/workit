@@ -35,12 +35,10 @@ point the host at a worktree of the branch for the test only, then switch back.
 | OpenCode | `"plugins": ["file://<wt>/packages/workit-opencode"]` after `bun packages/workit-opencode/scripts/build.ts` | rebuild; OpenCode 2.x loads plugin code live, no restart; `opencode reload` for config | `"plugins": ["@workit-dev/opencode"]`, then `opencode reload` |
 | Codex | `codex plugin marketplace add <wt>`, then `codex plugin add workit@<name>` | new Codex session; re-trust changed hooks in `/hooks` | remove that marketplace, `codex plugin add workit@workit` |
 
-OpenCode Desktop draws `packages/workit-opencode/gui-experimental/`: `/usr/bin/opencode --plugin-dir <that folder>`
-runs it without the question to enable it. Use an isolated `HOME`, XDG and `WORKIT_*` directories, a service port of
+To see OpenCode Desktop with a build, use an isolated `HOME`, XDG and `WORKIT_*` directories, a service port of
 its own (`opencode service set port`) and a display of its own (Xvfb, `LIBGL_ALWAYS_SOFTWARE=1`); restart the
 service after a new package. `--inspect-socket <file>` answers JSON-RPC (`tree`, `input`, `snap`, `record.start`,
-`window.resize`, `quit`), so a script can press, read and picture the panel; a made-up catch-up comes with
-`POST /api/session/<id>/synthetic` and `metadata.workitCatchUp`.
+`window.resize`, `quit`), so a script can press, read and picture the app.
 
 Never repoint a host the user is working in. If the change needs a restart or
 reload of a host that is in use, test it headless instead (`claude -p`,

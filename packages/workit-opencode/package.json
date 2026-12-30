@@ -2,7 +2,7 @@
   "name": "@workit-dev/opencode",
   "version": "5.0.1",
   "private": false,
-  "description": "Workit for OpenCode: checks and reviews on record, limits you set, and a panel that shows what needs you when you are back",
+  "description": "Workit for OpenCode: checks and reviews on record, limits you set, and a short catch-up of what needs you when you are back",
   "keywords": [
     "agentic-coding",
     "ai-agents",
@@ -27,15 +27,13 @@
   "files": [
     "dist/",
     "assets/",
-    "gui-experimental/",
     "index.ts"
   ],
   "type": "module",
   "main": "./dist/plugin.js",
   "exports": {
     ".": "./dist/plugin.js",
-    "./tui": "./dist/tui.js",
-    "./gui-experimental": "./gui-experimental/plugin.toml"
+    "./tui": "./dist/tui.js"
   },
   "publishConfig": {
     "access": "public"

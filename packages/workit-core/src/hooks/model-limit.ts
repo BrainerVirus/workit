@@ -408,7 +408,7 @@ const TAIL_BYTES = 16_384;
 /** Read only while a limit is marked: one tool result can take 50 KB. */
 const TURNS_BYTES = 512 * 1024;
 
-const tail = (file: string, size: number, bytes = TAIL_BYTES): string => {
+export const tail = (file: string, size: number, bytes = TAIL_BYTES): string => {
   const length = Math.min(size, bytes);
   const buffer = Buffer.alloc(length);
   const fd = openSync(file, "r");

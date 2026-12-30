@@ -5,9 +5,6 @@ import { askKey } from "./needs-reader";
 export const sameQuestion = (before: string, now: string): boolean =>
   askKey(before) === askKey(now);
 
-/** The rows that the person reads: each open item is one. The panel and the person's text still ask for rows (#1508). */
-export const twinsOf = <T>(open: readonly T[]): T[][] => open.map((ask) => [ask]);
-
 /** Words without which two questions still differ: "which port" and "what port" do not. */
 const SMALL = new Set(
   "a an the of for to is be now what which should shall would please el la los las lo un una de que qué cuál debería debe ser ahora o os as um uma qual quais deve deveria agora".split(

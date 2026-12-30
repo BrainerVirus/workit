@@ -243,15 +243,14 @@ const elsewhere = (cwd: string, session: string, until: number) => {
 
 /**
  * Without the noted questions that were asked in the same words since: the ask says
- * whether it is open. A hidden guess says nothing, so there the note stays.
+ * whether it is open.
  */
 const withoutAsked = (state: CatchUp, cwd: string, session: string): CatchUp => {
   if (!state.noted.some(({ kind }) => kind === "question")) return state;
   const rows = sessionAskRows(cwd, session);
   if (!rows.ok) return state;
-  const { expired: _expired, ...known } = asksIn(rows.value);
   const asked = new Set(
-    Object.values(known)
+    Object.values(asksIn(rows.value))
       .flat()
       .map(({ text }) => text),
   );

@@ -80,7 +80,6 @@ them, per session, in the ledger:
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
 - you answer it in the question tool;
-- you agreed to it with **Agree** in the panel of OpenCode Desktop and sent the message;
 - your answer in the chat settled it: the agent ends its next answer with a line such as
   `- Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
   wrong: `workit catch-up` counts what was closed so while you were away, or today, `--noted` lists all of it with the agent's words, and
@@ -88,7 +87,7 @@ them, per session, in the ledger:
 - you say that you will do it yourself: the agent ends its next answer with
   `- Yours: the login [a1b2c3]`, or someone runs `workit catch-up --user-does <id>`. It is yours then: not
   counted, and the agent is told once not to list it again. With `--due 2027-01-31` (or `3d`, `friday`) it comes back once,
-  a day before that day ends; without a day nothing reminds you. `--noted` lists these too, and what you closed with a click in the panel; `--done` and `--reopen` take their ids;
+  a day before that day ends; without a day nothing reminds you. `--noted` lists these too; `--done` and `--reopen` take their ids;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
   another answer may have moved it);
@@ -189,11 +188,32 @@ The conversation above stays on your screen. The numbers and the limits: [smart-
 
 ## Catch up
 
-The catch-up says in plain words what you have to know when you are back. It shows by
-itself, once, at your first message after 30 minutes in which you typed in no session
-of the repository and the agent worked 20 or more, a PR merged, a release came out or it
-asked you something (not a `?` item alone, nor a question within ten minutes of your last
-message, which you probably read); `workit catch-up` prints it any time:
+The catch-up says in plain words what you have to know when you are back. `workit catch-up`
+prints it any time, and in OpenCode `/workit-catch-up` shows the same in the conversation,
+in the Desktop app and the terminal, without a model turn. While the agent works, it comes after
+its next tool call or at the end of its run.
+
+By itself it shows once, in at most eight lines, at your first message after four hours in which
+you typed in no session on this machine, or on a new day after half an hour without you. It shows
+only when there is something to tell: the agent worked 20 minutes or more, a PR merged, a release came
+out, it asked you something or a newer list left a question out. Without news, a session that still
+asks you something shows only its questions. What you saw with `/workit-catch-up` does not come by
+itself again. That command and a `!` line answer no question. It looks like this:
+
+```text
+Needs you (3)  1. Show times in the harbor's own time zone?   I recommend: yes
+               2. Publish 1.8.0 tonight?   I recommend: after the tide fix
+               3. Keep the old map view?   I recommend: no
+Done           1.7.2 released; 3 fixes
+Running        harbor clock · 1 min
+Next           write the guide for the tide table
+Away           5 h 2 min, 4 things are new
+1 more waits in another session: “Which color for the door?”
+```
+
+The number in brackets is all that waits. A long question wraps, so that no word is lost. When there is too much
+for eight lines, Next goes first, then Running. `/workit-catch-up` starts the same way and has the rest in full.
+The whole one of `workit catch-up` looks like this:
 
 ```text
 You were away 8 h 54 min. The agent worked the whole time.
@@ -236,16 +256,15 @@ It is never longer than 25 lines: Done gives way first. The labels follow `local
 `workit catch-up --agent` gives an agent the same facts with ids, paths and commands,
 and `workit handoff` has their open questions, running work and failures too.
 
-It shows in one window. When something waits in another session of the repository where you typed in the last 14 days, the
-last line says so, with the first words of the question; at your next message there, that session shows its own open questions.
+It shows in one window, the first you type in. When something waits in another session of the repository where you typed in the
+last 14 days, the last line says so, with the first words of the question. Every other session that still asks you
+something, or left a question out of its list, also in another repository, shows its own once, at your first message there after you are back: so no question gets lost.
 
-By itself it costs no model turn: the agent only gets one line that says it was shown. In
-Codex and the OpenCode terminal you see all of it. Claude Code 2.1.326 and newer shows one line and
-the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows all of it in the conversation. OpenCode Desktop shows its
-first line, with the first thing that waits for you, and all of it in a
-[panel above the message box](hosts.md#the-catch-up-panel-in-opencode-desktop) once you enable that: in tabs for what needs you, what
-goes on now and what is new, with links to the pull requests and releases that Workit recorded. While the agent works, it comes after the agent's next tool call. When it cannot be
-ready in 0.3 seconds it does not show. Its Running part has no background commands; those
+It costs no model turn: the agent only gets one line that says what is on your screen. In
+Codex and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
+the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows its
+first line, which is the first question, and the others when you click it and then point at it. While the agent works, it comes after the agent's next tool call. When it cannot be
+ready in one second it comes at your next message; after three tries one line says that it could not be shown. Its Running part has no background commands; those
 are in `workit catch-up`. `workit catch-up --set off` turns it off
 ([configuration](configuration.md#config-files)).
 

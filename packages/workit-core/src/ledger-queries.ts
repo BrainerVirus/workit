@@ -614,9 +614,13 @@ export const lastStep = (cwd: string, session: string): LedgerResult<StoredRow |
   return landed.ok && landed.value ? { ok: true, value: null } : step;
 };
 
-/** When the person last typed something in `session` (a message a minute has a row). */
+/** When the person last wrote a message in `session` (one a minute has a row); a `!` line says nothing. */
 export const lastTyped = (cwd: string, session: string): LedgerResult<StoredRow | null> =>
-  newest(cwd, { types: ["person.seen"], text: session }, (row) => row.actor.session === session);
+  newest(
+    cwd,
+    { types: ["person.seen"], text: session },
+    (row) => row.actor.session === session && row.answers !== false,
+  );
 
 /** Whether `branch` was pushed from here, whatever the remote has now. */
 export const pushedRow = (cwd: string, branch: string): LedgerResult<StoredRow | null> =>

@@ -3,7 +3,7 @@
 import {
   forgetNote,
   openAsksNote,
-  overviewOnReturn,
+  overviewOwed,
   recordAnswers,
   recordPersonSeen,
   recordQuestions,
@@ -11,12 +11,11 @@ import {
   reopenSince,
   type HookInput,
   type Recapped,
-  type Overview,
+  type OwedOverview,
 } from "@workit-dev/core/hooks";
-import { aboutToClose, closeAgreed, reopenAgreed } from "@workit-dev/core/src/catch-up-agreed";
 import type { Undone } from "./undo";
 
-const hookInput = (root: string, sessionID: string, subagent: boolean): HookInput => ({
+export const hookInput = (root: string, sessionID: string, subagent: boolean): HookInput => ({
   host: "opencode",
   cwd: root,
   session: {
@@ -40,37 +39,20 @@ export const observeSkillLoad = (
     recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
 
-/** What the cards of **Agree** in the person's message will settle once it arrives. Never throws. */
-export const agreedItems = (
-  root: string,
-  session: { id: string; parentID?: string },
-  metadata: unknown,
-): string[] => aboutToClose(hookInput(root, session.id, session.parentID !== undefined), metadata);
-
-/** The person's message arrived: its cards of **Agree** settle their questions. Never throws. */
-export const observeAgreed = (
-  root: string,
-  session: { id: string; parentID?: string },
-  { metadata, messageID }: { metadata?: unknown; messageID: string },
-): void =>
-  closeAgreed(hookInput(root, session.id, session.parentID !== undefined), metadata, messageID);
-
 /**
- * The person typed a message, a command or a `!` line (never in a child
- * session); what to show them when they were away. Never throws.
+ * The person typed a message or, with `isAnswer: false`, a `!` line (never in a child session); what
+ * to show them when they were away. `waits`: something of that kind is on its way already. Never throws.
  */
 export const observePerson = (
   root: string,
   session: { id: string; parentID?: string },
   text: string,
-  closing: readonly string[] = [],
-): Overview | null => {
+  { isAnswer = true, waits = false }: { isAnswer?: boolean; waits?: boolean } = {},
+): OwedOverview | null => {
   const input = hookInput(root, session.id, session.parentID !== undefined);
+  const back = recordPersonSeen(input, text, { isAnswer });
   // The agents run in this process: when it started, none of them was at work.
-  return overviewOnReturn(input, recordPersonSeen(input, text), {
-    hostStart: performance.timeOrigin,
-    closing,
-  });
+  return waits ? null : overviewOwed(input, back, { hostStart: performance.timeOrigin });
 };
 
 /** What is open for the person, for the agent that gets their message, but for what a recap tells (`recapped`); null when nothing is. Never throws. */
@@ -79,25 +61,22 @@ export const openForPerson = (
   session: { id: string; parentID?: string },
   prompt: { text: string; messageID?: string },
   recapped: Recapped | null = null,
-  closing: readonly string[] = [],
 ): string | null =>
   openAsksNote(
     hookInput(root, session.id, session.parentID !== undefined),
     prompt.text,
     prompt.messageID,
     recapped,
-    closing,
   );
 
 /** The person took back their message of `since`, one of `ids`, and what followed: it closed nothing, and the agent lost what it was told. Never throws. */
 export const observeUndo = (
   root: string,
   session: { id: string; parentID?: string },
-  { ids, since }: Undone,
+  { since }: Undone,
 ): void => {
   const input = hookInput(root, session.id, session.parentID !== undefined);
   reopenSince(input, since);
-  reopenAgreed(input, ids);
   forgetNote(input);
 };
 

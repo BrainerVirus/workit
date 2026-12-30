@@ -46,9 +46,6 @@ export type OpenAsk = {
   back?: string;
   /** A click of the person in a panel closed it, or left it to them: another click may take that back. */
   clicked?: true;
-  /** Never set: the panel and the person's text still ask for them (#1508). */
-  answered?: true;
-  before?: string[];
 };
 
 export type Asks = {
@@ -63,8 +60,6 @@ export type Asks = {
   theirs: OpenAsk[];
   /** What the question tool's answer closed. */
   answered: OpenAsk[];
-  /** Always empty: nothing is hidden. The panel still reads it (#1508). */
-  expired: OpenAsk[];
 };
 
 /** The rows of one answer are written one after the other, no further apart than this. */
@@ -146,7 +141,7 @@ export const askedIn = (rows: readonly AskRow[]): Asked[] => {
 
 /** `turns`: the messages of the person since it was last asked. The first after `parked` ones says that they are back: they read them only then. */
 type Tracked = OpenAsk & {
-  state: Exclude<keyof Asks, "expired">;
+  state: keyof Asks;
   facts: string[] | null;
   turns: number;
   parked: boolean;
@@ -266,6 +261,8 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
     wake(Date.parse(row.at));
     const [item, words] = [text(row.item), text(row.text)];
     if (row.type === "person.seen") {
+      // A `!` line or the command for the catch-up answers nothing, so no `Settled:` line may come from it.
+      if (row.answers === false) continue;
       for (const ask of [...items.values()].filter((each) => each.session === row.actor.session)) {
         ask.turns += 1;
         if (ask.faded && ask.state === "open" && row.keeps !== true)
@@ -326,7 +323,6 @@ export const asksIn = (rows: readonly AskRow[], now = Date.now()): Asks => {
     done: those("done").toReversed(),
     theirs: those("theirs").toReversed(),
     answered: those("answered").toReversed(),
-    expired: [],
   };
 };
 

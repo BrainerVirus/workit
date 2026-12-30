@@ -1310,7 +1310,7 @@ test("Given a question that fell out of the list, When the catch-up shows, Then 
       { type: "needs.settled", ago: 3 * HOUR, item: "b1b1b1b1b1b1", how: "left" },
     ]),
   );
-  expect(state).toMatchObject({ needsYou: [], expired: [], settled: [] });
+  expect(state).toMatchObject({ needsYou: [], settled: [] });
   expect(person(state)).toContain("Needs you  nothing\nDone");
 });
 

@@ -76,6 +76,8 @@ const byPerson = ({ type, time, content }: Stored): number => {
 
 /** Marks a line that is for the person alone. */
 const LINE = "workitLine";
+/** Marks one whose text the model reads beside a message. */
+const NOTED = "workitNoted";
 /** The host stores a line only with a text, and hands it to the model; `withoutLines` takes it out. */
 const LINE_TEXT = "(a line of Workit on the screen of the user, not a message)";
 /** Only when no message of anybody came with it: a `/compact` that finds the line waiting starts a turn. */
@@ -100,7 +102,8 @@ export const withoutLines = (messages: unknown[] | undefined): RequestMessage | 
       (message) =>
         own(message) || JSON.stringify(message.content).includes("<conversation-checkpoint>"),
     );
-  for (let at = all.length - 1; at >= 0; at -= 1) if (own(all[at])) all.splice(at, 1);
+  for (let at = all.length - 1; at >= 0; at -= 1)
+    if (own(all[at]) && all[at].metadata?.[NOTED] !== true) all.splice(at, 1);
   return alone ? { role: "user", content: [{ type: "text", text: ALONE }] } : null;
 };
 
@@ -129,11 +132,11 @@ export const createBreaks = (
     transcriptPath: null,
     event: { kind: "context.turn" },
   });
-  const show = (sessionID: string, description: string) =>
+  const show = (sessionID: string, description: string, note?: string) =>
     ctx.session.synthetic({
       sessionID,
-      text: LINE_TEXT,
-      metadata: { [LINE]: true },
+      text: note ?? LINE_TEXT,
+      metadata: { [LINE]: true, ...(note === undefined ? {} : { [NOTED]: true }) },
       description,
       delivery: "steer",
       resume: false,
@@ -241,7 +244,7 @@ export const createBreaks = (
   };
 
   return {
-    /** A line for the person alone, when the session is idle. */
+    /** A line for the person alone, when the session is idle; `note`: what the model reads of it. */
     show,
     /**
      * Compact now, before the next request, for a reason that cannot wait for a
