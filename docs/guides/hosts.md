@@ -433,14 +433,25 @@ moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
 ### The catch-up in OpenCode
 
-`/wk-catch-up`, in the Desktop app and in the terminal, shows the [catch-up](concepts.md#catch-up) in the
-conversation: what `workit catch-up` says, with the first question on top, without a model turn. While the agent works, it comes after its next
-tool call or at the end of its run. When you are back after four hours or on a new day, a short one of at most eight
-lines comes by itself.
+`/wk-catch-up` shows the [catch-up](concepts.md#catch-up) any time, with the first question on top and without a model
+turn. When you are back after four hours or on a new day, a short one comes by itself.
 
-The terminal shows all lines. Desktop 2.6.7 shows one line, cut at its width, which starts with the first question. A click on it does nothing; pointing at it shows all lines in small text.
-Where several notices follow a reply, Desktop folds them into one line such as "2 Notices": a click opens and closes that list, and each of them stays one line.
-There is nothing to enable for it: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
+**In the Desktop app** (tried on 2.6.7) it is a card right above the message box. By itself it comes as one line, with the
+number of questions, the first of them and how long you were away; a click opens it. The command opens it at once.
+
+- The quote button beside a question adds it to your message, where a click on the quote gives you a field for your answer. Quote as
+  many as you like. A question you answered so is settled; one you only quoted stays open. With a single quote, the message
+  itself is the answer, unless it ends with a question mark.
+- You can select and copy its text, and follow its links. A long list scrolls.
+- It goes with your next message, or with the cross. Escape folds it, and then sends it away. The command brings it back, as of now.
+- With the keyboard: Tab goes through it, Enter or Space presses. It never takes the keyboard by itself.
+
+The app asks once whether Workit may bring a part for its window: choose **Enable** there, or later under
+**Settings > Extensions > Plugins**. It asks again after an update that changes the part. Without it the catch-up is one grey line in the
+conversation, cut at its width: a click on that does nothing, and pointing at it shows all lines in small text.
+
+**In the terminal** it is text in the conversation, all lines of it. While the agent works, it comes after its next tool
+call or at the end of its run; the card in Desktop does not wait for that.
 
 ### A password for one command
 
@@ -461,8 +472,8 @@ cannot ask for that command again until you write to it, and it can ask three ti
 ![The field in the terminal: "An agent asks for a secret", who asks, "npm login code" and why under "in the agent's words", the command npm publish --access public, nine dots for the typed code, and "Enter: Run it, Esc: Decline"](password-field.png)
 
 - **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
-- **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part is
-  this one field; nothing else of it shows. (Not tried in the real app yet.)
+- **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part also
+  shows the [catch-up](#the-catch-up-in-opencode). (Not tried in the real app yet.)
 - It opens only when OpenCode's server is on your machine. After 5 minutes without an answer it closes, and the command does not run. While you are
   [away](concepts.md#i-am-away) nothing is asked.
 - `"secretField": "off"` in `config.json` turns it off.

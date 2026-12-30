@@ -7,9 +7,10 @@
 [Workit](https://github.com/BrainerVirus/workit) for OpenCode 2.0.18+: let the agent work for hours, and know
 what it really did.
 
-- **When you are back** after four hours or on a new day, a few lines in the
-  conversation say what needs you, what is done and what is next. All of it any
-  time: `/wk-catch-up`, without a model turn.
+- **When you are back** after four hours or on a new day, a few lines say what
+  needs you, what is done and what is next: above the message box in the Desktop
+  app, in the conversation in the terminal. All of it any time: `/wk-catch-up`,
+  without a model turn.
 - **Checks and reviews on record.** The `workit` CLI runs them and writes down
   what it saw; a session that did not write the code reviews it.
 - **Your limits.** Each workspace says how far an agent may go without asking.

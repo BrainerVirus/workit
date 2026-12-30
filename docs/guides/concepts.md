@@ -179,9 +179,9 @@ When your subscription is nearly used up, an OpenCode session can compact and go
 ## Catch up
 
 The catch-up says in plain words what you have to know when you are back. `workit catch-up`
-prints it any time, and in OpenCode `/wk-catch-up` shows the same in the conversation,
-in the Desktop app and the terminal, without a model turn. While the agent works, it comes after
-its next tool call or at the end of its run.
+prints it any time, and in OpenCode `/wk-catch-up` shows the same without a model turn: in the Desktop app
+[above the message box](hosts.md#the-catch-up-in-opencode), in the terminal in the conversation, there after the agent's
+next tool call or at the end of its run while it works.
 
 By itself it shows once, in at most eight lines, at your first message after four hours in which
 you typed in no session on this machine, or on a new day after half an hour without you. It shows
@@ -252,8 +252,8 @@ something, or left a question out of its list, also in another repository, shows
 
 It costs no model turn: the agent only gets one line that says what is on your screen. In
 Codex and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
-the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows its
-first line, which is the first question, and the others when you click it and then point at it. While the agent works, it comes after the agent's next tool call. When it cannot be
+the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows it
+[above the message box](hosts.md#the-catch-up-in-opencode), once you let Workit bring its part for the window. In the conversation, while the agent works, it comes after the agent's next tool call. When it cannot be
 ready in one second it comes at your next message; after three tries one line says that it could not be shown. Its Running part has no background commands; those
 are in `workit catch-up`. `workit catch-up --set off` turns it off
 ([configuration](configuration.md#config-files)).

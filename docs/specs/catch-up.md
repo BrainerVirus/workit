@@ -139,7 +139,7 @@ Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to wr
 | --- | --- |
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once; from 2.1.326 on [a band above the prompt](#the-band-in-claude-code), with one line left in the conversation |
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
-| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line is the first question with its recommendation, and "(3)" says how many wait. L: not seen in the app since it became that, nor whether the app cuts a long one. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
+| OpenCode Desktop (2.6.7) | [a card above the message box](#the-card-in-opencode-desktop): seen in the app. Without the person's yes to the window part the same message as in the terminal, of which **one line shows**, cut at its width: a click does nothing, pointing at it shows all lines in small text. So the first line is the first question with its recommendation, and "(3)" says how many wait. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
 
 **When it shows** (since 2026-12-30, #1508). At the first typed message after 4 h without one in any session of this machine, or after 30 min over midnight, or at the end of an absence that the person announced; when the agent worked 20 min of them, or a PR merged, a release came out, a newer list left a question out or a question was added in them (not a question within 10 min of the person's last message: it was probably read, so it shows only as below, under "No question gets lost"): the session's own view, or the
@@ -158,7 +158,7 @@ Away           5 h 2 min, 4 things are new
 
 The first line is the first question, whole and with its recommendation, since a host may show that line alone. The number is all that wait, also when only three stand there. Without a question it is "You were away 5 h 2 min. 4 things are new." and there is no row Away. When "You were away 5 h." is all there is to say, nothing shows, except after an announced absence. Trouble stands after the questions, Decided for you after Next.
 When it is too much Next goes first, then Running. What the newest list left out has one row after Trouble only when there is room; else its count stands at the end of the last line, so it is never dropped in silence. In the other rows `(+2)` counts what only the whole text has. Claude Code keeps one line with the absence, the first question and the count beside its band. The model gets one line that says what is on the screen, never that all of it was read. Until then it came after 30 min and in up to 25 lines: in a week of real use that was too often and too long.
-**On demand.** `/wk-catch-up` in OpenCode puts the text of the verb into the conversation without a model turn, under the head of the short one (`askedLines`), and counts as shown when it goes to the screen (`settleAsked`). From the moment they give it (`noteAsked`) the short one comes in no window, nor one that still waits behind a run: `person.back` names the process that holds it. When the server refuses the text, or that process is gone, the short one is owed again. A message that waits in the inbox when a run ends would start another turn, so during a run it comes after the next tool or at the end. L: `workit catch-up` in a terminal and the command of Claude Code do not count as shown.
+**On demand.** `/wk-catch-up` in OpenCode puts the text of the verb into the conversation, or into Desktop's card, without a model turn, under the head of the short one (`askedLines`), and counts as shown when it goes to the screen (`settleAsked`). From the moment they give it (`noteAsked`) the short one comes in no window, nor one that still waits behind a run: `person.back` names the process that holds it. When the server refuses the text, or that process is gone, the short one is owed again. A message that waits in the inbox when a run ends would start another turn, so during a run it comes after the next tool or at the end. L: `workit catch-up` in a terminal and the command of Claude Code do not count as shown.
 **No word of the person.** The command and a `!` line in OpenCode say that they are here, so either may end an absence, but neither answers anything: their `person.seen` row has `answers: false`. So no `Settled:` line can come from it, the next message has its own row also within that minute, and `workit away` by an agent still needs a message.
 **A program is not the person.** The prompts of `claude -p` and the SDKs, and of `codex exec` (the last `task_started` of the transcript has `turn_trigger: "exec"`, tried on 0.180.0-alpha.5.1; it is per turn, so the person may go on with such a session). L: `codex exec --ephemeral` has no transcript, and nothing in the event of `opencode run` tells it from a typed prompt: both count as the person.
 One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
@@ -227,9 +227,25 @@ What the band can do. Tried in a real terminal with a scripted provider (2.1.358
 | Desktop app, VS Code | the test kit draws it for `desktop` and `vscode`. Not seen in the apps. VS Code has no hotkeys (docs) |
 | Team and Enterprise logins | a built-in guard may skip some hooks of a mod (docs). Not tried; without the mod's word the whole text shows |
 
-### OpenCode Desktop had a panel
+### The card in OpenCode Desktop
 
-Up to 5.0.1 it drew the tabs above the message box, in a part that the app asked the person to enable and again after each change of its files. #1508 removed it: it was a second screen to keep, and the text in the conversation says the same.
+Up to 5.0.1 Desktop had a panel with tabs, and #1508 removed it for the text in the conversation. There the app shows one grey line that no click opens, so nobody could read it.
+Now a window part (`gui-workit/catch-up.js`) draws a card in the slot `composer.before`, from the app's own components, colours and measures. The words come ready from the server part (`cardOf`), questions first.
+
+- **Closed or open.** The one that comes by itself is one line: the count, the first question, the absence. That of `/wk-catch-up` is open. A click on the line opens and folds it.
+- **It goes** with the person's next message in that session, by the cross, or by Escape, which folds an open one first. Only one stands in a session, and a new one takes its place. The message box gets the keyboard back only after the cross or Escape; the card never takes it by itself.
+- **Shown is what a window took.** The server cannot ask whether a window has the session and the part enabled. So it offers the card by an event, a window fetches it (`take`), and only that counts as shown. After 400 ms without one the line goes into the conversation, and a late window gets nothing: never both, never none. A second window on the session shows the card too.
+  With a terminal on the same session its line comes beside the card (`line`): two screens, and neither may stay empty.
+- **During a run** the card comes at once, since it is no message. The line still waits for the next tool or the end of the run.
+- **The model** gets one line that says where the person has it, with their next message.
+- **Answers.** The quote button uses the app's own quote (`Composer.AttachQuote`), with the whole question and its recommendation in it. What an answer on it settles: [say-once.md](say-once.md), rule 4.
+- **At rest nothing runs.** Without a card there is no slot, no timer, no listener of its own and no request, and its code is not even loaded: only one connection to the event is there. The app tells a plugin nothing of the height of its window except in the slot `window.bottom`, so an empty one stands there while a list is open; it takes no room.
+- **One permission.** It shares the part and the yes of the [password field](secret-field.md). The app asks again when a file of it changes, so a test pins the hash.
+
+L: made for the window plugins of Desktop 2.6.7 (`./gui-experimental`) alone. An app without them shows the line.
+L: the title of the quote's card is the start of its text, and its tooltip is the app's: a plugin chooses neither.
+L: selected text of the card can be copied, but the app's own quote bar comes only for text of the conversation.
+L: after a restart of the server a card that stands stays until the cross, or until the next one.
 
 ## I am away
 
