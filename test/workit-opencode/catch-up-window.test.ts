@@ -24,13 +24,16 @@ const CARD = {
   rows: [{ label: "Done", text: "3 today" }],
 };
 
+const SECRET = { key: "k", words: { title: "An agent asks for a secret", name: "npm login code" } };
+
 /** A window that shows `routed`; `cards`: what the server part has, by id. */
 const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) => {
   const calls: unknown[] = [];
   const loaded: string[] = [];
   const quoted: string[] = [];
   const slots = new Set<Slot>();
-  const live = { listeners: 0, waits: 0, fires: 0, focus: 0 };
+  const live = { listeners: 0, waits: 0, fires: 0, focus: 0, dialogs: 0 };
+  let field: ((view: object) => Node | null) | undefined;
   const connected = new Set<() => void>();
   const signal = () => ({
     Connect: (fn: () => void) => {
@@ -47,15 +50,21 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
   const heard: Record<string, (event: object) => unknown> = {};
   const services: Record<string, object> = {
     Server: {
+      IsLocal: () => true,
       OnEvent: (type: string) => ({
         Connect: (fn: (event: object) => unknown) => void (heard[type] = fn),
       }),
       RpcAsync: async (rpc: string, method: string, input: { id: string }, options: object) => {
         calls.push([rpc, method, input, options]);
+        if (rpc === "workit-secret")
+          return { ok: true, json: { output: method === "open" ? { open: true } : SECRET } };
         return { ok: true, json: { output: cards[input.id] ?? {} } };
       },
     },
-    Dialog: {},
+    Dialog: {
+      Open: () => void (live.dialogs += 1),
+      Close: () => void (live.dialogs -= 1),
+    },
     Sessions: { Routed: () => routed },
     Composer: {
       TextChanged: signal(),
@@ -71,10 +80,9 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
     (props = {}, children: Node[] = []): Node => ({ kind, props, children });
   const ui = {
     ...Object.fromEntries(
-      ["row", "col", "box", "frame", "spacer", "divider", "iconButton"].map((kind) => [
-        kind,
-        node(kind),
-      ]),
+      ["row", "col", "box", "frame", "spacer", "divider", "iconButton", "button", "field"].map(
+        (kind) => [kind, node(kind)],
+      ),
     ),
     icon: (_name: string, props = {}) => node("icon")(props),
     text: (text: string, props = {}): Node => ({ kind: "text", props, children: [], text }),
@@ -97,8 +105,8 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
   load("init.js")({
     GetService: (name: string) => services[name],
     CreateSignal: () => ({ Fire: () => void (live.fires += 1), Version: () => live.fires }),
-    CreateEditor: () => ({}),
-    AddDialog: () => {},
+    CreateEditor: () => ({ Version: () => 0, Text: () => "", SetText: () => {} }),
+    AddDialog: (dialog: { render: (view: object) => Node | null }) => void (field = dialog.render),
     AddSlot: (slot: Slot) => {
       slots.add(slot);
       return { Withdraw: () => void slots.delete(slot) };
@@ -129,6 +137,9 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
       nodes()
         .find(({ props }) => props.key === "card")!
         .props.onKey("Escape"),
+    /** What the dialog of the password field shows. */
+    dialog: () => all(field!(view)).flatMap(({ text }) => text ?? []),
+    ask: () => heard["rpc.workit-secret.asked"]({ data: { id: "s", sessions: ["ses_a"] } }),
     places: () => [...slots].map(({ at }) => at),
     /** The app draws what depends on the height of its window. */
     resizes: (height: number) => {
@@ -142,7 +153,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
 
 test("Given no catch-up, Then the part has no place in the window, no listener of its own, no timer and no request, and its code is not even loaded", async () => {
   const { slots, live, calls, loaded, offer } = open({ 1: { ...CARD, id: "1", isOpen: false } });
-  const idle = { listeners: 2, waits: 0, fires: 0, focus: 0 };
+  const idle = { listeners: 2, waits: 0, fires: 0, focus: 0, dialogs: 0 };
   expect(loaded).toEqual(["init.js"]);
   // Both are of the password field, which looks at when the person last wrote.
   expect({ ...live }).toEqual(idle);
@@ -236,4 +247,19 @@ test("Given it is asked for again, Then the new one takes its place; and it stan
   expect(texts("ses_b")).toEqual([]);
   await offer({ session: "ses_b" });
   expect(places()).toEqual(["composer.before", "window.bottom"]);
+});
+
+test("Given a command that needs a password while the card is open, Then both stand, and neither takes the other away", async () => {
+  const { ask, dialog, live, texts, press, places, offer } = open({
+    1: { ...CARD, id: "1", isOpen: true },
+  });
+  await offer({ session: "ses_a", id: "1" });
+  await ask();
+  expect(live.dialogs).toBe(1);
+  expect(dialog()).toContain("npm login code");
+  expect(texts()).toContain("Tabs?");
+  press("dismiss");
+  expect(places()).toEqual([]);
+  expect(live.dialogs).toBe(1);
+  expect(dialog()).toContain("npm login code");
 });
