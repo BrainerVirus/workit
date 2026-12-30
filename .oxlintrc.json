@@ -18,6 +18,10 @@
     "reportUnusedDisableDirectives": "error"
   },
   "rules": {
+    // Bun knows these, but does not turn them on with their categories.
+    "typescript/no-non-null-asserted-nullish-coalescing": "warn",
+    "typescript/no-unsafe-enum-assignment": "warn",
+    "unicorn/no-useless-error-capture-stack-trace": "warn",
     // Sequential awaits are the norm here: git/gh/glab subprocesses, store
     // locks and filesystem migrations must run in order, and tests drive
     // hosts step by step. Parallelizing them would change behavior.
