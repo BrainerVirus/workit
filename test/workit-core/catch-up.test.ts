@@ -1164,7 +1164,7 @@ test("Given questions in other sessions, When one session's view is made, Then i
   );
 
   for (const [name, rows] of [
-    ["a guess", [typed("s-b", 5 * HOUR), { ...first, via: "text" }]],
+    ["a guess of an older version", [typed("s-b", 5 * HOUR), { ...first, via: "text" }]],
     ["a helper", [first, second]],
     ["not for 15 days", [typed("s-b", 15 * DAY), { ...first, ago: 15 * DAY - HOUR }]],
   ] as const) {
@@ -1208,7 +1208,7 @@ test("Given two sessions that ask the same, or what this one asks, Then it is on
   expect(
     lineOf(
       advised("s-b", "b1b1b1b1b1b1", "Inter", 2 * HOUR),
-      advised("s-c", "c1c1c1c1c1c1", "Inter, it is there already", 3 * HOUR),
+      advised("s-c", "c1c1c1c1c1c1", "Inter", 3 * HOUR),
       advised("s-d", "d1d1d1d1d1d1", "Georgia", HOUR),
     ),
   ).toStartWith("2 more wait in 2 other sessions");
@@ -1301,17 +1301,17 @@ test("Given a session begun after the return, Then its view tells of no absence;
     expect(stateOf(place, { session }).away, session).not.toBeNull();
 });
 
-test("Given questions that were probably answered, Then their line stands only while one of them went in this absence", () => {
-  const left = (ago: number, item: string): Row[] => [
-    { ...ask(9 * HOUR, item, `${item}?`), by: "list" },
-    { type: "needs.settled", ago, item, how: "left" },
-  ];
-  const at = [seen(8 * HOUR), seen(4 * HOUR)];
-  const before = left(5 * HOUR, "a1a1a1a1a1a1");
-  expect(person(stateOf(repo([...at, ...before])))).not.toContain("probably answered");
-  expect(person(stateOf(repo([...at, ...before, ...left(3 * HOUR, "b1b1b1b1b1b1")])))).toContain(
-    "1 probably answered hidden",
+test("Given a question that fell out of the list, When the catch-up shows, Then no surface counts or names it", () => {
+  const state = stateOf(
+    repo([
+      seen(8 * HOUR),
+      seen(4 * HOUR),
+      { ...ask(3 * HOUR, "b1b1b1b1b1b1", "Which roof?"), by: "list" },
+      { type: "needs.settled", ago: 3 * HOUR, item: "b1b1b1b1b1b1", how: "left" },
+    ]),
   );
+  expect(state).toMatchObject({ needsYou: [], expired: [], settled: [] });
+  expect(person(state)).toContain("Needs you  nothing\nDone");
 });
 
 test("Given nobody seen for more than a week, Then the text says how long, and the count since when it knows", () => {
@@ -1618,7 +1618,7 @@ test("Given a gap over thirty minutes between two steps, Then it counts as work 
   expect(worked(suite)).toBe(50);
 });
 
-test("Given an answered item that a list left out, When the state is shown, Then the panel, the terminal and the recap have it nowhere under what waits, one line counts it, and Markdown marks are gone", () => {
+test("Given an item that the agent settled and one that fell out, When the state is shown, Then the panel, the terminal and the recap have neither under what waits, one line counts the first, and Markdown marks are gone", () => {
   const place = repo([
     { ...ask(5 * HOUR, "a1a1a1a1a1a1", "Blue or green?"), by: "list" },
     {
@@ -1631,11 +1631,12 @@ test("Given an answered item that a list left out, When the state is shown, Then
     },
     { ...ask(5 * HOUR, "c1c1c1c1c1c1", "Post it?"), via: "text", by: "text" },
     ...[4, 3, 2].map((ago) => seen(ago * HOUR)),
-    { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "left" },
+    { ...ask(5 * HOUR, "d1d1d1d1d1d1", "Which roof?"), by: "list" },
+    { type: "needs.settled", ago: HOUR, item: "a1a1a1a1a1a1", how: "said", answer: "blue" },
+    { type: "needs.settled", ago: HOUR, item: "d1d1d1d1d1d1", how: "left" },
   ]);
   const state = stateOf(place, { session: LEAD });
-  const unseen = "1 probably answered and 1 older guess";
-  const line = `${unseen} hidden: workit catch-up --expired`;
+  const line = "1 settled by the agent: workit catch-up --noted";
   const [needs] = personTabs(place.root, state, { locale: "en" })!.tabs;
   expect(needs.count).toBe("1");
   expect(needs.items.map(({ text }) => text)).toEqual([
@@ -1646,19 +1647,15 @@ test("Given an answered item that a list left out, When the state is shown, Then
   expect(text).toContain("  1. Run git add . and approve git show abc1234\n");
   expect(text).toContain(line);
   for (const use of ["full", "compacted", "brief"] as const)
-    expect(recapLines(state, use).join("\n"), use).not.toContain("Blue or green");
+    expect(recapLines(state, use).join("\n"), use).not.toMatch(/Blue or green|roof|Post it/u);
   for (const [locale, words, inPanel] of [
-    ["es", "1 ya respondida, al parecer; 1 duda anterior", "1 pregunta anterior que no se repitió"],
-    [
-      "pt-BR",
-      "1 já respondida, ao que parece; 1 dúvida anterior",
-      "1 pergunta anterior que não se repetiu",
-    ],
+    ["es", "1 cerrada por el agente", "1 pregunta anterior que no se repitió"],
+    ["pt-BR", "1 encerrada pelo agente", "1 pergunta anterior que não se repetiu"],
   ]) {
     const panel = personTabs(place.root, state, { locale })!.tabs[0].items.at(-1)!;
     expect(panel.text).toBe(inPanel);
     expect(personLines(state, wordsFor(locale)).map(({ text: each }) => each)).toContainEqual(
-      expect.stringContaining(`${words}: workit catch-up --expired`),
+      expect.stringContaining(`${words}: workit catch-up --noted`),
     );
   }
 });
@@ -1669,8 +1666,14 @@ test("Given a token in each kind of row, also an old one, When the catch-up is m
   const place = repo([
     seen(5 * HOUR),
     { ...ask(4 * HOUR, "a1a1a1a1a1a1", say("Deploy"), say("yes")), piece: say("piece") },
-    { ...ask(4 * HOUR, "b1b1b1b1b1b1", say("Old guess")), via: "text", by: "text" },
-    { type: "needs.settled", ago: 3 * HOUR, item: "b1b1b1b1b1b1", how: "left" },
+    ask(4 * HOUR, "b1b1b1b1b1b1", say("Old question")),
+    {
+      type: "needs.settled",
+      ago: 3 * HOUR,
+      item: "b1b1b1b1b1b1",
+      how: "said",
+      answer: say("done"),
+    },
     { type: "handoff", ago: HOUR, next: say("Next"), note: say("note"), nextGiven: true },
     { type: "ruling", ago: HOUR, what: say("ruled"), why: say("why") },
     { type: "decision", ago: HOUR, what: say("decision"), why: say("why") },
@@ -1736,7 +1739,7 @@ test("Given a token in each kind of row, also an old one, When the catch-up is m
   const words = JSON.stringify(state);
   for (const kind of [
     "Deploy",
-    "Old guess",
+    "Old question",
     "piece",
     "Next",
     "ruled",

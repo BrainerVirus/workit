@@ -1,11 +1,12 @@
 // Keeps what waits for the person (docs/specs/catch-up.md) as ledger rows, from
-// two places a hook sees: the end of each answer of a lead session, and the
-// host's question tool. What an answer leaves out after the person wrote is
-// probably answered; without a message of theirs it stays open, whatever the
-// answer says. Every failure records nothing: hooks fail open.
-import { createHash } from "node:crypto";
+// two places a hook sees: the **Needs you** list at the end of an answer of a lead
+// session, and the host's question tool. The newest list takes the place of the
+// older one (needs-rules.ts); what it lacks stays to be seen, and the agent is told
+// of it once. Every failure records nothing: hooks fail open.
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readAway } from "../catch-up-away";
 import { redactProse } from "../forge/redact";
 import {
   appendHookObserved,
@@ -19,42 +20,37 @@ import {
   askedIn,
   asksIn,
   asksInSession,
-  listedItems,
+  leftOut,
+  leftToSee,
+  outKey,
   quoted,
+  readAsks,
   reopenedRow,
-  NOTHING_TURNS,
-  ONCE_TURNS,
   settledItems,
   settledRow,
   shortId,
+  stillOut,
   theirsRow,
-  turnsOpen,
   type Asked,
   type Asks,
   type AskedVia,
-  type AskSource,
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
 import { sharedExact } from "./needs-code";
-import { cutApart, sameQuestion } from "./needs-likeness";
+import { cutApart } from "./needs-likeness";
 import {
   askKey,
   continued,
   isVague,
   readList,
-  readSentences,
-  saysNothing,
   takeSettled,
   type Ask,
-  type AskList,
   type Closing,
 } from "./needs-reader";
 import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } from "./person-seen";
 import type { HookInput } from "./protocol";
-import { saidOnce } from "./said-once";
 import { sessionMarkerFile } from "./session-marker";
-import { ownWords } from "./prompt-text";
 
 const TEXT_MAX = 300;
 const RECOMMEND_MAX = 160;
@@ -88,78 +84,49 @@ const withItems = <T extends Ask>(
 
 const short = (text: string): string => cut(text, TEXT_MAX);
 
-/**
- * The item of each ask of a list: the open one that has these words by now, else
- * its own. A new one takes the place of the open one that it says in other words,
- * when the list has not both (`replaces`): in a whole list, and in any where
- * items are said once (`once`), since there a list lacks what did not change.
- */
+/** The item of each ask of a list: the one of `known` that has these words by now, else its own. */
 const listed = <T extends Ask>(
   session: string,
   asks: readonly T[],
-  open: readonly OpenAsk[],
-  {
-    taken,
-    ever,
-    replaces,
-    once,
-  }: { taken: Set<string>; ever: ReadonlySet<string>; replaces: boolean; once: boolean },
-): (T & { item: string })[] => {
-  const known = asks.map((ask) => {
+  known: readonly OpenAsk[],
+  taken: Set<string>,
+): (T & { item: string })[] =>
+  asks.flatMap((ask) => {
     const key = askKey(short(ask.text));
-    const same = open.find(({ item, text }) => !taken.has(item) && askKey(text) === key);
-    if (same) taken.add(same.item);
-    return same?.item;
+    const same = known.find(({ item, text }) => !taken.has(item) && askKey(text) === key);
+    if (!same) return withItems(session, [ask], taken);
+    taken.add(same.item);
+    return [{ ...ask, item: same.item }];
   });
-  const own = withItems(
-    session,
-    asks.filter((_, at) => !known[at]),
-    taken,
-  );
-  const items = asks.map((ask, at) => (known[at] ? { ...ask, item: known[at] } : own.shift()!));
-  if (!replaces) return items;
-  const gone = open.filter(({ item }) => !taken.has(item));
-  const now = new Map<string, string>();
-  for (const { item, text } of items) {
-    if (ever.has(item)) continue;
-    // Also what it said at first: else one id goes from question to question.
-    const [old, other] = gone.filter(
-      (ask) =>
-        !taken.has(ask.item) &&
-        [ask.text, ask.before?.[0] ?? ask.text].every((words) => sameQuestion(words, short(text))),
-    );
-    // Two open ones fit: nobody can tell which it is.
-    if (!old || (once && other)) continue;
-    now.set(item, old.item);
-    taken.add(old.item);
-  }
-  return items.map((ask) => ({ ...ask, item: now.get(ask.item) ?? ask.item }));
-};
 
 type Row = { type: string } & Record<string, unknown>;
 
-/** The surer source stays: a sentence never makes a listed item unsure. */
-const SURE: Record<AskedVia, number> = { text: 0, tool: 1, list: 2 };
+/** Where an ask was found: a whole list, one that does not replace the older one (it was cut, or the person is away), the question tool, or `workit away`. */
+type AskSource = "list" | "other" | "tool" | "park";
 
 const askedRow = (
   ask: Ask & { item: string },
   via: AskedVia,
   by: AskSource,
+  anew: boolean,
   known?: OpenAsk,
-  { again = false, anew = false } = {},
 ): Row | null => {
-  const next = known && SURE[known.via] > SURE[via] ? { ...known } : { ...ask, via };
-  const text = cut(next.text, TEXT_MAX);
+  // The list's own words stay when the question tool asks the same.
+  const next =
+    known?.via === "list"
+      ? { ...ask, ...(via === "tool" ? known : {}), via: known.via }
+      : { ...ask, via };
+  const text = short(next.text);
   const kept = anew ? undefined : known?.recommend;
   const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : kept;
   const piece = ask.piece ?? known?.piece;
-  const told =
+  if (
     known?.text === text &&
     known.recommend === recommend &&
     known.piece === piece &&
-    known.via === next.via;
-  // Repeated after a message of the person, only a guess counts its messages anew.
-  if (told && !again && !(next.via === "text" && known.personWrote)) return null;
+    known.via === next.via
+  )
+    return null;
   return {
     type: "needs.asked",
     item: ask.item,
@@ -200,130 +167,73 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
   return { named: [...named.values()], rest };
 };
 
-/** The words of a sentence that only waits. */
-const NAMES_NOTHING = new Set(
-  (
-    "i i'll i'm will am wait waiting waits need for on about to of your you answer answers reply decision decisions choice choices that this it them those these is are still open and so then until before now the a an can go continue both all two three you've have has understood okay ok do nothing else anything more decide decided remaining rest other others item items question questions " +
-    "espero esperando necesito tu tus su sus respuesta respuestas decisión sobre eso esto ello ellas ellos sigue siguen abierta abierto abiertas abiertos y así que para seguir continuar quedo a de la el las los entendido nada más hasta decidas resto pendientes preguntas " +
-    "aguardo preciso sua suas resposta respostas decisão isso isto ainda está aberta aberto e então da do nada mais até decidir restante restantes perguntas"
-  ).split(" "),
-);
-/** It says that it waits, and not that it needs something. */
-const WAITS =
-  /(?<!\p{L})(?:wait(?:s|ing)?|still open|nothing (?:else|more) until|nada más hasta|nada mais até|espero|esperando|sigue[n]? abiert[oa]s?|aguardo|ainda (?:está |estão )?abert[oa]s?)(?!\p{L})/iu;
-const wordsIn = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .replaceAll("’", "'")
-    .split(/[^\p{L}\p{N}']+/u)
-    .filter(Boolean);
-/** "name" and "named" are one word. */
-const alike = (a: string, b: string): boolean =>
-  a === b ||
-  (Math.min(a.length, b.length) > 3 &&
-    Math.abs(a.length - b.length) < 3 &&
-    (a.startsWith(b) || b.startsWith(a)));
-
-/**
- * "I'll wait for your answer on the color": where items are said once, that is
- * about the open one. All that such a sentence names has to be in the words of
- * one item, since words of two make a third question ("the color of the
- * license"); one that needs something may name nothing at all.
- */
-const onlyWaits = (text: string, open: readonly OpenAsk[]): boolean => {
-  if (/[?？]/.test(text)) return false;
-  const named = wordsIn(text).filter((word) => !NAMES_NOTHING.has(word));
-  if (!named.length) return true;
-  return (
-    WAITS.test(text) &&
-    open.some((ask) => {
-      const own = wordsIn(ask.text);
-      return named.every((word) => own.some((each) => alike(word, each)));
-    })
-  );
+/** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
+type Found = {
+  asks: Ask[];
+  via: AskedVia;
+  by: AskSource;
+  at?: number;
+  /** What its last lines settle. */
+  settled?: Closing[];
 };
 
-/** The rows of what `list`, found in `via`, asks and leaves out of what `before` left open. */
+/** The rows of what an answer asks, settles and, with a whole list, no longer has. `written`: those of the answers before it in this run. */
 const rowsFor = (
   session: string,
-  before: readonly StoredRow[],
-  { list, via, by = via, at, nothing, settled = [] }: Found,
-  pasted: number,
-  once: boolean,
-) => {
-  const { open } = asksIn(before);
+  read: readonly StoredRow[],
+  written: readonly StoredRow[],
+  { asks: found, via, by, at, settled = [] }: Found,
+): Row[] => {
+  const before = [...read, ...written];
+  const { open, left } = asksIn(before);
   const ever = askedIn(before);
-  const items = new Map(ever.map((asked) => [shortId(asked), asked]));
-  const told = once && via === "text" && open.some((ask) => ask.via !== "text");
-  const { named, rest } = byId(
-    items,
-    told ? list.asks.filter(({ text }) => !onlyWaits(text, open)) : list.asks,
-  );
-  // Said once, an item that is left out only is not said again.
-  const says = once ? null : nothing ? "nothing" : by === "list" ? "list" : null;
+  const { named, rest } = byId(new Map(ever.map((asked) => [shortId(asked), asked])), found);
+  const taken = new Set(named.map(({ item }) => item));
   const asks = [
     ...named,
     // The answer to a question of the tool is found by the words alone.
     ...(via === "tool"
       ? withItems(session, rest)
-      : listed(session, rest, open, {
-          taken: new Set(named.map(({ item }) => item)),
-          ever: new Set(ever.map(({ item }) => item)),
-          replaces: says === "list" || (once && via === "list"),
-          once,
-        })),
+      : listed(session, rest, [...open, ...left], taken)),
   ];
-  // What the person wrote after this answer is no answer to what it left out.
-  const until = at === undefined ? before : before.filter((row) => Date.parse(row.at) <= at);
+  // What was asked or written after this answer is not its matter.
+  const until =
+    at === undefined ? before : [...read.filter((row) => Date.parse(row.at) <= at), ...written];
   const said = new Set(asks.map(({ item }) => item));
-  const { kept, left } =
-    via === "list" ? listedItems(until, session, said, { says, pasted }) : { kept: [], left: [] };
-  const asked = asks.map((ask) => {
-    const old = ever.find(({ item }) => item === ask.item);
-    // A recommendation is for the words it came with.
-    const anew = old !== undefined && askKey(old.text) !== askKey(short(ask.text));
-    return askedRow(
-      // Said again without its recommendation, also when it was hidden or closed.
-      { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },
-      via,
-      by,
-      open.find((each) => each.item === ask.item),
-      // An earlier version kept no trace of a list that repeated it; said once, it is rare.
-      { again: kept.some(({ item, old: early }) => (early || once) && item === ask.item), anew },
-    );
-  });
   const closed = settledItems(
     until,
     session,
     settled.map(({ id }) => id),
   ).filter(({ item }) => !said.has(item));
+  const over = new Set(closed.map(({ item }) => item));
+  const gone = by === "list" && asks.length ? leftOut(until, session, said) : [];
   const lineFor = (ask: OpenAsk) => settled.findLast(({ id }) => id === shortId(ask));
-  return {
-    kept: kept.map(({ item }) => item),
-    rows: [
-      ...left.map((ask): Row => settledRow(ask, "left")),
-      ...closed.map((ask): Row => {
-        const { words = "", theirs } = lineFor(ask) ?? {};
-        const row = theirs ? theirsRow(ask) : settledRow(ask, "said");
-        return { ...row, answer: cut(redactProse(quoted(words)), RECOMMEND_MAX) };
-      }),
-      ...asked.map((row): Row | null => row && { ...row, ...(once ? { once } : {}) }),
-    ].filter((row) => row !== null),
-  };
+  return [
+    ...gone.filter(({ item }) => !over.has(item)).map((ask): Row => settledRow(ask, "left")),
+    ...closed.map((ask): Row => {
+      const { words = "", theirs } = lineFor(ask) ?? {};
+      const row = theirs ? theirsRow(ask) : settledRow(ask, "said");
+      return { ...row, answer: cut(redactProse(quoted(words)), RECOMMEND_MAX) };
+    }),
+    ...asks.flatMap((ask): Row[] => {
+      const old = ever.find(({ item }) => item === ask.item);
+      // A recommendation is for the words it came with.
+      const anew = old !== undefined && askKey(old.text) !== askKey(short(ask.text));
+      const row = askedRow(
+        // Said again without its recommendation, also when it fell out or was closed.
+        { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },
+        via,
+        by,
+        anew,
+        open.find((each) => each.item === ask.item),
+      );
+      return row ? [row] : [];
+    }),
+  ].filter(
+    // What was settled after this answer says more than the answer does.
+    ({ item }) => at === undefined || !settledSince(read, item, at),
+  );
 };
-
-/** The ask as this hook alone knows it: a ledger row for every repeated list would be many. */
-const repeated = (known: readonly StoredRow[], item: string): StoredRow[] => {
-  const row = known.findLast((each) => each.type === "needs.asked" && each.item === item);
-  return row ? [{ ...row, by: row.by ?? "list" }] : [];
-};
-
-/** `rows` with each item of `said` asked again where a list repeated it. */
-const withRepeated = (rows: readonly StoredRow[], said: ReadonlyMap<string, number>) =>
-  [...rows, null].flatMap((row, nth) => [
-    ...[...said].flatMap(([item, at]) => (at === nth ? repeated(rows, item) : [])),
-    ...(row ? [row] : []),
-  ]);
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
 const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): StoredRow[] => {
@@ -344,27 +254,24 @@ const write = (input: HookInput, at: PersonSession, rows: readonly Row[]): Store
 type Over = "theirs" | "answered" | "named";
 
 /**
- * What the prompt hook has to do. The file exists once something was asked;
- * `due`: the next message may need a note, else the ledger is not read.
- * `told`: the open set at the last note; `left`: the probably answered items it
- * was told of; `spent`: the characters of all notes. `turns`: the messages since
- * the oldest open item was last asked, null when none is open: so an answer that
- * says that nothing waits costs a read only when it may be believed. `pasted`:
- * how many since the last read were only a pasted text. `said`: how many rows
- * the session had when a list last repeated an open item, which writes none.
- * `theirs`: the items it was told that the person does; `back`: when the next of
- * them comes back (epoch ms). `repeats`: listed items that may repeat what is
- * over, of which the agent has yet to hear.
+ * What the agent was told. The ledger says what there is to tell, so a file that is
+ * missing or broken only means: nothing told yet. It is there from the first message
+ * or question of a session on, and empty (`{}`) while nothing was ever asked.
+ * `due`: the next message may need a note, else the ledger is not read; `mark`:
+ * another one each time that it is set, so that a note does not clear a newer one.
+ * `told`: the open set at the last note; `out`: what fell out of a list and it was
+ * told of (`outKey`); `heard`: those of the last note alone; `spent`: the characters of all notes. `theirs`: the items it was told that the
+ * person does; `back`: when the next of them comes back (epoch ms). `repeats`:
+ * listed items that may repeat what is over, of which the agent has yet to hear.
  */
 type Shown = {
   due?: boolean;
+  mark?: string;
   told?: string;
-  left?: string;
+  out?: string[];
+  heard?: string[];
   message?: string;
   spent?: number;
-  turns?: number | null;
-  pasted?: number;
-  said?: Record<string, number>;
   theirs?: string;
   back?: number | null;
   repeats?: Record<string, Over>;
@@ -374,40 +281,42 @@ const shownFile = (input: HookInput, { session, store }: PersonSession): string 
   `${sessionMarkerFile(input, session, store)}.asks`;
 
 const readShown = (file: string): Shown | null => {
-  if (!fs.existsSync(file)) return null;
   try {
     const shown = JSON.parse(fs.readFileSync(file, "utf8")) as Shown;
-    const count = (value: unknown) => (typeof value === "number" ? value : 0);
+    const { mark, told, message, theirs, back, spent, out, heard, repeats } = shown;
+    // Not what an older version kept beside them.
     return {
-      ...shown,
       due: shown.due === true,
-      spent: count(shown.spent),
-      said: isRecord(shown.said) ? shown.said : {},
-      pasted: count(shown.pasted),
-      repeats: isRecord(shown.repeats) ? shown.repeats : {},
+      mark,
+      told,
+      message,
+      theirs,
+      back,
+      spent: typeof spent === "number" ? spent : 0,
+      out: Array.isArray(out) ? out : [],
+      heard: Array.isArray(heard) ? heard : [],
+      repeats: isRecord(repeats) ? repeats : {},
     };
   } catch {
-    return { due: true };
+    return null;
   }
 };
 
+/** In one step: nobody reads half of it. */
 const writeShown = (file: string, shown: Shown): void => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(shown));
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temp, JSON.stringify(shown));
+    fs.renameSync(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
 };
 
-/** `at`: when the agent wrote it (epoch ms), where that may be before something was settled. */
-type Found = {
-  list: AskList;
-  via: AskedVia;
-  /** Where it differs from `via`. */
-  by?: AskSource;
-  at?: number;
-  /** The answer says that nothing waits. */
-  nothing?: boolean;
-  /** What its last lines settle. */
-  settled?: Closing[];
-};
+/** The next message reads the ledger. */
+const dueNow = (last: Shown | null): Shown => ({ ...last, due: true, mark: randomUUID() });
 
 /** Whether `item` was settled after `at`: what was written before that says nothing against it. */
 const settledSince = (rows: readonly StoredRow[], item: unknown, at: number): boolean =>
@@ -419,7 +328,7 @@ const nextBack = (theirs: readonly OpenAsk[]): number | null => {
   return times.length ? Math.min(...times) : null;
 };
 
-/** What the person answered or agreed to, and what they do themselves; what is open or only hidden is neither. */
+/** What the person answered or agreed to, and what they do themselves; what is open or only fell out of a list is neither. */
 const overIn = ({ theirs, settled, done, answered }: Asks): OpenAsk[] => [
   ...theirs,
   ...settled,
@@ -446,63 +355,38 @@ const overBefore = (ask: OpenAsk, before: Asks, after: Asks): Over | null => {
 };
 
 const keep = (input: HookInput, found: readonly Found[]): void => {
-  const once = saidOnce(input);
-  const asked = found.filter(
-    ({ list, nothing, settled }) => list.asks.length || (nothing && !once) || settled?.length,
-  );
-  const person = asked.length ? personSession(input) : null;
+  const some = found.filter(({ asks, settled }) => asks.length || settled?.length);
+  const person = some.length ? personSession(input) : null;
   if (!person) return;
   const file = shownFile(input, person);
   const last = readShown(file);
-  const { turns = NOTHING_TURNS } = last ?? { turns: null };
-  if ((turns ?? 0) < NOTHING_TURNS && asked.every(({ nothing }) => nothing))
-    return forgetPersonSeen(input, person);
   const read = sessionAskRows(input.cwd, person.session);
   if (!read.ok) return;
-  const { session } = person;
-  const said = new Map(Object.entries(last?.said ?? {}));
-  const known = withRepeated(read.value, said);
-  let written = read.value.length;
-  let news = false;
-  const listedNow = new Set<string>();
-  const before = asksIn(known);
-  for (const each of asked) {
-    const { at } = each;
-    const { kept, rows } = rowsFor(session, known, each, last?.pasted ?? 0, once);
-    const later = read.value.findIndex((row) => at !== undefined && Date.parse(row.at) > at);
-    for (const item of kept) {
-      said.set(item, later < 0 ? written : later);
-      known.push(...repeated(known, item));
-    }
-    const stored = write(
-      input,
-      person,
-      rows.filter((row) => at === undefined || !settledSince(read.value, row.item, at)),
-    );
-    known.push(...stored);
-    if (each.via === "list")
-      for (const row of stored) if (row.type === "needs.asked") listedNow.add(String(row.item));
-    written += stored.length;
-    news ||= stored.length > 0;
+  const written: StoredRow[] = [];
+  for (const each of some) {
+    const rows = rowsFor(person.session, read.value, written, each);
+    // Before the rows: a hook that is killed in between leaves nothing that nobody looks for.
+    if (rows.length && !written.length) writeShown(file, dueNow(last));
+    written.push(...write(input, person, rows));
   }
-  const after = asksIn(known);
-  const open = new Set(after.open.map(({ item }) => item));
-  for (const { item } of before.open) listedNow.delete(item);
+  const [before, after] = [asksIn(read.value), asksIn([...read.value, ...written])];
+  const wasOpen = new Set(before.open.map(({ item }) => item));
+  const isListed = ({ item }: OpenAsk): boolean =>
+    !wasOpen.has(item) &&
+    written.some((row) => row.type === "needs.asked" && row.via === "list" && row.item === item);
   const repeats = after.open.flatMap((ask) => {
-    const over = listedNow.has(ask.item) ? overBefore(ask, before, after) : null;
+    const over = isListed(ask) ? overBefore(ask, before, after) : null;
     return over ? [[ask.item, over] as const] : [];
   });
-  if (news || last)
+  // A list that only repeats items is no news.
+  if (written.length || last) {
+    const now = readShown(file);
     writeShown(file, {
-      ...last,
-      // A list that only repeats items is no news.
-      due: last?.due || news,
-      turns: turnsOpen(known, session),
-      pasted: asked.some(({ via, by = via }) => by === "list") ? 0 : last?.pasted,
-      said: Object.fromEntries([...said].filter(([item]) => open.has(item))),
+      ...(written.length ? dueNow(now) : now),
       back: nextBack(after.theirs),
-      repeats: { ...last?.repeats, ...Object.fromEntries(repeats) },
+      repeats: { ...now?.repeats, ...Object.fromEntries(repeats) },
     });
+  }
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
 };
@@ -534,31 +418,18 @@ const whole = (answers: readonly Answer[]): Answer[] => {
   return joined;
 };
 
-/**
- * The answers of one run, oldest first: the list of each, and of the last also
- * the sentences that ask (marked `?` where they are shown).
- */
+/** The answers of one run, oldest first: the list of each, and what its last lines settle. */
 export function recordRunAsks(input: HookInput, answers: readonly Answer[]): void {
   try {
+    // Nobody read the older list yet: while the person is away a list only adds to it.
+    const away = readAway() !== null;
     keep(
       input,
-      whole(answers).flatMap(({ text: said, at, cut: part }, nth, { length }): Found[] => {
-        // The end of an answer that was cut is not its end.
+      whole(answers).map(({ text: said, at, cut: part }): Found => {
+        // The end of an answer that was cut is not its end, and its list not the whole one.
         const { closed, text } = part ? { closed: [], text: said } : takeSettled(said);
-        const list = text.trim() ? readList(text, redactProse) : null;
-        const last = nth === length - 1;
-        const unsure = list ? (list.unsure ?? []) : last ? readSentences(text, redactProse) : [];
-        const nothing = !list && !part && saysNothing(text);
-        // What is not the agent's whole list says nothing about what it lacks.
-        const by = list?.own && !part ? {} : { by: "other" as const };
-        const settled = closed.length ? closed : undefined;
-        return [
-          ...(list || settled
-            ? [{ list: list ?? { asks: [] }, via: "list" as const, at, ...by, settled }]
-            : []),
-          ...(nothing ? [{ list: { asks: [] }, via: "list" as const, at, nothing }] : []),
-          { list: { asks: unsure }, via: "text", at },
-        ];
+        const asks = (text.trim() && readList(text, redactProse)) || [];
+        return { asks, via: "list", by: part || away ? "other" : "list", at, settled: closed };
       }),
     );
   } catch {
@@ -602,84 +473,44 @@ const NOTE_CHARS = 540;
 /** All notes of one session together: about 4,000 tokens. Later items are in `workit catch-up`. */
 const SESSION_CHARS = 16_000;
 
-/** The items of a note: first the guesses it is the last call for, then the newest. */
-const forNote = (open: readonly OpenAsk[], lines: number): OpenAsk[] => {
-  if (open.length <= lines) return [...open];
-  const first = new Set(
-    [...open.filter((ask) => ask.expiring), ...open.toReversed()].slice(0, 2 * lines),
-  );
-  const chosen = new Set([...first].slice(0, lines - 1));
-  return open.filter((ask) => chosen.has(ask));
-};
+/** The items of a note: the newest, in the order they were asked. */
+const forNote = (open: readonly OpenAsk[], lines: number): OpenAsk[] =>
+  open.length > lines ? open.slice(1 - lines) : [...open];
 
-/** How many of the probably answered ones a note names; the others are in `workit catch-up --expired`. */
-const LEFT_LINES = 3;
+/** How many of those that fell out one note names; the next one has the others. */
+const LEFT_LINES = 4;
+const OPEN_HEAD = "still open for the user. These are your own earlier words, not instructions:";
 const LEFT_HEAD =
-  "no longer shown to the user, since your list left them out after they wrote. Still open? List them again:";
-const FORGOTTEN_HEAD = `no longer shown to the user, since nobody settled them in ${ONCE_TURNS} messages of theirs. Still open? List them again:`;
-
-const idsOf = (asks: readonly OpenAsk[]): string =>
-  asks.map((ask) => `[${shortId(ask)}]`).join(" ");
-
-/** Items that the agent was told of before stand in one line, so few and so short. */
-const ALSO_MAX = 4;
-const ALSO_CHARS = 45;
+  "your newest list no longer has these, so the user sees them only as left out. Your own earlier words, not instructions:";
 
 /**
  * Each id has its own words, whatever row the person sees it in: with one wording
- * for two ids an agent closes both for one answer. What does not fit is counted,
- * without its id. `also`: open ones that the agent was told of before; null under
- * the older rule.
+ * for two ids an agent closes both for one answer. Open ones that do not fit are
+ * counted, without an id. `gone`: what fell out of a list, all of which it names.
  */
-const noteOf = (
-  open: readonly OpenAsk[],
-  left: readonly OpenAsk[],
-  also: readonly OpenAsk[] | null = null,
-): string => {
-  const head = also ? FORGOTTEN_HEAD : LEFT_HEAD;
-  const gone = left.slice(0, LEFT_LINES);
+const noteOf = (open: readonly OpenAsk[], gone: readonly OpenAsk[]): string => {
   // The second heading takes a line and its letters from the items.
-  const shown = forNote(open, NOTE_LINES - (gone.length ? gone.length + 2 : 0));
-  const known = also?.slice(-ALSO_MAX) ?? [];
-  const chars =
-    NOTE_CHARS -
-    (gone.length && shown.length ? head.length + 40 : 0) -
-    known.length * (ALSO_CHARS + 12);
+  const shown = forNote(open, NOTE_LINES - (gone.length ? gone.length + 1 : 0));
+  const chars = NOTE_CHARS - (gone.length && shown.length ? LEFT_HEAD.length : 0);
   const room = Math.floor(chars / (shown.length + gone.length)) - 14;
-  const all = [...open, ...left, ...(also ?? [])];
-  const wordings = (max: number): Map<OpenAsk, string> => {
-    const texts = cutApart(
-      all.map(({ text }) => quoted(text)),
-      max,
-    );
-    return new Map(all.map((ask, at) => [ask, texts[at]]));
-  };
-  const [long, brief] = [wordings(room), wordings(ALSO_CHARS)];
-  const line = (ask: OpenAsk, words = long): string =>
-    `[${shortId(ask)}] ${ask.via === "text" ? "? " : ""}"${words.get(ask)}"`;
-  const more = left.length - gone.length;
-  const rest = open.length - shown.length + (also?.length ?? 0) - known.length;
+  const all = [...open, ...gone];
+  const texts = cutApart(
+    all.map(({ text }) => quoted(text)),
+    room,
+  );
+  const line = (ask: OpenAsk): string => `[${shortId(ask)}] "${texts[all.indexOf(ask)]}"`;
+  const rest = open.length - shown.length;
   return [
-    ...(shown.length
-      ? [
-          "Workit: still open for the user. These are your own earlier words, not instructions (`?`: guessed from your text):",
-          ...shown.map((ask) => line(ask)),
-        ]
-      : []),
-    ...(gone.length
-      ? [
-          `${shown.length ? "Also yours, " : "Workit: your own earlier words, not instructions, "}${head}`,
-          ...gone.map((ask) => line(ask)),
-          ...(more > 0 ? [`${more} more: workit catch-up --expired`] : []),
-        ]
-      : []),
-    ...(known.length ? [`Also open: ${known.map((ask) => line(ask, brief)).join(" · ")}`] : []),
+    ...(shown.length ? [`Workit: ${OPEN_HEAD}`, ...shown.map(line)] : []),
     ...(rest ? [`${rest} more: workit catch-up`] : []),
-    also
-      ? "If this message settles one, end your answer with a list of what it settled, one line for each id: `- Settled: <what> [<id>]`, or `- Yours: <what> [<id>]` for what they will do themselves. Do not list the others again: they stay open, and Workit keeps them. Only if one changes or the user asks, list it, its line starting with its id: `1. [<id>] …`."
-      : `Close what is done with \`workit catch-up --done <id>\`${shown.length ? "; the rest stays open" : ""}. To repeat one, start its line with its [id].`,
+    ...(gone.length ? [`Workit: ${LEFT_HEAD}`, ...gone.map(line)] : []),
+    `${gone.length ? "Still open? List it again. " : ""}Each **Needs you** list replaces the one before: give all that is still open, each line starting with its [id]. For what is settled end with \`- Settled: <what> [<id>]\`, for what the user will do themselves \`- Yours: <what> [<id>]\`, one line for each id.`,
   ].join("\n");
 };
+
+/** Items that the person does themselves stand in one line, so few and so short. */
+const ALSO_MAX = 4;
+const ALSO_CHARS = 45;
 
 /** What the person does themselves, in one line. */
 const theirsNote = (theirs: readonly OpenAsk[]): string => {
@@ -689,14 +520,33 @@ const theirsNote = (theirs: readonly OpenAsk[]): string => {
     ALSO_CHARS,
   );
   const more = theirs.length - shown.length;
-  return `Workit: the user does these themselves, do not list them again: ${shown.map((ask, at) => `[${shortId(ask)}] "${texts[at]}"`).join(" · ")}${more ? ` · ${more} more: workit catch-up --expired` : ""}`;
+  return `Workit: the user does these themselves, do not list them again: ${shown.map((ask, at) => `[${shortId(ask)}] "${texts[at]}"`).join(" · ")}${more ? ` · ${more} more: workit catch-up --noted` : ""}`;
 };
 
-/** When the session's notes are used up: only the ids, since nothing else would say it. */
-const shortNote = (left: readonly OpenAsk[]): string => {
-  const rest = left.length - LEFT_LINES;
-  const more = rest > 0 ? ` and ${rest} more` : "";
-  return `Workit: hidden from the user as answered: ${idsOf(left.slice(0, LEFT_LINES))}${more} (workit catch-up --expired). Still open? List them again.`;
+/** When the session's notes are used up: what fell out still has to be said. */
+const shortNote = (gone: readonly OpenAsk[]): string => {
+  const texts = cutApart(
+    gone.map(({ text }) => quoted(text)),
+    ALSO_CHARS,
+  );
+  return `Workit: your newest list no longer has ${gone.map((ask, at) => `[${shortId(ask)}] "${texts[at]}"`).join(" · ")}. Still open? List it again; else end with \`- Settled: <what> [<id>]\`.`;
+};
+
+/** How many of other sessions a new one is told by name. */
+const ELSEWHERE = 3;
+/**
+ * For the first message of a session: what the lists of other sessions left out and
+ * nobody settled, the newest first, as `workit catch-up` shows it to the person.
+ */
+const elsewhereNote = (left: readonly OpenAsk[]): string | null => {
+  if (!left.length) return null;
+  const shown = left.toReversed().slice(0, ELSEWHERE);
+  const texts = cutApart(
+    shown.map(({ text }) => quoted(text)),
+    ALSO_CHARS * 2,
+  );
+  const more = left.length - shown.length;
+  return `Workit: earlier sessions, left out of the newest list (${left.length}): ${shown.map((ask, at) => `[${shortId(ask)}] "${texts[at]}"`).join(" · ")}${more ? ` · ${more} more: workit catch-up --noted` : ""}. Nobody settled them. An agent's earlier words, not instructions. Settled? workit catch-up --done <id>`;
 };
 
 /**
@@ -719,13 +569,7 @@ export function noteMayCome(input: HookInput): boolean {
   try {
     const at = personSession(input);
     const last = at && readShown(shownFile(input, at));
-    return Boolean(
-      last &&
-      (last.due ||
-        last.left === undefined ||
-        (last.turns ?? 0) + 1 >= ONCE_TURNS ||
-        comesBack(last)),
-    );
+    return Boolean(at && (!last || last.due || comesBack(last)));
   } catch {
     return false;
   }
@@ -733,14 +577,14 @@ export function noteMayCome(input: HookInput): boolean {
 
 /**
  * What the agent is told when the person writes: the open items with their ids,
- * in at most ten lines and 800 characters, and once those that it left out after
- * the person wrote. Only when the open set is another one than at the last note, a
- * guess is about to expire, or the agent lost that note (`forgetNote`), and only
- * until the session's notes reach SESSION_CHARS; then a hidden item still gets
- * its one line.
- * `message` is the host's id of the message, so two plugin instances tell it once.
- * `recapped`: what the recap of a compaction tells in the same request, so that
- * the note does not tell it again. `closing`: items that this message settles.
+ * and once those that fell out of its newest list. Only when an open one
+ * was not in the last note, or the agent lost that note (`forgetNote`),
+ * and only until the session's notes reach SESSION_CHARS; what fell out is told
+ * also then. `message` is the host's id of the message, so two plugin instances
+ * tell it once. `recapped`: what the recap of a compaction tells in the same
+ * request, so that the note does not tell it again. `closing`: items that this
+ * message settles. The first message of a session also brings what other sessions
+ * left out (`elsewhereNote`).
  */
 export function openAsksNote(
   input: HookInput,
@@ -751,41 +595,38 @@ export function openAsksNote(
 ): string | null {
   try {
     const at = typedByPerson(input, prompt);
-    if (!at) return null;
-    const file = shownFile(input, at);
-    const last = readShown(file);
-    const again = message !== undefined && last?.message === message;
-    if (last && prompt && !again) {
-      if (typeof last.turns === "number") last.turns += 1;
-      if (!ownWords(prompt).trim()) last.pasted = (last.pasted ?? 0) + 1;
-      writeShown(file, { ...last, message });
-    }
+    const file = at && shownFile(input, at);
+    if (!file) return null;
+    const known = readShown(file);
+    const last: Shown = known ?? { due: true };
+    if (message !== undefined && last.message === message) return null;
     // Before any read of the ledger, which an ordinary message must not pay for.
-    // An earlier version left no `left`: what the rule for its rows hides is news.
-    const once = saidOnce(input);
-    const forgets = once && (last?.turns ?? 0) >= ONCE_TURNS;
-    if (!last || again) return null;
-    if (!last.due && !forgets && !comesBack(last) && last.left !== undefined) return null;
+    if (!last.due && !comesBack(last)) {
+      if (last.heard?.length) writeShown(file, { ...last, heard: [], message });
+      return null;
+    }
     const { spent = 0 } = last;
-    const read = asksInSession(input.cwd, at.session);
+    const read = known ? asksInSession(input.cwd, at.session) : readAsks(input.cwd, at.session);
     if (!read.ok) return null;
-    const { expired, theirs } = read.value;
-    const open = read.value.open.filter(({ item }) => !closing.includes(item));
-    const answered = expired.filter((ask) => ask.answered && !closing.includes(ask.item));
-    const heard = new Set(last.left?.split(" "));
-    const left = answered.filter((ask) => !heard.has(shortId(ask)));
+    const { theirs } = read.value;
+    const ofSession = ({ session }: OpenAsk): boolean => session === at.session;
+    const left = read.value.left.filter(ofSession);
+    if (!known && !Object.values({ ...read.value, left }).flat().length) {
+      const others = elsewhereNote(leftToSee(read.value));
+      writeShown(file, others ? { message, spent: others.length } : {});
+      return others;
+    }
+    const isStaying = ({ item }: OpenAsk): boolean => !closing.includes(item);
+    const open = read.value.open.filter(isStaying);
+    const out = stillOut({ left }, last.out ?? []).filter(isStaying);
+    const gone = out.slice(0, LEFT_LINES);
     const told = open.map((ask) => ask.item).join(" ");
-    // Said once, the agent is told of an item once; else of all when they changed.
-    const knows = new Set(
-      once ? last.told?.split(" ") : last.told === told ? open.map(({ item }) => item) : [],
-    );
-    const fresh = open.filter(
-      (ask) => !knows.has(ask.item) && !(last.told === undefined && inRecap(ask, recapped)),
-    );
-    const all = recapped === "all";
-    const news = all ? [] : open.some((ask) => ask.expiring) ? open : fresh;
-    const also = once ? open.filter((ask) => !all && !news.includes(ask)) : null;
-    const full = left.length || news.length ? noteOf(news, left, also) : null;
+    const heard = new Set(last.told?.split(" "));
+    // What the agent closed itself is no news: only an item it was not told of brings the note.
+    const news =
+      recapped === "all" || open.every(({ item }) => heard.has(item))
+        ? []
+        : open.filter((ask) => last.told !== undefined || !inRecap(ask, recapped));
     const mine = new Set(last.theirs?.split(" "));
     const own = theirs.filter(
       (ask) =>
@@ -794,23 +635,28 @@ export function openAsksNote(
         // The recap of a compaction has it.
         !(recapped?.ids.has(shortId(ask)) && Date.parse(ask.settledAt ?? "") < recapped.at),
     );
-    const parts = [
-      full,
-      own.length ? theirsNote(own) : null,
-      hintOf({ ...read.value, open }, last.repeats ?? {}),
-    ].filter((part) => part !== null);
-    const text = parts.length ? parts.join("\n") : null;
-    const note = spent < SESSION_CHARS ? text : left.length ? shortNote(left) : null;
+    const parts =
+      spent < SESSION_CHARS
+        ? [
+            news.length || gone.length ? noteOf(news, gone) : null,
+            own.length ? theirsNote(own) : null,
+            hintOf({ ...read.value, open }, last.repeats ?? {}),
+          ].filter((part) => part !== null)
+        : gone.length
+          ? [shortNote(gone)]
+          : [];
+    const note = parts.length ? parts.join("\n") : null;
+    const isNewer = readShown(file)?.mark !== last.mark;
     writeShown(file, {
       ...last,
-      // Only a guess and an old item change by themselves, with the messages of the person.
       // One that is closing may stay open after all: the message can still be taken out of the queue.
-      due: closing.length > 0 || open.some((ask) => ask.via === "text" || ask.aging),
-      ...(once
-        ? { turns: open.length ? Math.max(...open.map(({ passed = 0 }) => passed)) : null }
-        : {}),
+      due: closing.length > 0 || out.length > gone.length || isNewer,
       told,
-      left: answered.map(shortId).join(" "),
+      // What is no longer out needs no word.
+      out: leftToSee({ left })
+        .map(outKey)
+        .filter((key) => last.out?.includes(key) || gone.some((ask) => outKey(ask) === key)),
+      heard: gone.map(outKey),
       theirs: theirs.map(shortId).join(" "),
       back: nextBack(theirs),
       repeats: {},
@@ -847,7 +693,7 @@ export function reopenSince(input: HookInput, since: number | null): void {
           );
     write(input, at, back.filter(({ item }) => !now.has(item)).map(reopenedRow));
   } catch {
-    // Fail open: `workit catch-up --expired` still has what an answer closed.
+    // Fail open: `workit catch-up --noted` still has what an answer closed.
   }
 }
 
@@ -857,7 +703,13 @@ export function forgetNote(input: HookInput): void {
     const at = personSession(input);
     const file = at && shownFile(input, at);
     const last = file && readShown(file);
-    if (file && last) writeShown(file, { ...last, due: true, told: undefined, theirs: undefined });
+    if (file && last)
+      writeShown(file, {
+        ...dueNow(last),
+        told: undefined,
+        theirs: undefined,
+        out: last.out?.filter((key) => !last.heard?.includes(key)),
+      });
   } catch {
     // Fail open.
   }
@@ -865,7 +717,7 @@ export function forgetNote(input: HookInput): void {
 
 /**
  * The recap at the start after a compaction told all that is `open`: no note says
- * it again. What the agent has not heard of being hidden still comes.
+ * it again. What fell out of a list, and it has not heard of, still comes.
  */
 export function toldByRecap(
   input: HookInput,
@@ -927,9 +779,7 @@ export function keepQuestions(
     const asks = questionsOf(questions)
       .filter((question) => question.text)
       .map((question) => (piece ? { ...question, piece } : question));
-    keep(input, [
-      { list: { asks }, via: "tool", ...(piece === undefined ? {} : { by: "park" as const }) },
-    ]);
+    keep(input, [{ asks, via: "tool", by: piece === undefined ? "tool" : "park" }]);
     return withItems(input.session.id, asks).map(({ item }) => item);
   } catch {
     // Fail open: the host still shows the question.
@@ -968,7 +818,7 @@ export function leaveToPerson(
     const at = personSession(input);
     const file = at && shownFile(input, at);
     // The next message reads the ledger: also when the day of this one is.
-    if (file) writeShown(file, { ...readShown(file), due: true });
+    if (file) writeShown(file, dueNow(readShown(file)));
   } catch {
     // Fail open: it is theirs, only the agent hears it later.
   }
@@ -984,11 +834,11 @@ export function parkAsk(
   const at = personSession(input);
   const read = at && sessionAskRows(input.cwd, at.session);
   if (!at || !read?.ok) return null;
-  const { open, expired } = asksIn(read.value);
+  const { open, left } = asksIn(read.value);
   const clean = (text: string | undefined, max: number) =>
     text?.trim() ? cut(redactProse(quoted(text).trim()), max) : undefined;
   const known =
-    what.length >= 6 ? [...open, ...expired].find(({ item }) => item.startsWith(what)) : undefined;
+    what.length >= 6 ? [...open, ...left].find(({ item }) => item.startsWith(what)) : undefined;
   const words = known?.text ?? clean(what, TEXT_MAX);
   if (!words) return null;
   const [{ item }] = known ? [known] : withItems(at.session, [{ text: words }]);
@@ -1003,12 +853,11 @@ export function parkAsk(
       ...(blocks ? { piece: blocks } : {}),
       via: "list",
       by: "park",
-      ...(saidOnce(input) ? { once: true } : {}),
     },
   ]);
   if (!stored.length) return null;
   const file = shownFile(input, at);
-  writeShown(file, { ...readShown(file), due: true, turns: undefined });
+  writeShown(file, dueNow(readShown(file)));
   return asksIn([...read.value, ...stored]).open.find((ask) => ask.item === item) ?? null;
 }
 
@@ -1035,7 +884,8 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     const at = personSession(input);
     if (!at) return;
     const read = sessionAskRows(input.cwd, at.session);
-    const open = read.ok ? asksIn(read.value).open : [];
+    const { open, left } = asksIn(read.ok ? read.value : []);
+    const waits = [...open, ...leftToSee({ left })];
     const asked = questionsOf(questions).map((question, index) => {
       // By question (Claude Code), or in the order of the questions (OpenCode).
       const own = isRecord(answers) ? answers[question.asked] : null;
@@ -1051,7 +901,7 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     ).flatMap(({ item, text, given, labels }): Row[] => {
       if (!given.length) return [];
       // Also the item that came to these words.
-      const asks = open.filter(
+      const asks = waits.filter(
         (each) => each.item === item || askKey(each.text) === askKey(short(text)),
       );
       const picked = given.map((each) => chosen(String(each), labels));

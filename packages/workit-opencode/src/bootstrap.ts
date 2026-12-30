@@ -10,19 +10,18 @@ const CACHE_DIRS = 32;
 /**
  * The contract in the same closed `<workit-contract>` block Claude Code
  * renders (#793), for the session's directory: a workspace with
- * `feedback: "off"` drops the feedback line (#777). `once`: the rule for
- * **Needs you** that the session knows. Built once per directory and rule.
+ * `feedback: "off"` drops the feedback line (#777). Built
+ * once per directory.
  */
-export const getWorkitBootstrap = (cwd: string = process.cwd(), once = true): string | null => {
-  const key = `${once}\0${cwd}`;
-  const hit = cached.get(key);
+export const getWorkitBootstrap = (cwd: string = process.cwd()): string | null => {
+  const hit = cached.get(cwd);
   if (hit !== undefined) {
-    cached.delete(key);
-    cached.set(key, hit);
+    cached.delete(cwd);
+    cached.set(cwd, hit);
     return hit;
   }
-  const block = `<workit-contract>\n${invariantBootstrap({ cwd, host: "opencode", once })}\n${OPENCODE_ADDENDUM}\n</workit-contract>`;
-  cached.set(key, block);
+  const block = `<workit-contract>\n${invariantBootstrap({ cwd, host: "opencode" })}\n${OPENCODE_ADDENDUM}\n</workit-contract>`;
+  cached.set(cwd, block);
   // Keep the last CACHE_DIRS directories: a long-lived server sees many.
   if (cached.size > CACHE_DIRS) cached.delete(cached.keys().next().value!);
   return block;

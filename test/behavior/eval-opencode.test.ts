@@ -29,7 +29,6 @@ import { makeWorld } from "@/scripts/eval/scaffold";
 import { getWorkitBootstrap } from "@/packages/workit-opencode/src/bootstrap";
 import { openAsksNote, recordAnswerAsks } from "@/packages/workit-core/src/hooks/needs-you";
 import { personSession, recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
-import { markSaidOnce, saidOnce } from "@/packages/workit-core/src/hooks/said-once";
 import { asksInSession } from "@/packages/workit-core/src/needs-you";
 import type { HookInput } from "@/packages/workit-core/src/hooks/protocol";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
@@ -958,7 +957,7 @@ test("Given neither --host nor --model, When the bench runs, Then it defaults to
   });
 });
 
-test("Given an OpenCode bench world, Then its .git/workit store supports kept questions and the said-once rule in both repo and worktree (#1447)", () => {
+test("Given an OpenCode bench world, Then its .git/workit store keeps questions in both repo and worktree (#1447)", () => {
   const world = makeWorld({
     id: "kept-questions",
     source: "#1447",
@@ -989,10 +988,6 @@ test("Given an OpenCode bench world, Then its .git/workit store supports kept qu
     const wtInput = input(world.worktree as string);
     expect(personSession(repoInput)?.store).toBe(path.join(world.repo, ".git", "workit"));
     expect(personSession(wtInput)?.store).toBe(path.join(world.repo, ".git", "workit"));
-    markSaidOnce(repoInput);
-    expect(saidOnce(repoInput)).toBe(true);
-    expect(saidOnce(wtInput)).toBe(true);
-
     recordAnswerAsks(
       repoInput,
       "Questions:\n\n**Needs you**\n1. Which license? (I recommend: MIT)\n2. Which color? (I recommend: auto)",

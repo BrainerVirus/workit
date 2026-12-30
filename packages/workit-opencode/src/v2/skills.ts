@@ -2,7 +2,6 @@
 // recorded for the session.
 import {
   forgetNote,
-  markSaidOnce,
   openAsksNote,
   overviewOnReturn,
   recordAnswers,
@@ -40,10 +39,6 @@ export const observeSkillLoad = (
   if (typeof input?.id === "string")
     recordSkillLoad(hookInput(root, String(event.sessionID), false), input.id, "tool");
 };
-
-/** A session's first prompt, before anything is noted of it: the rule it starts with. Never throws. */
-export const observeStart = (root: string, session: { id: string; parentID?: string }): void =>
-  markSaidOnce(hookInput(root, session.id, session.parentID !== undefined));
 
 /** What the cards of **Agree** in the person's message will settle once it arrives. Never throws. */
 export const agreedItems = (

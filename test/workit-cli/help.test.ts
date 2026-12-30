@@ -96,6 +96,8 @@ PARSERS.finding = [...PARSERS.finding, "task.ts#runFindingList"];
 
 // Flags a parser names but does not accept for this verb.
 const NOT_ACCEPTED: Record<string, string[]> = {
+  // Gone since #1510: it only answers what to use now.
+  "catch-up": ["--expired"],
   // parseTaskArgs reads --status only for `task list`.
   ...Object.fromEntries(
     TASK_FAMILY_NAMES.map((name) => [

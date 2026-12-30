@@ -356,7 +356,7 @@ const askedIn = (cwd: string, session: string) => {
     session,
     path.join(cwd, ".git", "workit"),
   );
-  writeFileSync(`${marker}.asks`, "{}");
+  writeFileSync(`${marker}.asks`, '{"due":true}');
 };
 
 test("Given two sessions that both ask, When the person comes back to one, Then it names what waits in the other, and at their next message there the other shows its own questions, once", () => {
