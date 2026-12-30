@@ -16,7 +16,7 @@ import {
   rawGitPost,
   rawGitPre,
   shellGate,
-  shellPolicy,
+  type HookDecision,
   type HookInput,
 } from "@workit-dev/core/hooks";
 import { repeatedCliFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
@@ -67,8 +67,7 @@ export type ShellBeforeEvent = { tool: string; sessionID: string; id: string; in
 
 /**
  * The lease rewrite of a simple heavy command, or null: only when the gates
- * the permission hook runs (branch policy, the raw-git deny, the write and
- * live-session gates) all pass on the original command.
+ * the permission hook runs (the raw-git deny, the write gate) all pass on the original command.
  */
 const leaseRewrite = (input: HookInput): string | null => {
   if (input.event.kind !== "shell.pre") return null;
@@ -78,13 +77,14 @@ const leaseRewrite = (input: HookInput): string | null => {
   // session, as the permission hook does for every command it allows).
   const plan = heavyGate(input.cwd, command, { host: "opencode" });
   if (plan.kind !== "rewrite") return null;
-  if (shellPolicy(input.cwd, command, "posix").kind === "deny") return null;
   if (rawGitPre(input, command, { nudge: false }).kind === "deny") return null;
   const owner = liveOwner(
     { host: "opencode", session: { id: input.session.id, parentId: null } },
     "in-process-plugin",
   );
-  if (shellGate(input.cwd, command, owner).kind === "deny") return null;
+  const gate = shellGate(input.cwd, command, owner);
+  if (gate.kind === "deny") return null;
+  keepNote(input.session.id, gate);
   return plan.command;
 };
 
@@ -135,6 +135,26 @@ const appendText = (result: ShellResult, text: string): ShellResult =>
     : Array.isArray(result.content)
       ? { ...result, content: [...result.content, { type: "text", text }] }
       : result;
+
+/** Per session, the gates' notes that its next completed tool result shows. */
+const notes = new Map<string, string>();
+
+/** The permission hook has no line beside a call that runs, so a gate's note waits here. */
+export const keepNote = (sessionID: string | undefined, decision: HookDecision): void => {
+  if (!sessionID || decision.kind !== "context") return;
+  notes.set(sessionID, [notes.get(sessionID), decision.text].filter(Boolean).join("\n"));
+  if (notes.size > 256) notes.delete(notes.keys().next().value!);
+};
+
+/** Puts the session's waiting notes on a completed tool result. */
+export const showNotes = (
+  event: Pick<ShellAfterEvent, "sessionID" | "status" | "result">,
+): void => {
+  const text = notes.get(event.sessionID);
+  if (!text || event.status !== "completed" || !event.result) return;
+  notes.delete(event.sessionID);
+  event.result = appendText(event.result, text);
+};
 
 /**
  * The OpenCode shell tool's completed result: record a noted raw commit and

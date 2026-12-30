@@ -63,7 +63,7 @@ const hasTaskStore = (cwd: string): boolean => {
 /**
  * What only Workit writes in its state dir, by path below it: `*` stands for any
  * rest of a name, `#` for a number. write-gate.ts refuses a write to one or into
- * it by this list too; crates/workit-native/src/hook_state.rs holds a copy
+ * it by this list too; crates/wk-core/src/hook/prefilter.rs holds a copy
  * (hook-prefilter-fixture.test.ts compares them).
  */
 const STATE_STORES = [
@@ -174,10 +174,13 @@ const reachTests = (dirs: ReachDirs) => {
   return { canon, at };
 };
 
+/** A `..` after a named step: from a symlink it climbs to another place than the text says. */
+const climbs = (file: string) => /\/\.\.(?:\/|$)/.test(file.replace(/^(?:\.{1,2}\/+)+/, ""));
+
 /** Whether an edit of `file` reaches a guarded path, by name or through a symlink. */
 const fileReaches = (file: string, cwd: string, dirs: ReachDirs): boolean => {
   const { canon, at } = reachTests(dirs);
-  return at(canon(path.resolve(cwd, file)));
+  return climbs(file) || at(canon(path.resolve(cwd, file)));
 };
 
 /** Whether shell `text` run in `cwd` may write a guarded path: one of its words names one. */
@@ -201,6 +204,7 @@ const mayReachWith = (text: string, cwd: string, dirs: ReachDirs): boolean => {
   if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;
   const reaches = (word: string) =>
+    climbs(word) ||
     at(
       canon(
         path.resolve(

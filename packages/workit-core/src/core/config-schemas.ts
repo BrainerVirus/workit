@@ -436,7 +436,7 @@ const configFileSchema = z
           .union([z.literal(1), z.literal(2)])
           .optional()
           .describe(
-            "Maximum subagent delegation depth: 2 (default: a depth-1 worker may spawn a read-only helper child within its worktree and scope; depth 3 is refused) or 1 (opt out: direct children of the lead only).",
+            "Maximum subagent delegation depth: 2 (default: a worker may start helpers within its worktree and scope; a verifier's or reviewer's helper only reads) or 1 (opt out: direct children of the lead only).",
           ),
       })
       .strict()

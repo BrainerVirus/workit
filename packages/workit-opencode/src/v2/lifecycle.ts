@@ -27,6 +27,7 @@ import { selectFanout } from "@workit-dev/core/src/fanout";
 import { currentBranch, worktreeTree } from "@workit-dev/core/src/git/rev";
 import { nativeWorkerFor, workerCoordinatorFor, type DirectChildren } from "../tools/workit";
 import { CONTINUATION_LINE } from "../runtime";
+import { keepNote } from "./shell";
 import { sameWorkspace } from "../shared/session";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { endSession, reapAtStart } from "@workit-dev/core/src/hooks/teardown";
@@ -270,10 +271,13 @@ const IMPLEMENTER_AGENT = "workit-implementer";
 /** The shipped judge agents (agents.ts): a launch of one needs no slice assignment (#1150). */
 const JUDGE_AGENTS = new Set(["workit-verifier", "workit-reviewer", "workit-decider"]);
 
-/** Read-only helper agents a depth-1 worker may launch when `delegation.maxDepth === 2` (#1141). */
+/** Helper agents that only read: the ones a judge may launch, and a worker without a note (#1141). */
 const READ_ONLY_NESTED_AGENTS = new Set(["explore"]);
-const FORBIDDEN_NESTED_ROLE =
-  /^[ \t]*ROLE:[ \t]*(?:verifier|reviewer|decider|implementer|babysit(?:ter)?)\b/imu;
+const NAMED_ROLE =
+  /^[ \t]*ROLE:[ \t]*(?:(verifier|reviewer|decider)|implementer|babysit(?:ter)?)\b/imu;
+/** Said beside a helper that may write, or one more level down (#1514). */
+const NESTED_ADVICE =
+  'workit: Workit keeps no worker for a helper of a helper: its edits land in this worker\'s worktree and nobody reviews them apart. Give a helper only reading (agent "explore"), one level down, and ask the coordinator for another worker when the work must change files.';
 
 const realPathOf = (value: string): string => {
   try {
@@ -1864,22 +1868,23 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
   };
 
   /**
-   * Nested delegation (`delegation.maxDepth === 2`, default; opt out with `1`,
-   * #1141): a depth-1 worker may spawn a read-only `explore` helper inside its
-   * own worktree and scope (no new worktree or worker identity), with worker
-   * orders on line 1. Write-capable/implementer agents and judges are refused
-   * at depth 2, and any depth-2 helper trying to spawn depth 3 is refused with
-   * "solve it yourself".
+   * Nested delegation (on by default; opt out with `delegation.maxDepth: 1`,
+   * #1141): a worker's helper gets worker orders on line 1 and stays inside the
+   * worker's worktree and scope, with no worktree or worker identity of its
+   * own. One that may write, or stands deeper, runs with a note (#1514).
+   * Refused: a judge, which only the coordinator launches, and below a judge
+   * any helper that may write, or the judge would write through it.
    */
   const vetoNestedLaunch = async (event: V2ToolEvent, session: V2SessionInfo): Promise<void> => {
-    const parentID = parentOf(session)!;
-    const parent = await readSession(parentID);
-    if (!parent || !sameWorkspace(root, parent.directory))
-      throw new LaunchRefused(lineageDenial(session, root));
-    if (parentOf(parent) !== undefined)
-      throw new LaunchRefused(
-        "delegation_lineage_denied: delegation.maxDepth is 2, and this session is already a depth-2 helper: depth-3 subagents are not allowed — solve it yourself with your own read, grep and glob tools, or report back to your parent worker",
-      );
+    // The caller, then each session above it, up to the coordinator's own child.
+    const line = [session];
+    let above = await readSession(parentOf(session)!);
+    while (above && parentOf(above) !== undefined && !line.some(({ id }) => id === above!.id)) {
+      line.push(above);
+      above = await readSession(parentOf(above)!);
+    }
+    if (!isTrustedLead(above)) throw new LaunchRefused(lineageDenial(session, root));
+    const lead = above!.id;
     const fields =
       typeof event.input === "object" && event.input !== null
         ? (event.input as Record<string, unknown>)
@@ -1888,25 +1893,32 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
     const agentRaw = typeof fields?.agent === "string" ? fields.agent.trim() : "";
     const prompt = typeof fields?.prompt === "string" ? fields.prompt : "";
     const selector = roleForAgentType(agentRaw, prompt);
-    const forbiddenRole = FORBIDDEN_NESTED_ROLE.exec(prompt)?.[0];
-    const isJudgeRequest =
+    const role = NAMED_ROLE.exec(prompt);
+    if (
       judgeAgentOf(event.input) !== null ||
       selector?.role === "verifier" ||
       selector?.role === "reviewer" ||
       selector?.role === "decider" ||
-      (forbiddenRole !== undefined && /verifier|reviewer|decider/iu.test(forbiddenRole));
-    if (isJudgeRequest)
+      role?.[1] !== undefined
+    )
       throw new LaunchRefused(
-        `delegation_lineage_denied: a depth-1 worker cannot spawn a judge (${clip(agentRaw || selector?.role || "judge", 40)}) at depth 2: judges must be launched directly by the coordinator so verification stays independent of the author lineage`,
+        `delegation_lineage_denied: a worker cannot spawn a judge (${clip(agentRaw || selector?.role || "judge", 40)}): judges must be launched directly by the coordinator so verification stays independent of the author lineage`,
       );
-    if (!READ_ONLY_NESTED_AGENTS.has(agentRaw) || forbiddenRole !== undefined)
+    const reads = READ_ONLY_NESTED_AGENTS.has(agentRaw) && role === null;
+    // A session whose agent the host does not say may be a judge.
+    const underJudge = line.some(({ id, agent }) => {
+      const runsAs = agent ?? childAgents.get(id);
+      return !runsAs || JUDGE_AGENTS.has(runsAs.trim()) || isJudge(lead, id);
+    });
+    if (underJudge && !reads)
       throw new LaunchRefused(
-        `delegation_lineage_denied: a depth-1 worker may only spawn a read-only helper (agent "explore") at depth 2, not ${agentRaw ? clip(agentRaw, 40) : "a write-capable or unnamed agent"}: keep edits in this worker, or report back so the coordinator launches another worker`,
+        `delegation_lineage_denied: a judge changes nothing, so it may only spawn a read-only helper (agent "explore"), not ${agentRaw ? clip(agentRaw, 40) : "an unnamed agent"}: report what should change to the coordinator instead`,
       );
     const listed = new TaskStore(root).listTasks();
+    const worker = line.at(-1)!.id;
     const parentWorker = listed.ok
       ? rowsOf(listed.data).find(
-          ({ task, entry }) => task.status === "active" && childOf(entry) === session.id,
+          ({ task, entry }) => task.status === "active" && childOf(entry) === worker,
         )?.entry
       : undefined;
     const parentWorktree = parentWorker ? workplaceOf(parentWorker) : null;
@@ -1915,7 +1927,7 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const resolvedNamed = workitWorktree(root, namedWorktree) ?? realPathOf(namedWorktree);
       if (resolvedNamed !== realPathOf(parentWorktree))
         throw new LaunchRefused(
-          `delegation_lineage_denied: a depth-2 helper works inside its parent worker's worktree (${parentWorktree}) and cannot target ${clip(namedWorktree, 80)}; drop that WORKTREE: line or point it at ${parentWorktree}`,
+          `delegation_lineage_denied: a helper works inside its parent worker's worktree (${parentWorktree}) and cannot target ${clip(namedWorktree, 80)}; drop that WORKTREE: line or point it at ${parentWorktree}`,
         );
     }
     if (continuation !== undefined) {
@@ -1923,13 +1935,10 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
       const child = childID ? await readSession(childID) : null;
       if (!child || parentOf(child) !== session.id || !sameWorkspace(root, child.directory))
         throw new LaunchRefused(unknownContinuation(event.input));
-      const runsAs = child.agent ?? childAgents.get(child.id) ?? null;
-      if (runsAs !== null && !READ_ONLY_NESTED_AGENTS.has(runsAs.trim()))
-        throw new LaunchRefused(
-          `delegation_lineage_denied: depth-2 continuation target ${clip(child.id, 40)} runs as ${clip(runsAs, 40)}, not a read-only helper`,
-        );
       return;
     }
+    if (!reads || line.length > 1)
+      keepNote(event.sessionID, { kind: "context", text: NESTED_ADVICE });
     if (fields) {
       const orders = workerOrders(parentWorktree, { maxDepth: 1 });
       const trimmed = prompt.trimStart();
@@ -1961,8 +1970,8 @@ export const createV2Lifecycle = (deps: V2LifecycleDeps): V2Lifecycle => {
 
   /**
    * Authorize `event.sessionID` with a single `readSession` lookup: returns
-   * `"lead"` for a trusted depth-0 coordinator, `"nested"` when `maxDepth === 2`
-   * allowed a depth-1 worker's read-only helper launch, or throws `LaunchRefused`.
+   * `"lead"` for a trusted depth-0 coordinator, `"nested"` for a worker's own
+   * helper launch (unless `maxDepth` is 1), or throws `LaunchRefused`.
    */
   const authorizeCaller = async (event: V2ToolEvent): Promise<"lead" | "nested"> => {
     const caller = await readSession(event.sessionID);

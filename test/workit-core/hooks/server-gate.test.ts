@@ -439,7 +439,8 @@ test("Given a gate bypass after `workit run --bg --`, When each host's hook runs
   expect(codex(root, command).permissionDecision).toBe("deny");
   expect(opencode(root, command).effect).toBe("deny");
   const branch = claude(root, "workit run --bg -- git checkout -b x");
-  expect(branch?.permissionDecisionReason).toContain("branch_policy_denied");
+  expect(branch?.permissionDecision).toBeUndefined();
+  expect(branch?.additionalContext).toContain("allowed_pattern");
 });
 
 test("Given `workit run --bg -- <heavy or server cmd>`, When the heavy gate plans it, Then it is left alone (the registry runs it, never a second wrap)", () => {

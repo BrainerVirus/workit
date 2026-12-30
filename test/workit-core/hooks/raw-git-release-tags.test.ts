@@ -94,10 +94,8 @@ test("Given bare release tags and no releaseTagPrefix, When a raw push of a rele
     }
     expect(denial(root, "git push origin 2.2.0")).toContain("git tag -a 2.2.0");
     expect(denial(root, "git push --tags")).toContain("workit git push --release <version>");
-    // A branch name off the policy is still judged by it.
-    expect(denial(root, "git push -u origin chore/x")).toContain(
-      'allowed_pattern: branch "chore/x"',
-    );
+    // A branch name off the policy is no reason to refuse a push (#1514).
+    expect(decision(root, "git push -u origin chore/x")?.permissionDecision).toBeUndefined();
   });
 });
 

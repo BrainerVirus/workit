@@ -271,9 +271,9 @@ your yes, and a write anywhere else asks as above:
   no host is refused on every host with the exact retry that adds
   `--host <the first autoHosts entry>`; an issue URL or `YTRACK_HOST` does not
   count, because ytrack's own pick can differ from what the hook sees. A write
-  with `--host` set to another host asks as with `ask`. A command that sets
-  `YTRACK_CONFIG_DIR` (any assignment before the call makes it not plain), or that
-  Workit cannot analyse, is refused.
+  with `--host` set to another host asks as with `ask`. A write in a
+  command that sets `YTRACK_CONFIG_DIR` (any assignment before the call makes it not
+  plain), or in one Workit cannot analyse, is refused.
 
 Hosts match on ytrack's own host key: lower case, with no scheme, default
 port, trailing `/` or `/api`, so `https://Sandbox.youtrack.cloud/` is
