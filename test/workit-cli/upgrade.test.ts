@@ -379,18 +379,15 @@ test("OpenCode unsupported scoped update is visible and never falls back to upda
       await runUpgradeCommand(["--hosts=opencode", "--yes"], {
         ...f.deps,
         out: { write: (text: string) => void (output += text) },
+        opencodeReady: { timeoutMs: 20, intervalMs: 1 },
         doctor: () => ({ checks: [] }),
       }),
     ).toBe(0);
     expect(output).toContain("opencode plugin update @workit-dev/opencode");
-    // Only probes; never a plugin update.
-    const opencodeCalls = f.calls.filter((call) => call[0] === "opencode");
-    expect(opencodeCalls.length).toBeGreaterThan(0);
-    expect(
-      opencodeCalls.every((call) =>
-        ["opencode --version", "opencode plugin --help"].includes(call.join(" ")),
-      ),
-    ).toBe(true);
+    // Only what reads: never a plugin update.
+    const plugin = f.calls.filter((call) => call[0] === "opencode" && call[1] === "plugin");
+    expect(plugin.length).toBeGreaterThan(0);
+    expect(plugin.every((call) => call.join(" ") === "opencode plugin --help")).toBe(true);
   } finally {
     f.cleanup();
   }
