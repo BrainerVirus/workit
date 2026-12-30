@@ -23,10 +23,8 @@ import { CODEX_MARKETPLACE } from "./codex-marketplace";
 import { type ReleaseTarget } from "./release";
 import { configHome } from "./skill-roots";
 
-/** Hosts `workit launch` can start. */
-export const LAUNCH_HOSTS: HostId[] = ["opencode", "codex"];
 /** Hosts `workit upgrade` covers. */
-export const HOSTS: HostId[] = [...LAUNCH_HOSTS, "claude-code", "antigravity"];
+export const HOSTS: HostId[] = ["opencode", "codex", "claude-code", "antigravity"];
 /** Hosts that load an updated plugin without a stopped boundary: OpenCode V2
  *  reloads plugins live; Claude Code and Antigravity load the new version on their next session. */
 export const LIVE_HOSTS = new Set<HostId>(["opencode", "claude-code", "antigravity"]);

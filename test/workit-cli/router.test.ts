@@ -316,7 +316,6 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   init: [[]],
   setup: [["--bogus"]],
   upgrade: [["--bogus"]],
-  launch: [[], ["nohost"]],
   doctor: [["--fix-lock", "--force"]],
   gc: [["--dry-run"]],
   install: [[]],
@@ -346,7 +345,6 @@ const JSON_ERROR_PATHS: Record<string, string[][]> = {
   ledger: [["list"]],
   "catch-up": [[], ["--done", "x"]],
   away: [["--show"], ["--park", ""]],
-  breaks: [[], ["--set", "always"]],
   handoff: [[], ["--task"]],
   "test-audit": [["--bogus"], ["--diff", "no-such-base"]],
   "test-affected": [["--bogus"], ["--runner", "bogus"], ["--dry-run"]],
@@ -423,12 +421,12 @@ test("under --json every verb's stdout is exactly one JSON document, error paths
 }, 180_000);
 
 test("under --json a verb's plain-text stdout becomes an envelope with its exit code", async () => {
-  const result = await run(["--json", "launch"]);
+  const result = await run(["--json", "upgrade", "--hosts=nohost"]);
   expect(result.code).toBe(2);
   expect(JSON.parse(result.stdout)).toMatchObject({
     ok: false,
     code: "invalid_input",
-    error: expect.stringContaining("Usage: workit launch"),
+    error: expect.stringContaining("Usage: workit upgrade"),
   });
-  expect(result.stderr).toContain("Usage: workit launch");
+  expect(result.stderr).toContain("Usage: workit upgrade");
 });

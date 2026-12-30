@@ -1,16 +1,16 @@
 // A session whose subscription is used up goes on with the next model of
-// `models.lead` and comes back after the reset (docs/specs/smart-breaks.md,
-// "Before a usage limit"). The host's retry hook is where it happens: a request
-// that a limit refused is sent again on the new model, so the run never fails
-// and nothing is said twice. Every failure here means that nothing changes.
+// `models.lead` and comes back after the reset (docs/specs/next-model.md).
+// The host's retry hook is where it happens: a request that a limit refused is
+// sent again on the new model, so the run never fails and nothing is said twice.
+// Every failure here means that nothing changes.
 //
 // Who set the model is in the session's file, written before each change: a
 // session on any other model than that file says was put there by the person,
 // and theirs always stays.
 import type { Context } from "@opencode/plugin/promise/plugin";
-import { breakPossible, WARM_MS } from "@workit-dev/core/src/breaks";
 import {
   ALL,
+  mayTidy,
   movedTo,
   nameOf,
   nearing,
@@ -22,12 +22,14 @@ import {
   sameModel,
   settled,
   stillOpen,
+  WARM_MS,
+  worthTidying,
   writeNext,
   type ModelRef,
   type Next,
   type NextState,
   type Reading,
-} from "@workit-dev/core/src/breaks-limit";
+} from "@workit-dev/core/src/next-model";
 import { configuredLocale } from "@workit-dev/core/src/catch-up-words";
 import { exhaustionFor } from "@workit-dev/core/src/core/model-fallback";
 import { whenUsedUp, type WhenUsedUp } from "@workit-dev/core/src/core/role-models";
@@ -89,10 +91,8 @@ export const createNextModel = (
   /** The session, when it is one of this checkout; else null. */
   sessionOf: (sessionID: string) => Promise<Session | null>,
   helperRuns: (sessionID: string) => Promise<boolean>,
-  breaks: {
-    show: (sessionID: string, line: string) => Promise<unknown>;
-    early: (sessionID: string, tokens: number) => boolean;
-  },
+  /** A line for the person alone, when the session is idle. */
+  show: (sessionID: string, line: string) => Promise<unknown>,
   /** When this plugin started: a run without a sign of life since then died with the server. */
   loaded: number,
 ) => {
@@ -270,9 +270,11 @@ export const createNextModel = (
     line?: string,
     always = false,
   ): boolean => {
-    if (!breakPossible(tokens) || stillOpen(state.tidied, limit.provider, Date.now())) return false;
-    if (!writeNext(inputOf(id), { ...state, tidied: limit }) || !breaks.early(id, tokens))
-      return false;
+    const now = Date.now();
+    if (!mayTidy(state, tokens, limit.provider, now)) return false;
+    // Written first: a crash from here on brings no second one.
+    if (!writeNext(inputOf(id), { ...state, tidied: { ...limit, at: now } })) return false;
+    ctx.session.compact({ sessionID: id, delivery: "steer" }).catch(() => {});
     if (line) tidying.set(id, { line, always });
     return true;
   };
@@ -313,7 +315,7 @@ export const createNextModel = (
       tidy(id, state, tokens, limit, words().tidied(model, near, found.next));
     } else if (
       // With little to carry over, the line at the limit is enough.
-      breakPossible(tokens) &&
+      worthTidying(tokens) &&
       !stillOpen(state.told, providerID, Date.now())
     ) {
       writeNext(input, say({ ...state, told: limit }, ...words().askNear(model, near, found.next)));
@@ -360,7 +362,7 @@ export const createNextModel = (
     if (!lines.length) return;
     if (!writeNext(inputOf(id), { ...state, moved: undefined, unsaid: undefined })) return;
     const showAll = async (): Promise<void> => {
-      for (; lines.length; lines.shift()) await breaks.show(id, lines[0]);
+      for (; lines.length; lines.shift()) await show(id, lines[0]);
     };
     showAll().catch(() => {
       const now = readNext(inputOf(id));

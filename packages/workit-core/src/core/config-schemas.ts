@@ -9,7 +9,6 @@
 // when a committed schema is stale.
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
-import { BREAK_MODES } from "../breaks";
 import { SECRET_FIELD_MODES } from "./secret/setting";
 import { CATCH_UP_MODES, COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
 import { IDLE_MODES } from "./procs-idle";
@@ -71,6 +70,8 @@ export const withSchemaRef = <T extends Record<string, unknown>>(
 type JsonSchema = Record<string, unknown>;
 
 const NO_REQUESTS = "the verb `requests` is gone since 5.1";
+const NO_BREAKS =
+  "the verb `breaks` is gone since 5.1, and the host's own setting says when it compacts";
 
 /** Settings that nothing reads any more, by the end of their path, and why. */
 const REMOVED_SETTINGS: Partial<Record<ConfigSchemaFile, Record<string, string>>> = {
@@ -83,6 +84,8 @@ const REMOVED_SETTINGS: Partial<Record<ConfigSchemaFile, Record<string, string>>
   "config.json": {
     requests: NO_REQUESTS,
     requestsModels: NO_REQUESTS,
+    breaks: NO_BREAKS,
+    breaksSetAt: NO_BREAKS,
   },
 };
 
@@ -402,28 +405,6 @@ const configFileSchema = z
       .optional()
       .describe(
         "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, a PR merged, a release came out or it asked you something, off never. Set with `workit catch-up --set`.",
-      ),
-    breaks: z
-      .union([
-        z.enum(BREAK_MODES),
-        z
-          .object({
-            default: z.enum(BREAK_MODES).optional().describe("The mode of every other workspace."),
-            workspaces: z
-              .record(z.string(), z.enum(BREAK_MODES))
-              .describe("The mode of a workspace, by its name in workspaces.json."),
-          })
-          .strict(),
-      ])
-      .optional()
-      .describe(
-        "What happens in a long OpenCode session at a good moment to compact it: auto (default) compacts it, ask shows one line, off does nothing. Set with `workit breaks --set`.",
-      ),
-    breaksSetAt: z
-      .string()
-      .optional()
-      .describe(
-        "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
       ),
     secretField: z
       .enum(SECRET_FIELD_MODES)

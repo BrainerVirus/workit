@@ -143,7 +143,6 @@ function problem(argv: string[]): string | null {
   const positionalFirst = usageLines(entry).some((line) => line.startsWith(`workit ${verb} <`));
   if (
     entry.subcommands?.length &&
-    !entry.passthrough &&
     !positionalFirst &&
     next !== undefined &&
     /^[a-z][a-z-]*$/u.test(next) &&

@@ -258,10 +258,6 @@ export function checkFlags(entry: VerbEntry, args: readonly string[]): FlagCheck
       out.push(...args.slice(index));
       break;
     }
-    if (entry.passthrough && !arg.startsWith("-")) {
-      out.push(...args.slice(index));
-      break;
-    }
     // The token after a flag that takes a value is its value, whatever it looks like;
     // the parser says what is wrong with it.
     if (takes.has(arg) && index + 1 < args.length && args[index + 1] !== "--") {

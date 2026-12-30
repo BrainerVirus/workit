@@ -9,7 +9,6 @@ workit upgrade                  # show the plan, ask once, apply, verify
 workit upgrade --yes            # the same without the question (scripts, CI)
 workit upgrade --preview        # read-only: ends with "preview only; nothing changed"
 workit upgrade --hosts=none --cli --yes   # only the CLI
-workit launch <host> --auto-upgrade -- <host args>   # upgrade before starting a host
 workit upgrade --check          # installed vs latest per component; changes nothing
 workit upgrade --set-updates=auto   # prompt (default) | auto | off
 ```
@@ -94,8 +93,7 @@ session is never killed: that host is skipped with its pid and command line.
 CLI out unless `--cli`). `--apply --confirm` still works as the scripted alias
 of `--yes` and prints JSON (as does `--json`). Backups go to
 `~/.local/state/workit/upgrades/`. Local checkout sources and exact version
-pins are left alone. A registry outage starts `launch --auto-upgrade` on the
-unchanged install with a warning.
+pins are left alone.
 
 ### Update check on launch
 
@@ -200,9 +198,7 @@ Besides `updates`, `config.json` holds `idleServers` (`report`, `on` or `off`:
 prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers), `catchUp` (`auto`, the default, shows the
 [catch-up](concepts.md#catch-up) by itself when you are back after four hours or on a new day, `off` never; set it with
-`workit catch-up --set <mode>`), `breaks` (what happens at a good moment to compact a long OpenCode
-session: `auto`, the default, `ask` or `off`, or an object with a `default` and one mode per workspace name under
-`workspaces`; set it with `workit breaks --set <mode> [--workspace]`),
+`workit catch-up --set <mode>`),
 `secretField` (`on`, the default, or `off`: whether an agent in OpenCode may open
 [a hidden field](hosts.md#a-password-for-one-command) for a password that one command needs),
 `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: helper delegation by workers on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
@@ -883,7 +879,7 @@ files, tool results and images in it. A model that is paid per use costs money
 there. Only models that you named in `models.lead` are used, so name only those
 that you want for both. A workspace can have its own value. How near the limit is comes from Claude
 (`claude-agent`) and ChatGPT logins; with other providers it starts at the limit
-itself ([smart-breaks.md](../specs/smart-breaks.md#before-a-usage-limit)).
+itself ([next-model.md](../specs/next-model.md)).
 
 On the other hosts Workit cannot switch a running session's own model: a lead
 whose provider is exhausted gets a one-line notice naming the next `models.lead`

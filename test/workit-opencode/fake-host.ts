@@ -1,6 +1,6 @@
 // An OpenCode server as the plugin sees it, for a long lead session: its
 // messages, children, events and hooks. The shapes are the ones opencode 2.6.7
-// sent an isolated instance (docs/specs/smart-breaks.md).
+// sent an isolated instance (docs/specs/after-compaction.md).
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 
 export type Message = {
