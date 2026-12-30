@@ -58,7 +58,7 @@ imported once on the CLI's first open and deleted
 | `breaks-told` | the OpenCode plugin (`core/src/breaks.ts`: a session was tidied up once, so the line that explains it does not come again; empty) | file | none needed: one per setup |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
 | `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |
-| `requests/` | none since 5.1 (the removed verb `requests` wrote it) | file: one dir per repository with the user's own words | `workit gc` and the automatic gc: 14 days after the last write, open ones too (`MARKER_RETENTION_MS`) |
+| `requests/` | none since 5.1 (the removed verb `requests` of 5.0 wrote it); `core/old-requests.ts` reads it | file: one dir per repository with the user's own words: `<message>.txt`, `<item>.open` and `.closed`, `store` | `.open`: only the user, and `workit doctor` (`removed_requests`) names the folder while there is one; a `.txt` that an `.open` one names stays with it. All else: `workit gc` and the automatic gc, after 14 days; an empty dir goes too |
 | `clean-checks/`, `config-cleanup/` | nothing (an older Workit) | file | left alone: `config-cleanup/` holds config backups |
 
 The Claude Code plugin also keeps two files a session in its own data folder, which the host names
@@ -153,8 +153,7 @@ ledger), the ids of the open items, of what fell out of a list and was told, and
 the characters of all notes, never a text. It is written in one step; a missing or broken one means that nothing was told yet. `skills-<session>.json.compact` holds the time
 at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it holds the
 recap an OpenCode session got after its last compaction (secrets masked) with the host's id of that checkpoint, since each request needs
-the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the
-session's messages is read by the small model; a minute old it no longer counts. `helpers-failed/<hash>.json` is there while a helper's failed run waits to be taken up: ids, title, branch and time, never the error; one older than 3 days goes with the next look.
+the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `helpers-failed/<hash>.json` is there while a helper's failed run waits to be taken up: ids, title, branch and time, never the error; one older than 3 days goes with the next look.
 `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it. `catch-up.last-shown` is empty: its mtime is

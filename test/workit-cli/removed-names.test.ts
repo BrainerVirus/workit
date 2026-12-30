@@ -138,6 +138,72 @@ test("Given a config.json with settings of a removed part, When doctor runs outs
   expect(readConfigFromDir(configDir)).toMatchObject({ locale: "es", catchUp: "off" });
 });
 
+test("Given `requests` in workspaces.json, at its top or in a workspace, When doctor runs, Then the info row names each place, and an unknown key beside it still warns", () => {
+  const configDir = path.join(scratch, "old-workspaces");
+  mkdirSync(configDir, { recursive: true });
+  const file = path.join(configDir, "workspaces.json");
+  const rows = (extra: Record<string, unknown>) => {
+    const workspaces = [{ name: "a", glob: "/nowhere/**", requests: "silent", ...extra }];
+    writeFileSync(file, JSON.stringify({ requests: "silent", workspaces }));
+    const { checks } = runDoctor({
+      host: "cli",
+      cwd: scratch,
+      home: scratch,
+      configDir,
+      stateDir: path.join(scratch, "state"),
+      env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: configDir },
+    });
+    const row = (id: string) => checks.find((check) => check.id === id);
+    return { removed: row("removed_settings"), schema: row("config_schema") };
+  };
+  const { removed, schema } = rows({});
+  expect(removed).toEqual({
+    id: "removed_settings",
+    status: "info",
+    detail: ["requests", "workspaces[0].requests"]
+      .map(
+        (at) =>
+          `"${at}" in ${file} is ignored since 5.1 (workit requests is gone); you can delete it`,
+      )
+      .join("; "),
+  });
+  expect(schema?.status).toBe("pass");
+  const typo = rows({ reqests: "silent" }).schema;
+  expect(typo?.status).toBe("warn");
+  expect(typo?.detail).toContain("reqests");
+  expect(typo?.detail).not.toContain('"requests"');
+});
+
+test("Given open requests that 5.0 kept, When doctor runs, Then one info row says how many, where and how to read them; it goes with the folder, and closed ones alone have none", () => {
+  const stateDir = path.join(scratch, "words-state");
+  const root = path.join(stateDir, "requests");
+  const row = () =>
+    runDoctor({
+      host: "cli",
+      cwd: scratch,
+      home: scratch,
+      configDir: path.join(scratch, "config"),
+      stateDir,
+      env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: path.join(scratch, "config") },
+    }).checks.filter(({ id }) => id === "removed_requests");
+  const keep = (folder: string, file: string) => {
+    mkdirSync(path.join(root, folder), { recursive: true });
+    writeFileSync(path.join(root, folder, file), "[]");
+  };
+  keep("app-0123456789ab", "c03e58a1f6d2.closed");
+  expect(row()).toEqual([]);
+  keep("app-0123456789ab", "4b1f0c9d27ae.open");
+  keep("web-ba9876543210", "a90c11d2e7b4.open");
+  const [found, ...more] = row();
+  expect(more).toEqual([]);
+  expect(found.status).toBe("info");
+  expect(found.detail).toStartWith("2 open requests of yours");
+  expect(found.detail).toContain(`are in ${root}: open the files that end in .open`);
+  expect(found.detail).toContain("delete the folder when you no longer need it");
+  rmSync(root, { recursive: true });
+  expect(row()).toEqual([]);
+});
+
 test("Given a title with `!`, When this repo's commit lint reads it, Then it fails and links the rule; the same title without it passes", () => {
   const lint = (title: string) =>
     spawnSync(

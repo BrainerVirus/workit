@@ -15,7 +15,7 @@ export const REMOVED_NAMES: Readonly<Record<string, Removed>> = {
   requests: {
     since: "5.1",
     instead:
-      "nothing replaces it; the words it kept are deleted 14 days after the last one, or now if you delete `requests` in Workit's state folder",
+      "nothing replaces it; open requests it kept stay until you delete them, and `workit doctor` says where they are",
   },
   "sessions ask": {
     since: "5.1",
@@ -42,7 +42,7 @@ export const REMOVED_FILES: Readonly<Record<string, string>> = {
   ".workit/machines.json": "machine",
 };
 
-/** Keys a config.json may still hold for a removed name: ignored the same way. */
+/** Keys a config.json or workspaces.json may still hold for a removed name: ignored the same way. */
 export const REMOVED_SETTINGS: Readonly<Record<string, string>> = {
   requests: "requests",
   requestsModels: "requests",

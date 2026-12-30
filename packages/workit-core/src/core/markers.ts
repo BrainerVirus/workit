@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { leadOf } from "./live-session";
+import { endOldWords } from "./old-requests";
 
 const DAY_MS = 86_400_000;
 
@@ -27,8 +28,6 @@ export const MARKER_RETENTION_MS = {
   "drafts-shown": 30 * DAY_MS,
   // Only versions up to 5.0.1 wrote these.
   "said-once": 30 * DAY_MS,
-  // One dir per repository with the person's own words (`workit requests`).
-  requests: 14 * DAY_MS,
 } as const;
 
 export const ISSUED_RETENTION_MS = 30 * DAY_MS;
@@ -42,6 +41,7 @@ type MarkerDir =
   | "issued"
   | "issued-tokens"
   | "hooks"
+  | "requests"
   | "model-limits";
 
 export type MarkerCount = { removed: number; kept: number };
@@ -169,6 +169,8 @@ export function pruneMarkers(
       count(dir, expired ? target : null);
     }
   }
+
+  endOldWords(state, now, (file, over) => count("requests", over ? file : null));
 
   // Set-aside model-limits file past a monthly limit's reset.
   const oldLimits = path.join(state, "model-limits.jsonl.old");

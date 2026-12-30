@@ -72,7 +72,9 @@ import {
   CONFIG_SCHEMA_BASE_URL,
   configSchemaIssues,
   type ConfigSchemaFile,
+  type SchemaIssue,
 } from "@workit-dev/core/src/core/config-schemas";
+import { openWords } from "@workit-dev/core/src/core/old-requests";
 import { hookNodeReport } from "./hook-node";
 import { resolveStateDir } from "@workit-dev/core/src/core/logger";
 import {
@@ -278,6 +280,7 @@ type DoctorCheckId =
   | "checks_config"
   | "workit_notes"
   | "removed_settings"
+  | "removed_requests"
   | "stray_workit"
   | "config_schema"
   | "release_packages"
@@ -1750,6 +1753,14 @@ const checkMalformedConfig = (res: Resolved): DoctorCheck => {
  * Top-level keys an older Workit wrote that nothing reads any more: doctor
  * names them obsolete with the removal, never "unknown".
  */
+/** The verb whose removed setting `issue` is about, or null. A workspace could name one too. */
+const removedSettingOf = (file: ConfigSchemaFile, issue: SchemaIssue): string | null => {
+  const key =
+    file === "workspaces.json" ? issue.path.replace(/^workspaces\[\d+\]\./u, "") : issue.path;
+  const known = file === "config.json" || file === "workspaces.json";
+  return known && Object.hasOwn(REMOVED_SETTINGS, key) ? REMOVED_SETTINGS[key] : null;
+};
+
 const OBSOLETE_CONFIG_KEYS: Partial<Record<ConfigSchemaFile, Record<string, string>>> = {
   "config.json": {
     timezone:
@@ -1776,7 +1787,7 @@ const checkConfigSchema = (res: Resolved): DoctorCheck => {
     if (!parsed) continue;
     for (const issue of configSchemaIssues(name, parsed)) {
       // checkRemovedSettings names these.
-      if (name === "config.json" && Object.hasOwn(REMOVED_SETTINGS, issue.path)) continue;
+      if (removedSettingOf(name, issue)) continue;
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];
       if (why && issue.message.startsWith("unknown key")) {
         problems.push(`${file} ${issue.path}: obsolete key (${why})`);
@@ -3050,11 +3061,14 @@ const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
   const files = Object.entries(REMOVED_FILES).filter(
     ([file]) => shown.ok && existsSync(path.join(shown.stdout.trim(), file)),
   );
-  const config = path.join(res.configDir, "config.json");
-  const own = (existsSync(config) && readJson(config)) || {};
-  const settings = Object.entries(REMOVED_SETTINGS)
-    .filter(([key]) => Object.hasOwn(own, key))
-    .map(([key, name]) => [`"${key}" in ${config}`, name]);
+  const settings = (["config.json", "workspaces.json"] as const).flatMap((name) => {
+    const file = path.join(res.configDir, name);
+    const parsed = existsSync(file) ? readJson(file) : null;
+    return (parsed ? configSchemaIssues(name, parsed) : []).flatMap((issue) => {
+      const verb = removedSettingOf(name, issue);
+      return verb ? [[`"${issue.path}" in ${file}`, verb]] : [];
+    });
+  });
   const left = [...files, ...settings];
   if (left.length === 0) return null;
   return {
@@ -3066,6 +3080,17 @@ const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
           `${file} is ignored since ${REMOVED_NAMES[name].since} (workit ${name} is gone); you can delete it`,
       )
       .join("; "),
+  };
+};
+
+/** What the removed verb `requests` still keeps for the person; silent once nothing open is left. */
+const checkRemovedRequests = (res: Resolved): DoctorCheck | null => {
+  const { root, open } = openWords(res.stateDir);
+  if (open === 0) return null;
+  return {
+    id: "removed_requests",
+    status: "info",
+    detail: `${open} open request${open === 1 ? "" : "s"} of yours, kept by the verb \`requests\` (gone since ${REMOVED_NAMES.requests.since}), ${open === 1 ? "is" : "are"} in ${root}: open the files that end in .open there with any editor, "words" is what you asked for, and the file "store" beside them names the repository. Workit never deletes them; delete the folder when you no longer need it`,
   };
 };
 
@@ -4413,6 +4438,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkChecksConfig,
   checkWorkitNotes,
   checkRemovedSettings,
+  checkRemovedRequests,
   checkStrayWorkit,
   checkUpdates,
   checkNativeDeny,
