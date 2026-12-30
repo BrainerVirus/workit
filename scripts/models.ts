@@ -345,22 +345,27 @@ export const MODELS: readonly Model[] = [
       "packages/workit-core/src/needs-rules.ts",
       "packages/workit-core/src/hooks/needs-you.ts",
     ],
-    invariants: ["noQuestionLeavesInSilence"],
+    invariants: ["thePersonCanSeeIt", "theAgentHearsOfIt"],
     bugs: [
       {
-        name: "trace A: a newer list lacks the question and nobody hears of it (#1510)",
-        set: { HEARS: "nobody" },
-        breaks: ["noQuestionLeavesInSilence"],
+        name: "trace A: a newer list lacks the question, nobody writes there again and no view names it (#1510)",
+        set: { SEES: "nobody" },
+        breaks: ["thePersonCanSeeIt"],
       },
       {
         name: "trace B: six messages about other things hide it, as before #1510",
         set: { MESSAGES: "counted" },
-        breaks: ["noQuestionLeavesInSilence"],
+        breaks: ["thePersonCanSeeIt"],
       },
       {
         name: "trace C: a wrong `Settled:` line that nobody can see",
         set: { SETTLED: "nothing" },
-        breaks: ["noQuestionLeavesInSilence"],
+        breaks: ["thePersonCanSeeIt"],
+      },
+      {
+        name: "trace D: the file that names what the agent is owed is lost before it heard",
+        set: { FILE: "what is owed" },
+        breaks: ["theAgentHearsOfIt"],
       },
     ],
   },
