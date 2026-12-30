@@ -29,6 +29,7 @@ import {
   handleHook,
   type HookDecision,
 } from "@/packages/workit-core/src/hooks/index";
+import { SECRET_TOOL } from "@/packages/workit-opencode/src/v2/secret";
 import { fixture } from "@/test/workit-core/hooks/hook-fixtures";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
@@ -219,6 +220,8 @@ export const measureBudget = async (): Promise<Record<string, number>> => {
     schemas += size;
   }
   sizes["schema.total"] = schemas;
+  // OpenCode's own tool, in no other host's list.
+  sizes["schema.opencode-secret"] = JSON.stringify(SECRET_TOOL).length;
 
   const skills = path.join(ROOT, "packages/workit-core/skills");
   let descriptions = 0;

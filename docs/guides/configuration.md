@@ -199,6 +199,8 @@ prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers), `catchUp` (`auto`, the default, shows the
 [catch-up](concepts.md#catch-up) by itself when you are back after four hours or on a new day, `off` never; set it with
 `workit catch-up --set <mode>`),
+`secretField` (`on`, the default, or `off`: whether an agent in OpenCode may open
+[a hidden field](hosts.md#a-password-for-one-command) for a password that one command needs),
 `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: helper delegation by workers on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
