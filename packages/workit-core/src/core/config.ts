@@ -68,7 +68,7 @@ const parseTelemetry = (value: unknown): TelemetryConfig | null => {
   };
 };
 
-/** Maximum subagent delegation depth: 2 (default, read-only helper) or 1 (opt-out). */
+/** Maximum subagent delegation depth: 2 (default: a worker may start helpers) or 1 (opt-out). */
 export type DelegationMaxDepth = 1 | 2;
 type DelegationConfig = { maxDepth?: DelegationMaxDepth };
 const isDelegationMaxDepth = (value: unknown): value is DelegationMaxDepth =>
