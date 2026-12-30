@@ -1140,12 +1140,13 @@ only a suggestion. The check:
   (any level, case ignored). Headings in code fences or comments do not count.
 - An HTML comment (`<!-- … -->`) copied from the template counts as unfilled:
   replace it with the content it asks for. Checkboxes need not be ticked.
-- A ticked box that names a command keeps its tick only when that command is a
-  configured check that passed on the head in `workit check`; otherwise
-  `pr create` and `pr edit --body-file` untick it and print a note. The command
-  counts however the box is worded, in backticks or not, in any section: a
-  configured check, or a command of the template's own verification boxes. A
-  box that names neither stays as written. Workit never ticks a box itself.
+- A ticked box whose text holds the command of a configured check, or
+  `workit check <name>`, keeps its tick only when that check passed on the head
+  as `workit check <name>`; otherwise `pr create` and `pr edit --body-file`
+  untick it and print a note. What stands around the command does not matter:
+  quotes, a prompt sign, `CI=1`, "no errors", the next indented line. A box in
+  a code fence counts too, so write an example of one unticked. A box that
+  names no configured check stays as written. Workit never ticks a box itself.
 
 A body that misses a heading or keeps a comment exits 3 with
 `pr_template_unfilled` (`data.reason`, `missingHeadings` and `leftComments` in
@@ -1158,7 +1159,8 @@ that `workit release finish` opens on a non-git-flow repo carries a generated
 body and is not checked.
 
 When the PR changes a visible surface (`.tsx`, `.jsx`, `.vue`, `.svelte`,
-`.astro`, `.html` or a stylesheet, outside tests, fixtures and stories) and the
+`.astro`, `.html` or a stylesheet, outside `docs/`, tests, fixtures and stories;
+a file that was only moved or removed does not count) and the
 body has no picture or video, `pr create` prints one `note:` asking for one
 (`data.pictureAdvice` in `--json`). A word on it under **Not tried**
 ("no screenshot: …") answers it. It never refuses, and terminal output is not
@@ -1177,20 +1179,27 @@ Head 4be1c2d: lint, typecheck passed; test failed · Review: verified (live), no
 ```
 
 - Checks: the last run of each configured check on that exact commit with a
-  clean tree. Ad-hoc runs (`--name <n> -- <cmd>`) are left out.
+  clean tree. Ad-hoc runs (`--name <n> -- <cmd>`) are left out. A check that the
+  checks config committed at that commit does not name reads
+  `1 private check passed`, without its name; with no committed config the
+  built-in names (`test`, `lint`, `typecheck`, `check`, `packaging`) are shown.
 - Review: the verdict the merge gate reads, its kind and whether the author
   gave it. A verdict on another commit reads `carried from` or
   `stale: reviewed` with that commit. Its text (`--how`) is never published.
-- Whatever was typed between the markers is replaced. The block takes the place
-  of the markers, else the end of the **Proof** section, else the end of the body.
-- With nothing recorded for the head, a block the PR already has, as from another
-  machine, is kept; else a body with a **Proof** heading or the markers says
-  that nothing is recorded, and any other body is sent as it is.
-- Every `pr edit` refreshes the block; after a push, `workit pr edit --pr <n>`
-  needs no other flag. `ledger verdict` refreshes it too when the ledger knows
-  an open PR of the branch (or `--pr` names it) and that PR is at the judged
-  head. The verdict is stored first: when the forge cannot be reached or refuses
-  the edit, one `note:` says so and the exit code stays the verdict's.
+- Each write takes out every block and writes one, where the first marker was,
+  else at the end of the **Proof** section, else at the end of the body. Markers
+  in a code fence count as well, so never quote them in a body.
+- The block comes from this machine's ledger only, so a block that another of
+  your machines wrote is replaced: refresh it on the machine that ran the checks.
+- With no check recorded for the head it reads `No check recorded for <head>`.
+  With no review either, a body that has neither the markers nor a **Proof**
+  heading goes out as it is.
+- `pr edit` refreshes the block a PR has; after a push, `workit pr edit --pr <n>`
+  needs no other flag, and says `already current` when nothing changed.
+  `ledger verdict` refreshes it too when the ledger knows an open PR of the
+  branch (or `--pr` names it) and that PR is at the judged head. The verdict is
+  stored and printed first; the refresh waits at most 6 seconds for the forge,
+  and when it fails one `note:` says why and the exit code stays the verdict's.
 - A [shared workspace](#shared-workspaces) gets no block: it would name Workit.
 
 The markers are a convention, not a signature: someone who edits the body on
