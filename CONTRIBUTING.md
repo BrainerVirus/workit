@@ -1,7 +1,8 @@
 # Contributing to Workit
 
-Thanks for helping. Workit is a Bun monorepo; published packages run on
-Node.js 24+. The full development contract is [AGENTS.md](AGENTS.md) (commands
+Thanks for helping. Workit is a Bun monorepo: you need the Bun version in
+`package.json` (`packageManager`) and no Node. The published packages run on
+Node.js 24+, which CI proves. The full development contract is [AGENTS.md](AGENTS.md) (commands
 and workflow), the topic files it points to in [`docs/agents/`](docs/agents/)
 (testing, hosts, release) and [CODING_STANDARDS.md](CODING_STANDARDS.md);
 this page is the short version.
@@ -22,7 +23,7 @@ Workit, run `bun run format`, `git add`, and commit again.
 Re-run `bun run hooks:install` after pulling a change to `lefthook.yml` or if
 a worktree's hook points at a removed checkout (one `.git/hooks` serves every
 worktree of the clone). It needs `bun install` in the worktree you commit
-from: the hook runs that worktree's pinned `node_modules/.bin/oxfmt`.
+from: the hook runs that worktree's pinned commitlint; format and lint are Bun's own.
 
 To try your changes in a host, pin it to your checkout (see the
 [Claude Code](docs/guides/claude-code.md) and [hosts](docs/guides/hosts.md)

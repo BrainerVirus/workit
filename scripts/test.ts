@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { settleRuntime } from "../test/shared/node-runtime";
 import { changedStoreFiles, storeFiles, storeOf } from "../test/shared/store-dir";
 import { LOADED_TIMEOUT_MS } from "../test/shared/timeouts";
 
@@ -97,6 +98,8 @@ export const comparingStore = (store: string, run: () => number): number => {
 const ownStore = (): string => storeOf(path.resolve(import.meta.dir, ".."));
 
 export const bunTest = (args: string[], store = ownStore): number => {
+  // Here once: the preload would ask and print again for every isolated file.
+  settleRuntime();
   const run = () => spawnSync("bun", ["test", ...args], { stdio: "inherit" }).status ?? 1;
   // Not `CI`, which `workit check` also sets on a machine with live sessions.
   if (process.env.GITHUB_ACTIONS !== "true") return run();
