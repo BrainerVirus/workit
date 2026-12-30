@@ -344,7 +344,7 @@ describe("is not asked", () => {
 
   test.each([
     "npm publish --access public",
-    "sudo -S apt-get install -y 'a b'",
+    'sudo -S apt-get install -y "a b"',
     "sh ./release.sh --tag v1.2.0",
     "docker login -u bot --password-stdin registry.example.test",
     'psql -h db.example.test -c "select 1; select 2"',
@@ -353,6 +353,21 @@ describe("is not asked", () => {
   ])("but it is: %s", (command) => {
     expect(refusal({ ...asked, command, env: "NPM_CONFIG_OTP" })).toBeNull();
   });
+});
+
+test.each([
+  ["linux", null],
+  ["win32", "on Windows a single quote"],
+])("a single quote on %s", (platform, line) => {
+  const real = process.platform;
+  Object.defineProperty(process, "platform", { value: platform });
+  try {
+    const said = refusal({ name: "a code", why: "npm asks", command: "npm publish 'a b'" });
+    if (line === null) expect(said).toBeNull();
+    else expect(said).toStartWith(line);
+  } finally {
+    Object.defineProperty(process, "platform", { value: real });
+  }
 });
 
 describe("the setting", () => {

@@ -49,8 +49,6 @@ const SHELL_WORD =
 const isPlain = (command: string): boolean => {
   const first = command.trim().split(" ")[0];
   if (/[$`]/u.test(command) || !PLAIN.test(command) || /['"=]/u.test(first)) return false;
-  // On Windows a single quote holds nothing together.
-  if (process.platform === "win32" && command.includes("'")) return false;
   try {
     // More than one: a script in the words, as in `sh -c '…'`, or a program that starts others.
     return !SHELL_WORD.test(first) && commandLines(command).length === 1;
@@ -82,6 +80,8 @@ export const refusal = ({
     return "the command is too long to read: put it into a script, and name that";
   if (UNSEEN.test(command))
     return "the command has a line break or a character that the person cannot see: put it into a script, and name that";
+  if (process.platform === "win32" && command.includes("'"))
+    return "on Windows a single quote holds no words together: use double quotes, or put it into a script and name that";
   if (!isPlain(command))
     return "only one plain command can get the value, with no chain, pipe, redirection, $, backtick, backslash, & or assignment, and no word of the shell such as cd or eval: put it into a script and name that, or run the other parts with the shell tool";
   if (keepsOutput(command))
