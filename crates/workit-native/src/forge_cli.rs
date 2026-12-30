@@ -942,17 +942,13 @@ fn run_gh_json(repo: &ForgeRepo, args: &[String]) -> Result<Value, ForgeError> {
         let out = String::from_utf8_lossy(&stdout);
         let lower_err = err.to_ascii_lowercase();
         let combined_lower = format!("{lower_err}\n{}", out.to_ascii_lowercase());
-        let is_403_rate_limit = lower_err.contains("403")
-            && (combined_lower.contains("rate limit")
-                || combined_lower.contains("too many requests")
-                || combined_lower.contains("retry-after")
-                || combined_lower.contains("abuse detection")
-                || combined_lower.contains("rate_limited"));
-        let non_transient = lower_err.contains("401")
-            || (lower_err.contains("403") && !is_403_rate_limit)
-            || lower_err.contains("404")
-            || lower_err.contains("not found")
-            || lower_err.contains("not logged into");
+        let is_403_rate_limit = lower_err.contains("403") && is_rate_limit_text(&combined_lower);
+        let non_transient = !is_403_rate_limit
+            && (lower_err.contains("401")
+                || lower_err.contains("403")
+                || lower_err.contains("404")
+                || lower_err.contains("not found")
+                || lower_err.contains("not logged into"));
         let msg = format!("gh api exited {:?}: {}", status.code(), redact_log(&err));
         return Err(if non_transient {
             ForgeError::permanent(msg)
@@ -976,7 +972,7 @@ fn run_gh_json(repo: &ForgeRepo, args: &[String]) -> Result<Value, ForgeError> {
             .and_then(Value::as_str)
             .unwrap_or("GraphQL error");
         let rate_limited = first_type == "RATE_LIMITED"
-            || (first_type == "FORBIDDEN" && first_msg.to_ascii_lowercase().contains("rate limit"));
+            || (first_type == "FORBIDDEN" && is_rate_limit_text(&first_msg.to_ascii_lowercase()));
         let msg = format!("GitHub GraphQL error: {}", redact_log(first_msg));
         return Err(
             if !rate_limited && (first_type == "NOT_FOUND" || first_type == "FORBIDDEN") {
@@ -987,6 +983,14 @@ fn run_gh_json(repo: &ForgeRepo, args: &[String]) -> Result<Value, ForgeError> {
         );
     }
     Ok(parsed)
+}
+
+fn is_rate_limit_text(lower: &str) -> bool {
+    lower.contains("rate limit")
+        || lower.contains("too many requests")
+        || lower.contains("retry-after")
+        || lower.contains("abuse detection")
+        || lower.contains("rate_limited")
 }
 
 fn fetch_required_contexts(repo: &ForgeRepo, branch: &str) -> Option<Vec<String>> {

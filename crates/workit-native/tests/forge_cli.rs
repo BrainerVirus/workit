@@ -1037,6 +1037,31 @@ fn fetch_required_contexts_fails_closed_when_either_endpoint_fails() {
         serde_json::json!(["ruleset-lint"])
     );
 
+    // Case D: unexpected JSON shapes (/branches/{b} array or /rules/branches/{b} object) fail closed.
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{p}\" ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '[]' ;; *) exit 1 ;; esac",
+            p = pr_file.display(),
+        ),
+    );
+    let out_d1 = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "88", "--json"]);
+    assert_eq!(out_d1.status.code(), Some(0));
+    let doc_d1: Value = serde_json::from_slice(&out_d1.stdout).expect("json d1");
+    assert_eq!(doc_d1["checks"]["missingRequired"], Value::Null);
+
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{p}\" ;; repos/*/rules/*) echo '{{\"unexpected\":true}}' ;; repos/*/branches/*) echo '{{\"name\":\"main\",\"protected\":false}}' ;; *) exit 1 ;; esac",
+            p = pr_file.display(),
+        ),
+    );
+    let out_d2 = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "88", "--json"]);
+    assert_eq!(out_d2.status.code(), Some(0));
+    let doc_d2: Value = serde_json::from_slice(&out_d2.stdout).expect("json d2");
+    assert_eq!(doc_d2["checks"]["missingRequired"], Value::Null);
+
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -1080,13 +1105,13 @@ fn ci_wait_retries_403_rate_limits_and_aborts_on_permission_403() {
     fs::write(&ok_file, ok_pr.to_string()).expect("write ok");
     fs::write(&count_file, "0").expect("write count");
 
-    // Poll 1: HTTP 403 primary API rate limit exceeded (stderr)
+    // Poll 1: HTTP 403 primary API rate limit exceeded with "404" inside user ID (stderr)
     // Poll 2: HTTP 403 secondary rate limit (stdout JSON body)
     // Poll 3: passes
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then echo 'gh: API rate limit exceeded for user ID 1 (HTTP 403)' >&2; exit 1; elif [ \"$c\" -eq 2 ]; then echo '{{\"message\":\"You have exceeded a secondary rate limit\"}}'; echo 'gh: HTTP 403' >&2; exit 1; else cat \"{ok}\"; fi ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
+            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then echo 'gh: API rate limit exceeded for user ID 404 (HTTP 403)' >&2; exit 1; elif [ \"$c\" -eq 2 ]; then echo '{{\"message\":\"You have exceeded a secondary rate limit\"}}'; echo 'gh: HTTP 403' >&2; exit 1; else cat \"{ok}\"; fi ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
             cf = count_file.display(),
             ok = ok_file.display(),
         ),
@@ -1116,6 +1141,82 @@ fn ci_wait_retries_403_rate_limits_and_aborts_on_permission_403() {
     assert_eq!(retried_json["ok"], true);
     assert_eq!(retried_json["data"]["state"], "ready");
     assert_eq!(retried_json["data"]["polls"], 3);
+
+    // GraphQL FORBIDDEN abuse detection (exit 0 with GraphQL errors[]) retries and succeeds on poll 2.
+    let gql_retry_count = root.join("gql_retry_count");
+    fs::write(&gql_retry_count, "0").expect("write gql_retry_count");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then echo '{{\"errors\":[{{\"type\":\"FORBIDDEN\",\"message\":\"You have triggered an abuse detection mechanism\"}}]}}'; else cat \"{ok}\"; fi ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
+            cf = gql_retry_count.display(),
+            ok = ok_file.display(),
+        ),
+    );
+    let gql_retried = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "12",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "5s",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        gql_retried.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&gql_retried.stderr)
+    );
+    let gql_retried_json: Value = serde_json::from_slice(&gql_retried.stdout).expect("json");
+    assert_eq!(gql_retried_json["ok"], true);
+    assert_eq!(gql_retried_json["data"]["state"], "ready");
+    assert_eq!(gql_retried_json["data"]["polls"], 2);
+
+    // Genuine GraphQL FORBIDDEN permission error aborts permanently after 1 poll (no retries).
+    let gql_perm_count = root.join("gql_perm_count");
+    fs::write(&gql_perm_count, "0").expect("write gql_perm_count");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; echo '{{\"errors\":[{{\"type\":\"FORBIDDEN\",\"message\":\"Resource not accessible by integration\"}}]}}'",
+            cf = gql_perm_count.display(),
+        ),
+    );
+    let gql_aborted = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "12",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "5s",
+            "--json",
+        ],
+    );
+    assert_ne!(gql_aborted.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&gql_aborted.stderr).contains("Resource not accessible"),
+        "stderr: {}",
+        String::from_utf8_lossy(&gql_aborted.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&gql_perm_count)
+            .expect("read gql_perm_count")
+            .trim(),
+        "1",
+        "genuine GraphQL FORBIDDEN permission error must abort immediately without retrying"
+    );
 
     // Genuine permission 403 aborts permanently after 1 poll (no retries).
     let perm_count = root.join("perm_count");
