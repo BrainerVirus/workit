@@ -40,6 +40,7 @@ export {
   recordRunAsks,
   type Answer,
   recordAnswers,
+  recordQuotedAnswers,
   recordQuestions,
   reopenSince,
 } from "./needs-you";

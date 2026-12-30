@@ -253,7 +253,7 @@ const updatesIn = (messages: readonly RequestMessage[]): UpdateMetadata[] =>
 type Send = (message: {
   sessionID: string;
   text: string;
-  description: string;
+  description?: string;
   metadata: UpdateMetadata;
   delivery: "steer";
   resume: false;
@@ -399,7 +399,8 @@ export const createClaudeDelivery = (
       session: InjectionSession,
       notes: SystemPart[],
       point: UpdatePoint,
-      description = "Workit context",
+      /** Null: a card in the window says it, so no line does. */
+      description: string | null = "Workit context",
       /** What of it the person sees, its note among `notes`; `lost` when it did not arrive. */
       shown?: Pending["shown"],
     ): Promise<void> => {
@@ -434,7 +435,7 @@ export const createClaudeDelivery = (
           await send({
             sessionID: session.id,
             text: [UPDATE_NOTE, ...texts(update.notes), ...blocks.values()].join("\n"),
-            description,
+            ...(description === null ? {} : { description }),
             metadata: {
               source: MESSAGE_SOURCE,
               update: update.key,

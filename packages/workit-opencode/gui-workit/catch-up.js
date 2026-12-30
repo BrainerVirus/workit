@@ -24,13 +24,30 @@ module.exports = (ctx) => {
   /** By session: what stands above its message box. */
   const shown = new Map();
   let place = null;
+  let height = MOST;
+  /** While a list is open: the app tells nobody that its window got lower, so it is looked at when the person goes on writing. */
+  let fits = [];
 
-  const remove = (session) => {
-    if (!shown.delete(session)) return;
+  const measure = () => {
+    const window = Windows.ParentBounds()?.height ?? 0;
+    return window ? Math.min(MOST, Math.max(LEAST, window - REST)) : MOST;
+  };
+  const refit = () => {
+    if (measure() !== height) changed.Fire();
+  };
+  /** After each change of what is shown or open. */
+  const update = () => {
+    const isOpen = [...shown.values()].some((item) => item.isOpen);
+    if (!isOpen) for (const each of fits.splice(0)) each.Disconnect();
+    else if (!fits.length)
+      fits = [Composer.TextChanged, Composer.FocusChanged].map((signal) => signal.Connect(refit));
     if (shown.size === 0) {
       place?.Withdraw();
       place = null;
     } else changed.Fire();
+  };
+  const remove = (session) => {
+    if (shown.delete(session)) update();
   };
   /** The person sends it away: the message box takes the keyboard back, as after the app's question. */
   const dismiss = (item) => {
@@ -39,7 +56,7 @@ module.exports = (ctx) => {
   };
   const turn = (item) => {
     item.isOpen = !item.isOpen;
-    changed.Fire();
+    update();
   };
   /** The app's own card of a quote: a click on it opens its field for a comment. */
   const quote = (text) => {
@@ -69,16 +86,21 @@ module.exports = (ctx) => {
         },
         [
           ui.text(item.title, { ...HEAD, noWrap: true }),
-          item.isOpen
-            ? ui.spacer({ grow: 1 })
-            : ui.text(item.line, {
-                ...BODY,
-                grow: 1,
-                shrink: true,
-                minW: 0,
-                truncate: true,
-                color: "text-weak",
-              }),
+          ...(item.isOpen
+            ? [ui.spacer({ grow: 1 })]
+            : [
+                ui.text(item.line, {
+                  ...BODY,
+                  grow: 1,
+                  shrink: true,
+                  minW: 0,
+                  truncate: true,
+                  color: "text-weak",
+                }),
+                ...(item.away
+                  ? [ui.text(item.away, { ...SMALL, noWrap: true, color: "text-weaker" })]
+                  : []),
+              ]),
           ui.box({ rotate: item.isOpen ? 0 : 180 }, [
             ui.icon("chevron-down", { size: 16, color: "icon-weak" }),
           ]),
@@ -96,10 +118,10 @@ module.exports = (ctx) => {
     ]);
 
   const question = (view, item, ask, at) =>
-    ui.row({ key: `ask-${at}`, align: "start", w: "full", gap: 8, hoverGroup: true }, [
+    ui.row({ key: `ask-${at}`, align: "start", w: "full", gap: 8 }, [
       ui.text(`${at + 1}.`, {
         ...BODY,
-        w: item.digits,
+        w: item.asks.length > 9 ? 20 : 14,
         tabular: true,
         textAlign: "end",
         color: "text-weak",
@@ -110,23 +132,22 @@ module.exports = (ctx) => {
           ? [ui.markdown({ source: ask.advice, size: 13, lineHeight: 20, color: "text-weak" })]
           : []),
       ]),
-      ui.box({ revealOnHover: true }, [
-        ui.iconButton({
-          key: `quote-${at}`,
-          icon: "outline-quote",
-          variant: "ghost-muted",
-          size: "small",
-          label: item.quote,
-          help: item.quote,
-          helpSide: "top",
-          onPress: view.Handler(() => quote(ask.quote)),
-        }),
-      ]),
+      // Always there: on a touch screen nothing is ever under the pointer.
+      ui.iconButton({
+        key: `quote-${at}`,
+        icon: "outline-quote",
+        variant: "ghost-muted",
+        size: "small",
+        label: item.quote,
+        help: item.quote,
+        helpSide: "top",
+        onPress: view.Handler(() => quote(ask.quote)),
+      }),
     ]);
 
   const quiet = ({ label, text }, at) =>
     ui.row({ key: `row-${at}`, w: "full", gap: 8, align: "start" }, [
-      ui.text(label, { ...SMALL, w: 72, color: "text-weaker" }),
+      ...(label ? [ui.text(label, { ...SMALL, w: 84, color: "text-weaker" })] : []),
       ui.text(text, {
         ...SMALL,
         grow: 1,
@@ -138,7 +159,7 @@ module.exports = (ctx) => {
       }),
     ]);
 
-  const body = (view, item, height) =>
+  const body = (view, item) =>
     ui.col({ key: "body", w: "full", maxH: height, scrollY: true, gap: 10, pl: 8, pr: 4, pb: 6 }, [
       ...item.asks.map((ask, at) => question(view, item, ask, at)),
       ...(item.asks.length && item.rows.length ? [ui.divider({ color: "border-weak" })] : []),
@@ -148,7 +169,7 @@ module.exports = (ctx) => {
       ),
     ]);
 
-  const card = (view, item, height) =>
+  const card = (view, item) =>
     ui.frame(
       {
         key: "card",
@@ -165,7 +186,7 @@ module.exports = (ctx) => {
         keys: ["Escape"],
         onKey: view.Handler(() => (item.isOpen ? turn(item) : dismiss(item))),
       },
-      [header(view, item), ...(item.isOpen ? [body(view, item, height)] : [])],
+      [header(view, item), ...(item.isOpen ? [body(view, item)] : [])],
     );
 
   return async ({ data }) => {
@@ -186,13 +207,12 @@ module.exports = (ctx) => {
       render: (view, props) => {
         const own = shown.get(props.sessionId);
         if (!own) return null;
-        const window = Windows.ParentBounds()?.height ?? 0;
-        const height = window ? Math.min(MOST, Math.max(LEAST, window - REST)) : MOST;
+        height = measure();
         return view.Memo("catch-up", `${own.id}:${height}:${changed.Version()}`, () =>
-          card(view, own, height),
+          card(view, own),
         );
       },
     });
-    changed.Fire();
+    update();
   };
 };

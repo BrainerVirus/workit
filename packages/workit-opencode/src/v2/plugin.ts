@@ -28,6 +28,7 @@ import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
 import { createAsked } from "./catch-up-asked";
+import { createPart } from "./catch-up-part";
 import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
@@ -65,6 +66,7 @@ import {
   observeAnswer,
   observePerson,
   observeQuestion,
+  observeQuotes,
   observeSkillLoad,
   observeUndo,
   openForPerson,
@@ -279,6 +281,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   };
   // An older host has no RPC, so no window could answer: no tool either.
   const secret = await createSecret(ctx).catch(() => null);
+  const part = await createPart(ctx, (sessionID) => {
+    void asked.line(sessionID).catch(() => undefined);
+  }).catch(() => null);
   await ctx.tool.transform((editor) => {
     if (secret && secretFieldOn())
       editor.add({
@@ -451,13 +456,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const say = undo();
       if (say) spawnNotes.set(sessionID, [...(spawnNotes.get(sessionID) ?? []), { text: say }]);
     };
-    return { text: next.text, note: next.note, lost };
+    return { ...next, lost };
   };
-  /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
+  /** `description` on the screen, where there is one, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
   const tell = async (
     sessionID: string,
     text: string,
-    description: string,
+    description: string | undefined,
     lost?: () => void,
   ): Promise<boolean> => {
     const sent = ctx.session
@@ -470,6 +475,15 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         },
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
+  };
+  /** The overview in a window's card if one takes it, else for the conversation; what the model hears of it and of the card of the command. */
+  const showOverview = async (sessionID: string) => {
+    const overview = takeOverview(sessionID);
+    const heard = asked.note(sessionID);
+    const drawn = part && overview?.card?.();
+    if (!drawn || !(await part.show(sessionID, drawn.card, false)))
+      return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
+    return { notes: [heard, drawn.note], isDrawn: true };
   };
   /** What the person takes back closed nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
@@ -487,6 +501,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       text: string;
       delivery: "steer" | "queue";
       messageID: string;
+      metadata?: unknown;
     },
   ): Promise<void> => {
     try {
@@ -495,6 +510,8 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       if (session && prompt) noteBack(session, prompt.text);
       if (session && prompt) away.typed(session, prompt.text);
+      if (session && prompt && sameWorkspace(root, session.directory))
+        observeQuotes(root, session, prompt.metadata);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
           ? openForPerson(
@@ -510,28 +527,28 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
-      const overview = point === "hold" ? undefined : takeOverview(sessionID);
+      const overview = point === "hold" ? undefined : await showOverview(sessionID);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
-        const text = [point === "prompt" ? asks : null, overview?.note, absent?.text]
-          .filter(Boolean)
-          .join("\n");
-        const told =
+        const told = point === "prompt" ? asks : null;
+        const text = [told, ...(overview?.notes ?? []), absent?.text].filter(Boolean).join("\n");
+        const isTold =
           text !== "" &&
           (await tell(
             sessionID,
             text,
-            overview?.text ?? absent?.description ?? "Workit: what is open",
+            // A card needs no line beside it.
+            overview?.text ?? absent?.description ?? (told ? "Workit: what is open" : undefined),
             overview?.lost,
           ));
-        if (absent && !told) away.lost(sessionID, absent.line);
-        if (asks && !(told && point === "prompt")) notTold(root, session);
+        if (absent && !isTold) away.lost(sessionID, absent.line);
+        if (asks && !(isTold && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, overview?.note, absent?.text].flatMap((text) =>
-        text ? [{ type: "text", text }] : [],
+      const notes: SystemPart[] = [asks, ...(overview?.notes ?? []), absent?.text].flatMap(
+        (text) => (text ? [{ type: "text", text }] : []),
       );
       injectNotes(session, modelKey(session.model), notes);
       injectStaleWarning(notes);
@@ -539,8 +556,8 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         (await injectionSessionOf(session)) ?? session,
         notes,
         point,
-        overview?.text ?? absent?.description,
-        overview,
+        overview?.text ?? absent?.description ?? (overview?.isDrawn && !asks ? null : undefined),
+        overview?.note && overview.lost ? { note: overview.note, lost: overview.lost } : undefined,
       );
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
@@ -599,12 +616,17 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     return family;
   };
   /** The catch-up that the person asks for; a helper's window shows that of its lead. */
-  const asked = createAsked(root, showLine, async (sessionID) => {
-    const session = await sessionFacts(ctx, sessionID);
-    const lead = session && sameWorkspace(root, session.directory) && (await familyOf(sessionID));
-    // One that never ran has no times of a run: `undefined`.
-    return lead ? { lead: lead.session, isIdle: session.running !== true } : null;
-  });
+  const asked = createAsked(
+    root,
+    showLine,
+    async (sessionID) => {
+      const session = await sessionFacts(ctx, sessionID);
+      const lead = session && sameWorkspace(root, session.directory) && (await familyOf(sessionID));
+      // One that never ran has no times of a run: `undefined`.
+      return lead ? { lead: lead.session, isIdle: session.running !== true } : null;
+    },
+    part,
+  );
   /** Enrich a child session with `nested` when it is depth 2 or deeper (#1141). */
   const injectionSessionOf = async (
     session: V2Session | null,
@@ -797,10 +819,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
     secret?.typed(sessionID);
+    part?.typed(sessionID);
     await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
+      metadata: event.metadata,
     });
   });
   await ctx.session.hook("context", async (event) => {
@@ -992,6 +1016,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   return async () => {
     subscription.abort();
     secret?.stop();
+    part?.stop();
     asked.stop();
     nextModel.stop();
     stopRoleAgents();

@@ -12,6 +12,12 @@ export * from "./needs-rules";
 export const quoted = (text: string): string =>
   text.replace(/\s+/g, " ").replaceAll("<", "‹").replaceAll(">", "›").replaceAll('"', "'");
 
+/** What a click on a question quotes into the message box: the recommendation has a line of its own. */
+export const quoteOf = (question: string, advice: string): string =>
+  advice ? `${question}\n${advice}` : question;
+/** The question of such a quote. */
+export const quotedQuestion = (quote: string): string => quote.split("\n", 1)[0];
+
 /** `text` in its pieces: what stands between two equal runs of backticks is `code`. */
 const withCode = (text: string): { code: boolean; text: string; ticks: string }[] => {
   const parts = text.split(/(`+)/);

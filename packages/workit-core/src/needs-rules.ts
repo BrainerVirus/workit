@@ -2,7 +2,8 @@
 // else: ledger rows in, what is open out. No file, no clock but the one given and
 // no import, so that a model (test/models/open-question.tla.ts) and later Rust
 // can run them. The newest **Needs you** list of a session takes the place of its
-// older one. No message, no time and no likeness of words closes a question.
+// older one. No message, no time and no likeness of words closes a question, but for
+// an answer that the person wrote on a quote of it (hooks/needs-you.ts).
 
 /** What the rules read of a ledger row. */
 export type AskRow = {
@@ -16,7 +17,7 @@ export type AskRow = {
 export type AskedVia = "list" | "tool" | "text";
 
 /**
- * The question tool returned an answer, `--done`, the agent's `Settled:` line, or
+ * The question tool returned an answer or the person wrote one on a quote of it, `--done`, the agent's `Settled:` line, or
  * `left`: a newer list has it no more. `theirs`: the person does it themselves.
  */
 type Settled = "answered" | "done" | "said" | "left" | "theirs";
@@ -58,7 +59,7 @@ export type Asks = {
   done: OpenAsk[];
   /** What the person does themselves: nothing waits for an answer, so it is listed only when asked for. */
   theirs: OpenAsk[];
-  /** What the question tool's answer closed. */
+  /** What an answer in the question tool or on a quote closed. */
   answered: OpenAsk[];
 };
 

@@ -6,6 +6,7 @@ import {
   overviewOwed,
   recordAnswers,
   recordPersonSeen,
+  recordQuotedAnswers,
   recordQuestions,
   recordSkillLoad,
   reopenSince,
@@ -54,6 +55,14 @@ export const observePerson = (
   // The agents run in this process: when it started, none of them was at work.
   return waits ? null : overviewOwed(input, back, { hostStart: performance.timeOrigin });
 };
+
+/** What they wrote on quotes of open questions, as OpenCode Desktop sends it beside the message; after `observePerson`. Never throws. */
+export const observeQuotes = (
+  root: string,
+  session: { id: string; parentID?: string },
+  metadata: unknown,
+): void =>
+  recordQuotedAnswers(hookInput(root, session.id, session.parentID !== undefined), metadata);
 
 /** What is open for the person, for the agent that gets their message, but for what a recap tells (`recapped`); null when nothing is. Never throws. */
 export const openForPerson = (

@@ -1,19 +1,11 @@
 // `/wk-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
 // `workit catch-up` on the screen, starts no model turn, and what it told does not come by itself.
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
-import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
+import { LEAD, cleanup } from "../workit-core/hooks/standing-fixture";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import {
   overviewOnReturn,
@@ -21,12 +13,12 @@ import {
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import { MODEL, awayHost } from "./away-host";
 import { fakeHost, user } from "./fake-host";
 
 setDefaultTimeout(spawnHeavyTimeout());
 
 const COMMAND = "wk-catch-up";
-const MODEL = { providerID: "openai", id: "gpt-6" };
 const RUNNING = { created: 1, updated: 40, busy: 30, idle: 20 };
 const saved = { ...process.env };
 let dir = "";
@@ -46,50 +38,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A person who left five hours ago; meanwhile a PR merged and the agent asked something. */
-const setup = async (
-  time?: { created: number; updated: number; busy?: number; idle?: number },
-  model: Record<string, unknown> = MODEL,
-) => {
-  const { root } = standingRepo();
-  const store = path.join(root, ".git", "workit");
-  const at = (ago: number) => new Date(Date.now() - ago * 60_000);
-  const row = (ago: number, type: string, more = {}) =>
-    `${JSON.stringify({
-      v: 1,
-      id: `${type}-${ago}`,
-      at: at(ago).toISOString(),
-      type,
-      actor: { host: "opencode", session: LEAD, agentId: null },
-      branch: null,
-      head: null,
-      observer: "workit_cli",
-      ...more,
-    })}\n`;
-  for (const each of ["ledger", "hooks"]) mkdirSync(path.join(store, each), { recursive: true });
-  writeFileSync(
-    path.join(store, "ledger", "ledger.jsonl"),
-    [
-      row(300, "person.seen"),
-      row(90, "pr.merged", { pr: 7, title: "fix(report): the last day counts" }),
-      row(60, "needs.asked", {
-        item: "a1b2c3d4e5f6",
-        text: "Pick a color",
-        recommend: "blue",
-        via: "list",
-      }),
-    ].join(""),
-  );
-  mkdirSync(process.env.WORKIT_STATE_DIR!, { recursive: true });
-  for (const each of [path.join(store, "hooks"), process.env.WORKIT_STATE_DIR!]) {
-    writeFileSync(path.join(each, "person.seen"), "");
-    utimesSync(path.join(each, "person.seen"), at(300), at(300));
-  }
-  const host = await fakeHost(root, LEAD, model, time ? { time } : {});
-  // Without it the server names no model, and the plugin takes the way of the other providers.
-  if (model !== MODEL) host.state.chosen = model;
-  stops.push(host.stop);
-  return { root, host };
+/** A person who left five hours ago (away-host.ts). */
+const setup = async (...given: Parameters<typeof awayHost>) => {
+  const made = await awayHost(...given);
+  stops.push(made.host.stop);
+  return made;
 };
 
 /** What the CLI prints in this session. */
