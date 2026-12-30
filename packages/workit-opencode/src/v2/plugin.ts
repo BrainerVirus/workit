@@ -540,7 +540,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
             sessionID,
             text,
             // A card needs no line beside it.
-            overview?.text ?? absent?.description ?? (told ? "Workit: what is open" : undefined),
+            overview?.text ??
+              absent?.description ??
+              (overview?.isDrawn ? undefined : "Workit: what is open"),
             overview?.lost,
           ));
         if (absent && !isTold) away.lost(sessionID, absent.line);
@@ -556,7 +558,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         (await injectionSessionOf(session)) ?? session,
         notes,
         point,
-        overview?.text ?? absent?.description ?? (overview?.isDrawn && !asks ? null : undefined),
+        overview?.text ?? absent?.description ?? (overview?.isDrawn ? null : undefined),
         overview?.note && overview.lost ? { note: overview.note, lost: overview.lost } : undefined,
       );
     } catch {

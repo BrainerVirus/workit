@@ -82,7 +82,8 @@ test("Given a window that takes it, When the person runs the command, Then the c
   await host.prompt("hello", "msg_1");
   expect(notes()).toContain("the user ran /wk-catch-up. The catch-up is in a card");
   expect(notes()).not.toContain("folded to its first line");
-  expect(seen()).toEqual([expect.objectContaining({ description: "Workit: what is open" })]);
+  expect(notes()).toContain("still open for the user");
+  expect(seen()).toEqual([]);
   await host.prompt("and this", "msg_2");
   expect(notes().match(/the user ran/gu)).toHaveLength(1);
   // It counts as told: nothing comes by itself after it.

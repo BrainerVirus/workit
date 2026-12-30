@@ -9,7 +9,7 @@ const RPC = "workit-catch-up";
  * a row of quotes and the head of the window need the rest of it. */
 const MOST = 320;
 const LEAST = 60;
-const REST = 330;
+const REST = 290;
 /** The app's sizes: a heading, a text of the conversation's box, a description. */
 const HEAD = { size: 13, weight: 530, lineHeight: 20, color: "text-strong" };
 const BODY = { size: 13, lineHeight: 20 };
@@ -19,28 +19,41 @@ module.exports = (ctx) => {
   const Server = ctx.GetService("Server");
   const Sessions = ctx.GetService("Sessions");
   const Composer = ctx.GetService("Composer");
-  const Windows = ctx.GetService("Windows");
   const changed = ctx.CreateSignal();
   /** By session: what stands above its message box. */
   const shown = new Map();
   let place = null;
+  /** The list has at most this height. */
   let height = MOST;
-  /** While a list is open: the app tells nobody that its window got lower, so it is looked at when the person goes on writing. */
-  let fits = [];
+  let ruler = null;
 
-  const measure = () => {
-    const window = Windows.ParentBounds()?.height ?? 0;
-    return window ? Math.min(MOST, Math.max(LEAST, window - REST)) : MOST;
-  };
-  const refit = () => {
-    if (measure() !== height) changed.Fire();
-  };
+  /**
+   * The app tells no plugin that its window got lower, but it hands the height to a strip under the
+   * window and draws that again when it changes. This one is empty and takes no room; it is there
+   * while a list is open.
+   */
+  const measure = () =>
+    ctx.AddSlot({
+      id: "catch-up-height",
+      at: "window.bottom",
+      render: (_view, props) => {
+        const next = props.height
+          ? Math.min(MOST, Math.max(LEAST, Math.round(props.height) - REST))
+          : MOST;
+        if (next !== height) {
+          height = next;
+          task.defer(() => changed.Fire());
+        }
+        return null;
+      },
+    });
   /** After each change of what is shown or open. */
   const update = () => {
-    const isOpen = [...shown.values()].some((item) => item.isOpen);
-    if (!isOpen) for (const each of fits.splice(0)) each.Disconnect();
-    else if (!fits.length)
-      fits = [Composer.TextChanged, Composer.FocusChanged].map((signal) => signal.Connect(refit));
+    if ([...shown.values()].some((item) => item.isOpen)) ruler ??= measure();
+    else {
+      ruler?.Withdraw();
+      ruler = null;
+    }
     if (shown.size === 0) {
       place?.Withdraw();
       place = null;
@@ -207,7 +220,6 @@ module.exports = (ctx) => {
       render: (view, props) => {
         const own = shown.get(props.sessionId);
         if (!own) return null;
-        height = measure();
         return view.Memo("catch-up", `${own.id}:${height}:${changed.Version()}`, () =>
           card(view, own),
         );

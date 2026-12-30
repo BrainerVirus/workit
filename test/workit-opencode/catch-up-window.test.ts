@@ -30,7 +30,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
   const loaded: string[] = [];
   const quoted: string[] = [];
   const slots = new Set<Slot>();
-  const live = { listeners: 0, waits: 0, fires: 0, focus: 0, height: 900 };
+  const live = { listeners: 0, waits: 0, fires: 0, focus: 0 };
   const connected = new Set<() => void>();
   const signal = () => ({
     Connect: (fn: () => void) => {
@@ -57,7 +57,6 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
     },
     Dialog: {},
     Sessions: { Routed: () => routed },
-    Windows: { ParentBounds: () => ({ height: live.height }) },
     Composer: {
       TextChanged: signal(),
       FocusChanged: signal(),
@@ -86,10 +85,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
       text: props.source,
     }),
   };
-  const task = {
-    wait: async () => void (live.waits += 1),
-    defer: () => void (live.waits += 1),
-  };
+  const task = { wait: async () => void (live.waits += 1), defer: (fn: () => void) => fn() };
   const load = (name: string): any => {
     if (name === "@opencode/ui") return ui;
     if (name === "@opencode/plugin") return { defineWindow: (setup: unknown) => setup };
@@ -114,7 +110,9 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
   };
   const all = (at: Node | null): Node[] => (at ? [at, ...at.children.flatMap(all)] : []);
   const nodes = (sessionId = "ses_a") =>
-    [...slots].flatMap(({ render }) => all(render(view, { sessionId })));
+    [...slots]
+      .filter(({ at }) => at === "composer.before")
+      .flatMap(({ render }) => all(render(view, { sessionId })));
   return {
     calls,
     loaded,
@@ -131,7 +129,12 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
       nodes()
         .find(({ props }) => props.key === "card")!
         .props.onKey("Escape"),
-    writes: () => [...connected].forEach((fn) => fn()),
+    places: () => [...slots].map(({ at }) => at),
+    /** The app draws what depends on the height of its window. */
+    resizes: (height: number) => {
+      for (const { at, render } of slots)
+        if (at === "window.bottom") expect(render(view, { height })).toBeNull();
+    },
     offer: async (data: object) =>
       heard[TYPE]({ data: { ...data, eventLocation: { directory: "/made/up" } } }),
   };
@@ -139,7 +142,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
 
 test("Given no catch-up, Then the part has no place in the window, no listener of its own, no timer and no request, and its code is not even loaded", async () => {
   const { slots, live, calls, loaded, offer } = open({ 1: { ...CARD, id: "1", isOpen: false } });
-  const idle = { listeners: 2, waits: 0, fires: 0, focus: 0, height: 900 };
+  const idle = { listeners: 2, waits: 0, fires: 0, focus: 0 };
   expect(loaded).toEqual(["init.js"]);
   // Both are of the password field, which looks at when the person last wrote.
   expect({ ...live }).toEqual(idle);
@@ -151,14 +154,13 @@ test("Given no catch-up, Then the part has no place in the window, no listener o
   expect([slots.size, live.listeners, live.waits, calls.length]).toEqual([0, 2, 0, 1]);
 });
 
-test("Given one that comes by itself, Then it is one line with the first question and the absence; a click opens it, and only while it is open does it look at the window's height", async () => {
-  const { slots, live, texts, press, offer, writes, find } = open({
+test("Given one that comes by itself, Then it is one line with the first question and the absence; a click opens it, and only while it is open does it learn the window's height", async () => {
+  const { places, live, texts, press, offer, resizes, find } = open({
     1: { ...CARD, id: "1", isOpen: false },
   });
   await offer({ session: "ses_a", id: "1" });
-  expect([...slots].map(({ at }) => at)).toEqual(["composer.before"]);
+  expect(places()).toEqual(["composer.before"]);
   expect(texts()).toEqual(["Needs you (2)", "Pick a color", "Away 5 h"]);
-  expect(live.listeners).toBe(2);
   press("line");
   expect(texts()).toEqual([
     "Needs you (2)",
@@ -170,17 +172,19 @@ test("Given one that comes by itself, Then it is one line with the first questio
     "Done",
     "3 today",
   ]);
-  expect(live.listeners).toBe(4);
-  expect(find("body")!.props.maxH).toBe(320);
+  expect(places()).toEqual(["composer.before", "window.bottom"]);
   const before = live.fires;
-  writes();
+  resizes(860);
+  expect(find("body")!.props.maxH).toBe(320);
   expect(live.fires).toBe(before);
-  // The window got lower: the next key makes room for the message box.
-  live.height = 480;
-  writes();
-  expect(live.fires).toBeGreaterThan(before);
+  // The window got lower: the list makes room for the message box.
+  resizes(440);
   expect(find("body")!.props.maxH).toBe(150);
+  resizes(200);
+  expect(find("body")!.props.maxH).toBe(60);
+  expect(live.fires).toBe(before + 2);
   press("line");
+  expect(places()).toEqual(["composer.before"]);
   expect(live.listeners).toBe(2);
 });
 
@@ -221,15 +225,15 @@ test("Given another session, a helper's one, or one that the line already told, 
 });
 
 test("Given it is asked for again, Then the new one takes its place; and it stands only above its own session", async () => {
-  const { slots, texts, offer } = open({
+  const { places, texts, offer } = open({
     1: { ...CARD, id: "1", isOpen: false },
     2: { ...CARD, id: "2", isOpen: true, title: "Needs you (1)" },
   });
   await offer({ session: "ses_a", id: "1" });
   await offer({ session: "ses_a", id: "2" });
-  expect(slots.size).toBe(1);
+  expect(places()).toEqual(["composer.before", "window.bottom"]);
   expect(texts()[0]).toBe("Needs you (1)");
   expect(texts("ses_b")).toEqual([]);
   await offer({ session: "ses_b" });
-  expect(slots.size).toBe(1);
+  expect(places()).toEqual(["composer.before", "window.bottom"]);
 });
