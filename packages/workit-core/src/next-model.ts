@@ -10,6 +10,7 @@ import { resolveLeadModels } from "./core/role-models";
 import { personSession } from "./hooks/person-seen";
 import type { HookInput } from "./hooks/protocol";
 import { sessionMarkerFile } from "./hooks/session-marker";
+import { replaceFile } from "./store/event-log";
 
 /** A model as OpenCode names it. */
 export type ModelRef = { providerID: string; id: string; variant?: string };
@@ -166,14 +167,21 @@ const stateFile = (input: HookInput): string | null => {
   return at && `${sessionMarkerFile(input, at.session, at.store)}.next`;
 };
 
-/** Nothing without a file, or with one that cannot be read: then the session is where the host says. */
+/**
+ * Nothing without a file, or with one that cannot be read: then the session is
+ * where the host says. A damaged one may be of a compaction a moment ago, so it
+ * counts as one that began when the file was last written.
+ */
 export const readNext = (input: HookInput): NextState => {
+  const file = stateFile(input) ?? "";
   try {
-    const state: unknown = JSON.parse(fs.readFileSync(stateFile(input) ?? "", "utf8"));
-    return typeof state === "object" && state !== null ? state : {};
+    const state: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (typeof state === "object" && state !== null) return state;
   } catch {
-    return {};
+    // Missing or damaged: its time says which.
   }
+  const at = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  return at === undefined ? {} : { tidied: { provider: "", reset: 0, at } };
 };
 
 /** False when it cannot be kept: then nothing is changed, since nobody could change it back. */
@@ -182,7 +190,8 @@ export const writeNext = (input: HookInput, state: NextState): boolean => {
     const file = stateFile(input);
     if (!file) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(state));
+    // In one step: a write that is cut off leaves the state before it.
+    replaceFile(file, JSON.stringify(state), false);
     return true;
   } catch {
     return false;

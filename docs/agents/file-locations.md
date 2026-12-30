@@ -153,7 +153,7 @@ ledger), the ids of the open items, of what fell out of a list and was told, and
 the characters of all notes, never a text. It is written in one step; a missing or broken one means that nothing was told yet. `skills-<session>.json.compact` holds the time
 at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it holds the
 recap an OpenCode session got after its last compaction (secrets masked) with the host's id of that checkpoint, since each request needs
-the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `helpers-failed/<hash>.json` is there while a helper's failed run waits to be taken up: ids, title, branch and time, never the error; one older than 3 days goes with the next look.
+the same bytes, also after a restart; `.next` which model an OpenCode session left at a usage limit, which one it is on, when it last compacted for that, and the lines not said yet, written in one step; `.break` only 5.0 wrote and nothing reads: it goes with its session's markers after 30 days. `helpers-failed/<hash>.json` is there while a helper's failed run waits to be taken up: ids, title, branch and time, never the error; one older than 3 days goes with the next look.
 `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it. `catch-up.last-shown` is empty: its mtime is

@@ -1,13 +1,15 @@
 // A session whose subscription is used up goes on with the next model of
-// `models.lead` (docs/specs/next-model.md). The
-// events, frames and errors are the ones opencode 2.6.7 gave an isolated server.
+// `models.lead` (docs/specs/next-model.md). The events, frames and errors are the
+// ones opencode 2.6.7 gave an isolated server.
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import {
+  linkSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -505,6 +507,55 @@ test("Given a compaction before the limit that fails, also with a file of 5.0.1 
   await pass(5 * MINUTE);
   await step(host, GPT, 400_000);
   expect(calls).toHaveLength(2);
+});
+
+test.each([
+  [137_500, 0],
+  [137_501, 1],
+])(
+  "Given a session of %i tokens near its limit, Then %i compactions: a smaller one has too little to carry over",
+  async (tokens, compactions) => {
+    set("auto");
+    const host = await boot(standingRepo().root);
+    await begin(host);
+    await step(host, OPUS, tokens, claude(0.92));
+    expect(host.state.compacted).toHaveLength(compactions);
+  },
+);
+
+test("Given the state of a compaction, Then the next write replaces its file in one step; given one that is cut short, Then there is no second compaction within ten minutes, and the session still goes on with the next model at the limit", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  const host = await boot(root);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.92));
+  expect(host.state.compacted).toHaveLength(1);
+  const hooks = path.join(root, ".git", "workit", "hooks");
+  const file = path.join(
+    hooks,
+    readdirSync(hooks).find((name) => name.endsWith(".next"))!,
+  );
+  // A second name of the same file: a write in place would change it too.
+  const before = readFileSync(file, "utf8");
+  linkSync(file, path.join(dir, "before"));
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: "x" });
+  expect(readFileSync(file, "utf8")).not.toBe(before);
+  expect(readFileSync(path.join(dir, "before"), "utf8")).toBe(before);
+  await end(host);
+
+  writeFileSync(file, before.slice(0, 20));
+  utimesSync(file, new Date(), new Date());
+  await pass(5 * MINUTE);
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.93));
+  expect(host.state.compacted).toHaveLength(1);
+  await pass(5 * MINUTE);
+  await step(host, OPUS, 400_000, claude(0.93));
+  expect(host.state.compacted).toHaveLength(2);
+
+  writeFileSync(file, before.slice(0, 20));
+  expect(await host.refuse(OPUS, claudeLimit())).toEqual({ retry: true, delay: 0 });
+  expect(host.state.switched).toHaveLength(1);
 });
 
 test("Given ChatGPT's own frame, Then it is read like Claude's numbers", async () => {
