@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-30
+
 ### Fixed
 
 - Antigravity install and `workit upgrade --hosts=antigravity` now resolve the canonical plugin directory to `~/.gemini/config/plugins/workit` even when `GEMINI_HOME` points inside a T3 Code provider directory (`~/.t3/userdata/providers/antigravity/<hash>`), and guard against self-symlinking across both `antigravity-install.ts` and `install-plugin.mjs`
@@ -2675,7 +2677,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.1...HEAD
+[5.0.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.0...workit-dev-v5.0.1
 [5.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.4.1...workit-dev-v5.0.0
 [4.4.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.1...workit-dev-v4.4.0
 [4.3.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...workit-dev-v4.3.1
