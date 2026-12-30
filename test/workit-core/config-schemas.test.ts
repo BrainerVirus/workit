@@ -51,7 +51,7 @@ const VALID = {
       changelogPath: ["packages/*/CHANGELOG.md", "CHANGELOG.md"],
       prTemplate: ".github/pull_request_template.md",
       releaseNotes: "review",
-      fanout: { tierModels: { hard: { claude_code: "opus" }, mundane: "haiku" } },
+      fanout: { deps: "link" },
       resources: { slots: 2, scope: false, memoryMax: "40%" },
       releaseTracks: {
         main: {
@@ -209,6 +209,47 @@ describe("workspaces.json schema", () => {
   });
 });
 
+describe("settings that are no longer read", () => {
+  const OLD = {
+    requests: "silent",
+    models: { enforce: "strict", allowLeadOverride: true },
+    workspaces: [
+      { name: "a", glob: "/a/**", requests: "silent", fanout: { tierModels: { hard: "opus" } } },
+    ],
+  };
+  test("Given one in a file, Then the editor schema has it as deprecated with one line that says why, and the check names it as ignored", () => {
+    const config: Json = configJsonSchema("config.json");
+    for (const old of [
+      workspaces.properties.models.properties.enforce,
+      workspaces.properties.models.properties.allowLeadOverride,
+      field("models").properties.enforce,
+      field("fanout").properties.tierModels,
+      workspaces.properties.requests,
+      field("requests"),
+      config.properties.requests,
+      config.properties.requestsModels,
+    ]) {
+      expect(old.deprecated).toBe(true);
+      expect(old.description).toMatch(/^No longer read, ignored: .+\.$/u);
+    }
+    // An editor strikes it through and calls nothing wrong.
+    expect(new Ajv({ strict: false }).validate(workspaces, OLD)).toBe(true);
+    const issues = [
+      ...configSchemaIssues("workspaces.json", OLD),
+      ...configSchemaIssues("config.json", { requests: "off", requestsModels: { openai: "x" } }),
+    ];
+    expect(issues.map(({ path: at, ignored }) => [at, ignored])).toEqual([
+      ["requests", true],
+      ["models.enforce", true],
+      ["models.allowLeadOverride", true],
+      ["workspaces[0].requests", true],
+      ["workspaces[0].fanout.tierModels", true],
+      ["requests", true],
+      ["requestsModels", true],
+    ]);
+  });
+});
+
 describe("the other config files", () => {
   test("Given config.json, When a key is unknown or a preset is bad, Then the path is named", () => {
     expect(
@@ -260,9 +301,10 @@ test("Given every key the config.json schema knows, When a setting is written, T
   const home = useConfigHome("workit-config-keys-");
   try {
     const { properties } = JSON.parse(renderConfigSchema("config.json")) as {
-      properties: Record<string, unknown>;
+      properties: Record<string, { deprecated?: true }>;
     };
-    expect<string[]>([...CONFIG_KEYS].toSorted()).toEqual(Object.keys(properties).toSorted());
+    const read = Object.keys(properties).filter((key) => !properties[key].deprecated);
+    expect<string[]>([...CONFIG_KEYS].toSorted()).toEqual(read.toSorted());
     const file = path.join(home.configDir, "config.json");
     writeFileSync(
       file,
@@ -271,8 +313,6 @@ test("Given every key the config.json schema knows, When a setting is written, T
         locale: "en",
         idleServers: "off",
         catchUp: "off",
-        requests: "silent",
-        requestsModels: { openai: "small" },
         delegation: { maxDepth: 2 },
         telemetry: { dir: "/tmp/workit-stats" },
       }),
@@ -283,8 +323,6 @@ test("Given every key the config.json schema knows, When a setting is written, T
       locale: "es-CL",
       idleServers: "off",
       catchUp: "off",
-      requests: "silent",
-      requestsModels: { openai: "small" },
       delegation: { maxDepth: 2 },
       telemetry: { dir: "/tmp/workit-stats" },
     });

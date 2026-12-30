@@ -3,11 +3,14 @@
 // command fires and turns its rows into dialog options.
 import { execFile } from "node:child_process";
 import { locateWorkitCli } from "@workit-dev/core/src/core/cli-locate";
+import { personLine, personStepsIn } from "@workit-dev/core/src/core/person-command";
+import { resumeArgvOf } from "@workit-dev/core/src/sessions/resume-argv";
 
 /** The `sessions list --json` row fields the dialog shows. */
 interface SessionRow {
   readonly host: string;
   readonly id: string;
+  readonly lead?: string | null;
   readonly subagent?: boolean;
   readonly updatedMs: number;
   readonly model: string | null;
@@ -21,6 +24,8 @@ interface SessionOption {
   readonly value: string;
   readonly description: string;
   readonly category: string;
+  /** The host's own command that resumes it; null for a host that Workit does not know. */
+  readonly resume: string | null;
 }
 
 /** Runs the workit CLI with `args` and resolves its stdout, even on a non-zero exit. */
@@ -108,6 +113,13 @@ const ID_COLUMNS = 8;
 const repoOf = (cwd: string | null): string =>
   cwd?.trim() ? (cwd.split(/[\\/]/u).findLast(Boolean) ?? cwd) : "?";
 
+/** A host resumes a session from its folder, and of a subagent only the lead. */
+const resumeOf = ({ host, id, lead, cwd }: SessionRow): string | null => {
+  const argv = resumeArgvOf(host, lead ?? id);
+  if (!argv) return null;
+  return cwd?.trim() ? personStepsIn(cwd, [argv]) : personLine(argv);
+};
+
 /**
  * A row leads with what tells sessions apart, the repo and the branch, then
  * the age and the id's start; the filter matches the title, so all four stay
@@ -132,6 +144,7 @@ const toOption = (row: SessionRow, now: number): SessionOption => {
       .filter(Boolean)
       .join(" · "),
     category: row.host,
+    resume: resumeOf(row),
   };
 };
 
@@ -179,9 +192,12 @@ export const showSessions = async (
       message: "No sessions yet: workit sessions list syncs them from each host's store.",
     });
   const id = await ui.dialog.select({ title: TITLE, placeholder: "Filter sessions", options });
-  if (id)
-    await ui.dialog.alert({
-      title: id,
-      message: `Resume it from a terminal:\nworkit sessions resume ${id}`,
-    });
+  if (!id) return;
+  const resume = options.find(({ value }) => value === id)?.resume;
+  await ui.dialog.alert({
+    title: id,
+    message: resume
+      ? `Resume it from a terminal:\n${resume}`
+      : "Resume it from its host's own list of sessions.",
+  });
 };

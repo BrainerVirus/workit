@@ -413,8 +413,8 @@ It adds "Workit: go on with the next model" (`/workit-next-model`) to the comman
 picker of the newest 50 sessions grouped by host. Each row reads repo, branch,
 age and the id's start (`shop-api  fix/login  2h  ses_d818`), fits the narrow
 dialog, and filters on any of them; the description carries the date, the
-whole branch, the model and the full id. Picking one shows the `workit sessions resume <id>` command to
-run from a terminal. If the CLI fails, the dialog shows its error. Checked on
+whole branch, the model and the full id. Picking one shows its host's own command that resumes it
+(`cd <folder> && codex resume <id>`), to run from a terminal. If the CLI fails, the dialog shows its error. Checked on
 OpenCode 2.4.3. The OpenCode desktop app does not load TUI plugins (inferred from opencode 2.4.3's plugin-entry detection; not tested in the app); use
 `workit sessions list` there.
 
@@ -585,16 +585,8 @@ resources `workit://context/{kind}`. Tracker reads use your authenticated
 
 ## Sessions
 
-`workit sessions list|show|search|resume|continue-in|ask` work from every
+`workit sessions list|show|search|continue-in` work from every
 host's shell. Codex also gets two read-only MCP tools that return
 the same rows as the CLI's `--json`: `sessions_list` (`limit`, `host`, `repo`,
-`since`) and `sessions_show` (`id`, a full id or unique prefix). Resume,
-continue-in and ask start a host process, so they stay CLI verbs.
-
-`workit sessions ask <id> "<question>"` runs a host headless from the
-session's cwd (`claude -p`, `codex exec` or
-`opencode run`; the session's own host unless `--host` names another) with a prompt
-made of the question and the resume brief: source host, id, transcript path
-and the cwd's git and ledger state. The host reads the transcript itself and
-answers with its own configured model; the question and the brief go to that
-host and nowhere else. `--print` prints the command instead of running it.
+`since`) and `sessions_show` (`id`, a full id or unique prefix).
+`continue-in` starts a host process, so it stays a CLI verb.

@@ -1,7 +1,5 @@
 // Workit's Claude Code mod: the sessions pane, a thin client of
-// `workit sessions list --json` run through this plugin's own bin/workit, and
-// the small model that takes down what the person asks for
-// (docs/specs/requests.md): only a mod can call one beside the session; and the
+// `workit sessions list --json` run through this plugin's own bin/workit; the
 // catch-up above the prompt when the person is back (docs/specs/catch-up.md); and
 // what a compaction has to keep, without a word on the screen.
 import { atom, read, update } from "claude-code";
@@ -11,7 +9,6 @@ import type { SessionsSnapshot } from "../types";
 import { bigBand, CATCH_UP, smallBand, wholeCatchUp } from "./catch-up-band";
 import { createBandFlow, type BandPort } from "./catch-up-flow";
 import { MIN_ROWS, roomOf, type BandData } from "./catch-up-view";
-import { createRequestsFlow, type Reading, type RequestsPort } from "./requests-flow";
 import { parseSessions, sessionLine } from "./sessions-view";
 
 const PANE = "workit-sessions";
@@ -52,20 +49,6 @@ const askHook = async ($: EngineInterface, event: string, payload: object): Prom
   return JSON.parse(ran.stdout);
 };
 
-const requests = createRequestsFlow();
-
-const requestsPort = ($: EngineInterface): RequestsPort => ({
-  step: async (payload) =>
-    (await askHook($, "WorkitRequests", {
-      model: await $.session.model(),
-      ...payload,
-    })) as Reading,
-  readFile: (file) => $.fs.read(file),
-  session: () => $.session.id(),
-  messages: () => $.session.messages(),
-  complete: (ask) => $.model.complete({ ...ask, maxTokens: 1024, timeoutMs: 30_000 }),
-});
-
 const catchUp = createBandFlow();
 /** What the pane shows; it is read anew each time it opens. */
 let whole: BandData | null = null;
@@ -97,10 +80,7 @@ export const register: Register = (on) => {
   on("prompt.submit", async ($, e, next) => {
     catchUp.submitted(bandPort($), e);
     const entered = await next(e);
-    if (!("drop" in entered)) {
-      void requests.submitted(requestsPort($), e);
-      void catchUp.entered(bandPort($), e);
-    }
+    if (!("drop" in entered)) void catchUp.entered(bandPort($), e);
     return entered;
   });
 

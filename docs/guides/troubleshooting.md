@@ -32,7 +32,6 @@ maps common symptoms to those ids.
 | `youtrack.writes: auto` posts to any YouTrack | `youtrack_writes` | Name the allowed hosts in `youtrack.autoHosts` ([YouTrack guide](youtrack.md)) |
 | `npx @workit-dev/cli init` ends with `unknown option`, or installs an old version | none | npx takes a copy it finds before it looks for a newer one: `npx @workit-dev/cli@latest init` |
 | The catch-up did not come by itself | none | Often there is nothing to show; see [The catch-up does not show](#the-catch-up-does-not-show) |
-| `workit requests` stays empty | `requests` | The row says why: off, no small model for your provider, a limit, a bound, or a Claude Code that does not load the mod ([what you asked for](concepts.md#what-you-asked-for)) |
 | A `.workit` folder appeared outside a repository | `stray_workit` | Any Workit command there moves it into the state dir once; see [A `.workit` folder outside a repository](#a-workit-folder-outside-a-repository) |
 | Agents do not know ytrack's commands | `ytrack_skill` | The fix doctor names: `ytrack skill install`, `ytrack skill sync` or `ytrack upgrade` (ytrack 0.6.0+ keeps its own skill) |
 

@@ -71,8 +71,9 @@ test(
     // passes (the PATH node meets the floor); legacy_dirs passes (no pre-XDG dir);
     // legacy_scope passes (no pre-1.0.0 install); grant_seal passes (no
     // workspace entries: nothing to seal, #819); stray_workit passes (no
-    // .workit state outside a repo, #892); requests is info (off, #1367);
-    // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254).
+    // .workit state outside a repo, #892);
+    // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254);
+    // helper_models is info (OpenCode's config is there and no role has a model, #1515).
     expect(report.doctor).toEqual({
       ok: false,
       passed: 47,
@@ -121,8 +122,9 @@ test(
       // check's setting, local files only); legacy_dirs passes (no pre-XDG dir);
       // legacy_scope passes (no pre-1.0.0 install); grant_seal passes (no
       // workspace entries: nothing to seal, #819); stray_workit passes (no
-      // .workit state outside a repo, #892); requests is info (off, #1367);
-      // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254).
+      // .workit state outside a repo, #892);
+      // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254);
+      // helper_models is info (OpenCode's config is there and no role has a model, #1515).
       expect(report.doctor).toEqual({
         ok: false,
         passed: 47,

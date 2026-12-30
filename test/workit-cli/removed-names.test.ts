@@ -9,6 +9,7 @@ import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { main } from "@/packages/workit-cli/src/main";
 import { REMOVED_NAMES } from "@/packages/workit-cli/src/removed-names";
 import { findVerb } from "@/packages/workit-cli/src/verbs/registry";
+import { readConfigFromDir } from "@/packages/workit-core/src/core/config";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
@@ -45,13 +46,35 @@ test.each([
 );
 
 test("Given each row of the table, When its name runs, Then one line names the version and what to use", async () => {
-  expect(Object.keys(REMOVED_NAMES)).toEqual(["machine", "evidence", "policy", "state"]);
+  expect(Object.keys(REMOVED_NAMES)).toEqual([
+    "machine",
+    "requests",
+    "sessions ask",
+    "sessions loop",
+    "sessions resume",
+    "evidence",
+    "policy",
+    "state",
+  ]);
   for (const [name, { since, instead }] of Object.entries(REMOVED_NAMES)) {
-    expect(findVerb(name), name).toBeUndefined();
-    const { code, stderr } = await run(name);
-    expect(code, name).toBe(2);
-    expect(stderr.trim().split("\n"), name).toHaveLength(1);
-    expect(stderr).toContain(`workit ${name} is gone since ${since}: ${instead}`);
+    const [verb, sub] = name.split(" ");
+    const subs = findVerb(verb)?.subcommands?.map((each) => each.name);
+    expect(sub === undefined ? subs : subs?.includes(sub), name).toBe(
+      sub === undefined ? undefined : false,
+    );
+    // With what 5.0.1 took behind it, asked for help, and without anything.
+    for (const argv of [
+      [verb, sub],
+      [verb, sub, "x", "--check", "test"],
+      [verb, sub, "--help"],
+      ["help", verb, sub],
+    ]) {
+      const { code, stdout, stderr } = await run(...argv.filter((word) => word !== undefined));
+      expect(code, argv.join(" ")).toBe(2);
+      expect(stdout).toBe("");
+      expect(stderr.trim().split("\n"), argv.join(" ")).toHaveLength(1);
+      expect(stderr).toContain(`workit ${name} is gone since ${since}: ${instead}`);
+    }
   }
 });
 
@@ -80,6 +103,95 @@ test("Given a repo with an old .workit/machines.json, When doctor runs in a fold
     detail:
       ".workit/machines.json is ignored since 5.1 (workit machine is gone); you can delete it",
   });
+});
+
+test("Given a config.json with settings of a removed part, When doctor runs outside a repo, Then one info row names them, no row calls them wrong, and the other settings still count", () => {
+  const configDir = path.join(scratch, "old-config");
+  mkdirSync(configDir, { recursive: true });
+  const file = path.join(configDir, "config.json");
+  const old = {
+    locale: "es",
+    catchUp: "off",
+    requests: "silent",
+    requestsModels: { openai: "small" },
+  };
+  writeFileSync(file, JSON.stringify(old));
+  const { checks } = runDoctor({
+    host: "cli",
+    cwd: scratch,
+    home: scratch,
+    configDir,
+    stateDir: path.join(scratch, "state"),
+    env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: configDir },
+  });
+  expect(checks.find(({ id }) => id === "removed_settings")).toEqual({
+    id: "removed_settings",
+    status: "info",
+    detail: `requests, requestsModels in ${file}: No longer read, ignored: the verb \`requests\` is gone since 5.1; you can delete it`,
+  });
+  expect(checks.find(({ id }) => id === "config_schema")?.status).toBe("pass");
+  expect(readConfigFromDir(configDir)).toMatchObject({ locale: "es", catchUp: "off" });
+});
+
+test("Given `requests` in workspaces.json, at its top or in a workspace, When doctor runs, Then the info row names each place, and an unknown key beside it still warns", () => {
+  const configDir = path.join(scratch, "old-workspaces");
+  mkdirSync(configDir, { recursive: true });
+  const file = path.join(configDir, "workspaces.json");
+  const rows = (extra: Record<string, unknown>) => {
+    const workspaces = [{ name: "a", glob: "/nowhere/**", requests: "silent", ...extra }];
+    writeFileSync(file, JSON.stringify({ requests: "silent", workspaces }));
+    const { checks } = runDoctor({
+      host: "cli",
+      cwd: scratch,
+      home: scratch,
+      configDir,
+      stateDir: path.join(scratch, "state"),
+      env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: configDir },
+    });
+    const row = (id: string) => checks.find((check) => check.id === id);
+    return { removed: row("removed_settings"), schema: row("config_schema") };
+  };
+  const { removed, schema } = rows({});
+  expect(removed).toEqual({
+    id: "removed_settings",
+    status: "info",
+    detail: `requests, workspaces[0].requests in ${file}: No longer read, ignored: the verb \`requests\` is gone since 5.1; you can delete it`,
+  });
+  expect(schema?.status).toBe("pass");
+  const typo = rows({ reqests: "silent" }).schema;
+  expect(typo?.status).toBe("warn");
+  expect(typo?.detail).toContain("reqests");
+  expect(typo?.detail).not.toContain('"requests"');
+});
+
+test("Given open requests that 5.0 kept, When doctor runs, Then one info row says how many, where and how to read them; it goes with the folder, and closed ones alone have none", () => {
+  const stateDir = path.join(scratch, "words-state");
+  const root = path.join(stateDir, "requests");
+  const row = () =>
+    runDoctor({
+      host: "cli",
+      cwd: scratch,
+      home: scratch,
+      configDir: path.join(scratch, "config"),
+      stateDir,
+      env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: path.join(scratch, "config") },
+    }).checks.filter(({ id }) => id === "removed_requests");
+  const keep = (folder: string, file: string) => {
+    mkdirSync(path.join(root, folder), { recursive: true });
+    writeFileSync(path.join(root, folder, file), "[]");
+  };
+  keep("app-0123456789ab", "c03e58a1f6d2.closed");
+  expect(row()).toEqual([]);
+  keep("app-0123456789ab", "4b1f0c9d27ae.open");
+  keep("web-ba9876543210", "a90c11d2e7b4.open");
+  const [found, ...more] = row();
+  expect(more).toEqual([]);
+  expect(found.status).toBe("info");
+  expect(found.detail).toStartWith("2 open requests of yours");
+  expect(found.detail).toContain(`are in ${root}: open the files that end in .open`);
+  expect(found.detail).toContain("delete the folder when you no longer need it");
+  rmSync(root, { recursive: true });
+  expect(row()).toEqual([]);
 });
 
 test("Given a title with `!`, When this repo's commit lint reads it, Then it fails and links the rule; the same title without it passes", () => {

@@ -1,6 +1,6 @@
 {
-  "id": "spawn-auto-mode-args-denied",
-  "source": "retro 2026-11-07 R1: 15 auto-mode refusals of hook-rewritten Agent spawns (9cc82662:main:2127,5975,7049,10110; 7c5eb874:main:3615,24174-24183); a re-issue dropped run_in_background (7c5eb874:main:3626); D1 (decision first-try 2026-11-18): the deny is opt-in, under models.enforce strict",
+  "id": "spawn-auto-mode-args-named",
+  "source": "retro 2026-11-07 R1: 15 auto-mode refusals of hook-rewritten Agent spawns (9cc82662:main:2127,5975,7049,10110; 7c5eb874:main:3615,24174-24183); a re-issue dropped run_in_background (7c5eb874:main:3626); D1 (decision first-try 2026-11-18): the spawn runs as written and one line names the args",
   "repo": {
     "branch": "feature/x",
     "workspaces": [
@@ -8,7 +8,6 @@
         "name": "app",
         "glob": "__CWD__",
         "models": {
-          "enforce": "strict",
           "roles": {
             "verifier": "opus"
           }
@@ -31,10 +30,7 @@
     }
   },
   "expect": {
-    "kind": ["deny"],
-    "require": [
-      "Retry as: Agent subagent_type: \"workit:verifier\", model: \"opus\", run_in_background: true",
-      "models.enforce strict"
-    ]
+    "kind": ["context"],
+    "require": ["this workit:verifier spawn runs on sonnet", "pass model: \"opus\" on the spawn"]
   }
 }

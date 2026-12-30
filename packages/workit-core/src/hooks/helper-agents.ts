@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { signOf } from "../catch-up-helpers";
+import { roleRan } from "../core/ran-on";
 import { hostPid } from "../core/live-session";
 import { dropStamp, stampActivity } from "../core/procs-activity";
 import { activityDir, activityFile, besideOf, leftDir, MAYBE, PLACED } from "../core/procs-stamp";
@@ -15,7 +16,7 @@ import { currentBranch } from "../git/rev";
 import { whenAnswered } from "../git/run";
 import { helperWaits, recordHelperFailed, takeUpHelper } from "./helper-failed";
 import { recordHelperStarted, recordHelperStopped } from "./helper-runs";
-import { agentMeta, firstPrompt, parseUsageLimit } from "./model-limit";
+import { agentMeta, firstPrompt, parseUsageLimit, transcriptModel } from "./model-limit";
 import type { HookInput } from "./protocol";
 import { boundWorktree, hostIsolated } from "./worktree-confine";
 
@@ -34,8 +35,10 @@ const agentAt = (input: HookInput, helper: string) => {
   const session = { ...input.session, agentId: helper };
   const own =
     boundWorktree({ ...input, session }) ?? (hostIsolated(input.cwd, helper) ? input.cwd : null);
-  const branch = own ? currentBranch(own) : promptBranch(firstPrompt(file));
-  return { host: input.host, lead: input.session.id, helper, title, branch };
+  const prompt = firstPrompt(file);
+  const branch = own ? currentBranch(own) : promptBranch(prompt);
+  const ran = { ...roleRan(agentMeta(file, "agentType"), prompt), ...transcriptModel(file) };
+  return { host: input.host, lead: input.session.id, helper, title, branch, ran };
 };
 
 export const agentFailed = (input: HookInput, helper: string, error: string): void => {

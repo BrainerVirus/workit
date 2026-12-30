@@ -8,7 +8,7 @@ import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 // #395: `models.roles` names a model and effort per role and host; global
 // default in workspaces.json, per-workspace override, inherited by nested
-// workspaces; `fanout.tierModels` still feeds the implementer tiers.
+// workspaces.
 
 let configHome: ConfigHome;
 beforeAll(() => {
@@ -60,11 +60,10 @@ test("G no models config, W models show --host claude_code, T the built-in Claud
     babysit: { model: "haiku", effort: null, source: "built-in" },
     default: { model: null, effort: null, source: "none" },
   });
-  expect(result.json().data.enforce).toBe("advise");
   expect(result.json().data.enforcement.decider.claude_code).toBe("agent file");
 });
 
-test("G models.enforce strict, W models show prints, T the header names the mode", async () => {
+test("G an old models.enforce strict, W models show prints, T the header says that a named model wins", async () => {
   const cwd = project();
   config({ models: { enforce: "strict" } });
   let text = "";
@@ -74,9 +73,7 @@ test("G models.enforce strict, W models show prints, T the header names the mode
     stdout: (chunk) => void (text += chunk),
     stderr: () => {},
   });
-  expect(text).toContain(
-    "models for claude_code (models.enforce strict: a configured role model beats one the spawn names)",
-  );
+  expect(text).toContain("models for claude_code (a model the spawn names wins)");
   expect(text).toContain(
     "verifier: sonnet  [built-in]; agent file on claude_code, opencode, codex",
   );
@@ -123,12 +120,11 @@ test("G models.lead and a default role, W models show runs, T the lead is listed
   );
 });
 
-test("G a malformed models.lead or allowLeadOverride, W the issues are read, T each is named", () => {
+test("G a malformed models.lead, W the issues are read, T it is named", () => {
   const cwd = project();
-  config({ models: { lead: 3, allowLeadOverride: "yes" } });
+  config({ models: { lead: 3 } });
   expect(roleModelIssues(cwd)).toEqual([
     "global default models.lead: not a model name or a per-host object; ignored",
-    "global default models.allowLeadOverride: not true or false; read as false",
   ]);
 });
 
@@ -176,7 +172,7 @@ test("G a global default and a nested workspace, W resolved, T the nearest works
   expect(resolveRoleModel(cwd, { role: "babysit" }, "claude_code")?.model).toBe("haiku");
 });
 
-test("G only fanout.tierModels, W the implementer tiers resolve, T they come from it; models.roles wins when both name a tier", async () => {
+test("G an old fanout.tierModels, W the implementer tiers resolve, T it is ignored without an error and models.roles counts", async () => {
   const cwd = project();
   config({
     workspaces: [
@@ -189,9 +185,9 @@ test("G only fanout.tierModels, W the implementer tiers resolve, T they come fro
     ],
   });
   expect(resolveRoleModel(cwd, { role: "implementer", tier: "standard" }, "claude_code")).toEqual({
-    model: "tm-std",
+    model: "sonnet",
     effort: null,
-    source: "fanout.tierModels in workspace app",
+    source: "built-in",
   });
   expect(resolveRoleModel(cwd, { role: "implementer", tier: "hard" }, "claude_code")?.model).toBe(
     "roles-hard",

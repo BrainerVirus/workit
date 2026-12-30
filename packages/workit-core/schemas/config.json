@@ -115,22 +115,6 @@
       "type": "string",
       "enum": ["on", "off"]
     },
-    "requests": {
-      "description": "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
-      "type": "string",
-      "enum": ["off", "silent"]
-    },
-    "requestsModels": {
-      "description": "The small model that reads for `requests`, by the id of its provider. Anthropic has a default; a provider that is not named here and has none is not used.",
-      "type": "object",
-      "propertyNames": {
-        "type": "string"
-      },
-      "additionalProperties": {
-        "type": "string",
-        "pattern": "\\S"
-      }
-    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",
@@ -177,6 +161,14 @@
         }
       },
       "additionalProperties": false
+    },
+    "requests": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
+    },
+    "requestsModels": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
     }
   },
   "additionalProperties": false

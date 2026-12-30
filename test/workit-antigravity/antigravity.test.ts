@@ -25,7 +25,8 @@ import {
   sessionClaimRefusal,
 } from "@workit-dev/core/src/host-session";
 import { hostIsolated } from "@workit-dev/core/src/hooks/worktree-confine";
-import { resumeArgv, startArgv } from "@workit-dev/core/src/sessions/launch";
+import { startArgv } from "@workit-dev/core/src/sessions/launch";
+import { resumeArgv } from "@workit-dev/core/src/sessions/resume-argv";
 import { assertMcpHost } from "@workit-dev/mcp/src/server";
 import { resolveAntigravityWorkspaceRoot } from "../../packages/workit-antigravity/scripts/launch-mcp";
 import {

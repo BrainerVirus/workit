@@ -73,6 +73,7 @@ import {
   configSchemaIssues,
   type ConfigSchemaFile,
 } from "@workit-dev/core/src/core/config-schemas";
+import { openWords } from "@workit-dev/core/src/core/old-requests";
 import { hookNodeReport } from "./hook-node";
 import { resolveStateDir } from "@workit-dev/core/src/core/logger";
 import {
@@ -98,8 +99,6 @@ import {
   type PressureReading,
 } from "@workit-dev/core/src/core/pressure";
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
-import { whyNotRead } from "@workit-dev/core/src/requests";
-import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
 import { REMOVED_FILES, REMOVED_NAMES } from "../removed-names";
@@ -119,7 +118,11 @@ import {
   inOwnWords,
 } from "@workit-dev/core/src/core/model-fallback";
 import { gitDirs, sourceCheckoutOf } from "@workit-dev/core/src/git/facts";
-import { roleModelIssues, whenUsedUp } from "@workit-dev/core/src/core/role-models";
+import {
+  roleModelIssues,
+  sharedModelHosts,
+  whenUsedUp,
+} from "@workit-dev/core/src/core/role-models";
 import {
   CLAUDE_MARKETPLACE_NAME,
   claudeConfigDir,
@@ -280,12 +283,13 @@ type DoctorCheckId =
   | "checks_config"
   | "workit_notes"
   | "removed_settings"
+  | "removed_requests"
   | "stray_workit"
-  | "requests"
   | "config_schema"
   | "release_packages"
   | "changelog_released"
   | "model_limits"
+  | "helper_models"
   | "updates"
   | "claude_permissions"
   | "codex_permissions"
@@ -1760,24 +1764,26 @@ const OBSOLETE_CONFIG_KEYS: Partial<Record<ConfigSchemaFile, Record<string, stri
   },
 };
 
+const configFiles = (res: Resolved): Array<[ConfigSchemaFile, string]> => [
+  ["config.json", path.join(res.configDir, "config.json")],
+  ["workspaces.json", path.join(res.configDir, "workspaces.json")],
+  ["vcs.json", res.env.WORKIT_VCS_CONFIG ?? path.join(res.configDir, "vcs.json")],
+  ["youtrack.json", res.env.WORKIT_YOUTRACK_CONFIG ?? path.join(res.configDir, "youtrack.json")],
+];
+
 /**
  * Each config file checked against its published JSON Schema (#614), naming
  * the file and the JSON path of every bad value. A warning, never a failure:
  * Workit itself reads these values leniently and falls back.
  */
 const checkConfigSchema = (res: Resolved): DoctorCheck => {
-  const files: Record<ConfigSchemaFile, string> = {
-    "config.json": path.join(res.configDir, "config.json"),
-    "workspaces.json": path.join(res.configDir, "workspaces.json"),
-    "vcs.json": res.env.WORKIT_VCS_CONFIG ?? path.join(res.configDir, "vcs.json"),
-    "youtrack.json": res.env.WORKIT_YOUTRACK_CONFIG ?? path.join(res.configDir, "youtrack.json"),
-  };
   const problems: string[] = [];
   const obsolete: string[] = [];
-  for (const [name, file] of Object.entries(files) as Array<[ConfigSchemaFile, string]>) {
+  for (const [name, file] of configFiles(res)) {
     const parsed = existsSync(file) ? readJson(file) : null;
     if (!parsed) continue;
     for (const issue of configSchemaIssues(name, parsed)) {
+      if (issue.ignored) continue; // checkRemovedSettings names it.
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];
       if (why && issue.message.startsWith("unknown key")) {
         problems.push(`${file} ${issue.path}: obsolete key (${why})`);
@@ -1967,6 +1973,22 @@ const checkModelLimits = (res: Resolved): DoctorCheck | null => {
     detail: `no work goes to: ${detail}`,
     fix: `If a limit is over already: ${long.map((mark) => `workit models clear ${mark.provider}`).join(" ; ")}`,
   };
+};
+
+/** Nobody but the lead's own model builds and judges: said once, a fact and no fault. */
+const checkHelperModels = (res: Resolved): DoctorCheck | null => {
+  const here = [
+    ...(existsSync(res.opencodeConfig) ? ["opencode"] : []),
+    ...(codexWorkitInstalls(res).length ? ["codex"] : []),
+  ];
+  const hosts = sharedModelHosts(here, res.cwd, res.configDir);
+  return hosts.length
+    ? {
+        id: "helper_models",
+        status: "info",
+        detail: `on ${hosts.join(" and ")} the implementer and its judge both run on the lead's model; models.roles gives one of them another (docs/guides/configuration.md)`,
+      }
+    : null;
 };
 
 /** The configured workspace this directory belongs to, or null (none, or unreadable config). */
@@ -3045,23 +3067,46 @@ const checkWorkitNotes = (res: Resolved): DoctorCheck => {
   };
 };
 
-/** Settings of a removed feature (removed-names.ts): ignored, and named here; silent without any. */
+/** The settings in the config files that nothing reads any more, one part per file and reason. */
+const oldSettings = (res: Resolved): string[] =>
+  configFiles(res).flatMap(([name, file]) => {
+    const old = new Map<string, string[]>();
+    for (const { ignored, message, path: at } of configSchemaIssues(name, readJson(file) ?? {}))
+      if (ignored) old.set(message, [...(old.get(message) ?? []), at]);
+    return [...old].map(
+      ([why, at]) => `${at.join(", ")} in ${file}: ${why.replace(/\.$/u, "")}; you can delete it`,
+    );
+  });
+
+/** Files and settings of a removed feature: ignored, and named here; silent without any. */
 const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
   const shown = askGit(res.cwd, ["rev-parse", "--show-toplevel"]);
-  if (!shown.ok) return null;
-  const left = Object.entries(REMOVED_FILES).filter(([file]) =>
-    existsSync(path.join(shown.stdout.trim(), file)),
+  const left = Object.entries(REMOVED_FILES).filter(
+    ([file]) => shown.ok && existsSync(path.join(shown.stdout.trim(), file)),
   );
-  if (left.length === 0) return null;
+  const settings = oldSettings(res);
+  if (left.length + settings.length === 0) return null;
   return {
     id: "removed_settings",
     status: "info",
-    detail: left
-      .map(
+    detail: [
+      ...left.map(
         ([file, name]) =>
           `${file} is ignored since ${REMOVED_NAMES[name].since} (workit ${name} is gone); you can delete it`,
-      )
-      .join("; "),
+      ),
+      ...settings,
+    ].join("; "),
+  };
+};
+
+/** What the removed verb `requests` still keeps for the person; silent once nothing open is left. */
+const checkRemovedRequests = (res: Resolved): DoctorCheck | null => {
+  const { root, open } = openWords(res.stateDir);
+  if (open === 0) return null;
+  return {
+    id: "removed_requests",
+    status: "info",
+    detail: `${open} open request${open === 1 ? "" : "s"} of yours, kept by the verb \`requests\` (gone since ${REMOVED_NAMES.requests.since}), ${open === 1 ? "is" : "are"} in ${root}: open the files that end in .open there with any editor, "words" is what you asked for, and the file "store" beside them names the repository. Workit never deletes them; delete the folder when you no longer need it`,
   };
 };
 
@@ -3104,15 +3149,6 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
       found.map((row) => workitWords(path.dirname(row.dir), "dir notes")),
     )}`,
   };
-};
-
-/** Why `workit requests` takes nothing down here, when it does not. */
-const checkRequests = (res: Resolved): DoctorCheck => {
-  endOldWords(res.env);
-  const why = whyNotRead(res.cwd, { configDir: res.configDir, env: res.env });
-  return why.length
-    ? { id: "requests", status: "info", detail: why.join("; ") }
-    : { id: "requests", status: "pass", detail: "what the user asks for is taken down" };
 };
 
 export type WorkitNotesFix = {
@@ -4399,6 +4435,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkReleasePackages,
   checkChangelogReleased,
   checkModelLimits,
+  checkHelperModels,
   checkWorkspaceLock,
   checkSessionHook,
   checkYouTrack,
@@ -4418,8 +4455,8 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkChecksConfig,
   checkWorkitNotes,
   checkRemovedSettings,
+  checkRemovedRequests,
   checkStrayWorkit,
-  checkRequests,
   checkUpdates,
   checkNativeDeny,
   checkUnstagedBackups,

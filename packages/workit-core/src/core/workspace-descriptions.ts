@@ -81,14 +81,13 @@ const WORKSPACE: Doc = {
     fanout: {
       text: "Fanout settings.",
       fields: {
-        tierModels: "The model per slice TIER (mundane, standard, hard), as one name or per host.",
         deps: "How `workit fanout worktree create` gives a slice worktree node_modules: `install` (default: its own frozen install of its lockfile) or `link` (links into the main checkout's installed packages, for a repo too slow to install per slice). `--deps` overrides it.",
         installTimeout:
           "How long the own install may run before its process tree is killed and the worktree is linked instead: a duration such as `90s` or `10m` (default `5m`). `--install-timeout` overrides it.",
       },
     },
     models: {
-      text: "Model and effort per role and host (roles), the lead's own advisory model (lead), how a role model applies (enforce: advise, the default, or strict) and, under strict, whether a model the lead names on a spawn wins (allowLeadOverride, default false); the same key at the top of workspaces.json is the global default.",
+      text: "Model and effort per role and host (roles), the lead's own advisory model (lead) and what happens at a usage limit (whenUsedUp, limitWindow); the same key at the top of workspaces.json is the global default.",
       fields: { roles: MODEL_ROLES_DESCRIPTION },
     },
     resources:
@@ -184,7 +183,7 @@ const WORKSPACES_FILE: Doc = {
       item: WORKSPACE,
     },
     models: {
-      text: "The global default model and effort per role and host (roles), the lead's own advisory model (lead), how a role model applies (enforce: advise, the default, or strict) and, under strict, whether a model the lead names on a spawn wins (allowLeadOverride, default false).",
+      text: "The global default model and effort per role and host (roles), the lead's own advisory model (lead) and what happens at a usage limit (whenUsedUp, limitWindow).",
       fields: { roles: MODEL_ROLES_DESCRIPTION },
     },
     feedback: {

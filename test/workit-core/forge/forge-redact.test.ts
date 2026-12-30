@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   logTail,
-  asksForSecret,
   redactProse,
   redactText,
   shortBody,
-  talksOfSecret,
 } from "@/packages/workit-core/src/forge/redact";
 import {
   babysitAction,
@@ -516,69 +514,6 @@ describe("S10 redaction and verdicts", () => {
     expect([0, 1, 2, 3, 4, 5].map((poll) => pollDelay(30_000, poll))).toEqual([
       30_000, 45_000, 67_500, 101_250, 120_000, 120_000,
     ]);
-  });
-});
-
-describe("talksOfSecret", () => {
-  test("Given talk of a password, a key or a pin in three languages, Then it says so", () => {
-    for (const text of [
-      "the password is: gatito",
-      "la contraseña es: gatito",
-      "pass gatito",
-      "senha: gatito",
-      "clave gatito",
-      "my pin is gatito",
-      "the PIN of the door",
-      "my token abcd",
-      "a chave é abc",
-      "my pasword is gatito",
-      "contrasenia nueva",
-      "p4ssword gatito",
-      "pass word gatito",
-      "the code is 482913",
-      "482 913 is the otp",
-      "mi código es 4829",
-      "admin / hunter2x",
-      "legal winner thank year wave sausage worth useful legal winner thank yellow",
-      "1. legal 2. winner 3. thank 4. year 5. wave 6. sausage 7. worth 8. useful 9. legal 10. winner 11. thank 12. yellow",
-    ])
-      expect(talksOfSecret(text), text).toBe(true);
-  });
-
-  test("Given ordinary work, Then it does not", () => {
-    for (const text of [
-      "make the tests pass now",
-      "pass it on to the next step",
-      "the retry that passes",
-      "pin the version of react",
-      "add a shortcut key for save",
-      "count the tokens",
-      "follow $PWD after a cd",
-      "the passport form is broken",
-      "the code of the exporter is slow, clean it up",
-      "error code 404 on the login page",
-      "open admin/settings and move the save button to the right side",
-      "clean up the dashboard and move the filters above the table, then run the linter and push",
-    ])
-      expect(talksOfSecret(text), text).toBe(false);
-  });
-});
-
-describe("asksForSecret", () => {
-  test("Given an answer that asks for one, Then the reply may be it; other questions are none", () => {
-    for (const text of [
-      "Done.\n\nWhat is the password?",
-      "Please enter the verification code we sent.",
-      "¿Cuál es la contraseña?",
-      "Which API key should I use?",
-    ])
-      expect(asksForSecret(text), text).toBe(true);
-    for (const text of [
-      "Should I commit the code?",
-      "The tests pass. Anything else?",
-      "I rotated the password.",
-    ])
-      expect(asksForSecret(text), text).toBe(false);
   });
 });
 

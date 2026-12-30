@@ -6,7 +6,11 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createBandFlow, type BandPort } from "@/packages/workit-claude-code/hooks/catch-up-flow";
+import {
+  createBandFlow,
+  typedHere,
+  type BandPort,
+} from "@/packages/workit-claude-code/hooks/catch-up-flow";
 import {
   elsewhereIn,
   linesIn,
@@ -298,3 +302,12 @@ test.skipIf(!hasClaude)(
   },
   60_000,
 );
+
+test("Given a prompt, Then only what the person typed here or on their phone counts", () => {
+  expect(typedHere({ origin: { kind: "composer" } })).toBe(true);
+  expect(typedHere({ origin: { kind: "bridge" } })).toBe(true);
+  for (const kind of ["sdk", "plugin", "scheduled-trigger", "peer", "task-notification"])
+    expect(typedHere({ origin: { kind } }), kind).toBe(false);
+  expect(typedHere({ origin: { kind: "composer" }, command: { name: "review" } })).toBe(false);
+  expect(typedHere({})).toBe(false);
+});

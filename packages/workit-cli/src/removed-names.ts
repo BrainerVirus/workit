@@ -3,7 +3,7 @@ import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
 type Removed = { since: string; instead: string };
 
 /**
- * Names this CLI had and has no more. Each answers with one line until the next
+ * Names this CLI had and has no more, a subcommand as `<verb> <name>`. Each answers with one line until the next
  * major version (docs/agents/release.md#when-a-version-is-major).
  */
 export const REMOVED_NAMES: Readonly<Record<string, Removed>> = {
@@ -11,6 +11,25 @@ export const REMOVED_NAMES: Readonly<Record<string, Removed>> = {
     since: "5.1",
     instead:
       "nothing replaces it; for a race or an order of steps, write a test that calls the real function",
+  },
+  requests: {
+    since: "5.1",
+    instead:
+      "nothing replaces it; open requests it kept stay until you delete them, and `workit doctor` says where they are",
+  },
+  "sessions ask": {
+    since: "5.1",
+    instead:
+      "`workit sessions show <id>` finds the session; ask in it, or run your host headless yourself",
+  },
+  "sessions loop": {
+    since: "5.1",
+    instead: "nothing replaces it; ask the agent to run `workit check <name>` until it passes",
+  },
+  "sessions resume": {
+    since: "5.1",
+    instead:
+      "resume it in its own host (`claude --resume <id>`, `codex resume <id>`, `opencode --session <id>`)",
   },
   // `workit_<family>` tools answer with these too (workit-mcp).
   ...Object.fromEntries(

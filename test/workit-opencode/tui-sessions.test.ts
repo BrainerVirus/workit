@@ -103,12 +103,14 @@ test("/workit-sessions lists the CLI's sessions, newest first, grouped by host",
       value: ROW.id,
       description: `2026-12-08 10:30 · feature/x · gpt-5 · ${ROW.id}`,
       category: "opencode",
+      resume: `cd /repo/app && opencode --session ${ROW.id}`,
     },
     {
       title: "?  2h  abc",
       value: "abc",
       description: "2026-12-08 10:30 · gpt-5 · subagent · abc",
       category: "claude-code",
+      resume: "claude --resume abc",
     },
   ]);
 });
@@ -197,9 +199,22 @@ test("the dialog selects a session and names its resume command", async () => {
       kind: "alert",
       value: {
         title: ROW.id,
-        message: `Resume it from a terminal:\nworkit sessions resume ${ROW.id}`,
+        message: `Resume it from a terminal:\ncd /repo/app && opencode --session ${ROW.id}`,
       },
     },
+  ]);
+});
+
+test("a subagent resumes by its lead, and a host Workit does not know names no command", async () => {
+  const options = await loadSessionOptions(async () =>
+    listing([
+      { ...ROW, host: "codex", id: "child", lead: "lead-1", subagent: true },
+      { ...ROW, host: "cursor" },
+    ]),
+  );
+  expect(options.map(({ resume }) => resume)).toEqual([
+    "cd /repo/app && codex resume lead-1",
+    null,
   ]);
 });
 

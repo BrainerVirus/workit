@@ -1,7 +1,7 @@
 // #654, D1: OpenCode's `subagent` tool takes `model` (providerID/modelID), so
 // the plugin's execute.before sets the configured role model on a fresh spawn
 // that names none; a registered `workit-<role>` agent already carries its
-// model, and a model the spawn names wins unless models.enforce is strict.
+// model, and a model the spawn names wins.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -32,7 +32,7 @@ const config = (models: unknown): void =>
 type Hook = (event: any) => Promise<void> | void;
 
 /** The plugin set up against a fake OpenCode V2 context: one lead session, no task. */
-const plugin = async () => {
+const plugin = async (models?: unknown[]) => {
   const toolHooks = new Map<string, Hook>();
   const sessionHooks = new Map<string, Hook>();
   const noop = async () => ({ dispose: async () => {} });
@@ -61,6 +61,7 @@ const plugin = async () => {
       transform: async (fn: (editor: unknown) => void) => fn({ add: () => {} }),
     },
     permission: { hook: noop },
+    ...(models ? { model: { list: async () => ({ data: models }) } } : {}),
     tool: {
       transform: async (fn: (editor: unknown) => void) => {
         fn({ add: () => {} });
@@ -121,38 +122,14 @@ test("G models.roles.verifier set to an OpenCode provider/model, W the lead spaw
   }
 });
 
-test("G a configured verifier model, W the lead passes another model, T the lead's model wins; under enforce strict the configured one wins with a note unless allowLeadOverride", async () => {
-  config({ roles: { verifier: { opencode: "openai/gpt-5.5" } } });
+test("G a configured verifier model and an old enforce: strict, W the lead passes another model, T the lead's model wins and nothing is said", async () => {
+  config({ enforce: "strict", roles: { verifier: { opencode: "openai/gpt-5.5" } } });
   const host = await plugin();
   try {
     expect(
-      await host.spawn({
-        agent: "workit-verifier",
-        prompt: "Check.",
-        model: "openai/gpt-5-mini",
-      }),
+      await host.spawn({ agent: "workit-verifier", prompt: "Check.", model: "openai/gpt-5-mini" }),
     ).toMatchObject({ model: "openai/gpt-5-mini" });
     expect(await host.nextTurn()).not.toContain("<workit-note>");
-    config({ enforce: "strict", roles: { verifier: { opencode: "openai/gpt-5.5" } } });
-    const input = await host.spawn({
-      agent: "general",
-      prompt: "ROLE: verifier\nCheck.",
-      model: "openai/gpt-5-mini",
-    });
-    expect(input).toMatchObject({ model: "openai/gpt-5.5" });
-    const note = await host.nextTurn();
-    expect(note).toContain("replaced model openai/gpt-5-mini with openai/gpt-5.5");
-    expect(note).toContain('set models.enforce "advise"');
-    // Delivered once.
-    expect(await host.nextTurn()).not.toContain("replaced model");
-    config({
-      enforce: "strict",
-      roles: { verifier: { opencode: "openai/gpt-5.5" } },
-      allowLeadOverride: true,
-    });
-    expect(
-      await host.spawn({ agent: "general", prompt: "ROLE: verifier", model: "openai/gpt-5-mini" }),
-    ).toMatchObject({ model: "openai/gpt-5-mini" });
   } finally {
     host.close();
   }
@@ -238,8 +215,8 @@ test("G a configured value that is not providerID/modelID, W a verifier spawn ru
   }
 });
 
-test("G implementer.standard configured under enforce strict, W the lead spawns TIER: urgent with its own model, T the plugin refuses with the tiers and the corrected line; that line and prose get the configured model", async () => {
-  config({ enforce: "strict", roles: { implementer: { standard: "openai/mid" } } });
+test("G implementer.standard configured, W the lead spawns TIER: urgent, T the plugin refuses with the tiers and the corrected line; that line and prose get the configured model", async () => {
+  config({ roles: { implementer: { standard: "openai/mid" } } });
   const host = await plugin();
   try {
     const spawn = (line: string) =>
@@ -247,7 +224,6 @@ test("G implementer.standard configured under enforce strict, W the lead spawns 
         agent: "workit-implementer",
         description: "slice",
         prompt: `${line}\nWORKTREE: /w/x`,
-        model: "openai/lead",
       });
     const refused = await spawn("TIER: urgent").then(
       () => "ran",
@@ -276,6 +252,91 @@ test("G a usage limit and two leads in one checkout, W each spawns the role twic
       return JSON.stringify(notes.get(sessionID)).includes("fell back past");
     });
     expect(hears).toEqual([true, true, false, false]);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+/** What `ctx.model.list()` of opencode 2.7.0 says of a model, as far as a spawn needs it. */
+const listed = (providerID: string, id: string, ...variants: string[]) => ({
+  id,
+  providerID,
+  variants: variants.map((name) => ({ id: name })),
+});
+
+test("G { model, effort } in the config file, W the lead spawns that role, T the spawn runs on the model's variant of that name", async () => {
+  config({
+    roles: {
+      implementer: { hard: { opencode: { model: "openai/big", effort: "high" } } },
+      default: { opencode: { model: "openai/big#low", effort: "high" } },
+    },
+  });
+  const host = await plugin([listed("openai", "big", "low", "high")]);
+  try {
+    const prompt = "TIER: hard\nWORKTREE: /w/x";
+    expect(await host.spawn({ agent: "workit-implementer", prompt })).toMatchObject({
+      model: "openai/big#high",
+    });
+    expect(await host.nextTurn()).toContain("Workit set openai/big#high");
+    // The variant that the model's own name has wins.
+    expect(await host.spawn({ agent: "general", prompt: "look" })).toMatchObject({
+      model: "openai/big#low",
+    });
+  } finally {
+    host.close();
+  }
+});
+
+test("G an effort that the model does not have, W the lead spawns that role, T it runs without one and one line says so, also for a registered agent", async () => {
+  const roles = { verifier: { opencode: { model: "local/plain", effort: "high" } } };
+  config({ roles });
+  const host = await plugin([listed("local", "plain"), listed("openai", "big", "low", "high")]);
+  try {
+    expect(await host.spawn({ agent: "workit-verifier", prompt: "Check." })).toMatchObject({
+      model: "local/plain",
+    });
+    const note = await host.nextTurn();
+    expect(note).toContain('local/plain has no effort "high" on this host (it has none)');
+    expect(note.match(/<workit-note>/gu)).toHaveLength(1);
+    config({ roles: { verifier: { opencode: { model: "openai/big", effort: "max" } } } });
+    expect(await host.spawn({ agent: "workit-verifier", prompt: "Check." })).toMatchObject({
+      model: "openai/big",
+    });
+    expect(await host.nextTurn()).toContain('no effort "max" on this host (it has low, high)');
+    // A model that the lead names is the lead's.
+    expect(
+      await host.spawn({ agent: "workit-verifier", prompt: "Check.", model: "openai/big#odd" }),
+    ).toMatchObject({ model: "openai/big#odd" });
+  } finally {
+    host.close();
+  }
+});
+
+test("G a role list of two providers, each with an effort, W the first is at its usage limit, T the spawn goes on with the next one and its effort", () => {
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-oc-spawn-model-state-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    config({
+      roles: {
+        verifier: {
+          opencode: [
+            { model: "claude-agent/opus", effort: "medium" },
+            { model: "openai/big", effort: "high" },
+          ],
+        },
+      },
+    });
+    const spawned = () => {
+      const input: Record<string, unknown> = { agent: "general", prompt: "ROLE: verifier" };
+      applySpawnModel(root, { sessionID: "ses_1", input }, new Map());
+      return input.model;
+    };
+    expect(spawned()).toBe("claude-agent/opus#medium");
+    markExhausted("claude-agent", new Date(Date.now() + 3_600_000), "weekly limit");
+    expect(spawned()).toBe("openai/big#high");
   } finally {
     if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
     else process.env.WORKIT_STATE_DIR = saved;

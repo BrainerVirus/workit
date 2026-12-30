@@ -1,18 +1,13 @@
-// `workit sessions resume <id|prefix>` resumes a session in its own host;
 // `workit sessions continue-in <id|prefix> --host <h>` starts a new session
 // in host <h> whose first prompt is a short resume brief (<= MAX_BRIEF_BYTES)
-// pointing at the source transcript. Both run from the session's cwd as an
+// pointing at the source transcript. It runs from the session's cwd as an
 // argv array (no shell); `--print` prints the command instead.
 import { personLine, personStepsIn } from "@workit-dev/core/src/core/person-command";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { buildHandoff } from "@workit-dev/core/src/ledger";
-import {
-  resumeArgv,
-  SESSION_ID,
-  startArgv,
-  transcriptPointer,
-} from "@workit-dev/core/src/sessions/launch";
+import { startArgv, transcriptPointer } from "@workit-dev/core/src/sessions/launch";
+import { resumeArgv, SESSION_ID } from "@workit-dev/core/src/sessions/resume-argv";
 import { matchPrefix, sessionTitle } from "@workit-dev/core/src/store/index-db/query";
 import {
   isSessionHost,
@@ -24,24 +19,19 @@ import { emit, fail, ok, type Io } from "../../output";
 import { MAX_BRIEF_BYTES, nextLines } from "../handoff";
 import { timeOf, withIndex, withWarnings, type SessionsArgs } from "./shared";
 
-export const RESUME_USAGE = "workit sessions resume <id|prefix> [--print]";
-export const CONTINUE_USAGE = "workit sessions continue-in <id|prefix> --host <host> [--print]";
+export const USAGE = "workit sessions continue-in <id|prefix> --host <host> [--print]";
 
-/**
- * `host` runs `argv` in `cwd`; `from` is the source host when it continues or
- * asks about another host's session; `prompt` is ask's headless prompt.
- */
-export type Launch = {
+/** `host` runs `argv` in `cwd`; `from` is the host of the session it continues. */
+type Launch = {
   host: SessionHost;
   id: string;
   cwd: string;
   argv: string[];
-  from?: SessionHost;
-  brief?: string;
-  prompt?: string;
+  from: SessionHost;
+  brief: string;
 };
 
-export type Picked = SessionSummary & { host: SessionHost; cwd: string };
+type Picked = SessionSummary & { host: SessionHost; cwd: string };
 
 /** The one session `prefix` names, its runnable cwd, or the refusal to emit. */
 const pick = (
@@ -66,17 +56,17 @@ const pick = (
   const [session] = found;
   if (session.lead)
     return refuse(
-      `${session.id} is a subagent of ${session.host} session ${session.lead}; a host resumes only the lead`,
-      `workit sessions resume ${session.lead}`,
+      `${session.id} is a subagent of ${session.host} session ${session.lead}; only the lead can be continued`,
+      `workit sessions continue-in ${session.lead} --host <host>`,
     );
   if (session.host === "cursor" || session.host === "pi")
     return refuse(
-      `${session.host} session ${session.id}: Workit no longer supports ${session.host}; it resumes only ${SESSION_HOSTS.join(", ")} sessions`,
+      `${session.host} session ${session.id}: Workit no longer supports ${session.host}; it continues only ${SESSION_HOSTS.join(", ")} sessions`,
       "resume it from its host's own picker",
     );
   if (!isSessionHost(session.host) || !SESSION_ID.test(session.id))
     return refuse(
-      `cannot resume ${session.host} session ${session.id}`,
+      `cannot continue ${session.host} session ${session.id}`,
       "workit sessions show <id> names its host",
     );
   const { cwd } = session;
@@ -94,19 +84,14 @@ const pick = (
 };
 
 /**
- * The resume brief: `opening` (continue the work, unless ask names its own),
- * the source pointers, then the git and ledger state of its cwd, cut to
- * MAX_BRIEF_BYTES.
+ * The resume brief: the source pointers, then the git and ledger state of its
+ * cwd, cut to MAX_BRIEF_BYTES.
  */
-export const resumeBrief = (
-  io: Io,
-  session: Picked,
-  opening = `Continue the work of ${session.host} session ${session.id}`,
-): string => {
+const resumeBrief = (io: Io, session: Picked): string => {
   const title = sessionTitle(io.env, session.host, session.id);
   const transcript = transcriptPointer(io.env, session.host, session.id);
   const head = [
-    `${opening}${title ? ` ("${title.slice(0, 200)}")` : ""}.`,
+    `Continue the work of ${session.host} session ${session.id}${title ? ` ("${title.slice(0, 200)}")` : ""}.`,
     `source: ${session.host} session ${session.id}, last active ${timeOf(session.updatedMs)}`,
     `transcript: ${transcript ?? "not found on this machine"} (read it for detail; never edit it)`,
     `cwd: ${session.cwd}${session.branch ? `, branch ${session.branch}` : ""}`,
@@ -173,65 +158,29 @@ const exec = (io: Io, data: Launch): Promise<number> =>
     child.on("exit", (code) => resolve(code ?? 1));
   });
 
-/**
- * Picks the session inside the synced index, then prints or runs `build`'s
- * launch once the index is closed; `notice` goes to stderr just before a run.
- */
-export const launchFrom = async (
-  io: Io,
-  args: SessionsArgs,
-  prefix: string,
-  build: (session: Picked) => Launch,
-  notice?: (data: Launch) => string,
-): Promise<number> => {
-  let pending: Launch | undefined;
-  const code = withIndex(io, ({ sessions, warnings }) => {
-    const picked = pick(io, sessions, prefix);
-    if ("refused" in picked) return picked.refused;
-    const data = build(picked.session);
-    if (args.print) return emit(io, withWarnings(ok(data), warnings), () => [commandLine(data)]);
-    pending = data;
-    return 0;
-  });
-  if (pending === undefined) return code;
-  if (notice) io.stderr(`workit: ${notice(pending)}\n`);
-  return exec(io, pending);
-};
-
-export const resume = (args: SessionsArgs, io: Io): Promise<number> | number => {
+export const continueIn = async (args: SessionsArgs, io: Io): Promise<number> => {
   const [prefix, ...extra] = args.words;
   if (!prefix || extra.length)
-    return emit(
-      io,
-      fail("invalid_input", `resume takes one session id or prefix: ${RESUME_USAGE}`),
-    );
-  return launchFrom(io, args, prefix, ({ host, id, cwd }) => ({
-    host,
-    id,
-    cwd,
-    argv: resumeArgv(host, id),
-  }));
-};
-
-export const continueIn = (args: SessionsArgs, io: Io): Promise<number> | number => {
-  const [prefix, ...extra] = args.words;
-  if (!prefix || extra.length)
-    return emit(
-      io,
-      fail("invalid_input", `continue-in takes one session id or prefix: ${CONTINUE_USAGE}`),
-    );
+    return emit(io, fail("invalid_input", `continue-in takes one session id or prefix: ${USAGE}`));
   const target = args.filter.host;
   if (target === undefined)
     return emit(
       io,
       fail(
         "invalid_input",
-        `continue-in needs --host, one of ${SESSION_HOSTS.join(", ")}: ${CONTINUE_USAGE}`,
+        `continue-in needs --host, one of ${SESSION_HOSTS.join(", ")}: ${USAGE}`,
       ),
     );
-  return launchFrom(io, args, prefix, (session) => {
-    const brief = resumeBrief(io, session);
-    const { host: from, id, cwd } = session;
-    return { host: target, id, cwd, argv: startArgv(target, brief), from, brief };
+  let pending: Launch | undefined;
+  const code = withIndex(io, ({ sessions, warnings }) => {
+    const picked = pick(io, sessions, prefix);
+    if ("refused" in picked) return picked.refused;
+    const { host: from, id, cwd } = picked.session;
+    const brief = resumeBrief(io, picked.session);
+    const data = { host: target, id, cwd, argv: startArgv(target, brief), from, brief };
+    if (args.print) return emit(io, withWarnings(ok(data), warnings), () => [commandLine(data)]);
+    pending = data;
+    return 0;
   });
+  return pending === undefined ? code : exec(io, pending);
 };
