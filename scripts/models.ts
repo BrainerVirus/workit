@@ -338,6 +338,22 @@ export const MODELS: readonly Model[] = [
       },
     ],
   },
+  // Its steps append rows and ask the real rules: needs-rules.ts imports nothing, so TLA-ts can run it.
+  {
+    file: "test/models/open-question.tla.ts",
+    sources: [
+      "packages/workit-core/src/needs-rules.ts",
+      "packages/workit-core/src/hooks/needs-you.ts",
+    ],
+    invariants: ["noQuestionLeavesInSilence"],
+    bugs: [
+      {
+        name: "a question that a newer list lacks is closed and nobody hears of it (#1510)",
+        set: { HEARS: "nobody" },
+        breaks: ["noQuestionLeavesInSilence"],
+      },
+    ],
+  },
 ];
 
 type Step = { call: string; changed: string[] };
