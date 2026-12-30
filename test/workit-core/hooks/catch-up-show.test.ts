@@ -2,7 +2,6 @@
 // types after four hours without them on this machine or on a new day (docs/specs/catch-up.md);
 // and all of it when they ask (`catchUpNow`).
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs, {
   existsSync,
   mkdirSync,
@@ -10,29 +9,35 @@ import fs, {
   readFileSync,
   rmSync,
   statSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  claudeCodeAdapter,
-  codexAdapter,
-  dispatchHook,
-  overviewOnReturn,
-  recordPersonSeen,
-  type HookInput,
-} from "@/packages/workit-core/src/hooks/index";
+import { overviewOnReturn, recordPersonSeen } from "@/packages/workit-core/src/hooks/index";
 import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
 import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
 import { isReturn } from "@/packages/workit-core/src/hooks/person-seen";
-import { sessionMarkerFile } from "@/packages/workit-core/src/hooks/session-marker";
-import { catchUpNow } from "@/packages/workit-core/src/hooks/catch-up-show";
+import { catchUpNow, noteAsked } from "@/packages/workit-core/src/hooks/catch-up-show";
 import { readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
-import { fixture, tempRoot } from "./hook-fixtures";
+import { tempRoot } from "./hook-fixtures";
+import {
+  HOSTS,
+  MINUTE,
+  ask,
+  askedIn,
+  input,
+  leaves,
+  merged,
+  repo,
+  roots,
+  seen,
+  types,
+  wasHere,
+  work,
+  type Row,
+} from "./catch-up-fixture";
 
-const roots: string[] = [];
 afterAll(() => {
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
 });
@@ -61,86 +66,7 @@ afterEach(() => {
   else process.env.CLAUDE_CODE_ENTRYPOINT = entry;
 });
 
-const MINUTE = 60_000;
-type Row = { type: string; ago: number; session?: string } & Record<string, unknown>;
-const seen = (ago: number, session = "s-a"): Row => ({ type: "person.seen", ago, session });
-/** A commit every five minutes, `from` to `to` minutes ago. */
-const work = (from: number, to: number, session = "s-a"): Row[] =>
-  Array.from({ length: Math.ceil((from - to) / 5) }, (_, at) => ({
-    type: "commit.recorded",
-    ago: from - at * 5 - 1,
-    session,
-    branch: "feat/x",
-    subject: "feat: x",
-  }));
-const ask = (ago: number, text: string, session = "s-a"): Row => ({
-  type: "needs.asked",
-  ago,
-  session,
-  item: "a1b2c3d4e5f6",
-  text,
-  via: "list",
-});
-
-/** The stamps of the person's last message, `ago` minutes back: here, and for the machine. */
-const wasHere = (root: string, ago: number, elsewhere = ago): void => {
-  for (const [stamp, minutes] of [
-    [path.join(root, ".git", "workit", "hooks", "person.seen"), ago],
-    [path.join(process.env.WORKIT_STATE_DIR!, "person.seen"), elsewhere],
-  ] as const) {
-    writeFileSync(stamp, "");
-    const at = new Date(Date.now() - minutes * MINUTE);
-    utimesSync(stamp, at, at);
-  }
-};
-/** `ago` in minutes. */
-const repo = (rows: readonly Row[]): string => {
-  const root = tempRoot("workit-show-");
-  roots.push(root);
-  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
-  const store = path.join(root, ".git", "workit");
-  mkdirSync(path.join(store, "ledger"), { recursive: true });
-  mkdirSync(path.join(store, "hooks"));
-  const now = Date.now();
-  const lines = rows
-    .toSorted((a, b) => b.ago - a.ago)
-    .map(({ ago, session, ...row }, at) =>
-      JSON.stringify({
-        v: 1,
-        id: `row-${at}`,
-        at: new Date(now - ago * MINUTE).toISOString(),
-        actor: { host: "claude_code", session, agentId: null },
-        branch: null,
-        head: null,
-        observer: "workit_cli",
-        ...row,
-      }),
-    );
-  writeFileSync(path.join(store, "ledger", "ledger.jsonl"), lines.map((l) => `${l}\n`).join(""));
-  const last = Math.min(...rows.flatMap((row) => (row.type === "person.seen" ? [row.ago] : [])));
-  if (Number.isFinite(last)) wasHere(root, last);
-  return root;
-};
-
-const HOSTS = [
-  { host: "claude_code", adapter: claudeCodeAdapter, file: "claude-code" },
-  { host: "codex_cli", adapter: codexAdapter, file: "codex" },
-] as const;
-
-type Shown = { screen?: string; model: string };
-const types = (cwd: string, session = "s-a", extra = {}, { adapter, file } = HOSTS[0] as Host) => {
-  const payload = fixture(file, "user-prompt-submit", cwd, {
-    prompt: "I am back",
-    session_id: session,
-    ...extra,
-  });
-  const { json, error } = dispatchHook(adapter, payload, {});
-  expect(error).toBeNull();
-  const { additionalContext = "" } = (json.hookSpecificOutput ?? {}) as Record<string, string>;
-  return { screen: json.systemMessage, model: additionalContext } as Shown;
-};
-type Host = (typeof HOSTS)[number];
-
+const FENCE = { ...ask(45, "Paint the fence?", "s-b"), item: "b1b2c3d4e5f6" };
 const AWAY = [seen(300), ...work(300, 0), ask(50, "Pick a color")];
 
 for (const host of HOSTS)
@@ -186,7 +112,7 @@ test("Given a host that never stamped the machine, Then the stamp of the reposit
     [100, false],
   ] as const)
     for (const isStamped of [true, false]) {
-      const cwd = repo([seen(ago), ...work(ago, 0)]);
+      const cwd = repo([seen(ago), ...work(ago, 0), ask(50, "Pick a color")]);
       rmSync(path.join(process.env.WORKIT_STATE_DIR!, "person.seen"));
       if (!isStamped) rmSync(path.join(cwd, ".git", "workit", "hooks", "person.seen"));
       expect(types(cwd).screen !== undefined, `${ago} ${isStamped}`).toBe(shown);
@@ -250,15 +176,7 @@ test("Given more of everything than eight lines hold, Then it has eight, the fir
   expect(rows.length).toBeGreaterThan(8);
 });
 
-const merged = (ago: number, session = "s-a"): Row => ({
-  type: "pr.merged",
-  ago,
-  session,
-  pr: 7,
-  title: "fix(report): the last day counts",
-});
-
-test("Given little work and a merge, a release or a listed question during the absence, When the person types, Then it shows; a guess, an older one or ten minutes away show nothing", () => {
+test("Given little work and a merge, a release or a listed question during the absence, When the person types, Then it shows; a guess, an older merge or ten minutes away show nothing", () => {
   const release = { ...merged(50), type: "released", tag: "v2.4.0" };
   const guess = { ...ask(50, "Pick a color?"), via: "text" };
   for (const [name, rows, shown] of [
@@ -267,7 +185,7 @@ test("Given little work and a merge, a release or a listed question during the a
     ["question", [seen(300), ask(50, "Pick a color")], true],
     ["another session's merge", [seen(300), merged(50, "s-b")], true],
     ["guess", [seen(300), guess], false],
-    ["older", [merged(350), ask(340, "Pick a color"), seen(300)], false],
+    ["older", [merged(350), seen(300)], false],
     ["ten minutes", [seen(10), merged(5), ask(5, "Pick a color")], false],
   ] as const)
     expect(types(repo(rows)).screen !== undefined, name).toBe(shown);
@@ -287,8 +205,8 @@ test("Given two sessions, When the person comes back to one, Then only that one 
 });
 
 test("Given work of its own and of another session, Then a session shows its own; one that did nothing shows the repository's", () => {
-  const rows = [...AWAY, ...work(100, 0, "s-b"), ask(40, "Not of this session", "s-b")];
-  expect(types(repo(rows), "s-a").screen).not.toContain("Not of this session");
+  const rows = [...AWAY, ...work(100, 0, "s-b"), { ...FENCE, ago: 40 }];
+  expect(types(repo(rows), "s-a").screen).toStartWith("Needs you (1)  1. Pick a color\n");
   expect(types(repo(rows.slice(0, -1)), "s-c").screen).toContain("Pick a color");
 });
 
@@ -310,20 +228,6 @@ test("Given a program's prompt, a background result, a relayed message or a suba
   expect(types(cwd).screen).toContain("\nAway           5 h");
 });
 
-test("Given a question asked within ten minutes of the person's last message, Then it was probably read and shows nothing by itself; a later one does", () => {
-  const show = (minutes: number) => types(repo([seen(300), ask(300 - minutes, "Pick a color")]));
-  expect(show(9).screen).toBeUndefined();
-  expect(show(11).screen).toContain("Pick a color");
-});
-
-const input = (cwd: string): HookInput => ({
-  host: "opencode",
-  cwd,
-  session: { id: "s-a", agentId: null, agentType: null, parentId: null },
-  permissionMode: null,
-  transcriptPath: null,
-  event: { kind: "context.turn" },
-});
 /** How often `run` opens the ledger to read it. */
 const reads = (run: () => unknown): number => {
   const opened = spyOn(fs, "openSync");
@@ -373,8 +277,15 @@ test("Given OpenCode, whose Desktop app folds all but the first line, Then that 
 
 test("Given a host that started again during the absence, Then the time around that is no work", () => {
   const step = (ago: number): Row => ({ ...work(ago, ago - 5)[0], ago });
+  const TODO = {
+    type: "handoff",
+    ago: 310,
+    session: "s-a",
+    next: "write the guide",
+    nextGiven: true,
+  };
   const show = (minutesAgo: number) => {
-    const cwd = repo([seen(300), step(290), step(265)]);
+    const cwd = repo([seen(300), step(290), step(265), TODO]);
     const hostStart = Date.now() - minutesAgo * MINUTE;
     return overviewOnReturn(input(cwd), recordPersonSeen(input(cwd), "hi"), { hostStart });
   };
@@ -444,16 +355,6 @@ test("Given the band asks again, Then it has the tabs of the same absence, also 
   expect(JSON.stringify(data)).not.toContain(secret);
 });
 
-const FENCE = { ...ask(45, "Paint the fence?", "s-b"), item: "b1b2c3d4e5f6" };
-/** What the stop hook leaves once a session asked something. */
-const askedIn = (cwd: string, session: string) => {
-  const marker = sessionMarkerFile(
-    { ...input(cwd), host: "claude_code" },
-    session,
-    path.join(cwd, ".git", "workit"),
-  );
-  writeFileSync(`${marker}.asks`, '{"due":true}');
-};
 /** What a band of `session` reads now. */
 const stateIn = (cwd: string, session: string, isAll = false): CatchUp => {
   const read = readCatchUp(cwd, {
@@ -489,6 +390,7 @@ test("Given a session without news of its own, When the person comes back to it,
 
 test("Given the person asks for it, Then they get what `workit catch-up` says under the same first line, whatever there is, and it does not come by itself for the same absence", () => {
   const cwd = repo([...AWAY, { ...ask(40, "Second"), item: "b1b2c3d4e5f6" }]);
+  noteAsked(input(cwd));
   const { text, note } = catchUpNow(input(cwd), () => [])!;
   expect(text).toStartWith("Needs you (2)  1. Pick a color\n               2. Second\nDone ");
   expect(text).toContain("\nRunning        nothing\n");
@@ -586,15 +488,6 @@ test("Given more own questions than seven lines hold, Then the first line has th
   expect(lines[0]).toStartWith("Needs you (9)  1. ");
 });
 
-/** What a list of the stop hook no longer has. */
-const leaves = (ago: number, item: string, session = "s-a"): Row => ({
-  type: "needs.settled",
-  ago,
-  session,
-  item,
-  how: "left",
-  keeps: true,
-});
 const GONE = { ...ask(80, "Approve the release text?"), item: "f1b2c3d4e5f6" };
 
 test("Given a question that the newest list left out, Then the short one has a row for it after the questions, and the command the same place", () => {
@@ -616,4 +509,21 @@ test("Given a session in another repository whose only question a newer list lef
   expect(types(cwd, "s-b").screen).toBe(
     "Left out of the newest list (1): Approve the release text?",
   );
+});
+
+test("Given a question from before the absence and nothing new, When the person comes back first to the session that asked, Then it shows its own as it does when another one was first, once", () => {
+  const old = [ask(340, "Pick a color"), seen(300)];
+  const left = [{ ...GONE, ago: 350 }, leaves(320, GONE.item), seen(300)];
+  for (const [name, rows, shown] of [
+    ["open", old, "Needs you (1)  1. Pick a color"],
+    ["probably read", [seen(300), ask(295, "Pick a color")], "Needs you (1)  1. Pick a color"],
+    ["left out", left, "Left out of the newest list (1): Approve the release text?"],
+  ] as const)
+    for (const isFirst of [true, false]) {
+      const cwd = repo(rows);
+      askedIn(cwd, "s-a");
+      if (!isFirst) types(repo([seen(300)]), "s-b");
+      expect(types(cwd).screen, `${name} ${isFirst}`).toBe(shown);
+      expect(types(cwd).screen, name).toBeUndefined();
+    }
 });

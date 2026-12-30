@@ -1,0 +1,192 @@
+// What a return owes the person (docs/specs/catch-up.md, "When it shows"): it stays owed until it
+// was on the screen, so no question is lost to a slow ledger, and none of it shows twice.
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
+import { tempRoot } from "./hook-fixtures";
+import {
+  HOSTS,
+  MINUTE,
+  ask,
+  askedIn,
+  leaves,
+  merged,
+  repo,
+  roots,
+  seen,
+  types,
+  work,
+} from "./catch-up-fixture";
+
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+const saved = { ...process.env };
+let home: ConfigHome;
+let uptime: { mockRestore: () => void };
+const stateDir = () => process.env.WORKIT_STATE_DIR!;
+beforeEach(() => {
+  process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+  home = useConfigHome("workit-owed-home-");
+  process.env.WORKIT_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-owed-state-"));
+  roots.push(stateDir());
+  // The clock stands, so only `slowly` reaches the time limit.
+  setSystemTime(new Date());
+  uptime = spyOn(os, "uptime").mockReturnValue(30 * 86_400);
+});
+afterEach(() => {
+  uptime.mockRestore();
+  setSystemTime();
+  home.restore();
+  for (const key of ["CLAUDE_CODE_ENTRYPOINT", "WORKIT_STATE_DIR"])
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+});
+
+/** Runs `run` while each read of a ledger takes `ms`; how many there were. */
+const slowly = <T>(ms: number, run: () => T): { value: T; reads: number } => {
+  const { openSync } = fs;
+  let reads = 0;
+  const opened = spyOn(fs, "openSync").mockImplementation((...args) => {
+    if (String(args[0]).endsWith("ledger.jsonl") && args[1] === "r") {
+      reads += 1;
+      setSystemTime(new Date(Date.now() + ms));
+    }
+    return openSync(...args);
+  });
+  try {
+    const value = run();
+    return { value, reads };
+  } finally {
+    opened.mockRestore();
+  }
+};
+const later = (minutes: number) => setSystemTime(new Date(Date.now() + minutes * MINUTE));
+
+const NEWS = [seen(300), merged(50), ask(50, "Pick a color")];
+const OLD = [ask(340, "Pick a color"), seen(300)];
+const GONE = { ...ask(350, "Approve the release text?"), item: "f1b2c3d4e5f6" };
+const OWN = "Needs you (1)  1. Pick a color";
+
+test("Given a question from before the absence and nothing new, When the person comes back first to the session that asked, Then it shows its own as it does when another one was first, once", () => {
+  for (const [name, rows, shown] of [
+    ["open", OLD, OWN],
+    ["probably read", [seen(300), ask(295, "Pick a color")], OWN],
+    [
+      "left out",
+      [GONE, leaves(320, GONE.item), seen(300)],
+      "Left out of the newest list (1): Approve the release text?",
+    ],
+  ] as const)
+    for (const isFirst of [true, false]) {
+      const cwd = repo(rows);
+      askedIn(cwd, "s-a");
+      if (!isFirst) types(repo([seen(300)]), "s-b");
+      expect(types(cwd).screen, `${name} ${isFirst}`).toBe(shown);
+      expect(types(cwd).screen, name).toBeUndefined();
+    }
+});
+
+test("Given a newer list that left a question out during the absence, and nothing else new, Then that is news, in the session of it and in another one", () => {
+  for (const session of ["s-a", "s-b"]) {
+    const cwd = repo([GONE, seen(300), leaves(50, GONE.item)]);
+    expect(types(cwd, session).screen, session).toBe(
+      "You were away 5 h.\nLeft out of the newest list (1): Approve the release text?",
+    );
+  }
+});
+
+test("Given a ledger that takes 0.9 s to read, Then the first message still shows it; one that takes 1.1 s shows it at the next message, once", () => {
+  expect(slowly(900, () => types(repo(NEWS))).value.screen).toStartWith(OWN);
+  const cwd = repo(NEWS);
+  expect(slowly(1_100, () => types(cwd)).value.screen).toBeUndefined();
+  expect(types(cwd).screen).toStartWith(OWN);
+  expect(slowly(0, () => types(cwd))).toMatchObject({ value: { screen: undefined }, reads: 0 });
+});
+
+test("Given a first message that was too slow, When the next one comes 45 minutes later in another session, Then it tells of the same absence, and the first session tells nothing twice", () => {
+  const cwd = repo(NEWS);
+  slowly(1_100, () => types(cwd));
+  later(45);
+  const { screen } = types(cwd, "s-b");
+  expect(screen).toContain("the last day counts");
+  expect(screen).toContain("You were away 5 h.");
+  expect(types(cwd, "s-b").screen).toBeUndefined();
+});
+
+test("Given a session of another repository whose own questions were too slow, Then its next message shows them", () => {
+  const cwd = repo(OLD);
+  askedIn(cwd, "s-a");
+  types(repo([seen(300)]), "s-b");
+  expect(slowly(1_100, () => types(cwd)).value.screen).toBeUndefined();
+  expect(types(cwd).screen).toBe(OWN);
+  expect(types(cwd).screen).toBeUndefined();
+});
+
+test("Given a ledger that is always too slow, Then a few messages try, and the later ones do not read it for this", () => {
+  // No question: the note for the agent reads the ledger for one.
+  const cwd = repo([seen(300), merged(50)]);
+  const reads = Array.from({ length: 6 }, () => slowly(1_100, () => types(cwd)));
+  expect(reads.every(({ value }) => value.screen === undefined)).toBe(true);
+  expect(reads.map((each) => each.reads > 0)).toEqual([true, true, true, false, false, false]);
+});
+
+const announced = (ago: number) =>
+  writeFileSync(
+    path.join(stateDir(), "away.json"),
+    JSON.stringify({ since: new Date(Date.now() - ago * MINUTE).toISOString(), until: null }),
+  );
+
+test("Given an announced absence whose end was too slow to tell, Then the next message tells of it from when they said so", () => {
+  const cwd = repo([seen(300), seen(100)]);
+  announced(200);
+  slowly(1_100, () => types(cwd));
+  expect(types(cwd).screen).toBe("You were away 3 h 20 min.");
+  expect(types(cwd).screen).toBeUndefined();
+});
+
+test("Given only work and commits during the absence, Then nothing shows; after an announced one the length alone does", () => {
+  const rows = [seen(300), ...work(300, 0)];
+  expect(types(repo(rows)).screen).toBeUndefined();
+  announced(300);
+  expect(types(repo(rows)).screen).toBe("You were away 5 h.");
+});
+
+test("Given work of this session with nothing to tell and a merge of another one, Then the repository's news show", () => {
+  const cwd = repo([seen(300), ...work(300, 0), merged(50, "s-b")]);
+  expect(types(cwd).screen).toBe("You were away 5 h. 1 thing is new.\nDone  the last day counts");
+});
+
+/** A Codex transcript as 0.180 writes it, up to the prompt hook of its last turn. */
+const transcript = (...triggers: string[]): string => {
+  const file = path.join(tempRoot("workit-owed-codex-"), "rollout.jsonl");
+  roots.push(path.dirname(file));
+  mkdirSync(path.dirname(file), { recursive: true });
+  const line = (type: string, payload: object) =>
+    appendFileSync(
+      file,
+      `${JSON.stringify({ timestamp: "2026-05-04T10:00:00Z", type, payload })}\n`,
+    );
+  line("session_meta", { originator: "codex_exec", source: "exec" });
+  for (const turn_trigger of triggers) {
+    line("event_msg", { type: "task_started", turn_attribution: { turn_trigger } });
+    line("response_item", { type: "message", text: 'a word on "task_started" and "exec"' });
+    line("world_state", { full: "x".repeat(60_000) });
+  }
+  return file;
+};
+
+test("Given `codex exec`, also in a session that the person began, Then its prompt is not theirs, and they still get it after, also in a session that exec began", () => {
+  const codex = HOSTS[1];
+  const cwd = repo(NEWS);
+  const by = (...triggers: string[]) =>
+    types(cwd, "s-a", { transcript_path: transcript(...triggers) }, codex).screen;
+  expect(by("exec")).toBeUndefined();
+  expect(by("user", "exec")).toBeUndefined();
+  expect(by("exec", "user")).toStartWith(OWN);
+  // Nobody can tell without one: a person, as before.
+  for (const transcript_path of [null, "/not/there.jsonl"])
+    expect(types(repo(NEWS), "s-a", { transcript_path }, codex).screen).toStartWith(OWN);
+});

@@ -133,6 +133,15 @@ const absenceOf = (state: CatchUp, words: Words): { line: string; row: string } 
   };
 };
 
+/** Whether the short one has more to say than how long they were away. */
+export const tellsMore = (state: CatchUp, words: Words): boolean => {
+  const [first, ...more] = briefLines(state, words);
+  const absence = absenceOf(state, words);
+  return (
+    more.length > 0 || Object.values(newsOf(state)).flat().length > 0 || first !== absence?.line
+  );
+};
+
 /** The absence if there was one, the first thing that waits and how much is new: the one line in the conversation of Claude Code beside its band. */
 export const returnLine = (state: CatchUp, words: Words): string => {
   const { away } = state;

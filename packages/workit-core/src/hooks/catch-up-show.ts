@@ -5,28 +5,31 @@
 // asks, in whichever repository: no other window told that in full. A host may fold all but the first line,
 // so that is the first question with its recommendation. No model turn: the host puts the text on the screen, and the
 // model gets one line that says what stands there. `catchUp: "off"` in config.json turns off the
-// one that comes by itself. The prompt waits for that one, so it has a time limit after which it
-// shows nothing: hooks fail open.
+// one that comes by itself. The prompt waits for that one, so it has a time limit. Only what really
+// goes on the screen counts as told; else the person's next message tries again (person-seen.ts).
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { handToBand } from "../catch-up-band";
 import { runningChecks, type RunningReader } from "../catch-up-checks";
 import { bootedAt, readCatchUp, readReturn, type CatchUp } from "../catch-up";
-import { askedLines, briefLines, ownLines, returnLine } from "../catch-up-person";
+import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
 import {
   isReturn,
+  isUntold,
   noteShown,
   personSession,
   recordPersonSeen,
+  settleReturn,
+  tryToTell,
   type PersonHere,
 } from "./person-seen";
 import type { HookInput } from "./protocol";
 
 /** From the first look at the ledger to the finished text. */
-const LIMIT_MS = 300;
+const LIMIT_MS = 1_000;
 
 /** The command of a host that shows the catch-up when the person asks for it. */
 export const CATCH_UP_COMMAND = "workit-catch-up";
@@ -37,14 +40,26 @@ export type Overview = {
   /** What the model is told. */
   note: string;
 };
+/** One that comes by itself, before it is on the screen. */
+export type OwedOverview = Overview & {
+  state: CatchUp;
+  /**
+   * Right before it goes on the screen: null when something else told it meanwhile, else what to
+   * call when it did not arrive.
+   */
+  take: () => (() => void) | null;
+};
 
 /** Files of absences that are over; `<epoch ms>-<session>` is of a session that told its own questions after one. */
 const SHOWN = /^catch-up-\d+(?:-[\w-]+)?\.shown$/u;
 
+const shownFile = (store: string, name: string): string =>
+  path.join(store, "hooks", `catch-up-${name}.shown`);
+
 /** The first one that makes `name` shows it, whichever session, plugin instance or host the person comes back to. */
 const claim = (store: string, name: string): boolean => {
   try {
-    fs.closeSync(fs.openSync(path.join(store, "hooks", `catch-up-${name}.shown`), "wx"));
+    fs.closeSync(fs.openSync(shownFile(store, name), "wx"));
     return true;
   } catch {
     return false;
@@ -52,12 +67,12 @@ const claim = (store: string, name: string): boolean => {
 };
 
 /** One absence shows once in a repository. */
-const claimAbsence = (store: string, from: string): boolean => {
-  const hooks = path.join(store, "hooks");
-  const own = `catch-up-${Date.parse(from)}.shown`;
-  if (!claim(store, String(Date.parse(from)))) return false;
-  for (const name of fs.readdirSync(hooks))
-    if (SHOWN.test(name) && name !== own) fs.rmSync(path.join(hooks, name), { force: true });
+const claimAbsence = (store: string, name: string): boolean => {
+  const own = shownFile(store, name);
+  if (!claim(store, name)) return false;
+  for (const each of fs.readdirSync(path.dirname(own)))
+    if (SHOWN.test(each) && each !== path.basename(own))
+      fs.rmSync(path.join(path.dirname(own), each), { force: true });
   return true;
 };
 
@@ -67,97 +82,170 @@ const MORE = "if they ask what happened: workit catch-up --agent.";
 const foldedIn = (host: HookInput["host"]): string =>
   host === "opencode" ? ", folded to its first line in OpenCode Desktop" : "";
 
-const overviewOf = (
-  state: CatchUp,
-  { from, to }: NonNullable<CatchUp["away"]>,
-  host: HookInput["host"],
-): Overview => {
+const overviewOf = (state: CatchUp, host: HookInput["host"]): Overview => {
   const lines = briefLines(state, wordsFor(configuredLocale()));
-  const time = timeOf(Date.parse(to) - Date.parse(from), wordsFor("en"));
   const first = state.needsYou.length ? ", the first question on top," : "";
   return {
     text: lines.join("\n"),
-    note: `Workit: the user was away ${time}; a summary of ${lines.length} ${lines.length === 1 ? "line" : "lines"}${first} is on their screen${foldedIn(host)}; ${MORE}`,
+    note: `Workit: the user was away ${awayFor(state)}; a summary of ${lines.length} ${lines.length === 1 ? "line" : "lines"}${first} is on their screen${foldedIn(host)}; ${MORE}`,
   };
 };
+
+const awayFor = ({ away }: CatchUp): string =>
+  away ? timeOf(Date.parse(away.to) - Date.parse(away.from), wordsFor("en")) : "";
 
 const idOf = (session: string): string =>
   createHash("sha256").update(session).digest("hex").slice(0, 16);
 
-/** What this session still asks a person who came back to another one at `returned`, or left out of its list. */
-const ownOnReturn = (
-  input: HookInput,
-  { session, store }: PersonHere,
-  returned: number,
-  until: number,
-): Overview | null => {
-  const read = readCatchUp(input.cwd, { session, env: process.env, running: () => [], until });
-  if (!read.ok) return null;
-  const leftOut = read.value.leftOut.filter((ask) => ask.session === session);
-  const state = { ...read.value, leftOut, away: null };
-  const words = wordsFor(configuredLocale());
-  const text = ownLines(state, words).join("\n");
-  if (!text || Date.now() > until || !claim(store, `${returned}-${idOf(session)}`)) return null;
-  const isBand = input.host === "claude_code" && handToBand(session, state, text);
+/** Only what `session` still asks the person, or left out of its list. */
+const ownOf = (state: CatchUp, { session }: PersonHere, host: HookInput["host"]) => {
+  const leftOut = state.leftOut.filter((ask) => ask.session === session);
+  const own = { ...state, leftOut, away: null };
   return {
-    text: isBand && state.needsYou.length ? returnLine(state, words) : text,
-    note: `Workit: what this session still asks the user is on their screen${foldedIn(input.host)}; ${MORE}`,
+    state: own,
+    text: ownLines(own, wordsFor(configuredLocale())).join("\n"),
+    note: `Workit: what this session still asks the user is on their screen${foldedIn(host)}; ${MORE}`,
   };
 };
 
-/**
- * What the person sees now that they are back with a message (`recordPersonSeen`), or came back to
- * another session before it; null when there is nothing to show. `hostStart`: when the process that runs the agents started (epoch ms), where
- * it is this one.
- */
-export function overviewOnReturn(
+type ShowOptions = {
+  /** When the process that runs the agents started (epoch ms), where it is this one. */
+  hostStart?: number;
+  limitMs?: number;
+};
+
+/** What a return has to say, and the name under which it shows once; no text: nothing. Null when it cannot be read. */
+const findOwed = (
   input: HookInput,
-  at: PersonHere | null,
-  { hostStart, limitMs = LIMIT_MS }: { hostStart?: number; limitMs?: number } = {},
-): Overview | null {
-  try {
-    if (!at || catchUpMode() === "off") return null;
-    const until = Date.now() + limitMs;
-    const { session, store, left, returned } = at;
-    if (returned !== undefined) return ownOnReturn(input, at, returned, until);
-    const read = readReturn(input.cwd, {
+  at: PersonHere,
+  until: number,
+  hostStart: number | undefined,
+): (Overview & { state: CatchUp; name: string; isReturn: boolean }) | null => {
+  const { session, left, came, isLater } = at;
+  const own = (state: CatchUp, since: number) => ({
+    ...ownOf(state, at, input.host),
+    name: `${since}-${idOf(session)}`,
+    isReturn: false,
+  });
+  if (isLater) {
+    const read = readCatchUp(input.cwd, { session, env: process.env, running: () => [], until });
+    return read.ok ? own(read.value, came!) : null;
+  }
+  const words = wordsFor(configuredLocale());
+  const read = readReturn(
+    input.cwd,
+    {
       session,
       env: process.env,
       running: runningChecks,
       until,
+      came,
       left: left === undefined ? undefined : Date.parse(left),
       stops: [bootedAt(), ...(hostStart === undefined ? [] : [hostStart])],
-    });
-    const state = read.ok ? read.value : null;
-    if (!state?.away) return null;
-    const { from, to } = state.away;
-    // Without a stamp nobody knew how long they were gone: the ledger does.
-    if (left === undefined && !isReturn(Date.parse(from), Date.parse(to))) return null;
-    const overview = overviewOf(state, state.away, input.host);
-    if (Date.now() > until || !claimAbsence(store, from)) return null;
-    noteShown(at);
-    if (input.host !== "claude_code" || !handToBand(session, state, overview.text)) return overview;
+    },
+    (state) => tellsMore(state, words),
+  );
+  if (!read.ok) return null;
+  const { news, own: mine } = read.value;
+  const { away } = news ?? mine;
+  // Without a stamp nobody knew how long they were gone: the ledger does.
+  const wasAway = away !== null && isReturn(Date.parse(away.from), Date.parse(away.to));
+  if (news?.away && (left !== undefined || wasAway)) {
+    const name = String(Date.parse(news.away.from));
+    return { ...overviewOf(news, input.host), state: news, name, isReturn: true };
+  }
+  // Without news what waited before still waits.
+  const since = came ?? (wasAway ? Date.parse(away.from) : null);
+  return since === null
+    ? { text: "", note: "", state: mine, name: "", isReturn: false }
+    : own(mine, since);
+};
+
+/**
+ * What the person has to see now that they are back with a message (`recordPersonSeen`), or came back
+ * to another session before it; null when there is nothing, or no time for it.
+ */
+export function overviewOwed(
+  input: HookInput,
+  at: PersonHere | null,
+  { hostStart, limitMs = LIMIT_MS }: ShowOptions = {},
+): OwedOverview | null {
+  try {
+    if (!at) return null;
+    if (catchUpMode() === "off") {
+      settleReturn(input, at);
+      return null;
+    }
+    tryToTell(input, at);
+    const until = Date.now() + limitMs;
+    const found = findOwed(input, at, until, hostStart);
+    if (!found || Date.now() > until) return null;
+    const { name, isReturn: isWhole, ...overview } = found;
+    if (!overview.text) {
+      settleReturn(input, at);
+      return null;
+    }
+    const take = () => {
+      if (!isUntold(input, at)) return null;
+      if (!(isWhole ? claimAbsence : claim)(at.store, name)) return null;
+      const undo = [settleReturn(input, at), ...(isWhole ? [noteShown(at)] : [])];
+      return () => {
+        fs.rmSync(shownFile(at.store, name), { force: true });
+        for (const each of undo) each();
+      };
+    };
+    return { ...overview, take };
+  } catch {
+    return null;
+  }
+}
+
+/** The same for a host whose hook puts it on the screen with its answer: it counts as told. */
+export function overviewOnReturn(
+  input: HookInput,
+  at: PersonHere | null,
+  options: ShowOptions = {},
+): Overview | null {
+  try {
+    const owed = overviewOwed(input, at, options);
+    if (!at || !owed?.take()) return null;
+    const { state, text, note } = owed;
+    if (input.host !== "claude_code" || !handToBand(at.session, state, text)) return { text, note };
+    if (!state.away)
+      return {
+        text: state.needsYou.length ? returnLine(state, wordsFor(configuredLocale())) : text,
+        note,
+      };
     // Said twice on one screen it is noise: beside the band one line stays in the conversation.
     return {
       text: returnLine(state, wordsFor(configuredLocale())),
-      note: `Workit: the user was away ${timeOf(Date.parse(to) - Date.parse(from), wordsFor("en"))}; one line on it is on their screen, the rest in the band above their prompt; ${MORE}`,
+      note: `Workit: the user was away ${awayFor(state)}; one line on it is on their screen, the rest in the band above their prompt; ${MORE}`,
     };
   } catch {
     return null;
   }
 }
 
+/** The person gave the command for the catch-up: they are here, and what they get now does not come by itself too. Never throws. */
+export const noteAsked = (input: HookInput): void => {
+  try {
+    recordPersonSeen(input, `/${CATCH_UP_COMMAND}`, { isAnswer: false });
+    const at = personSession(input);
+    if (!at) return;
+    noteShown(at);
+    settleReturn(input, at);
+  } catch {
+    // The text they asked for matters more.
+  }
+};
+
 /**
  * The person asks for the catch-up with a command of the host: what `workit catch-up` says in
- * this session, under the head of the short one. They are here now and saw it, so
- * it does not come by itself for the same absence. Null when it cannot be read.
+ * this session, under the head of the short one (`noteAsked` goes first). Null when it cannot be read.
  */
 export const catchUpNow = (input: HookInput, running: RunningReader): Overview | null => {
   const read = readCatchUp(input.cwd, { session: input.session.id, env: process.env, running });
   if (!read.ok) return null;
-  recordPersonSeen(input, `/${CATCH_UP_COMMAND}`);
-  const at = personSession(input);
-  if (at) noteShown(at);
   return {
     text: askedLines(read.value, wordsFor(configuredLocale())).join("\n"),
     note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is on their screen${foldedIn(input.host)}; nothing to do now; ${MORE}`,

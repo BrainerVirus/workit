@@ -261,6 +261,8 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
     wake(Date.parse(row.at));
     const [item, words] = [text(row.item), text(row.text)];
     if (row.type === "person.seen") {
+      // A `!` line or the command for the catch-up answers nothing, so no `Settled:` line may come from it.
+      if (row.answers === false) continue;
       for (const ask of [...items.values()].filter((each) => each.session === row.actor.session)) {
         ask.turns += 1;
         if (ask.faded && ask.state === "open" && row.keeps !== true)

@@ -70,6 +70,8 @@ export const fakeHost = async (
     /** An undo that the next prompt commits. */
     revert: undefined as { messageID: string } | undefined,
     sent: [] as Sent[],
+    /** So many of the next messages does the server refuse. */
+    refuses: 0,
     compacted: [] as { sessionID: string; delivery?: string }[],
     /** The model the session was put on, by anybody; without one it runs on the default. */
     chosen: undefined as Record<string, unknown> | undefined,
@@ -109,7 +111,13 @@ export const fakeHost = async (
       }),
       hook: on("session"),
       context: async () => state.stored,
-      synthetic: async (message: Sent) => void state.sent.push(message),
+      synthetic: async (message: Sent) => {
+        if (state.refuses > 0) {
+          state.refuses -= 1;
+          throw new Error("the session is gone");
+        }
+        state.sent.push(message);
+      },
       compact: async (call: { sessionID: string; delivery?: string }) => {
         state.compacted.push(call);
         return { id: `msg_break_${state.compacted.length}` };

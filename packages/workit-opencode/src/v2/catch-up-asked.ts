@@ -1,5 +1,5 @@
 // `/workit-catch-up` in OpenCode: the person's text on the screen, without a model turn.
-import { catchUpNow } from "@workit-dev/core/src/hooks/catch-up-show";
+import { catchUpNow, noteAsked } from "@workit-dev/core/src/hooks/catch-up-show";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { hookInput } from "./skills";
 
@@ -24,6 +24,8 @@ export const createAsked = (
     command: async (sessionID: string): Promise<void> => {
       const facts = await factsOf(sessionID);
       if (!facts) return;
+      // Now, not when it shows: a message during the run would else bring the short one too.
+      noteAsked(hookInput(root, facts.lead, false));
       if (facts.isIdle) return show(sessionID, facts.lead);
       waiting.add(sessionID);
     },

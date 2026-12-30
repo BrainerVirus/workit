@@ -16,7 +16,7 @@ import {
   capabilitiesFor,
   endLiveSession,
   OPENCODE_DESCRIPTOR,
-  type Overview,
+  type OwedOverview,
 } from "@workit-dev/core/hooks";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
@@ -412,20 +412,38 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     return delivery === "queue" || session.running || session.undoStaged ? "hold" : "prompt";
   };
   /** What to show the person who is back, until a message can carry it without a model call of its own. */
-  const overviews = new Map<string, Overview & { at: number }>();
-  /** The overview that waits for the session, once; after ten minutes its times are no longer right. */
-  const takeOverview = (sessionID: string): Overview | undefined => {
+  const overviews = new Map<string, OwedOverview & { at: number }>();
+  const noteBack = (session: V2Session, text: string, isAnswer = true): void => {
+    const waiting = overviews.get(session.id);
+    // After ten minutes its times are no longer right: a new one takes its place.
+    const waits = waiting !== undefined && Date.now() - waiting.at <= 10 * 60_000;
+    if (!waits) overviews.delete(session.id);
+    const back = observePerson(root, session, text, { isAnswer, waits });
+    if (back) overviews.set(session.id, { ...back, at: Date.now() });
+  };
+  /** The overview that waits for the session, once, and what to call when it does not arrive. */
+  const takeOverview = (sessionID: string) => {
     const waiting = overviews.get(sessionID);
     overviews.delete(sessionID);
-    return waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting : undefined;
+    // Left out here it is still owed, and the next message brings it.
+    const lost = waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting.take() : null;
+    return waiting && lost ? { text: waiting.text, note: waiting.note, lost } : undefined;
   };
   /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
-  const tell = async (sessionID: string, text: string, description: string): Promise<boolean> => {
+  const tell = async (
+    sessionID: string,
+    text: string,
+    description: string,
+    lost?: () => void,
+  ): Promise<boolean> => {
     const sent = ctx.session
       .synthetic({ sessionID, text, description, delivery: "steer", resume: false })
       .then(
         () => true,
-        () => false,
+        () => {
+          lost?.();
+          return false;
+        },
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
@@ -452,8 +470,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const session = await sessionFacts(ctx, sessionID);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
-      const back = session && prompt ? observePerson(root, session, prompt.text) : null;
-      if (back) overviews.set(sessionID, { ...back, at: Date.now() });
+      if (session && prompt) noteBack(session, prompt.text);
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
@@ -484,6 +501,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
             sessionID,
             text,
             overview?.text ?? absent?.description ?? "Workit: what is open",
+            overview?.lost,
           ));
         if (absent && !told) away.lost(sessionID, absent.line);
         if (asks && !(told && point === "prompt")) notTold(root, session);
@@ -499,17 +517,17 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         notes,
         point,
         overview?.text ?? absent?.description,
+        overview,
       );
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.
     }
   };
-  /** A `!` line has no prompt hook, only this event; an agent's shell is a tool call. */
+  /** A `!` line has no prompt hook, only this event; an agent's shell is a tool call. It may end an absence, but answers nothing. */
   const observeShellLine = async (sessionID: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
-    const back = observePerson(root, session, "!");
-    if (back) overviews.set(sessionID, { ...back, at: Date.now() });
+    noteBack(session, "!", false);
   };
   /** A summary is written: its new lines are saved. `native`: the provider keeps its own window. */
   const observeSummary = async (

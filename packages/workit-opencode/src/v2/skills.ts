@@ -3,7 +3,7 @@
 import {
   forgetNote,
   openAsksNote,
-  overviewOnReturn,
+  overviewOwed,
   recordAnswers,
   recordPersonSeen,
   recordQuestions,
@@ -11,7 +11,7 @@ import {
   reopenSince,
   type HookInput,
   type Recapped,
-  type Overview,
+  type OwedOverview,
 } from "@workit-dev/core/hooks";
 import type { Undone } from "./undo";
 
@@ -40,19 +40,19 @@ export const observeSkillLoad = (
 };
 
 /**
- * The person typed a message, a command or a `!` line (never in a child
- * session); what to show them when they were away. Never throws.
+ * The person typed a message or, with `isAnswer: false`, a `!` line (never in a child session); what
+ * to show them when they were away. `waits`: something of that kind is on its way already. Never throws.
  */
 export const observePerson = (
   root: string,
   session: { id: string; parentID?: string },
   text: string,
-): Overview | null => {
+  { isAnswer = true, waits = false }: { isAnswer?: boolean; waits?: boolean } = {},
+): OwedOverview | null => {
   const input = hookInput(root, session.id, session.parentID !== undefined);
+  const back = recordPersonSeen(input, text, { isAnswer });
   // The agents run in this process: when it started, none of them was at work.
-  return overviewOnReturn(input, recordPersonSeen(input, text), {
-    hostStart: performance.timeOrigin,
-  });
+  return waits ? null : overviewOwed(input, back, { hostStart: performance.timeOrigin });
 };
 
 /** What is open for the person, for the agent that gets their message, but for what a recap tells (`recapped`); null when nothing is. Never throws. */

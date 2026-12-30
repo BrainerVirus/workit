@@ -195,10 +195,10 @@ its next tool call or at the end of its run.
 
 By itself it shows once, in at most eight lines, at your first message after four hours in which
 you typed in no session on this machine, or on a new day after half an hour without you. It shows
-only when there is news: the agent worked 20 minutes or more, a PR merged, a release came out or it
-asked you something (not a question within ten minutes of your last
-message, which you probably read). What you saw with `/workit-catch-up` does not come by itself
-again. It looks like this:
+only when there is something to tell: the agent worked 20 minutes or more, a PR merged, a release came
+out, it asked you something or a newer list left a question out. Without news, a session that still
+asks you something shows only its questions. What you saw with `/workit-catch-up` does not come by
+itself again. That command and a `!` line answer no question. It looks like this:
 
 ```text
 Needs you (3)  1. Show times in the harbor's own time zone?   I recommend: yes
@@ -264,7 +264,7 @@ It costs no model turn: the agent only gets one line that says what is on your s
 Codex and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
 the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows its
 first line, which is the first question, and the others when you click it and then point at it. While the agent works, it comes after the agent's next tool call. When it cannot be
-ready in 0.3 seconds it does not show. Its Running part has no background commands; those
+ready in one second it comes at your next message. Its Running part has no background commands; those
 are in `workit catch-up`. `workit catch-up --set off` turns it off
 ([configuration](configuration.md#config-files)).
 

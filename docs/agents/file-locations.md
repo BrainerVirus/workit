@@ -158,8 +158,10 @@ session's messages is read by the small model; a minute old it no longer counts.
 `person.seen` is empty: its mtime is the
 person's last message in any session of the repository. `catch-up-<epoch ms>.shown` is empty:
 the catch-up for the absence that began then was shown; the next one replaces it. `catch-up.last-shown` is empty: its mtime is
-when that was. `<state>/person.seen` and `<state>/person.back` are empty too: when the person last typed in any session of this
-machine, and when they last came back to it after an absence. `skills-<session>.json.typed` is empty: when the person first typed in the session after that return, and
+when that was. `<state>/person.seen` is empty too: when the person last typed in any session of this
+machine. The mtime of `<state>/person.back` is when they last came back to it after an absence; it has how often that was tried to tell and when an announced one began, and is
+empty once they were told. `skills-<session>.json.typed`: when the session told its own questions after that return; older than it, with a count of tries, while it did not. `.here` beside it is
+empty: the last row of a `!` line or the command for the catch-up. And
 `catch-up-<epoch ms>-<session hash>.shown` says that the session showed its own questions then.
 `skills-<session>.json…` files ending in `.away` hold the start of the absence that the session was told
 of (`lost` once a compaction took that line or it did not arrive), and `.away-shown` the one whose line the person saw. The absence itself is per user, without words:
