@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Builds a publish-ready `@workit-dev/native-<os>-<cpu>` platform package
+// Builds a publish-ready `@workit-dev/native-<os>-<cpu>` (Rust) or, with
+// `--kind program`, `@workit-dev/program-<os>-<cpu>` (the compiled program,
+// docs/agents/compiled.md) platform package
 // directory (and optional `.tgz` tarball via `npm pack`) for any of the six
 // #1254 targets. Never writes a POSIX script beside `workit-native.exe` on
 // Windows (docs/agents/native.md#the-name-on-windows).
@@ -10,7 +12,7 @@
 //     --binary <path-to-workit-native[.exe]> \
 //     --version <semver> \
 //     --out <dir> \
-//     [--stage-only]
+//     [--kind program] [--stage-only]
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -29,9 +31,39 @@ export const NATIVE_TARGETS = {
   "win32-arm64": { os: "win32", cpu: "arm64", exe: "workit-native.exe" },
 };
 
+/** What each kind of platform package holds. glibc alone: `bun compile` makes no program for musl. */
+const KINDS = {
+  native: { exe: "workit-native", what: "native Rust runtime", directory: "crates/workit-native" },
+  program: {
+    exe: "workit-program",
+    what: "command and hooks, compiled",
+    directory: "packages/workit-cli",
+    libc: ["glibc"],
+  },
+};
+
+/**
+ * The platform packages of a release: Rust for every system, and the compiled program for
+ * those its switch names (PROGRAM_TARGETS in packages/workit-core/src/core/program-bin.mjs).
+ * @param {readonly string[]} programTargets
+ * @returns {{ kind: "native" | "program", target: string, name: string }[]}
+ */
+export const platformPackages = (programTargets) =>
+  [
+    ...Object.keys(NATIVE_TARGETS).map((target) => ({ kind: "native", target })),
+    ...programTargets.map((target) => ({ kind: "program", target })),
+  ].map((one) => ({ ...one, name: `@workit-dev/${one.kind}-${one.target}` }));
+
+/** @param {string} name */
+export const isPlatformPackage = (name) => /^@workit-dev\/(?:native|program)-/.test(name);
+
+/** @param {"native" | "program"} kind @param {string} target */
+export const platformExe = (kind, target) =>
+  target.startsWith("win32-") ? `${KINDS[kind].exe}.exe` : KINDS[kind].exe;
+
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
-export function stageNativePackage({ target, binary, version, outDir }) {
+export function stageNativePackage({ target, binary, version, outDir, kind = "native" }) {
   const spec = NATIVE_TARGETS[target];
   if (!spec) {
     throw new Error(
@@ -46,30 +78,33 @@ export function stageNativePackage({ target, binary, version, outDir }) {
     throw new Error(`binary is not a regular file: ${src}`);
   }
 
-  const pkgName = `@workit-dev/native-${target}`;
-  const stageDir = path.resolve(outDir, `native-${target}`);
+  const { what, directory, libc } = KINDS[kind];
+  const exe = platformExe(kind, target);
+  const pkgName = `@workit-dev/${kind}-${target}`;
+  const stageDir = path.resolve(outDir, `${kind}-${target}`);
   const binDir = path.join(stageDir, "bin");
   mkdirSync(binDir, { recursive: true });
 
-  const destBin = path.join(binDir, spec.exe);
+  const destBin = path.join(binDir, exe);
   copyFileSync(src, destBin);
   if (spec.os !== "win32") chmodSync(destBin, 0o755);
 
   const manifest = {
     name: pkgName,
     version,
-    description: `Workit native Rust runtime for ${target}`,
+    description: `Workit ${what} for ${target}`,
     license: "MIT",
     repository: {
       type: "git",
       url: "git+https://github.com/BrainerVirus/workit.git",
-      directory: "crates/workit-native",
+      directory,
     },
     os: [spec.os],
     cpu: [spec.cpu],
-    files: [`bin/${spec.exe}`],
+    ...(libc && spec.os === "linux" ? { libc } : {}),
+    files: [`bin/${exe}`],
     bin: {
-      "workit-native": `bin/${spec.exe}`,
+      [KINDS[kind].exe]: `bin/${exe}`,
     },
     preferUnplugged: true,
     publishConfig: {
@@ -116,13 +151,21 @@ export function packNativePackage(options) {
 }
 
 const parseArgs = (argv) => {
-  const out = { target: "", binary: "", version: "", outDir: "", stageOnly: false };
+  const out = {
+    target: "",
+    binary: "",
+    version: "",
+    outDir: "",
+    kind: "native",
+    stageOnly: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--stage-only") out.stageOnly = true;
     else if (arg === "--target") out.target = argv[(i += 1)] ?? "";
     else if (arg === "--binary") out.binary = argv[(i += 1)] ?? "";
     else if (arg === "--version") out.version = argv[(i += 1)] ?? "";
+    else if (arg === "--kind") out.kind = argv[(i += 1)] ?? "";
     else if (arg === "--out") out.outDir = argv[(i += 1)] ?? "";
     else throw new Error(`unknown argument: ${arg}`);
   }

@@ -4,6 +4,7 @@
 // answers a minimal valid result naming the skip and records it for doctor.
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { processStart } from "../core/compiled";
 import { resolveStateDir } from "../core/logger";
 import { withGitBudget } from "../git/run";
 import { deniedUnjudged, LATE_DENY_REASON, type DeadlineCallKind } from "./deadline-class";
@@ -176,7 +177,7 @@ type Budget = Required<Pick<HookDeadline, "now" | "record">> & {
 };
 
 /** Epoch ms this process started. */
-export const PROCESS_START = performance.timeOrigin;
+export const PROCESS_START = processStart();
 
 export const hookBudget = (
   env: NodeJS.ProcessEnv,

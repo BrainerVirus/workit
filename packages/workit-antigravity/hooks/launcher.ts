@@ -3,7 +3,8 @@
 // before loading the Workit runtime chunk.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ownFile } from "@workit-dev/core/src/core/compiled";
+import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
+import { programOn } from "@workit-dev/core/src/core/program-bin.mjs";
 
 const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const nodeFloor = (): { range: string; floor: number[] } | null => {
@@ -152,6 +153,7 @@ if (tooOld) {
   if (nativeHandled) {
     process.stdout.write("{}\n");
   } else if (
+    !isCompiled() &&
     !/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))
   ) {
     const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
@@ -161,6 +163,12 @@ if (tooOld) {
       process.stdout.write(native.stdout);
       nativeHandled = true;
     }
+  }
+
+  // Next the compiled program, where this system has one; else this Node goes on.
+  if (!nativeHandled && !isCompiled() && programOn()) {
+    const { programAnswers } = await import("@workit-dev/core/src/hooks/ask-program");
+    nativeHandled = programAnswers(antigravityHost(), ownFile(import.meta.url), payload);
   }
 
   if (!nativeHandled) {
@@ -175,9 +183,13 @@ if (tooOld) {
         const { runAntigravityHook } = await import("./workit-hook");
         await runAntigravityHook([payload]);
       } catch (error) {
-        const { answerRuntimeFailure } = await import("./fail-loud");
-        answerRuntimeFailure(antigravityHost(), payload, error);
-        process.exitCode = 0;
+        if (isCompiled()) {
+          (await import("@workit-dev/core/src/hooks/ask-program")).leaveToLauncher(error);
+        } else {
+          const { answerRuntimeFailure } = await import("./fail-loud");
+          answerRuntimeFailure(antigravityHost(), payload, error);
+          process.exitCode = 0;
+        }
       }
     }
   }

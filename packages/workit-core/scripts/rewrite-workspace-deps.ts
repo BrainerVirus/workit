@@ -8,7 +8,8 @@
 // reach the repo (semantic-release does not commit back).
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { NATIVE_TARGETS } from "../../../crates/workit-native/scripts/pack-native-package.mjs";
+import { platformPackages } from "../../../crates/workit-native/scripts/pack-native-package.mjs";
+import { PROGRAM_TARGETS } from "../src/core/program-bin.mjs";
 
 const root = process.argv[2]
   ? resolve(process.argv[2])
@@ -42,12 +43,12 @@ for (const pkg of [
   // Release-only stamping: main stays free of unpublished @workit-dev/native-*
   // deps so `bun install --frozen-lockfile` succeeds in dev/CI. At release time
   // WORKIT_NATIVE_RELEASE_DIR is set and workit-cli carries exact semver pins
-  // for all six optional platform packages.
+  // for the optional platform packages: Rust's six, and the compiled program's
+  // for each system its switch names.
   if (nativeReleaseDir && pkg === "workit-cli") {
     data.optionalDependencies ??= {};
-    for (const target of Object.keys(NATIVE_TARGETS)) {
-      data.optionalDependencies[`@workit-dev/native-${target}`] = core.version;
-    }
+    for (const { name } of platformPackages(PROGRAM_TARGETS))
+      data.optionalDependencies[name] = core.version;
     touched = true;
   }
   if (!touched) continue;

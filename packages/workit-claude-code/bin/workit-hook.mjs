@@ -42,6 +42,7 @@ import {
   readStdinWithin,
   stdinTimeoutMs,
 } from "./node-resolve.mjs";
+import { askProgram, CANNOT_JUDGE_EXIT, programFailedLine, programOn } from "./program-bin.mjs";
 import {
   configDir as workitConfigDir,
   dataDir as workitDataDir,
@@ -112,6 +113,12 @@ const failedAnswer = (event, text) => {
 };
 
 const failOpen = (reason) => {
+  // The compiled program leaves the call to the launcher that started it, which goes on on Node.
+  if (compiled) {
+    process.stderr.write(`${reason}\n`);
+    process.exitCode = CANNOT_JUDGE_EXIT;
+    return;
+  }
   process.stderr.write(`[workit] Claude Code hook unavailable: ${reason}\n`);
   const event = parsed?.hook_event_name;
   recordFailure(event, reason);
@@ -189,6 +196,9 @@ if (tooOld && hookNode && !noHome)
 // (`workit pr create`, `workit ci wait`) may get the workit-ship nudge. A
 // command that may be heavy (a catalog word or a pattern's first word, the
 // copy of core/heavy-words.ts below) goes to the heavy-command gate.
+const HARD_LIMIT_MS = 12_000;
+/** For the other events: when the runtime itself gives up (hooks/deadline.ts HOST_DEADLINES). */
+const SOFT_LIMIT_MS = 16_000;
 const stdinLimitMs = stdinTimeoutMs(process.env, 8_000);
 const rawPayload = await readStdinWithin(process.stdin, stdinLimitMs);
 let nativeAnswer = null;
@@ -227,7 +237,7 @@ const parseNativeFlag = (specific, master) => {
   return { enabled: true, explicit: "default" };
 };
 const nativeHook = parseNativeFlag(process.env.WORKIT_NATIVE_HOOK, process.env.WORKIT_NATIVE);
-if (nativeAnswer === null && nativeHook.enabled) {
+if (nativeAnswer === null && nativeHook.enabled && !compiled) {
   const isFile = (file) => {
     try {
       return statSync(file).isFile();
@@ -325,6 +335,26 @@ if (nativeAnswer === null && nativeHook.enabled) {
         ? `WORKIT_NATIVE_BIN points to missing binary ${explicitBin}`
         : "workit-native binary not found",
     );
+  }
+}
+// Next the compiled program (program-bin.mjs), where this system has one; else this Node goes on.
+if (nativeAnswer === null && !compiled && !fromSource && programOn()) {
+  const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
+  const limitMs =
+    override > 0 ? override : /"PreToolUse"/.test(payload) ? HARD_LIMIT_MS : SOFT_LIMIT_MS;
+  let version = "";
+  try {
+    version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+  } catch {
+    // No version: no program is of it.
+  }
+  const asked = askProgram({ script: self, version, payload, limitMs });
+  if (asked && "failed" in asked) {
+    process.stderr.write(programFailedLine(asked.failed));
+    recordFailure("program_fallback", asked.failed);
+  } else if (asked) {
+    process.stderr.write(asked.stderr);
+    nativeAnswer = asked.stdout;
   }
 }
 // A command word as the shell reads it, without its quotes, backslashes and
@@ -958,7 +988,6 @@ const parsed = (() => {
 // before it loads, and every other call goes on as before. A copy of
 // workit-core hooks/deadline-class.ts between its markers, types removed
 // (test/workit-core/hooks/deadline-class.test.ts holds them equal).
-const HARD_LIMIT_MS = 12_000;
 // deadline-class:begin
 /** A late tool call's deny, when it falls in the class. */
 const LATE_DENY_REASON =

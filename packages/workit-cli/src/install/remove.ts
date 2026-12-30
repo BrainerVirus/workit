@@ -2,9 +2,12 @@
 // the owned launcher and its bin/, the `current` link and versions/. Only the
 // exact paths ownedPaths() derives are ever touched; a file at the launcher's
 // place that does not point into the owned install is foreign and stays.
+import { spawn } from "node:child_process";
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
+import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import { renameSync, rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
 import { isOwnedLauncher } from "./owned";
 import { ownedPaths, packageDirOf, packageVersion, realpathOr } from "./paths";
 
@@ -217,6 +220,27 @@ export const planOwnedRemoval = (
   return steps;
 };
 
+/**
+ * Windows removes no program that runs, and this one may be the compiled program inside
+ * `versions`; it does let it move. So it goes to the temp folder, and a last command
+ * deletes it there once this process is gone.
+ */
+const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void => {
+  if (platform !== "win32" || !isCompiled()) return;
+  const own = realpathOr(process.execPath);
+  if (!inside(own, realpathOr(versions))) return;
+  const away = path.join(os.tmpdir(), `workit-program-${process.pid}.exe`);
+  renameSync(own, away);
+  spawn("cmd.exe", ["/d", "/s", "/c", `"ping -n 4 127.0.0.1 >nul & del /f /q "${away}""`], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+    // Not in the folder that is going away.
+    cwd: os.tmpdir(),
+  }).unref();
+};
+
 export type OwnedRemovalOutcome = { status: "removed" | "skipped" | "failed"; detail?: string };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -301,6 +325,7 @@ export const applyOwnedRemoval = (
         const ours = readdirSync(step.path).filter((name) => !foreign.has(name));
         if (kept.length > 0 && ours.length === 0)
           return { status: "skipped", detail: noVersion(step.path, kept) };
+        moveOwnProgramAway(step.path, platform);
         for (const name of ours)
           rmSync(path.join(step.path, name), { recursive: true, force: true });
         if (kept.length)

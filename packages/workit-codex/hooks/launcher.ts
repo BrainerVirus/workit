@@ -19,7 +19,8 @@
 // an empty stdin when the launcher runs from source (bun 1.3.14).
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ownFile } from "@workit-dev/core/src/core/compiled";
+import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
+import { programOn } from "@workit-dev/core/src/core/program-bin.mjs";
 
 /** A Node below this package's own engines minimum cannot load the bundle. The
  * launcher then re-runs itself on a Node that can (core/node-resolve.mjs, loaded
@@ -185,7 +186,10 @@ let nativeHandled = rawPayload === null;
 const hookFlag = process.env.WORKIT_NATIVE_HOOK?.trim() ?? "";
 if (nativeHandled) {
   process.stdout.write("{}\n");
-} else if (!/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))) {
+} else if (
+  !isCompiled() &&
+  !/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))
+) {
   const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
   const host = codexHost();
   const native = runNativeHookFastPath(host, payload, { hostLabel: host });
@@ -193,6 +197,12 @@ if (nativeHandled) {
     process.stdout.write(native.stdout);
     nativeHandled = true;
   }
+}
+
+// Next the compiled program, where this system has one; else this Node goes on.
+if (!nativeHandled && !isCompiled() && programOn()) {
+  const { programAnswers } = await import("@workit-dev/core/src/hooks/ask-program");
+  nativeHandled = programAnswers(codexHost(), ownFile(import.meta.url), payload);
 }
 
 if (!nativeHandled) {
@@ -207,9 +217,13 @@ if (!nativeHandled) {
       const { runCodexHook } = await import("./workit-hook");
       await runCodexHook([payload]);
     } catch (error) {
-      const { answerRuntimeFailure } = await import("./fail-loud");
-      answerRuntimeFailure(codexHost(), payload, error);
-      process.exitCode = 0;
+      if (isCompiled()) {
+        (await import("@workit-dev/core/src/hooks/ask-program")).leaveToLauncher(error);
+      } else {
+        const { answerRuntimeFailure } = await import("./fail-loud");
+        answerRuntimeFailure(codexHost(), payload, error);
+        process.exitCode = 0;
+      }
     }
   }
 }

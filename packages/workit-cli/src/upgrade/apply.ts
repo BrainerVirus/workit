@@ -37,7 +37,7 @@ import {
 } from "../install/discover";
 import { lineCounts, loginPath, withPath } from "../install/login-path";
 import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
-import { resolveInstallNode } from "../install/node";
+import { NPM_STAND_IN, resolveInstallNode } from "../install/node";
 import { holdsFolder, planPath, type PathPlan, type Removal } from "../install/path-plan";
 import { installOwned, isRegistryNotFound, writeLaunchers } from "../install/owned";
 import { pathResolvedWorkit } from "../install/verify";
@@ -801,7 +801,9 @@ const applyCli = async (
       );
     }
   }
-  const launchers = writeLaunchers({ env, installNode: node.node });
+  // Without Node the program did npm's part, and there is no Node to fall back to.
+  const installNode = node.npmCli === NPM_STAND_IN ? "" : node.node;
+  const launchers = writeLaunchers({ env, installNode });
   const folder = path.dirname(launchers.linked);
   const loginDirs = newTerminalPath(deps, env)();
   const copies = migrationCopies(env);
@@ -822,7 +824,7 @@ const applyCli = async (
     run,
   });
   // A foreign file at the launcher's place that migration did not replace stays visible.
-  if (taken && launchers.foreign) writeLaunchers({ env, installNode: node.node });
+  if (taken && launchers.foreign) writeLaunchers({ env, installNode });
   const done = [
     ...(launchers.dangling
       ? [`${launchers.linked} led nowhere (${launchers.dangling}); it is the launcher's link now`]

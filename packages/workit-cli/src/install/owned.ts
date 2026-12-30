@@ -15,6 +15,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from "../admin/guarded-fs";
+import {
+  programFile,
+  programOn,
+  programPackage,
+  programTarget,
+} from "@workit-dev/core/src/core/program-bin.mjs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
 import { CURRENT_OLD, launcherCmd, launcherScript } from "./launcher";
@@ -129,10 +135,23 @@ export const writeLaunchers = (context: {
 }): { launcher: string; linked: string; foreign: string | null; dangling?: string } => {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
-  const content =
-    platform === "win32"
-      ? launcherCmd({ root: paths.root, installNode: context.installNode })
-      : launcherScript({ root: paths.root, installNode: context.installNode });
+  const target = programTarget(platform);
+  const options = {
+    root: paths.root,
+    installNode: context.installNode,
+    ...(programOn(context.env, target)
+      ? {
+          program: path.join(
+            paths.current,
+            "node_modules",
+            ...programPackage(target).split("/"),
+            "bin",
+            programFile(platform),
+          ),
+        }
+      : {}),
+  };
+  const content = platform === "win32" ? launcherCmd(options) : launcherScript(options);
   writeAtomic(paths.launcher, content, 0o755);
   if (paths.linked === paths.launcher) return { ...paths, foreign: null };
   let existing: ReturnType<typeof lstatSync> | null = null;

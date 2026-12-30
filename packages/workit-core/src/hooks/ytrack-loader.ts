@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { grantsDir } from "../autonomy";
-import { compiledPart } from "../core/compiled";
+import { compiledPart, isCompiled } from "../core/compiled";
 import { resolveConfigDir } from "../core/config";
 import { configDir as workitConfigDir } from "../core/workit-paths.mjs";
 import { resolveWorkspaceFrom } from "../core/workspaces";
@@ -72,11 +72,23 @@ export const isYouTrackConfigured = (
 
 let cachedGate: YtrackGateFn | null = null;
 
+/** The program without its guard refuses: nothing else would judge the call. */
+const refuse: YtrackGateFn = () => ({
+  kind: "deny",
+  reason: "workit: the compiled program could not load its ytrack guard, so this call is refused.",
+  unblock: "WORKIT_PROGRAM=0 runs Workit on Node; `workit doctor` says more",
+});
+
 /** In the compiled program the guard is a part of it, never a file beside it. */
 const compiledGate = (): boolean => {
-  const part = compiledPart("ytrack-guard.js") as { ytrackGate: YtrackGateFn } | undefined;
-  if (part) cachedGate = part.ytrackGate;
-  return part !== undefined;
+  if (!isCompiled()) return false;
+  try {
+    const part = compiledPart("ytrack-guard.js") as { ytrackGate?: YtrackGateFn };
+    cachedGate = typeof part.ytrackGate === "function" ? part.ytrackGate : refuse;
+  } catch {
+    cachedGate = refuse;
+  }
+  return true;
 };
 
 /** Resolve the sibling ytrack-guard module (.js in dist/, .ts in source). */

@@ -8,14 +8,23 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
 import { setCompiledParts } from "@workit-dev/core/src/core/compiled";
+import { STARTED_ENV } from "@workit-dev/core/src/core/program-bin.mjs";
+import { NPM_STAND_IN } from "./install/node";
 import pkg from "../package.json" with { type: "json" };
 
-setCompiledParts({
-  "catch-up.js": () => import("../../workit-claude-code/src/catch-up"),
-  "workit-hook.js": () => import("../../workit-claude-code/src/hook"),
-  "ytrack-guard.js": () =>
-    require("@workit-dev/core/src/hooks/ytrack-guard") as typeof import("@workit-dev/core/src/hooks/ytrack-guard"),
-});
+const startedAt = Number(process.env[STARTED_ENV]) || performance.timeOrigin;
+// Meant for this process alone.
+delete process.env[STARTED_ENV];
+
+setCompiledParts(
+  {
+    "catch-up.js": () => import("../../workit-claude-code/src/catch-up"),
+    "workit-hook.js": () => import("../../workit-claude-code/src/hook"),
+    "ytrack-guard.js": () =>
+      require("@workit-dev/core/src/hooks/ytrack-guard") as typeof import("@workit-dev/core/src/hooks/ytrack-guard"),
+  },
+  startedAt,
+);
 
 const cli = async (): Promise<unknown> => (await import("./main")).runCli();
 
@@ -54,6 +63,8 @@ if (first === "-e") {
   process.argv = [own, ...args];
   Object.assign(globalThis, { require: createRequire(process.execPath) });
   runInThisContext(source);
+} else if (first === NPM_STAND_IN) {
+  process.exitCode = await (await import("./install/registry")).npmStandIn(rest);
 } else if (first === "--program-version") {
   process.stdout.write(`workit-program ${pkg.version}\n`);
 } else {

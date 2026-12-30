@@ -8,23 +8,32 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-/** Parts that a bundle loads by a path of its own (`dist/<name>`), which a compiled program cannot. */
-type PartName = "catch-up.js" | "workit-hook.js" | "ytrack-guard.js";
-type Parts = Partial<Record<PartName, () => unknown>>;
+/**
+ * Parts that a bundle loads by a path of its own (`dist/<name>`), which a compiled program
+ * cannot: it has them only when program.ts names them. scripts/build-program.ts refuses a load
+ * by a computed path that is not one of these.
+ */
+export const COMPILED_PARTS = ["catch-up.js", "workit-hook.js", "ytrack-guard.js"] as const;
+type PartName = (typeof COMPILED_PARTS)[number];
+type Parts = Record<PartName, () => unknown>;
 
 /** bin/workit-hook.mjs of the Claude Code plugin reads it too. */
-const holder = globalThis as { workitCompiledParts?: Parts };
+const holder = globalThis as { workitCompiledParts?: Parts; workitStartedAt?: number };
 
 /** Whether this process is the compiled program. */
 export const isCompiled = (): boolean => holder.workitCompiledParts !== undefined;
 
 /** What the program calls once, before it loads anything else of Workit. */
-export const setCompiledParts = (all: Parts): void => {
+export const setCompiledParts = (all: Parts, startedAt: number): void => {
   holder.workitCompiledParts = all;
+  holder.workitStartedAt = startedAt;
 };
 
 /** The compiled copy of `dist/<name>`; undefined outside the program. */
-export const compiledPart = (name: PartName): unknown => holder.workitCompiledParts?.[name]?.();
+export const compiledPart = (name: PartName): unknown => holder.workitCompiledParts?.[name]();
+
+/** When this hook call began: with the launcher, where one started the program. */
+export const processStart = (): number => holder.workitStartedAt ?? performance.timeOrigin;
 
 /** The file on disk that the module at `metaUrl` was started from or bundled into. */
 export const ownFile = (metaUrl: string): string => {

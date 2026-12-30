@@ -8,7 +8,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import { resolve } from "node:path";
 import {
-  NATIVE_TARGETS,
+  isPlatformPackage,
+  platformExe,
+  platformPackages,
   stageNativePackage,
 } from "../../../crates/workit-native/scripts/pack-native-package.mjs";
 import {
@@ -21,6 +23,7 @@ import {
   TAG_GLOB,
   TAG_PREFIX,
 } from "./analyze-release-scope";
+import { PROGRAM_TARGETS } from "../src/core/program-bin.mjs";
 
 const git = (root: string, args: string[]): string =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
@@ -124,11 +127,7 @@ export function releaseTagAtHead(root: string): string | null {
   );
 }
 
-const NATIVE_PACKAGE_PREFIX = "@workit-dev/native-";
-
-type NativeTargetName = keyof typeof NATIVE_TARGETS;
-
-const NATIVE_TARGET_NAMES = Object.keys(NATIVE_TARGETS) as NativeTargetName[];
+type PlatformPackage = ReturnType<typeof platformPackages>[number];
 
 const isRegularFile = (file: string): boolean => {
   try {
@@ -140,15 +139,15 @@ const isRegularFile = (file: string): boolean => {
 
 function resolveNativeReleaseBinaries(
   nativeReleaseDir: string,
-): Array<{ target: NativeTargetName; binary: string }> {
+  packages: readonly PlatformPackage[],
+): Array<PlatformPackage & { binary: string }> {
   const dir = resolve(nativeReleaseDir);
-  const resolved: Array<{ target: NativeTargetName; binary: string }> = [];
+  const resolved: Array<PlatformPackage & { binary: string }> = [];
   const missing: string[] = [];
-  for (const target of NATIVE_TARGET_NAMES) {
-    const spec = NATIVE_TARGETS[target];
-    const binary = resolve(dir, `native-${target}`, spec.exe);
-    if (isRegularFile(binary)) resolved.push({ target, binary });
-    else missing.push(`${target} (${binary})`);
+  for (const one of packages) {
+    const binary = resolve(dir, `${one.kind}-${one.target}`, platformExe(one.kind, one.target));
+    if (isRegularFile(binary)) resolved.push({ ...one, binary });
+    else missing.push(`${one.target} (${binary})`);
   }
   if (missing.length > 0) {
     throw new Error(
@@ -162,7 +161,7 @@ function resolveNativeReleaseBinaries(
  * Every place a published package carries the release version must say
  * `tag` (AR-15, W2.34): each release package.json, each host plugin.json and
  * each internal dependency range (`^<version>`, never `workspace:*`;
- * `@workit-dev/native-*` in `optionalDependencies` requires exact `<version>`).
+ * a platform package in `optionalDependencies` requires exact `<version>`).
  * The working tree is read on purpose: the release job writes these values in
  * its own checkout and never commits them, so main keeps its last-synced
  * version.
@@ -170,7 +169,7 @@ function resolveNativeReleaseBinaries(
 export function releaseVersionProblems(
   root: string,
   tag: string,
-  opts: { nativeReleaseDir?: string } = {},
+  opts: { nativeReleaseDir?: string; programTargets?: readonly string[] } = {},
 ): string[] {
   const match = RELEASE_TAG.exec(tag);
   if (!match) return [`${tag} is not a ${TAG_PREFIX}<semver> release tag`];
@@ -186,15 +185,12 @@ export function releaseVersionProblems(
       for (const [name, range] of Object.entries(manifest[group] ?? {})) {
         if (!name.startsWith("@workit-dev/")) continue;
         const expected =
-          group === "optionalDependencies" && name.startsWith(NATIVE_PACKAGE_PREFIX)
-            ? version
-            : `^${version}`;
+          group === "optionalDependencies" && isPlatformPackage(name) ? version : `^${version}`;
         if (range !== expected)
           problems.push(`${rel} ${group}.${name} is ${range}, not ${expected}`);
       }
     if (opts.nativeReleaseDir?.trim() && pkg === CLI) {
-      for (const target of NATIVE_TARGET_NAMES) {
-        const name = `${NATIVE_PACKAGE_PREFIX}${target}`;
+      for (const { name } of platformPackages(opts.programTargets ?? PROGRAM_TARGETS)) {
         if (manifest.optionalDependencies?.[name] === undefined) {
           problems.push(`${rel} missing optionalDependencies.${name} (${version})`);
         }
@@ -378,8 +374,10 @@ export function publishChanged(opts: {
   registryBaseline?: boolean;
   /** Ship every package whatever changed (PUBLISH_ALL=1 or `--all`). */
   all?: boolean;
-  /** Directory holding the six `native-<target>/<exe>` release artifacts. */
+  /** Directory holding the `native-<target>/<exe>` and `program-<target>/<exe>` artifacts. */
   nativeReleaseDir?: string;
+  /** The systems that get the compiled program. Default: its switch. */
+  programTargets?: readonly string[];
   run?: Run;
   /** Wait before each publish retry and between visibility polls. Default: a blocking sleep. */
   pause?: (ms: number) => void;
@@ -390,7 +388,12 @@ export function publishChanged(opts: {
   const nativeReleaseDir = opts.nativeReleaseDir?.trim() || "";
   // Validate every native binary BEFORE staging or publishing anything so a
   // missing platform artifact fails fast with zero packages published.
-  const nativeBinaries = nativeReleaseDir ? resolveNativeReleaseBinaries(nativeReleaseDir) : [];
+  const nativeBinaries = nativeReleaseDir
+    ? resolveNativeReleaseBinaries(
+        nativeReleaseDir,
+        platformPackages(opts.programTargets ?? PROGRAM_TARGETS),
+      )
+    : [];
   // stdout is captured so `npm view` can be read; stderr (npm's progress and
   // errors) stays on the release log.
   const run =
@@ -416,15 +419,15 @@ export function publishChanged(opts: {
     run,
   });
   // When WORKIT_NATIVE_RELEASE_DIR is set and registryBaseline is enabled,
-  // check every `@workit-dev/native-<target>` against the registry: if any is
+  // check every platform package against the registry: if any is
   // absent, holds the 0.0.1 placeholder, or lags behind the CLI's published
   // release tag, force `workit-cli` into `changed` so the initial native
   // launch or partial-failure recovery ships the CLI and all six native
   // packages together.
   if (nativeBinaries.length > 0 && opts.registryBaseline === true && !changed.has(CLI)) {
     const cliBase = baseOf.get(CLI) ?? null;
-    const needsNativeRecovery = NATIVE_TARGET_NAMES.some((target) => {
-      const nativeBase = registryPackageBaseTag(root, `${NATIVE_PACKAGE_PREFIX}${target}`, run);
+    const needsNativeRecovery = nativeBinaries.some(({ name }) => {
+      const nativeBase = registryPackageBaseTag(root, name, run);
       return nativeBase === null || (cliBase !== null && nativeBase !== cliBase);
     });
     if (needsNativeRecovery) {
@@ -451,8 +454,7 @@ export function publishChanged(opts: {
     // extra indexing time before the CLI visibility wait).
     if (nativeBinaries.length > 0 && !changed.has(CLI)) {
       const since = baseOf.get(CLI) ?? tag;
-      for (const { target } of nativeBinaries) {
-        const nativeName = `${NATIVE_PACKAGE_PREFIX}${target}`;
+      for (const { name: nativeName } of nativeBinaries) {
         skipped.push(nativeName);
         console.log(`skip ${nativeName} (workit-cli unchanged since ${since})`);
       }
@@ -467,8 +469,9 @@ export function publishChanged(opts: {
       }
       const releaseVersion = coreManifest.version;
       nativeStageRoot = mkdtempSync(resolve(os.tmpdir(), "workit-native-publish-"));
-      const stagedPackages = nativeBinaries.map(({ target, binary }) =>
+      const stagedPackages = nativeBinaries.map(({ kind, target, binary }) =>
         stageNativePackage({
+          kind,
           target,
           binary,
           version: releaseVersion,
@@ -516,9 +519,8 @@ export function publishChanged(opts: {
           ? failed.map((f) => f.pkg)
           : internalDependencies(root, pkg).filter((dep) => failed.some((f) => f.pkg === dep));
       if (blockedBy.length > 0) {
-        const hasNative = blockedBy.some((name) => name.startsWith(NATIVE_PACKAGE_PREFIX));
-        const allNative =
-          hasNative && blockedBy.every((name) => name.startsWith(NATIVE_PACKAGE_PREFIX));
+        const hasNative = blockedBy.some(isPlatformPackage);
+        const allNative = hasNative && blockedBy.every(isPlatformPackage);
         const blockerKind =
           pkg !== CLI
             ? "its dependency"
