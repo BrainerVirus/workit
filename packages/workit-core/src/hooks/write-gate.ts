@@ -35,51 +35,53 @@ import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
-/**
- * Where the symlink `file` points: a relative target against the real path of
- * its directory, as the OS reads it (`ld/rl` inside a linked dir); null for no symlink.
- */
-const linkTarget = (file: string): string | null => {
-  try {
-    const to = readlinkSync(file);
-    let from = path.dirname(file);
+/** The real path of absolute, normalized `file`'s nearest existing ancestor, plus the rest. */
+const realOf = (file: string): string => {
+  let rest = "";
+  for (let dir = file; ; dir = path.dirname(dir)) {
     try {
-      from = realpathSync.native(from);
+      return path.join(realpathSync.native(dir), rest);
     } catch {
-      // A directory not made yet: as spelled.
+      if (path.dirname(dir) === dir) return file;
+      rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
     }
-    return path.resolve(from, to);
-  } catch {
-    return null;
   }
 };
 
 /**
- * The real path of `file`: the nearest existing ancestor resolved through
- * symlinks (macOS /var → /private/var), then the not-yet-existing rest. With
- * `dangling`, a symlink whose target does not exist yet is followed too: a
- * write through it creates that target (#837). As spelled past 40 links.
+ * Where a write to `file` lands: walked one component at a time as the OS
+ * does, following each symlink (a dangling one too) before a later `..`
+ * applies, so `link/../y` is judged beside the link's target. Parts that do
+ * not exist yet are kept as spelled.
  */
-const canonical = (file: string, dangling = true): string => {
-  let dir = path.resolve(file);
-  let rest = "";
-  for (let hops = 0; ;) {
-    try {
-      // Native resolution also expands Windows 8.3 short names (RUNNER~1).
-      return path.join(realpathSync.native(dir), rest);
-    } catch {
-      const link = dangling && hops <= 40 ? linkTarget(dir) : null;
-      if (link !== null) {
-        hops++;
-        dir = path.join(link, rest);
-        rest = "";
-      } else if (path.dirname(dir) === dir) return path.resolve(file);
-      else {
-        rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
-        dir = path.dirname(dir);
-      }
+export const canonical = (file: string, hops = { chain: 40, total: 1000 }): string => {
+  const start = path.isAbsolute(file) ? file : `${process.cwd()}${path.sep}${file}`;
+  const { root } = path.parse(start);
+  let at = root;
+  let missing = false;
+  for (const part of start.slice(root.length).split(/[\\/]+/)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      at = path.dirname(at);
+      continue;
     }
+    const next = path.join(at, part);
+    let link: string | null = null;
+    if (!missing)
+      try {
+        link = readlinkSync(next);
+      } catch (error) {
+        missing = (error as NodeJS.ErrnoException).code !== "EINVAL";
+      }
+    // A chain of links is capped at 40 like the OS's; the total bounds cycles through real dirs.
+    if (link === null) {
+      at = next;
+      hops.chain = 40;
+    } else if (hops.chain-- > 0 && hops.total-- > 0)
+      at = canonical(path.isAbsolute(link) ? link : `${at}${path.sep}${link}`, hops);
+    else return path.resolve(file);
   }
+  return realOf(at);
 };
 
 const PREFIXES = new Set(["sudo", "command", "env", "nohup", "time", "exec", "xargs", "busybox"]);
@@ -355,6 +357,18 @@ const deeper = <T>(script: T | null, depth: number): T | null => {
   return script;
 };
 
+/** The files one simple command (`words` past its keywords) writes, and whether it edits ones it does not name. */
+const writtenIn = (segment: Segment, words: string[]): { known: string[]; unknown: boolean } => {
+  const edits = editsOf(words);
+  return {
+    known: [
+      ...segment.redirects.filter((item) => !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(item)),
+      ...(edits ?? []),
+    ],
+    unknown: edits === null,
+  };
+};
+
 /**
  * Whether a shell command recognizably edits files (redirects, `>& file`,
  * tee, sponge, touch, mkdir, cp/mv/rm, `sed -i`/`perl -i`, dd, and working-tree git: apply,
@@ -366,12 +380,24 @@ export const shellWrites = (
   command: string,
   depth = 0,
 ): { writes: boolean; targets: string[] | null } => {
-  const { known, unknown } = writesOf(command, depth, "posix", process.platform, false);
+  const found = segmentsOf(command).flatMap((segment) => {
+    const inner = deeper(wrappedScript(segment.words), depth);
+    const nested = inner === null ? null : shellWrites(inner, depth + 1);
+    return [
+      { known: nested?.targets ?? [], unknown: nested?.writes === true && !nested.targets },
+      writtenIn(segment, segment.words),
+    ];
+  });
+  const known = found.flatMap((item) => item.known);
+  const unknown = found.some((item) => item.unknown);
   return {
     writes: unknown || known.length > 0,
     targets: unknown || !known.length ? null : known,
   };
 };
+
+/** Git Bash's `/c/Users` for `c:/Users`. */
+const driveForm = (file: string): string => file.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:");
 
 /** Git Bash is given `C:\x\y` unquoted: `/` names the same file. */
 export const gitBashPaths = (
@@ -383,36 +409,48 @@ export const gitBashPaths = (
     ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
     : command;
 
+/** The most directories a command's moves are followed to; the latest are kept. */
+const MAX_DIRS = 64;
+
 /**
- * The files `command` names as written, and whether it also edits ones it does not name.
- * `registry`: the registry guard's reading; else the before-write gate's (shellWrites).
+ * The literal files `command` writes, each in every directory of `dirs` and in
+ * every one a `cd` or `pushd` before it names, whether or not that move runs:
+ * a registry is guarded wherever the command may stand.
  */
-export const writesOf = (
+export const literalWrites = (
   command: string,
-  depth: number,
   dialect: ShellDialect,
-  platform: NodeJS.Platform,
-  registry: boolean,
-): { known: string[]; unknown: boolean } => {
-  const text = registry ? gitBashPaths(command, dialect, platform) : command;
-  const known: string[] = [];
-  let unknown = false;
-  for (const segment of registry ? segmentsOf(text, dialect) : segmentsOf(command)) {
-    const words = registry ? commandWords(segment.words) : segment.words;
-    const inner = deeper(wrappedScript(words), depth);
-    if (inner !== null) {
-      const nested = writesOf(inner, depth + 1, "posix", platform, registry);
-      unknown ||= nested.unknown;
-      known.push(...nested.known);
+  dirs: string[],
+  platform: NodeJS.Platform = process.platform,
+  depth = 0,
+): string[] => {
+  const win = platform === "win32";
+  const p = win ? path.win32 : path.posix;
+  return segmentsOf(gitBashPaths(command, dialect, platform), dialect).flatMap((segment) => {
+    const words = commandWords(segment.words);
+    const literal = (file: string, collapse = false): string[] => {
+      // `$HOME` as the command itself sees it.
+      const text = file.startsWith("$") && /\bHOME=/.test(command) ? file : homeExpanded(file);
+      if (/[$`]/.test(text)) return [];
+      if (p.isAbsolute(text)) return [win ? driveForm(text) : text];
+      return dirs.map((dir) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p)));
+    };
+    const [verb = "", ...args] = pastLead(words);
+    const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+    if (CD.has(name) || PUSHD.has(name)) {
+      const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
+      dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
+      dirs.splice(0, dirs.length - MAX_DIRS);
     }
-    known.push(
-      ...segment.redirects.filter((item) => !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(item)),
-    );
-    const edits = editsOf(words);
-    unknown ||= edits === null;
-    known.push(...(edits ?? []));
-  }
-  return { known, unknown };
+    const inner = deeper(wrappedScript(words), depth);
+    const runs = (dir: string) => workitRunDir(dir, words, (to) => literal(to));
+    return [
+      ...(inner === null
+        ? []
+        : literalWrites(inner, "posix", dirs.flatMap(runs), platform, depth + 1)),
+      ...writtenIn(segment, words).known.flatMap((file) => literal(file)),
+    ];
+  });
 };
 
 // --- the live-session guard (#274) ------------------------------------------
@@ -1204,12 +1242,12 @@ const claimAll = (owner: LiveOwner, targets: readonly string[], deps?: LiveDeps)
  * joined: after a symlink, `..` climbs from the link's target, so the judge
  * walks it on the real filesystem instead of collapsing it here.
  */
-const resolvedUnder = (dir: string, file: string): string =>
+const resolvedUnder = (dir: string, file: string, p: path.PlatformPath = path): string =>
   !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(file)
-    ? path.resolve(dir, file)
-    : path.isAbsolute(file)
+    ? p.resolve(dir, file)
+    : p.isAbsolute(file)
       ? file
-      : `${dir}${path.sep}${file}`;
+      : `${dir}${p.sep}${file}`;
 
 /** The absolute paths an edit touches: its files, or cwd itself when unknown. */
 export const liveTargets = (cwd: string, paths: readonly string[] | null): string[] =>
@@ -1264,7 +1302,7 @@ const registryTarget = (
     const file = homeExpanded(target);
     const registry =
       underRegistry(state, cwd, file, process.platform, canonical) ??
-      (inRepoLedger(canonical(path.resolve(cwd, file))) ? "ledger" : null) ??
+      (inRepoLedger(canonical(resolvedUnder(cwd, file))) ? "ledger" : null) ??
       (configs.some((dir) => underConfig(dir, cwd, file, process.platform, canonical))
         ? "grants"
         : null);
@@ -1289,8 +1327,10 @@ const partsUnder = (
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix;
   const fold = (value: string) => (win || platform === "darwin" ? value.toLowerCase() : value);
-  const named = win ? target.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:") : target;
-  const relative = p.relative(fold(real(p.resolve(dir))), fold(real(p.resolve(cwd, named))));
+  const relative = p.relative(
+    fold(real(p.resolve(dir))),
+    fold(real(resolvedUnder(cwd, win ? driveForm(target) : target, p))),
+  );
   return relative.startsWith("..") || p.isAbsolute(relative) ? null : relative.split(p.sep);
 };
 
@@ -1421,13 +1461,7 @@ function shellGates(
   dialect: ShellDialect,
   deps: LiveDeps | undefined,
 ): HookDecision {
-  const { known } = writesOf(command, 0, dialect, process.platform, true);
-  // `$HOME` as the command itself sees it.
-  const files = /\bHOME=/.test(command) ? known : known.map(homeExpanded);
-  const forged = registryTarget(
-    cwd,
-    files.filter((file) => !/[$`]/.test(file)),
-  );
+  const forged = registryTarget(cwd, literalWrites(command, dialect, [cwd]));
   if (forged) return registryDeny(forged);
   let targets: string[] = [];
   if (owner) targets = shellMutationTargets(cwd, command, dialect);

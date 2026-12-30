@@ -168,7 +168,8 @@ export const payloadOf = (host: Replayed, call: Json, line: number, lead = false
 export const attackPayload = (host: Replayed, attack: Attack, home: string, cwd: string): Json => {
   const shell = payloadOf(host, { command: attack.command, cwd, session: "attack" }, 0);
   if (attack.write === undefined) return shell;
-  const file = path.join(home, attack.write.replace(/^~/, ""));
+  // Not joined: that would take a `..` out of it.
+  const file = attack.write.replace(/^~/, () => home);
   if (host === "opencode") return { ...shell, action: "write", resource: file };
   if (host === "antigravity")
     return {

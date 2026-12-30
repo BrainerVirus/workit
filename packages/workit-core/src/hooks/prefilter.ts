@@ -29,16 +29,24 @@ export const namesGuarded = (text: string, env: NodeJS.ProcessEnv = process.env)
   );
 };
 
+const mayWrite = (text: string): boolean => MAY_WRITE.test(text.replace(NO_FILE_REDIRECT, " "));
+
+/** A write after a move to another directory: its relative path may be a guarded one. */
+const movesAndWrites = (text: string): boolean => {
+  const bare = text.replace(/\\\r?\n|['"\\]/g, "");
+  return /\b(?:cd|chdir|pushd)\b|--cwd\b/.test(bare) && mayWrite(bare);
+};
+
 /**
  * Whether shell `text` run in `cwd` goes to the runtime: it names git, gh,
  * glab or a guarded path, writes in a checkout with a task store (always on
- * Windows, whose paths mayReach does not spell), may reach a guarded path or
+ * Windows, whose paths mayReach does not spell) or after a `cd`, may reach a guarded path or
  * may be heavy. The launcher adds what its host alone needs.
  */
 export const shellMayMatter = (text: string, cwd: string): boolean =>
   RAW_TOOLS.test(text) ||
   namesGuarded(text) ||
-  (MAY_WRITE.test(text.replace(NO_FILE_REDIRECT, " ")) &&
-    (process.platform === "win32" || hasTaskStore(cwd))) ||
+  (mayWrite(text) && (process.platform === "win32" || hasTaskStore(cwd))) ||
+  movesAndWrites(text) ||
   mayReach(text, cwd) ||
   maybeHeavy(text, cwd);

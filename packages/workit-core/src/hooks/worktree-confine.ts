@@ -40,6 +40,7 @@ import type { HookDecision, HookInput } from "./protocol";
 import { inWorkitWorkspace, rawInvocations, skipWorkitGlobals, workitInvocations } from "./raw-git";
 import { segmentsOf, type ShellDialect } from "./shell-words";
 import {
+  canonical,
   configWrites,
   DIR_TARGET,
   gitBashPaths,
@@ -53,55 +54,6 @@ export const FANOUT_TOKEN_FILE = "workit-fanout-token";
 
 const NONE: HookDecision = { kind: "none" };
 const CASE_INSENSITIVE = process.platform === "darwin" || process.platform === "win32";
-
-/** The real path of absolute, normalized `file`'s nearest existing ancestor, plus the rest. */
-const realOf = (file: string): string => {
-  let rest = "";
-  for (let dir = file; ; dir = path.dirname(dir)) {
-    try {
-      return path.join(fs.realpathSync.native(dir), rest);
-    } catch {
-      if (path.dirname(dir) === dir) return file;
-      rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
-    }
-  }
-};
-
-/**
- * Where a write to `file` lands: walked one component at a time as the OS
- * does, following each symlink (a dangling one too) before a later `..`
- * applies, so `link/../y` is judged beside the link's target. Parts that do
- * not exist yet are kept as spelled.
- */
-const canonical = (file: string, hops = { chain: 40, total: 1000 }): string => {
-  const start = path.isAbsolute(file) ? file : `${process.cwd()}${path.sep}${file}`;
-  const { root } = path.parse(start);
-  let at = root;
-  let missing = false;
-  for (const part of start.slice(root.length).split(/[\\/]+/)) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") {
-      at = path.dirname(at);
-      continue;
-    }
-    const next = path.join(at, part);
-    let link: string | null = null;
-    if (!missing)
-      try {
-        link = fs.readlinkSync(next);
-      } catch (error) {
-        missing = (error as NodeJS.ErrnoException).code !== "EINVAL";
-      }
-    // A chain of links is capped at 40 like the OS's; the total bounds cycles through real dirs.
-    if (link === null) {
-      at = next;
-      hops.chain = 40;
-    } else if (hops.chain-- > 0 && hops.total-- > 0)
-      at = canonical(path.isAbsolute(link) ? link : `${at}${path.sep}${link}`, hops);
-    else return path.resolve(file);
-  }
-  return realOf(at);
-};
 
 const within = (child: string, parent: string): boolean => {
   const fold = (value: string) => (CASE_INSENSITIVE ? value.toLowerCase() : value);

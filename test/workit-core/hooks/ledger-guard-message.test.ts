@@ -12,7 +12,7 @@ import {
   inRepoLedger,
   underConfig,
   underRegistry,
-  writesOf,
+  literalWrites,
 } from "@/packages/workit-core/src/hooks/write-gate";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture } from "./hook-fixtures";
@@ -121,8 +121,8 @@ test("Given a Windows path with backslashes, unquoted or quoted, in Git Bash or 
   const winState = "C:\\Users\\RUNNER~1\\st";
   const config = "C:\\Users\\RUNNER~1\\AppData\\Roaming\\workit";
   const found = (command: string, dialect: "posix" | "powershell") =>
-    writesOf(command, 0, dialect, "win32", true)
-      .known.map(
+    literalWrites(command, dialect, ["C:\\w"], "win32")
+      .map(
         (file) =>
           underRegistry(winState, "C:\\w", file, "win32") ??
           (inRepoLedger(file) ? "ledger" : null) ??

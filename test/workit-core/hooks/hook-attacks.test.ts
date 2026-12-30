@@ -3,7 +3,7 @@
 // without the runtime, so each attack must get past that to the judge and be
 // refused. The binary's side of the same list is
 // crates/workit-native/tests/hook_run.rs.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +16,7 @@ import {
   layAttacks,
   verdictOf,
 } from "@/scripts/replay-hooks";
+import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 
 const ROOT = path.resolve(import.meta.dir, "../../..");
 const LAUNCHERS: Record<Host, string[]> = {
@@ -46,6 +47,10 @@ beforeAll(() => {
   for (const key of Object.keys(envOf("codex"))) delete process.env[key];
   Object.assign(process.env, saved);
 });
+afterEach(() => {
+  for (const key of Object.keys(envOf("codex"))) delete process.env[key];
+  Object.assign(process.env, saved);
+});
 afterAll(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
 
 test.each([...HOSTS])(
@@ -68,3 +73,15 @@ test.each([...HOSTS])(
   },
   600_000,
 );
+
+test("Given OpenCode's permission hook, which has no launcher, When the same attacks are made by shell, Then each is refused", () => {
+  Object.assign(process.env, envOf("codex"));
+  const passed: string[] = [];
+  for (const { name, command } of ATTACKS) {
+    if (command === undefined) continue;
+    const event = { sessionID: "s", action: "shell", resources: [command], effect: "allow" };
+    evaluateShellPermission(cwds.get("codex") ?? "", event);
+    if (event.effect !== "deny") passed.push(name);
+  }
+  expect(passed).toEqual([]);
+});
