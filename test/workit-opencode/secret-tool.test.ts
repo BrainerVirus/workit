@@ -282,15 +282,21 @@ test("Given a value that the system does not take, or a command that does not st
   const waiting = ask("cat", { env: "MY_CODE" });
   expect(await Promise.race([waiting, Bun.sleep(200).then(() => "open")])).toBe("open");
   const lines = [];
+  // Windows takes a variable of this size, and the mask withholds the output.
+  const isTaken = process.platform === "win32";
   const huge = await server(types(VALUE.repeat(200_000)));
-  lines.push(await huge.ask("cat", { env: "MY_CODE" }));
+  const answer = await huge.ask("cat", { env: "MY_CODE" });
+  if (isTaken) expect(answer).toContain("[output withheld: ");
+  else lines.push(answer);
   const gone = await server(types(VALUE));
   lines.push(await gone.ask("cat", {}, { directory: path.join(repo, "gone") }));
   for (const line of lines) {
     expect(line).toStartWith("The command could not be started");
     expect(line).not.toContain(VALUE);
   }
-  expect(rows().map(({ what }) => what)).toEqual(['"npm login code" for `cat`: failed']);
+  const how = isTaken ? /: ran, exit \d+$/u : /: failed$/u;
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].what).toMatch(how);
 });
 
 test("Given another plugin that gets the calls of the field, Then nothing is asked", async () => {

@@ -203,13 +203,20 @@ describe("the command", () => {
   test.each([
     ["a NUL byte", `${VALUE}\0b`, cwd, "MY_CODE"],
     ["a folder that is gone", VALUE, path.join(cwd, "gone"), undefined],
-    ["more than the system takes", VALUE.repeat(200_000), cwd, "MY_CODE"],
   ])(
     "Given %s, Then it does not start, and no error is handed on",
     async (_what, value, dir, env) => {
       expect(await runWithSecret({ command: "cat", cwd: dir, env }, value)).toBeNull();
     },
   );
+
+  test("Given a value of 3.6 MB, Then it does not start, or starts as on Windows and its output is withheld", async () => {
+    const huge = VALUE.repeat(200_000);
+    const ran = await runWithSecret({ command: "echo started", cwd, env: "MY_CODE" }, huge);
+    if (process.platform === "win32")
+      expect(ran?.output).toBe("[output withheld: it could not be searched for the value]");
+    else expect(ran).toBeNull();
+  });
 });
 
 describe("the mask", () => {
