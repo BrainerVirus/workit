@@ -1370,32 +1370,6 @@ export const VERBS: readonly VerbEntry[] = [
     { optional: true },
   ),
   withSubcommands({
-    name: "machine",
-    group: "delivery",
-    summary:
-      "Scan a repository for concurrency and state-machine hotspots and run selective TLA-ts model and drift checks",
-    subcommands: [
-      {
-        name: "scan",
-        usage: "workit machine scan [<paths…>] [--top <n>]",
-        summary:
-          "Rank concurrency and state-machine hotspots (locks, read->yield->write TOCTOU, state machines, queues/heartbeats) with unmodeled/covered/drifted status and an explicit not-looked-at list",
-      },
-      {
-        name: "check",
-        usage: "workit machine check [<id|file>…] [--all] [--changed] [--base <ref>]",
-        summary:
-          "Check .workit/machines.json source-to-model symbol/await drift and run TLA-ts models (--changed exits in 0 ms when no modeled source changed)",
-      },
-    ],
-    examples: [
-      "workit machine scan --top 10",
-      "workit machine check --changed",
-      "workit machine check --all",
-    ],
-    load: () => import("./machine"),
-  }),
-  withSubcommands({
     name: "knowledge",
     group: "delivery",
     summary:

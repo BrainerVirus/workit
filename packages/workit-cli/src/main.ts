@@ -10,7 +10,6 @@ import {
   stateDir as workitStateDir,
   userHome,
 } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
 import pkg from "../package.json" with { type: "json" };
 import {
   checkFlags,
@@ -38,6 +37,7 @@ import {
   type EnvelopeCode,
   type Io,
 } from "./output";
+import { removedLine } from "./removed-names";
 import { createStyle } from "./style";
 import type { CheckUsage } from "@workit-dev/core/src/store/events/record";
 import {
@@ -653,11 +653,8 @@ const describe = (entry: VerbEntry) => ({
 // A verb that lives under another one (`commit` is `git commit`) is named
 // before the edit-distance guess, which would pick an unrelated verb.
 const unknown = (io: Io, command: string): number => {
-  if (Object.hasOwn(REMOVED_FAMILIES, command))
-    return emit(
-      io,
-      fail("invalid_input", `workit ${command} is gone since 4.0: ${REMOVED_FAMILIES[command]}`),
-    );
+  const removed = removedLine(command);
+  if (removed) return emit(io, fail("invalid_input", removed));
   return emit(
     io,
     fail("invalid_input", `unknown command "${command}"`, {
