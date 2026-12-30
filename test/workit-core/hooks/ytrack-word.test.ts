@@ -48,7 +48,7 @@ test("G the launchers, W their sources are read, T Claude Code's holds the share
     'return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));',
   );
   for (const host of ["codex", "antigravity"])
-    expect(read(`packages/workit-${host}/hooks/launcher.ts`), host).toContain(
-      'const { namesYtrack } = await import("@workit-dev/core/src/hooks/ytrack-word");',
+    expect(read(`packages/workit-${host}/hooks/launcher.ts`), host).toMatch(
+      /const \{ namesYtrack \} = await import\("@workit-dev\/core\/src\/hooks\/ytrack-word"\);/,
     );
 });

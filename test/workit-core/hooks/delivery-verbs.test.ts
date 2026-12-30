@@ -93,7 +93,7 @@ test("G the launchers, W their sources are read, T Claude Code's holds the gate'
     expect(
       readFileSync(path.join(root, `packages/workit-${host}/hooks/launcher.ts`), "utf8"),
       host,
-    ).toContain(
-      'const { mayRunUserOnly } = await import("@workit-dev/core/src/hooks/delivery-verbs");',
+    ).toMatch(
+      /const \{ mayRunUserOnly \} = await import\("@workit-dev\/core\/src\/hooks\/delivery-verbs"\);/,
     );
 });
