@@ -324,6 +324,11 @@ if (nativeAnswer === null && nativeHook.enabled) {
     );
   }
 }
+// A command word as the shell reads it, without its quotes, backslashes and
+// continued lines: each word below is looked for as written and in this copy
+// (hooks/ytrack-word.ts).
+const unquoted = (text) => text.replace(/\\\r?\n|['"\\]/g, "");
+const says = (word, command) => word.test(command) || word.test(unquoted(command));
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;
 // A subagent's `workit` call gets its agent stamp in the runtime (src/agent-stamp.ts, #883).
 const WORKIT_CALL = /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/;
@@ -367,15 +372,15 @@ const namesTicket = (input) =>
 // A Workit call that may carry a bypass flag, however quoted, goes to the
 // runtime, which asks the user (hooks/delivery-verbs.ts workitBypassFlag).
 const mayBypass = (command) =>
-  /\bworkit\b/.test(command) &&
+  says(/\bworkit\b/, command) &&
   (/\$['"]/.test(command) ||
-    /--unverified|--overwrite-unintegrated/.test(command.replace(/['"\\`]/g, "")));
+    /--unverified|--overwrite-unintegrated/.test(unquoted(command).replace(/`/g, "")));
 // `workit pr merge … --unreported-ok` is asked on the call itself (#1038,
 // workit-core approvals/inline.ts): every spelling (a global option before the
 // verb, `--cwd` after it, quotes) goes to the runtime, which asks or names
 // the plain call.
 const mayAskUnreported = (command) =>
-  /\bworkit\b/.test(command) && /--unreported-ok/.test(command.replace(/['"\\`]/g, ""));
+  says(/\bworkit\b/, command) && /--unreported-ok/.test(unquoted(command).replace(/`/g, ""));
 const MAYBE_GATED =
   /\b(?:git|gh|glab)\b|>|\b(?:tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item)\b/i;
 // Redirects that write no file, as the write gate reads them (write-gate.ts
@@ -386,7 +391,7 @@ const maybeGated = (command) => MAYBE_GATED.test(command.replace(NO_FILE_REDIREC
 // A write after a move to another directory: its relative path may be a guarded
 // one (hooks/prefilter.ts movesAndWrites).
 const movesAndWrites = (command) => {
-  const bare = command.replace(/\\\r?\n|['"\\]/g, "");
+  const bare = unquoted(command);
   return /\b(?:cd|chdir|pushd)\b|--cwd\b/.test(bare) && maybeGated(bare);
 };
 // A user-only Workit call (`workit setup`, `workit grant set`, …) goes to the
@@ -411,7 +416,7 @@ const IMPLEMENTER_GATED =
 // (hooks/ytrack-word.ts) and the Codex launcher: never a list of positions or wrappers.
 const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
 const namesYtrack = (text) => {
-  const bare = text.replace(/['"\\]/g, "");
+  const bare = unquoted(text);
   return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));
 };
 /** Fast check: could YouTrack be configured (youtrack.json or workspaces.json mentioning youtrack)? */
@@ -1011,10 +1016,10 @@ const fastAllow = (() => {
     const confined = /^workit:(?:implementer|verifier|reviewer)$/.test(value.agent_type ?? "");
     if (SHELLS.has(value.tool_name) && typeof command === "string") {
       if (
-        (WORKIT_CALL.test(command) && (value.agent_id || agentStampPending(value.session_id))) ||
-        WORKIT_REORDER.test(command) ||
-        WORKIT_APPROVE.test(command) ||
-        WORKIT_INLINE_ASK.test(command) ||
+        (says(WORKIT_CALL, command) && (value.agent_id || agentStampPending(value.session_id))) ||
+        says(WORKIT_REORDER, command) ||
+        says(WORKIT_APPROVE, command) ||
+        says(WORKIT_INLINE_ASK, command) ||
         mayAskUnreported(command) ||
         mayBypass(command) ||
         (namesYtrack(command) && hasYouTrackConfig()) ||
@@ -1023,12 +1028,13 @@ const fastAllow = (() => {
         return false;
       if (maybeHeavy(command, String(value.cwd ?? "."))) return false;
       const cwd = String(value.cwd ?? ".");
-      if (RAW_TOOLS.test(command)) return false;
-      if (confined && (MAYBE_GATED.test(command) || IMPLEMENTER_GATED.test(command))) return false;
+      if (says(RAW_TOOLS, command)) return false;
+      if (confined && (says(MAYBE_GATED, command) || says(IMPLEMENTER_GATED, command)))
+        return false;
       // A write: to the before-write gate with a task store (and always on
       // Windows or PowerShell, whose paths this test does not spell).
       if (
-        maybeGated(command) &&
+        (maybeGated(command) || maybeGated(unquoted(command))) &&
         (process.platform === "win32" || value.tool_name === "PowerShell" || hasTaskStore(cwd))
       )
         return false;

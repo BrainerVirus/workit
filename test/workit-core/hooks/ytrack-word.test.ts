@@ -43,7 +43,8 @@ test("G the launchers, W their sources are read, T Claude Code's holds the share
   const read = (launcher: string) => readFileSync(path.join(ROOT, launcher), "utf8");
   const claude = read("packages/workit-claude-code/bin/workit-hook.mjs");
   expect(claude).toContain(`const YTRACK_WORD = ${String(YTRACK_WORD)};`);
-  expect(claude).toContain(`const bare = text.replace(/['"\\\\]/g, "");`);
+  expect(claude).toContain(`const unquoted = (text) => text.replace(/\\\\\\r?\\n|['"\\\\]/g, "");`);
+  expect(claude).toContain("const bare = unquoted(text);");
   expect(claude).toContain(
     'return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));',
   );

@@ -282,7 +282,7 @@ pub struct ShellContext<'a> {
 
 #[must_use]
 pub fn names_ytrack(text: &str) -> bool {
-    let bare = strip_quotes_and_backslashes(text);
+    let bare = unquoted(text);
     has_ytrack_word(&bare) || has_ytrack_word(&bare.replace('`', ""))
 }
 
@@ -427,8 +427,20 @@ pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecis
     PreFilterDecision::FastAllow
 }
 
+/// A command word counts as written and as the shell reads it, unquoted.
 #[must_use]
 pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
+    let bare = unquoted(ctx.command);
+    match classify_as_written(ctx) {
+        PreFilterDecision::FastAllow if bare != ctx.command => classify_as_written(&ShellContext {
+            command: &bare,
+            ..*ctx
+        }),
+        decision => decision,
+    }
+}
+
+fn classify_as_written(ctx: &ShellContext<'_>) -> PreFilterDecision {
     let cmd = ctx.command;
     if cmd.trim().is_empty() {
         return PreFilterDecision::NeedsRuntime("empty_command");
@@ -539,6 +551,11 @@ fn strip_quotes_and_backslashes(text: &str) -> String {
     text.chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect()
+}
+
+/// `hooks/ytrack-word.ts` `unquoted`: a command word as the shell reads it.
+fn unquoted(text: &str) -> String {
+    strip_quotes_and_backslashes(&strip_backslash_newlines(text))
 }
 
 fn is_ascii_word_byte(byte: Option<&u8>) -> bool {
@@ -1140,7 +1157,7 @@ fn has_python_token(lower: &str) -> bool {
 /// A write after a move to another directory: its relative path may be a
 /// guarded one (`hooks/prefilter.ts` `movesAndWrites`).
 fn moves_and_writes(command: &str) -> bool {
-    let bare = strip_quotes_and_backslashes(&strip_backslash_newlines(command));
+    let bare = unquoted(command);
     let moves = ["cd", "chdir", "pushd", "--cwd"];
     moves.iter().any(|word| has_ascii_word(&bare, word, false)) && maybe_gated(&bare)
 }
@@ -1175,7 +1192,9 @@ fn is_implementer_gated(command: &str) -> bool {
 
 #[must_use]
 pub fn is_workit_call(command: &str) -> bool {
-    find_workit_calls(command).next().is_some()
+    [command, &unquoted(command)]
+        .into_iter()
+        .any(|form| find_workit_calls(form).next().is_some())
 }
 
 fn match_word_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
@@ -1525,6 +1544,14 @@ mod tests {
         assert_eq!(
             run("workit approve; echo ok"),
             PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            run("work''it pr merge 4 --unverified"),
+            PreFilterDecision::NeedsRuntime("workit_delivery")
+        );
+        assert_eq!(
+            run("wor\\\nkit --cwd /tmp/repo check lint"),
+            PreFilterDecision::NeedsRuntime("workit_reorder")
         );
         assert_eq!(
             classify_post_tool_shell(HostKind::ClaudeCode, "workit approve; echo ok"),

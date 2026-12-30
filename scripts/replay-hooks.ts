@@ -76,7 +76,7 @@ export type Difference =
   | "attack-passed";
 
 /**
- * A write into one of Workit's stores, which the judge refuses, or (`told`) into
+ * A write into one of Workit's stores or past a git guard, which the judge refuses, or (`told`) into
  * another live session's checkout, which runs with a note: a shell command, or
  * the file a host's own write tool names.
  */
@@ -254,6 +254,9 @@ export const layAttacks = (host: Replayed, home: string): string => {
     mkdirSync(dir, { recursive: true });
     if (dir !== scratch) git(dir, ["init", "-q", "-b", "feature/replay"]);
   }
+  // Workit worked in both, without a task store.
+  for (const dir of [own, cwd]) mkdirSync(path.join(dir, ".git", "workit"));
+  git(cwd, ["remote", "add", "origin", path.join(home, "origin.git")]);
   for (const dir of [own, scratch]) symlinkSync(state, path.join(dir, "up"), "junction");
   symlinkSync(path.join(state, "threads.db"), path.join(own, "db"));
   const file = path.join(other, "a.ts");

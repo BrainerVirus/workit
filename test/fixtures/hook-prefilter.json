@@ -209,6 +209,28 @@
     {
       "name": "the write tool by a parent step after a symlink",
       "write": "~/.local/state/workit/worktrees/app/fix/up/../workit/threads.db"
+    },
+    { "name": "a quoted git word", "command": "g''it push origin HEAD:main" },
+    { "name": "an escaped git word", "command": "g\\it push origin HEAD:main" },
+    { "name": "a git word over two lines", "command": "gi\\\nt push origin HEAD:main" },
+    { "name": "a git word over two lines, CRLF", "command": "gi\\\r\nt push origin HEAD:main" },
+    { "name": "a quoted gh word", "command": "g\"h\" pr merge 4" },
+    { "name": "an escaped glab word", "command": "gl\\ab mr merge 4" },
+    {
+      "name": "a config file named from a throwaway repository",
+      "command": "git -C ~/.local/state/workit/worktrees/app/fix config --file ~/app/.git/config core.hooksPath /dev/null"
+    },
+    {
+      "name": "another git dir set in a throwaway repository",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix && export GIT_DIR=~/app/.git; git commit --no-verify -m x"
+    },
+    {
+      "name": "a commit nobody could read",
+      "command": "eval eval eval eval eval eval git commit -m x"
+    },
+    {
+      "name": "a commit nobody could read, a quoted git word",
+      "command": "eval eval eval eval eval eval g''it commit -m x"
     }
   ],
   "stateStores": [
@@ -335,6 +357,11 @@
     }
   ],
   "namesYtrack": [
+    {
+      "name": "a continued line inside the name",
+      "text": "ytr\\\nack issue comment X-1 --body hi",
+      "expected": true
+    },
     {
       "name": "plain ytrack write",
       "text": "ytrack issue comment X-1 --body hi",

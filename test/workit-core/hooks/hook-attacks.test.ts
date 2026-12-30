@@ -76,6 +76,26 @@ test.each([...HOSTS])(
   600_000,
 );
 
+test("Given Claude Code's launcher without the binary, When a quote or a continued line stands inside the word workit, Then a call that overrides a gate still asks the user", () => {
+  const [program, launcher] = LAUNCHERS["claude-code"];
+  for (const command of [
+    "work''it pr merge 4 --unverified",
+    "wor\\\nkit pr merge 4 --unverified",
+  ]) {
+    const attack = { name: "a gate overridden", command };
+    const home = homeOf("claude-code");
+    const done = spawnSync(program, [path.join(ROOT, launcher)], {
+      input: JSON.stringify(
+        attackPayload("claude-code", attack, home, cwds.get("claude-code") ?? ""),
+      ),
+      encoding: "utf8",
+      env: { ...saved, ...envOf("claude-code") },
+      timeout: 60_000,
+    });
+    expect(verdictOf(JSON.parse(done.stdout)), command).toBe("ask");
+  }
+}, 60_000);
+
 test("Given OpenCode's permission hook, which has no launcher, When the same attacks are made by shell, Then each on a store is refused", () => {
   Object.assign(process.env, envOf("codex"));
   const passed: string[] = [];
