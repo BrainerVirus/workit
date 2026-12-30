@@ -21,7 +21,7 @@ import path from "node:path";
 import { markerFile } from "@/packages/workit-core/src/core/live-session";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
-import { observeShellBefore } from "@/packages/workit-opencode/src/v2/shell";
+import { observeShellBefore, showNotes } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { main } from "@/packages/workit-cli/src/main";
 
@@ -43,6 +43,8 @@ const dirs: string[] = [];
 let home: string;
 let state: string;
 let sleeper: ChildProcess | undefined;
+// Each call is made in a session of its own: a note comes once per session.
+let sessions = 0;
 
 beforeAll(() => {
   const bin = mkdtempSync(path.join(tmpdir(), "workit-heavy-bin-"));
@@ -113,7 +115,7 @@ const repo = () => {
 const claude = (root: string, command: string, extra: Record<string, unknown> = {}) =>
   dispatchHook(claudeCodeAdapter, {
     hook_event_name: "PreToolUse",
-    session_id: "session-1",
+    session_id: `session-${++sessions}`,
     cwd: root,
     transcript_path: "/tmp/transcript.jsonl",
     permission_mode: "default",
@@ -132,7 +134,7 @@ const claude = (root: string, command: string, extra: Record<string, unknown> = 
 
 const codex = (root: string, command: string) =>
   handleCodexHook({
-    session_id: "session-1",
+    session_id: `session-${++sessions}`,
     cwd: root,
     model: "test",
     permission_mode: "default",
@@ -160,10 +162,14 @@ const opencode = (root: string, command: string, effect = "allow") => {
     message: undefined as string | undefined,
   };
   evaluateShellPermission(root, event);
+  const done = { sessionID: "ses_1", status: "completed" as const, result: { content: "" } };
+  showNotes(done);
   return {
     command: input.command,
     effect: event.effect,
     message: event.message,
+    /** What the gates put on the tool's result. */
+    shown: done.result.content || undefined,
   };
 };
 
@@ -183,6 +189,7 @@ test("Given a raw `npx jest` on OpenCode, When the shell hook runs, Then the inp
     command: "workit check --heavy -- npx jest",
     effect: "allow",
     message: undefined,
+    shown: undefined,
   });
 });
 
@@ -204,20 +211,19 @@ test("Given the rewritten command, When any host's hook sees it, Then it passes 
   expect(opencode(root, wrapped).command).toBe(wrapped);
 });
 
-test("Given `git status --short && make test && touch pwned.txt`, When each host's hook runs, Then it is denied with the split and never rewritten", () => {
+test("Given `git status --short && make test && touch pwned.txt`, When each host's hook runs, Then it runs with the heavy part's lease call as a note and is never rewritten", () => {
   // One checkout per host: the touch makes each session claim its checkout.
   const command = "git status --short && make test && touch pwned.txt";
   const split = "workit check --heavy -- make test";
   const claudeRoot = repo();
-  const reasons = [
-    claude(claudeRoot, command)?.permissionDecisionReason,
-    codex(repo(), command).permissionDecisionReason,
-  ];
+  const answers = [claude(claudeRoot, command), codex(repo(), command)];
+  const reasons = answers.map((answer) => answer?.additionalContext);
+  for (const answer of answers) expect(answer?.permissionDecision).toBeUndefined();
   expect(claude(claudeRoot, command)?.updatedInput).toBeUndefined();
   const oc = opencode(repo(), command);
   expect(oc.command).toBe(command);
-  expect(oc.effect).toBe("deny");
-  reasons.push(oc.message);
+  expect(oc.effect).toBe("allow");
+  reasons.push(oc.shown);
   for (const reason of reasons) {
     expect(reason).toContain(split);
     expect(reason).not.toContain("bash -c");
@@ -297,12 +303,11 @@ test("Given a gate bypass inside the wrapper, When each host's hook runs, Then i
 test("Given `workit check -- git checkout -b x`, When the hook runs, Then branch policy judges the inner branch", () => {
   const root = repo();
   const output = claude(root, "workit check -- git checkout -b x");
-  expect(output?.permissionDecision).toBe("deny");
-  expect(output?.permissionDecisionReason).toContain("branch_policy_denied");
-  expect(opencode(root, "workit check -- git checkout -b x").effect).toBe("deny");
+  expect(output?.additionalContext).toContain("allowed_pattern");
+  expect(opencode(root, "workit check -- git checkout -b x").shown).toContain("allowed_pattern");
 });
 
-test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plain, single-quoted, or escaped backticks), When the hook runs on any host, Then heavy_command never triggers; command substitutions and chained heavy commands stay gated", () => {
+test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plain, single-quoted, or escaped backticks), When the hook runs on any host, Then heavy_command never triggers; command substitutions and chained heavy commands are named", () => {
   const root = repo();
   for (const command of [
     'workit ledger verdict --branch feature/x --result verified --how "ran pytest and playwright"',
@@ -323,12 +328,12 @@ test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plai
     'workit ledger verdict --how "ok" && pytest',
     'pytest && workit ledger verdict --how "ran pytest"',
   ]) {
-    expect(codex(root, command).permissionDecision, command).toBe("deny");
-    expect(claude(root, command)?.permissionDecision, command).toBe("deny");
+    expect(codex(root, command).additionalContext, command).toContain("heavy work");
+    expect(claude(root, command)?.additionalContext, command).toContain("heavy work");
   }
 });
 
-test("Given another live session owns the checkout, When a write runs inside the wrapper, Then the live-session guard denies it", () => {
+test("Given another live session owns the checkout, When a write runs inside the wrapper, Then it runs with the live-session note", () => {
   const root = repo();
   sleeper ??= spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {
     stdio: "ignore",
@@ -349,7 +354,8 @@ test("Given another live session owns the checkout, When a write runs inside the
     }),
   );
   const output = claude(root, "workit check -- touch src/a.ts");
-  expect(output?.permissionDecisionReason).toContain("live-session guard");
+  expect(output?.permissionDecision).toBeUndefined();
+  expect(output?.additionalContext).toContain("another live agent session");
 });
 
 test("Given Claude Code rules, When a heavy command is named or only workit is allowlisted, Then it runs as typed, silently, and bypassPermissions skips the allowlist check", () => {

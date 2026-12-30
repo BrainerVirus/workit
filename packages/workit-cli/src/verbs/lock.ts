@@ -575,7 +575,9 @@ async function heavy(args: string[], io: Io): Promise<number> {
             : data.rewrite
               ? [`heavy (${data.reason}): the shell hook runs it as ${data.rewrite}`]
               : data.split
-                ? [`heavy (${data.reason}): the shell hook denies the chain: ${data.split}`]
+                ? [
+                    `heavy (${data.reason}): the shell hook lets the chain run and says: ${data.split}`,
+                  ]
                 : [`heavy (${data.reason}): outside a git checkout the shell hook leaves it alone`],
     );
   }

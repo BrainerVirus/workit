@@ -1,6 +1,6 @@
-// #1014: a raw `gh pr ready|merge|edit` (or `glab mr merge|update`) in a
-// Workit workspace is denied with the `workit pr …` call that does the same,
-// as `Retry as:`. #1027: a `gh api`/`glab api` call that writes a ref is
+// #1014: a raw `gh pr merge` (or `glab mr merge`) in a Workit workspace is
+// denied with the `workit pr merge` call that does the same, as `Retry as:`; a
+// raw `gh pr ready|edit` runs with a nudge (#1514). #1027: a `gh api`/`glab api` call that writes a ref is
 // denied like a raw push of it. Raw-git hints name `workit git push` for a
 // first push and `workit git commit` for a root commit. A retry built from
 // the agent's words keeps a `$VAR` expandable (heavy gate, ytrack guard too).
@@ -71,32 +71,22 @@ const esc = (code: string) => `${String.fromCharCode(92)}${code}`;
 
 const retryOf = (reason: string) => /\nRetry as: (.+)$/.exec(reason)?.[1] ?? null;
 
-test("Given gh pr ready, merge or edit in a Workit workspace, When the hook runs, Then each is denied with the faithful workit pr call as Retry as, and that call passes the hook", async () => {
+test("Given a raw merge in a Workit workspace, When the hook runs, Then it is denied with the faithful workit pr call as Retry as, and that call passes the hook", async () => {
   await withProtectedMain(() => {
     const root = workspace();
     for (const [command, retry] of [
-      ["gh pr ready 6 -R o/r", "workit pr ready --pr 6"],
-      ["gh pr ready", "workit pr ready"],
-      ["gh pr ready --undo https://github.com/o/r/pull/12", "workit pr ready --pr 12 --undo"],
-      ["gh pr -R o/r ready 6", "workit pr ready --pr 6"],
+      ["gh pr merge 6 -R o/r", "workit pr merge --pr 6"],
+      ["gh pr merge", "workit pr merge"],
+      ["gh pr merge -s https://github.com/o/r/pull/12", "workit pr merge --pr 12 --squash"],
+      ["gh pr -R o/r merge 6", "workit pr merge --pr 6"],
+      ["gh pr merge 4 --subject=-leading", "workit pr merge --pr 4 --subject=-leading"],
       ["gh pr merge 3 --squash --delete-branch", "workit pr merge --pr 3 --squash --delete-branch"],
       [
         "gh pr merge 3 -s -d -t 'fix: x'",
         "workit pr merge --pr 3 --squash --delete-branch --subject 'fix: x'",
       ],
       ["gh pr merge feature/x --rebase", "workit pr merge --rebase"],
-      [
-        "gh pr edit 4 --title 'feat: y' --add-label a,b --base main",
-        "workit pr edit --pr 4 --title 'feat: y' --add-label a --add-label b --base main",
-      ],
-      ["gh pr edit 4 --title=-leading", "workit pr edit --pr 4 --title=-leading"],
       ["glab mr merge 3 --squash -d -y", "workit pr merge --pr 3 --squash --delete-branch"],
-      ["glab mr update 5 --ready", "workit pr ready --pr 5"],
-      ["glab mr update 5 --draft", "workit pr ready --pr 5 --undo"],
-      [
-        "glab mr update !5 --label x --target-branch main",
-        "workit pr edit --pr 5 --add-label x --base main",
-      ],
     ]) {
       const out = claude(root, command);
       expect(out.decision, command).toBe("deny");
@@ -106,15 +96,15 @@ test("Given gh pr ready, merge or edit in a Workit workspace, When the hook runs
   });
 });
 
-test("Given a loop or chain around a raw gh pr write, When the hook runs, Then it names each workit call as its own call and gives no Retry as", async () => {
+test("Given a loop or chain around a raw merge, When the hook runs, Then it names each workit call as its own call and gives no Retry as", async () => {
   await withProtectedMain(() => {
     const root = workspace();
-    const loop = claude(root, "for n in 7 8; do gh pr ready $n -R o/r; done");
+    const loop = claude(root, "for n in 7 8; do gh pr merge $n -R o/r; done");
     expect(loop.decision).toBe("deny");
-    expect(loop.reason).toContain("Run `workit pr ready --pr <number>` as its own call");
+    expect(loop.reason).toContain("Run `workit pr merge --pr <number>` as its own call");
     // A value the command itself sets is printed as that value.
     for (const [command, call] of [
-      ["PR=12; gh pr ready $PR -R o/r", "Run `workit pr ready --pr 12`"],
+      ["PR=12; gh pr merge $PR -R o/r", "Run `workit pr merge --pr 12`"],
       [
         'cd . && R=o/r N=12; gh pr merge "${N}" -R "$R" --squash',
         "`workit pr merge --pr 12 --squash`",
@@ -124,7 +114,7 @@ test("Given a loop or chain around a raw gh pr write, When the hook runs, Then i
     // An unknown value is a placeholder, and a call holding one is no `Retry as`.
     for (const [command, call] of [
       ["gh pr merge $PR --squash", "workit pr merge --pr <number> --squash"],
-      ['gh pr edit 4 --title "$T"', "workit pr edit --pr 4 --title <title>"],
+      ['gh pr merge 4 --subject "$T"', "workit pr merge --pr 4 --subject <subject>"],
     ]) {
       const out = claude(root, command);
       expect(out.reason, command).toContain(call);
@@ -132,14 +122,10 @@ test("Given a loop or chain around a raw gh pr write, When the hook runs, Then i
       expect(retryOf(out.reason), command).toBeNull();
     }
     expect(retryOf(loop.reason)).toBeNull();
-    const chain = claude(root, "gh pr ready 6 && rm -rf build");
-    expect(chain.decision).toBe("deny");
-    expect(chain.reason).toContain("Run `workit pr ready --pr 6` as its own call");
-    expect(chain.reason).not.toContain("rm -rf");
-    expect(retryOf(chain.reason)).toBeNull();
-    const merge = claude(root, "gh pr merge 3 --squash; echo merged");
+    const merge = claude(root, "gh pr merge 3 --squash; rm -rf build");
     expect(merge.decision).toBe("deny");
     expect(merge.reason).toContain("Run `workit pr merge --pr 3 --squash` as its own call");
+    expect(merge.reason).not.toContain("rm -rf");
     expect(retryOf(merge.reason)).toBeNull();
   });
 });
@@ -148,34 +134,28 @@ test("Given a raw gh pr call from another directory, When the hook runs, Then th
   await withProtectedMain(() => {
     const root = workspace();
     const parent = path.dirname(root);
-    const out = claude(parent, `cd ${path.basename(root)} && gh pr ready 2`);
-    expect(retryOf(out.reason)).toBe(`workit pr ready --cwd ${shellWord(root)} --pr 2`);
+    const out = claude(parent, `cd ${path.basename(root)} && gh pr merge 2`);
+    expect(retryOf(out.reason)).toBe(`workit pr merge --cwd ${shellWord(root)} --pr 2`);
   });
 });
 
-test("Given a raw PR write no workit call reproduces, When the hook runs, Then ready and edit keep today's decision and merge stays denied without a retry", async () => {
+test("Given a raw merge no workit call reproduces, When the hook runs, Then it stays denied without a retry", async () => {
   await withProtectedMain(() => {
     const root = workspace();
     for (const command of [
-      "gh pr ready 6 -R other/repo",
-      "gh pr ready 6 -R o/$repo",
-      "GH_REPO=other/repo gh pr ready 6",
-      "gh pr ready https://github.com/other/repo/pull/6",
-      "gh pr edit 4 --add-assignee me",
-      "gh pr edit 4 --body text",
-      "gh pr ready some-other-branch",
-      "glab mr update 5 --ready --title x",
-      "glab mr update 5 --draft --ready",
-    ])
-      expect(claude(root, command).decision, command).toBeUndefined();
-    for (const command of ["gh pr merge 3 --auto --squash", "gh pr merge 3 -R other/repo"]) {
+      "gh pr merge 3 --auto --squash",
+      "gh pr merge 3 -R other/repo",
+      "gh pr merge other-branch",
+    ]) {
       const out = claude(root, command);
       expect(out.decision, command).toBe("deny");
       expect(out.reason, command).toContain("workit pr merge");
       expect(retryOf(out.reason), command).toBeNull();
     }
     // No origin: the checkout's repository is unknown, so -R cannot be matched.
-    expect(claude(workspace({ origin: null }), "gh pr ready 6 -R o/r").decision).toBeUndefined();
+    const unknown = claude(workspace({ origin: null }), "gh pr merge 6 -R o/r");
+    expect(unknown.decision).toBe("deny");
+    expect(retryOf(unknown.reason)).toBeNull();
   });
 });
 
@@ -567,10 +547,10 @@ test("Given a gh api ref write in a Workit workspace, When the hook runs, Then i
   });
 });
 
-test("host parity: Codex and OpenCode deny a raw gh pr ready, gh api ref writes and a branch-protection write with the same reason", async () => {
+test("host parity: Codex and OpenCode deny a raw gh pr merge, gh api ref writes and a branch-protection write with the same reason", async () => {
   await withProtectedMain(() => {
     const cases: Array<[string, string]> = [
-      ["gh pr ready 6", "Retry as: workit pr ready --pr 6"],
+      ["gh pr merge 6", "Retry as: workit pr merge --pr 6"],
       ["gh api -X POST repos/o/r/git/refs -f ref=refs/tags/v1 -f sha=abc", "workit release tag"],
       ["gh api -X DELETE repositories/1/git/refs/heads/main", "workit git push"],
       [
@@ -679,17 +659,17 @@ test("Given a raw call whose words hold a literal or expanded command substituti
     const retries: string[] = [];
     for (const command of [
       `gh pr merge 3 --squash -b 'literal $(touch ${pwn}) text'`,
-      `gh pr edit 4 --title 'safe $(touch ${pwn}) title'`,
-      `gh pr edit 4 --title 'tick \`touch ${pwn}\` title'`,
+      `gh pr merge 4 --subject 'safe $(touch ${pwn}) title'`,
+      `gh pr merge 4 --subject 'tick \`touch ${pwn}\` title'`,
     ]) {
       const retry = retryOf(claude(root, command).reason);
       expect(retry, command).not.toBeNull();
       retries.push(retry ?? "");
     }
     // A live substitution is no one call: no Retry as, and the call it names holds a placeholder.
-    const live = claude(root, `gh pr edit 4 --title "live $(touch ${pwn}) title"`).reason;
+    const live = claude(root, `gh pr merge 4 --subject "live $(touch ${pwn}) title"`).reason;
     expect(retryOf(live)).toBeNull();
-    expect(live).toContain("Run `workit pr edit --pr 4 --title <title>`");
+    expect(live).toContain("Run `workit pr merge --pr 4 --subject <subject>`");
     expect(retries[0]).toContain(`--body 'literal $(touch ${pwn}) text'`);
     const heavy = heavyPlan(`bun test 'lit$(touch ${pwn}).test.ts' && echo done`, {
       cwd: root,
@@ -710,8 +690,8 @@ test("Given a raw call whose words hold a literal or expanded command substituti
     retries.push(call ?? "");
     for (const retry of retries) expect(replayRuns(retry, pwn), retry).toBe(false);
     // A word written single-quoted stays a literal.
-    expect(retryOf(claude(root, "gh pr edit 4 --title '$HOME'").reason)).toBe(
-      "workit pr edit --pr 4 --title '$HOME'",
+    expect(retryOf(claude(root, "gh pr merge 4 --subject '$HOME'").reason)).toBe(
+      "workit pr merge --pr 4 --subject '$HOME'",
     );
   });
 });

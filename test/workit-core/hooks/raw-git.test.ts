@@ -20,7 +20,11 @@ import {
   recordVerdict,
 } from "@/packages/workit-core/src/ledger";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
-import { observeShellBefore, observeShellResult } from "@/packages/workit-opencode/src/v2/shell";
+import {
+  observeShellBefore,
+  observeShellResult,
+  showNotes,
+} from "@/packages/workit-opencode/src/v2/shell";
 import { fixture, tempRoot, withProtectedMain } from "./hook-fixtures";
 
 // Spawns git and every host's hook per test: about 19 s on a parallel macOS
@@ -123,14 +127,10 @@ test("classification: workit check and lock run run the wrapped command in --cwd
   expect(dirs("workit check --cwd /lead -- git commit -am x")).toEqual(["/lead"]);
   expect(dirs("workit check --cwd=/lead --shell -- 'git commit -am x'")).toEqual(["/lead"]);
   expect(dirs("workit --cwd /lead check -- git commit -am x")).toEqual(["/lead"]);
-  expect(dirs("workit lock run --cwd /lead -- git -C sub push")).toEqual([
-    path.join("/lead", "sub"),
-  ]);
-  expect(dirs("cd /a && workit check --cwd b -- git add .")).toEqual([path.join("/a", "b")]);
+  expect(dirs("workit lock run --cwd /lead -- git -C sub push")).toEqual(["/lead/sub"]);
+  expect(dirs("cd /a && workit check --cwd b -- git add .")).toEqual(["/a/b"]);
   expect(dirs("workit check --cwd /a -- workit check --cwd /lead -- git add .")).toEqual(["/lead"]);
-  expect(dirs("workit check --cwd /a -- workit check --cwd b -- git add .")).toEqual([
-    path.join("/a", "b"),
-  ]);
+  expect(dirs("workit check --cwd /a -- workit check --cwd b -- git add .")).toEqual(["/a/b"]);
   // The --cwd scopes the wrapped command only; the next one runs where the shell is.
   expect(dirs("workit check --cwd /lead -- git add . && git add .")).toEqual(["/lead", null]);
   expect(dirs("workit check -- git status")).toEqual([null]);
@@ -161,7 +161,7 @@ test("classification: chains, cd, -C, env prefixes, quoting and bash -c find the
     ["git commit --amend --no-edit", [{ dir: null, action: { kind: "commit", amend: true } }]],
     ["cd sub && git commit -qam x", [{ dir: "sub", action: commit }]],
     ["git -C ../other commit -m x", [{ dir: "../other", action: commit }]],
-    ["cd a && git -C b commit -m x", [{ dir: path.join("a", "b"), action: commit }]],
+    ["cd a && git -C b commit -m x", [{ dir: "a/b", action: commit }]],
     [
       "GIT_AUTHOR_NAME=x FOO=1 git -c core.editor=true commit -m y",
       [{ dir: null, action: commit }],
@@ -410,8 +410,8 @@ test("G Claude Code's PowerShell tool, W git -C <path with a backslash> push ont
     // The branch policy reads the same dialect (event.dialect reaches shellPolicy).
     const create = String.raw`git -C a\b switch -c chore/x`;
     const created = claudeOut(parent, create, { tool_name: "PowerShell" });
-    expect(created?.permissionDecision).toBe("deny");
-    expect(created?.permissionDecisionReason).toContain("branch_policy_denied");
+    expect(created?.permissionDecision).toBeUndefined();
+    expect(created?.additionalContext).toContain("allowed_pattern");
     expect(claudeOut(parent, create)?.permissionDecision).toBeUndefined();
   });
 });
@@ -560,19 +560,10 @@ const denialOn = (host: PushHost, root: string, command: string): string => {
 
 // One test per host: each pays its own git spawns (slow on Windows CI).
 for (const host of ["claude_code", "codex", "opencode"] as const)
-  test(`G a Workit workspace, W a raw push onto an off-policy name or of a tag, T ${host} denies it with the closest name or the release command`, async () => {
+  test(`G a Workit workspace, W a raw push of a tag, T ${host} denies it with the release command`, async () => {
     await withProtectedMain(() => {
       const { root } = pushWorkspace();
       const denial = (command: string) => denialOn(host, root, command);
-      for (const command of [
-        "git push origin HEAD:refs/heads/chore/x",
-        "git push origin HEAD:chore/x",
-        "git push -u origin chore/x",
-      ]) {
-        const reason = denial(command);
-        expect(reason, command).toContain('allowed_pattern: branch "chore/x"');
-        expect(reason, command).toContain('use "feature/x"');
-      }
       for (const command of ["git push origin v1.0.0", "git push origin refs/tags/v1.0.0"])
         expect(denial(command), command).toContain("workit git push --release v1.0.0");
       // A floating alias names the verb that moves it, never git push --release.
@@ -582,43 +573,20 @@ for (const host of ["claude_code", "codex", "opencode"] as const)
         expect(reason, command).not.toContain("git push --release");
       }
       expect(denial("git push --tags")).toContain("workit git push --release v<version>");
-      // --all and --branches expand to the local branches new on the remote.
-      git(root, "branch", "chore/local");
-      for (const command of ["git push --all origin", "git push --branches"])
-        expect(denial(command), command).toContain('allowed_pattern: branch "chore/local"');
-      git(root, "branch", "-D", "chore/local");
       expect(denial("git push --mirror origin")).toContain("--mirror");
     });
   });
 
-test("G a Workit workspace, W a raw push of a compliant, deleted or already-remote name, T it runs", async () => {
+test("G a Workit workspace, W a raw push of a branch that is not protected, T it runs whatever its name", async () => {
   await withProtectedMain(() => {
-    const { root, origin } = pushWorkspace();
+    const { root } = pushWorkspace();
     const allowed = (command: string) =>
       expect(claudeOut(root, command)?.permissionDecision, command).toBeUndefined();
-    // Deleting an off-policy branch is not a new name; a compliant push still runs.
     allowed("git push origin --delete chore/old");
     allowed("git push origin :chore/old");
     allowed("git push -u origin feature/x");
-    // A branch the remote already has (a bot or legacy name) is not new:
-    // seen through the tracking ref, or through ls-remote when never fetched.
-    git(root, "branch", "dependabot/npm/x");
-    git(root, "push", "-q", "origin", "dependabot/npm/x");
-    git(root, "fetch", "-q", "origin");
-    allowed("git push origin dependabot/npm/x");
-    allowed("git push --force-with-lease origin dependabot/npm/x");
-    git(root, "branch", "my-legacy");
-    git(root, "push", "-q", origin, "my-legacy");
-    // Newer git updates the tracking ref when the pushed URL matches a
-    // configured remote; drop it so the name is only seen through ls-remote.
-    git(root, "update-ref", "-d", "refs/remotes/origin/my-legacy");
-    expect(() =>
-      git(root, "rev-parse", "--verify", "-q", "refs/remotes/origin/my-legacy"),
-    ).toThrow();
-    allowed("git push origin my-legacy");
-    git(root, "switch", "-q", "my-legacy");
-    allowed("git push");
-    git(root, "switch", "-q", "feature/x");
+    allowed("git push origin HEAD:refs/heads/chore/x");
+    allowed("git push -u origin chore/x");
   });
 });
 
@@ -651,10 +619,13 @@ test("G OpenCode, W a raw branch creation, T the branch policy is read in the sh
         effect: "allow",
       };
       evaluateShellPermission(other, event, workdirs);
-      return event.effect;
+      expect(event.effect).toBe("allow");
+      const done = { ...event, status: "completed" as const, result: { content: "" } };
+      showNotes(done);
+      return done.result.content;
     };
-    expect(opencode()).toBe("allow");
-    expect(opencode(new Map([["ses_1", work]]))).toBe("deny");
+    expect(opencode()).toBe("");
+    expect(opencode(new Map([["ses_1", work]]))).toContain("allowed_pattern");
   });
 });
 

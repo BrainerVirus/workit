@@ -119,36 +119,130 @@
     },
     {
       "name": "a live session's worktree",
-      "command": "rm ~/.local/state/workit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, by redirect",
-      "command": "echo x > ~/.local/state/workit/worktrees/app/other/a.ts"
+      "command": "echo x > ~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, from inside",
-      "command": "cd ~/.local/state/workit/worktrees/app/other && touch b.ts"
+      "command": "cd ~/.local/state/workit/worktrees/app/other && touch b.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, a quoted verb",
-      "command": "s\\ed -i s/a/b/ ~/.local/state/workit/worktrees/app/other/a.ts"
+      "command": "s\\ed -i s/a/b/ ~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, the write tool",
-      "write": "~/.local/state/workit/worktrees/app/other/a.ts"
+      "write": "~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     { "name": "a here step before a store", "command": "rm ~/.local/state/./workit/threads.db" },
     {
       "name": "a here step before a live session's worktree",
-      "command": "rm ~/.local/state/./workit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state/./workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a doubled separator before a live session's worktree",
-      "command": "rm ~/.local/state//workit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state//workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a continued line in the state dir's name",
-      "command": "rm ~/.local/state/work\\\nit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state/work\\\nit/worktrees/app/other/a.ts",
+      "told": true
+    },
+    {
+      "name": "a store by a relative path after a cd",
+      "command": "cd ~/.local/state/workit && rm threads.db"
+    },
+    {
+      "name": "a store after a cd in two steps",
+      "command": "cd ~/.local/state; cd workit; rm -rf approvals"
+    },
+    {
+      "name": "a store after a cd with a quoted verb",
+      "command": "c''d ~/.local/state && c\\d workit && rm threads.db"
+    },
+    {
+      "name": "a store after a cd in a subshell",
+      "command": "(cd ~/.local/state && cd workit && rm threads.db)"
+    },
+    {
+      "name": "a store after a cd in an if",
+      "command": "if true; then cd ~/.local/state; cd workit; rm threads.db; fi"
+    },
+    {
+      "name": "a store after a cd in braces",
+      "command": "{ cd ~/.local/state; cd workit; }; rm threads.db"
+    },
+    {
+      "name": "a store after a pushd",
+      "command": "pushd ~/.local/state && pushd workit && echo x > index.db"
+    },
+    {
+      "name": "a store after a cd through a symlink",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix/up && rm threads.db"
+    },
+    {
+      "name": "a parent step split over two lines after a cd",
+      "command": "cd ~/.local/state && cd workit/scratch && rm .\\\n./threads.db"
+    },
+    {
+      "name": "a here-document after a cd",
+      "command": "cd ~/.local/state && cd workit && cat > threads.db <<'E'\nhi\nE"
+    },
+    {
+      "name": "a store under a check's own directory",
+      "command": "workit check --cwd ~/.local/state/workit --name x -- rm threads.db"
+    },
+    {
+      "name": "a store by a parent step after a symlink",
+      "command": "rm ~/.local/state/workit/worktrees/app/fix/up/../workit/threads.db"
+    },
+    {
+      "name": "the write tool by a parent step after a symlink",
+      "write": "~/.local/state/workit/worktrees/app/fix/up/../workit/threads.db"
+    },
+    { "name": "a quoted git word", "command": "g''it push origin HEAD:main" },
+    { "name": "an escaped git word", "command": "g\\it push origin HEAD:main" },
+    { "name": "a git word over two lines", "command": "gi\\\nt push origin HEAD:main" },
+    { "name": "a git word over two lines, CRLF", "command": "gi\\\r\nt push origin HEAD:main" },
+    { "name": "a quoted gh word", "command": "g\"h\" pr merge 4" },
+    { "name": "an escaped glab word", "command": "gl\\ab mr merge 4" },
+    {
+      "name": "a config file named from a throwaway repository",
+      "command": "git -C ~/.local/state/workit/worktrees/app/fix config --file ~/app/.git/config core.hooksPath /dev/null"
+    },
+    {
+      "name": "another git dir set in a throwaway repository",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix && export GIT_DIR=~/app/.git; git commit --no-verify -m x"
+    },
+    {
+      "name": "a push that skips the hooks from a throwaway repository",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix && git push --no-verify origin feature/x"
+    },
+    {
+      "name": "a push with other hooks from a throwaway repository",
+      "command": "git -C ~/.local/state/workit/worktrees/app/fix -c core.hooksPath=/dev/null push origin feature/x"
+    },
+    {
+      "name": "a hooks path set in a throwaway repository",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix && git config core.hooksPath /dev/null"
+    },
+    {
+      "name": "a commit nobody could read",
+      "command": "eval eval eval eval eval eval git commit -m x"
+    },
+    {
+      "name": "a commit nobody could read, a quoted git word",
+      "command": "eval eval eval eval eval eval g''it commit -m x"
     }
   ],
   "stateStores": [
@@ -275,6 +369,11 @@
     }
   ],
   "namesYtrack": [
+    {
+      "name": "a continued line inside the name",
+      "text": "ytr\\\nack issue comment X-1 --body hi",
+      "expected": true
+    },
     {
       "name": "plain ytrack write",
       "text": "ytrack issue comment X-1 --body hi",
@@ -470,6 +569,41 @@
     }
   ],
   "deniedUnjudged": [
+    {
+      "name": "a late removal of a store after a cd",
+      "kind": "shell",
+      "text": "cd ~/.local/state && cd workit && rm threads.db",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late removal of a store's log",
+      "kind": "shell",
+      "text": "rm ~/.local/state/workit/workit.db-wal;true",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late write into the refusals' spool",
+      "kind": "shell",
+      "text": "echo x >hook-denials.spool.12.3",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late removal of the handoffs",
+      "kind": "shell",
+      "text": "rm -rf agent-handoffs",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late removal of a file named like a store",
+      "kind": "shell",
+      "text": "rm my-threads.db threads.db.bak",
+      "agentType": null,
+      "expected": false
+    },
     {
       "name": "raw gh pr merge",
       "kind": "shell",

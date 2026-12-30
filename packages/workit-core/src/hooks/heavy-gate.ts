@@ -6,8 +6,8 @@
 //     where the host can replace it (Claude Code, OpenCode), else denied
 //     with that exact command (Codex, and Claude Code in auto mode,
 //     which refuses a hook-rewritten call, #908);
-//   - a chain with heavy parts: denied, naming each part's lease command
-//     (never `bash -c`);
+//   - a chain with heavy parts: runs, with a note that names each part's lease
+//     command (#1514);
 //   - a command a host permission rule names, or one whose wrapper only an
 //     allow for `workit` would let through: left alone, with a note;
 //   - one formatter or file-scoped linter (check-config.ts lightCommand):
@@ -16,7 +16,7 @@
 // serverCommand) is routed the same way to `workit run --bg -- <cmd>` (#328):
 // the process registry starts it detached, owned by this session. So is a
 // start that leaves containers running (`up -d`, `docker run -d`, #1248), on
-// this machine's daemon only.
+// this machine's daemon only. In a chain it is denied: it never returns.
 import { claudeRules, codexRules, opencodeRules, type RuleRead } from "../core/heavy-rules";
 import { lightCommand } from "../check-config";
 import {
@@ -78,10 +78,9 @@ export function heavyGate(cwd: string, command: string, options: GateOptions): H
       rules: rulesFor(options.host, cwd, env),
       bypass: options.permissionMode === "bypassPermissions",
     };
-    // A server wins over a heavy one (`docker compose up --build` never ends);
-    // a chain's heavy part is named first, its server when it has none.
+    // A server wins over a heavy one (`docker compose up --build` never ends).
     const server = serverPlan(command, plan);
-    if (server.kind === "rewrite") return server;
+    if (server.kind === "rewrite" || server.kind === "split") return server;
     const heavy = heavyPlan(command, plan);
     return heavy.kind === "none" ? server : heavy;
   } catch {
@@ -128,7 +127,7 @@ export const autoRouteDenial = (plan: Extract<HeavyPlan, { kind: "rewrite" }>): 
         plan.command,
       );
 
-/** The deny for a chain with heavy parts. */
+/** The deny for a chain with a dev server, which never returns. */
 export const splitDenial = (plan: Extract<HeavyPlan, { kind: "split" }>): HookDecision => ({
   kind: "deny",
   reason: plan.reason,

@@ -120,6 +120,7 @@ type Specific = {
   hookSpecificOutput?: {
     permissionDecision?: string;
     permissionDecisionReason?: string;
+    additionalContext?: string;
   };
 };
 type Agent = { id?: string; type?: string | null };
@@ -392,7 +393,7 @@ test("Given a judge, When an unquoted heredoc holds $((…)) arithmetic, Then it
   );
 });
 
-test("Given another host's live session owns the lead checkout (no pid to compare, as on Windows), When a Claude Code or Codex judge writes in its scratch dir, Then the live-session guard neither denies it nor claims the checkout for the judge", () => {
+test("Given another host's live session owns the lead checkout (no pid to compare, as on Windows), When a Claude Code or Codex judge writes in its scratch dir, Then the live-session note neither meets it nor claims the checkout for the judge", () => {
   const top = realpathSync.native(lead);
   const file = markerFile(top);
   const marker: LiveMarker = {
@@ -409,9 +410,9 @@ test("Given another host's live session owns the lead checkout (no pid to compar
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(marker));
   try {
-    // The guard is on: the lead itself is refused.
-    expect(write(path.join(lead, "src", "core.ts"), { type: null })?.permissionDecision).toBe(
-      "deny",
+    // The note is on: the lead itself is told.
+    expect(write(path.join(lead, "src", "core.ts"), { type: null })?.additionalContext).toContain(
+      "another live agent session",
     );
     expect(write(path.join(scratch, "case.ts"))?.permissionDecision).toBeUndefined();
     expect(bash(`echo x > ${path.join(scratch, "out.txt")}`)?.permissionDecision).toBeUndefined();

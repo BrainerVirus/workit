@@ -278,7 +278,7 @@ test("given a chain with a heavy part, when planned, then it is split, naming th
     const result = plan(command);
     expect(result.kind, command).toBe("split");
     if (result.kind !== "split") continue;
-    expect(result.reason.split("now:")[1]).not.toContain("bash -c");
+    expect(result.reason.split("alone:")[1]).not.toContain("bash -c");
     expect(result.unblock).toMatch(/^workit check --heavy -- /u);
   }
   expect(plan("git status --short && make test && touch pwned.txt")).toMatchObject({

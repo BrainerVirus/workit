@@ -572,8 +572,8 @@ export type HeavyPlan =
   | { kind: "none" }
   /** One heavy command: run `command` (the lease wrapper, or `workit run --bg` for a `server`) instead. */
   | { kind: "rewrite"; command: string; reason: string; server?: true }
-  /** A chain with heavy parts: run each part alone (`unblock` is the first heavy one). */
-  | { kind: "split"; reason: string; unblock: string | null }
+  /** A chain with heavy parts (or a `server`): each would run alone (`unblock` is the first). */
+  | { kind: "split"; reason: string; unblock: string | null; server?: true }
   /** A host rule names it, or wrapping would raise it: it runs as typed, saying nothing. */
   | { kind: "passthrough"; note: "" };
 
@@ -829,7 +829,7 @@ export function heavyPlan(command: string, options: PlanOptions): HeavyPlan {
   const parts = heavy.map((match) => leaseCommand(match.line, word));
   return {
     kind: "split",
-    reason: `heavy_command: \`${command.trim()}\` chains heavy work (${heavy.map((match) => match.reason).join("; ")}) with other commands, and a chain cannot run under the machine-wide heavy-check lease. Run the heavy part alone, now: \`${parts[0]}\`; then run the other parts as their own commands${parts.length > 1 ? ", each heavy one the same way" : ""}.`,
+    reason: `workit: this chain has heavy work (${heavy.map((match) => match.reason).join("; ")}) and runs outside the machine-wide heavy-check lease. Next time run ${parts.length > 1 ? "each heavy part" : "the heavy part"} alone: ${parts.map((part) => `\`${part}\``).join(", ")}.`,
     unblock: parts[0] ?? null,
   };
 }
@@ -897,6 +897,7 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
       kind: "split",
       reason: `dev_server: \`${command.trim()}\` starts containers (${found.reason}) and ${placed.unknown}, so no exact call can be named: one from another directory or project could replace another stack. ${stdin ? "Write it to a file in its directory, then start it" : "Start it alone, from its directory and with its values written out,"} with \`workit run --bg --\` before the docker command${stdin ? " and `-f <file>` in it" : ""}; then run the other parts as their own commands.`,
       unblock: null,
+      server: true,
     };
   const start =
     placed?.call ?? `workit run --bg -- ${found.line.map(wordsOf(command, dialect)).join(" ")}`;
@@ -904,6 +905,7 @@ export function serverPlan(command: string, options: PlanOptions): HeavyPlan {
     kind: "split",
     reason: `dev_server: \`${command.trim()}\` chains a dev server (${found.reason}) with other commands. Start it alone, now: \`${start}\`; then run the other parts as their own commands.`,
     unblock: start,
+    server: true,
   };
 }
 

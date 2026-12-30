@@ -225,15 +225,17 @@ test.each([
   },
 );
 
-const denyWorthy = () =>
+const noteWorthy = () =>
   fixture("claude-code", "pre-tool-use-bash", root(), {
     tool_input: { command: "git checkout -b main" },
   });
 
 test("Given a Claude Code PreToolUse that starts past the deadline but before the hard limit, When it runs, Then the real judgement answers and a late row is recorded before it", async () => {
-  const payload = denyWorthy();
+  const payload = noteWorthy();
   const judged = dispatchHook(claudeCodeAdapter, payload, process.env).json;
-  expect(judged).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  expect(judged).toMatchObject({
+    hookSpecificOutput: { additionalContext: expect.stringContaining("protected_ref") },
+  });
   const order: string[] = [];
   let stdout = "";
   const skips: HookSkip[] = [];
@@ -271,7 +273,7 @@ test("Given a Claude Code PreToolUse that starts past the deadline but before th
 
 test("Given a Claude Code PreToolUse that starts past the hard limit, When it runs, Then it skips as before", async () => {
   let called = false;
-  const out = await run(claudeCodeAdapter, denyWorthy(), {
+  const out = await run(claudeCodeAdapter, noteWorthy(), {
     startedAt: 0,
     now: () => 12_100,
     dispatch: () => {
@@ -288,7 +290,7 @@ test("Given a Claude Code PreToolUse that starts past the hard limit, When it ru
 });
 
 test("Given a late Claude Code PreToolUse whose judgement overruns the hard limit, When it returns, Then it skips naming the hard limit after the late row", async () => {
-  const out = await run(claudeCodeAdapter, denyWorthy(), {
+  const out = await run(claudeCodeAdapter, noteWorthy(), {
     startedAt: Date.now() - 12_000 + MARGIN_MS,
     dispatch: NEVER,
   });
@@ -460,7 +462,7 @@ test("Given WORKIT_HOOK_DEADLINE_MS, When a Claude Code PreToolUse starts past i
   const skips: HookSkip[] = [];
   await runHookProcess(
     claudeCodeAdapter,
-    [JSON.stringify(denyWorthy())],
+    [JSON.stringify(noteWorthy())],
     { write: (chunk: string) => (stdout += chunk) },
     { write: () => true },
     { WORKIT_HOOK_DEADLINE_MS: "2000" },
@@ -471,7 +473,7 @@ test("Given WORKIT_HOOK_DEADLINE_MS, When a Claude Code PreToolUse starts past i
 });
 
 test("Given an explicit deadlineMs, When a PreToolUse starts past it, Then it skips with no hard-limit grace", async () => {
-  const out = await run(claudeCodeAdapter, denyWorthy(), {
+  const out = await run(claudeCodeAdapter, noteWorthy(), {
     ...startingAt(150),
     deadlineMs: 100,
   });

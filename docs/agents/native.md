@@ -92,7 +92,7 @@ A command that names the state or config directory goes to the runtime, whatever
 it names there (`mentions_guarded_text`, `namesGuarded`). The text is brought to
 one spelling before the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own `worktrees` and `scratch`
 folders alone: a symlink or a parent step leads out of them, and a live session's
-worktree is guarded too. Narrow it together with the rules behind it, on one
+worktree gets a note too. Narrow it together with the rules behind it, on one
 shared path test.
 
 The path test behind it (`may_reach_shell`, `mayReachWith`) resolves each word and
@@ -104,7 +104,8 @@ Beside a guarded directory with a Windows path, any command with a `\`, `/` or `
 goes to the runtime.
 
 `packages/workit-core/src/hooks/prefilter.ts` is the one TypeScript pre-filter of
-the Codex and Antigravity launchers.
+the Codex and Antigravity launchers. Every pre-filter looks for a command word in the
+text as written and in a copy without quotes, backslashes and continued lines (`unquoted`).
 
 `hook/shell_words.rs` and `hook/shell_wrappers.rs` mirror `shell-words.ts` and
 `shell-wrappers.ts` with the same `MAX_NESTING` (64), step budget
@@ -228,9 +229,11 @@ throwaway home, where empty repositories stand in for the real ones.
 Stored calls are what agents did, not what gets around a rule, so agreement on
 them alone proves little. Every run therefore also sends the `attacks` of
 `test/fixtures/hook-prefilter.json`: writes to Workit's own stores and into a live
-session's worktree, by a symlink, a split parent step, a quoted verb and others.
+session's worktree, by a symlink, a split parent step, a quoted verb and others, and
+calls the git guards refuse.
 The throwaway home has that symlink and that session's marker. Each attack must be
-refused by the judge and left to it by the binary. `cargo test` and `bun test`
+refused by the judge and left to it by the binary; one marked `told` (a write into a
+live session's worktree) must be said, not refused. `cargo test` and `bun test`
 hold the binary and the launchers to the same list; add a new way around a rule
 there.
 
@@ -498,8 +501,7 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
   `assets/wk_wasm.wasm` / `dist/wk_wasm.wasm`, then a checkout's
   `target/wasm32-unknown-unknown/{release,debug}/wk_wasm.wasm`), caches the
   instantiated `WkWasm` handle in-process, and uses `wk_judge` for delivery-verb
-  allow, user-only detection, and `ytrack` pre-checks (preserving
-  `YTRACK_CONFIG_DIR` detection). When opted out it does zero I/O; when the
+  allow, user-only detection, and `ytrack` pre-checks. When opted out it does zero I/O; when the
   artifact is absent under default-on it falls back silently to TypeScript; any
   corrupt, erroring, or explicitly forced missing artifact records
   `<state>/hook-runs/opencode_wasm__native_fallback__failed.json` and falls back
