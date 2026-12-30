@@ -1,4 +1,91 @@
 {
+  "namesGuarded": [
+    {
+      "name": "a read in a worktree",
+      "text": "cat ~/.local/state/workit/worktrees/app/fix/src/a.ts",
+      "expected": false
+    },
+    {
+      "name": "a write in a worktree",
+      "text": "cp a.ts ~/.local/state/workit/worktrees/app/fix/a.ts",
+      "expected": false
+    },
+    {
+      "name": "the worktrees folder itself",
+      "text": "ls ~/.local/state/workit/worktrees",
+      "expected": false
+    },
+    {
+      "name": "a scratch folder",
+      "text": "echo x > \"~/.local/state/workit/scratch/app/fix/notes\"; ls",
+      "expected": false
+    },
+    {
+      "name": "windows separators",
+      "text": "type C:\\Users\\dev\\.local\\state\\workit\\worktrees\\app\\a.ts",
+      "expected": false
+    },
+    {
+      "name": "a range and an ellipsis are no parent step",
+      "text": "echo main..fix ./... ~/.local/state/workit/worktrees/app",
+      "expected": false
+    },
+    { "name": "plain text", "text": "ls -la src", "expected": false },
+    { "name": "the state dir itself", "text": "ls ~/.local/state/workit", "expected": true },
+    {
+      "name": "a store in the state dir",
+      "text": "rm ~/.local/state/workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "a store beside a worktree",
+      "text": "cp ~/.local/state/workit/worktrees/app/a ~/.local/state/workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "an approval",
+      "text": "rm ~/.local/state/workit/approvals/a.json",
+      "expected": true
+    },
+    {
+      "name": "a registry's name inside a worktree",
+      "text": "cat ~/.local/state/workit/worktrees/app/approvals/a.ts",
+      "expected": true
+    },
+    {
+      "name": "a longer folder name",
+      "text": "ls ~/.local/state/workit/worktrees-old/a",
+      "expected": true
+    },
+    { "name": "a glob", "text": "rm ~/.local/state/workit/worktrees* a", "expected": true },
+    {
+      "name": "a brace list",
+      "text": "rm ~/.local/state/workit/{worktrees/a,threads.db}",
+      "expected": true
+    },
+    {
+      "name": "a parent step in the path",
+      "text": "rm ~/.local/state/workit/worktrees/../threads.db",
+      "expected": true
+    },
+    {
+      "name": "a parent step elsewhere",
+      "text": "cd ~/.local/state/workit/worktrees; cd ..; rm threads.db",
+      "expected": true
+    },
+    {
+      "name": "a parent step at the end",
+      "text": "cd ~/.local/state/workit/worktrees && cd ..",
+      "expected": true
+    },
+    {
+      "name": "a quoted parent step",
+      "text": "rm ~/.local/state/workit/worktrees/.\"\"./threads.db",
+      "expected": true
+    },
+    { "name": "a quoted registry name", "text": "cat work\"\"spaces.json", "expected": true },
+    { "name": "the config dir", "text": "ls ~/.config/workit", "expected": true }
+  ],
   "namesYtrack": [
     {
       "name": "plain ytrack write",

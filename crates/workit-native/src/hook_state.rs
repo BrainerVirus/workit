@@ -401,7 +401,8 @@ pub fn stale_unannounced(
 
 /// Whether `text` names any resolved state/config directory (full path or its
 /// last two path segments), matching `mentionsGuarded` in `workit-hook.mjs` and
-/// `guarded` in `codex/hooks/launcher.ts`.
+/// `namesGuarded` in `hooks/prefilter.ts`; the state dir's worktrees and
+/// scratch folders are no mention.
 pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
     let flat = wk_core::hook::prefilter::normalize_guarded_slashes(text);
     let bare: String = text
@@ -409,32 +410,41 @@ pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect::<String>()
         .to_ascii_lowercase();
-    let needles: Vec<String> = [dirs.state.as_path(), dirs.state_canon.as_path()]
-        .into_iter()
-        .chain(dirs.configs.iter().map(PathBuf::as_path))
-        .chain(dirs.configs_canon.iter().map(PathBuf::as_path))
-        .flat_map(|dir| {
-            let raw = dir.to_string_lossy();
-            let stripped = raw
-                .strip_prefix(r"\\?\")
-                .or_else(|| raw.strip_prefix("//?/"))
-                .unwrap_or(&raw);
-            let full = wk_core::hook::prefilter::normalize_guarded_slashes(stripped);
-            let trimmed = full.trim_end_matches('/');
-            let mut parts = trimmed.rsplit('/');
-            let last = parts.next().unwrap_or("");
-            let prev = parts.next();
-            let tail = match prev {
-                Some(p) if !p.is_empty() => format!("{p}/{last}"),
-                _ => last.to_owned(),
-            };
-            [full, tail]
-        })
-        .filter(|s| !s.is_empty())
+    let needles = |dirs: &[&Path]| -> Vec<String> {
+        dirs.iter()
+            .flat_map(|dir| {
+                let raw = dir.to_string_lossy();
+                let stripped = raw
+                    .strip_prefix(r"\\?\")
+                    .or_else(|| raw.strip_prefix("//?/"))
+                    .unwrap_or(&raw);
+                let full = wk_core::hook::prefilter::normalize_guarded_slashes(stripped);
+                let trimmed = full.trim_end_matches('/').to_owned();
+                let mut parts = trimmed.rsplit('/');
+                let last = parts.next().unwrap_or("");
+                let tail = match parts.next() {
+                    Some(p) if !p.is_empty() => format!("{p}/{last}"),
+                    _ => last.to_owned(),
+                };
+                [trimmed, tail]
+            })
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let state = needles(&[&dirs.state, &dirs.state_canon]);
+    let configs: Vec<&Path> = dirs
+        .configs
+        .iter()
+        .chain(&dirs.configs_canon)
+        .map(PathBuf::as_path)
         .collect();
-    [flat.as_str(), bare.as_str()]
-        .into_iter()
-        .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
+    let configs = needles(&configs);
+    [flat.as_str(), bare.as_str()].into_iter().any(|hay| {
+        configs.iter().any(|needle| hay.contains(needle.as_str()))
+            || state
+                .iter()
+                .any(|needle| wk_core::hook::prefilter::mentions_state_dir(hay, needle))
+    })
 }
 
 /// Whether editing `file` relative to `cwd` reaches a guarded path (`write-reach.ts` `fileReaches`).

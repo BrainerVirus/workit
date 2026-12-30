@@ -90,14 +90,12 @@ try {
 } catch {
   // No home directory: the runtime below says so, and the hook fails open.
 }
-const { maybeHeavy, stateDir } = await import("@workit-dev/core/src/core/heavy-words");
-const { configDir } = await import("@workit-dev/core/src/core/workit-paths.mjs");
+const { shellMayMatter } = await import("@workit-dev/core/src/hooks/prefilter");
 const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");
 const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
 const { stampedIdle } = await import("@workit-dev/core/src/core/procs-stamp");
 const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
-const { hasTaskStore, hasYouTrackConfig, mayReach } =
-  await import("@workit-dev/core/src/hooks/write-reach");
+const { hasYouTrackConfig } = await import("@workit-dev/core/src/hooks/write-reach");
 const { dropPostToolStamps, mayRunWorkit } = await import("@workit-dev/core/src/hooks/stamp-hint");
 const { readLauncherStdin } = await import("@workit-dev/core/src/hooks/launcher-stdin");
 /** `ytrack` where a command name can end, in any position: a copy of core hooks/ytrack-word.ts. */
@@ -126,21 +124,6 @@ const payload = rawPayload ?? "";
 const SHELL_TOOLS = new Set(["bash", "unified-exec"]);
 /** Codex sends apply_patch; Edit and Write are its matcher aliases, kept in case a release sends them. */
 const WRITE_TOOLS = new Set(["applypatch", "edit", "write"]);
-
-/**
- * Text that may name a state registry, the config dir or its workspaces.json
- * (the guards in write-gate.ts judge it); `.config/workit` and `state/workit`
- * catch `~` and `$HOME` spellings of the default dirs.
- */
-const guarded = (text: string): boolean => {
-  const flat = (s: string) => s.replaceAll("\\", "/").toLowerCase();
-  // As written, and with quotes and backslashes gone (`work""spaces.json`).
-  return [flat(text), text.replace(/['"\\]/g, "").toLowerCase()].some(
-    (all) =>
-      /issued|approvals|agent-stamps|workspaces\.json|\.config\/workit|state\/workit/.test(all) ||
-      [stateDir, configDir].some((dir) => all.includes(flat(dir(process.env)))),
-  );
-};
 
 /** The event name when the answer is "no decision" without the runtime, else null. */
 const quietEvent = (): string | null => {
@@ -204,23 +187,10 @@ const quietEvent = (): string | null => {
     // Every plain `workit` call, the lead's too: each thread is its own session,
     // so its stamp never makes another thread's call ambiguous (#994).
     if (mayRunWorkit(text)) return null;
-    // A writer verb or a file redirect (the Claude Code launcher's list); an fd
-    // duplication (`2>&1`, `>&2`) or a device (`>/dev/null`) writes no file.
-    const writes =
-      /\b(?:git|gh|glab)\b|>|\b(?:tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item)\b/i.test(
-        text.replace(
-          /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g,
-          " ",
-        ),
-      );
-    return /\b(?:git|gh|glab)\b/.test(text) ||
-      guarded(text) ||
-      // Text that may run ytrack (only when YouTrack is configured).
-      (namesYtrack(text) && hasYouTrackConfig()) ||
+    // Text that may run ytrack counts only when YouTrack is configured.
+    return (namesYtrack(text) && hasYouTrackConfig()) ||
       mayRunUserOnly(text) ||
-      (writes && (process.platform === "win32" || hasTaskStore(value.cwd))) ||
-      mayReach(text, value.cwd) ||
-      maybeHeavy(text, value.cwd)
+      shellMayMatter(text, value.cwd)
       ? null
       : event;
   } catch {

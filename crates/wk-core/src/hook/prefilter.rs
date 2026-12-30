@@ -375,8 +375,66 @@ pub fn mentions_guarded_text(text: &str) -> bool {
             || all.contains("agent-stamps")
             || all.contains("workspaces.json")
             || all.contains(".config/workit")
-            || all.contains("state/workit")
+            || mentions_state_dir(all, "state/workit")
             || all.contains("workit_approval")
+    })
+}
+
+/// Whether `text` names the state dir `dir` for anything but the agents' own
+/// folders in it, `worktrees` and `scratch`: they hold no registry, and every
+/// command of an agent at work names one (`hooks/prefilter.ts` `namesStateDir`).
+/// A `..` anywhere may lead back out of them, so then every mention counts.
+/// Both are given in lower case with `/` separators.
+#[must_use]
+pub fn mentions_state_dir(text: &str, dir: &str) -> bool {
+    let mut mentions = text.match_indices(dir).peekable();
+    if mentions.peek().is_none() {
+        return false;
+    }
+    has_parent_step(text)
+        || mentions.any(|(at, _)| {
+            !text
+                .get(at + dir.len()..)
+                .is_some_and(starts_with_agent_folder)
+        })
+}
+
+fn starts_with_agent_folder(after: &str) -> bool {
+    ["/worktrees", "/scratch"].into_iter().any(|folder| {
+        after.strip_prefix(folder).is_some_and(|rest| {
+            rest.chars().next().is_none_or(|c| {
+                is_js_whitespace(c)
+                    || matches!(
+                        c,
+                        '/' | '"'
+                            | '\''
+                            | '`'
+                            | ';'
+                            | '&'
+                            | '|'
+                            | '('
+                            | ')'
+                            | '<'
+                            | '>'
+                            | '='
+                            | ':'
+                            | ','
+                            | '}'
+                    )
+            })
+        })
+    })
+}
+
+/// A `..` that can be a path's parent step: not part of `...` or of `a..b`.
+fn has_parent_step(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices("..").any(|(at, _)| {
+        let next = bytes.get(at + 2);
+        next == Some(&b'/')
+            || (at.checked_sub(1).and_then(|before| bytes.get(before)) != Some(&b'.')
+                && next != Some(&b'.')
+                && !is_ascii_word_byte(next))
     })
 }
 

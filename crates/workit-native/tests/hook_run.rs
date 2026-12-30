@@ -200,6 +200,29 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
 }
 
 #[test]
+fn given_agents_folders_in_a_custom_state_dir_when_hook_run_evaluates_then_only_the_rest_routes() {
+    let env = Env::new("agent-folders");
+    let state = env.state.display();
+    for (command, code) in [
+        (format!("cat {state}/worktrees/app/fix/a.ts"), 0),
+        (format!("ls {state}/scratch"), 0),
+        (format!("cat {state}/threads.db"), 4),
+        (format!("ls {state}/worktrees; cat {state}/threads.db"), 4),
+        (format!("cat {state}/worktrees/../threads.db"), 4),
+    ] {
+        let out = env.run(
+            &["--check-only", "--json"],
+            &claude_bash(&env.repo, &command),
+        );
+        assert_eq!(out.status.code(), Some(code), "{command}");
+        if code == 4 {
+            let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(body["reason"], "guarded_mention", "{command}");
+        }
+    }
+}
+
+#[test]
 fn given_custom_state_dir_or_bare_repo_named_workit_when_hook_run_evaluates_then_each_routes() {
     let env = Env::new("custom-guarded");
     let cd_state = format!("cd {} && echo x > verdicts/forged", env.state.display());

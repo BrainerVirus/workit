@@ -14,12 +14,14 @@ import {
 import { mayRunUserOnly } from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { antigravityAdapter } from "@/packages/workit-core/src/hooks/hosts/antigravity";
 import { isWriteTool } from "@/packages/workit-core/src/hooks/hosts/fields";
+import { namesGuarded, shellMayMatter } from "@/packages/workit-core/src/hooks/prefilter";
 import { namesYtrack } from "@/packages/workit-core/src/hooks/ytrack-word";
 
 const ROOT = path.resolve(import.meta.dir, "../../..");
 const FIXTURE = JSON.parse(
   readFileSync(path.join(ROOT, "test/fixtures/hook-prefilter.json"), "utf8"),
 ) as {
+  namesGuarded: Array<{ name: string; text: string; expected: boolean }>;
   namesYtrack: Array<{ name: string; text: string; expected: boolean }>;
   mayRunUserOnly: Array<{ name: string; text: string; expected: boolean }>;
   maybeHeavy: Array<{ name: string; command: string; patterns: string[]; expected: boolean }>;
@@ -31,6 +33,28 @@ const FIXTURE = JSON.parse(
     expected: boolean;
   }>;
 };
+
+test("Given the shared hook-prefilter fixture, When TypeScript evaluates namesGuarded, Then every case matches, for a state dir set by hand too", () => {
+  expect(FIXTURE.namesGuarded.length).toBeGreaterThan(0);
+  const env = { WORKIT_STATE_DIR: "/srv/agents", WORKIT_CONFIG_DIR: "/srv/config" };
+  for (const item of FIXTURE.namesGuarded) {
+    expect(namesGuarded(item.text, env), item.name).toBe(item.expected);
+    const moved = item.text.replaceAll("~/.local/state/workit", "/srv/agents");
+    expect(namesGuarded(moved, env), `${item.name}, moved`).toBe(item.expected);
+  }
+});
+
+test("Given a checkout with no task store, When a light command names an agent's worktree or a guarded path, Then only the guarded path goes to the runtime", () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), "wk-prefilter-shell-"));
+  try {
+    mkdirSync(path.join(cwd, ".git"));
+    expect(shellMayMatter("cat ~/.local/state/workit/worktrees/app/a.ts", cwd)).toBe(false);
+    for (const command of ["cat ~/.local/state/workit/threads.db", "git status", "npm test"])
+      expect(shellMayMatter(command, cwd), command).toBe(true);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 test("Given the shared hook-prefilter fixture, When TypeScript evaluates namesYtrack, Then every case matches", () => {
   expect(FIXTURE.namesYtrack.length).toBeGreaterThan(0);

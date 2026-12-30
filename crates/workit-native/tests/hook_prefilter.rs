@@ -7,7 +7,8 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
 use wk_core::hook::prefilter::{
-    CallKind, LATE_DENY_REASON, denied_unjudged, may_run_user_only, maybe_heavy_word, names_ytrack,
+    CallKind, LATE_DENY_REASON, denied_unjudged, may_run_user_only, maybe_heavy_word,
+    mentions_guarded_text, names_ytrack,
 };
 
 const FIXTURE: &str = include_str!("../../../test/fixtures/hook-prefilter.json");
@@ -39,6 +40,22 @@ fn run_prefilter(args: &[&str], stdin_bytes: &[u8]) -> Output {
 #[test]
 fn given_shared_fixture_when_rust_evaluates_all_predicates_then_every_case_matches() {
     let data = fixture();
+
+    let guarded_cases = data["namesGuarded"].as_array().unwrap();
+    assert!(!guarded_cases.is_empty());
+    for case in guarded_cases {
+        let name = case["name"].as_str().unwrap();
+        let text = case["text"].as_str().unwrap();
+        let expected = case["expected"].as_bool().unwrap();
+        assert_eq!(
+            mentions_guarded_text(text),
+            expected,
+            "namesGuarded: {name}"
+        );
+        // The hook reads the tool input as JSON, with its escapes.
+        let input = json!({ "command": text }).to_string();
+        assert_eq!(mentions_guarded_text(&input), expected, "as JSON: {name}");
+    }
 
     let ytrack_cases = data["namesYtrack"].as_array().unwrap();
     assert!(!ytrack_cases.is_empty());
