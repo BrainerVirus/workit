@@ -82,7 +82,7 @@ export const HOSTS = [
   { host: "codex_cli", adapter: codexAdapter, file: "codex" },
 ] as const;
 
-export type Shown = { screen?: string; model: string };
+type Shown = { screen?: string; model: string };
 export const types = (
   cwd: string,
   session = "s-a",
