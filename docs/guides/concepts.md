@@ -165,26 +165,16 @@ counting the model's output reserve (at most 8,000 of it).
 
 ### A long session
 
-A session that goes on for days reads its whole conversation again with every request. On OpenCode Workit finds a good
-moment to compact it: a PR of the session merged or a release came out and nothing runs, over 200,000 tokens; any end of a
-turn over 300,000; or a pause of four minutes. Never within three minutes after your last message, and only with a
-model whose window is 275,000 tokens or more.
+A session that goes on for days reads its whole conversation again with every request, so a smaller one gives quicker
+and cheaper answers. When it compacts is your host's own setting; Workit sets no size of its own:
 
-Workit does it by itself, because a smaller session gives quicker and cheaper answers. It keeps as much as OpenCode's own
-compaction, not more; nothing you see goes away. Short lines tell you when, how much, and how to change it. What you
-type meanwhile waits and is answered right after it; the short lines may then show late, with the message after your
-next one. What you type before it began goes first, and there is no break.
+- OpenCode: [`compaction.buffer`](https://opencode.ai/docs/compaction/) in `opencode.json`, the part of the window that is kept free (or a number of tokens). A larger one compacts earlier.
+- Claude Code: [`autoCompactWindow`](https://code.claude.com/docs/en/settings-reference.md#autocompactwindow), a number of tokens.
+- Codex: [`model_auto_compact_token_limit`](https://developers.openai.com/codex/config-reference), a number of tokens.
 
-- `workit breaks --set ask`: only one line says that it is a good moment, once per moment, and you type `/compact`.
-- `workit breaks --set off`: nothing. OpenCode still compacts a session that is full.
-- `workit breaks --set auto`: the default again. `--workspace` sets any of them for one workspace. What you set stays.
+Whoever starts the compaction, the host or you with `/compact`, Workit asks the summary for what must not get lost, and gives the agent back what runs, what is open and what you decided: [after a compaction](../specs/after-compaction.md).
 
-When a compaction fails, Workit tries once more after half an hour of work, then stops and tells you once; `workit breaks --set auto` lets it try again. It never starts more than one in
-ten minutes in a session, and it cannot see a draft you have not sent.
-
-When your subscription is nearly used up, a session can tidy up and go on with the next model that you named, by itself or with `/workit-next-model`. The whole conversation then goes to that model's provider: [`models.whenUsedUp`](configuration.md#usage-limit-fallback).
-
-The conversation above stays on your screen. The numbers and the limits: [smart-breaks.md](../specs/smart-breaks.md).
+When your subscription is nearly used up, an OpenCode session can compact and go on with the next model that you named, by itself or with `/workit-next-model`. The whole conversation then goes to that model's provider: [`models.whenUsedUp`](configuration.md#usage-limit-fallback).
 
 ## Catch up
 

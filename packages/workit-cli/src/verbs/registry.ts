@@ -41,8 +41,6 @@ export type VerbEntry = {
   examples?: readonly string[];
   /** One parser reads every subcommand's flags, so any flag its usage names is valid for all of them. */
   sharedParser?: boolean;
-  /** Everything after the first positional goes to another program untouched (`launch <host> …`). */
-  passthrough?: boolean;
   /** `flagAliases`, `flagHints` and `deferredFlags` for a verb without subcommands. */
   flagAliases?: Readonly<Record<string, string>>;
   flagHints?: Readonly<Record<string, string>>;
@@ -309,14 +307,6 @@ export const VERBS: readonly VerbEntry[] = [
     summary:
       "Upgrade the CLI and every host after one confirmation, then verify with doctor; --check compares installed and latest versions",
     load: () => import("./upgrade"),
-  },
-  {
-    name: "launch",
-    group: "setup",
-    passthrough: true,
-    usage: "workit launch <host> [--auto-upgrade] [-- <host args…>]",
-    summary: "Upgrade before host startup, then start the host",
-    load: () => import("./launch"),
   },
   {
     name: "doctor",
@@ -1479,15 +1469,6 @@ export const VERBS: readonly VerbEntry[] = [
     // Gone since #1510: the verb still says what to use (#1516).
     deferredFlags: ["expired"],
     load: () => import("./catch-up"),
-  },
-  {
-    name: "breaks",
-    group: "delivery",
-    usage: "workit breaks [--set ask|auto|off [--workspace]]",
-    summary:
-      "Whether a long OpenCode session tidies up by itself at a good moment: auto (default) compacts it, ask shows one line, off does nothing; --workspace sets it for this workspace alone",
-    examples: ["workit breaks", "workit breaks --set ask", "workit breaks --set off --workspace"],
-    load: () => import("./breaks"),
   },
   {
     name: "away",

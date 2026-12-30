@@ -17,6 +17,15 @@ export const REMOVED_NAMES: Readonly<Record<string, Removed>> = {
     instead:
       "nothing replaces it; open requests it kept stay until you delete them, and `workit doctor` says where they are",
   },
+  launch: {
+    since: "5.1",
+    instead: "`workit upgrade --hosts=<host>` upgrades it; then start the host itself",
+  },
+  breaks: {
+    since: "5.1",
+    instead:
+      "your host's own setting says when a long session compacts (OpenCode `compaction.buffer`, Claude Code `autoCompactWindow`, Codex `model_auto_compact_token_limit`)",
+  },
   "sessions ask": {
     since: "5.1",
     instead:

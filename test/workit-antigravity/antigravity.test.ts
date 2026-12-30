@@ -38,6 +38,7 @@ import {
 } from "../../packages/workit-cli/src/admin/antigravity-install";
 import { planHostInstall } from "../../packages/workit-cli/src/admin/host-install";
 import { applyUninstall, planUninstall } from "../../packages/workit-cli/src/admin/uninstall";
+import { onNode } from "../shared/node-runtime";
 
 const temps: string[] = [];
 const makeTemp = (prefix: string): string => {
@@ -500,23 +501,26 @@ describe("Antigravity & T3 Code adapter", () => {
     expect(providerOf("gemini-4-neon")).toBe("google");
   });
 
-  test("planHostInstall falls back to npx @workit-dev/antigravity when no local build is present", () => {
-    const home = makeTemp("workit-agy-npx-");
-    const env = {
-      ...process.env,
-      HOME: home,
-      GEMINI_HOME: path.join(home, ".gemini"),
-      T3_USERDATA_DIR: path.join(home, ".t3", "userdata"),
-      WORKIT_ANTIGRAVITY_DIR: "",
-    };
-    const steps = planHostInstall("antigravity", { home, cwd: home, env });
-    expect(steps.length).toBe(2);
-    const installStep = steps[1];
-    expect(installStep?.args).toContain("--package=@workit-dev/antigravity@latest");
-    expect(installStep?.args).toContain("workit-antigravity-install");
-    expect(installStep?.args).toContain("--target");
-    expect(installStep?.args).toContain(antigravityWorkitPluginDir(home, env));
-  });
+  test.skipIf(!onNode())(
+    "planHostInstall falls back to npx @workit-dev/antigravity when no local build is present",
+    () => {
+      const home = makeTemp("workit-agy-npx-");
+      const env = {
+        ...process.env,
+        HOME: home,
+        GEMINI_HOME: path.join(home, ".gemini"),
+        T3_USERDATA_DIR: path.join(home, ".t3", "userdata"),
+        WORKIT_ANTIGRAVITY_DIR: "",
+      };
+      const steps = planHostInstall("antigravity", { home, cwd: home, env });
+      expect(steps.length).toBe(2);
+      const installStep = steps[1];
+      expect(installStep?.args).toContain("--package=@workit-dev/antigravity@latest");
+      expect(installStep?.args).toContain("workit-antigravity-install");
+      expect(installStep?.args).toContain("--target");
+      expect(installStep?.args).toContain(antigravityWorkitPluginDir(home, env));
+    },
+  );
 
   test("dropPostToolStamps clears unclaimed stamps on Antigravity camelCase PostToolUse payloads", () => {
     const state = makeTemp("workit-agy-stamps-");

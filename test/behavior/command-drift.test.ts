@@ -73,7 +73,6 @@ export const refusal = (call: string): string | null => {
   if (
     entry.subcommands &&
     !entry.optionalSubcommand &&
-    !entry.passthrough &&
     sub !== undefined &&
     !PLACEHOLDER.test(sub) &&
     sub !== "help" &&

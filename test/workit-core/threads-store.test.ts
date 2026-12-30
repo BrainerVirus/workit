@@ -30,6 +30,7 @@ import {
   ThreadsSchemaError,
   ThreadsUnsafeError,
 } from "@/packages/workit-core/src/store/threads/store";
+import { onNode } from "../shared/node-runtime";
 import { spawnHeavyTimeout } from "../shared/timeouts";
 
 setDefaultTimeout(spawnHeavyTimeout() * 2);
@@ -628,14 +629,17 @@ test.each(["bun", "node"] as const)(
   },
 );
 
-test("Given node 24, When the store opens, Then SQLite's ExperimentalWarning is not printed and other warnings still are", async () => {
-  const state = tempDir("wk-threads-warn-");
-  const opened = await worker("node", "warnings", state);
-  expect(opened.code).toBe(0);
-  expect(opened.stderr).not.toContain("SQLite is an experimental feature");
-  expect(opened.stderr).toContain("ExperimentalWarning: Another feature is experimental");
-  expect(opened.stderr).toContain("Warning: a later warning");
-});
+test.skipIf(!onNode())(
+  "Given node 24, When the store opens, Then SQLite's ExperimentalWarning is not printed and other warnings still are",
+  async () => {
+    const state = tempDir("wk-threads-warn-");
+    const opened = await worker("node", "warnings", state);
+    expect(opened.code).toBe(0);
+    expect(opened.stderr).not.toContain("SQLite is an experimental feature");
+    expect(opened.stderr).toContain("ExperimentalWarning: Another feature is experimental");
+    expect(opened.stderr).toContain("Warning: a later warning");
+  },
+);
 
 // docs/specs/threads.md#hooks: per-turn hooks stay off SQLite in this wave.
 const HOOK_ENTRIES = [

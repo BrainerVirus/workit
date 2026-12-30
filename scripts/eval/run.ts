@@ -1438,9 +1438,12 @@ const writeSummary = (dir: string, offDisk: readonly OffDiskRefusal[] = []): voi
     cases: rows,
   });
   // Results are committed, so they must pass the repo's format check as written.
-  const oxfmt = path.join(REPO, "node_modules", ".bin", "oxfmt");
-  if (existsSync(oxfmt))
-    spawnSync(oxfmt, [dir], { cwd: REPO, stdio: "ignore", timeout: 60_000, killSignal: "SIGKILL" });
+  spawnSync(process.execPath, ["fmt", "--no-script", dir], {
+    cwd: REPO,
+    stdio: "ignore",
+    timeout: 60_000,
+    killSignal: "SIGKILL",
+  });
 };
 
 const RELOGIN: Record<Host, string> = {

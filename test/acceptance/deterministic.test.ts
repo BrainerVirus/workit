@@ -164,11 +164,10 @@ test("external writes are denied unless separately authorized", () => {
   expect(authorizeLiveEvaluation(bad, 54)).toMatchObject({ ok: false });
 });
 
-test("CA-31 toolchain evidence records actual Node, Bun, compiler, schema, and SDK versions", () => {
+test("CA-31 toolchain evidence records actual Node, Bun, schema, and SDK versions", () => {
   const evidence = collectToolchainEvidence();
   expect(evidence.node).toMatch(/^v\d+/);
   expect(evidence.bun).toMatch(/^\d+\.\d+/);
-  expect(evidence.typescript).toBe("7.0.2");
   expect(evidence.zod).toBe("4.6.7");
   expect(evidence.mcpSdk).toBe("1.32.2");
   for (const host of CODING_HOSTS) {

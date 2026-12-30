@@ -40,7 +40,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: never
-  NODE_CURRENT: "24.22.3"
   CARGO_DENY_VERSION: "0.22.3"
   CARGO_DENY_SHA256: "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
 
@@ -117,7 +116,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
 
       # Reads rust-toolchain.toml.
       - name: Install the pinned toolchain

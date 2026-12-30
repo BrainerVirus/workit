@@ -5,7 +5,6 @@ import { stripVTControlCharacters } from "node:util";
 import { hostCommandRefusal, writeFileSync } from "./admin/guarded-fs";
 import pkg from "../package.json" with { type: "json" };
 import { type HostId } from "./admin/detect-hosts";
-import { hostCommand, type HostInstallCommand } from "./admin/host-install";
 import { runDoctor } from "./admin/doctor";
 import {
   applyHostPermissions,
@@ -24,13 +23,7 @@ import { askConfirm, summary, table } from "./upgrade/report";
 import { retireHosts } from "./upgrade/retired-hosts";
 import { withScratch } from "./upgrade/scratch";
 import { retireYtrackSkillCopies } from "./upgrade/ytrack-skill";
-import {
-  HOSTS,
-  LAUNCH_HOSTS,
-  upgradePaths,
-  type HostOutcome,
-  type UpgradeDeps,
-} from "./upgrade/shared";
+import { HOSTS, upgradePaths, type HostOutcome, type UpgradeDeps } from "./upgrade/shared";
 
 export { applyUpgrade } from "./upgrade/apply";
 export { previewUpgrade } from "./upgrade/plan";
@@ -440,60 +433,3 @@ const spawnUpgrade =
     if (options.json && result.stdout) options.out.write(result.stdout);
     return result.status ?? 1;
   };
-
-export async function runLaunchCommand(argv: string[], deps: UpgradeDeps = {}): Promise<number> {
-  const [host, ...args] = argv;
-  if (!LAUNCH_HOSTS.includes(host as HostId)) {
-    (deps.out ?? process.stdout).write(
-      "Usage: workit launch <opencode|codex> [--auto-upgrade] [-- host arguments]\n",
-    );
-    return 2;
-  }
-  const auto = args[0] === "--auto-upgrade";
-  const rest = auto ? args.slice(1) : args;
-  const hostArgs = rest[0] === "--" ? rest.slice(1) : rest;
-  const { home, env } = upgradePaths(deps);
-  let launch: HostInstallCommand | undefined;
-  if (!deps.run) {
-    try {
-      launch = hostCommand(host, hostArgs, { home, env });
-    } catch (error) {
-      (deps.out ?? process.stderr).write(
-        `${error instanceof Error ? error.message : "Host executable unavailable"}\n`,
-      );
-      return 1;
-    }
-  }
-  if (auto) {
-    const plan = previewUpgrade([host as HostId], deps);
-    const reasons = [...plan.blocked, ...plan.failed.map((entry) => entry.reason)];
-    if (plan.ok) {
-      for (const skipped of plan.skipped)
-        (deps.out ?? process.stderr).write(
-          `${skipped.host}: ${skipped.reason}${skipped.fix ? ` (run: ${skipped.fix})` : ""}\n`,
-        );
-      const result = await applyUpgrade(plan, deps);
-      if (!result.ok) {
-        (deps.out ?? process.stdout).write(`${result.error}\n`);
-        return 1;
-      }
-    } else if (
-      plan.blocked.length === 0 &&
-      reasons.every((reason) => reason.includes("registry version unavailable"))
-    ) {
-      (deps.out ?? process.stderr).write(
-        `Upgrade unavailable: ${reasons.join("; ")}. Starting the unchanged host.\n`,
-      );
-    } else {
-      (deps.out ?? process.stderr).write(`Upgrade blocked: ${reasons.join("; ")}\n`);
-      return 1;
-    }
-  }
-  if (deps.run) return deps.run(host, hostArgs).status ?? 1;
-  return (
-    spawnSync(launch!.command, launch!.args, {
-      stdio: "inherit",
-      env,
-    }).status ?? 1
-  );
-}

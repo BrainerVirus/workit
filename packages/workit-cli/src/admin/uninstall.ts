@@ -943,12 +943,14 @@ const canonicalRemoveDirAllowed = (
     }
   }
   const expected = path.resolve(res.cursorPluginDir);
-  if (!(
-    actionPath === expected &&
-    path.basename(expected) === "workit" &&
-    path.basename(path.dirname(expected)) === "local" &&
-    path.basename(path.dirname(path.dirname(expected))) === "plugins"
-  )) {
+  if (
+    !(
+      actionPath === expected &&
+      path.basename(expected) === "workit" &&
+      path.basename(path.dirname(expected)) === "local" &&
+      path.basename(path.dirname(path.dirname(expected))) === "plugins"
+    )
+  ) {
     return false;
   }
   try {

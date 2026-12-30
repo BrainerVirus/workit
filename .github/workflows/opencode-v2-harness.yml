@@ -16,10 +16,6 @@ concurrency:
   group: opencode-v2-harness-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  BUN_VERSION: "1.5.0"
-  NODE_CURRENT: "24.22.3"
-
 jobs:
   harness:
     name: opencode v2 harness
@@ -37,11 +33,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
 
       - name: Install deps
         run: bun install --frozen-lockfile

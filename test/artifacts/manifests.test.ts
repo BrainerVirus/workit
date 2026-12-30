@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { SUPPORT_MATRIX } from "@/packages/workit-core/src/core/support-matrix";
 import { packWorkspacePackages, readTarballFile, REPO_ROOT } from "@/test/shared/helpers/packages";
@@ -104,22 +104,30 @@ test(
 );
 
 test(
-  "ci.yml pins the declared support matrix (Bun/Node/OpenCode, 3 OS, no Deno)",
+  "every workflow reads Bun and Node from the one place each version stands, and ci.yml pins the hosts",
   () => {
     const ci = read(".github/workflows/ci.yml");
-    expect(ci).toContain(`BUN_VERSION: "${SUPPORT_MATRIX.bun}"`);
-    expect(ci).toContain(`NODE_MINIMUM: "${SUPPORT_MATRIX.node.minimum}"`);
-    expect(ci).toContain(`NODE_CURRENT: "${SUPPORT_MATRIX.node.current}"`);
     expect(ci).toContain(`OPENCODE_MINIMUM: "${SUPPORT_MATRIX.opencode.minimum}"`);
     expect(ci).toContain(`OPENCODE_CURRENT: "${SUPPORT_MATRIX.opencode.current}"`);
-    expect(ci).toContain("bun-version: ${{ env.BUN_VERSION }}");
     for (const os of SUPPORT_MATRIX.os) {
       expect(ci).toContain(os);
     }
-    // Every OS leg installs the declared current Node through the env pin.
-    const nodeVersions = [...ci.matchAll(/node-version:\s*(.+)/g)].map((m) => m[1]?.trim());
-    expect(nodeVersions.length).toBeGreaterThanOrEqual(3);
-    expect(new Set(nodeVersions)).toEqual(new Set(["${{ env.NODE_CURRENT }}"]));
+    expect(json<{ packageManager: string }>("package.json").packageManager).toBe(
+      `bun@${SUPPORT_MATRIX.bun}`,
+    );
+    expect(read(".node-version").trim()).toBe(SUPPORT_MATRIX.node.current);
+    for (const name of readdirSync(path.join(REPO_ROOT, ".github/workflows"))) {
+      const workflow = read(`.github/workflows/${name}`);
+      const inputs = (action: string) =>
+        workflow
+          .split(`uses: ${action}@`)
+          .slice(1)
+          .map((step) => /\b(?:bun|node)-version(?:-file)?: .+/.exec(step)?.[0]);
+      for (const input of inputs("oven-sh/setup-bun"))
+        expect(input, name).toBe("bun-version-file: package.json");
+      for (const input of inputs("actions/setup-node"))
+        expect(input, name).toBe("node-version-file: .node-version");
+    }
     expect(ci).not.toMatch(/[Dd]eno/);
   },
   { timeout: 60_000 },
