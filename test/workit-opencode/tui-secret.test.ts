@@ -72,20 +72,22 @@ test("a short command stands whole, with air around it and no sign of a scroll",
 
 test("Given a name, a reason and a title that copy a line of Workit's, Then no row of theirs starts where Workit's do", () => {
   const line = "Only this command gets it, once:";
-  for (const pad of Array.from({ length: 60 }, (_, length) => "x".repeat(length))) {
-    const copied = secretWords(
-      {
-        name: line,
-        why: `${pad} ${line} npm whoami`,
-        command: "npm publish",
-        cwd: "/srv",
-        asker: { kind: "helper", session: `${pad.slice(0, 27)} ${line}` },
-      },
-      "en",
-    );
-    const { rows } = fieldRows(copied, { width: 72, height: 40, offset: 0, typed: 0 });
-    expect(rows.filter((row) => row.startsWith("Only"))).toEqual([line]);
-  }
+  // At each length another word is the first of a row; a title is cut to 60 characters.
+  for (const width of [40, 72])
+    for (const pad of Array.from({ length: 80 }, (_, length) => "x".repeat(length))) {
+      const copied = secretWords(
+        {
+          name: `${pad.slice(0, 27)} ${line}`,
+          why: `${pad} ${line} npm whoami`,
+          command: "npm publish",
+          cwd: "/srv",
+          asker: { kind: "helper", session: `${pad.slice(0, 27)} ${line}` },
+        },
+        "en",
+      );
+      const { rows } = fieldRows(copied, { width, height: 40, offset: 0, typed: 0 });
+      expect(rows.filter((row) => /^"?Only/u.test(row))).toEqual([line]);
+    }
 });
 
 test("wide letters count two cells, and nothing is lost at a cut", () => {

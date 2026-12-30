@@ -39,7 +39,7 @@ In English, Spanish or Portuguese, by `locale`.
 
 | Where | Field |
 | --- | --- |
-| Terminal | One line in the app's slot above the message box (on the home screen at the bottom), then a dialog of the plugin's terminal part, which draws dots and takes every key and paste. OpenCode 2.7.0 binds nothing to Ctrl+Y. The app's own prompt dialog has no hidden mode |
+| Terminal | One line in the app's slot above the message box (on the home screen at the bottom), then a dialog of the plugin's terminal part, which draws dots and takes every key and paste. OpenCode 2.7.0 binds nothing to Ctrl+Y. The app's raw mode turns the terminal's own keys off (`isig` and `iexten`, seen on Linux), so on macOS Ctrl+Y should not suspend it; **not tried on macOS**. The app's own prompt dialog has no hidden mode |
 | Desktop | One dialog of a window part (`gui-secret/`), which has no panel, tab, button or words of its own. The person enables it once under **Settings > Extensions > Plugins**, and the app asks again when a file of it changes, so a test pins its hash. **Not tried in the real app** |
 | No window, or the part is not enabled | None: the agent gets one line that says where to enable it, and never to ask in the chat |
 
