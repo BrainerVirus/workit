@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-29
+
 ### Added
 
 - `workit review plan [--branch <b|HEAD> | --pr <n>]`, per-branch review round cap (refusing a 3rd passing verdict with `rounds_exhausted` until a decider ruling while still accepting `failed` and `blocked`), red-CI verdict refusal (`ci_red`) surfaced in `workit pr status` and judge spawn gates, verdict `tier`/`model`/`round`/`--escalate` metadata with `workit stats` failures by tier, judge tier resolution (`none|light|standard|hard`) with tiered `models.roles.reviewer`/`verifier` config compatibility, UI component and custom React `use*` hook path risk refinement, implementer tier floor on risk-path slices, and delta recheck scope (`recheckDelta`) naming only changed files, direct callers and earlier findings (#1261)
@@ -2667,7 +2669,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.4.1...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.0...HEAD
+[5.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.4.1...workit-dev-v5.0.0
 [4.4.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.1...workit-dev-v4.4.0
 [4.3.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.0...workit-dev-v4.3.1
 [4.3.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.2.0...workit-dev-v4.3.0
