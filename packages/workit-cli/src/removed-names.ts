@@ -42,12 +42,6 @@ export const REMOVED_FILES: Readonly<Record<string, string>> = {
   ".workit/machines.json": "machine",
 };
 
-/** Keys a config.json or workspaces.json may still hold for a removed name: ignored the same way. */
-export const REMOVED_SETTINGS: Readonly<Record<string, string>> = {
-  requests: "requests",
-  requestsModels: "requests",
-};
-
 /** The one line for a removed name, or null. */
 export const removedLine = (name: string): string | null => {
   if (!Object.hasOwn(REMOVED_NAMES, name)) return null;

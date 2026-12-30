@@ -156,6 +156,14 @@
         }
       },
       "additionalProperties": false
+    },
+    "requests": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
+    },
+    "requestsModels": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
     }
   },
   "additionalProperties": false

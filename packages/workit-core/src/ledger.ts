@@ -270,6 +270,9 @@ export type VerdictRow = RowCommon & {
   /** Review judge tier (`none|light|standard|hard`), model, round and escalation flag (#1261). */
   tier?: JudgeTier;
   model?: string;
+  /** The judge's effort and role, where its host says them (#1515). */
+  effort?: string;
+  role?: string;
   round?: number;
   escalate?: boolean;
 };
@@ -3053,6 +3056,8 @@ export function recordVerdict(
     /** Review judge tier (`none|light|standard|hard`), model, round and escalation flag (#1261). */
     tier?: string;
     model?: string;
+    effort?: string;
+    role?: string;
     round?: number;
     escalate?: boolean;
     /** Live forge CI state on the head (`"passing"` overrides an older failing `pr.status` row). */
@@ -3265,6 +3270,8 @@ export function recordVerdict(
       ...(captures.length ? { captures } : {}),
       ...(input.tier ? { tier: input.tier as JudgeTier } : {}),
       ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+      ...(input.effort ? { effort: input.effort } : {}),
+      ...(input.role ? { role: input.role } : {}),
       ...(round !== undefined ? { round } : {}),
       ...(input.escalate === true ? { escalate: true } : {}),
       ...untrackedField(context.cwd),

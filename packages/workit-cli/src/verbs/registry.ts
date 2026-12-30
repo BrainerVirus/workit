@@ -606,7 +606,7 @@ export const VERBS: readonly VerbEntry[] = [
     name: "models",
     group: "delivery",
     summary:
-      "The model and effort each role (decider, implementer tiers, verifier, reviewer, explore, babysit) runs on for a host, from models.roles, fanout.tierModels and the built-in defaults",
+      "The model and effort each role (decider, implementer tiers, verifier, reviewer, explore, babysit) runs on for a host, from models.roles and the built-in defaults",
     subcommands: [
       {
         name: "show",
@@ -1207,7 +1207,7 @@ export const VERBS: readonly VerbEntry[] = [
         flagHints: {
           repo: "a verdict is recorded in the checkout you run it from: pass --cwd <dir> (workit ledger --cwd <dir> verdict …)",
         },
-        usage: `workit ledger verdict <result> --how "<method/evidence>" --head <sha> [--kind unit|live|perf|review] [--base <ref>] [--surface ui|cli|api] [--evidence <ref>]… [--capture <file>]… [--tier none|light|standard|hard] [--model <m>] [--escalate] [--self] [--set <name>] ${LEDGER_ACTOR} | ledger verdict [<branch>]`,
+        usage: `workit ledger verdict <result> --how "<method/evidence>" --head <sha> [--kind unit|live|perf|review] [--base <ref>] [--surface ui|cli|api] [--evidence <ref>]… [--capture <file>]… [--tier none|light|standard|hard] [--escalate] [--self] [--set <name>] ${LEDGER_ACTOR} | ledger verdict [<branch>]`,
         summary:
           "Record a verdict on the branch head, which --head names by id as the commit you judged (refused head_moved when the branch moved since, ci_red while CI is failing, and rounds_exhausted after 2 failed verdicts without a newer decider ruling; optional --head for failed, blocked and --self; result: verified, tests-verified, type-check-only, blocked, failed; --escalate goes with blocked to step the next review tier up), or show the current verdicts; an independent live verified verdict needs a --capture (log, screenshot, HTTP transcript) or --evidence <a passing check run on the head>; --set also shares it with every PR on this machine whose diff is the same",
       },

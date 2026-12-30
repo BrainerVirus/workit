@@ -6,7 +6,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
-// #274: `fanout.tierModels` in the workspace config names the model for a
+// #274: `models.roles.implementer` in the workspace config names the model for a
 // slice's TIER, per host where model names differ. `workit fanout brief` and
 // `workit fanout status` name it; an unknown tier or host keeps the skill's
 // TIER guidance (no model line).
@@ -70,8 +70,8 @@ const setup = async (tierModels: unknown) => {
     path.join(configHome.configDir, "workspaces.json"),
     JSON.stringify({
       workspaces: [
-        { name: "outer", glob: `${root}/**`, fanout: { tierModels: { hard: "opus" } } },
-        { name: "app", glob: `${cwd}/**`, fanout: { tierModels } },
+        { name: "outer", glob: `${root}/**`, models: { roles: { implementer: { hard: "opus" } } } },
+        { name: "app", glob: `${cwd}/**`, models: { roles: { implementer: tierModels } } },
       ],
     }),
   );
@@ -112,7 +112,7 @@ test("G tierModels with a model for every host and one per host, W the lead rend
   expect(mundane.code, mundane.stderr + mundane.stdout).toBe(0);
   expect(mundane.json().data.model).toBe("sonnet");
   expect(mundane.json().data.text).toContain(
-    "TIER: mundane\n  model: sonnet  (fanout.tierModels in workspace app)\n",
+    "TIER: mundane\n  model: sonnet  (models.roles in workspace app)\n",
   );
 
   const claude = await run(cwd, ["fanout", "brief", "api", "--json"], "claude_code");
@@ -128,7 +128,7 @@ test("G tierModels with a model for every host and one per host, W the lead rend
 
   const hard = await run(cwd, ["fanout", "brief", "core", "--json"], "opencode");
   expect(hard.json().data.model).toBe("opus");
-  expect(hard.json().data.text).toContain("(fanout.tierModels in workspace outer)");
+  expect(hard.json().data.text).toContain("(models.roles in workspace outer)");
 });
 
 test("G tierModels without an entry for the host or tier, W the lead renders a brief, T no model line: the TIER guidance applies", async () => {
@@ -197,12 +197,12 @@ test("G tierModels with unknown tiers, unknown hosts and non-string values, W gr
   const shown = await run(cwd, ["grant", "show", "--json"], "claude_code");
   expect(shown.code, shown.stderr + shown.stdout).toBe(0);
   expect(shown.json().data.tierModelIssues).toEqual([
-    "workspace app fanout.tierModels.mundane: not a model name or a per-host object; ignored",
-    "workspace app fanout.tierModels.huge: unknown tier; ignored",
-    "workspace app fanout.tierModels.standard.vscode: unknown host; ignored",
+    "workspace app models.roles.implementer.mundane: not a model name or a per-host object; ignored",
+    "workspace app models.roles.implementer.huge: unknown tier; ignored",
+    "workspace app models.roles.implementer.standard.vscode: unknown host; ignored",
   ]);
   const human = await run(cwd, ["grant", "show"], "claude_code");
   expect(human.stdout).toContain(
-    "note: workspace app fanout.tierModels.huge: unknown tier; ignored",
+    "note: workspace app models.roles.implementer.huge: unknown tier; ignored",
   );
 });

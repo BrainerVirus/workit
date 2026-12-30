@@ -127,12 +127,7 @@ test("Given a config.json with settings of a removed part, When doctor runs outs
   expect(checks.find(({ id }) => id === "removed_settings")).toEqual({
     id: "removed_settings",
     status: "info",
-    detail: ["requests", "requestsModels"]
-      .map(
-        (key) =>
-          `"${key}" in ${file} is ignored since 5.1 (workit requests is gone); you can delete it`,
-      )
-      .join("; "),
+    detail: `requests, requestsModels in ${file}: No longer read, ignored: the verb \`requests\` is gone since 5.1; you can delete it`,
   });
   expect(checks.find(({ id }) => id === "config_schema")?.status).toBe("pass");
   expect(readConfigFromDir(configDir)).toMatchObject({ locale: "es", catchUp: "off" });
@@ -160,12 +155,7 @@ test("Given `requests` in workspaces.json, at its top or in a workspace, When do
   expect(removed).toEqual({
     id: "removed_settings",
     status: "info",
-    detail: ["requests", "workspaces[0].requests"]
-      .map(
-        (at) =>
-          `"${at}" in ${file} is ignored since 5.1 (workit requests is gone); you can delete it`,
-      )
-      .join("; "),
+    detail: `requests, workspaces[0].requests in ${file}: No longer read, ignored: the verb \`requests\` is gone since 5.1; you can delete it`,
   });
   expect(schema?.status).toBe("pass");
   const typo = rows({ reqests: "silent" }).schema;

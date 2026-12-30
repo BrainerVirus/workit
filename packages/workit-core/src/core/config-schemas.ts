@@ -69,6 +69,54 @@ export const withSchemaRef = <T extends Record<string, unknown>>(
 
 type JsonSchema = Record<string, unknown>;
 
+const NO_REQUESTS = "the verb `requests` is gone since 5.1";
+
+/** Settings that nothing reads any more, by the end of their path, and why. */
+const REMOVED_SETTINGS: Partial<Record<ConfigSchemaFile, Record<string, string>>> = {
+  "workspaces.json": {
+    requests: NO_REQUESTS,
+    "models.enforce": "a model named on a spawn always wins",
+    "models.allowLeadOverride": "a model named on a spawn always wins",
+    "fanout.tierModels": "models.roles.implementer.<tier> names a tier's model",
+  },
+  "config.json": {
+    requests: NO_REQUESTS,
+    requestsModels: NO_REQUESTS,
+  },
+};
+
+/** The removed setting that writing `value` at `keyPath` of `file` would set, or null. */
+export const removedSetting = (
+  file: ConfigSchemaFile,
+  keyPath: readonly string[],
+  value: unknown,
+): { key: string; why: string } | null => {
+  for (const [key, why] of Object.entries(REMOVED_SETTINGS[file] ?? {})) {
+    const parts = key.split(".");
+    if (!keyPath.slice(0, parts.length).every((part, at) => part === parts[at])) continue;
+    let inner = value;
+    for (const part of parts.slice(keyPath.length))
+      inner =
+        inner && typeof inner === "object" && Object.hasOwn(inner, part)
+          ? (inner as Record<string, unknown>)[part]
+          : null;
+    if (inner !== null) return { key, why };
+  }
+  return null;
+};
+
+/** The removed settings of `file` directly under `parent`, for an editor to strike through. */
+const removedUnder = (file: ConfigSchemaFile, parent: string): Record<string, JsonSchema> =>
+  Object.fromEntries(
+    Object.entries(REMOVED_SETTINGS[file] ?? {}).flatMap(([key, why]) => {
+      const parts = key.split(".");
+      const name = parts.pop() ?? key;
+      return parts.join(".") === parent
+        ? [[name, { deprecated: true, description: `No longer read, ignored: ${why}.` }]]
+        : [];
+    }),
+  );
+
 const string = (description?: string): JsonSchema => ({
   type: "string",
   ...(description ? { description } : {}),
@@ -109,7 +157,7 @@ const DEFINITIONS: Record<string, JsonSchema> = {
       closed(
         {
           model: string("The model name."),
-          effort: string("The reasoning effort."),
+          effort: string("The reasoning effort; on OpenCode the model's variant."),
         },
         ["model"],
       ),
@@ -136,14 +184,14 @@ const DEFINITIONS: Record<string, JsonSchema> = {
       },
     ],
   },
-  tierModel: { anyOf: [nonBlankString, perHost(nonBlankString)] },
 };
 
 // The workspaces schemas with their editor descriptions (core/workspace-descriptions.ts).
 const workspacesFileSchema = describedWorkspacesFileSchema();
-const entry = workspacesFileSchema.shape.workspaces._zod.def.innerType._zod.def.element.shape;
+const entryObject = workspacesFileSchema.shape.workspaces._zod.def.innerType._zod.def.element;
+const entry = entryObject.shape;
 
-/** `models`: the roles (from `modelRoles`), the lead's own model and the override switch. */
+/** `models`: the roles (from `modelRoles`), the lead's own model and what a usage limit does. */
 const ROLES_EDITOR = closed(
   Object.fromEntries(
     MODEL_ROLES.map((role) => [
@@ -168,16 +216,6 @@ const MODELS_EDITOR = closed({
     description:
       "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset. The whole conversation then goes to that model's provider, and a model that is paid per use costs money: name only those you want for both. off does nothing, and on every host Workit's notes, `workit models show` and `workit doctor` then advise no other model.",
   },
-  enforce: {
-    enum: ["advise", "strict"],
-    description:
-      "advise (default): a role's model lives in each host's agent definition, a model named on a spawn wins and no spawn is denied over its model; strict: a configured role model beats a named one (unless allowLeadOverride) and Claude Code's auto mode denies a spawn that lacks it.",
-  },
-  allowLeadOverride: {
-    type: "boolean",
-    description:
-      "Under enforce strict, true lets a model the lead names on a spawn win over the configured role model (default false).",
-  },
   limitWindow: {
     anyOf: [
       { type: "string", pattern: String.raw`^\s*(\d+(\.\d+)?\s*[dhms]\s*)+$` },
@@ -186,6 +224,7 @@ const MODELS_EDITOR = closed({
     description:
       "How long a provider stays exhausted after a usage limit that names no reset time: a duration (5h, 1d 12h) or hours (default 5h).",
   },
+  ...removedUnder("workspaces.json", "models"),
 });
 
 /** Editor-only definitions for the leniently read fields, keyed by their zod def. */
@@ -264,7 +303,6 @@ const EDITOR_DEFINITIONS = new Map<unknown, JsonSchema>([
   [entry.issues._zod.def.innerType.shape.relation, enumOf(["closes", "refs"])],
   [entry.issues._zod.def.innerType.shape.repo, string("owner/name")],
   [entry.issues._zod.def.innerType.shape.host, nonBlankString],
-  [entry.fanout._zod.def.innerType.shape.tierModels, perTier(ref("tierModel"))],
   [entry.fanout._zod.def.innerType.shape.deps, enumOf(FANOUT_DEPS_MODES)],
   [
     entry.fanout._zod.def.innerType.shape.installTimeout,
@@ -570,6 +608,10 @@ export const configJsonSchema = (file: ConfigSchemaFile): JsonSchema => {
       if (def === nonBlank._zod.def) Object.assign(jsonSchema, { pattern: String.raw`\S` });
       if (def.type === "object" && !open && !OPEN_OBJECTS.has(def))
         jsonSchema.additionalProperties = false;
+      if (def === entryObject._zod.def)
+        Object.assign(jsonSchema.properties ?? {}, removedUnder("workspaces.json", ""));
+      if (def === entry.fanout._zod.def.innerType._zod.def)
+        Object.assign(jsonSchema.properties ?? {}, removedUnder("workspaces.json", "fanout"));
     },
   }) as JsonSchema;
   const { $schema, definitions, ...body } = generated;
@@ -592,6 +634,7 @@ export const configJsonSchema = (file: ConfigSchemaFile): JsonSchema => {
     properties: {
       $schema: string("The JSON Schema this file follows; Workit writes it and keeps your value."),
       ...(body.properties as Record<string, JsonSchema>),
+      ...removedUnder(file, ""),
     },
     ...(Object.keys(all).length ? { definitions: all } : {}),
   };
@@ -627,7 +670,8 @@ const printJson = (value: unknown, indent: string, prefix: number): string => {
 export const renderConfigSchema = (file: ConfigSchemaFile): string =>
   `${printJson(configJsonSchema(file), "", 0)}\n`;
 
-export type SchemaIssue = { path: string; message: string };
+/** `ignored`: a removed setting, harmless where it stands. */
+export type SchemaIssue = { path: string; message: string; ignored?: true };
 
 /** The JSON Schema keywords validateConfigSchema understands; annotations are ignored. */
 export const SCHEMA_KEYWORDS = new Set([
@@ -637,6 +681,7 @@ export const SCHEMA_KEYWORDS = new Set([
   "definitions",
   "title",
   "description",
+  "deprecated",
   "default",
   "type",
   "enum",
@@ -715,6 +760,10 @@ const check = (
   const issue = (message: string): void => {
     out.push({ path: at || "(root)", message });
   };
+  if (schema.deprecated === true) {
+    out.push({ path: at, message: String(schema.description), ignored: true });
+    return;
+  }
   const branches = (schema.anyOf ?? schema.oneOf) as JsonSchema[] | undefined;
   if (branches) {
     const results = branches.map((branch) => {

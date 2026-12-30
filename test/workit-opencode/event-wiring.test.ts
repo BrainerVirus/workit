@@ -54,7 +54,7 @@ type Facts = {
   parentID?: string;
   directory?: string;
   agent?: string;
-  model?: typeof SONNET;
+  model?: typeof SONNET & { variant?: string };
   title?: string;
   time?: { created: number; busy?: number; idle?: number };
   /** What it was launched with, where that is not PROMPT. */
@@ -735,4 +735,52 @@ test("Given a repository Workit does not manage, When OpenCode runs in it with t
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("Given a helper that starts in a worktree, When the host names its agent, model and variant, Then its row holds role, tier, model and effort; what is not named is left out", async () => {
+  const { root } = standingRepo();
+  const tree = path.join(root, "tree");
+  const made = spawnSync("git", ["worktree", "add", "-q", "-b", "fix/model", tree], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  expect(made.status, made.stderr).toBe(0);
+  writeFileSync(path.join(root, ".git", "worktrees", "tree", FANOUT_TOKEN_FILE), "t");
+  const inTree = (tier: string) => `${tier}WORKTREE: ${tree}\nGo.`;
+  const time = { created: 1, busy: Date.now() };
+  const plugin = await boot(root, {
+    ses_a: {
+      parentID: LEAD,
+      agent: "workit-implementer",
+      model: { providerID: "claude-agent", id: "opus", variant: "medium" },
+      prompt: inTree("TIER: hard\n"),
+      time,
+    },
+    ses_b: {
+      parentID: LEAD,
+      agent: "workit-implementer",
+      model: { providerID: "local", id: "plain", variant: "default" },
+      prompt: inTree(""),
+      time,
+    },
+  });
+  const row = (helper: string) => {
+    const read = readLedger(root);
+    if (!read.ok) throw new Error(read.error);
+    return read.value.rows.find((one) => one.type === "helper.started" && one.helper === helper);
+  };
+  for (const id of ["ses_a", "ses_b"]) {
+    await plugin.emit("session.execution.started", { sessionID: id });
+    await until("its start is recorded", () => row(id) !== undefined);
+  }
+  expect(row("ses_a")).toMatchObject({
+    role: "implementer",
+    tier: "hard",
+    model: "claude-agent/opus",
+    effort: "medium",
+  });
+  expect(row("ses_b")).toMatchObject({ role: "implementer", model: "local/plain" });
+  expect(row("ses_b")).not.toHaveProperty("tier");
+  expect(row("ses_b")).not.toHaveProperty("effort");
 });

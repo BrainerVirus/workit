@@ -472,7 +472,7 @@ const roleModelsConfigured = () => {
   } catch (error) {
     return error?.code !== "ENOENT";
   }
-  return /"(?:roles|tierModels)"\s*:/u.test(text);
+  return /"roles"\s*:/u.test(text);
 };
 const REPO_CHECKS = ".workit/checks.json";
 const LEGACY_REPO_CHECKS = "workit.checks.json";

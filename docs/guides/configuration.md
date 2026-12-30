@@ -700,7 +700,7 @@ plus an optional `default`; `codex_cli` and `codex_desktop` win over
 `codex` for that app) whose values are a model name or `{ "model": "...", "effort": "..." }`.
 A bare model name or `{ model, effort }` applies to every host. Effort values
 are the host's own (Claude Code: `low`, `medium`, `high`, `xhigh`, `max`;
-Codex `model_reasoning_effort`).
+Codex `model_reasoning_effort`; OpenCode: a variant of the model).
 
 ```json
 {
@@ -734,23 +734,18 @@ Code's own model. The other hosts have no built-in defaults: a role with no
 entry runs on the host's own model. `workit models show [--role r] [--tier t]
 [--host h] [--json]` prints what each role resolves to, where it came from
 (default host: the lead's, else `claude_code`), how it reaches a spawn per
-host (`agent file`, `spawn fill` or `advisory`) and the `models.enforce`
-mode. `workit doctor` and `workit grant show` report an unknown role, tier or
+host (`agent file`, `spawn fill` or `advisory`). `workit doctor` and `workit grant show` report an unknown role, tier or
 host key, or a value that is not a model or effort name; those entries are
 skipped.
 
-**The lead's model, a named model and `models.enforce`.** `models.lead` (same
-shape as a role) names the model the lead session should run on per host. No
-host lets Workit set a session's own model, so it is advisory: `workit models
-show` lists it for you to pick with the host's model switch. A model the lead
-(or the user) names on a spawn always wins, and no spawn is denied over its
-model or effort: `models.enforce` is `"advise"` by default. Set it to
-`"strict"` to hold every spawn to a configured role model: a named model then
-loses to it unless `"allowLeadOverride": true`, and Claude Code's auto mode
-denies a spawn that lacks it, with the exact Agent args to retry.
+**The lead's model and a named model.** `models.lead` (same shape as a role)
+names the model the lead session should run on per host. No host lets Workit
+set a session's own model, so it is advisory: `workit models show` lists it for
+you to pick with the host's model switch. A model the lead (or the user) names
+on a spawn always wins, and no spawn is denied over its model or effort.
 
 ```json
-{ "models": { "lead": { "claude_code": "opus" }, "enforce": "advise", "roles": { "default": { "claude_code": "sonnet" } } } }
+{ "models": { "lead": { "claude_code": "opus" }, "roles": { "default": { "claude_code": "sonnet" } } } }
 ```
 
 **How each host applies it.**
@@ -778,18 +773,28 @@ denies a spawn that lacks it, with the exact Agent args to retry.
   changes. The judges and the decider cannot edit. A `subagent` call that
   names a model keeps it; one that names none gets an implementer tier's,
   `general`'s or explore's role model, or a usage-limit fallback. A continued
-  child keeps its model. Effort is not set.
+  child keeps its model. An `effort` is the model's variant of that name:
+  `{ "model": "openai/gpt-5.5", "effort": "high" }` is `openai/gpt-5.5#high`,
+  and a `#variant` in the model name wins over it. Where the host lists the
+  model without that variant, the spawn runs without it and the lead gets one
+  line that names the variants there are.
 - Codex: when the plugin copies its `workit-*` agents (implementer, verifier,
   reviewer, decider, babysitter) into `$CODEX_HOME/agents/`, a configured
   role's file gets `model` and `model_reasoning_effort`. A value in the file
   overrides what a spawn passes, so the implementer file gets one only when
   all three tiers resolve to the same model. Restart Codex after a change.
 
-**Migrating `fanout.tierModels`.** It keeps working: it is read as
-`models.roles.implementer.<tier>` (a model name per tier and host, no
-effort). Within one workspace `models.roles` wins when both name a tier.
-Move a tier by renaming `fanout.tierModels.hard` to
-`models.roles.implementer.hard`.
+**What ran.** `workit ledger verdict` writes the role, tier, model and effort
+of the judge on its row, and the row of a helper's start in a worktree holds its
+own, as the host keeps them (OpenCode, Claude Code; for a verdict Codex too).
+What the host does not say stays unknown: nothing is taken from the
+configuration. `workit stats` counts from these rows how many first reviews
+passed by role, model and effort. `workit doctor` says once, as a fact, when the
+implementer and its judges all run on the lead's model.
+
+**An older file.** A file with a model setting that Workit no longer reads loads
+as before: the setting is ignored, and `workit doctor` names it in one line with
+what to use instead. A tier's model goes in `models.roles.implementer.<tier>`.
 
 `workit fanout brief` adds the `model:` line under `TIER:` (and `effort:`),
 plus the `SPAWN:` lines for a Claude Code lead. Its VERIFY section also gets a

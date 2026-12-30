@@ -73,6 +73,17 @@ test("G models.roles.verifier.opencode = opencode/deepseek-v4.1-flash, W the plu
   expect(built.agents.get("workit-implementer")!.model).toBeUndefined();
 });
 
+test("G a role as { model, effort } in the config file, W the plugin registers its agents, T the agent runs on that variant", () => {
+  config({ roles: { reviewer: { opencode: { model: "openai/big", effort: "high" } } } });
+  const built = editor();
+  registerRoleAgents(root, built);
+  expect(built.agents.get("workit-reviewer")!.model).toEqual({
+    providerID: "openai",
+    id: "big",
+    variant: "high",
+  });
+});
+
 test("G the canonical agents, W they register, T each carries its description and body in OpenCode terms; judges and the decider deny edits after any inherited allow", () => {
   const built = editor();
   registerRoleAgents(root, built);

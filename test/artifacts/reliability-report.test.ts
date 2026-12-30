@@ -72,13 +72,14 @@ test(
     // legacy_scope passes (no pre-1.0.0 install); grant_seal passes (no
     // workspace entries: nothing to seal, #819); stray_workit passes (no
     // .workit state outside a repo, #892);
-    // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254).
+    // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254);
+    // helper_models is info (OpenCode's config is there and no role has a model, #1515).
     expect(report.doctor).toEqual({
       ok: false,
-      passed: 46,
+      passed: 47,
       warned: 1,
       failed: 1,
-      total: 48,
+      total: 49,
       fixes: 1,
     });
     expect(report.logs).toEqual({ files: 0, events: 0 });
@@ -122,13 +123,14 @@ test(
       // legacy_scope passes (no pre-1.0.0 install); grant_seal passes (no
       // workspace entries: nothing to seal, #819); stray_workit passes (no
       // .workit state outside a repo, #892);
-      // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254).
+      // native_runtime is info (no workit-native installed and opt-in off, #1253/#1254);
+      // helper_models is info (OpenCode's config is there and no role has a model, #1515).
       expect(report.doctor).toEqual({
         ok: false,
-        passed: 46,
+        passed: 47,
         warned: 1,
         failed: 1,
-        total: 48,
+        total: 49,
         fixes: 1,
       });
     } finally {
