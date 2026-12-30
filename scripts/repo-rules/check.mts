@@ -14,14 +14,13 @@ import { RULE as DRAFT_IN_FULL, scanDraftSteps } from "./draft-steps.mts";
 import { RULE as PRIVATE_NAMES, scanPrivateNames } from "./private-names.mts";
 import { scanChangelogPlaces, scanReleasedChangelog } from "./released-changelog.mts";
 
-/** The oxlint rules plus the text scans oxlint cannot run on Markdown or JSON. */
+/** The lint rules plus the text scans `bun lint` cannot run on Markdown or JSON. */
 const known = (rule: string): boolean =>
   RULES[rule] !== undefined || rule === PRIVATE_NAMES || rule === DRAFT_IN_FULL;
 
 const HERE = import.meta.dir;
 const REPO = path.resolve(HERE, "../..");
 const CONFIG = path.join(HERE, "oxlintrc.json");
-const OXLINT = path.join(REPO, "node_modules/oxlint/bin/oxlint");
 const BASELINE = "scripts/repo-rules/baseline.json";
 const WRITE = "bun run lint:rules --write";
 
@@ -48,14 +47,18 @@ type Diagnostic = {
 };
 
 function lint(root: string): Hit[] {
-  const result = spawnSync("node", [OXLINT, "-c", CONFIG, "--format", "json"], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 300_000,
-    killSignal: "SIGKILL",
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const result = spawnSync(
+    process.execPath,
+    ["lint", "--no-script", "-c", CONFIG, "--format", "json"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 300_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let parsed: { diagnostics?: Diagnostic[] } | null = null;
   try {
     parsed = JSON.parse(result.stdout ?? "") as { diagnostics?: Diagnostic[] };
@@ -65,7 +68,7 @@ function lint(root: string): Hit[] {
   if (parsed === null || (result.status !== 0 && result.status !== 1)) {
     const reason =
       result.error?.message ?? (result.stderr || result.stdout || `exit ${result.status}`);
-    throw new Error(`oxlint did not run the repo rules: ${reason.trim()}`);
+    throw new Error(`bun lint did not run the repo rules: ${reason.trim()}`);
   }
   const hits = (parsed.diagnostics ?? []).flatMap((diagnostic) => {
     const rule = /^workit\((.+)\)$/u.exec(diagnostic.code ?? "")?.[1];

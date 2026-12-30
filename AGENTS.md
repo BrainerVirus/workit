@@ -6,18 +6,19 @@ It does not reach installed projects; see [docs/agents/agent-rules.md](docs/agen
 ## Commands
 
 ```bash
-bun run check   # build + lint + format:check + both test tiers + tsc
+bun run check   # build + lint + format:check + both test tiers + typecheck
 bun run lint; bun run format:check; bun run typecheck; bun run test  # one gate each
-bun test <path> # one file; `bun run format` (oxfmt, never prettier) fixes formatting (not Markdown)
+bun test <path> # one file; `bun run format` (`bun fmt`, never prettier) fixes formatting (not Markdown)
 ```
 
 `bun run lint` also runs the repo rules (`scripts/repo-rules/`): a new hit fails naming its fix; after
 fixing a baselined one, `bun run lint:rules --write` shrinks the baseline.
 
-Tests need Node 24+ on PATH (`fnm use` reads `.node-version`). Never run root `build` or `check` in
-a checkout a live host has loaded; see [testing.md](docs/agents/testing.md#local-pins). Hosts run
-the released npm packages; to prove a change in a real host, point it at a worktree only for the
-test and switch back ([real-host tests](docs/agents/testing.md#real-host-tests)).
+Development needs the Bun of `packageManager` and no Node: tests start the shipped code on Node 24+
+when PATH has one, else on Bun, and say which; CI proves it on Node ([testing.md](docs/agents/testing.md#node-or-bun)).
+Never run root `build` or `check` in a checkout a live host has loaded; see
+[testing.md](docs/agents/testing.md#local-pins). Hosts run the released npm packages; to prove a change in a real
+host, point it at a worktree only for the test and switch back ([real-host tests](docs/agents/testing.md#real-host-tests)).
 
 ## Workflow
 

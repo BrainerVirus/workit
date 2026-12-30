@@ -37,8 +37,12 @@ function git(root: string, args: string[]): string {
 
 /** Install the hooks of the checkout at `root` (a main checkout or a linked worktree). */
 export function installHooks(root: string = repoRoot): void {
-  const lefthook = path.join(root, "node_modules/.bin/lefthook");
-  const run = spawnSync(lefthook, ["install", "--force"], { cwd: root, stdio: "inherit" });
+  // The launcher in .bin starts Node; its script runs on Bun just as well.
+  const lefthook = path.join(root, "node_modules/lefthook/bin/index.js");
+  const run = spawnSync(process.execPath, [lefthook, "install", "--force"], {
+    cwd: root,
+    stdio: "inherit",
+  });
   if (run.status !== 0) throw new Error("lefthook install failed (run bun install first)");
   const hooksDir = path.resolve(root, git(root, ["rev-parse", "--git-path", "hooks"]));
   for (const name of readdirSync(hooksDir)) {

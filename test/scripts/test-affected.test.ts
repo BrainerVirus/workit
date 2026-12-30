@@ -472,10 +472,10 @@ describe("Given PR CI planning (planCiTests & ciAffectedArgs)", () => {
     expect(plan.mode).toBe("full");
   });
 
-  test("When ciAffectedArgs builds args per leg, Then ubuntu/macos run --parallel, windows runs --isolate, and bad paths are rejected", () => {
+  test("When ciAffectedArgs builds args per leg, Then every leg runs --parallel, and bad paths are rejected", () => {
     expect(ciAffectedArgs("ubuntu", ["test/workit-core/a.test.ts"])).toContain("--parallel");
     expect(ciAffectedArgs("macos", ["test/workit-core/a.test.ts"])).toContain("--parallel");
-    expect(ciAffectedArgs("windows", ["test/workit-core/a.test.ts"])).toContain("--isolate");
+    expect(ciAffectedArgs("windows", ["test/workit-core/a.test.ts"])).toContain("--parallel");
     expect(ciAffectedArgs("ubuntu", [])).toBeNull();
     expect(ciAffectedArgs("ubuntu", ["../escape.test.ts"])).toBeNull();
     expect(ciAffectedArgs("unknown", ["test/workit-core/a.test.ts"])).toBeNull();

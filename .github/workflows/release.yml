@@ -38,7 +38,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.5.0"
+          bun-version-file: package.json
 
       - name: Compute next release version
         id: compute
@@ -151,7 +151,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "24.22.3"
+          node-version-file: .node-version
           # No registry-url: it writes an `_authToken=${NODE_AUTH_TOKEN}` line
           # into a temp .npmrc, and a token there must not stand in for OIDC.
 
@@ -172,7 +172,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.5.0"
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -194,7 +194,8 @@ jobs:
           WORKIT_WASM_SOURCE: ${{ github.workspace }}/.native-release/native-wk-wasm/wk_wasm.wasm
 
       # semantic-release is the pinned devDependency from bun.lock, not a
-      # version resolved from the registry at run time.
+      # version resolved from the registry at run time. It runs on Node (its
+      # shebang), not Bun: its writes to GitHub are not proven on Bun (#1535).
       - name: Release
         run: bun run release
         env:
