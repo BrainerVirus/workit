@@ -687,6 +687,18 @@ jobs:
       - name: Build packages
         run: bun run build
 
+      # What decides the speed of the Windows tests: which git.exe they start (Git's
+      # launcher or the real one), real-time antivirus, and the temp dir's disk.
+      - name: Show git, antivirus and disks
+        if: matrix.shard == 1
+        continue-on-error: true
+        run: |
+          Write-Host "git: $((Get-Command git -All).Source -join ', ')"
+          Write-Host "git --exec-path: $(git --exec-path)"
+          Write-Host "RUNNER_TEMP: $env:RUNNER_TEMP, TEMP: $env:TEMP"
+          Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "disk $($_.DriveLetter): $($_.FileSystemType)" }
+          Write-Host "antivirus, real time: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+
       - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/16)
         env:
           SHARD: ${{ matrix.shard }}
@@ -737,6 +749,16 @@ jobs:
 
       - name: Build packages
         run: bun run build
+
+      # As in the shards.
+      - name: Show git, antivirus and disks
+        continue-on-error: true
+        run: |
+          Write-Host "git: $((Get-Command git -All).Source -join ', ')"
+          Write-Host "git --exec-path: $(git --exec-path)"
+          Write-Host "RUNNER_TEMP: $env:RUNNER_TEMP, TEMP: $env:TEMP"
+          Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "disk $($_.DriveLetter): $($_.FileSystemType)" }
+          Write-Host "antivirus, real time: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 
       - name: Test workit-core and artifacts (affected)
         env:
