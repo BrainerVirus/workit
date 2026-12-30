@@ -439,6 +439,8 @@ asking in the chat. You read who asks, why and the whole command, type the value
 The command gets the value once; the agent gets the output with the value masked, and none with a value under 6 characters.
 Workit writes the value nowhere, and the ledger keeps what was asked and how it ended.
 
+![The field in the terminal: "npm login code", who asks and why, the command npm publish --access public, nine dots for the typed code, and "Enter: Run it, Esc: Decline"](password-field.png)
+
 - **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
 - **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part is
   this one field; nothing else of it shows. (Not tried in the real app yet.)
