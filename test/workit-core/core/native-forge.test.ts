@@ -130,4 +130,129 @@ describe("nativePrStatus and nativeCiWait bridge helpers", () => {
       expect(pendingRes.exitCode).toBe(4);
     }
   });
+
+  test("preserves isBot, outdated, and missingRequired on NativePrStatusReport and NativeCiWaitReport", () => {
+    const prRes = nativePrStatus(["--pr", "42"], {
+      binaryPath: "/fake/workit-native",
+      spawn: () => ({
+        status: 0,
+        signal: null,
+        stdout: JSON.stringify({
+          forge: "github",
+          repo: "acme/demo",
+          number: 42,
+          title: "polish",
+          url: "https://github.com/acme/demo/pull/42",
+          state: "open",
+          draft: false,
+          base: "main",
+          head: { branch: "feature/x", sha: "abc123", localSha: "abc123", pushed: true },
+          mergeable: "yes",
+          mergeState: "clean",
+          conflicts: false,
+          rebaseRequired: false,
+          inMergeQueue: false,
+          behindBase: null,
+          checks: {
+            state: "pending",
+            failing: [],
+            pending: [],
+            passing: 1,
+            missingRequired: ["lint"],
+          },
+          reviews: {
+            decision: "approved",
+            unresolvedThreads: [
+              {
+                id: "t1",
+                path: "src/lib.rs",
+                line: 10,
+                author: "dependabot[bot]",
+                isBot: true,
+                outdated: true,
+                body: "update",
+                url: "https://github.com/acme/demo/pull/42#discussion_r1",
+              },
+            ],
+          },
+          blockers: ["unresolved_threads"],
+          truncated: false,
+          next: "RESOLVE_THREADS",
+          babysit: "address-threads",
+        }),
+        stderr: "",
+        error: undefined,
+      }),
+    });
+    expect(prRes.ok).toBe(true);
+    if (prRes.ok) {
+      expect(prRes.data.checks.missingRequired).toEqual(["lint"]);
+      expect(prRes.data.reviews.unresolvedThreads[0]?.isBot).toBe(true);
+      expect(prRes.data.reviews.unresolvedThreads[0]?.outdated).toBe(true);
+    }
+
+    const branchWaitRes = nativeCiWait(["--branch", "main"], {
+      binaryPath: "/fake/workit-native",
+      spawn: () => ({
+        status: 0,
+        signal: null,
+        stdout: JSON.stringify({
+          ok: true,
+          code: "ok",
+          data: {
+            state: "ready",
+            reason: "passing",
+            target: "branch",
+            polls: 1,
+            elapsedMs: 10,
+            timeoutMs: 60_000,
+            ref: {
+              branch: "main",
+              sha: "abc123",
+              checks: [{ name: "CI / test", state: "passing", url: null }],
+              missingRequired: ["lint"],
+            },
+          },
+        }),
+        stderr: "",
+        error: undefined,
+      }),
+    });
+    expect(branchWaitRes.ok).toBe(true);
+    if (branchWaitRes.ok) {
+      expect(branchWaitRes.data.data.ref?.missingRequired).toEqual(["lint"]);
+    }
+
+    const unknownRequiredRes = nativeCiWait(["--branch", "main"], {
+      binaryPath: "/fake/workit-native",
+      spawn: () => ({
+        status: 0,
+        signal: null,
+        stdout: JSON.stringify({
+          ok: true,
+          code: "ok",
+          data: {
+            state: "ready",
+            reason: "passing",
+            target: "branch",
+            polls: 1,
+            elapsedMs: 10,
+            timeoutMs: 60_000,
+            ref: {
+              branch: "main",
+              sha: "abc123",
+              checks: [{ name: "CI / test", state: "passing", url: null }],
+              missingRequired: null,
+            },
+          },
+        }),
+        stderr: "",
+        error: undefined,
+      }),
+    });
+    expect(unknownRequiredRes.ok).toBe(true);
+    if (unknownRequiredRes.ok) {
+      expect(unknownRequiredRes.data.data.ref?.missingRequired).toBeNull();
+    }
+  });
 });

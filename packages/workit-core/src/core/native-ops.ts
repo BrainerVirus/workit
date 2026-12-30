@@ -153,6 +153,8 @@ export interface NativePrStatusReport {
       path: string | null;
       line: number | null;
       author: string | null;
+      isBot: boolean;
+      outdated: boolean;
       body: string;
       url: string | null;
     }[];
@@ -179,6 +181,7 @@ export interface NativeCiWaitReport {
       branch: string;
       sha: string | null;
       checks: { name: string; state: string; url: string | null }[];
+      missingRequired: string[] | null;
     };
   };
 }
