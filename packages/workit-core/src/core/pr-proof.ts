@@ -1,8 +1,8 @@
 /**
  * The proof block of a PR description: what Workit's ledger holds for the PR's
  * head, between two marker comments. `pr create`, `pr edit` and `ledger verdict`
- * write it, so whatever an agent typed between the markers is dropped. The
- * markers are a convention, not a signature.
+ * write it, over the one line that stood there. The markers are a convention,
+ * not a signature.
  */
 import { DEFAULT_CHECK_NAMES } from "../check-config";
 import { diffRaw } from "../git/rev";
@@ -67,10 +67,12 @@ export function proofOf(cwd: string, pr: { branch: string | null; head: string |
   return { line: `${ran} · Review: ${review || "none"}`, recorded: Boolean(checks || review) };
 }
 
-/** A block with what it holds, or a marker without its partner. */
+/** A marker is Workit's only when it is alone on its line; one in a sentence or a quote is text. */
+const alone = (mark: string): string => `^[ \\t]*${mark}[ \\t]*$`;
+/** A start line, one line and an end line, or a marker line by itself: never any other text. */
 const BLOCK = new RegExp(
-  `${PROOF_START}(?:(?!${PROOF_START})[^])*?${PROOF_END}|${PROOF_START}|${PROOF_END}`,
-  "u",
+  `${alone(PROOF_START)}\\r?\\n.*\\r?\\n${alone(PROOF_END)}|${alone(PROOF_START)}|${alone(PROOF_END)}`,
+  "mu",
 );
 
 /** Where a body without markers takes the block: the end of its Proof section; null without one. */
@@ -88,9 +90,10 @@ function proofSection(text: string): number | null {
 }
 
 /**
- * `body` with every block and stray marker taken out and `proof` where the
- * first one was. A body with neither markers nor a Proof heading gets a block
- * only when there is something recorded to show.
+ * `body` with every block and stray marker line taken out and `proof` where the
+ * first one was. Lines typed between two markers stay, below the block, unless
+ * there is only one. A body with neither marker lines nor a Proof heading gets
+ * a block only when there is something recorded to show.
  */
 export function withProof(body: string, { line, recorded }: Proof): string {
   const text = body.trimEnd();
@@ -108,8 +111,8 @@ export function withProof(body: string, { line, recorded }: Proof): string {
   return kept.join(eol + eol) + body.slice(text.length);
 }
 
-/** Whether `body` holds a proof block to refresh. */
-export const hasProof = (body: string): boolean => body.includes(PROOF_START);
+/** Whether `body` holds a proof block, or a marker line, to refresh. */
+export const hasProof = (body: string): boolean => BLOCK.test(body);
 
 /** A visible surface, by file name alone: components, pages and styles, docs, tests and stories left out. */
 const VISIBLE = /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|sass|less)$/iu;

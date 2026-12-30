@@ -19,7 +19,7 @@ import {
 
 // The proof block of a PR body: `workit pr create` and `workit pr edit` write
 // it from the ledger rows real `workit check` and `workit ledger verdict` runs
-// left, and nothing an agent types between the markers survives.
+// left, over the one line an agent may have typed there; no other text goes.
 
 setDefaultTimeout(spawnHeavyTimeout());
 
@@ -296,6 +296,48 @@ test.each([
   },
 );
 
+/** The lines of `text` that are no marker and not the block's own line, without white space. */
+const typedText = (text: string): string =>
+  text
+    .split("\n")
+    .filter((line) => ![PROOF_START, PROOF_END].includes(line) && !line.startsWith("No check rec"))
+    .join("")
+    .replaceAll(/\s/gu, "");
+
+const SECTIONS = "## Proof\n\nRan it.\n\n## Not tried\n\nWindows.\n";
+test.each([
+  [
+    "the markers in two sentences far apart",
+    `It starts with \`${PROOF_START}\`.\n\nParagraph one.\n\n${SECTIONS}\nIt ends with \`${PROOF_END}\`.\n`,
+  ],
+  [
+    "marker lines alone in two code fences",
+    `Start:\n\n\`\`\`md\n${PROOF_START}\n\`\`\`\n\nParagraph one.\n\n${SECTIONS}\nEnd:\n\n\`\`\`md\n${PROOF_END}\n\`\`\`\n`,
+  ],
+  ["a typed block of three lines", body("claim one\nclaim two\nclaim three")],
+  ["both markers in one sentence", `Between ${PROOF_START} and ${PROOF_END}.\n\n${SECTIONS}`],
+  [
+    "a quoted block",
+    `> ${PROOF_START}\n> Head 1234567: lint passed\n> ${PROOF_END}\n\n${SECTIONS}`,
+  ],
+])(
+  "Given a body with %s, When the PR is created and a verdict recorded, Then every typed word stays beside one block, and a second write changes nothing: %#",
+  async (_name, typed) => {
+    const { commit, create, forge, verdict, workit } = setup();
+    const head = commit(CHECKS);
+    await create(typed);
+    expect(typedText(forge.body)).toBe(typedText(typed));
+    await verdict("failed");
+    const line = `No check recorded for ${head} · Review: failed (review), not by the author`;
+    expect(typedText(forge.body)).toBe(typedText(typed));
+    expect(forge.body.split(`\n${PROOF_START}\n${line}\n${PROOF_END}\n`)).toHaveLength(2);
+    expect(forge.body.split("No check recorded")).toHaveLength(2);
+    const written = forge.body;
+    await workit(["pr", "edit", "--pr", "12"]);
+    expect(forge.body).toBe(written);
+  },
+);
+
 test.each([
   ["CRLF and a final newline", (text: string) => text.replaceAll("\n", "\r\n")],
   ["LF and no final newline", (text: string) => text.trimEnd()],
@@ -339,6 +381,42 @@ test.each([
     expect(block(forge.body)).not.toContain("typed by hand");
     const write = calls.findLastIndex((call) => call.method === "PATCH");
     expect(calls[write - 1]).toMatchObject({ method: "GET", endpoint: "repos/o/r/pulls/12" });
+  },
+);
+
+test.each([
+  // Each at a forge call that comes before the last read of the body.
+  [
+    "a verdict",
+    ["ledger", "verdict", "verified", "--kind", "review", "--how", "ran it"],
+    "user",
+    1,
+  ],
+  ["pr edit", ["pr", "edit", "--pr", "12"], "repos/o/r/pulls/12", 2],
+])(
+  "Given another session whose failed verdict lands while %s talks to the forge, Then the block says failed: %#",
+  async (_name, argv, endpoint, nth) => {
+    const { commit, create, cwd, forge, workit } = setup();
+    commit(CHECKS);
+    await create(body());
+    let seen = 0;
+    forge.before = (args) => {
+      if (!args.includes(endpoint) || ++seen !== nth) return;
+      const row = {
+        type: "verdict",
+        branch: "feature/x",
+        head: forge.head,
+        result: "failed",
+        kind: "review",
+        how: "x",
+        self: false,
+        actor: actorFromEnv({ WORKIT_SESSION_ID: "reviewer-2" }),
+      };
+      expect(appendObserved(cwd, row).ok).toBe(true);
+    };
+    await workit(argv, "reviewer-1");
+    expect(seen).toBeGreaterThanOrEqual(nth);
+    expect(block(forge.body)).toContain("Review: failed (review), not by the author");
   },
 );
 

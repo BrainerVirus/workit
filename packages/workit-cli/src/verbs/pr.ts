@@ -2315,10 +2315,15 @@ async function edit(argv: string[], io: Io): Promise<number> {
   if (now.ok) {
     const { headBranch: branch, headSha: head } = now.data;
     if (body !== undefined) body = provenBody(io, body, branch, head);
-    else if (hasProof(now.data.body)) {
-      const proof = proofOf(io.cwd, { branch, head });
-      rewrite = (latest) => ({ ok: true, data: withProof(latest.body, proof) });
-    }
+    else if (hasProof(now.data.body))
+      // The ledger is read after the forge's body, so a verdict recorded meanwhile counts.
+      rewrite = (latest) => ({
+        ok: true,
+        data: withProof(
+          latest.body,
+          proofOf(io.cwd, { branch: latest.headBranch, head: latest.headSha }),
+        ),
+      });
     // With no body to send, the edit itself reports what the forge refused.
   } else if (body !== undefined) return forgeFail(io, now);
   const result = editPullRequest(io.cwd, connected.data, {

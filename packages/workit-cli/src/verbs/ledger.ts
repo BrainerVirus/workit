@@ -1376,15 +1376,15 @@ function refreshProof(io: Io, verdict: VerdictRow, named: number | undefined): v
   const { branch, head } = verdict;
   if (!branch || !head) return;
   const attempt = (pr: number): string | null => {
-    const proof = proofOf(io.cwd, { branch, head });
     const connected = connect(io, branch, { deadline: forgeDeps.now() + PROOF_BUDGET_MS });
     if (!connected.ok) return connected.error;
     const edited = editPullRequest(io.cwd, connected.data, {
       pr,
       edit: { addLabels: [], removeLabels: [], addReviewers: [] },
+      // The ledger is read after the forge's body, so a verdict recorded meanwhile counts.
       rewrite: (now) =>
         now.headSha === head
-          ? success(withProof(now.body, proof))
+          ? success(withProof(now.body, proofOf(io.cwd, { branch, head })))
           : failure(
               "blocked",
               `the PR is at ${(now.headSha ?? "an unknown head").slice(0, 12)}, not ${head.slice(0, 12)}`,
