@@ -1706,7 +1706,7 @@ const isWorkitWorkspace = (repo: Repo): boolean => {
 
 /** Names another repository or configuration than the one git stands in, or sets a variable by a name it hides. */
 const ELSEWHERE =
-  /\bGIT_(?!AUTHOR_|COMMITTER_|EDITOR\b)|--(?:git-dir|work-tree)\b|\bcore\.worktree\b|\b(?:export|declare|typeset|env)\b[^=;&|\n]*[$`{]/i;
+  /\bGIT_(?!AUTHOR_|COMMITTER_|EDITOR\b)|--(?:git-dir|work-tree)\b|\bcore\.worktree\b|\b(?:export|declare|typeset|env)\b[^=;&|\n]*(?:[$`]|\{\w+,)/i;
 
 /**
  * Whether git acts on a repository that is thrown away (#1514): it is under the temp

@@ -163,6 +163,7 @@ test.each([...HOSTS])(
       `GIT_CONFIG_COUNT=1 `,
       `env GIT_WORK_TREE=${real} `,
       `V=GIT; export "$V"_DIR=${real}/.git; `,
+      `export {GIT,X}_DIR=${real}/.git; `,
     ];
     for (const before of elsewhere)
       for (const [call, guard] of [
@@ -182,6 +183,8 @@ test.each([...HOSTS])(
     for (const command of [
       "GIT_AUTHOR_NAME=a GIT_COMMITTER_NAME=a git commit -n -m x",
       "cd plain && cd .. && git commit -n -m x",
+      "export PATH=/opt/bin:$PATH; git commit -n -m x",
+      "cat > a.ts <<'E'\nexport class A { go() {} }\nE\ngit commit -n -m x",
     ])
       expect(refusedBy(host, temp, command), command).toBeNull();
   },
