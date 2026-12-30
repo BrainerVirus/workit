@@ -394,6 +394,33 @@ test("Given config keys that share a leaf name across nested sections, When one 
   expect(report.addedUndocumented.map((item) => item.name)).toContain("nextTrack.customTimeout");
 });
 
+test("Given a removed nested key named like the root `workspaces` key, When docs still show the root key in an example, Then only the removed key's own name is reported", () => {
+  const schema = (entry: Record<string, unknown>) =>
+    `${JSON.stringify({
+      type: "object",
+      properties: {
+        workspaces: { type: "array", items: { type: "object", properties: entry } },
+      },
+    })}\n`;
+  const file = "packages/workit-core/schemas/workspaces.json";
+  const docs = { type: "string" };
+  const { cwd, base } = makeRepo(
+    {
+      [file]: schema({
+        docs,
+        pauses: { type: "object", properties: { workspaces: { type: "boolean" } } },
+      }),
+      "README.md": '# Config\n\n  "workspaces": [{ "docs": "off" }]\n\nSet `pauses.workspaces`.\n',
+    },
+    { [file]: schema({ docs }) },
+  );
+
+  const report = checkDocsSurface(cwd, { baseRev: base, headRev: "HEAD" });
+  expect(report.removedDocumented.map((ref) => `${ref.item.name}@${ref.file}:${ref.line}`)).toEqual(
+    ["pauses.workspaces@README.md:5"],
+  );
+});
+
 test("Given exports, prose-word bins, and monorepo packages with matching subpath exports, When checkDocsSurface runs, Then markdown links and prose words do not false-match and monorepo exports do not collide", () => {
   const pkgA = JSON.stringify(
     { name: "@acme/a", exports: { ".": "./dist/index.js", "./utils": "./dist/utils.js" } },
