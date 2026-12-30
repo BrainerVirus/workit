@@ -428,6 +428,64 @@ describe("Antigravity & T3 Code adapter", () => {
     expect(isAntigravityWorkitInstalled(home, env)).toBe(false);
   });
 
+  test("Given GEMINI_HOME inside T3 Code's Antigravity provider dir, When installAntigravityPlugin or install-plugin.mjs runs, Then it installs into ~/.gemini and links T3 without ever creating a self-symlink", () => {
+    const home = makeTemp("workit-agy-t3-selflink-");
+    const t3Provider = path.join(
+      home,
+      ".t3",
+      "userdata",
+      "providers",
+      "antigravity",
+      "hash-self-1",
+    );
+    fs.mkdirSync(path.join(t3Provider, "config", "plugins"), { recursive: true });
+    const t3Env = {
+      HOME: home,
+      GEMINI_HOME: t3Provider,
+      T3_USERDATA_DIR: path.join(home, ".t3", "userdata"),
+    };
+
+    const expectedCanonical = path.join(home, ".gemini", "config", "plugins", "workit");
+    expect(antigravityWorkitPluginDir(home, t3Env)).toBe(expectedCanonical);
+
+    // Non-T3 GEMINI_HOME overrides are still honored.
+    const customGemini = path.join(home, "custom-gemini");
+    expect(antigravityWorkitPluginDir(home, { ...t3Env, GEMINI_HOME: customGemini })).toBe(
+      path.join(customGemini, "config", "plugins", "workit"),
+    );
+
+    const installed = installAntigravityPlugin({ home, env: t3Env });
+    expect(installed.canonical).toBe(expectedCanonical);
+    const t3Link = path.join(t3Provider, "config", "plugins", "workit");
+    expect(installed.linked).toEqual([t3Link]);
+    expect(isAntigravityWorkitInstalled(home, t3Env)).toBe(true);
+    if (process.platform !== "win32") {
+      expect(fs.lstatSync(expectedCanonical).isSymbolicLink()).toBe(false);
+      expect(fs.lstatSync(t3Link).isSymbolicLink()).toBe(true);
+      expect(fs.realpathSync(t3Link)).toBe(fs.realpathSync(expectedCanonical));
+    }
+
+    // Even if install-plugin.mjs is invoked directly with --target == --link,
+    // it refuses to replace the target with a self-referential symlink.
+    const directTarget = path.join(home, "direct", "config", "plugins", "workit");
+    const script = path.resolve(
+      import.meta.dir,
+      "../../packages/workit-antigravity/bin/install-plugin.mjs",
+    );
+    const run = spawnSync(
+      process.execPath,
+      [script, "--target", directTarget, "--link", directTarget],
+      {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(fs.lstatSync(directTarget).isSymbolicLink()).toBe(false);
+    expect(fs.existsSync(path.join(directTarget, "plugin.json"))).toBe(true);
+  });
+
   test("refuses spoofed WORKIT_HOST=antigravity_* without ANTIGRAVITY_CONVERSATION_ID and detects Antigravity host shells", () => {
     for (const host of ["antigravity_cli", "antigravity_t3"]) {
       const refusal = sessionClaimRefusal(

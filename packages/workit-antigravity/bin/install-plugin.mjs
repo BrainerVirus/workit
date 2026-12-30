@@ -51,6 +51,18 @@ const isValidPluginTarget = (candidate) => {
   return true;
 };
 
+const normalizePathForCompare = (candidate) => {
+  const resolved = path.resolve(candidate);
+  try {
+    return path.join(realpathSync(path.dirname(resolved)), path.basename(resolved));
+  } catch {
+    return resolved;
+  }
+};
+
+const isSamePath = (a, b) =>
+  path.resolve(a) === path.resolve(b) || normalizePathForCompare(a) === normalizePathForCompare(b);
+
 const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 let target = "";
@@ -78,14 +90,18 @@ if (!isValidPluginTarget(target) || links.some((linkPath) => !isValidPluginTarge
     const from = path.join(source, entry);
     if (existsSync(from)) cpSync(from, path.join(resolvedTarget, entry), { recursive: true });
   }
+  let linkedCount = 0;
   for (const rawLinkPath of links) {
     const linkPath = path.resolve(rawLinkPath);
+    // Never replace the canonical target with a self-referential symlink.
+    if (isSamePath(linkPath, resolvedTarget)) continue;
     mkdirSync(path.dirname(linkPath), { recursive: true });
     rmSync(linkPath, { recursive: true, force: true });
     if (process.platform === "win32") cpSync(resolvedTarget, linkPath, { recursive: true });
     else symlinkSync(resolvedTarget, linkPath, "dir");
+    linkedCount += 1;
   }
   process.stdout.write(
-    `installed ${resolvedTarget}${links.length ? ` (+${links.length} T3 link(s))` : ""}\n`,
+    `installed ${resolvedTarget}${linkedCount ? ` (+${linkedCount} T3 link(s))` : ""}\n`,
   );
 }

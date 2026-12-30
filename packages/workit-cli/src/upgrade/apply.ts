@@ -5,6 +5,7 @@ import pkg from "../../package.json" with { type: "json" };
 import {
   antigravityWorkitPluginDir,
   antigravityWorkitVersion,
+  isSameAntigravityPath,
   isWorkitAntigravityPluginDir,
   missingT3AntigravityLinks,
   t3AntigravityPluginDirs,
@@ -342,7 +343,9 @@ const applyEntry = async (
       return fail(
         `Antigravity reported ${after ?? "no version"}, expected ${entry.latest || "the requested version"}`,
       );
-    const t3Count = t3AntigravityPluginDirs(home, env).length;
+    const t3Count = t3AntigravityPluginDirs(home, env).filter(
+      (dir) => !isSameAntigravityPath(path.join(dir, "workit"), canonical),
+    ).length;
     const linkNote =
       t3Count > 0 ? `; ${t3Count} T3 Code link${t3Count === 1 ? "" : "s"} refreshed` : "";
     return {

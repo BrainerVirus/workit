@@ -22,8 +22,34 @@ permissions: {}
 # checkout only, and main gets that split from the PR of
 # `bun run after-release`, which the job summary names.
 jobs:
+  version:
+    name: release version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.compute.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Compute next release version
+        id: compute
+        run: |
+          set -euo pipefail
+          ver="$(bun packages/workit-core/scripts/analyze-release-scope.ts --next-version)"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
   native:
     name: native ${{ matrix.name }}
+    needs: [version]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     permissions:
@@ -64,6 +90,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -yq musl-tools
 
       - name: Build the release binary
+        env:
+          WORKIT_NATIVE_VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           cargo build --locked --release --target "$TARGET" -p workit-native

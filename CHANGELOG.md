@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity install and `workit upgrade --hosts=antigravity` now resolve the canonical plugin directory to `~/.gemini/config/plugins/workit` even when `GEMINI_HOME` points inside a T3 Code provider directory (`~/.t3/userdata/providers/antigravity/<hash>`), and guard against self-symlinking across both `antigravity-install.ts` and `install-plugin.mjs`
+- `workit doctor` `native_runtime` now discovers OpenCode V2 timestamped Wasm caches (`~/.cache/opencode/npm/@workit-dev/opencode@*/<timestamp>/node_modules/@workit-dev/opencode/assets/wk_wasm.wasm`) newest-first instead of reporting `wasm: JS fallback`
+- `workit-native --version` and `workit-native doctor` now embed `WORKIT_NATIVE_VERSION` at compile time (falling back to `CARGO_PKG_VERSION` in dev), fed from `.github/workflows/release.yml`'s read-only `version` job via `analyze-release-scope.ts --next-version` so released binaries report the released semver without dirtying `Cargo.lock`
+
 ## [5.0.0] - 2026-12-29
 
 ### Added

@@ -15,6 +15,7 @@ import {
 import {
   antigravityWorkitPluginDir,
   isAntigravityWorkitInstalled,
+  isSameAntigravityPath,
   resolveAntigravitySourceDir,
   t3AntigravityPluginDirs,
 } from "./antigravity-install";
@@ -288,6 +289,84 @@ export const openCodeInstalledPlugin = (
     if (version && (!best || compareVersions(version, best.version) > 0)) best = { root, version };
   }
   return best;
+};
+
+const compareSubdirNewestFirst = (a: string, b: string): number => {
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const diff = Number(b) - Number(a);
+    if (diff !== 0) return diff;
+  }
+  return b.localeCompare(a);
+};
+
+/**
+ * Installed `@workit-dev/opencode` package directories in OpenCode's cache,
+ * ordered newest-first (by installed semver, then timestamp/spec subdir).
+ * Scans OpenCode 2.x (`npm/@workit-dev/opencode@<spec>[/<stamp>]/node_modules/@workit-dev/opencode`),
+ * OpenCode 1.x (`packages/@workit-dev/opencode@<spec>/node_modules/@workit-dev/opencode`),
+ * and the legacy flat `node_modules/@workit-dev/opencode` layout. Read-only.
+ */
+export const openCodeInstalledPluginRoots = (
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] => {
+  const name = `${OPENCODE_PLUGIN_SCOPE}/${OPENCODE_PLUGIN_NAME}`;
+  const cache = openCodeCacheDir(home, env);
+  const specPrefix = `${OPENCODE_PLUGIN_NAME}@`;
+  const matchingSpecDirs = (layout: string): string[] =>
+    subdirs(path.join(cache, layout, OPENCODE_PLUGIN_SCOPE)).filter((dir) => {
+      const base = path.basename(dir);
+      return base === OPENCODE_PLUGIN_NAME || base.startsWith(specPrefix);
+    });
+
+  const candidates: Array<{ root: string; version: string | null; stamp: string; spec: string }> =
+    [];
+  const pushCandidate = (root: string, stamp: string, spec: string) => {
+    if (!existsSync(root)) return;
+    candidates.push({ root, version: packageVersionAt(root, name), stamp, spec });
+  };
+
+  for (const specDir of matchingSpecDirs("npm")) {
+    const spec = path.basename(specDir);
+    for (const stampDir of subdirs(specDir)) {
+      pushCandidate(
+        path.join(stampDir, "node_modules", OPENCODE_PLUGIN_SCOPE, OPENCODE_PLUGIN_NAME),
+        path.basename(stampDir),
+        spec,
+      );
+    }
+    pushCandidate(
+      path.join(specDir, "node_modules", OPENCODE_PLUGIN_SCOPE, OPENCODE_PLUGIN_NAME),
+      "",
+      spec,
+    );
+  }
+  for (const specDir of matchingSpecDirs("packages")) {
+    pushCandidate(
+      path.join(specDir, "node_modules", OPENCODE_PLUGIN_SCOPE, OPENCODE_PLUGIN_NAME),
+      "",
+      path.basename(specDir),
+    );
+  }
+  pushCandidate(
+    path.join(cache, "node_modules", OPENCODE_PLUGIN_SCOPE, OPENCODE_PLUGIN_NAME),
+    "",
+    "",
+  );
+
+  candidates.sort((a, b) => {
+    if (a.version && b.version) {
+      const cmp = compareVersions(b.version, a.version);
+      if (cmp !== 0) return cmp;
+    } else if (a.version !== b.version) {
+      return a.version ? -1 : 1;
+    }
+    const stampCmp = compareSubdirNewestFirst(a.stamp, b.stamp);
+    if (stampCmp !== 0) return stampCmp;
+    return compareSubdirNewestFirst(a.spec, b.spec);
+  });
+
+  return [...new Set(candidates.map((c) => c.root))];
 };
 
 export const isCodexWorkitInstalled = (
@@ -637,10 +716,10 @@ export function planHostInstall(
   if (host === "antigravity") {
     if (!upgrading && isAntigravityWorkitInstalled(home, env)) return [];
     const target = antigravityWorkitPluginDir(home, env);
-    const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => [
-      "--link",
-      path.join(dir, "workit"),
-    ]);
+    const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => {
+      const linkPath = path.join(dir, "workit");
+      return isSameAntigravityPath(linkPath, target) ? [] : ["--link", linkPath];
+    });
     const purpose = upgrading
       ? "Refresh the Workit Antigravity & T3 Code plugin"
       : "Install the Workit Antigravity & T3 Code plugin";

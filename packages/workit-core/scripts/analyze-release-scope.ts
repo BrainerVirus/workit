@@ -226,8 +226,35 @@ export function analyzeReleaseScope(root = process.cwd()): {
   return { level, productPkgs: [...pkgs] };
 }
 
-if (import.meta.main) {
-  const root = process.argv[2] ? resolve(process.argv[2]) : process.cwd();
+/**
+ * Computes the next semver release string matching `semantic-release`'s bump
+ * rules for `workit-dev-v*` tags, or `null` when no product path changed.
+ */
+export function nextReleaseVersion(root = process.cwd()): string | null {
   const { level } = analyzeReleaseScope(root);
-  if (level) process.stdout.write(`${level}\n`);
+  if (level === null) return null;
+  const from = latestTag(root);
+  if (from === null) return "1.0.0";
+  const match = /^workit-dev-v(\d+)\.(\d+)\.(\d+)/.exec(from);
+  if (!match) return "1.0.0";
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (level === "major") return `${major + 1}.0.0`;
+  if (level === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const nextVersionMode = args.includes("--next-version");
+  const positional = args.find((arg) => !arg.startsWith("--"));
+  const root = positional ? resolve(positional) : process.cwd();
+  if (nextVersionMode) {
+    const version = nextReleaseVersion(root);
+    if (version) process.stdout.write(`${version}\n`);
+  } else {
+    const { level } = analyzeReleaseScope(root);
+    if (level) process.stdout.write(`${level}\n`);
+  }
 }

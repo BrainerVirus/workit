@@ -315,3 +315,50 @@ test("Given a late 404 when npx installs @workit-dev/antigravity, Then the faile
   );
   expect(text).not.toContain("fix: workit upgrade --hosts=antigravity");
 });
+
+test("Given GEMINI_HOME points to a T3 Code provider dir during upgrade, When workit upgrade --hosts=antigravity --yes runs, Then it updates ~/.gemini and refreshes T3 links without self-symlinking", async () => {
+  const s = setupAntigravity({
+    cliVersion: "5.0.0",
+    installedVersion: "4.4.0",
+    t3Providers: ["hash-a", "hash-b"],
+    linkProviders: ["hash-a", "hash-b"],
+    registryCli: "5.0.0",
+    registryAntigravity: "5.0.0",
+  });
+  const localPkg = path.join(s.home, "local-antigravity");
+  writeAntigravityBundle(localPkg, "5.0.0");
+  mkdirSync(path.join(localPkg, "bin"), { recursive: true });
+  cpSync(REAL_INSTALLER, path.join(localPkg, "bin/install-plugin.mjs"));
+
+  const t3GeminiHome = path.join(s.home, ".t3/userdata/providers/antigravity/hash-a");
+  const { run } = s.deps;
+  const { code, text } = await s.upgrade(["--hosts=antigravity", "--yes"], {
+    env: {
+      ...s.deps.env,
+      GEMINI_HOME: t3GeminiHome,
+      T3_USERDATA_DIR: path.join(s.home, ".t3/userdata"),
+      WORKIT_ANTIGRAVITY_DIR: localPkg,
+    },
+    run: (command, args, options) => {
+      if (command === "node" && args[0]?.endsWith("install-plugin.mjs")) {
+        const res = spawnSync(process.execPath, args, {
+          encoding: "utf8",
+          timeout: 20_000,
+        });
+        return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+      }
+      return run!(command, args, options);
+    },
+  });
+
+  expect(code, text).toBe(0);
+  expect(lstatSync(s.canonical).isSymbolicLink()).toBe(false);
+  expect(JSON.parse(readFileSync(path.join(s.canonical, "package.json"), "utf8")).version).toBe(
+    "5.0.0",
+  );
+  for (const linkPath of s.t3Links) {
+    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+    expect(realpathSync(linkPath)).toBe(realpathSync(s.canonical));
+  }
+  expect(text).toMatch(/antigravity +updated +4\.4\.0 -> 5\.0\.0; 2 T3 Code links refreshed/);
+});

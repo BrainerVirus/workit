@@ -125,6 +125,7 @@ import {
   claudeWorkitInstalls,
   hostCommand,
   openCodeInstalledPlugin,
+  openCodeInstalledPluginRoots,
   type ClaudeWorkitInstall,
 } from "./host-install";
 import { WORKIT_METHOD_SKILLS } from "@workit-dev/core/src/core/skill-manifests";
@@ -4095,6 +4096,17 @@ const isDirWritable = (dir: string): boolean => {
   }
 };
 
+const detectOpencodeWasmRoots = (res: Resolved, nativeEnv: NodeJS.ProcessEnv): string[] => {
+  const roots = new Set<string>();
+  if (res.opencodePackageCacheDir !== null) {
+    roots.add(path.join(res.opencodePackageCacheDir, "node_modules", "@workit-dev", "opencode"));
+  }
+  for (const root of openCodeInstalledPluginRoots(res.home, nativeEnv)) {
+    roots.add(root);
+  }
+  return [...roots];
+};
+
 /**
  * Native Rust/Wasm runtime (`workit-native` & `wk_wasm.wasm`, #1253/#1254):
  * binary and Wasm discovery, `--version` health probe, `store doctor` status,
@@ -4123,6 +4135,7 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
   const wasmResolved = resolveWkWasmPath({
     env: nativeEnv,
     platform: res.platform,
+    pluginRoots: detectOpencodeWasmRoots(res, nativeEnv),
     checkoutRoot: res.dev,
   });
   const wasmLabel = wasmResolved
