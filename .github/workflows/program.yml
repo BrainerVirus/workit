@@ -68,6 +68,7 @@ jobs:
       - name: npm, quarantine, SmartScreen
         if: ${{ !cancelled() }}
         run: |
+          # shellcheck disable=SC2016 # the backticks are JavaScript in the edited script
           sed 's/workit-native/workit-program/g; s/"--version"/"--program-version"/g; s/ --version`/ --program-version`/g' \
             crates/workit-native/scripts/npm-delivery.mjs > "$RUNNER_TEMP/delivery.mjs"
           node "$RUNNER_TEMP/delivery.mjs" "$EXE"

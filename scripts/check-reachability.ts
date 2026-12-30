@@ -31,6 +31,7 @@ const ENTRIES = [
   "packages/workit-claude-code/src/catch-up.ts", // Claude Code dist/catch-up.js
   "packages/workit-claude-code/src/run.ts", // Claude Code local-pin hook process
   "packages/workit-cli/src/main.ts", // workit-cli dist/index.js (wizards via dynamic import)
+  "packages/workit-cli/src/program.ts", // the compiled program (scripts/build-program.ts)
   "packages/workit-cli/scripts/doctor-check.ts", // install-*.sh post-install doctor
   ...ts("scripts"),
   ...ts("packages/workit-core/scripts"),

@@ -63,6 +63,6 @@ if (first === "-e") {
     await entry();
   } else {
     process.stderr.write(`workit-program: ${first} is no entry of Workit ${pkg.version}\n`);
-    process.exit(126);
+    process.exitCode = 126;
   }
 }

@@ -184,7 +184,11 @@ const env = (): Record<string, string> => ({
 });
 
 const git = (...args: string[]): void => {
-  const run = spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env: env() });
+  const run = spawnSync("git", ["-C", repo, ...args], {
+    encoding: "utf8",
+    env: env(),
+    timeout: 60_000,
+  });
   if (run.status !== 0) throw new Error(`git ${args[0]}: ${run.stderr}`);
 };
 
