@@ -83,8 +83,10 @@ export type PersonSession = {
   session: string;
   store: string;
 };
-/** The person is back in it. */
+/** The person is back, or types here for the first time since they came back elsewhere. */
 export type PersonHere = PersonSession & {
+  /** Epoch ms of a return to another session of this machine: what this one still asks stood in no window. */
+  returned?: number;
   /** When the absence began that the person had announced and this message ended. */
   left?: string;
 };
@@ -119,6 +121,32 @@ export const typedByPerson = (
   prompt: string | null | undefined,
 ): PersonSession | null => (prompt && typed(input.host, prompt) ? personSession(input) : null);
 
+const typedStamp = (input: HookInput, { session, store }: PersonSession): string =>
+  `${sessionMarkerFile(input, session, store)}.typed`;
+
+/** Its mtime is when the person last came back to this machine, whichever session they typed in. */
+const backStamp = (): string => path.join(stateDir(process.env), "person.back");
+
+/**
+ * When the person came back, where this is their first message in the session since. A session
+ * that never asked anything has nothing to tell. Never throws.
+ */
+const returnedElsewhere = (input: HookInput, at: PersonSession): number | null => {
+  try {
+    const back = writtenAt(backStamp());
+    const stamp = typedStamp(input, at);
+    const last = writtenAt(stamp);
+    if (back === null || (last !== null && last >= back)) return null;
+    touch(stamp);
+    // Without that file the session never asked anything (hooks/needs-you.ts).
+    return fs.existsSync(`${sessionMarkerFile(input, at.session, at.store)}.asks`)
+      ? Math.floor(back)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 /** The catch-up shows here and now. */
 export const noteShown = ({ store }: PersonSession): void => touch(shownStamp(store));
 
@@ -146,7 +174,8 @@ export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
 
 /**
  * The session, when the person was in none of this machine for long before this message (`isReturn`),
- * had said that they leave, or nobody knows: only then may there be something to show.
+ * had said that they leave, or nobody knows; or when it is their first one here since they came back
+ * to another session: only then may there be something to show.
  */
 export function recordPersonSeen(
   input: HookInput,
@@ -159,13 +188,20 @@ export function recordPersonSeen(
     // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be here.
     const machine = seenOnMachine();
     const at = personSession(input);
-    if (!at) return null;
+    if (!at) {
+      // They came back all the same, and the sessions that ask something have to know.
+      if (ended || (machine !== null && isReturn(machine, Date.now()))) touch(backStamp());
+      return null;
+    }
     // A host with an older Workit writes only the one of the repository.
     const here = path.join(at.store, "hooks", "person.seen");
     const last = Math.max(machine ?? 0, writtenAt(here) ?? 0);
     touch(here);
     if (ended) back = { ...at, left: ended.since };
     else if (isReturn(last, Date.now())) back = at;
+    if (back) touch(backStamp());
+    const returned = returnedElsewhere(input, at);
+    if (!back && returned !== null) back = { ...at, returned };
     if (ended)
       appendHookObserved(
         input.cwd,

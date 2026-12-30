@@ -26,6 +26,7 @@ import {
 import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
 import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
 import { isReturn } from "@/packages/workit-core/src/hooks/person-seen";
+import { sessionMarkerFile } from "@/packages/workit-core/src/hooks/session-marker";
 import { catchUpNow } from "@/packages/workit-core/src/hooks/catch-up-show";
 import { readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -443,6 +444,11 @@ test("Given the band asks again, Then it has the tabs of the same absence, also 
 });
 
 const FENCE = { ...ask(45, "Paint the fence?", "s-b"), item: "b1b2c3d4e5f6" };
+/** What the stop hook leaves once a session asked something. */
+const askedIn = (cwd: string, session: string) => {
+  const at = { ...input(cwd), host: "claude_code" } as const;
+  writeFileSync(`${sessionMarkerFile(at, session, path.join(cwd, ".git", "workit"))}.asks`, "{}");
+};
 /** What a band of `session` reads now. */
 const stateIn = (cwd: string, session: string, isAll = false): CatchUp => {
   const read = readCatchUp(cwd, {
@@ -455,8 +461,9 @@ const stateIn = (cwd: string, session: string, isAll = false): CatchUp => {
   return read.value;
 };
 
-test("Given a session without news of its own, When the person comes back to it, Then what another one asks is one line there, and gone once they typed in the other", () => {
+test("Given a session without news of its own, When the person comes back to it, Then what another one asks is one line there, and at their next message there the other shows its own, once", () => {
   const cwd = repo([seen(300), seen(310, "s-b"), ...work(300, 0, "s-b"), FENCE]);
+  askedIn(cwd, "s-b");
   const { screen = "" } = types(cwd, "s-a");
   expect(screen).toContain("\nNeeds you  nothing\n");
   expect(screen).toEndWith("\n1 waits in another session: “Paint the fence?”");
@@ -466,6 +473,10 @@ test("Given a session without news of its own, When the person comes back to it,
     elsewhere: [{ text: "Paint the fence?", count: 1 }],
   });
 
+  const own = types(cwd, "s-b");
+  expect(own.screen).toBe("Needs you  1. Paint the fence?");
+  expect(own.model).toContain("what this session still asks the user is on their screen; if they");
+  expect(own.model).not.toContain("1. Paint the fence");
   expect(types(cwd, "s-b").screen).toBeUndefined();
   // Told there: no window names it any more, nor has it in full.
   expect(stateIn(cwd, "s-a", true)).toMatchObject({ needsYou: [], elsewhere: [] });
@@ -496,3 +507,77 @@ test.skipIf(process.platform === "win32")(
     expect(catchUpNow(input(cwd), () => [])).toBeNull();
   },
 );
+
+test("Given a question open in another repository, When the person comes back here, Then nothing here names it, and at their first message there it shows once, whole", () => {
+  const here = repo(AWAY);
+  const there = repo([
+    seen(300, "s-b"),
+    ...[1, 2, 3, 4, 5].map((n) => ({
+      ...ask(200 + n, `Question ${n} of the other one?`, "s-b"),
+      item: `${n}1b2c3d4e5f6`,
+    })),
+  ]);
+  askedIn(there, "s-b");
+  const { screen } = types(here, "s-a");
+  expect(screen).toContain("Pick a color");
+  expect(screen).not.toContain("of the other one");
+  const lines = types(there, "s-b").screen!.split("\n");
+  expect(lines).toHaveLength(5);
+  for (const n of [1, 2, 3, 4, 5])
+    expect(lines.filter((line) => line.includes(`Question ${n} of`))).toHaveLength(1);
+  expect(types(there, "s-b").screen).toBeUndefined();
+  expect(types(here, "s-a").screen).toBeUndefined();
+});
+
+test("Given a return to a folder where Workit keeps nothing, to one without news, or one that the eight lines cut, Then the session that asks still shows its own", () => {
+  const asks = () => {
+    const cwd = repo([seen(300, "s-b"), FENCE]);
+    askedIn(cwd, "s-b");
+    return cwd;
+  };
+  const bare = tempRoot("workit-show-bare-");
+  roots.push(bare);
+  for (const [name, first] of [
+    ["nothing kept", () => bare],
+    ["no news", () => repo([seen(300)])],
+  ] as const) {
+    const cwd = asks();
+    expect(types(first(), "s-a").screen, name).toBeUndefined();
+    expect(types(cwd, "s-b").screen, name).toContain("Paint the fence?");
+  }
+  // Four sessions wait: two are named, two only counted, and each tells its own.
+  const others = ["s-c", "s-d", "s-e", "s-f"];
+  const cwd = repo([
+    ...AWAY,
+    ...others.flatMap((session, nth) => [
+      seen(310, session),
+      { ...ask(50 + nth, `What about ${session}?`, session), item: `${nth}2b2c3d4e5f6` },
+    ]),
+  ]);
+  for (const session of others) askedIn(cwd, session);
+  expect(types(cwd, "s-a").screen).toEndWith("“What about s-c?”, “What about s-d?”, 2 more");
+  for (const session of others)
+    expect(types(cwd, session).screen, session).toContain(`What about ${session}?`);
+});
+
+test("Given nobody was away, When the person changes the session, Then it shows nothing", () => {
+  const cwd = repo([seen(20), seen(20, "s-b"), FENCE]);
+  askedIn(cwd, "s-b");
+  types(cwd, "s-a");
+  expect(types(cwd, "s-b").screen).toBeUndefined();
+});
+
+test("Given more own questions than seven lines hold, Then the last line counts the rest", () => {
+  const cwd = repo([
+    seen(300, "s-b"),
+    ...Array.from({ length: 9 }, (_, n) => ({
+      ...ask(100 + n, `Thing ${n} to choose?`, "s-b"),
+      item: `${n}3b2c3d4e5f6`,
+    })),
+  ]);
+  askedIn(cwd, "s-b");
+  types(repo(AWAY), "s-a");
+  const lines = types(cwd, "s-b").screen!.split("\n");
+  expect(lines).toHaveLength(7);
+  expect(lines[6]).toEndWith("(+2)");
+});

@@ -533,9 +533,34 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
 };
 
 /** What shows by itself has at most so many lines, its first one included. */
-export const MAX_BRIEF = 8;
+const MAX_BRIEF = 8;
 const MAX_BRIEF_ASKS = 3;
 const MAX_BRIEF_TEXT = 100;
+
+const cutTo = (text: string): string => plain(text, MAX_BRIEF_TEXT);
+
+/** The first `shown` of them; the last one counts the others. */
+const counted = (items: readonly string[], shown: number): string[] =>
+  items
+    .slice(0, shown)
+    .map((item, at) =>
+      at === shown - 1 && items.length > shown ? `${item} (+${items.length - shown})` : item,
+    );
+
+const briefAsks = ({ needsYou }: Pick<CatchUp, "needsYou">, words: Words): string[] =>
+  twinsOf(needsYou).map(([ask], at) => {
+    const advice = ask.recommend
+      ? `   ${words.recommend(plain(ask.recommend, MAX_BRIEF_TEXT / 2))}`
+      : "";
+    return `${at + 1}. ${ask.via === "text" ? "? " : ""}${cutTo(ask.text)}${advice}`;
+  });
+
+const underNeeds = (asks: readonly string[], column: number, words: Words): string[] =>
+  asks.map((text, at) => `${(at ? "" : words.labels.needs).padEnd(column)}  ${text}`);
+
+/** Only what waits for the person here, under a first line. */
+export const ownLines = (state: Pick<CatchUp, "needsYou">, words: Words): string[] =>
+  underNeeds(counted(briefAsks(state, words), MAX_BRIEF - 1), words.labels.needs.length, words);
 
 /** What came since the person left, in one line: up to two results by name, more as counts. */
 const briefDone = (state: CatchUp, words: Words): string[] => {
@@ -557,13 +582,6 @@ const briefDone = (state: CatchUp, words: Words): string[] => {
  */
 export const briefLines = (state: CatchUp, words: Words): string[] => {
   const { labels } = words;
-  const cutTo = (text: string): string => plain(text, MAX_BRIEF_TEXT);
-  const counted = (items: readonly string[], shown: number): string[] =>
-    items
-      .slice(0, shown)
-      .map((item, at) =>
-        at === shown - 1 && items.length > shown ? `${item} (+${items.length - shown})` : item,
-      );
   const others = elsewhereLine(state, words);
   const parts: [string, string[]][] = [
     [labels.trouble, state.trouble.map((item) => troubleLine(item, state.now, words))],
@@ -586,17 +604,12 @@ export const briefLines = (state: CatchUp, words: Words): string[] => {
   const rest = parts.flatMap(([label, items]): [string, string][] =>
     counted([...new Set(items)], 1).map((text) => [label, text]),
   );
-  const asks = twinsOf(state.needsYou).map(([ask], at) => {
-    const advice = ask.recommend
-      ? `   ${words.recommend(plain(ask.recommend, MAX_BRIEF_TEXT / 2))}`
-      : "";
-    return `${at + 1}. ${ask.via === "text" ? "? " : ""}${cutTo(ask.text)}${advice}`;
-  });
+  const asks = briefAsks(state, words);
   const room = Math.min(MAX_BRIEF_ASKS, MAX_BRIEF - 1 - rest.length - (others ? 1 : 0));
   const needs = counted(asks.length ? asks : [words.nothing], room);
   const column = Math.max(...[labels.needs, ...rest.map(([label]) => label)].map((l) => l.length));
   return [
-    ...needs.map((text, at) => `${(at ? "" : labels.needs).padEnd(column)}  ${text}`),
+    ...underNeeds(needs, column, words),
     ...rest.map(([label, text]) => `${label.padEnd(column)}  ${text}`),
     ...(others ? [others] : []),
   ];
