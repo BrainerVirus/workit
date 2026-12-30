@@ -1021,6 +1021,18 @@ export const fanoutRows = (
 export const createdWorktrees = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, { types: ["fanout.worktree.created", "fanout.worktree.creating"] });
 
+/** Where helpers began and were stopped, and which worktree was made for which branch. */
+export const helperPlaceRows = (cwd: string): LedgerResult<StoredRow[]> =>
+  every(cwd, {
+    types: [
+      "helper.started",
+      "helper.taken_up",
+      "helper.stopped",
+      "helper.failed",
+      "fanout.worktree.created",
+    ],
+  });
+
 /** What `ledger list` shows: the newest `last` rows that match, oldest first; `person.seen` only by its type. */
 export const listedRows = (
   cwd: string,

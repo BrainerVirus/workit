@@ -117,7 +117,7 @@ export function branchCreatedAt(cwd: string, branch: string): string | null {
 
 /**
  * Does the branch's reflog show a commit made on it inside `start..head`?
- * A commit, cherry-pick or rebased pick counts; a fast-forward, reset or
+ * A commit, cherry-pick, revert, applied mail or rebased pick counts; a fast-forward, reset or
  * branch creation does not, and neither does a rebase that only moved it.
  */
 export function hasOwnCommits(
@@ -133,7 +133,9 @@ export function hasOwnCommits(
     const [sha, subject = ""] = line.split("\0");
     if (!sha) continue;
     const made =
-      /^(?:commit(?: \((?:initial|amend)\))?|cherry-pick|rebase(?: -i)? \(pick\)):/u.test(subject);
+      /^(?:commit(?: \((?:initial|amend|cherry-pick)\))?|cherry-pick|revert|am|rebase(?: -i)? \(pick\)):/u.test(
+        subject,
+      );
     const onto = /^rebase(?: -i)? \(finish\): \S+ onto ([0-9a-f]+)/u.exec(subject)?.[1];
     if (!made && !(onto && !sha.startsWith(onto) && !onto.startsWith(sha))) continue;
     if (sha !== head && !isAncestor(cwd, sha, head)) continue;

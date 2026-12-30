@@ -1135,6 +1135,8 @@ export function writeScratchOwner(
     host?: string | null;
     pid?: number | null;
     pidStart?: string | null;
+    /** The repository it was made for, whose plans say whether its slice is open. */
+    repo?: string | null;
     now?: number;
   },
 ): boolean {
@@ -1148,6 +1150,7 @@ export function writeScratchOwner(
     ...(owner.host ? { host: owner.host } : {}),
     ...(owner.pid !== undefined ? { pid: owner.pid } : {}),
     ...(owner.pidStart !== undefined ? { pidStart: owner.pidStart } : {}),
+    ...(owner.repo ? { repo: owner.repo } : {}),
     machine: os.hostname(),
     createdAt: new Date(owner.now ?? Date.now()).toISOString(),
   };
@@ -1168,7 +1171,7 @@ export function writeScratchOwner(
 }
 
 /** Make the worker's scratch dir (mode 0700); an Error when its place is not safe to use. */
-function ensureScratch(dir: string): string | Error {
+function ensureScratch(dir: string, cwd: string): string | Error {
   const problem = scratchProblem(dir, process.env);
   if (problem) return new Error(problem);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -1186,7 +1189,7 @@ function ensureScratch(dir: string): string | Error {
     } catch (error) {
       missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     }
-    if (missing) writeScratchOwner(dir, { session });
+    if (missing) writeScratchOwner(dir, { session, repo: mainCheckout(cwd) });
   }
   return dir;
 }
@@ -1383,7 +1386,7 @@ function makeSliceWorktree(
       );
     const loose = looseCommit(cwd, owned.admin);
     excludeScratch(cwd);
-    const kept = ensureScratch(scratch);
+    const kept = ensureScratch(scratch, cwd);
     if (kept instanceof Error) return scratchBlocked(kept);
     const deps = worktreeDependencies(
       mainCheckout(cwd),
@@ -1562,7 +1565,7 @@ function makeSliceWorktree(
     } else if (recorded) notes.push(`${recorded.error}; record it with: ${recorded.unblock}`);
   }
   excludeScratch(cwd);
-  const made = ensureScratch(scratch);
+  const made = ensureScratch(scratch, cwd);
   if (made instanceof Error) return scratchBlocked(made);
   if (begun) dropModules(cwd, target, token);
   const deps = worktreeDependencies(

@@ -24,6 +24,7 @@ import {
 } from "../fanout-worktree";
 import { gitDirs } from "../git/facts";
 import { cwdProbe, type ProcessCwd } from "./cleanup";
+import { openSliceHold } from "./cleanup-new-work";
 import {
   checkoutKey,
   leadOf,
@@ -55,6 +56,7 @@ type ScratchOwnerMarker = {
   machine?: string;
   createdAt?: string;
   endedAt?: string;
+  repo?: string;
 };
 
 export type ScratchOwnerState = "active" | "ended" | "unknown";
@@ -158,6 +160,7 @@ const readScratchOwner = (dir: string): ScratchOwnerMarker | null => {
       ...(typeof raw.pid === "number" ? { pid: raw.pid } : {}),
       ...(typeof raw.pidStart === "string" ? { pidStart: raw.pidStart } : {}),
       ...(typeof raw.machine === "string" ? { machine: raw.machine } : {}),
+      ...(typeof raw.repo === "string" && raw.repo ? { repo: raw.repo } : {}),
       ...(typeof raw.createdAt === "string" ? { createdAt: raw.createdAt } : {}),
       ...(typeof raw.endedAt === "string" && !Number.isNaN(Date.parse(raw.endedAt))
         ? { endedAt: raw.endedAt }
@@ -661,6 +664,14 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
         reason: "worktree still exists (managed by gc --worktrees)",
       };
     if (owner.ownerState !== "ended") return { ...base, action: "keep", reason: owner.detail };
+    // Its worktree is gone, but the notes in it are the slice's until that landed.
+    const open =
+      candidate.worktreePath &&
+      openSliceHold(readScratchOwner(candidate.path)?.repo ?? cwd, {
+        branch: null,
+        worktree: candidate.worktreePath,
+      });
+    if (open) return { ...base, action: "keep", reason: open };
     return { ...base, action: "remove", reason: owner.detail };
   };
 

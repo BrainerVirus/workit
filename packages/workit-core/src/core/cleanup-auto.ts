@@ -28,10 +28,13 @@ import { resolveStore } from "../store/paths";
 import { sweepWorktrees } from "./cleanup";
 import { SCRATCH_ATTENTION_BYTES, sweepScratch } from "./cleanup-scratch";
 import { pruneMarkers } from "./markers";
+import { personStepsIn } from "./person-command";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
 import { workspaceCleanup } from "./workspaces";
 
 const MAX_REPOS = 10;
+/** Commands the notice spells out; the rest are in `workit gc --trash`. */
+const UNDO_SHOWN = 3;
 
 export type AutoGcCounts = {
   reposChecked: number;
@@ -45,6 +48,8 @@ export type AutoGcCounts = {
   unknownScratchCount: number;
   unknownScratchBytes: number;
   attentionNotes: string[];
+  /** For each trashed worktree, the command that brings it back with its scratch dir. */
+  undo: string[];
 };
 
 export type AutoGcReport = {
@@ -75,6 +80,7 @@ const emptyCounts = (): AutoGcCounts => ({
   unknownScratchCount: 0,
   unknownScratchBytes: 0,
   attentionNotes: [],
+  undo: [],
 });
 
 const canonical = (dir: string): string => {
@@ -158,7 +164,9 @@ const plural = (n: number, singular: string, pluralForm = `${singular}s`): strin
 const formatAutoGcSummary = (counts: AutoGcCounts): string | null => {
   const cleaned: string[] = [];
   if (counts.worktreesTrashed > 0)
-    cleaned.push(`trashed ${plural(counts.worktreesTrashed, "merged worktree")}`);
+    cleaned.push(
+      `trashed ${plural(counts.worktreesTrashed, "merged worktree")} (undo: ${counts.undo.slice(0, UNDO_SHOWN).join(" | ")}${counts.undo.length > UNDO_SHOWN ? ` | and ${counts.undo.length - UNDO_SHOWN} more: workit gc --trash` : ""})`,
+    );
   if (counts.trashPurged > 0)
     cleaned.push(
       `purged ${plural(counts.trashPurged, "expired trash entry", "expired trash entries")}`,
@@ -219,7 +227,17 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
       counts.reposChecked += 1;
       if (workspaceCleanup(repo).mode === "keep") continue;
       try {
-        const wt = sweepWorktrees(repo, { apply: true, actor: options.actor, env });
+        const wt = sweepWorktrees(repo, {
+          apply: true,
+          automatic: true,
+          actor: options.actor,
+          env,
+        });
+        counts.undo.push(
+          ...wt.trashed.map(({ name }) =>
+            personStepsIn(repo, [["workit", "gc", "--restore", name]]),
+          ),
+        );
         counts.worktreesTrashed += wt.trashed.length;
         counts.goneBranchesDeleted += wt.deletedBranches.length;
         counts.trashPurged += (wt.purge?.purged.length ?? 0) + (wt.purge?.branches.length ?? 0);

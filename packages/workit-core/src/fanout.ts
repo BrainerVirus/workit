@@ -1080,10 +1080,18 @@ function planFinished(
   plan: FanoutFile,
   rows: readonly Record<string, unknown>[],
 ): boolean {
-  if (plan.slices.length === 0) return false;
+  return plan.slices.length > 0 && plan.slices.every(sliceFinished(cwd, plan, rows));
+}
+
+/** planFinished for one slice of the plan. */
+function sliceFinished(
+  cwd: string,
+  plan: FanoutFile,
+  rows: readonly Record<string, unknown>[],
+): (slice: Slice) => boolean {
   const trunk = trunkRef(cwd, plan.trunk);
   const ctx = trunk ? { cwd, trunk, forge: null } : null;
-  return plan.slices.every((slice) => {
+  return (slice) => {
     const head = branchRef(cwd, slice.branch);
     const merged = rows.some(
       (row) =>
@@ -1094,15 +1102,16 @@ function planFinished(
     );
     if (merged) return true;
     if (!head || !ctx) return false;
-    const released = rows.some(
+    // The newest of the two: a slice released and made again is at work again.
+    const last = rows.findLast(
       (row) =>
-        row.type === "fanout.worktree.released" &&
+        (row.type === "fanout.worktree.created" ||
+          (row.type === "fanout.worktree.released" && row.outcome === "removed")) &&
         row.fanout === plan.name &&
         row.slice === slice.id &&
-        row.outcome === "removed" &&
         inSliceRun(row, slice),
     );
-    if (released) {
+    if (last?.type === "fanout.worktree.released") {
       const ahead = gitRun(cwd, ["rev-list", "--count", `${ctx.trunk}..${head}`]);
       if (ahead.ok && ahead.stdout.trim() === "0") return true;
     }
@@ -1116,7 +1125,27 @@ function planFinished(
       sliceHash: slice.hash || null,
       rows,
     }).landed;
-  });
+  };
+}
+
+/**
+ * The slice `match` takes that is still open, with its plan, or null: its
+ * branch is there, and it is not finished (planFinished).
+ */
+export function openSlice(
+  cwd: string,
+  match: (slice: Slice) => boolean,
+): { plan: string; slice: string } | null {
+  const plans = listFanouts(cwd);
+  for (const plan of plans.ok ? plans.data : []) {
+    const mine = plan.slices.filter((slice) => match(slice) && branchRef(cwd, slice.branch));
+    if (!mine.length) continue;
+    const rows = fanoutRows(cwd, plan);
+    const isFinished = sliceFinished(cwd, plan, rows.ok ? rows.value : []);
+    const open = mine.find((slice) => !isFinished(slice));
+    if (open) return { plan: plan.name, slice: open.id };
+  }
+  return null;
 }
 
 /** A one-slice plan named after its slice, as `adhocPlan` (fanout-adhoc.ts) records one. */
