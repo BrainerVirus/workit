@@ -586,7 +586,7 @@ leaves a chosen template unfilled: the repo's own, or Workit's when
 
 - `auto` (default): the repo's GitHub or GitLab template, checked by
   `pr create`. A repo without one is not checked: `pr create` works as before
-  and `workit pr template` prints Workit's (Summary, Evidence, Merge danger) as
+  and `workit pr template` prints Workit's (Proof, Not tried) as
   a suggestion. Workit looks in
   `.gitlab/merge_request_templates/Default.md`,
   `.github/pull_request_template.md` (either case), its

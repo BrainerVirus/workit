@@ -4,6 +4,7 @@
 // polls with pollBranchChecks before it tags. `--tag <t>` waits on the runs
 // the tag push started (#773), the read `release tag --wait` polls.
 import { tipCi, type CiPresence } from "@workit-dev/core/src/forge/ci-presence";
+import { awaitedPush, runToCome, unseenRerun } from "@workit-dev/core/src/forge/ci-new-run";
 import {
   releaseWorkflowOn,
   tagWorkflowRuns,
@@ -33,12 +34,14 @@ export type BranchPoll = {
   polls: number;
   /** Past the grace with no check on the tip: whether CI runs there, and why. */
   ci?: CiPresence;
+  /** The run still to come while the forge shows the one before it (#1525). */
+  toCome?: string;
 };
 
 /**
  * Poll the checks on `branch` while the readiness reducer says wait and
  * `deadline` is ahead. A moved tip waits only when `waitMoved` (ci wait
- * --head: the push may not have landed yet).
+ * --head: the push may not have landed yet), and so does the result of the run before.
  */
 export async function pollBranchChecks(
   resolved: ResolvedForge,
@@ -77,7 +80,7 @@ export async function pollBranchChecks(
       const grace = forgeDeps.now() - options.started < NO_CHECKS_GRACE_MS;
       // A registered check, even a skipped one, means CI runs; an empty set past the grace asks the forge.
       const ci = checks.checks.length === 0 && !grace ? tipPresence(checks) : null;
-      const verdict = readiness({
+      let verdict = readiness({
         reported: {
           failing: failingChecks(checks).length > 0,
           pending: checks.checks.some((check) => check.state === "pending"),
@@ -92,7 +95,26 @@ export async function pollBranchChecks(
         grace,
         policy: { unreported: "wait" },
       });
-      last = { checks, verdict, polls, ...(ci ? { ci } : {}) };
+      let toCome: string | null = null;
+      if (options.waitMoved === true && verdict.state !== "waiting") {
+        const pushed = options.sha
+          ? null
+          : awaitedPush(options.cwd, {
+              remote: resolved.remote,
+              branch,
+              now: checks.sha,
+              elapsedMs: forgeDeps.now() - options.started,
+            });
+        if (pushed) toCome = `the forge does not show the pushed tip ${pushed.slice(0, 12)} yet`;
+        else if (checks.sha)
+          toCome = runToCome(options.cwd, resolved, {
+            sha: checks.sha,
+            failing: verdict.state === "failed" ? failingChecks(checks) : [],
+            now: forgeDeps.now(),
+          });
+        if (toCome) verdict = { state: "waiting", reason: "checks_pending" };
+      }
+      last = { checks, verdict, polls, ...(ci ? { ci } : {}), ...(toCome ? { toCome } : {}) };
       options.onPoll?.(last);
       if (verdict.state !== "waiting") return { ok: true, data: last };
       if (verdict.reason === "head_mismatch" && options.waitMoved !== true)
@@ -136,10 +158,10 @@ export async function waitOnBranch(
     waitMoved: true,
     requireAll: true,
     cwd: io.cwd,
-    onPoll: ({ checks }) => {
+    onPoll: ({ checks, toCome }) => {
       const pending = checks.checks.filter((check) => check.state === "pending");
       waiting.label(
-        `Waiting for CI on ${branch}: ${pending.length} check${pending.length === 1 ? "" : "s"} pending`,
+        `Waiting for CI on ${branch}: ${toCome ?? `${pending.length} check${pending.length === 1 ? "" : "s"} pending`}`,
       );
     },
   });
@@ -148,7 +170,7 @@ export async function waitOnBranch(
     waiting.end("failed");
     return forgeFail(io, polled, { branch });
   }
-  const { checks, verdict, polls } = polled.data;
+  const { checks, verdict, polls, toCome } = polled.data;
   waiting.end(verdict.state === "ready" ? "done" : "failed");
   const sha = checks.sha;
   const at = sha ? ` at ${sha.slice(0, 12)}` : "";
@@ -165,6 +187,7 @@ export async function waitOnBranch(
       url,
     })),
     ...(missing.length ? { missingRequired: missing } : {}),
+    ...(toCome ? { toCome } : {}),
     polls,
     elapsedMs,
     timeoutMs,
@@ -202,6 +225,10 @@ export async function waitOnBranch(
   const after = seconds(elapsedMs);
   const pending = (error: string, unblock = `Retry as: ${retry}`) =>
     emit(io, fail("pending", error, { data, unblock }));
+  if (toCome)
+    return pending(
+      `CI on ${branch}${at} still waits for the new run after ${after}: ${toCome}; the checks shown are of the run before`,
+    );
   if (verdict.reason === "head_mismatch")
     return pending(
       `CI on ${branch} still reports ${sha?.slice(0, 12) ?? "another commit"}, not ${head}, after ${after}`,
@@ -259,7 +286,10 @@ export async function waitOnTag(
     if (read.ok) {
       errors = 0;
       runs = read.data;
-      if (runs.some((entry) => entry.state === "failing"))
+      // `ci rerun --run` a moment ago: the runs may still show the attempt before.
+      const unseen = sha ? unseenRerun(io.cwd, resolved, { sha, now: forgeDeps.now() }) : null;
+      if (unseen) reason = "new_run_pending";
+      else if (runs.some((entry) => entry.state === "failing"))
         [state, reason] = ["failed", "run_failed"];
       else if (runs.length && runs.every((entry) => entry.state === "passing"))
         [state, reason] = ["ready", "runs_passed"];
@@ -268,9 +298,11 @@ export async function waitOnTag(
       else reason = runs.length ? "runs_pending" : "no_runs_yet";
       if (state !== "in_progress") break;
       waiting.label(
-        runs.length
-          ? `Waiting for CI on tag ${tag}: ${runs.map((entry) => `${entry.name} (run ${entry.id}) ${entry.state}`).join(", ")}`
-          : `Waiting for CI on tag ${tag}: no run yet`,
+        unseen
+          ? `Waiting for CI on tag ${tag}: ${unseen}`
+          : runs.length
+            ? `Waiting for CI on tag ${tag}: ${runs.map((entry) => `${entry.name} (run ${entry.id}) ${entry.state}`).join(", ")}`
+            : `Waiting for CI on tag ${tag}: no run yet`,
       );
     } else {
       errors += 1;
@@ -321,12 +353,14 @@ export async function waitOnTag(
     io,
     fail(
       "pending",
-      runs.length
-        ? `CI on tag ${tag}${at} still running ${polledFor}: ${runs
-            .filter((entry) => entry.state === "pending")
-            .map(named)
-            .join(", ")}`
-        : `CI on tag ${tag}${at}: no run registered ${polledFor} (${presence.why})`,
+      reason === "new_run_pending"
+        ? `CI on tag ${tag}${at} still waits for the re-run ${polledFor}; the runs shown are of the attempt before`
+        : runs.length
+          ? `CI on tag ${tag}${at} still running ${polledFor}: ${runs
+              .filter((entry) => entry.state === "pending")
+              .map(named)
+              .join(", ")}`
+          : `CI on tag ${tag}${at}: no run registered ${polledFor} (${presence.why})`,
       { data, unblock: `Retry as: workit ci wait --tag ${tag}` },
     ),
   );
