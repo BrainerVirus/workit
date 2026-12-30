@@ -7,6 +7,7 @@ import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
@@ -617,6 +618,52 @@ test("Given an open question, When the person writes, Then every provider's mode
   }
 });
 
+test("Given a question that the newest list lacks, When nobody writes in that session again, Then the first message of a new session tells its agent, once, and the person sees it as left out", async () => {
+  for (const model of [CLAUDE, OTHER]) {
+    const { root } = standingRepo();
+    const host = await boot(root, model);
+    const stored: Record<string, unknown>[] = [];
+    host.current.stored = stored;
+    for (const [nth, items] of [
+      ["Approve the release text?", "Change the lab password"],
+      ["Change the lab password"],
+    ].entries()) {
+      const created = Date.now();
+      // The second run answers a helper's report, which no person wrote.
+      stored.push({
+        type: "assistant",
+        id: `msg_${nth}`,
+        time: { created, completed: created },
+        finish: "stop",
+        content: [
+          { type: "text", text: `**Needs you**\n${items.map((item) => `- ${item}`).join("\n")}` },
+        ],
+      });
+      host.current.time = { busy: created, idle: created + 1 };
+      host.current.outcome = "succeeded";
+      await host.emit({
+        type: "session.execution.succeeded",
+        data: { sessionID: LEAD },
+        durable: { seq: nth + 1 },
+      });
+    }
+    const read = readCatchUp(root, { session: "ses_new", env: process.env, running: () => [] });
+    if (!read.ok) throw new Error(read.error);
+    expect(read.value).toMatchObject({
+      needsYou: [],
+      leftOut: [{ text: "Approve the release text?", session: LEAD }],
+    });
+    const told = () => host.sent.filter(({ text }) => text.includes("Approve the release text?"));
+    await host.prompt("ses_new", "hello", "steer", "msg_a");
+    await host.prompt("ses_new", "and now?", "steer", "msg_b");
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ sessionID: "ses_new", resume: false });
+    expect(told()[0].text).toMatch(
+      /left out of the newest list \(1\): \[[0-9a-f]{6}\] "Approve the release text\?"/u,
+    );
+  }
+});
+
 test("Given an answer that settled an item, When the person takes their message back and writes again, Then the item is open again and the agent is told of it anew", async () => {
   for (const model of [CLAUDE, OTHER]) {
     const { root } = standingRepo();
@@ -860,7 +907,8 @@ test("Given a person who is back, When they type, Then one message before the pr
       /^You were away 1 h 40 min\. Needs you: Pick a color\nThe agent stopped .* and waits for you\.\n\nNeeds you\n {2}1\. Pick a color\n/u,
     );
     expect(message.text).toContain("the user was away 1 h 40 min.");
-    expect(message.text).not.toContain("Needs you");
+    // The person's text is not the model's: that one gets the question as its own note.
+    expect(message.text).not.toContain("Needs you\n");
     // What the panel in OpenCode Desktop draws; the model does not get it.
     expect(message.metadata).toMatchObject({
       workitCatchUp: {

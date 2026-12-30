@@ -86,6 +86,7 @@ const PLACES = {
   shells: "background commands",
   questions: "questions",
   theirs: "things the person does",
+  leftOut: "questions left out of a newer list",
   next: "next steps",
   worked: "last work",
   open: "not landed",
@@ -369,6 +370,13 @@ const sections = (
       all,
     ),
     section(
+      "leftOut",
+      "left out of the newest list, not settled",
+      () => (state.leftOut ?? []).map((ask) => `${shortId(ask)} "${cut(ask.text)}"`),
+      // After a compaction the agent's next note tells its own.
+      ["full", "brief"],
+    ),
+    section(
       "open",
       "not landed yet, as far as Workit saw",
       () => [
@@ -500,7 +508,9 @@ export const recapLines = (
             ],
       );
     const tail = [
-      ...(shown.needsYou?.length || (use !== "brief" && state.session && shown.noted?.length)
+      ...(shown.needsYou?.length ||
+      shown.leftOut?.length ||
+      (use !== "brief" && state.session && shown.noted?.length)
         ? [done]
         : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),

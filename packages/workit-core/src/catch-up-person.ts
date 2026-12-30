@@ -192,6 +192,18 @@ const hiddenLine = (state: Pick<CatchUp, "expired" | "settled">, words: Words): 
   return unseen ? [words.hidden(unseen)] : [];
 };
 
+const MAX_LEFT = 2;
+
+/** What the newest lists left out: one short row, however many there are. */
+const leftOutLine = ({ leftOut }: CatchUp, words: Words, max: number): string[] => {
+  if (!leftOut.length) return [];
+  const names = leftOut.slice(0, MAX_LEFT).map(({ text }) => plain(text, Math.min(60, max)));
+  const rest = leftOut.length - names.length;
+  return [
+    `  ${words.leftOut(leftOut.length)}: ${[...names, ...(rest ? [words.hidden(words.more(rest))] : [])].join(", ")}`,
+  ];
+};
+
 /** What a check looks at, never its name. */
 const checkWord = (name: string, words: Words): string =>
   /test|spec|e2e/iu.test(name)
@@ -494,6 +506,7 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       asks.length ? "" : words.nothing,
       ...asks,
       ...(rest ? [`     ${words.more(rest)}`] : []),
+      ...leftOutLine(state, words, room.text),
       ...hiddenLine(state, words).map((line) => `  ${line}`),
     ],
     3,

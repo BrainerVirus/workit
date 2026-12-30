@@ -39,6 +39,8 @@ export type OpenAsk = {
   settled?: string;
   /** When that was. */
   settledAt?: string;
+  /** When the newest list left it out. Not of an item that an older version hid: that stays hidden. */
+  outAt?: string;
   /** The person does it by then: it comes back once, at `back`. */
   due?: string;
   back?: string;
@@ -51,7 +53,7 @@ export type OpenAsk = {
 
 export type Asks = {
   open: OpenAsk[];
-  /** A newer list has it no more: shown nowhere. The agent hears of it once (`stillOut`). */
+  /** A newer list has it no more. The person sees those with `outAt` until they are settled; the agent hears of each once (`stillOut`). */
   left: OpenAsk[];
   /** What an agent's `Settled:` line closed, newest first: nobody but the agent says so, so it stays to be seen. */
   settled: OpenAsk[];
@@ -210,13 +212,19 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
   const settle = (ask: Tracked, row: AskRow, how: Settled): void => {
     if (how === "left") {
       if (ask.state === "open" && ask.session === row.actor.session)
-        move({ ...ask, state: "left" });
+        move({ ...ask, state: "left", ...(row.keeps === true ? { outAt: row.at } : {}) });
       return;
     }
     // The agent's line says nothing against the person's own word.
     if (how === "said" && !WAITS.has(ask.state)) return;
     const clicked = row.by === "click" ? (true as const) : undefined;
-    const closed: Tracked = { ...ask, state: STATES[how], settledAt: row.at, clicked };
+    const closed: Tracked = {
+      ...ask,
+      state: STATES[how],
+      settledAt: row.at,
+      clicked,
+      outAt: undefined,
+    };
     if (how === "said") closed.settled = text(row.answer) ?? "";
     if (how === "theirs") {
       closed.settled = text(row.answer);
@@ -342,9 +350,16 @@ export const leftOut = (
     )
     .map(plain);
 
-/** Of the items `owed` that fell out of a list, those of which the agent still has to say what became of them. */
-export const stillOut = ({ left }: Pick<Asks, "left">, owed: readonly string[]): OpenAsk[] =>
-  left.filter(({ item }) => owed.includes(item));
+/** What the newest lists left out and nobody settled: the person sees it, whoever was told. */
+export const leftToSee = ({ left }: Pick<Asks, "left">): OpenAsk[] =>
+  left.filter(({ outAt }) => outAt !== undefined);
+
+/** Names one time that an item fell out: when it does so again, that is news. */
+export const outKey = ({ item, outAt }: OpenAsk): string => `${item}@${outAt}`;
+
+/** Of what fell out, that of which the agent was not told: `told` has the `outKey` of the others. */
+export const stillOut = (from: Pick<Asks, "left">, told: readonly string[]): OpenAsk[] =>
+  leftToSee(from).filter((ask) => !told.includes(outKey(ask)));
 
 /** The items of `session` that its `Settled:` or `Yours:` line may close: those the person wrote after. */
 export const settledItems = (
@@ -363,8 +378,8 @@ export const settledItems = (
     .map(plain);
 
 /** The items that a merge or a release may settle. */
-export const mayBeFact = ({ open, theirs }: Asks): boolean =>
-  [...open, ...theirs].some((ask) => settledBy(ask.text) !== null);
+export const mayBeFact = ({ open, left, theirs }: Asks): boolean =>
+  [...open, ...left, ...theirs].some((ask) => settledBy(ask.text) !== null);
 
 /** The row that closes `ask`: `session` is the one that asked, whoever closes it. */
 export const settledRow = (ask: Pick<OpenAsk, "item" | "session">, how: Settled) => ({
@@ -372,6 +387,8 @@ export const settledRow = (ask: Pick<OpenAsk, "item" | "session">, how: Settled)
   item: ask.item,
   session: ask.session,
   how,
+  // An older version hid what it left out, and its rows lack this.
+  ...(how === "left" ? { keeps: true } : {}),
 });
 
 /** The row that opens `ask` again as it was: `session` is the one that asked, whoever opens it. */

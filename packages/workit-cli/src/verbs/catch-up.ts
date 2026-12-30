@@ -22,6 +22,7 @@ import { forgetNote, leaveToPerson } from "@workit-dev/core/src/hooks/needs-you"
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
 import {
+  leftToSee,
   quoted,
   readable,
   readAsks,
@@ -280,24 +281,31 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (asks && !asks.ok) return emit(io, fail(asks.code, asks.error));
   /** What an agent says was settled: it may be wrong, and only here it can be seen. */
   const settled = asks?.value.settled ?? [];
+  const out = asks ? leftToSee(asks.value).toReversed() : [];
   const theirs = asks?.value.theirs ?? [];
   /** What a click of the person in a panel closed. */
   const clicked = (asks?.value.done ?? []).filter((ask) => ask.clicked);
-  const { expired: _none, settled: closedByAgent, theirs: own, needsYou, ...rest } = state;
+  const { expired: _none, settled: closedByAgent, theirs: own, needsYou, leftOut, ...rest } = state;
   const data = {
     ...rest,
     needsYou: needsYou.map(withId),
+    leftOut: leftOut.map(withId),
     settled: closedByAgent.length,
     userDoes: own.map(withId),
     ...(asks ? { settledAsks: settled.map(withId), clickedDone: clicked.map(withId) } : {}),
   };
   return emit(io, ok(data), () => {
-    const closed = settled.length
+    const closed = out.length
       ? [
-          "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",
-          ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
+          "Left out of the newest list: --done <id> if it is settled, --reopen <id> if it still waits",
+          ...out.map(lineOf),
         ]
       : [];
+    if (settled.length)
+      closed.push(
+        "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",
+        ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
+      );
     if (clicked.length)
       closed.push(
         "Closed with a click in the panel: --reopen <id> if one still waits",

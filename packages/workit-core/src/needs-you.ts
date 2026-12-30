@@ -87,7 +87,11 @@ export const readable = (text: string, words?: (rest: string) => string): string
     },
   );
 
-/** What waits for the person, and what became of the rest: of `session`, or with null of every session of this repository. */
+/**
+ * What waits for the person, and what became of the rest: of `session`, or with null of
+ * every session of this repository. What a list left out comes from every session in both:
+ * the person may never go back to the one that asked.
+ */
 export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks> => {
   const rows = askRows(cwd);
   if (!rows.ok) return rows;
@@ -98,7 +102,7 @@ export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks
     ok: true,
     value: {
       open: own(all.open),
-      left: own(all.left),
+      left: all.left.filter((ask) => ask.outAt || session === null || ask.session === session),
       settled: own(all.settled),
       done: own(all.done),
       theirs: own(all.theirs),

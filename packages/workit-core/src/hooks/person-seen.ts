@@ -132,8 +132,9 @@ const isFirstSinceShown = (input: HookInput, at: PersonSession): boolean => {
   const last = writtenAt(stamp);
   if (last !== null && last >= shown) return false;
   touch(stamp);
-  // Without that file the session never asked anything (hooks/needs-you.ts).
-  return fs.existsSync(`${sessionMarkerFile(input, at.session, at.store)}.asks`);
+  // Without that file, or with an empty one (`{}`), the session never asked anything (hooks/needs-you.ts).
+  const asks = `${sessionMarkerFile(input, at.session, at.store)}.asks`;
+  return (fs.statSync(asks, { throwIfNoEntry: false })?.size ?? 0) > 2;
 };
 
 const stampOf = (input: HookInput, { session, store }: PersonSession): string =>

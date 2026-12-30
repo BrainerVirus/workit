@@ -62,6 +62,8 @@ const en = {
   unseen: (settled: number, _none: number) => (settled ? `${settled} settled by the agent` : ""),
   hidden: (unseen: string) => `${unseen}: workit catch-up --noted`,
   more: (count: number) => `${count} more`,
+  /** What a newer list no longer has, and nobody settled. */
+  leftOut: (count: number) => `Left out of the newest list (${count})`,
   /** `also`: something waits here too. */
   elsewhere: (count: number, sessions: number, names: string, also: boolean) =>
     `${count}${also ? " more" : ""} ${count === 1 ? "waits" : "wait"} in ${sessions === 1 ? "another session" : `${sessions} other sessions`}: ${names}`,
@@ -145,6 +147,7 @@ const es: Words = {
     settled ? `${settled} ${settled === 1 ? "cerrada" : "cerradas"} por el agente` : "",
   hidden: (unseen) => `${unseen}: workit catch-up --noted`,
   more: (count) => `${count} más`,
+  leftOut: (count) => `Fuera de la lista más reciente (${count})`,
   elsewhere: (count, sessions, names, also) =>
     `${count === 1 ? "Espera" : "Esperan"} ${count}${also ? " más" : ""} en ${sessions === 1 ? "otra sesión" : `otras ${sessions} sesiones`}: ${names}`,
   allNew: "todo nuevo (+)",
@@ -229,6 +232,7 @@ const pt: Words = {
     settled ? `${settled} ${settled === 1 ? "encerrada" : "encerradas"} pelo agente` : "",
   hidden: (unseen) => `${unseen}: workit catch-up --noted`,
   more: (count) => `mais ${count}`,
+  leftOut: (count) => `Fora da lista mais recente (${count})`,
   elsewhere: (count, sessions, names, also) =>
     `${also ? "Mais " : ""}${count} ${count === 1 ? "espera" : "esperam"} em ${sessions === 1 ? "outra sessão" : `outras ${sessions} sessões`}: ${names}`,
   allNew: "tudo novo (+)",

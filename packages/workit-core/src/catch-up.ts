@@ -27,7 +27,7 @@ import {
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
 import { askKey, isVague } from "./hooks/needs-reader";
-import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
+import { asksIn, byFact, leftToSee, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
@@ -117,6 +117,8 @@ export type CatchUp = {
   /** When the person last typed something here. */
   typedAt: string | null;
   needsYou: OpenAsk[];
+  /** What the newest lists left out and nobody settled, of every session, the newest first: not counted under Needs you. */
+  leftOut: OpenAsk[];
   /**
    * Seen from one session: the others of the repository in which something waits that the
    * person was not told since they are back, the newest first. `text`: its first question,
@@ -900,23 +902,20 @@ const build = (
 
 /** What waits for the person, of `session` or of all. */
 const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
-  const { open, settled, theirs } = asksIn(rows);
+  const { open, left, settled, theirs } = asksIn(rows);
+  const masked = (ask: OpenAsk): OpenAsk => ({
+    ...ask,
+    text: redactProse(ask.text),
+    ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
+    ...(ask.piece ? { piece: redactProse(ask.piece) } : {}),
+    ...(ask.settled ? { settled: redactProse(ask.settled) } : {}),
+  });
   const own = (asks: OpenAsk[]) =>
-    asks.flatMap((ask): OpenAsk[] =>
-      session !== null && ask.session !== session
-        ? []
-        : [
-            {
-              ...ask,
-              text: redactProse(ask.text),
-              ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
-              ...(ask.piece ? { piece: redactProse(ask.piece) } : {}),
-              ...(ask.settled ? { settled: redactProse(ask.settled) } : {}),
-            },
-          ],
-    );
+    asks.filter((ask) => session === null || ask.session === session).map(masked);
   return {
     needsYou: own(open),
+    // Of every session: the person may never go back to the one that asked.
+    leftOut: leftToSee({ left }).toReversed().map(masked),
     theirs: own(theirs),
     expired: [],
     settled: own(settled.filter((ask) => worthALook(ask, since))),
@@ -943,7 +942,7 @@ const waitingAt = (
   }: Pick<Scope, "session" | "here" | "back" | "now"> & {
     since: number;
   },
-): Pick<CatchUp, "needsYou" | "expired" | "settled" | "theirs" | "elsewhere"> => {
+): Pick<CatchUp, "needsYou" | "leftOut" | "expired" | "settled" | "theirs" | "elsewhere"> => {
   const all = waiting(asks, session, since);
   if (here === null) return { ...all, elsewhere: [] };
   const others = new Map<string, OpenAsk[]>();

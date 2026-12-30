@@ -7,7 +7,13 @@ import os from "node:os";
 import path from "node:path";
 import { terminalDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { main } from "@/packages/workit-cli/src/main";
+import {
+  claudeCodeAdapter,
+  codexAdapter,
+  dispatchHook,
+} from "@/packages/workit-core/src/hooks/index";
 import { appendHookObserved } from "@/packages/workit-core/src/ledger";
+import { fixture } from "../workit-core/hooks/hook-fixtures";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -36,10 +42,16 @@ const repo = (): string => {
 
 const { PATH } = process.env;
 type Terminal = { isTTY: boolean; columns: number };
-const run = async (cwd: string, session: string | null, args: string[], terminal?: Terminal) => {
+const run = async (
+  cwd: string,
+  session: string | null,
+  args: string[],
+  terminal?: Terminal,
+  verb = "catch-up",
+) => {
   let out = "";
   let err = "";
-  const code = await main(["catch-up", ...args], {
+  const code = await main([verb, ...args], {
     cwd,
     env: {
       PATH,
@@ -187,7 +199,116 @@ test("Given an id, When --done names it, Then that one is closed, from a termina
   expect(data.needsYou).toMatchObject([{ id: "a1b2c3", session: "s-a", text: "Blue or green?" }]);
 });
 
-test("Given an item that fell out of the list, When catch-up runs, Then it is nowhere, and --done and --reopen take its id", async () => {
+const RELEASE = "Approve the release text?";
+const PASSWORD = "Change the lab password";
+const list = (...items: string[]) =>
+  `Done.\n\n**Needs you**\n${items.map((item, at) => `${at + 1}. ${item}`).join("\n")}`;
+
+for (const [host, adapter] of [
+  ["claude-code", claudeCodeAdapter],
+  ["codex", codexAdapter],
+] as const) {
+  /** A captured payload through the registered hook; what the agent gets with it. */
+  const hook = (cwd: string, name: string, own: Record<string, unknown>): string => {
+    const before = process.env.CLAUDE_CODE_ENTRYPOINT;
+    process.env.CLAUDE_CODE_ENTRYPOINT = "cli";
+    try {
+      const { error, json } = dispatchHook(adapter, fixture(host, name, cwd, own), {});
+      expect(error).toBeNull();
+      const { additionalContext } = (json.hookSpecificOutput ?? {}) as Record<string, string>;
+      return additionalContext ?? "";
+    } finally {
+      if (before === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+      else process.env.CLAUDE_CODE_ENTRYPOINT = before;
+    }
+  };
+  const answers = (cwd: string, text: string, own = {}) =>
+    hook(cwd, "stop", { last_assistant_message: text, ...own });
+  const writes = (cwd: string, own = {}) =>
+    hook(cwd, "user-prompt-submit", { prompt: "go on", ...own });
+
+  /** Two questions, a helper reports, and the next list has only the second; nobody writes there again. */
+  const leftOut = (): string => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "wk-catch-up-"));
+    dirs.push(root);
+    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
+    mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
+    answers(root, list(RELEASE, PASSWORD));
+    answers(root, list(PASSWORD));
+    return root;
+  };
+
+  test(`${host}: Given a question that the newest list lacks, When nobody writes in that session again, Then everything the person can open names it, a new session's agent hears of it once, and --done closes it from there`, async () => {
+    const root = leftOut();
+    const row = `Left out of the newest list (1): ${RELEASE}`;
+    expect((await run(root, null, [])).out).toStartWith(
+      `Needs you\n  1. ${PASSWORD}\n  ${row}\nDone `,
+    );
+    // It waits for nobody there: a new session has no question of its own.
+    expect((await run(root, "new", [])).out).toStartWith(`Needs you  nothing\n  ${row}\n`);
+    const { data } = JSON.parse((await run(root, null, ["--json"])).out);
+    expect(data.needsYou.map(({ text }: { text: string }) => text)).toEqual([PASSWORD]);
+    expect(data.leftOut).toMatchObject([{ text: RELEASE }]);
+    const [{ id }] = data.leftOut;
+    expect((await run(root, "new", ["--noted"])).out).toContain(`  ${id}  ${RELEASE}`);
+    expect((await run(root, "new", ["--agent"])).out).toContain(`  ${id} "${RELEASE}"`);
+    expect((await run(root, "new", [], undefined, "handoff")).out).toContain(
+      `  ${id} "${RELEASE}"`,
+    );
+    const first = writes(root, { session_id: "new" });
+    expect(first).toContain(`left out of the newest list (1): [${id}] "${RELEASE}"`);
+    expect(writes(root, { session_id: "new" })).not.toContain(RELEASE);
+    expect((await run(root, "new", ["--done", id])).out).toBe(`closed: ${RELEASE}\n`);
+    for (const args of [[], ["--noted"], ["--agent"], ["--repo"]])
+      expect((await run(root, "new", args)).out, args.join(" ")).not.toContain(RELEASE);
+    expect(writes(root, { session_id: "newer" })).not.toContain(RELEASE);
+  });
+
+  test(`${host}: Given a question that the newest list lacks, When the agent lists it again or calls it settled, Then the row goes, and only then`, async () => {
+    const root = leftOut();
+    const shown = async () => (await run(root, null, [])).out;
+    const id = JSON.parse((await run(root, null, ["--json"])).out).data.leftOut[0].id;
+    writes(root);
+    answers(root, "The tests pass.");
+    answers(root, list(PASSWORD));
+    expect(await shown()).toContain("Left out of the newest list (1)");
+    answers(root, `Done.\n\n- Settled: the text is fine [${id}]`);
+    expect(await shown()).not.toContain("Left out");
+    expect((await run(root, null, ["--noted"])).out).toContain("(settled: the text is fine)");
+    answers(root, list(PASSWORD, RELEASE));
+    answers(root, list(PASSWORD));
+    expect(await shown()).toContain("Left out of the newest list (1)");
+    answers(root, list(PASSWORD, `[${id}] ${RELEASE}`));
+    expect(await shown()).not.toContain("Left out");
+    expect(await shown()).toContain(`. ${RELEASE}`);
+  });
+}
+
+test("Given many questions that lists left out, When catch-up runs, Then one short row counts them and names the newest two", async () => {
+  const root = repo();
+  const actor = { host: "claude_code", session: "s-a", agentId: null };
+  for (let at = 1; at <= 4; at++) {
+    const item = `e${at}b2c3d4e5f6`;
+    ask(root, "s-a", item, { text: `Question ${at} ${"about the page ".repeat(9)}?` });
+    appendHookObserved(root, {
+      type: "needs.settled",
+      actor,
+      session: "s-a",
+      item,
+      how: "left",
+      keeps: true,
+    });
+  }
+  const { out } = await run(root, "s-a", []);
+  const rows = out.split("\n").filter((line) => line.includes("Left out"));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatch(
+    /list \(4\): Question 4 .*…, Question 3 .*…, 2 more: workit catch-up --noted$/u,
+  );
+  expect(rows[0].length).toBeLessThan(200);
+});
+
+test("Given an item that an older version left out of a list, When catch-up runs, Then it is nowhere, and --done and --reopen take its id", async () => {
   const root = repo();
   const actor = { host: "claude_code", session: "s-a", agentId: null };
   const left = { type: "needs.settled", actor, item: "a1b2c3d4e5f6", how: "left" };

@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import {
   claudeCodeAdapter,
@@ -170,6 +171,59 @@ for (const host of HOSTS) {
   });
 }
 
+/** The session's file beside the ledger, which only remembers what the agent was told. */
+const toldFile = (cwd: string): string => {
+  const hooks = path.join(cwd, ".git", "workit", "hooks");
+  return path.join(hooks, String(readdirSync(hooks).find((name) => name.endsWith(".asks"))));
+};
+
+for (const host of HOSTS)
+  test(`${host.host}: Given a question that fell out, When the file of what the agent was told is gone, half written or older than the list, Then the agent hears of it all the same, and once`, () => {
+    for (const [name, harm] of [
+      ["gone", (file: string) => rmSync(file)],
+      ["half written", (file: string) => fs.writeFileSync(file, '{"due":fal')],
+      ["empty", (file: string) => fs.writeFileSync(file, "")],
+    ] as const) {
+      const cwd = repo();
+      answers(host, cwd, list(COLOR, PASSWORD));
+      told(host, cwd);
+      forget(cwd);
+      answers(host, cwd, list(PASSWORD));
+      harm(toldFile(cwd));
+      const note = told(host, cwd);
+      expect(note, name).toContain(GONE);
+      expect(note.slice(note.indexOf(GONE)), name).toContain(`"${BLUE}"`);
+      expect(told(host, cwd), name).not.toContain(BLUE);
+    }
+  });
+
+test("Given the ledger has what fell out, When the hook ends before its file says so, Then the agent still hears of it", () => {
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(COLOR, PASSWORD));
+  openAsksNote(input, "go on");
+  let failed = 0;
+  // From the row in the ledger on nothing more is written beside it.
+  const until = (real: (...args: never[]) => void) =>
+    ((...args: never[]) => {
+      if (String(args[0]).includes(".asks") && ledger(input.cwd).includes('"how":"left"')) {
+        failed += 1;
+        throw new Error("the hook was killed");
+      }
+      real(...args);
+    }) as never;
+  const [rename, writeFile] = [until(fs.renameSync), until(fs.writeFileSync)];
+  const one = spyOn(fs, "renameSync").mockImplementation(rename);
+  const two = spyOn(fs, "writeFileSync").mockImplementation(writeFile);
+  try {
+    recordAnswerAsks(input, list(PASSWORD));
+  } finally {
+    one.mockRestore();
+    two.mockRestore();
+  }
+  expect(failed).toBeGreaterThan(0);
+  expect(openAsksNote(input, "and now?")).toContain(`"${BLUE}"`);
+});
+
 // The three ways in which a question was lost (#1510).
 const LICENSE = "Which license, MIT or Apache?";
 
@@ -234,6 +288,8 @@ test("Given an open question, When a list under the agent's own heading lacks it
     "## Questions for you",
     "**Your call**",
     "**Needs your review**",
+    "**Needs you** list format changed in the docs.",
+    "**Te necesita** el equipo para esto.",
   ])
     expect(under(other), other).toEqual([BLUE]);
   expect(under("**Decisions for you**\n1. Tabs?\n\n**Needs you**")).toEqual([PASSWORD]);
@@ -458,8 +514,7 @@ test("Given a session whose notes are used up, When an item falls out, Then the 
   const input = inputOf(repo());
   recordAnswerAsks(input, list(COLOR, PASSWORD));
   openAsksNote(input, "go on");
-  const hooks = path.join(input.cwd, ".git", "workit", "hooks");
-  const file = path.join(hooks, String(readdirSync(hooks).find((name) => name.endsWith(".asks"))));
+  const file = toldFile(input.cwd);
   fs.writeFileSync(
     file,
     JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), spent: 16_000 }),
@@ -502,8 +557,7 @@ test("Given what older versions kept as hidden, a guess from the text or left ou
   expect(texts(input.cwd)).toEqual(["Charlie?"]);
   // The state file as an older version left it.
   recordAnswerAsks(input, list("Charlie?", "Delta?"));
-  const hooks = path.join(input.cwd, ".git", "workit", "hooks");
-  const file = path.join(hooks, String(readdirSync(hooks).find((name) => name.endsWith(".asks"))));
+  const file = toldFile(input.cwd);
   const old = { due: true, told: "", left: "", turns: 7, pasted: 1, said: { x: 1 }, spent: 9 };
   fs.writeFileSync(file, JSON.stringify(old));
   const note = openAsksNote(input, "go on") ?? "";
@@ -524,6 +578,13 @@ test("Given the rows of version 5.0.1 or older, When they are read, Then what it
   const shown = ["Change the lab password", "Pick a layout", "Which font?", "Draw the logo?"];
   const hidden = ["Which license", "Blue or green", "translate the page", "Rename the page"];
   expect(texts(cwd)).toEqual(shown);
+  const state = () => {
+    const read = readCatchUp(cwd, { session: null, env: process.env, running: () => [] });
+    if (!read.ok) throw new Error(read.error);
+    return read.value.leftOut.map(({ text }) => text);
+  };
+  // Neither those with a row of the older version nor those without one come back to the person.
+  expect(state()).toEqual([]);
   const notes = ["left-out", "said-once", "guessed", "guess-expired", "before-4.2"].map((id) => {
     const input = { ...inputOf(cwd), session: { ...inputOf(cwd).session, id } };
     recordAnswerAsks(input, list("Something new"));
@@ -539,6 +600,8 @@ test("Given the rows of version 5.0.1 or older, When they are read, Then what it
   // Only the older one that was still open falls out of the new list, and is told.
   expect(notes[1]).toContain('"Which font?"');
   expect(texts(cwd)).toEqual(Array(5).fill("Something new"));
+  // What this version leaves out is seen, also a question that the older one asked.
+  expect(state().toSorted()).toEqual(shown.toSorted());
 });
 
 test("Given an open item of version 5.0.1 or older, When the person writes many messages under this one, Then it stays open", () => {
@@ -922,6 +985,16 @@ test("Given the question tool, When it asks, Then its questions wait; When it re
   expect(ledger(cwd)).toContain('"answer":"Ada"');
 });
 
+test("Given a listed question that fell out while the tool asked it, When the tool returns the answer, Then it is settled and left out no more", () => {
+  const cwd = repo();
+  answers(CLAUDE, cwd, list(PASSWORD, "Tabs or one page?"));
+  asks(cwd, "PreToolUse");
+  answers(CLAUDE, cwd, list(PASSWORD));
+  expect(became(cwd)[1]).toContain("Tabs or one page?");
+  asks(cwd, "PostToolUse", { tool_response: { answers: { "Tabs or one page?": "Tabs" } } });
+  expect(became(cwd)).toEqual([[PASSWORD], ["Name: Which name?"], []]);
+});
+
 test("Given a note the agent got, When the person writes again, Then it is told again only for another open set or after a resume; after a compaction the recap has told it", () => {
   const cwd = repo();
   const notes = () => {
@@ -973,6 +1046,8 @@ test("Given an answer with a list and other questions, When it is kept, Then the
 
 test("Given nothing new since the last note, When the person writes, Then there is no note and the ledger is not opened", () => {
   const input = inputOf(repo());
+  // The first message of a session: nobody knows yet what its agent was told.
+  expect(reads(() => expect(openAsksNote(input, "go on")).toBeNull())).toBe(1);
   expect(reads(() => openAsksNote(input, "go on"))).toBe(0);
   recordAnswerAsks(input, list(COLOR));
   expect(reads(() => expect(openAsksNote(input, "go on")).toContain("Blue or green"))).toBe(1);
