@@ -40,4 +40,4 @@ jobs:
           if [[ "${PR_TITLE%%:*}" == *'!' ]]; then
             echo '::error::"!" makes a major version. That is only for an upgrade that makes a person change something by hand, or loses data: docs/agents/release.md#when-a-version-is-major'
           fi
-          printf '%s\n' "$PR_TITLE" | bunx commitlint --verbose
+          printf '%s\n' "$PR_TITLE" | bun run --bun commitlint --verbose

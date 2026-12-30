@@ -30,7 +30,7 @@
   "scripts": {
     "build": "bun packages/workit-mcp/scripts/build.ts && bun packages/workit-opencode/scripts/build.ts && bun packages/workit-codex/scripts/build.ts && bun packages/workit-antigravity/scripts/build.ts && bun packages/workit-cli/scripts/build.ts && bun packages/workit-claude-code/scripts/build.ts",
     "verify:release-candidate": "bun scripts/verify-release-candidate.ts",
-    "release": "semantic-release",
+    "release": "bun node_modules/semantic-release/bin/semantic-release.js",
     "after-release": "bun scripts/after-release.ts",
     "test:acceptance": "bun test test/acceptance/deterministic.test.ts",
     "write:capabilities": "bun scripts/write-capabilities.ts",
@@ -43,8 +43,7 @@
     "lint:rules": "bun scripts/repo-rules/check.mts",
     "lint:fix": "bun lint --no-script --fix",
     "doctor": "bun run ./scripts/react-doctor.ts",
-    "doctor:raw": "react-doctor -y --no-telemetry --blocking warning --json",
-    "knip": "knip --no-progress --no-config-hints && knip --no-progress --production --files && bun scripts/check-reachability.ts",
+    "knip": "knip-bun --no-progress --no-config-hints && knip-bun --no-progress --production --files && bun scripts/check-reachability.ts",
     "hooks:install": "bun scripts/install-hooks.ts",
     "format": "bun fmt --no-script",
     "format:check": "bun fmt --no-script --check",
