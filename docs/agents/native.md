@@ -235,10 +235,46 @@ lead" judges every call as the lead's.
 | As the lead, before | 304 (7.6%) | 1,605 (40.0%) | 0 |
 | As the lead, after | 388 (9.7%) | 249 (6.2%) | 0 |
 
-Most commands freed from the guarded mention meet the next rule. After the
-change the largest reasons, as made, are heavy words (22.4%), a `workit` call by
-an agent (19.7%), `git`, `gh` or `glab` (16.0%) and a role confined to its
-worktree (10.9%). A larger native share needs those judged in the binary.
+On Windows the rule frees almost nothing: a guarded directory's own path holds a
+`:`, so `write_reach` leaves every command with a `/` or `~` to TypeScript.
+
+### What stops a command
+
+The binary reports only the first rule that stops a command, and most commands
+meet several. Counted by every rule each of the 4,011 commands meets, as made,
+after the change (the first of them equals the binary's reason for all 4,011):
+
+| Rule | Commands it stops | Rise if ported alone | Rise if ported with every other rule its commands meet |
+| --- | --- | --- | --- |
+| `maybe_gated`, may write in a checkout with a task store | 3,268 (81.5%) | +3.6 | +81.5 |
+| `confined`, an agent role bound to its worktree | 2,593 (64.6%) | +3.3 | +64.6 |
+| `raw_tools`, names `git`, `gh` or `glab` | 1,946 (48.5%) | 0 | +48.5 |
+| `heavy`, a heavy word | 1,864 (46.5%) | +0.9 | +46.5 |
+| `write_reach`, may reach a guarded path | 1,798 (44.8%) | +0.7 | +44.8 |
+| `workit_call`, by an agent | 875 (21.8%) | 0 | +21.8 |
+| `user_only`, a verb only the user may run | 838 (20.9%) | 0 | +20.9 |
+| `guarded_mention` | 249 (6.2%) | +0.1 | +6.2 |
+| `bypass_flag` | 163 (4.1%) | 0 | +4.1 |
+| `ytrack` | 140 (3.5%) | +0.6 | +3.5 |
+| `workit_delivery` | 76 (1.9%) | +0.2 | +1.9 |
+| `workit_inline_ask`, `workit_reorder`, `unreported_ok` | 31, 5, 3 | 0 each | +0.8, +0.1, +0.1 |
+
+Rises are in points of all commands, from 5.5%. They overlap, so they do not add
+up. The best set of each size:
+
+| Rules ported | Native share |
+| --- | --- |
+| `maybe_gated`, `confined`, `raw_tools` | 31.3% |
+| and `heavy` | 39.4% |
+| and `write_reach`: **the smallest set above half** | 60.2% |
+| and `workit_call` | 71.0% |
+| and `user_only` | 84.7% |
+| and `guarded_mention`: **the smallest set above 90%** | 90.5% |
+
+These are upper bounds: a ported rule must then judge every command it stops,
+the refusals too. `write_reach` looks cheapest to narrow. In the order it tests,
+653 of its 1,798 commands hold a brace list or a `$'` or `$"` quote, another 1,095
+have more than 64 different words, and only the last 50 are left for the path test.
 
 | Time per call, as made, after | Median | p95 |
 | --- | --- | --- |
