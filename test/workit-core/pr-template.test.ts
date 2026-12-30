@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -54,7 +54,7 @@ test("Given a repo with .github/pull_request_template.md, When prTemplate is aut
 test("Given no repo template, When prTemplate is auto, Then Workit's template applies; When it is repo, Then it is refused naming the paths searched", () => {
   const cwd = repoWith({});
   expect(picked(cwd, "auto")).toMatchObject({ source: "workit", path: null, enforced: false });
-  expect(picked(cwd, "auto").headings).toEqual(["Summary", "Evidence", "Merge danger"]);
+  expect(picked(cwd, "auto").headings).toEqual(["Proof", "Not tried"]);
   const refused = resolvePrTemplate(cwd, "repo");
   expect(refused.ok).toBe(false);
   if (refused.ok) return;
@@ -136,9 +136,20 @@ test("Given both headings at any level and case, the comment replaced and the ch
   ).toEqual({ missingHeadings: [], leftComments: [] });
 });
 
-test("Given an empty body, When Workit's template applies, Then all three of its headings are missing", () => {
+test("Given an empty body, When Workit's template applies, Then both of its headings are missing", () => {
   const workit = picked(repoWith({}), "workit");
-  expect(checkPrBody("", workit).missingHeadings).toEqual(["Summary", "Evidence", "Merge danger"]);
+  expect(checkPrBody("", workit).missingHeadings).toEqual(["Proof", "Not tried"]);
+});
+
+test("Given Workit's template as printed, When the guidance comments stay, Then each counts as unfilled but the proof markers do not", () => {
+  const left = checkPrBody(WORKIT_PR_TEMPLATE, picked(repoWith({}), "workit"));
+  expect(left.missingHeadings).toEqual([]);
+  expect(left.leftComments).toHaveLength(4);
+  expect(left.leftComments.join("\n")).not.toContain("workit:proof");
+});
+
+test("This repository's template is the one Workit ships", () => {
+  expect(readFileSync(".github/PULL_REQUEST_TEMPLATE.md", "utf8")).toBe(WORKIT_PR_TEMPLATE);
 });
 
 const REPO_TEMPLATE = `## What and why

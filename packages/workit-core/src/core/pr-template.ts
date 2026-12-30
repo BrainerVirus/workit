@@ -11,18 +11,25 @@ import { localCheckRows } from "./policy/check-evidence";
 import { PR_TEMPLATE_DIRS, PR_TEMPLATE_FILES, findPrTemplate, repoRoot } from "./repo-context";
 import { checksAt } from "../ledger-queries";
 
-/** Workit's own template: the sections `references/pr-body.md` in the ship skill explains. */
-export const WORKIT_PR_TEMPLATE = `## Summary
+/** The two lines around the block Workit writes from its ledger (pr-proof.ts). */
+export const PROOF_START = "<!-- workit:proof -->";
+export const PROOF_END = "<!-- /workit:proof -->";
 
-<!-- The smallest visual that makes the change clear (pseudocode, a call tree, a file tree, a Mermaid diagram or one diff hunk), with a sentence or two in the domain's words. -->
+/** Workit's own template, explained by `references/pr-body.md` in the ship skill. */
+export const WORKIT_PR_TEMPLATE = `<!-- What was wrong, then what happens now: 1-3 sentences in the user's words, no heading. -->
 
-## Evidence
+## Proof
 
-<!-- Before and after, observed: the checks recorded on the head SHA and the verdict, or a command with its output (red before, green after). -->
+<!-- What you did on the real thing and what you saw. A visible change: a Before | After table with pictures. -->
 
-## Merge danger
+${PROOF_START}
+${PROOF_END}
 
-<!-- One line: one-way or two-way door, plus the blast radius (who or what breaks if it is wrong). -->
+## Not tried
+
+<!-- What you left out or could not check; else "Nothing left out." -->
+
+<!-- Only when it is hard to undo or can break others: a "## Risk" heading with who breaks and how to undo it. Else delete this comment. -->
 `;
 
 /** Where `auto` and `repo` look, for a refusal that names them. */
@@ -112,7 +119,7 @@ export function resolvePrTemplate(cwd: string, setting: string): PrTemplateResul
 }
 
 /** Markdown with fenced code blocks blanked, so neither headings nor comments inside them count. */
-const withoutFences = (text: string): string[] => {
+export const withoutFences = (text: string): string[] => {
   let fence: string | null = null;
   return text.split(/\r?\n/u).map((line) => {
     const marker = /^\s{0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
@@ -155,8 +162,9 @@ export function checkPrBody(body: string, template: PrTemplate): PrBodyCheck {
   const bodyComments = new Set(htmlComments(body).map(normalize));
   return {
     missingHeadings: template.headings.filter((heading) => !have.has(normalize(heading))),
-    leftComments: [...new Set(htmlComments(template.content))].filter((comment) =>
-      bodyComments.has(normalize(comment)),
+    leftComments: [...new Set(htmlComments(template.content))].filter(
+      (comment) =>
+        comment !== PROOF_START && comment !== PROOF_END && bodyComments.has(normalize(comment)),
     ),
   };
 }
@@ -260,10 +268,9 @@ export function uncheckUnbacked(
   return unchecked.length ? { body: lines.join("\n"), unchecked } : { body, unchecked };
 }
 
-/** The checks with a fresh pass on HEAD, read from the ledger and the checks config of `cwd`. */
-function headCheckEvidence(cwd: string): CheckboxEvidence {
+/** The checks with a fresh pass on `head`, read from the ledger and the checks config of `cwd`. */
+function headCheckEvidence(cwd: string, head: string | null): CheckboxEvidence {
   const config = loadCheckConfig(cwd);
-  const head = headSha(cwd);
   const runs = head ? checksAt(cwd, [head]) : null;
   const rows = runs?.ok ? localCheckRows(runs.value) : [];
   const fresh = new Set<string>();
@@ -275,12 +282,15 @@ function headCheckEvidence(cwd: string): CheckboxEvidence {
 }
 
 /**
- * What `workit pr create` sends for `body` under `template`: ticked
- * verification checkboxes without a fresh `workit check` on HEAD unticked.
+ * What `workit pr create` and `pr edit` send for `body` under `template`:
+ * ticked checkboxes without a fresh `workit check` on `head` unticked.
  */
 export const honestPrBody = (
   cwd: string,
   body: string,
   template: PrTemplate | null | undefined,
+  head: string | null = headSha(cwd),
 ): { body: string; unchecked: string[] } =>
-  template ? uncheckUnbacked(body, template, headCheckEvidence(cwd)) : { body, unchecked: [] };
+  template
+    ? uncheckUnbacked(body, template, headCheckEvidence(cwd, head))
+    : { body, unchecked: [] };
