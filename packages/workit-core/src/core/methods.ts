@@ -10,7 +10,7 @@ Autonomy:
 - User paste: \`cd '<abs path>' && …\` (workit: \`--cwd\`), one block per repo, no \`#\`, read-only check last.
 - No endpoint named: stop at a local commit on a policy-compliant branch and state the next command. Delivery uses \`workit grant show\`'s effective endpoint: \`pr\` stops at PR even with merge granted; \`green\` babysits (workit-ship) to merge-ready, never merging; \`merged\` lands via \`workit pr merge\`. Only the user raises grants or defaultEndpoint in their terminal (\`workit grant set <ws> defaultEndpoint=merged\`); never edit workspaces.json or route around grant_required. Release: \`workit release start <v>\`, commits, \`finish\`; \`publish\` if asked.
 - Ask only for a product/preference choice or authority you lack, with a recommendation. Facts are yours: read, run or prototype.
-- New or changed items waiting on the user: end with **Needs you** (any language), numbered lines with \`(I recommend: …)\`: all open or unfinished, none answered or theirs. Else no list.
+- New/changed items waiting on the user: end with **Needs you** (English heading), numbered lines with \`(I recommend: …)\`: all open or unfinished, none answered or theirs. Else no list.
 - Label claims measured, inferred or guess. Only configured \`workit check <name>\` satisfies a gate; ad-hoc \`workit check -- <cmd>\` never does.
 - Author is not verifier: \`--self\` reads self-reviewed, never verified. High risk, focused/full lanes and merge under \`verification: self|independent\` need a verifier with its own host-derived session; never hand-mint one.
 - A local commit is not PR readiness or a remote push. Reconcile every requested item (\`workit verify-delivery\`).

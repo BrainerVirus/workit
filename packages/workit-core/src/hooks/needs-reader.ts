@@ -12,9 +12,14 @@ export type Ask = {
   piece?: string;
 };
 
-/** The heading that the contract asks for, in the languages that agents gave it. */
-const HEADING =
-  /^\s*(?:#{1,6}\s*|\*\*|__)\W{0,20}((?:still |also )?(?:needs? you|te necesita|necesito de ti|precis[ao] de você)(?!\p{L})[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?/iu;
+const NEEDS_YOU = String.raw`(?:still |also )?(?:needs? you|te necesita|necesito de ti|precis[ao] de você)(?!\p{L})`;
+/** What may follow it in bold: nothing but a count or a sign to the end of the line, or a colon. Else it begins a sentence. */
+const STANDS = String.raw`(?:[^*_\n:]{0,40}:|[^*_\n]{0,40}(?:\*\*|__)[^\p{L}\n:]*(?:\([^()\n]{0,30}\)\W*)?(?::|$))`;
+/** The heading that the contract asks for, also in the two languages in which agents gave it. */
+const HEADING = new RegExp(
+  String.raw`^\s*(?:#{1,6}\s*|(?:\*\*|__)(?=\W{0,20}${NEEDS_YOU}${STANDS}))\W{0,20}(${NEEDS_YOU}[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?`,
+  "iu",
+);
 /** The same without its marks, which a weak model may leave out. */
 const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
 /** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */

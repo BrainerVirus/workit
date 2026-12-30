@@ -97,6 +97,37 @@ test("Given a list of nothing, a quoted or fenced list, or no list, When it is r
     expect(readList(answer), answer).toBeNull();
 });
 
+test("Given Needs you in bold at the start of a sentence, When it is read, Then it is no heading; alone on its line, with a count or with a colon it is", () => {
+  const under = (heading: string) => readList(`${heading}\n\n- Pick a color`);
+  for (const line of [
+    "**Needs you** list format changed in the docs.",
+    "**Needs you** is now one list, see below",
+    "__Needs you__ and the panel are gone.",
+    "**Te necesita** el equipo para esto.",
+    "**Precisa de você** para isto.",
+  ])
+    expect(under(line), line).toBeNull();
+  for (const line of [
+    "**Needs you**",
+    "**Needs you** (2)",
+    "**Needs you (2)**",
+    "**Needs you** 🔔",
+    "**Needs you:**",
+    "**Needs you**:",
+    "**Needs you before Friday:**",
+    "**Needs you now**",
+    "## Needs you now",
+    "## Needs you",
+    "## **Needs you**",
+    "**Still needs you**",
+    "**Te necesita**",
+    "**Precisa de você**:",
+  ])
+    expect(under(line), line).toEqual([{ text: "Pick a color" }]);
+  for (const line of ["**Needs you**: approve the text", "**Needs you:** approve the text"])
+    expect(readList(line), line).toEqual([{ text: "approve the text" }]);
+});
+
 const read = (...lines: string[]) => readList(lines.join("\n"))?.map((ask) => ask.text);
 const BOTH = ["Pick a color", "Change the lab password"];
 
