@@ -67,12 +67,13 @@ const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
   ["raw forge write", /^workit: raw `(?:gh|glab)/u],
   [
     "youtrack",
-    /^(?:A raw ytrack write|This command sets YTRACK_|youtrack\.autoHosts|OpenCode cannot show)/u,
+    /^(?:A raw ytrack write|Workit could not analyse this command, which names ytrack|youtrack\.autoHosts|OpenCode cannot show)/u,
   ],
   ["approval", /^(?:Only the host's prompt adds an approval|Run `workit approve)/u],
   ["not judged in time", /^workit: (?:host under load|git .* could not check this call)/u],
   ["named call", /^(?:Run `|workit: no `cd|workit (?:npx|cwd|heavy|dev-server):)/u],
   ["parked question", /^Workit: the user is away since/u],
+  ["worker launch", /^recovery_required:/u],
 ];
 
 /** Closed count of deny rule ids (0..DENY_RULE_COUNT - 1). */
