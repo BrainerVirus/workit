@@ -25,17 +25,11 @@ import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
 import { createBreaks, withoutLines } from "./breaks";
-import { readAway, watchAway } from "@workit-dev/core/src/catch-up-away";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
-import {
-  createPanelChanges,
-  createPanels,
-  PANEL_RPC,
-  panelData,
-  type PanelData,
-} from "./catch-up-panel";
-import { signOf, wholeSignOf } from "@workit-dev/core/src/catch-up-helpers";
+import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
+import { createAsked } from "./catch-up-asked";
+import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
 import type { ChildFacts } from "./worktree-holds";
@@ -68,8 +62,6 @@ import {
 } from "./shell-session";
 import {
   notTold,
-  agreedItems,
-  observeAgreed,
   observeAnswer,
   observePerson,
   observeQuestion,
@@ -78,7 +70,6 @@ import {
   observeUndo,
   openForPerson,
 } from "./skills";
-import { createAgreedWatch } from "./agreed";
 import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
 import {
@@ -236,14 +227,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     childrenOf: (sessionID) => childrenOf(ctx, sessionID),
     lastAnswer: async (sessionID) => lastAssistantText(await ctx.session.context({ sessionID })),
   });
-  /** The panel of an overview that the session's next claude-agent update brings. */
-  const panels = new Map<string, PanelData>();
-  const shownPanels = createPanels(root, () => readAway());
-  const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) => {
-    const panel = panels.get(message.sessionID);
-    panels.delete(message.sessionID);
-    return ctx.session.synthetic({ ...message, metadata: { ...message.metadata, ...panel } });
-  });
+  const claude = createClaudeDelivery(root, lifecycle.directChildren, (message) =>
+    ctx.session.synthetic(message),
+  );
   const compactions = createCompactions(root);
   const hostWork = createHostWork(ctx);
   const breaks = createBreaks(
@@ -435,21 +421,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     return waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting : undefined;
   };
   /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
-  const tell = async (
-    sessionID: string,
-    text: string,
-    description: string,
-    metadata?: PanelData,
-  ): Promise<boolean> => {
+  const tell = async (sessionID: string, text: string, description: string): Promise<boolean> => {
     const sent = ctx.session
-      .synthetic({
-        sessionID,
-        text,
-        description,
-        metadata,
-        delivery: "steer",
-        resume: false,
-      })
+      .synthetic({ sessionID, text, description, delivery: "steer", resume: false })
       .then(
         () => true,
         () => false,
@@ -466,13 +440,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       void requests.undone(sessionID, undone.ids);
     },
   );
-  const agreed = createAgreedWatch(
-    async (sessionID) => await ctx.session.context({ sessionID }),
-    async (sessionID, message) => {
-      const session = await sessionFacts(ctx, sessionID);
-      if (session && sameWorkspace(root, session.directory)) observeAgreed(root, session, message);
-    },
-  );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
   const updateClaude = async (
     sessionID: string,
@@ -480,7 +447,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       text: string;
       delivery: "steer" | "queue";
       messageID: string;
-      metadata?: unknown;
     },
   ): Promise<void> => {
     try {
@@ -490,12 +456,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         observeStart(root, session);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
-      // Before the catch-up and the note: neither tells what the person just agreed to.
-      const closing =
-        session && prompt && sameWorkspace(root, session.directory)
-          ? agreedItems(root, session, prompt.metadata)
-          : [];
-      const back = session && prompt ? observePerson(root, session, prompt.text, closing) : null;
+      const back = session && prompt ? observePerson(root, session, prompt.text) : null;
       if (back) overviews.set(sessionID, { ...back, at: Date.now() });
       if (session && prompt) away.typed(session, prompt.text);
       const asks =
@@ -509,21 +470,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
                 async () => await ctx.session.context({ sessionID }),
                 session.undoStaged,
               ),
-              closing,
             )
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : takeOverview(sessionID);
-      const panel =
-        overview &&
-        panelData(root, {
-          ...overview,
-          here: sessionID,
-          gone: readAway(),
-          memory: shownPanels.bar(sessionID, true),
-        });
-      if (overview && panel) shownPanels.sent(sessionID, overview);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
@@ -537,7 +488,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
             sessionID,
             text,
             overview?.folded ?? absent?.description ?? "Workit: what is open",
-            panel,
           ));
         if (absent && !told) away.lost(sessionID, absent.line);
         if (asks && !(told && point === "prompt")) notTold(root, session);
@@ -548,7 +498,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       );
       injectNotes(session, modelKey(session.model), notes);
       injectStaleWarning(notes);
-      if (panel) panels.set(sessionID, panel);
       await claude.update(
         (await injectionSessionOf(session)) ?? session,
         notes,
@@ -612,6 +561,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     }
     return family;
   };
+  /** The catch-up that the person asks for; a helper's window shows that of its lead. */
+  const asked = createAsked(root, breaks.show, async (sessionID) => {
+    const session = await sessionFacts(ctx, sessionID);
+    const lead = session && sameWorkspace(root, session.directory) && (await familyOf(sessionID));
+    // One that never ran has no times of a run: `undefined`.
+    return lead ? { lead: lead.session, isIdle: session.running !== true } : null;
+  });
   /** Enrich a child session with `nested` when it is depth 2 or deeper (#1141). */
   const injectionSessionOf = async (
     session: V2Session | null,
@@ -657,9 +613,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       if (signOf(process.env, session, helper)?.state === "idle")
         stampActivity(process.env, { session, agent: helper, busy: false, pid: process.pid });
     }
-    // While it works itself, or has more that goes on, the panel shows the same.
-    if (helpers.some((helper) => wholeSignOf(process.env, session, helper)?.state === "idle"))
-      await tellPanel(helpers[0]);
   };
   const RUNS: Readonly<Record<string, boolean>> = {
     "session.execution.started": true,
@@ -792,6 +745,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   };
   await ctx.tool.hook("execute.after", async (event) => {
     await observeAfter(event);
+    await asked.show(String(event.sessionID));
     // A model call follows every tool: what changed reaches a claude-agent session
     // there, and an overview that had to wait any session.
     const sessionID = String(event.sessionID);
@@ -839,7 +793,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       text: event.prompt.text,
       delivery: event.delivery,
       messageID: String(event.messageID),
-      metadata: event.metadata,
     });
     // After what an undo took back, which the look above tells.
     await requests.typed(sessionID, event.prompt.text, String(event.messageID));
@@ -927,20 +880,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   } catch {
     // An older host lacks one of them: then a run ends at its limit, as before.
   }
-  let panelChanges: ReturnType<typeof createPanelChanges> | null = null;
-  let awayChanges: ReturnType<typeof watchAway> = null;
-  try {
-    const { events } = await ctx.rpc.register(PANEL_RPC, {
-      catchUp: async (input) => shownPanels.answer(input),
-      mark: async (input) => shownPanels.mark(input),
-    });
-    panelChanges = createPanelChanges(root, shownPanels.sessions, (change) =>
-      events.emit("changed", change),
-    );
-    awayChanges = watchAway(process.env, panelChanges.all);
-  } catch {
-    // An older host has no RPC: the panel cannot be asked for again there.
-  }
   const registeredSkills = await registerSkills(ctx as never);
   await registerCommands(ctx as never, registeredSkills, [
     {
@@ -949,6 +888,15 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         "At a usage limit: tidy up and go on with the next model of models.lead, whose provider then gets the whole conversation",
       execute: ({ sessionID, prompt, delivery }) =>
         nextModel.command(String(sessionID), prompt, delivery),
+    },
+    {
+      name: CATCH_UP_COMMAND,
+      description: "What needs you, what is done, what runs and what is next; no model turn",
+      execute: ({ sessionID }) => {
+        // It has what waits for the next tool, and more.
+        overviews.delete(String(sessionID));
+        return asked.command(String(sessionID));
+      },
     },
   ]);
   const sessionPort = {
@@ -966,14 +914,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         resume: true,
       }),
   });
-  /** The panel of its lead shows what a run left: told once what it wrote is recorded. */
-  const tellPanel = async (sessionID: string): Promise<void> => {
-    // Without a panel the host is asked nothing.
-    const lead = panelChanges && (await familyOf(sessionID));
-    const session = lead && (await sessionFacts(ctx, lead.session));
-    if (session && sameWorkspace(root, session.directory))
-      panelChanges?.runEnded(lead.session, lead.agent === null);
-  };
   const failedHelpers = createFailedHelpers(ctx, root, async (id) => (await rootOf(id)).id);
   /**
    * A server that runs as a service goes on with the helpers that its last end cut off, before a plugin
@@ -994,8 +934,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       // Another server on the same sessions may run it, and says so itself.
       if (sign?.state !== "busy") await stampSession(id, true);
       const type = "session.execution.started";
-      if (await failedHelpers.onEvent({ type, data: { sessionID: id } }, Promise.resolve(false)))
-        await tellPanel(id);
+      await failedHelpers.onEvent({ type, data: { sessionID: id } }, Promise.resolve(false));
     }
   };
   const subscription = new AbortController();
@@ -1007,41 +946,25 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         for await (const event of ctx.event.subscribe({ signal })) {
           wait = RECONNECT_MS;
           const data = event.data as { sessionID?: unknown } | undefined;
-          const stamped =
-            event.type in RUNS && typeof data?.sessionID === "string"
-              ? stampSession(data.sessionID, RUNS[event.type])
-              : null;
+          if (event.type in RUNS && typeof data?.sessionID === "string") {
+            void stampSession(data.sessionID, RUNS[event.type]).catch(() => undefined);
+            if (!RUNS[event.type]) void asked.show(data.sessionID);
+          }
           void stampShell(event);
           hostWork.onEvent(event);
           breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
           const wasLimit = observeChildLimit(root, event, sessionPort, spawnNotes);
           void wasLimit.then(() => nextModel.onFailed(event));
-          const helped = failedHelpers.onEvent(event, wasLimit);
+          void failedHelpers.onEvent(event, wasLimit);
           nextModel.onEvent(event);
           try {
             await lifecycle.handleEvent(event);
           } catch {
             // One event that cannot be handled must not cost the later ones.
           }
-          const judged = stopControl.onEvent(event);
-          if (RUNS[event.type] === false && typeof data?.sessionID === "string") {
-            const { sessionID } = data;
-            void Promise.all([judged, helped, stamped])
-              .then(() => tellPanel(sessionID))
-              .catch(() => undefined);
-          } else if (RUNS[event.type] && typeof data?.sessionID === "string") {
-            const { sessionID } = data;
-            // One that was done goes on: no row tells it, only its stamp.
-            const isRun = event.type === "session.execution.started";
-            void Promise.all([helped, stamped, isRun && familyOf(sessionID)])
-              .then(([isNew, , at]) =>
-                isNew || (at && at.agent !== null) ? tellPanel(sessionID) : undefined,
-              )
-              .catch(() => undefined);
-          }
+          void stopControl.onEvent(event);
           undo.onEvent(event);
-          void agreed.onEvent(event);
           if (event.type === "session.created") endOldWords();
           if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
@@ -1068,8 +991,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
-    awayChanges?.close();
-    panelChanges?.close();
     breaks.stop();
     nextModel.stop();
     const kept = requests.stop();

@@ -1,12 +1,11 @@
-// The catch-up as data for a panel with tabs (docs/specs/catch-up-panel.md), for
-// a host that draws it itself: what needs the person, what they asked for, what
+// The catch-up as data with tabs, for a host that draws it itself (Claude Code's
+// band, docs/specs/catch-up.md): what needs the person, what they asked for, what
 // goes on now and what is new. From the same state as the text, in whole
-// sentences of the person's language, so that the panel's files hold no words.
+// sentences of the person's language, so that the files that draw it hold no words.
 import type { CatchUp } from "./catch-up";
 import { pieceName, readTitle } from "./catch-up-done";
 import { readLinks, type Links, type PrFact } from "./catch-up-links";
 import {
-  dueDay,
   elsewhereLine,
   headLine,
   newsOf,
@@ -30,12 +29,6 @@ type PanelLink = { label: string; url: string; help: string };
  * The first one is raised, but one that takes something back (`undo`) never is.
  */
 type PanelAct = { label: string; say: string; card?: string; main?: true; undo?: true };
-/**
- * What the person's own click writes about an item, without a message: it waits still
- * (as `--reopen`), it is over (`--done`), or they do it themselves (`--user-does`).
- */
-export type PanelDeed = "open" | "done" | "later" | "undo";
-type PanelWrite = { label: string; how: PanelDeed; item: string };
 export type PanelItem = {
   /** The same as long as it is about the same thing. */
   id: string;
@@ -51,8 +44,6 @@ export type PanelItem = {
   quiet?: true;
   link?: PanelLink;
   acts?: PanelAct[];
-  /** Buttons that write at once; the first one is raised. */
-  does?: PanelWrite[];
   /** The session of the helper at work on it: a press on the row opens its chat. */
   chat?: string;
   /** Rows that a press on this one shows under it. */
@@ -76,12 +67,10 @@ export type PanelTab = {
 export type PersonTabs = {
   /** The whole sentence on the absence. */
   title: string;
-  /** At the end of the bar, in a few letters: that they are just back, or away. Often there is nothing to say. */
+  /** At the end of the bar, in a few letters: that they are just back. Often there is nothing to say. */
   away: string;
   /** What a link must start with: the forge of the origin, and the issue tracker that the configuration names. */
   hosts: string[];
-  /** Every name that the main button and the second one can have, so that their columns never get wider. */
-  names: { main: string[]; last: string[] };
   tabs: PanelTab[];
 };
 
@@ -100,11 +89,6 @@ const EN = {
   requests: "Your requests",
   now: "Now",
   back: (time: string) => `Back after ${time}`,
-  left: (since: string, until: string | null) =>
-    `Away since ${since}${until ? `, until ${until}` : ""}`,
-  /** A time, with its day when that is another one than today: the days from today on, and the date. */
-  when: (clock: string, days: number, date: string) =>
-    days === 0 ? clock : `${{ [-1]: "yesterday", 1: "tomorrow" }[days] ?? date}, ${clock}`,
   stand: "Where things stand",
   none: {
     needs: "Nothing needs you",
@@ -132,9 +116,6 @@ const EN = {
   dropIt: (command: string) => `Drop this note: \`${command}\``,
   more: (count: number) => `Show ${count} more`,
   notes: (count: number) => `${count} ${count === 1 ? "note" : "notes"} from this conversation`,
-  still: "Still open",
-  done: "Done",
-  later: "Later",
   state: {
     asked: "Not started",
     planned: "Planned",
@@ -161,11 +142,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     requests: "Tus pedidos",
     now: "Ahora",
     back: (time) => `De vuelta tras ${time}`,
-    left: (since, until) => `Fuera desde ${since}${until ? `, hasta ${until}` : ""}`,
-    when: (clock, days, date) =>
-      days === 0
-        ? `las ${clock}`
-        : `${{ [-1]: "ayer", 1: "mañana" }[days] ?? `el ${date}`} a las ${clock}`,
     stand: "Cómo van las cosas",
     none: {
       needs: "Nada te espera",
@@ -195,9 +171,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     dropIt: (command) => `Descarta esta nota: \`${command}\``,
     more: (count) => `Mostrar ${count} más`,
     notes: (count) => `${count} ${count === 1 ? "nota" : "notas"} de esta conversación`,
-    still: "Sigue abierta",
-    done: "Listo",
-    later: "Más tarde",
     state: {
       asked: "Sin empezar",
       planned: "Planeado",
@@ -222,9 +195,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     requests: "Seus pedidos",
     now: "Agora",
     back: (time) => `De volta após ${time}`,
-    left: (since, until) => `Fora desde ${since}${until ? `, até ${until}` : ""}`,
-    when: (clock, days, date) =>
-      days === 0 ? `as ${clock}` : `${{ [-1]: "ontem", 1: "amanhã" }[days] ?? date} às ${clock}`,
     stand: "Como estão as coisas",
     none: {
       needs: "Nada espera por você",
@@ -254,9 +224,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     dropIt: (command) => `Descarte esta nota: \`${command}\``,
     more: (count) => `Mostrar mais ${count}`,
     notes: (count) => `${count} ${count === 1 ? "nota" : "notas"} desta conversa`,
-    still: "Continua aberta",
-    done: "Pronto",
-    later: "Mais tarde",
     state: {
       asked: "Não iniciado",
       planned: "Planejado",
@@ -313,8 +280,6 @@ type Context = {
   links: Links;
   letters: number;
   locale: string;
-  /** The session whose panel it is: only what that one asked gets a button that writes. */
-  here?: string;
 };
 
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -385,39 +350,16 @@ export const agreedIn = (title: string, text: string, asks: readonly OpenAsk[]):
   return [];
 };
 
-/** The local day of a time. */
-const dayOf = (at: string): string => dueDay(new Date(Date.parse(at) + 1).toISOString());
-
 const lastAskedAt = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 
 /**
  * The questions that the agent listed for the person and did not ask again, the newest
  * first. A guess from the text of an answer is none: often it is a piece of a sentence.
  */
-export const earlierAsks = ({ expired, settled }: Pick<CatchUp, "expired" | "settled">) =>
+const earlierAsks = ({ expired, settled }: Pick<CatchUp, "expired" | "settled">) =>
   [...expired.filter(({ answered }) => answered), ...settled]
     .filter(({ via }) => via !== "text")
     .toSorted((a, b) => (lastAskedAt(b) ?? "").localeCompare(lastAskedAt(a) ?? ""));
-
-/** What a click may write about `ask` from the panel of `here`; nothing for what another session asked. */
-export const deedsFor = (
-  state: Pick<CatchUp, "expired" | "settled" | "needsYou">,
-  here: string,
-  item: string,
-): { ask: OpenAsk; hows: Exclude<PanelDeed, "undo">[] } | null => {
-  const isIt = (ask: OpenAsk): boolean => ask.item === item && ask.session === here;
-  const earlier = earlierAsks(state).find(isIt);
-  if (earlier) return { ask: earlier, hows: ["open", "done"] };
-  // The person said that they do it by a day, and it came back for that.
-  const own = state.needsYou.find((ask) => isIt(ask) && ask.due !== undefined);
-  return own ? { ask: own, hows: ["done", "later"] } : null;
-};
-
-const writesFor = (item: string, { state, own, here }: Context): { does?: PanelWrite[] } => {
-  const found = here === undefined ? null : deedsFor(state, here, item);
-  const names = { open: own.still, done: own.done, later: own.later };
-  return found ? { does: found.hows.map((how) => ({ label: names[how], how, item })) } : {};
-};
 
 /** Another day in few letters: "Dec 24", "24 dic", "24 dez". */
 const dayWords = (at: string, locale: string): string =>
@@ -448,7 +390,6 @@ const earlierRow = (context: Context, max: number): PanelItem[] => {
             text: plain(ask.text, letters),
             ...(ask.recommend ? { note: plain(ask.recommend, letters) } : {}),
             ...(lastAskedAt(ask) ? { meta: when(lastAskedAt(ask)) } : {}),
-            ...writesFor(ask.item, context),
           })),
         },
       ]
@@ -500,7 +441,6 @@ const needsItems = (context: Context): PanelItem[] => {
       text: asked,
       ...(note.length ? { note: note.join(" · ") } : {}),
       // What the person does themselves needs no yes.
-      ...(ask.due !== undefined && others.length === 0 ? writesFor(item, context) : {}),
       ...(advice && (ask.due === undefined || others.length > 0)
         ? {
             acts: [
@@ -670,27 +610,6 @@ const orNothing = (
     ? [{ id: "nothing", sign: "done", text, quiet: true }]
     : [];
 
-/** What a session's small bar was sent last: all there was, and the texts in it; by tab and item. */
-export type BarMemory = { seen: ReadonlySet<string> | null; bar: ReadonlySet<string> };
-
-/**
- * The first `max`, and in any case what is new since the last send. That one stays while it
- * is there: a text that left and came again would be told as new.
- */
-const forBar = (
-  tab: string,
-  items: readonly PanelItem[],
-  max: number,
-  last?: BarMemory,
-): PanelItem[] => {
-  const keyOf = ({ id }: PanelItem) => `${tab}:${id}`;
-  const stays = (item: PanelItem): boolean =>
-    last?.bar.has(keyOf(item)) === true || last?.seen?.has(keyOf(item)) === false;
-  const chosen = new Set(items.filter(stays));
-  for (const item of items) if (chosen.size < max) chosen.add(item);
-  return items.filter((item) => chosen.has(item));
-};
-
 const rolled = (items: readonly PanelItem[]): PanelTab["roll"] =>
   items.map(({ id, sign, text, note, meta }) => {
     const more = [meta && `, ${meta}`, sign === "bad" && note && `. ${note}`];
@@ -747,43 +666,23 @@ const trackerOf = (cwd: string): string | null => {
 /** The message with which the person is back, and its row, are no further apart than this. */
 const SAME_MS = 5000;
 
-/** That they are just back, until they type again; while they are away, since when. Else nothing. */
-const awayWords = (
-  { away, typedAt, now }: CatchUp,
-  words: Words,
-  own: TabWords,
-  gone: Options["gone"],
-): string => {
-  if (gone) {
-    const midnight = (at: string): number => new Date(at).setHours(0, 0, 0, 0);
-    const when = (at: string): string => {
-      const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
-      return own.when(clockOf(at), days, dayOf(at));
-    };
-    const until = gone.until && Date.parse(gone.until) > Date.parse(now) ? when(gone.until) : null;
-    return own.left(when(gone.since), until);
-  }
-  if (!away || Date.parse(typedAt ?? away.to) - Date.parse(away.to) > SAME_MS) return "";
-  return own.back(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
-};
+/** That they are just back, until they type again. Else nothing. */
+const awayWords = ({ away, typedAt }: CatchUp, words: Words, own: TabWords): string =>
+  !away || Date.parse(typedAt ?? away.to) - Date.parse(away.to) > SAME_MS
+    ? ""
+    : own.back(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
 
 type Options = {
   locale: string;
   /** Left out: there is no list of them, and no tab. */
   requests?: readonly PersonRequest[];
-  /** The session whose panel it is. */
-  here?: string;
-  /** The person said that they are away: since when, and until when. */
-  gone?: { since: string; until: string | null } | null;
-  /** Of this session's last send; what is sent now is written into it. */
-  memory?: BarMemory;
 };
 
 /** The catch-up in tabs; null when it cannot be made small enough. */
 export const personTabs = (
   cwd: string,
   state: CatchUp,
-  { locale, requests, here, gone, memory }: Options,
+  { locale, requests }: Options,
 ): PersonTabs | null => {
   const words = wordsFor(locale);
   const own = WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN;
@@ -796,7 +695,7 @@ export const personTabs = (
     [max, DONE_AT_FIRST].map((old) => [max, letters, Math.min(max, old)] as const),
   );
   for (const [max, letters, old] of rooms) {
-    const context: Context = { state, words, own, links, letters, locale, here };
+    const context: Context = { state, words, own, links, letters, locale };
     const needs = needsItems(context);
     const now = nowItems(context);
     const news = newsItems(context);
@@ -811,7 +710,7 @@ export const personTabs = (
       count: String(all.length || ""),
       none: own.none[id],
       items,
-      roll: rolled(forBar(id, all, MAX_ROLL[id], memory)),
+      roll: rolled(all.slice(0, MAX_ROLL[id])),
     });
     // No command and no id in what the person reads here: those are for the agent.
     const others = elsewhereLine(state, words);
@@ -835,12 +734,8 @@ export const personTabs = (
     const newsTab = tab("news", words.news, news, [...nothingBut, ...newsRows, ...notes]);
     const data: PersonTabs = {
       title: headLine(state, words) ?? own.stand,
-      away: awayWords(state, words, own, gone),
+      away: awayWords(state, words, own),
       hosts,
-      names: {
-        main: [own.agree, own.still, own.done, own.keep],
-        last: [own.done, own.later, own.undo, own.drop],
-      },
       tabs: [
         tab("needs", words.labels.needs, needs, [
           ...orNothing(needs, beside, own.none.needs),
@@ -855,17 +750,6 @@ export const personTabs = (
       ],
     };
     if (Buffer.byteLength(JSON.stringify(data)) > MAX_PANEL_BYTES) continue;
-    if (memory) {
-      const all = { needs, now, news };
-      memory.seen = new Set(
-        Object.entries(all).flatMap(([id, items]) => items.map((item) => `${id}:${item.id}`)),
-      );
-      memory.bar = new Set(
-        data.tabs.flatMap(({ id, roll }) =>
-          roll.flatMap(({ item }) => item ?? []).map((item) => `${id}:${item}`),
-        ),
-      );
-    }
     return data;
   }
   return null;

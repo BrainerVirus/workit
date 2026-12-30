@@ -829,7 +829,7 @@ test("Given an undo that the next message commits, When the commit's event comes
   expect(texts()).toEqual([]);
 });
 
-/** The person left 100 minutes ago; since then the agent committed every five minutes and asked one thing. */
+/** The person left five hours ago; since then the agent committed every five minutes and asked one thing. */
 const leftAlone = (root: string): void => {
   // The clock stands: a slow runner must not reach the time limit of the overview.
   setSystemTime(new Date());
@@ -853,17 +853,20 @@ const leftAlone = (root: string): void => {
       observer: "workit_cli",
       ...rest,
     })}\n`;
-  const commits = Array.from({ length: 20 }, (_, nth) => row(99 - nth * 5, "commit.recorded"));
+  const commits = Array.from({ length: 60 }, (_, nth) => row(299 - nth * 5, "commit.recorded"));
   const ask = { item: "a1b2c3d4e5f6", text: "Pick a color", via: "list" };
   mkdirSync(path.join(store, "ledger"), { recursive: true });
   mkdirSync(path.join(store, "hooks"), { recursive: true });
   appendFileSync(
     path.join(store, "ledger", "ledger.jsonl"),
-    [row(100, "person.seen"), ...commits, row(2, "needs.asked", ask)].join(""),
+    [row(300, "person.seen"), ...commits, row(2, "needs.asked", ask)].join(""),
   );
-  const stamp = path.join(store, "hooks", "person.seen");
-  writeFileSync(stamp, "");
-  utimesSync(stamp, at(100), at(100));
+  mkdirSync(process.env.WORKIT_STATE_DIR!, { recursive: true });
+  for (const dir of [path.join(store, "hooks"), process.env.WORKIT_STATE_DIR!]) {
+    const stamp = path.join(dir, "person.seen");
+    writeFileSync(stamp, "");
+    utimesSync(stamp, at(300), at(300));
+  }
 };
 const overviews = (sent: Sent[]) => sent.filter(({ description }) => description.includes("away"));
 
@@ -881,26 +884,12 @@ test("Given a person who is back, When they type, Then one message before the pr
     expect(host.sent.filter(({ sessionID }) => sessionID === LEAD)).toHaveLength(1);
     const [message] = overviews(host.sent);
     expect(message).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-    // The host started after the work.
     expect(message.description).toMatch(
-      /^You were away 1 h 40 min\. Needs you: Pick a color\nThe agent stopped .* and waits for you\.\n\nNeeds you\n {2}1\. Pick a color\n/u,
+      /^You were away 5 h\. Needs you: Pick a color\nNeeds you {2}1\. Pick a color$/u,
     );
-    expect(message.text).toContain("the user was away 1 h 40 min.");
-    expect(message.text).not.toContain("Needs you");
-    // What the panel in OpenCode Desktop draws; the model does not get it.
-    expect(message.metadata).toMatchObject({
-      workitCatchUp: {
-        version: 2,
-        title: expect.stringContaining("You were away 1 h 40 min."),
-        words: { reply: "Reply" },
-        tabs: expect.arrayContaining([
-          expect.objectContaining({
-            name: "Needs you",
-            items: [expect.objectContaining({ text: "Pick a color" })],
-          }),
-        ]),
-      },
-    });
+    expect(message.text).toContain("the user was away 5 h; one line on it is on their screen");
+    expect(message.text).not.toContain("Pick a color");
+    expect(JSON.stringify(message.metadata ?? {})).not.toContain("Pick a color");
   }
 });
 
