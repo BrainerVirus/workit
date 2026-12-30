@@ -509,16 +509,20 @@ fn is_windows_path(dir: &str) -> bool {
     }
 }
 
-/// Canonicalizes `file` by resolving the nearest existing ancestor and following
-/// dangling symlinks up to 40 hops (`write-reach.ts` `canon`).
+/// `real_path`, in one case where the system ignores case: to compare with, not to
+/// open (`write-reach.ts` `canon`).
 pub fn canon(file: &Path) -> PathBuf {
-    let fold = |p: PathBuf| -> PathBuf {
-        if cfg!(any(target_os = "macos", windows)) {
-            PathBuf::from(p.to_string_lossy().to_lowercase())
-        } else {
-            p
-        }
-    };
+    let real = real_path(file);
+    if cfg!(any(target_os = "macos", windows)) {
+        PathBuf::from(real.to_string_lossy().to_lowercase())
+    } else {
+        real
+    }
+}
+
+/// Canonicalizes `file` by resolving the nearest existing ancestor and following
+/// dangling symlinks up to 40 hops.
+pub fn real_path(file: &Path) -> PathBuf {
     let mut dir = resolve_lexical(file);
     let mut rest = PathBuf::new();
     let mut hops = 0usize;
@@ -529,7 +533,7 @@ pub fn canon(file: &Path) -> PathBuf {
             } else {
                 real.join(&rest)
             };
-            return fold(combined);
+            return combined;
         }
         let link = fs::read_link(&dir).ok().map(|to| {
             let from = dir.parent().unwrap_or_else(|| Path::new(""));
@@ -549,10 +553,10 @@ pub fn canon(file: &Path) -> PathBuf {
             continue;
         }
         let Some(parent) = dir.parent() else {
-            return fold(resolve_lexical(file));
+            return resolve_lexical(file);
         };
         if parent == dir {
-            return fold(resolve_lexical(file));
+            return resolve_lexical(file);
         }
         if let Some(name) = dir.file_name() {
             rest = if rest.as_os_str().is_empty() {

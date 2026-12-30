@@ -19,7 +19,7 @@ use wk_core::hook::shell_read::{Doubt, Reading, climbs, read_shell};
 use wk_core::sha256;
 
 use crate::hook_state::{
-    HookDirs, canon, file_reaches, read_json, resolve_lexical, session_safe, within,
+    HookDirs, canon, file_reaches, read_json, real_path, resolve_lexical, session_safe, within,
 };
 
 /// A marker of one's own is written again after this long.
@@ -248,8 +248,8 @@ fn implementer(
             checkout_root(root).as_deref() == Some(root.as_path()) && made_by_fanout(root)
         });
     for target in targets {
-        let real = canon(&target.path);
-        if within(&bindings, &real) {
+        let real = real_path(&target.path);
+        if within(&bindings, &canon(&target.path)) {
             return Err("confined");
         }
         if checkout_root(&real).is_some() && !bound.as_ref().is_some_and(|root| within(root, &real))
@@ -262,10 +262,12 @@ fn implementer(
 
 /// Every file is in the scratch dir of the judged repository, or in the session's own temp dir.
 fn judged(targets: &[Target], cwd: &Path, caller: &Caller<'_>) -> Result<(), Doubt> {
-    let repository = checkout_root(&canon(cwd)).and_then(|root| common_dir(&root));
+    let repository = checkout_root(cwd).and_then(|root| common_dir(&root));
     for target in targets {
-        let real = canon(&target.path);
-        let in_git = real.components().any(|part| part.as_os_str() == ".git");
+        let real = real_path(&target.path);
+        let in_git = canon(&target.path)
+            .components()
+            .any(|part| part.as_os_str() == ".git");
         if target.whole_dir
             || in_git
             || !(in_scratch(&real, repository.as_deref()) || in_session_temp(&real, caller))
@@ -290,7 +292,7 @@ fn in_scratch(real: &Path, repository: Option<&Path>) -> bool {
 
 /// Claude Code's session scratchpad: `/tmp/claude-<uid>/<project>/<session>/`.
 fn in_session_temp(real: &Path, caller: &Caller<'_>) -> bool {
-    let Ok(below) = real.strip_prefix(canon(Path::new("/tmp"))) else {
+    let Ok(below) = real.strip_prefix(real_path(Path::new("/tmp"))) else {
         return false;
     };
     let mut steps = below.components().filter_map(|part| match part {
@@ -305,7 +307,7 @@ fn in_session_temp(real: &Path, caller: &Caller<'_>) -> bool {
 
 /// The nearest directory at or above `file` with a `.git`.
 fn checkout_root(file: &Path) -> Option<PathBuf> {
-    canon(file)
+    real_path(file)
         .ancestors()
         .find(|dir| dir.join(".git").exists())
         .map(Path::to_path_buf)
@@ -315,18 +317,18 @@ fn checkout_root(file: &Path) -> Option<PathBuf> {
 fn git_dir(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.is_dir() {
-        return Some(canon(&dot_git));
+        return Some(real_path(&dot_git));
     }
     let text = fs::read_to_string(&dot_git).ok()?;
     let named = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
     let named = named.trim();
-    (!named.is_empty()).then(|| canon(&root.join(named)))
+    (!named.is_empty()).then(|| real_path(&root.join(named)))
 }
 
 fn common_dir(root: &Path) -> Option<PathBuf> {
     let git = git_dir(root)?;
     Some(match fs::read_to_string(git.join("commondir")) {
-        Ok(shared) => canon(&git.join(shared.trim())),
+        Ok(shared) => real_path(&git.join(shared.trim())),
         Err(_) => git,
     })
 }
@@ -355,7 +357,7 @@ fn live(target: &Path, dirs: &HookDirs, caller: &Caller<'_>) -> Result<(), Doubt
     {
         return Err("doubt_git_env");
     }
-    let real = canon(target);
+    let real = real_path(target);
     if in_work_folder(&real) {
         return Ok(());
     }
