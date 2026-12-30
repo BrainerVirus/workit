@@ -147,7 +147,7 @@
                 "description": "A repo-relative path to one .md template."
               }
             ],
-            "description": "Which template a PR description fills: `auto` (default: the repo's GitHub/GitLab template, else Workit's), `repo` (the repo's, refused when it has none), `workit` (Workit's Summary/Evidence/Merge danger) or a repo-relative path to one `.md` file."
+            "description": "Which template a PR description fills: `auto` (default: the repo's GitHub/GitLab template, else Workit's), `repo` (the repo's, refused when it has none), `workit` (Workit's Proof and Not tried) or a repo-relative path to one `.md` file."
           },
           "releaseNotes": {
             "type": "string",
