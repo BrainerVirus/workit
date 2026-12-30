@@ -402,6 +402,15 @@ test("Given a question that fell out, When it is listed again or merged before t
   expect(openAsksNote(input, "go on") ?? "").not.toContain(GONE);
 });
 
+test("Given a question that fell out and that this message settles, When the message is taken back, Then the agent still hears of it", () => {
+  const input = inputOf(repo());
+  recordAnswerAsks(input, list(COLOR, PASSWORD));
+  const [{ item }] = open(input.cwd);
+  recordAnswerAsks(input, list(PASSWORD));
+  expect(openAsksNote(input, "agreed", "m1", null, [item])).not.toContain(BLUE);
+  expect(openAsksNote(input, "go on", "m2")).toContain(BLUE);
+});
+
 test("Given a run with two lists, When it is read twice, by two plugin instances, Then the last list holds and each question has one row", () => {
   const input = inputOf(repo());
   const at = Date.now() - 60_000;

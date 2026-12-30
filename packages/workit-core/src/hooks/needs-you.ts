@@ -603,7 +603,7 @@ export function openAsksNote(
       // One that is closing may stay open after all: the message can still be taken out of the queue.
       due: closing.length > 0 || later.length > 0,
       told,
-      owed: later,
+      owed: [...later, ...owed.filter((item) => closing.includes(item))],
       heard: gone.map(({ item }) => item),
       theirs: theirs.map(shortId).join(" "),
       back: nextBack(theirs),
