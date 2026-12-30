@@ -4,6 +4,7 @@
  * write it, so whatever an agent typed between the markers is dropped. The
  * markers are a convention, not a signature.
  */
+import { diffRaw } from "../git/rev";
 import { checksAt, verdictRows } from "../ledger-queries";
 import { checkVerdictsCovered, type CoveredCheck } from "../verdict-cover";
 import { localCheckRows } from "./policy/check-evidence";
@@ -128,3 +129,34 @@ export function withProof(
 
 /** Whether `body` holds a proof block to refresh. */
 export const hasProof = (body: string): boolean => splitProof(body).at !== null;
+
+/** A visible surface, by file name alone: components, pages and styles, tests and stories left out. */
+const VISIBLE = /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|sass|less)$/iu;
+const NOT_SHIPPED =
+  /(?:^|\/)(?:tests?|__tests__|specs?|fixtures)\/|\.(?:test|spec|stories)\.[^/]+$/iu;
+/** A Markdown or HTML picture or video, or a file the forge hosts. */
+const PICTURE =
+  /!\[[^\]]*\]\([^)\s]|<(?:img|video|picture)\b|https:\/\/github\.com\/user-attachments\/assets\/|\]\(\/uploads\//iu;
+const PICTURE_WORD = /\b(?:pictures?|screenshots?|images?|videos?|recordings?)\b/iu;
+
+/** The text under the body's Not tried heading. */
+const notTried = (body: string): string =>
+  /^\s{0,3}#{1,6}\s+not tried\s*#*\s*\n(.*?)(?=^\s{0,3}#{1,6}\s|(?![\s\S]))/imsu.exec(body)?.[1] ??
+  "";
+
+/**
+ * One line of advice when `fork..head` changes a visible surface and the body
+ * neither shows a picture nor says in Not tried why there is none; else null.
+ */
+export function pictureAdvice(cwd: string, fork: string | null, body: string): string | null {
+  const text = withoutFences(body)
+    .join("\n")
+    .replaceAll(/<!--[\s\S]*?-->/gu, "");
+  if (!fork || PICTURE.test(text) || PICTURE_WORD.test(notTried(text))) return null;
+  const files = (diffRaw(cwd, fork, "HEAD") ?? [])
+    .map((entry) => entry.path)
+    .filter((file) => VISIBLE.test(file) && !NOT_SHIPPED.test(file));
+  if (!files.length) return null;
+  const more = files.length > 1 ? ` (+${files.length - 1} more)` : "";
+  return `${files[0]}${more} is something a person sees and the body has no picture: add one before and one after, or say in Not tried why there is none`;
+}

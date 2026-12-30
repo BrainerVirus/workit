@@ -103,7 +103,7 @@ import {
   templateLabel,
   type PrTemplate,
 } from "@workit-dev/core/src/core/pr-template";
-import { hasProof, withProof } from "@workit-dev/core/src/core/pr-proof";
+import { hasProof, pictureAdvice, withProof } from "@workit-dev/core/src/core/pr-proof";
 import { readPrText } from "@workit-dev/core/src/forge/pr-body";
 import {
   changelogGate,
@@ -1435,6 +1435,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   const securitySignals = scanPrSecuritySignals(io.cwd, pointNow.fork);
   const sharedWarnings = warnShared(io, { title, body: body ?? "", fork: () => pointNow.fork });
   const machineAdvisory = prMachineAdvisory(io.cwd, pointNow.fork);
+  const picture = internal.releasePr ? null : pictureAdvice(io.cwd, pointNow.fork, proven);
   const testGuidance = prTestGuidance(io.cwd, { fork: pointNow.fork, title, branch });
   const result = await progressFor(io).run(
     "Opening the pull request",
@@ -1492,6 +1493,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...(sharedWarnings.length ? { sharedWarnings } : {}),
     ...(machineAdvisory ? { machineAdvisory } : {}),
     ...(testGuidance ? { testGuidance } : {}),
+    ...(picture && result.data.created ? { pictureAdvice: picture } : {}),
     deslop: {
       status: deslopStatus,
       files: deslopScan.files,
@@ -1520,6 +1522,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...issueLines(links, opened, linked, backlinks, data.number),
     ...planned.data.warnings.map((warning) => `note: ${warning}`),
     ...(machineAdvisory ? machineAdvisory.lines.map((line) => `note: ${line}`) : []),
+    ...(picture && opened ? [`note: ${picture}`] : []),
     ...(testGuidance ? testGuidance.notes.map((line) => `note: ${line}`) : []),
     ...(testGuidance ? testGuidance.warnings.map((line) => `warning: ${line}`) : []),
     ...(securitySignals ? securitySignals.warnings.map((line) => `warning: ${line}`) : []),

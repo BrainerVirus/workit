@@ -20,7 +20,7 @@ export const WORKIT_PR_TEMPLATE = `<!-- What was wrong, then what happens now: 1
 
 ## Proof
 
-<!-- What you did on the real thing and what you saw. A visible change: a Before | After table with pictures. -->
+<!-- What you did on the real thing and what you saw. Something a person sees: a Before | After table with pictures, or a short video for movement. Logic, a crash, speed: the log lines that matter, folded in <details>, or a table of numbers. Docs, tests, a rename: one line. -->
 
 ${PROOF_START}
 ${PROOF_END}

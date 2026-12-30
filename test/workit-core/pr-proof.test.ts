@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
+import { pictureAdvice } from "@/packages/workit-core/src/core/pr-proof";
 import { PROOF_END, PROOF_START } from "@/packages/workit-core/src/core/pr-template";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
@@ -114,6 +115,7 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
       stderr: (text) => void (out += text),
     });
     expect(code, `${argv.join(" ")}\n${out}`).toBe(0);
+    return out;
   };
   const create = (body: string) =>
     workit(
@@ -128,7 +130,7 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
       ["ledger", "verdict", result, "--kind", "review", "--how", "ran it privately", ...extra],
       session,
     );
-  return { commit, create, edit, forge, verdict, workit };
+  return { commit, create, cwd: repo.cwd, edit, forge, git: repo.git, verdict, workit };
 };
 
 const CHECKS = {
@@ -247,4 +249,36 @@ test("Given a GitLab MR, When pr edit runs, Then its description gets the block 
   await workit(["check", "types"]);
   await edit(body());
   expect(block(forge.body)).toBe(`Head ${head}: types passed · Review: none`);
+});
+
+const ASKS = "src/page.tsx is something a person sees and the body has no picture";
+
+test("Given a changed page and no picture, When the PR is created, Then it opens and one line asks for a picture; given a docs change, nothing does", async () => {
+  const page = setup();
+  page.commit({ "src/page.tsx": "export const Page = () => null;\n" });
+  const out = await page.create(body());
+  expect(out.split(ASKS)).toHaveLength(2);
+  const docs = setup();
+  docs.commit({ "docs/page.md": "words\n", "test/page.test.tsx": "export {};\n" });
+  expect(await docs.create(body())).not.toContain("picture");
+});
+
+test.each([
+  [
+    "a before and after table",
+    "| ![before](https://x.test/b.png) | ![after](https://x.test/a.png) |",
+    false,
+  ],
+  ["a video tag", '<video src="https://x.test/v.mp4"></video>', false],
+  ["a GitHub upload", "https://github.com/user-attachments/assets/1234", false],
+  ["a reason in Not tried", "## Not tried\n\nNo screenshot: the page needs a login.\n", false],
+  ["the word elsewhere", "The picture is wrong.\n\n## Not tried\n\nWindows.\n", true],
+  ["a picture only in a comment", "<!-- ![before](b.png) -->", true],
+  ["a picture only in a fence", "```md\n![before](b.png)\n```", true],
+])("Given a changed page and %s, Then the advice is given: %#", (_name, text, asked) => {
+  const { commit, cwd, git } = setup();
+  commit({ "src/page.tsx": "export const Page = () => null;\n" });
+  const advice = pictureAdvice(cwd, git("rev-parse", "HEAD~1"), text);
+  if (asked) expect(advice).toStartWith(ASKS);
+  else expect(advice).toBeNull();
 });

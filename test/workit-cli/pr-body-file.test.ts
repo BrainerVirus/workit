@@ -113,3 +113,15 @@ test("Given a --body-file written with CRLF line endings, When pr create runs, T
   expect(body).toContain("## Why\n\nWindows editor\nlast line");
   expect(body).not.toContain("\r");
 });
+
+test("Given a folded log excerpt with a token in it, When pr create runs, Then nothing is sent and the line is named", async () => {
+  const { repo, runner, shell } = setup();
+  const token = `gh${"p"}_q7Rk2mXv9LpT4sWz8NbY3cHd6FgJ5aKe1QuV`;
+  const log = `## Proof\n\n<details><summary>log</summary>\n\n\`\`\`text\nstart\nlogin with ${token}\n\`\`\`\n\n</details>\n`;
+  writeFileSync(path.join(shell, "log.md"), log);
+  const result = await create(repo.cwd, shell, "log.md");
+  expect(result.code).toBe(3);
+  expect(JSON.parse(result.stdout).error).toMatch(/^secret_in_text: nothing was sent.*line 7 /u);
+  expect(result.stdout + result.stderr).not.toContain(token);
+  expect(runner.calls).toEqual([]);
+});

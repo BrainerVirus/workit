@@ -7,7 +7,18 @@ when `workit pr template` prints the repo's own, fill that one instead.
 1. **First, no heading:** what was wrong, then what happens now. One to three
    sentences in the user's words. One problem per PR.
 2. **Proof:** what you did on the real thing and what you saw, before and
-   after. Not a list of tests: CI shows those.
+   after. Not a list of tests: CI shows those. What it carries:
+
+   | The change is | Proof shows |
+   | --- | --- |
+   | something a person sees (page, app, terminal output) | a picture before beside one after, same size and same data; a short video when it is about movement |
+   | logic, a crash, a job | the log lines that matter, before and after, folded in `<details>`, about 60 lines at most, the start and the end kept |
+   | speed, size | a small table of numbers |
+   | docs, tests, a rename | nothing more than a line |
+
+   Look at a picture before it goes out: a public PR is public for good. Never
+   commit one or use a third-party host. Write that a file is attached only
+   when the body shows it; no picture: say in **Not tried** why.
 3. **The block between the `workit:proof` markers** is Workit's: the checks and
    the review its ledger holds for the head. `workit pr create` and `workit pr
    edit` write it and drop what you type there. After a verdict, run `workit pr

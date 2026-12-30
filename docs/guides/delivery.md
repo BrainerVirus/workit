@@ -1157,6 +1157,14 @@ There is no flag to skip the check: set `prTemplate` instead. The release PR
 that `workit release finish` opens on a non-git-flow repo carries a generated
 body and is not checked.
 
+When the PR changes a visible surface (`.tsx`, `.jsx`, `.vue`, `.svelte`,
+`.astro`, `.html` or a stylesheet, outside tests, fixtures and stories) and the
+body has no picture or video, `pr create` prints one `note:` asking for one
+(`data.pictureAdvice` in `--json`). A word on it under **Not tried**
+("no screenshot: …") answers it. It never refuses, and terminal output is not
+detected. A log goes in the body as text and passes the same
+secret check as every outgoing text.
+
 #### The proof block
 
 `pr create` and `pr edit` write what the ledger holds for the PR's head between
