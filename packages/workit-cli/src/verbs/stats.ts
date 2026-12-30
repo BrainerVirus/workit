@@ -400,7 +400,7 @@ const reviewLines = ({ rows, leftOut }: Stats["firstReviews"]): string[] => {
     ...cells.map((row) =>
       `  ${row.map((cell, at) => cell.padEnd(widths[at])).join("  ")}`.trimEnd(),
     ),
-    ...(leftOut ? [`  ${leftOut} more with fewer reviews left out`] : []),
+    ...(leftOut ? [`  ${leftOut} more left out`] : []),
   ];
 };
 

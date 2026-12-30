@@ -643,7 +643,7 @@ test("Given first reviews on forty long model names, When `workit stats` runs, T
   );
   const human = await cli(root, env, ["stats", ...WINDOW]);
   expect(human.stdout.match(/a-model-with-a-long-name/gu)).toHaveLength(10);
-  expect(human.stdout).toContain("  70 more with fewer reviews left out");
+  expect(human.stdout).toContain("  70 more left out");
   const json = await cli(root, env, ["stats", ...WINDOW, "--json"]);
   expect(Buffer.byteLength(json.stdout)).toBeLessThan(2000);
   const { rows: kept, leftOut } = JSON.parse(json.stdout).data.firstReviews;

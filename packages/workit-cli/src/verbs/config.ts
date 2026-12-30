@@ -5,7 +5,6 @@
 // the verbs use (vcsConfig, resolveRoleModel, resolveResourceSettings).
 import { CHECKS_FILE, loadCheckConfig } from "@workit-dev/core/src/check-config";
 import { resolveRuntimeWorkspaceVcs, workspacesPath } from "@workit-dev/core/src/core/workspaces";
-import { removedSetting } from "@workit-dev/core/src/core/config-schemas";
 import { ROLE_SELECTORS, resolveRoleModel } from "@workit-dev/core/src/core/role-models";
 import {
   resolveResourceSettings,
@@ -69,16 +68,6 @@ const show = (value: unknown): string =>
 
 export async function run(argv: string[], io: Io): Promise<number> {
   const [sub, ...rest] = argv.filter((arg) => arg !== "--json");
-  const keyPath = (rest[0] ?? "").split("=")[0].split(".");
-  const gone = sub === "set" ? removedSetting("config.json", keyPath, true) : null;
-  if (gone)
-    return emit(
-      io,
-      fail(
-        "invalid_input",
-        `${gone.key} is no longer read and would be ignored: ${gone.why}; nothing was written`,
-      ),
-    );
   if (sub !== "show" || rest.length)
     return emit(
       io,

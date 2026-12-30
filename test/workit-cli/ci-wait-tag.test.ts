@@ -4,6 +4,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
+import { recordReruns } from "@/packages/workit-core/src/forge/reruns";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import {
   fixture,
@@ -177,4 +178,48 @@ test("given --tag with --pr or --branch, when ci wait runs, then it is a usage e
   const result = await run(["ci", "wait", "--tag", "v1.2.3", "--branch", "main"], repo.cwd);
   expect(result.code).toBe(2);
   expect(result.stderr).toContain("--tag");
+});
+
+test("Given workit ci rerun --run a moment ago, When the tag's run still shows the attempt before, Then ci wait --tag waits for the new one (#1525)", async () => {
+  let polls = 0;
+  const redThenGreen = () =>
+    runsReply([{ id: 9, status: "completed", conclusion: polls++ ? "success" : "failure" }]);
+  const { repo, runner } = setup(TAG_WORKFLOW, { [RUNS]: redThenGreen });
+  const sha = repo.git("rev-parse", "HEAD");
+  const onHead = () =>
+    JSON.stringify({
+      workflow_runs: [
+        {
+          id: 9,
+          name: "Release",
+          head_sha: sha,
+          status: "completed",
+          run_attempt: polls,
+          run_started_at: polls < 2 ? "1969-12-31T23:00:00Z" : "1970-01-01T00:00:01Z",
+        },
+      ],
+    });
+  forgeDeps.runner = (bin, args, options) =>
+    args[1] === `repos/o/r/actions/runs?head_sha=${sha}&per_page=100`
+      ? { status: 0, stdout: onHead(), stderr: "", timedOut: false, missing: false }
+      : runner(bin, args, options);
+  recordReruns(repo.cwd, [
+    {
+      v: 1,
+      at: new Date(0).toISOString(),
+      type: "ci.rerun",
+      forge: "github",
+      repo: "o/r",
+      pr: null,
+      branch: null,
+      head: sha,
+      runId: 9,
+      check: "Release",
+      reason: "flake",
+      forced: false,
+    },
+  ]);
+  const result = await run(["ci", "wait", "--tag", "v1.2.3", "--json"], repo.cwd);
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  expect(result.json().data).toMatchObject({ state: "ready", polls: 2 });
 });
