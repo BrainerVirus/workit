@@ -59,6 +59,20 @@ const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
   ["one verb per call", /^Run one workit verb per call/u],
   ["hook failure", /^(?:workit: the shell hook could not analy|hook failure:)/u],
   ["delegation lineage", /^delegation_lineage_denied:/u],
+  ["skipped hooks", /^workit: .* skips? the repository's git hooks/u],
+  ["protected branch commit", /^workit: raw .* a protected branch(?:\.|, commits there)/u],
+  ["grant", /^workit: raw .* needs the \w+ grant:/u],
+  ["raw merge", /bypasses the merge grant and the verdict gate/u],
+  ["raw push", /^workit: raw `git push/u],
+  ["raw forge write", /^workit: raw `(?:gh|glab)/u],
+  [
+    "youtrack",
+    /^(?:A raw ytrack write|This command sets YTRACK_|youtrack\.autoHosts|OpenCode cannot show)/u,
+  ],
+  ["approval", /^(?:Only the host's prompt adds an approval|Run `workit approve)/u],
+  ["not judged in time", /^workit: (?:host under load|git .* could not check this call)/u],
+  ["named call", /^(?:Run `|workit: no `cd|workit (?:npx|cwd|heavy|dev-server):)/u],
+  ["parked question", /^Workit: the user is away since/u],
 ];
 
 /** Closed count of deny rule ids (0..DENY_RULE_COUNT - 1). */
@@ -73,6 +87,9 @@ export const denyRuleId = (reason: string): number => {
   const id = DENY_RULES.findIndex(([, pattern]) => pattern.test(reason));
   return id < 0 ? 0 : id;
 };
+
+/** The guard's name behind a deny reason, `other` when none of these is its. */
+export const denyRuleName = (reason: string): string => DENY_RULES[denyRuleId(reason)][0];
 
 export const denySpoolFile = (env: NodeJS.ProcessEnv = process.env): string =>
   path.join(stateDir(env), DENY_SPOOL_FILE);
