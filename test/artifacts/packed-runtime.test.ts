@@ -207,8 +207,7 @@ test(
     // itself is asserted via ci.yml below and in manifests.test.ts.)
 
     const ci = readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8");
-    expect(ci).toContain(SUPPORT_MATRIX.bun);
-    // NODE_MINIMUM/NODE_CURRENT pinning is asserted exactly in manifests.test.ts.
+    // The Bun and Node pins are asserted exactly in manifests.test.ts.
     expect(ci).not.toMatch(/[Dd]eno/);
 
     const lock = readFileSync(path.join(REPO_ROOT, "bun.lock"), "utf8");

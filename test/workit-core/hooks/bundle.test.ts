@@ -39,7 +39,7 @@ const HOOK_ENTRIES = [
 // ~751.9 KB), so the ceiling was 753 KB. Standing-order deltas for running
 // workers (#320: hooks/standing.ts, the revision signal) add ~4.2 KB to every
 // hook entry. Every size above was measured with a local Bun older than the
-// pinned one; the pinned Bun (package.json packageManager, CI's BUN_VERSION)
+// pinned one; the pinned Bun (package.json packageManager, which CI reads too)
 // minifies the same graph to ~477-497 KB (Cursor 496,734 B after #320), so the
 // ceiling was 500 KB, measured with that Bun (Cursor 499,796 B at v8.22.1).
 // Dropping the eager z.compile() of the operation schemas (#273: parseOperation
