@@ -29,7 +29,7 @@ export { heavyDenial, heavyGate } from "./heavy-gate";
 export { shellGate, shellWrites, writeGate } from "./write-gate";
 export { endLiveSession, liveOwner } from "../core/live-session";
 export { asksUser, stopDecision, stopObligation, type StopObligation } from "./stop";
-export { callKey, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
+export { callKey, firstTime, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
 export { recordPersonSeen } from "./person-seen";
 export {
   forgetNote,

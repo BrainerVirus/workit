@@ -52,8 +52,12 @@ const withWorkit = async (run: () => void) => {
 let calls = 0;
 const HOSTS = ["claude-code", "codex", "antigravity", "opencode"] as const;
 /** What `host` answers to `command`: the guard that refuses it, or what the model is shown. */
-const ask = (host: (typeof HOSTS)[number], command: string, more = {}) => {
-  const session = `advice-${++calls}`;
+const ask = (
+  host: (typeof HOSTS)[number],
+  command: string,
+  more = {},
+  session = `advice-${++calls}`,
+) => {
   if (host === "opencode") {
     const shell = { sessionID: session, action: "shell", resources: [command], effect: "allow" };
     evaluateShellPermission(root, shell);
@@ -115,10 +119,41 @@ test.each([...HOSTS])(
         [deep("git push origin HEAD:main"), "hook failure"],
         [deep("g''h pr merge 6"), "hook failure"],
         [deep("rm .git/workit/store.db"), "hook failure"],
+        [deep("git commit -m x"), "hook failure"],
+        [deep("git commit --no-verify -m x"), "hook failure"],
+        [deep("git config core.hooksPath /dev/null"), "hook failure"],
+        [deep("git merge feature/y"), "hook failure"],
+        [deep("git send-pack origin HEAD:refs/heads/main"), "hook failure"],
+        [deep("gh release create v1"), "hook failure"],
+        [deep("'V=merge; gh pr $V 6'"), "hook failure"],
       ])
         expect(ask(host, command).refusedBy, command).toBe(guard);
-      for (const command of ["touch notes.txt", "gh pr edit 4 --title x", "git switch -c chore/y"])
+      for (const command of [
+        "touch notes.txt",
+        "gh pr edit 4 --title x",
+        "git status",
+        "echo merge",
+      ])
         expect(ask(host, deep(command)).refusedBy, command).toBeNull();
+    });
+  },
+);
+
+test.each(["claude-code", "codex", "opencode"] as const)(
+  "Given a session that heard of a heavy chain or a branch name, When %s is asked for the same again, Then it runs without the line, and another session hears it",
+  async (host) => {
+    await withWorkit(() => {
+      for (const [command, line] of [
+        ["git status && make test", "workit check --heavy -- make test"],
+        ["git switch -c chore/x", "allowed_pattern"],
+      ]) {
+        const session = `once-${host}`;
+        expect(ask(host, command, {}, session).text, command).toContain(line);
+        const again = ask(host, command, {}, session);
+        expect(again.refusedBy, command).toBeNull();
+        expect(again.text, command).not.toContain(line);
+        expect(ask(host, command).text, command).toContain(line);
+      }
     });
   },
 );

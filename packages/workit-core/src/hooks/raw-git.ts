@@ -50,6 +50,7 @@ import { mayRunUserOnly } from "./delivery-verbs";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
+import { unquoted } from "./ytrack-word";
 import {
   MAX_SCRIPT_DEPTH,
   ScriptDepthError,
@@ -133,12 +134,13 @@ const isAbsolute = (value: string) =>
 const HERE =
   /^(?:\$PWD|\$\{PWD\}|\$\(\s*pwd\s*\)|`pwd`|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\))(?=$|[\\/])/;
 
+// Joined, not collapsed: a `..` after a link leads elsewhere for git (thrownAway).
 const joinDir = (base: Dir, raw: string): Dir => {
   const next = raw.replace(HERE, ".");
   if (base === undefined || /[$`*?]/.test(next) || next === "-") return undefined;
   const expanded =
-    next === "~" || next.startsWith("~/") ? path.join(os.homedir(), next.slice(1)) : next;
-  return base === null || isAbsolute(expanded) ? expanded : path.join(base, expanded);
+    next === "~" || next.startsWith("~/") ? `${userHome(process.env)}${next.slice(1)}` : next;
+  return base === null || isAbsolute(expanded) ? expanded : `${base}/${expanded}`;
 };
 
 /** The directory operand of `cd`/`Set-Location` (`-Path x`, `-LiteralPath x`). */
@@ -1702,19 +1704,42 @@ const isWorkitWorkspace = (repo: Repo): boolean => {
   }
 };
 
+/** Names another repository or configuration than the one git stands in, or sets a variable by a name it hides. */
+const ELSEWHERE =
+  /\bGIT_(?!AUTHOR_|COMMITTER_|EDITOR\b)|--(?:git-dir|work-tree)\b|\bcore\.worktree\b|\b(?:export|declare|typeset|env)\b[^=;&|\n]*[$`{]/i;
+
 /**
- * A repository that is thrown away: it is under the temp dir or Workit's state
- * dir, its git dir too (a worktree of a real one keeps its commits there). A
- * temp dir that holds the home itself does not count.
+ * Whether git acts on a repository that is thrown away (#1514): it is under the temp
+ * dir or Workit's state dir, its git dir too (a worktree of a real one keeps its commits
+ * there). Only where the command is plainly about it: nothing in it points git elsewhere,
+ * a `git config` writes that repository's own, and the path leads there as spelled and
+ * past its links. A temp dir that holds the home itself does not count.
  */
-const thrownAway = ({ location, dir }: Repo): boolean => {
+const thrownAway = (cwd: string, command: string, { dir, args }: RawInvocation): boolean => {
+  if (ELSEWHERE.test(unquoted(command))) return false;
+  if (args[0] === "config" && args.some((arg) => arg.startsWith("-") && arg !== "--local"))
+    return false;
   const home = userHome(process.env);
-  return [os.tmpdir(), "/tmp", "/var/tmp", stateDir(process.env)].some(
-    (base) =>
-      base !== home &&
-      !insideTempDir(home, base) &&
-      [path.dirname(location.dir), location.top ?? dir].every((own) => insideTempDir(own, base)),
+  const bases = [os.tmpdir(), "/tmp", "/var/tmp", stateDir(process.env)].filter(
+    (base) => base !== home && !insideTempDir(home, base),
   );
+  const named = dir && isAbsolute(dir) ? dir : `${cwd}/${dir ?? "."}`;
+  try {
+    // Up from a link's folder is up from where the link leads.
+    const led = named
+      .split(/[\\/]/)
+      .reduce((at, part) =>
+        part === ".." ? path.dirname(fs.realpathSync.native(at)) : `${at}/${part}`,
+      );
+    return [path.resolve(named), fs.realpathSync.native(led)].every((place) => {
+      const repo = repoAt(place);
+      if (!repo) return false;
+      const own = [path.dirname(repo.location.dir), repo.location.top ?? place];
+      return bases.some((base) => own.every((part) => insideTempDir(part, base)));
+    });
+  } catch {
+    return false;
+  }
 };
 
 /** Protected by the branch policy, or the workspace's default target. */
@@ -2604,6 +2629,14 @@ const unseenNudges = (input: HookInput, nudges: Map<string, string>, store: stri
   return fresh.map((kind) => nudges.get(kind) as string);
 };
 
+/** `text` the first time a session (or subagent) hears it, else null; each time where Workit keeps no store. */
+export const firstTime = (input: HookInput, text: string): string | null => {
+  const store = repoAt(input.cwd)?.location.dir;
+  if (!store || !fs.existsSync(store)) return text;
+  const kind = createHash("sha256").update(text).digest("hex");
+  return unseenNudges(input, new Map([[kind, text]]), store)[0] ?? null;
+};
+
 /** The user's config.json names protected branches: they hold in every repository (#792). */
 const policyDeclared = (): boolean => {
   try {
@@ -2739,7 +2772,7 @@ const commitRefusal = (
   { action, repo, invocation, workit }: Located,
 ): string | null => {
   if (action.kind !== "commit" && action.kind !== "history") return null;
-  if (!(workit || policyDeclared()) || thrownAway(repo)) return null;
+  if (!(workit || policyDeclared()) || thrownAway(input.cwd, command, invocation)) return null;
   const switches =
     workitInvocations(command, dialect).length > 0 ||
     rawInvocations(command, dialect).some((raw) =>
@@ -2887,25 +2920,13 @@ const hooksBypassIn = (
   dialect: ShellDialect,
   cache: ConfigCache,
 ): string | null => {
-  // A write of every repository's config counts wherever it is made.
-  const counts = (dir: string, args: readonly string[]) => {
-    const repo = repoAt(dir);
-    return (
-      repo !== null &&
-      isWorkitWorkspace(repo) &&
-      (!thrownAway(repo) || args.includes("--global") || args.includes("--system"))
-    );
-  };
   for (const raw of rawInvocations(command, dialect)) {
     if (raw.tool !== "git" || raw.dir === undefined) continue;
-    const known = GIT_COMMANDS.has(raw.args[0] ?? "");
-    const found = known ? hooksBypass(raw) : null;
-    if (known && !found) continue;
-    if (!counts(path.resolve(cwd, raw.dir ?? "."), raw.args)) continue;
-    if (found) return found;
+    if (GIT_COMMANDS.has(raw.args[0] ?? "") && !hooksBypass(raw)) continue;
+    if (!inWorkitWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
     for (const invocation of expandGitAliases(cwd, raw, cache)) {
       const refused = invocation.dir === undefined ? null : hooksBypass(invocation);
-      if (refused) return refused;
+      if (refused && !thrownAway(cwd, command, invocation)) return refused;
     }
   }
   return null;
@@ -3215,17 +3236,23 @@ export const analysisDenial = (error: ShellAnalysisError): HookDecision => ({
   unblock: SPLIT_IT,
 });
 
+/** A commit, a merge, a push, a release or a skipped hook, by its words: where they stand is not known. */
+const DELIVERS =
+  /\b(?:commit|cherry-pick|revert|am|merge|push|send-pack|release|hookspath)\b|--no-veri/i;
+
 /**
  * The answer to a command the shell hook could not analyze: refused only when its
  * words name what no other gate holds (deadline-class.ts), as past the hard limit,
- * or a call only the user runs.
+ * what the git guards refuse, or a call only the user runs.
  */
 export const unreadable = (
   error: ShellAnalysisError,
   command: string,
   agentType: string | null,
 ): HookDecision =>
-  deniedUnjudged("shell", command, agentType) || mayRunUserOnly(command)
+  deniedUnjudged("shell", command, agentType) ||
+  mayRunUserOnly(command) ||
+  (mentionsRawTool(unquoted(command)) && DELIVERS.test(unquoted(command)))
     ? analysisDenial(error)
     : NONE;
 

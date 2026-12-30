@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  firstTime,
   heavyGate,
   isAllowedWorkitCommand,
   liveOwner,
@@ -9,6 +10,7 @@ import {
   shellGate,
   shellPolicy,
   writeGate,
+  type HookInput,
 } from "@workit-dev/core/hooks";
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
 import { recordNativeFallback } from "@workit-dev/core/src/core/native-bin";
@@ -133,6 +135,12 @@ const runWasmJudge = (wasm: WkWasm | null, resource: string): WasmJudgeResult | 
   }
 };
 
+/** Keeps a note for the call's result the first time its session hears it. */
+const noteOnce = (input: HookInput, note: string): void => {
+  const text = firstTime(input, note);
+  if (text) keepNote(input.session.id, { kind: "context", text });
+};
+
 const judgePermission = (
   root: string,
   event: PermissionEvaluationEvent,
@@ -172,8 +180,16 @@ const judgePermission = (
     const cwd = (event.sessionID && workdirs.get(event.sessionID)) || root;
     // Only a host's own prompt puts an approval ticket on a call (#864).
     if (namesTicket(resource)) return deny(TICKET_DENY);
+    const input: HookInput = {
+      host: "opencode",
+      cwd,
+      session: { id: event.sessionID ?? "", agentId: null, agentType: null, parentId: null },
+      permissionMode: null,
+      transcriptPath: null,
+      event: { kind: "shell.pre", command: resource, toolUseId: null },
+    };
     const decision = shellPolicy(cwd, resource, "posix");
-    keepNote(event.sessionID, decision);
+    if (decision.kind === "context") noteOnce(input, decision.text);
     // A raw ytrack write asks the user first (#780), only on YouTrack-configured workspaces.
     const touchesYtrack = judged ? judged.namesYtrack === true : namesYtrack(resource);
     const ytrack =
@@ -184,19 +200,8 @@ const judgePermission = (
       if (ask.kind === "deny") return deny(ask.reason);
       ytrackAskText ??= ask.text;
     }
-    const raw = rawGitPre(
-      {
-        host: "opencode",
-        cwd,
-        session: { id: event.sessionID ?? "", agentId: null, agentType: null, parentId: null },
-        permissionMode: null,
-        transcriptPath: null,
-        event: { kind: "shell.pre", command: resource, toolUseId: null },
-      },
-      resource,
-      // The nudge rides the tool result (shell.ts): only the deny is read here.
-      { nudge: false },
-    );
+    // The nudge rides the tool result (shell.ts): only the deny is read here.
+    const raw = rawGitPre(input, resource, { nudge: false });
     if (raw.kind === "deny") return deny(raw.reason);
     const gated = shellGate(cwd, resource, owner);
     if (gated.kind === "deny") return deny(gated.reason);
@@ -206,7 +211,7 @@ const judgePermission = (
     if (event.effect === "allow") {
       const plan = heavyGate(cwd, resource, { host: "opencode" });
       if (plan.kind === "split" && plan.server) return deny(plan.reason);
-      if (plan.kind === "split") keepNote(event.sessionID, { kind: "context", text: plan.reason });
+      if (plan.kind === "split") noteOnce(input, plan.reason);
     }
   }
   // An ask on the action itself (#864, #1130): the call's full text in

@@ -39,6 +39,7 @@ import { shellPolicy } from "./policy";
 import { ScriptDepthError } from "./shell-wrappers";
 import {
   callKey,
+  firstTime,
   NEXT_COMMAND,
   noteRawCommit,
   rawGitPost,
@@ -615,9 +616,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           : null;
       const aside =
         [
-          policy.kind === "context" ? policy.text : null,
+          policy.kind === "context" ? firstTime(input, policy.text) : null,
           gate.kind === "context" ? gate.text : null,
-          plan.kind === "passthrough" ? plan.note : plan.kind === "split" ? plan.reason : null,
+          plan.kind === "passthrough"
+            ? plan.note
+            : plan.kind === "split"
+              ? firstTime(input, plan.reason)
+              : null,
         ]
           .filter(Boolean)
           .join("\n") || null;

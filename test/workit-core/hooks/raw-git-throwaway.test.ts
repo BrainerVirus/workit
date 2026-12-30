@@ -50,6 +50,8 @@ const scratch = sh(path.join(state, "scratch", "app", "fix"));
 beforeAll(() => {
   for (const dir of [real, temp, scratch]) repo(dir);
   symlinkSync(real, at("tmp", "link"), "junction");
+  for (const dir of [path.join(real, "sub"), path.join(temp, "plain")]) mkdirSync(dir);
+  symlinkSync(path.join(real, "sub"), path.join(temp, "deep"), "junction");
   // A worktree of the real repository keeps its commits there, wherever it is.
   git(real, "branch", "develop");
   git(real, "worktree", "add", "-q", at("tmp", "tree"), "develop");
@@ -122,12 +124,68 @@ test.each([...HOSTS])(
   },
 );
 
-test("Given a throwaway repository, When git is told to skip the hooks of every repository, Then it is refused there too", () => {
-  for (const scope of ["--global", "--system"])
-    expect(refusedBy("codex", temp, `git config ${scope} core.hooksPath /dev/null`)).toBe(
-      "skipped hooks",
-    );
-});
+test.each([...HOSTS])(
+  "Given a throwaway repository, When %s judges a `git config` that writes a file it names or another scope than that repository's own, Then it is refused as in a real checkout",
+  (host) => {
+    const file = `${real}/.git/config`;
+    for (const where of [
+      "--global",
+      "--system",
+      "--glob",
+      "--sys",
+      `-f ${file}`,
+      `--file ${file}`,
+      `--file=${file}`,
+      `set --file ${file}`,
+    ]) {
+      const command = `git config ${where} core.hooksPath /dev/null`;
+      expect(refusedBy(host, temp, command), command).toBe("skipped hooks");
+    }
+    for (const command of [
+      `GIT_CONFIG=${file} git config core.hooksPath /dev/null`,
+      `export GIT_CONFIG=${file}; git config core.hooksPath /dev/null`,
+    ])
+      expect(refusedBy(host, temp, command), command).toBe("skipped hooks");
+    const own = "git config --local core.hooksPath /dev/null";
+    expect(refusedBy(host, temp, own), own).toBeNull();
+  },
+);
+
+test.each([...HOSTS])(
+  "Given a throwaway repository, When %s judges a commit, a merge or skipped hooks there in a command that points git at another repository, Then the exemption does not hold",
+  (host) => {
+    const elsewhere = [
+      `export GIT_DIR=${real}/.git; `,
+      `export GIT_DIR=${real}/.git GIT_WORK_TREE=${real} && `,
+      `GIT_DIR=${real}/.git; export GIT_DIR; `,
+      `export "GIT"_DIR=${real}/.git; `,
+      `GIT_CONFIG_GLOBAL=${real}/x `,
+      `GIT_CONFIG_COUNT=1 `,
+      `env GIT_WORK_TREE=${real} `,
+      `V=GIT; export "$V"_DIR=${real}/.git; `,
+    ];
+    for (const before of elsewhere)
+      for (const [call, guard] of [
+        ["git commit --no-verify -m x", "skipped hooks"],
+        ["git commit -m x", "protected branch commit"],
+        ["git merge feature/x", "protected branch commit"],
+      ])
+        expect(refusedBy(host, temp, before + call), before + call).toBe(guard);
+    // A `..` after a link: git goes up from the folder the link leads to.
+    for (const place of ["git -C deep/..", "cd -P deep/.. && git", "cd deep && git -C .."]) {
+      expect(refusedBy(host, temp, `${place} commit -n -m x`), place).toBe("skipped hooks");
+      expect(refusedBy(host, temp, `${place} commit -m x`), place).toBe("protected branch commit");
+    }
+    const tree = `git --work-tree ${real} commit --no-verify -m x`;
+    expect(refusedBy(host, temp, tree), tree).toBe("skipped hooks");
+    // What says only who commits leaves the repository plain, and so does a step up inside it.
+    for (const command of [
+      "GIT_AUTHOR_NAME=a GIT_COMMITTER_NAME=a git commit -n -m x",
+      "cd plain && cd .. && git commit -n -m x",
+    ])
+      expect(refusedBy(host, temp, command), command).toBeNull();
+  },
+);
 
 test("Given a temp dir that holds the home itself, When a commit on main is judged in it, Then it is refused: everything would count as thrown away", () => {
   const home = process.env.HOME;
