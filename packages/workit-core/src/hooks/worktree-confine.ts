@@ -48,6 +48,7 @@ import {
   shellMutationTargets,
 } from "./write-gate";
 import { unlessStopped } from "../git/run";
+import { unquoted } from "./ytrack-word";
 
 /** Written by `workit fanout worktree create` into git's admin dir for the worktree. */
 export const FANOUT_TOKEN_FILE = "workit-fanout-token";
@@ -68,10 +69,14 @@ const writtenBy = (
   dialect: ShellDialect,
 ): { targets: string[]; placeholders: ReadonlySet<string> } => {
   try {
-    const found = shellMutationTargets(cwd, gitBashPaths(command, dialect), dialect, true);
+    // On Windows a backslash parts a path or, as in `c\d`, quotes a letter: both count.
+    const paths = gitBashPaths(command, dialect);
+    const quoted = command.replace(/(?<![^\s;&|(])[a-z]+(?:\\[a-z]+)+(?![^\s;&|)])/gi, unquoted);
+    const readings = paths === command ? [command] : [paths, gitBashPaths(quoted, dialect)];
+    const found = readings.map((text) => shellMutationTargets(cwd, text, dialect, true));
     return {
-      targets: found.filter((target) => !/[$`]/.test(target)),
-      placeholders: placeholdersOf(found),
+      targets: found.flat().filter((target) => !/[$`]/.test(target)),
+      placeholders: new Set(found.flatMap((targets) => [...placeholdersOf(targets)])),
     };
   } catch {
     // Nested too deep to read: the before-write gate answers it.
