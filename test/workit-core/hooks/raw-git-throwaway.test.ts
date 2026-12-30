@@ -17,8 +17,10 @@ import { tempRoot } from "./hook-fixtures";
 
 setDefaultTimeout(process.platform === "win32" ? 60_000 : 30_000);
 
-const root = realpathSync(tempRoot("workit-throwaway-"));
-const at = (...parts: string[]) => path.join(root, ...parts);
+const root = realpathSync.native(tempRoot("workit-throwaway-"));
+/** Spelled with `/`, as a shell takes it on Windows too. */
+const sh = (file: string) => file.replaceAll("\\", "/");
+const at = (...parts: string[]) => sh(path.join(root, ...parts));
 const TEMP = ["TMPDIR", "TMP", "TEMP"];
 const saved = TEMP.map((key) => [key, process.env[key]] as const);
 const state = process.env.WORKIT_STATE_DIR as string;
@@ -43,7 +45,7 @@ const repo = (dir: string) => {
 
 const real = at("projects", "app");
 const temp = at("tmp", "app");
-const scratch = path.join(state, "scratch", "app", "fix");
+const scratch = sh(path.join(state, "scratch", "app", "fix"));
 
 beforeAll(() => {
   for (const dir of [real, temp, scratch]) repo(dir);
@@ -109,8 +111,8 @@ test.each([...HOSTS])(
       `git -C ${at("tmp", "link")} commit -m x`,
       `cd ${at("tmp")}/.\\\n./projects/app && git commit -m x`,
       `cd ${at("tmp")}/"..""/projects"/app && g''it commit -m x`,
-      `cd ${temp} && git --git-dir=${path.join(real, ".git")} commit -m x`,
-      `cd ${temp} && GIT_DIR=${path.join(real, ".git")} git commit -m x`,
+      `cd ${temp} && git --git-dir=${real}/.git commit -m x`,
+      `cd ${temp} && GIT_DIR=${real}/.git git commit -m x`,
       `cd ${at("tmp", "tree")} && git commit -m x`,
       `cd ${at("tmp", "link")} && git commit -F - <<'E'\nx\nE`,
       `bash -c 'git -C ${real} commit -m x'`,
@@ -131,6 +133,7 @@ test("Given a temp dir that holds the home itself, When a commit on main is judg
   const home = process.env.HOME;
   try {
     process.env.HOME = at("tmp", "home");
+    mkdirSync(process.env.HOME, { recursive: true });
     expect(refusedBy("codex", temp, "git commit -m x")).toBe("protected branch commit");
   } finally {
     process.env.HOME = home;

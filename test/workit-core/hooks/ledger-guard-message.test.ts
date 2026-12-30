@@ -187,3 +187,15 @@ test("Given literal `.git/workit` removal, When rm targets it directly, Then led
   ])
     expect(refusal("Bash", { command }), command).toContain("ledger guard");
 });
+
+test("Given Git Bash on Windows, When a backslash quotes a letter instead of parting a path, Then the write is found in both readings", () => {
+  const store = path.win32.resolve("C:\\s\\workit\\threads.db");
+  const found = (command: string) =>
+    literalWrites(command, "posix", ["C:\\s"], "win32").map((file) => path.win32.resolve(file));
+  for (const command of [
+    "c\\d workit && rm threads.db",
+    "cd workit && r\\m threads.db",
+    "rm C:\\s\\workit\\threads.db",
+  ])
+    expect(found(command), command).toContain(store);
+});

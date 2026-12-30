@@ -425,7 +425,10 @@ export const literalWrites = (
 ): string[] => {
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix;
-  return segmentsOf(gitBashPaths(command, dialect, platform), dialect).flatMap((segment) => {
+  // On Windows a backslash parts a path or, as in `c\d`, quotes a letter: both count.
+  const readings = [...new Set([gitBashPaths(command, dialect, platform), command])];
+  const segments = readings.flatMap((text) => segmentsOf(text, dialect));
+  return segments.flatMap((segment) => {
     const words = commandWords(segment.words);
     const literal = (file: string, collapse = false): string[] => {
       // `$HOME` as the command itself sees it.

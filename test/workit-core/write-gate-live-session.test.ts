@@ -61,7 +61,7 @@ const git = (cwd: string, ...args: string[]) =>
   spawnSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV });
 
 const repo = (): string => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-live-repo-")));
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-live-repo-")));
   roots.push(root);
   git(root, "init", "-q", "-b", "main");
   git(root, "commit", "-q", "--allow-empty", "-m", "init");
