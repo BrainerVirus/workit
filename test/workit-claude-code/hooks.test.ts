@@ -483,7 +483,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         { preset: "gitflow" },
         checkout("main", ["develop"]),
         [
-          "Allowed branch kinds here: feature/, bugfix/, hotfix/, release/ (fix/ is bugfix/, chore/ is feature/); anything else is off the policy.",
+          "Allowed branch kinds here: feature/, bugfix/, hotfix/, release/ (fix/ is bugfix/, chore/ is feature/); others are off-policy.",
           "git-flow: feature/, bugfix/ and release/ start from origin/develop, hotfix/ from origin/main",
         ],
         null,
@@ -507,7 +507,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         custom,
         checkout("main", ["develop"]),
         [
-          "Allowed branch kinds here: task/, release/; anything else is off the policy.",
+          "Allowed branch kinds here: task/, release/; others are off-policy.",
           "Branch from origin/develop.",
         ],
         /git-flow|feature\/|bugfix\/|fix\//,
@@ -523,9 +523,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         "custom with a non-kind pattern",
         { preset: "custom", allowed: ["task/*", "fix-*"], protected: ["main"] },
         checkout("main"),
-        [
-          "Allowed branch kinds here: task/; also names matching fix-*; anything else is off the policy.",
-        ],
+        ["Allowed branch kinds here: task/; also names matching fix-*; others are off-policy."],
         null,
       ],
       [
@@ -533,7 +531,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         { preset: "custom", allowed: ["fix-*"], protected: ["main"] },
         checkout("trunk"),
         [
-          "Allowed branch names here: names matching fix-*; anything else is off the policy.",
+          "Allowed branch names here: names matching fix-*; others are off-policy.",
           "No base branch exists here yet; pass the base explicitly.",
         ],
         null,
