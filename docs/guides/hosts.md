@@ -44,7 +44,9 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
   line of advice, once per session for the same line.
 - A commit on a protected branch and one that skips the repository's git hooks
   are denied only in a real checkout, not in a throwaway repository under a temp
-  directory or Workit's state folder. A command that names another repository or
+  directory or Workit's state folder. A push that skips the hooks and a write of
+  the hooks path (`core.hooksPath`) are denied in a throwaway repository too. A
+  command that names another repository or
   configuration for git (`GIT_DIR`, `git config --file`) is judged as in a real one.
 - `--help`, `git push --dry-run` and a push to a remote other than the one
   workit pushes to (a fork) are never denied.

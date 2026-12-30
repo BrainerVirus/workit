@@ -217,7 +217,8 @@ gate bypasses only inside a Workit workspace, refuses a raw commit,
 cherry-pick, revert, am or merge on a protected branch (#1176) and one that skips
 the repository's git hooks, both only in a real checkout: one whose git dir and
 top are both under a temp directory or Workit's state folder is a throwaway
-(`thrownAway`, #1514), and only when the command is plainly about that repository. It nudges routine raw mutations
+(`thrownAway`, #1514), and only when the command is plainly about that repository. A push that skips the
+hooks and a write of the hooks path are refused in a throwaway repository too (`LOCAL_ONLY`). It nudges routine raw mutations
 (commit, push, PR create; never a read-only `gh pr view` or `git status`), and
 records raw commits for the session (post-tool event). A raw
 `gh pr merge` or `glab mr merge` on the checkout's own repository is denied with
