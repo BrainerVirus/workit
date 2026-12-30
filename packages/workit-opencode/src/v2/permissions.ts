@@ -30,7 +30,7 @@ import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { pendingApproval, type ApprovalAsks } from "./approvals";
-import { keepLiveNote } from "./shell";
+import { keepNote } from "./shell";
 
 export type PermissionEvaluationEvent = {
   sessionID?: string;
@@ -160,7 +160,7 @@ const judgePermission = (
   if (WRITE_ACTIONS.has(event.action)) {
     const decision = writeGate(root, resources, owner);
     if (decision.kind === "deny") deny(decision.reason);
-    keepLiveNote(event.sessionID, decision);
+    keepNote(event.sessionID, decision);
     return;
   }
   if (event.action !== "shell") return;
@@ -176,7 +176,7 @@ const judgePermission = (
     // Only a host's own prompt puts an approval ticket on a call (#864).
     if (namesTicket(resource)) return deny(TICKET_DENY);
     const decision = shellPolicy(cwd, resource, "posix");
-    if (decision.kind === "deny") return deny(decision.reason);
+    keepNote(event.sessionID, decision);
     // A raw ytrack write asks the user first (#780), only on YouTrack-configured workspaces.
     const touchesYtrack = judged
       ? judged.namesYtrack === true || relocatesYtrackConfig(resource)
@@ -205,12 +205,13 @@ const judgePermission = (
     if (raw.kind === "deny") return deny(raw.reason);
     const gated = shellGate(cwd, resource, owner);
     if (gated.kind === "deny") return deny(gated.reason);
-    keepLiveNote(event.sessionID, gated);
-    // A chain with heavy parts the host would allow outright: run them alone
-    // under the lease. An ask or deny stands (#325).
+    keepNote(event.sessionID, gated);
+    // A chain with heavy parts the host would allow outright runs with a note,
+    // one with a dev server is refused. An ask or deny stands (#325).
     if (event.effect === "allow") {
       const plan = heavyGate(cwd, resource, { host: "opencode" });
-      if (plan.kind === "split") return deny(plan.reason);
+      if (plan.kind === "split" && plan.server) return deny(plan.reason);
+      if (plan.kind === "split") keepNote(event.sessionID, { kind: "context", text: plan.reason });
     }
   }
   // An ask on the action itself (#864, #1130): the call's full text in

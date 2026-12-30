@@ -530,7 +530,7 @@ export const branchGuidance = (cwd: string): string | null => {
       .map((pattern) => globOf(pattern));
     const allowed = anyName
       ? "Any non-protected branch name is allowed here."
-      : `${kinds.length ? `Allowed branch kinds here: ${kindList(kinds)}${aliasNote(kinds)}` : "Allowed branch names here:"}${others.length ? `${kinds.length ? "; also" : ""} names matching ${others.join(", ")}` : ""}; anything else is denied.`;
+      : `${kinds.length ? `Allowed branch kinds here: ${kindList(kinds)}${aliasNote(kinds)}` : "Allowed branch names here:"}${others.length ? `${kinds.length ? "; also" : ""} names matching ${others.join(", ")}` : ""}; anything else is off the policy.`;
     const resolved = vcsConfig("resolve", cwd);
     const integration =
       resolved.ok === false ? null : String(resolved.defaultTargetBranch ?? "") || null;

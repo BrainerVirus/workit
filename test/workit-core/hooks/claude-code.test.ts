@@ -25,7 +25,16 @@ afterEach(() => {
 const RUN = path.resolve(import.meta.dir, "../../../packages/workit-core/src/hooks/run.ts");
 const FIXTURES = path.resolve(import.meta.dir, "../../fixtures/hooks/claude-code");
 
-test("given a protected main, a piped Claude PreToolUse branch creation is denied with protected_ref", async () => {
+/** What a hook's answer does to the call, with its words: a refusal, a note beside it, or nothing. */
+const answerOf = (json: unknown): { kind: "deny" | "note" | "none"; text: string } => {
+  const out = (json as { hookSpecificOutput?: Record<string, string> }).hookSpecificOutput ?? {};
+  if (out.permissionDecision) return { kind: "deny", text: out.permissionDecisionReason ?? "" };
+  return out.additionalContext
+    ? { kind: "note", text: out.additionalContext }
+    : { kind: "none", text: "" };
+};
+
+test("given a protected main, a piped Claude PreToolUse branch creation runs with a protected_ref note", async () => {
   await withProtectedMain((configDir) => {
     const root = tempRoot();
     try {
@@ -39,19 +48,10 @@ test("given a protected main, a piped Claude PreToolUse branch creation is denie
         env: { ...process.env, WORKIT_CONFIG_DIR: configDir },
       });
       expect(child.status).toBe(0);
-      const output = JSON.parse(child.stdout) as {
-        hookSpecificOutput: {
-          hookEventName: string;
-          permissionDecision: string;
-          permissionDecisionReason: string;
-        };
-      };
-      expect(output.hookSpecificOutput.hookEventName).toBe("PreToolUse");
-      expect(output.hookSpecificOutput.permissionDecision).toBe("deny");
-      expect(output.hookSpecificOutput.permissionDecisionReason).toContain("protected_ref");
-      expect(output.hookSpecificOutput.permissionDecisionReason).toContain(
-        "choose a non-protected branch",
-      );
+      const { kind, text } = answerOf(JSON.parse(child.stdout));
+      expect(kind).toBe("note");
+      expect(text).toContain("protected_ref");
+      expect(text).toContain("choose a non-protected branch");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -73,9 +73,9 @@ test("Claude PowerShell commands get the same branch policy as Bash", async () =
             {},
           ).json,
         );
-      expect(shell("PowerShell", "git checkout -b main")).toContain('"permissionDecision":"deny"');
+      expect(shell("PowerShell", "git checkout -b main")).toContain("protected_ref");
       expect(shell("PowerShell", "git checkout -b feature/ok")).toBe("{}");
-      expect(shell("Bash", "git checkout -b main")).toContain('"permissionDecision":"deny"');
+      expect(shell("Bash", "git checkout -b main")).toContain("protected_ref");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -101,12 +101,12 @@ const QUOTED_TEXT: Array<[tool: string, command: string]> = [
   ["PowerShell", 'echo "`$(git checkout -b main)"'],
 ];
 
-test("G a protected main, W a branch creation stands in a PowerShell expandable string, T it is denied like the plain one; quoted text still runs", async () => {
+test("G a protected main, W a branch creation stands in a PowerShell expandable string, T it gets the note of the plain one; quoted text still runs", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
       const reason = (tool_name: string, command: string) =>
-        (
+        answerOf(
           dispatchHook(
             claudeCodeAdapter,
             fixture("claude-code", "pre-tool-use-bash", root, {
@@ -114,8 +114,8 @@ test("G a protected main, W a branch creation stands in a PowerShell expandable 
               tool_input: { command },
             }),
             {},
-          ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
-        ).hookSpecificOutput?.permissionDecisionReason ?? null;
+          ).json,
+        ).text || null;
       const plain = {
         Bash: reason("Bash", "git checkout -b main"),
         PowerShell: reason("PowerShell", "git checkout -b main"),
@@ -146,12 +146,12 @@ const nestedHeredocs = (depth: number) => {
   return `echo ${inner} ; git checkout -b main`;
 };
 
-test("G a protected main, W a guarded command follows deeply nested substitutions, T the hook denies it and the reading stays linear (verifier fa70a231)", async () => {
+test("G a protected main, W a guarded command follows deeply nested substitutions, T the hook reads it to the nesting cap and the reading stays linear (verifier fa70a231)", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
       const decision = (tool_name: string, command: string) =>
-        (
+        answerOf(
           dispatchHook(
             claudeCodeAdapter,
             fixture("claude-code", "pre-tool-use-bash", root, {
@@ -159,21 +159,22 @@ test("G a protected main, W a guarded command follows deeply nested substitution
               tool_input: { command },
             }),
             {},
-          ).json as { hookSpecificOutput?: { permissionDecision?: string } }
-        ).hookSpecificOutput?.permissionDecision;
+          ).json,
+        ).kind;
       for (const depth of [20, 40, 200])
         for (const [tool, dialect, command] of [
           ["PowerShell", "powershell", nestedStrings(depth)],
           ["Bash", "posix", nestedStrings(depth)],
           ["Bash", "posix", nestedHeredocs(depth)],
         ] as const) {
-          expect(decision(tool, command), `${tool} depth ${depth}`).toBe("deny");
+          const capped = depth > MAX_LEVELS && command !== nestedHeredocs(depth);
+          expect(decision(tool, command), `${tool} depth ${depth}`).toBe(capped ? "none" : "note");
           // The work bound, not the clock: a reading takes a few steps per character at any
           // depth (the exponential scan grew about 1.6 times per level). Past 64 levels it is
           // unanalyzable for the nesting, never for the work.
           const [first] = segmentsOf(command, dialect, { budget: 8 * command.length });
           // A heredoc body is stdin at this level: its substitutions are read one level at a time.
-          if (depth > MAX_LEVELS && command !== nestedHeredocs(depth))
+          if (capped)
             expect(first.unanalyzable, `${tool} depth ${depth}`).toContain("nest too deep");
           else expect(first.unanalyzable, `${tool} depth ${depth}`).toBeUndefined();
         }
@@ -188,7 +189,7 @@ test('G PowerShell, W a `$( )` in an expandable string holds a quoted `"`, T its
     const root = tempRoot();
     try {
       const reason = (command: string) =>
-        (
+        answerOf(
           dispatchHook(
             claudeCodeAdapter,
             fixture("claude-code", "pre-tool-use-bash", root, {
@@ -196,8 +197,8 @@ test('G PowerShell, W a `$( )` in an expandable string holds a quoted `"`, T its
               tool_input: { command },
             }),
             {},
-          ).json as { hookSpecificOutput?: { permissionDecisionReason?: string } }
-        ).hookSpecificOutput?.permissionDecisionReason ?? null;
+          ).json,
+        ).text || null;
       const plain = reason("git checkout -b main");
       expect(plain).toContain("protected_ref");
       expect(reason(`echo "$(echo '"')" ; git checkout -b main`)).toBe(plain);
@@ -233,7 +234,7 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
     const root = tempRoot();
     try {
       const decide = (command: string) =>
-        (
+        answerOf(
           dispatchHook(
             claudeCodeAdapter,
             fixture("claude-code", "pre-tool-use-bash", root, {
@@ -241,8 +242,8 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
               tool_input: { command },
             }),
             {},
-          ).json as { hookSpecificOutput?: { permissionDecision?: string } }
-        ).hookSpecificOutput?.permissionDecision ?? "allow";
+          ).json,
+        ).kind;
       for (const command of [
         "git commit -m @'\nit's\n'@",
         "gh pr create --title x --body @'\nwe don't\n'@",
@@ -250,7 +251,7 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
         'Write-Output @"\n5" tall\n"@',
         "$x = @'\n$(git checkout -b main)\n'@",
       ])
-        expect(decide(command), command).toBe("allow");
+        expect(decide(command), command).toBe("none");
       for (const command of [
         "echo @'\nit's\n'@; git checkout -b main",
         'echo @"\n5" $(git checkout -b main)\n"@',
@@ -259,7 +260,11 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
         'echo @"\nx`\n"@ ; git checkout -b main',
         "echo \"$( @'\nit's )\n'@ ; git checkout -b main)\"",
       ])
-        expect(decide(command), command).toBe("deny");
+        expect(decide(command), command).toBe(
+          segmentsOf(command, "powershell").some((segment) => segment.unanalyzable)
+            ? "none"
+            : "note",
+        );
       expect(segmentsOf("git commit -m @'\nit's\n'@", "powershell")[0].words).toEqual([
         "git",
         "commit",
@@ -273,7 +278,7 @@ test("G a protected main, W PowerShell here-strings, T an `@' '@` body is text (
 });
 
 test("permissionDecision hosts never receive allow, for any fixture or command", async () => {
-  await withProtectedMain(() => {
+  await withProtectedMain((configDir) => {
     const root = tempRoot();
     try {
       startTask(root, { host: "claude_code", actor: "claude-session-1" });
@@ -282,7 +287,11 @@ test("permissionDecision hosts never receive allow, for any fixture or command",
           dispatchHook(claudeCodeAdapter, fixture("claude-code", name.slice(0, -5), root), {}).json,
         ),
       );
-      for (const command of ["git checkout -b main", "git switch -c feature/ok", "ls"]) {
+      for (const command of [
+        `rm ${configDir.replaceAll("\\", "/")}/workspaces.json`,
+        "git checkout -b main",
+        "ls",
+      ]) {
         const tool_input = { command };
         outputs.push(
           JSON.stringify(

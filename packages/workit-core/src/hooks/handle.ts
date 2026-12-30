@@ -38,13 +38,13 @@ import {
 import { shellPolicy } from "./policy";
 import { ScriptDepthError } from "./shell-wrappers";
 import {
-  analysisDenial,
   callKey,
   NEXT_COMMAND,
   noteRawCommit,
   rawGitPost,
   rawGitPre,
   settlePendingCommit,
+  unreadable,
 } from "./raw-git";
 import { withContextLine } from "./prompt-text";
 import { recordSkillLoad, skillReadIn } from "./skill-load";
@@ -136,14 +136,18 @@ const userTerminalCall = (
 const CHECKOUT_BOUND: ReadonlySet<string> = new Set(["release notes approve", "ledger void"]);
 
 /**
- * A guard's reading of `command`, or the deny for a script nested past
+ * A guard's reading of the command, or the answer to a script nested past
  * MAX_SCRIPT_DEPTH (ScriptDepthError): unanalyzable, never judged on part of it.
  */
-const deepest = <T>(read: () => T): T | { tooDeep: HookDecision } => {
+const deepest = <T>(
+  { event, session }: HookInput,
+  read: () => T,
+): T | { tooDeep: HookDecision } => {
   try {
     return read();
   } catch (error) {
-    if (error instanceof ScriptDepthError) return { tooDeep: analysisDenial(error) };
+    if (error instanceof ScriptDepthError && event.kind === "shell.pre")
+      return { tooDeep: unreadable(error, event.command, session.agentType) };
     throw error;
   }
 };
@@ -261,13 +265,13 @@ const roleStartText = (
   const who = `${descriptor.label} subagent ${event.agentId} (${event.agentType})`;
   const guide = role === "implementer" ? branchGuidance(input.cwd) : null;
   if (git === "plain")
-    return `Workit observed ${who} working in its own git worktree: it may edit and commit there, within its brief's scope. ${isolatedGit(input.cwd)} Plain git is expected here, and the branch name is still policy-checked: a raw \`git switch -c\`, \`git checkout -b\`, \`git branch\` or \`git worktree add -b\` onto a protected or non-compliant name is denied, so use a policy-compliant branch.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"}`;
+    return `Workit observed ${who} working in its own git worktree: it may edit and commit there, within its brief's scope. ${isolatedGit(input.cwd)} Plain git is expected here; use a policy-compliant branch name.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"}`;
   if (isolated)
     return `${isolatedGit(input.cwd)}\n${roleStartText({ ...input, cwd: "" }, descriptor, event)}`;
   if (git === "workit")
     // No host isolation: the lead makes the worktree, Workit's hooks confine
     // the implementer to it (worktree-confine.ts), and workit git works there.
-    return `Workit observed ${who} as an implementer: it edits and commits only in its own git worktree, the one its brief names (the lead makes it with \`workit fanout worktree create <slice>\` before spawning), never in the lead's checkout, within its brief's scope. Workit binds it to the first Workit worktree it changes: from then on an edit or a mutating git command outside that worktree is denied, and before then so is one outside every Workit worktree. Its commands look like \`workit git --cwd <worktree> commit -m "<message>" -- <paths>\` and \`workit check --cwd <worktree> <name>\` (verb first, so host allow rules match). The worktree is on the brief's branch once the lead made it; otherwise switch with \`workit git --cwd <worktree> branch <branch> --base <base>\` (or \`--kind <kind> --slug <slug>\`, which picks the base); branch policy hooks still deny protected or non-compliant branches, raw git included.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"}`;
+    return `Workit observed ${who} as an implementer: it edits and commits only in its own git worktree, the one its brief names (the lead makes it with \`workit fanout worktree create <slice>\` before spawning), never in the lead's checkout, within its brief's scope. Workit binds it to the first Workit worktree it changes: from then on an edit or a mutating git command outside that worktree is denied, and before then so is one outside every Workit worktree. Its commands look like \`workit git --cwd <worktree> commit -m "<message>" -- <paths>\` and \`workit check --cwd <worktree> <name>\` (verb first, so host allow rules match). The worktree is on the brief's branch once the lead made it; otherwise switch with \`workit git --cwd <worktree> branch <branch> --base <base>\` (or \`--kind <kind> --slug <slug>\`, which picks the base); \`workit git branch\` and \`workit git push\` refuse a protected or non-compliant name.${guide ? ` ${guide}` : " (e.g. feature/<slug>)"}`;
   const readOnly = `Workit observed ${who} as read-only/agent-guided.`;
   if (role !== "judge" || !event.agentId) return readOnly;
   const own = subagentSession(session, event.agentId);
@@ -515,7 +519,6 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (canDeny && namesTicket(event.command))
         return { kind: "deny", reason: TICKET_DENY, unblock: null };
       const policy = canDeny ? shellPolicy(input.cwd, event.command, event.dialect) : NONE;
-      if (policy.kind !== "none") return policy;
       // A raw `ytrack` write asks the user first (#780), only on YouTrack-configured workspaces.
       const ytrack = canDeny
         ? runYtrackGate(
@@ -555,8 +558,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       }
       // `workit feedback` (#777) is always the user's yes: host rules ask on
       // its plain spelling; an option or env prefix before it is read here.
-      const askedRead = deepest(() => askedWorkitCall(event.command, event.dialect));
-      if (askedRead && "tooDeep" in askedRead && canDeny) return askedRead.tooDeep;
+      const askedRead = deepest(input, () => askedWorkitCall(event.command, event.dialect));
+      if (askedRead && "tooDeep" in askedRead && canDeny && askedRead.tooDeep.kind === "deny")
+        return askedRead.tooDeep;
       const asked = askedRead && "tooDeep" in askedRead ? null : askedRead;
       if (asked && (input.host === "claude_code" || isAntigravityHost(input.host)))
         return {
@@ -597,7 +601,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         dialect: event.dialect,
         permissionMode: input.permissionMode,
       });
-      if (plan.kind === "split" && canDeny) return splitDenial(plan);
+      if (plan.kind === "split" && plan.server && canDeny) return splitDenial(plan);
       const rewrites = usable(descriptor.shellPolicy.rewrite);
       if (plan.kind === "rewrite" && !rewrites && canDeny) return heavyDenial(event.command, plan);
       if (plan.kind === "rewrite" && auto && canDeny) return autoRouteDenial(plan);
@@ -612,9 +616,14 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         !lease && rewrites && input.host === "claude_code"
           ? (cwdRewrite(event.command) ?? (auto ? null : verbFirst(event.command)))
           : null;
-      const live = gate.kind === "context" ? gate.text : null;
       const aside =
-        [live, plan.kind === "passthrough" ? plan.note : null].filter(Boolean).join("\n") || null;
+        [
+          policy.kind === "context" ? policy.text : null,
+          gate.kind === "context" ? gate.text : null,
+          plan.kind === "passthrough" ? plan.note : plan.kind === "split" ? plan.reason : null,
+        ]
+          .filter(Boolean)
+          .join("\n") || null;
       // The command will run: note HEAD so the post-tool hook (or the next
       // command, without one) can tell whether a raw commit moved it.
       noteRawCommit(
@@ -657,12 +666,12 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // An in-process plugin shows nudges on the tool result (shellNudge):
       // spending the once-per-session nudge here would lose it.
       if (descriptor.transport !== "hook-process") return rewritten(null);
-      // Only an agent no start text told how to run git is nudged (#428).
+      // An agent whose start text told it how to run git is not nudged to (#428).
       const { nudges } = agentSteering(descriptor, input.cwd, {
         type: input.session.agentType,
         id: input.session.agentId,
       });
-      const nudge = canDeny ? rawGitPre(input, event.command, { nudge: nudges }) : NONE;
+      const nudge = canDeny ? rawGitPre(input, event.command, { nudge: nudges || "advice" }) : NONE;
       const nudged = withContextLine(nudge, aside);
       // A deny always wins over the cwd rewrite.
       if (!lease) {

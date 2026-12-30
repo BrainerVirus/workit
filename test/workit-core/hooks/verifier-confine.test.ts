@@ -120,6 +120,7 @@ type Specific = {
   hookSpecificOutput?: {
     permissionDecision?: string;
     permissionDecisionReason?: string;
+    additionalContext?: string;
   };
 };
 type Agent = { id?: string; type?: string | null };

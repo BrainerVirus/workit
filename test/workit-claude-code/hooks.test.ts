@@ -198,13 +198,13 @@ for (const [label, plugin] of RUNTIMES) {
     expect(pre("workit stack status")).toBeUndefined();
   }, 60_000);
 
-  test(`[${label}] given a protected main, a Bash \`git checkout -b main\` is denied with protected_ref`, async () => {
+  test(`[${label}] given a protected main, a Bash \`git checkout -b main\` runs with a protected_ref note`, async () => {
     await withProtectedMain(() => {
       const run = runHook(plugin(), fixture("claude-code", "pre-tool-use-bash", root()));
       const output = (run.json as Specific).hookSpecificOutput;
       expect(output?.hookEventName).toBe("PreToolUse");
-      expect(output?.permissionDecision).toBe("deny");
-      expect(output?.permissionDecisionReason).toContain("protected_ref");
+      expect(output?.permissionDecision).toBeUndefined();
+      expect(output?.additionalContext).toContain("protected_ref");
       // A compliant branch passes silently: the user's own permission rules decide.
       const allowed = runHook(
         plugin(),
@@ -290,10 +290,15 @@ test("given an unchanged task, UserPromptSubmit re-injects context only when it 
   expect(readdirSync(hooks).filter((name) => name.startsWith("turn-"))).toHaveLength(1);
 });
 
-test("a protected-branch deny is structured JSON on stdout with exit 0 and nothing on stderr", async () => {
-  await withProtectedMain(() => {
+test("a deny is structured JSON on stdout with exit 0 and nothing on stderr", async () => {
+  await withProtectedMain((configDir) => {
     for (const plugin of [PLUGIN_DIR, installedPlugin()]) {
-      const run = runHook(plugin, fixture("claude-code", "pre-tool-use-bash", root()));
+      const run = runHook(
+        plugin,
+        fixture("claude-code", "pre-tool-use-bash", root(), {
+          tool_input: { command: `rm ${configDir.replaceAll("\\", "/")}/workspaces.json` },
+        }),
+      );
       expect(run.status).toBe(0);
       expect(run.stderr).toBe("");
       expect(run.stdout.trim().split("\n")).toHaveLength(1);
@@ -302,7 +307,7 @@ test("a protected-branch deny is structured JSON on stdout with exit 0 and nothi
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "deny",
-          permissionDecisionReason: expect.stringContaining("branch_policy_denied"),
+          permissionDecisionReason: expect.stringContaining("workit config guard"),
         },
       });
     }
@@ -438,7 +443,7 @@ test("Given role models and models.enforce strict in workspaces.json, When a spa
   expect(updated?.model, run.stderr).toBe("opus");
 });
 
-test("SubagentStart tells an implementer Claude Code isolated, per preset, that plain git is expected but branch names stay policy-checked, naming that preset's kinds and only bases that exist", async () => {
+test("SubagentStart tells an implementer Claude Code isolated, per preset, that plain git is expected and which branch names the policy allows, naming that preset's kinds and only bases that exist", async () => {
   await withProtectedMain((configDir) => {
     /** A repository whose first branch is `trunk`, plus `extra` branches. */
     const checkout = (trunk: string, extra: string[] = []) => {
@@ -478,7 +483,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         { preset: "gitflow" },
         checkout("main", ["develop"]),
         [
-          "Allowed branch kinds here: feature/, bugfix/, hotfix/, release/ (fix/ is bugfix/, chore/ is feature/); anything else is denied.",
+          "Allowed branch kinds here: feature/, bugfix/, hotfix/, release/ (fix/ is bugfix/, chore/ is feature/); anything else is off the policy.",
           "git-flow: feature/, bugfix/ and release/ start from origin/develop, hotfix/ from origin/main",
         ],
         null,
@@ -502,7 +507,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         custom,
         checkout("main", ["develop"]),
         [
-          "Allowed branch kinds here: task/, release/; anything else is denied.",
+          "Allowed branch kinds here: task/, release/; anything else is off the policy.",
           "Branch from origin/develop.",
         ],
         /git-flow|feature\/|bugfix\/|fix\//,
@@ -518,7 +523,9 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         "custom with a non-kind pattern",
         { preset: "custom", allowed: ["task/*", "fix-*"], protected: ["main"] },
         checkout("main"),
-        ["Allowed branch kinds here: task/; also names matching fix-*; anything else is denied."],
+        [
+          "Allowed branch kinds here: task/; also names matching fix-*; anything else is off the policy.",
+        ],
         null,
       ],
       [
@@ -526,7 +533,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
         { preset: "custom", allowed: ["fix-*"], protected: ["main"] },
         checkout("trunk"),
         [
-          "Allowed branch names here: names matching fix-*; anything else is denied.",
+          "Allowed branch names here: names matching fix-*; anything else is off the policy.",
           "No base branch exists here yet; pass the base explicitly.",
         ],
         null,
@@ -536,10 +543,7 @@ test("SubagentStart tells an implementer Claude Code isolated, per preset, that 
       writeFileSync(path.join(configDir, "config.json"), JSON.stringify({ branchPolicy }));
       const text = context(cwd);
       expect(text, label).toContain(
-        "Plain git is expected here, and the branch name is still policy-checked",
-      );
-      expect(text, label).toContain(
-        "`git switch -c`, `git checkout -b`, `git branch` or `git worktree add -b`",
+        "Plain git is expected here; use a policy-compliant branch name",
       );
       for (const line of expected) expect(text, label).toContain(line);
       if (absent) expect(text, label).not.toMatch(absent);

@@ -17,7 +17,7 @@ import {
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
 import { createV2Lifecycle } from "@/packages/workit-opencode/src/v2/lifecycle";
-import { showLiveNote } from "@/packages/workit-opencode/src/v2/shell";
+import { showNotes } from "@/packages/workit-opencode/src/v2/shell";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
 import { fixture } from "./hooks/hook-fixtures";
 
@@ -202,10 +202,10 @@ test("G another live session owns the checkout, W Codex, OpenCode and Antigravit
       status: "completed" as const,
       result: { content: "ok" },
     };
-    showLiveNote(done);
+    showNotes(done);
     expect(done.result.content).toContain(claude);
     const again = { ...done, result: { content: "ok" } };
-    showLiveNote(again);
+    showNotes(again);
     expect(again.result.content).toBe("ok");
   }
 

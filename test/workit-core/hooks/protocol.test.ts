@@ -146,26 +146,25 @@ const input = (root: string, event: HookInput["event"], host: HookInput["host"] 
   event,
 });
 
-test("shell.pre denies noncompliant branch creation in any form, with the correction", async () => {
+test("shell.pre runs a noncompliant branch creation in any form with the correction as a note", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
       const deps = { descriptor: CODEX_DESCRIPTOR, addendum: null };
       const shell = (command: string) =>
         handleHook(input(root, { kind: "shell.pre", command, toolUseId: null }), deps);
-      const denied = shell("git checkout -b main");
-      expect(denied.kind).toBe("deny");
-      expect(denied.kind === "deny" && denied.reason).toContain("protected_ref");
-      expect(denied.kind === "deny" && denied.reason).toContain("choose a non-protected branch");
+      const noted = shell("git checkout -b main");
+      expect(noted.kind === "context" && noted.text).toContain("protected_ref");
+      expect(noted.kind === "context" && noted.text).toContain("choose a non-protected branch");
       for (const command of ["git switch -c feature/raw", "git status"])
         expect(shell(command), command).toEqual({ kind: "none" });
-      expect(shell('git checkout -b "main"').kind).toBe("deny");
+      expect(shell('git checkout -b "main"').kind).toBe("context");
       // A host that cannot render a deny never claims one.
       expect(
         handleHook(
           input(root, {
             kind: "shell.pre",
-            command: "git checkout -b main",
+            command: "gh pr merge 6",
             toolUseId: null,
           }),
           {

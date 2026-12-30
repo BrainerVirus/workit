@@ -6,6 +6,7 @@ import path from "node:path";
 import { TaskStore, WorkitCore, type OperationContext } from "@/packages/workit-core/src/core";
 import { taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
+import { showNotes } from "@/packages/workit-opencode/src/v2/shell";
 import { handleCodexHook } from "@/packages/workit-codex/hooks/workit-hook";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 
@@ -91,6 +92,7 @@ const codexResult = (root: string, command: string) => {
   return result.hookSpecificOutput as {
     hookEventName: string;
     permissionDecision?: string;
+    additionalContext?: string;
   };
 };
 
@@ -99,7 +101,7 @@ const codexDenies = (root: string, command: string): boolean => {
   return result.permissionDecision === "deny";
 };
 
-const claudeDenies = (root: string, command: string): boolean => {
+const claudeOutput = (root: string, command: string) => {
   const result = dispatchHook(claudeCodeAdapter, {
     hook_event_name: "PreToolUse",
     session_id: "session-1",
@@ -110,9 +112,12 @@ const claudeDenies = (root: string, command: string): boolean => {
     tool_input: { command },
     tool_use_id: "toolu_1",
   });
-  const output = result.json.hookSpecificOutput as { permissionDecision?: string } | undefined;
-  return output?.permissionDecision === "deny";
+  return result.json.hookSpecificOutput as
+    | { permissionDecision?: string; additionalContext?: string }
+    | undefined;
 };
+const claudeDenies = (root: string, command: string): boolean =>
+  claudeOutput(root, command)?.permissionDecision === "deny";
 
 /** Whether each host denies `command` run in `root`, by host. */
 const denialsByHost = async (root: string, command: string) => ({
@@ -120,6 +125,28 @@ const denialsByHost = async (root: string, command: string) => ({
   codex: codexDenies(root, command),
   claude_code: claudeDenies(root, command),
 });
+
+/** The branch policy's note each host shows beside `command`, which runs, by host. */
+const notesByHost = async (root: string, command: string) => {
+  expect(await denialsByHost(root, command), command).toEqual(allHosts(false));
+  const shell = { sessionID: "noted", action: "shell", resources: [command], effect: "allow" };
+  evaluateShellPermission(root, shell);
+  const done = { sessionID: "noted", status: "completed" as const, result: { content: "" } };
+  showNotes(done);
+  const texts = {
+    opencode: done.result.content,
+    codex: codexResult(root, command).additionalContext,
+    claude_code: claudeOutput(root, command)?.additionalContext,
+  };
+  const rule = (text = "") => /workit: (protected_ref|allowed_pattern):/.exec(text)?.[1] ?? null;
+  return {
+    opencode: rule(texts.opencode),
+    codex: rule(texts.codex),
+    claude_code: rule(texts.claude_code),
+  };
+};
+
+const allNote = (rule: string | null) => ({ opencode: rule, codex: rule, claude_code: rule });
 
 const allHosts = (denied: boolean) => ({
   opencode: denied,
@@ -246,7 +273,7 @@ test(
   process.platform === "win32" ? 90_000 : 30_000,
 );
 
-test("Given a Workit workspace, When a deferred branch-creation form (#277 ruling mv7kwhzy) names a new off-policy branch, Then all hosts deny it; an existing or compliant name passes", async () => {
+test("Given a Workit workspace, When a deferred branch-creation form (#277 ruling mv7kwhzy) names a new off-policy branch, Then it runs with the policy's note on all hosts; an existing or compliant name has none", async () => {
   const root = workspace();
   try {
     git(root, "config", "alias.nb", "switch -c");
@@ -266,7 +293,7 @@ test("Given a Workit workspace, When a deferred branch-creation form (#277 rulin
       "if true; then git switch -c chore/x; fi",
       "bash -c -- 'git switch -c chore/x'",
     ])
-      expect(await denialsByHost(root, command), command).toEqual(allHosts(true));
+      expect(await notesByHost(root, command), command).toEqual(allNote("allowed_pattern"));
     for (const command of [
       "git nb feature/ok",
       `git -c alias.nb='!f() { git switch -c "$1"; }; f' nb feature/ok`,
@@ -284,13 +311,13 @@ test("Given a Workit workspace, When a deferred branch-creation form (#277 rulin
       "git stash list",
       'echo "git switch -c chore/x"',
     ])
-      expect(await denialsByHost(root, command), command).toEqual(allHosts(false));
+      expect(await notesByHost(root, command), command).toEqual(allNote(null));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("all adapters enforce the branch policy on every raw branch-creation form", async () => {
+test("all adapters say the branch policy on every raw branch-creation form", async () => {
   for (const hasTask of [false, true]) {
     const root = mkdtempSync(path.join(tmpdir(), "workit-parity-"));
     try {
@@ -318,14 +345,7 @@ test("all adapters enforce the branch policy on every raw branch-creation form",
         ["git init fresh && cd fresh && git switch -c wip", null],
         ["cd sub && git switch -c feature/ok origin/develop --no-track", null],
       ] as const) {
-        const denied = rule !== null;
-        const opencode = await opencodeDenial(root, command);
-        expect(opencode !== null, `opencode ${command}`).toBe(denied);
-        if (rule) {
-          expect(opencode, `opencode ${command}`).toContain(rule);
-        }
-        expect(codexDenies(root, command), `codex ${command}`).toBe(denied);
-        expect(claudeDenies(root, command), `claude_code ${command}`).toBe(denied);
+        expect(await notesByHost(root, command), command).toEqual(allNote(rule));
       }
       expect(codexResult(root, "git status --short")).toEqual({
         hookEventName: "PreToolUse",
@@ -443,23 +463,25 @@ test("Given a PR body in a quoted heredoc substitution, When it mentions raw com
   }
 });
 
-test("Given a command nested past the four-level cap, When any host analyzes it, Then every host denies it as unanalyzable; four levels are judged as before", async () => {
+test("Given a command nested past the four-level cap, When any host analyzes it, Then every host denies it as unanalyzable where it is the only gate, and lets the rest run; four levels are judged as before", async () => {
   const root = workspace();
   try {
     const nest = {
       eval: (levels: number, inner: string) => `${"eval ".repeat(levels)}${inner}`,
       check: (levels: number, inner: string) => `${"workit check -- ".repeat(levels)}${inner}`,
     };
-    const cases: Array<[keyof typeof nest, string]> = [
-      ["eval", "workit feedback x"],
-      ["eval", "WORKIT_SESSION_ID=x workit status"],
-      ["eval", "workit-codex-hook < /tmp/payload.json"],
-      ["check", "touch .git/workit/ledger/x"],
+    // Refused only where no other gate would hold it (#1514).
+    const cases: Array<[keyof typeof nest, string, boolean]> = [
+      ["eval", "workit feedback x", true],
+      ["eval", "git push origin HEAD:main", true],
+      ["check", "touch .git/workit/ledger/x", true],
+      ["eval", "WORKIT_SESSION_ID=x workit status", false],
+      ["eval", "touch notes.txt", false],
     ];
-    for (const [shape, inner] of cases) {
+    for (const [shape, inner, sole] of cases) {
       const deep = nest[shape](5, inner);
-      expect(await denialsByHost(root, deep), deep).toEqual(allHosts(true));
-      expect(String(await opencodeDenial(root, deep)), deep).toContain("nest too deep");
+      expect(await denialsByHost(root, deep), deep).toEqual(allHosts(sole));
+      if (sole) expect(String(await opencodeDenial(root, deep)), deep).toContain("nest too deep");
       // Four levels: the same answer as one level, on every host.
       expect(await denialsByHost(root, nest[shape](4, inner)), inner).toEqual(
         await denialsByHost(root, nest[shape](1, inner)),
@@ -470,7 +492,7 @@ test("Given a command nested past the four-level cap, When any host analyzes it,
   }
 });
 
-test("Given a pathological command, When any host analyzes it, Then it answers in bounded time, and one it cannot analyze is denied with an unblock (review B1)", async () => {
+test("Given a pathological command, When any host analyzes it, Then it answers in bounded time, and one it cannot analyze is denied with an unblock only where it names what no other gate holds (review B1, #1514)", async () => {
   const root = workspace();
   try {
     const bomb = `echo ${"{a,b}".repeat(22)}; git push origin HEAD:main`;
@@ -482,7 +504,9 @@ test("Given a pathological command, When any host analyzes it, Then it answers i
       expect(performance.now() - started).toBeLessThan(500);
       expect(await denialsByHost(root, command)).toEqual(allHosts(true));
     }
-    const deep = `echo ${"$(".repeat(100)}true${")".repeat(100)}`;
+    const harmless = `echo ${"$(".repeat(100)}true${")".repeat(100)}`;
+    expect(await denialsByHost(root, harmless)).toEqual(allHosts(false));
+    const deep = `${harmless}; git push origin HEAD:main`;
     expect(await denialsByHost(root, deep)).toEqual(allHosts(true));
     const reason = String(await opencodeDenial(root, deep));
     expect(reason).toContain("could not analyze");

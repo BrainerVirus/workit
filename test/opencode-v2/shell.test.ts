@@ -464,10 +464,8 @@ test("permission evaluate validates only literal noncompliant branch targets", a
       message: undefined as string | undefined,
     };
     await evaluate(invalid);
-    expect(invalid.effect).toBe("deny");
-    expect(invalid.message).toContain("protected_ref");
-    expect(invalid.message).toContain("main");
-    expect(invalid.message).toContain("choose a non-protected branch");
+    // A name off the policy runs with a note (#1514).
+    expect(invalid.effect).toBe("allow");
 
     const pr = {
       action: "shell",

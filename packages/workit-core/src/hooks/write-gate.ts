@@ -25,7 +25,7 @@ import {
   skipWorkitGlobals,
   workitInvocations,
   type RawInvocation,
-  analysisDenial,
+  unreadable,
 } from "./raw-git";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
@@ -1438,7 +1438,7 @@ export function shellGate(
   try {
     return shellGates(cwd, command, owner, dialect, deps);
   } catch (error) {
-    if (error instanceof ScriptDepthError) return analysisDenial(error);
+    if (error instanceof ScriptDepthError) return unreadable(error, command, null);
     throw error;
   }
 }

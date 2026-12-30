@@ -25,7 +25,7 @@ export {
   WORKIT_ALLOWED_VERBS,
   WORKIT_BYPASS_FLAGS,
 } from "./delivery-verbs";
-export { heavyDenial, heavyGate, splitDenial } from "./heavy-gate";
+export { heavyDenial, heavyGate } from "./heavy-gate";
 export { shellGate, shellWrites, writeGate } from "./write-gate";
 export { endLiveSession, liveOwner } from "../core/live-session";
 export { asksUser, stopDecision, stopObligation, type StopObligation } from "./stop";
