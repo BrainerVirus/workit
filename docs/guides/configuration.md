@@ -203,6 +203,8 @@ setup wizard offers), `catchUp` (`auto`, the default, shows the
 `workit catch-up --set <mode>`), `breaks` (what happens at a good moment to compact a long OpenCode
 session: `auto`, the default, `ask` or `off`, or an object with a `default` and one mode per workspace name under
 `workspaces`; set it with `workit breaks --set <mode> [--workspace]`),
+`secretField` (`on`, the default, or `off`: whether an agent in OpenCode may open
+[a hidden field](hosts.md#a-password-for-one-command) for a password that one command needs),
 `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask
 for; only `workit requests` shows it; off because it sends and stores what you type, and is on trial), `requestsModels` (that small model by provider id, for

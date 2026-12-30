@@ -45,6 +45,8 @@ const READERS = [
   "packages/workit-core/src/hooks/stop.ts",
   "packages/workit-opencode/src/v2/catch-up-away.ts",
   "packages/workit-opencode/src/v2/plugin.ts",
+  // Asks for no password while nobody is there: the command does not run.
+  "packages/workit-opencode/src/v2/secret.ts",
   "packages/workit-opencode/src/v2/stop.ts",
 ];
 

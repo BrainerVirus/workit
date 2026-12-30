@@ -430,7 +430,24 @@ tool call or at the end of its run. When you are back after four hours or on a n
 lines comes by itself.
 
 The terminal shows all lines. Desktop 2.6.7 shows the first one, which is the first question, and the others when you click it and then point at it.
-There is nothing to enable: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
+There is nothing to enable for it: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
+
+### A password for one command
+
+When an agent needs a password, a token or a login code for a command, it opens a hidden field in OpenCode, in place of
+asking in the chat. You read who asks, why and the whole command, type the value and press **Enter** (Run it), or **Escape** (Decline).
+The command gets the value once; the agent gets the output with the value masked, and none with a value under 6 characters.
+Workit writes the value nowhere, and the ledger keeps what was asked and how it ended.
+
+- **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
+- **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part is
+  this one field; nothing else of it shows. (Not tried in the real app yet.)
+- It opens only when OpenCode's server is on your machine. After 5 minutes without an answer it closes, and the command does not run. While you are
+  [away](concepts.md#i-am-away) nothing is asked.
+- `"secretField": "off"` in `config.json` turns it off.
+
+Read the command before you type: a program that you approve can keep or send what it gets. The limits are in
+[secret-field.md](../specs/secret-field.md#threats).
 
 ## Codex CLI / desktop
 
