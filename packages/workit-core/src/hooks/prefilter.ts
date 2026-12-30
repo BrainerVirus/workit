@@ -19,7 +19,7 @@ const REGISTRY = /issued|approvals|agent-stamps|workspaces\.json|\.config\/worki
 /** The agents' own folders in the state dir. */
 const AGENT_FOLDER = /^\/(?:worktrees|scratch)(?=[/\s"'`;&|()<>=:,}]|$)/;
 /** A `..` that can be a path's parent step: not part of `...` or of `a..b`. */
-const PARENT_STEP = /\.\.\/|(?<!\.)\.\.(?![\w.])/;
+const PARENT_STEP = /(?<!\.)\.\.(?![\w.])/;
 
 const flat = (text: string): string => text.replaceAll("\\", "/").toLowerCase();
 

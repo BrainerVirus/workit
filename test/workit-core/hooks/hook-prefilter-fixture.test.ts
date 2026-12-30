@@ -48,7 +48,9 @@ test("Given a checkout with no task store, When a light command names an agent's
   const cwd = mkdtempSync(path.join(tmpdir(), "wk-prefilter-shell-"));
   try {
     mkdirSync(path.join(cwd, ".git"));
-    expect(shellMayMatter("cat ~/.local/state/workit/worktrees/app/a.ts", cwd)).toBe(false);
+    // A Windows state dir holds a `:`, so mayReach leaves every command with a `/` to the runtime.
+    const agentsOwn = "cat ~/.local/state/workit/worktrees/app/a.ts";
+    expect(shellMayMatter(agentsOwn, cwd)).toBe(process.platform === "win32");
     for (const command of ["cat ~/.local/state/workit/threads.db", "git status", "npm test"])
       expect(shellMayMatter(command, cwd), command).toBe(true);
   } finally {

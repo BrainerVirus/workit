@@ -203,22 +203,30 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
 fn given_agents_folders_in_a_custom_state_dir_when_hook_run_evaluates_then_only_the_rest_routes() {
     let env = Env::new("agent-folders");
     let state = env.state.display();
-    for (command, code) in [
-        (format!("cat {state}/worktrees/app/fix/a.ts"), 0),
-        (format!("ls {state}/scratch"), 0),
-        (format!("cat {state}/threads.db"), 4),
-        (format!("ls {state}/worktrees; cat {state}/threads.db"), 4),
-        (format!("cat {state}/worktrees/../threads.db"), 4),
+    // A Windows state dir holds a `:`, so `write_reach` leaves every command
+    // with a `/` to the runtime there.
+    let agents_own = cfg!(windows).then_some("write_reach");
+    for (command, reason) in [
+        (format!("cat {state}/worktrees/app/fix/a.ts"), agents_own),
+        (format!("ls {state}/scratch"), agents_own),
+        (format!("cat {state}/threads.db"), Some("guarded_mention")),
+        (
+            format!("ls {state}/worktrees; cat {state}/threads.db"),
+            Some("guarded_mention"),
+        ),
+        (
+            format!("cat {state}/worktrees/../threads.db"),
+            Some("guarded_mention"),
+        ),
     ] {
         let out = env.run(
             &["--check-only", "--json"],
             &claude_bash(&env.repo, &command),
         );
+        let code = if reason.is_some() { 4 } else { 0 };
         assert_eq!(out.status.code(), Some(code), "{command}");
-        if code == 4 {
-            let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert_eq!(body["reason"], "guarded_mention", "{command}");
-        }
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["reason"].as_str(), reason, "{command}");
     }
 }
 

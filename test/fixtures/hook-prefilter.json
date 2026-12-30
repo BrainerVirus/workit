@@ -30,6 +30,11 @@
       "text": "echo main..fix ./... ~/.local/state/workit/worktrees/app",
       "expected": false
     },
+    {
+      "name": "an ellipsis before a slash is no parent step",
+      "text": "echo 'loading.../' ..../ ~/.local/state/workit/worktrees/app",
+      "expected": false
+    },
     { "name": "plain text", "text": "ls -la src", "expected": false },
     { "name": "the state dir itself", "text": "ls ~/.local/state/workit", "expected": true },
     {

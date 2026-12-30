@@ -431,10 +431,9 @@ fn has_parent_step(text: &str) -> bool {
     let bytes = text.as_bytes();
     text.match_indices("..").any(|(at, _)| {
         let next = bytes.get(at + 2);
-        next == Some(&b'/')
-            || (at.checked_sub(1).and_then(|before| bytes.get(before)) != Some(&b'.')
-                && next != Some(&b'.')
-                && !is_ascii_word_byte(next))
+        at.checked_sub(1).and_then(|before| bytes.get(before)) != Some(&b'.')
+            && next != Some(&b'.')
+            && !is_ascii_word_byte(next)
     })
 }
 
