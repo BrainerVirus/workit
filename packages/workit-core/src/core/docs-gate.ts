@@ -307,6 +307,7 @@ function collectJsonSchemaKeys(
     for (const [key, child] of Object.entries(node.properties)) {
       if (key === "$schema") continue;
       if (isWorkspacesRoot && key === "workspaces") {
+        out.add(key);
         if (isRecord(child) && isRecord(child.items)) {
           collectJsonSchemaKeys(child.items, "", 0, out, false);
         }
