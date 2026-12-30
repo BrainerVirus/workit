@@ -485,10 +485,14 @@ test("Given the person asks for it, Then they get the text of `workit catch-up` 
   expect(catchUpNow(input(repo([seen(1)])), () => [])!.text).toStartWith("Needs you: nothing\n");
 });
 
-test("Given a ledger that cannot be read, When the person asks, Then there is no text to show", () => {
-  const cwd = repo([]);
-  const ledger = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
-  rmSync(ledger);
-  mkdirSync(ledger);
-  expect(catchUpNow(input(cwd), () => [])).toBeNull();
-});
+// On Windows a directory in the place of the ledger has no size: it reads as an empty one.
+test.skipIf(process.platform === "win32")(
+  "Given a ledger that cannot be read, When the person asks, Then there is no text to show",
+  () => {
+    const cwd = repo([]);
+    const ledger = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+    rmSync(ledger);
+    mkdirSync(ledger);
+    expect(catchUpNow(input(cwd), () => [])).toBeNull();
+  },
+);
