@@ -329,7 +329,7 @@ pub fn helper_waits(cwd: &Path) -> bool {
         .is_ok_and(|mut entries| entries.next().is_some())
 }
 
-/// Whether `<config>/workspaces.json` configures `roles` or `tierModels`.
+/// Whether `<config>/workspaces.json` configures `roles`.
 /// Missing file returns `false`; unreadable file fails conservatively (`true`).
 pub fn role_models_configured(config_dir: &Path) -> bool {
     let text = match fs::read_to_string(config_dir.join("workspaces.json")) {
@@ -337,7 +337,7 @@ pub fn role_models_configured(config_dir: &Path) -> bool {
         Err(err) if err.kind() == ErrorKind::NotFound => return false,
         Err(_) => return true,
     };
-    has_json_key(&text, "roles") || has_json_key(&text, "tierModels")
+    has_json_key(&text, "roles")
 }
 
 /// Whether the running Claude Code plugin version is behind `installed_plugins.json`
