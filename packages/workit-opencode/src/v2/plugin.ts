@@ -24,7 +24,6 @@ import { boundInput, nativeWorkerFor, toolCallerFor } from "../tools/workit";
 import type { WorkerBinding } from "@workit-dev/core/src/core/worker-binding";
 import { createContextTool } from "../tools/context";
 import { createV2Lifecycle } from "./lifecycle";
-import { createBreaks, withoutLines } from "./breaks";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
@@ -32,6 +31,7 @@ import { createAsked } from "./catch-up-asked";
 import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
+import { lineFor, withoutLines } from "./person-lines";
 import type { ChildFacts } from "./worktree-holds";
 import {
   createClaudeDelivery,
@@ -82,7 +82,7 @@ import {
   type SwitchNotices,
 } from "./spawn-model";
 import { childStillRuns, createStopControl, lastAssistantText, runInProgress } from "./stop";
-import { NEXT_COMMAND } from "@workit-dev/core/src/breaks-limit";
+import { NEXT_COMMAND } from "@workit-dev/core/src/next-model";
 import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
@@ -226,15 +226,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   );
   const compactions = createCompactions(root);
   const hostWork = createHostWork(ctx);
-  const breaks = createBreaks(
-    ctx,
-    root,
-    async (sessionID) => {
-      const session = await sessionFacts(ctx, sessionID);
-      return session && sameWorkspace(root, session.directory) ? session : null;
-    },
-    hostWork.of,
-  );
+  const showLine = lineFor(ctx);
   const loaded = Date.now();
   const nextModel = createNextModel(
     ctx,
@@ -245,7 +237,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     },
     // A helper that a crash of the server ended still looks like one at work.
     (sessionID) => childRuns(ctx, sessionID, loaded),
-    breaks,
+    showLine,
     loaded,
   );
   const away = createAway(root);
@@ -582,7 +574,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     return family;
   };
   /** The catch-up that the person asks for; a helper's window shows that of its lead. */
-  const asked = createAsked(root, breaks.show, async (sessionID) => {
+  const asked = createAsked(root, showLine, async (sessionID) => {
     const session = await sessionFacts(ctx, sessionID);
     const lead = session && sameWorkspace(root, session.directory) && (await familyOf(sessionID));
     // One that never ran has no times of a run: `undefined`.
@@ -743,7 +735,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       return observeShellResult(root, event as never, failureMemo);
     }
     if (event.tool === "question" && event.status === "completed") {
-      breaks.present(String(event.sessionID));
       const child = await askedByChild(String(event.sessionID));
       if (child !== null) observeAnswer(root, event, child);
       return;
@@ -779,7 +770,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   });
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
-    breaks.typed(sessionID);
     await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
@@ -941,7 +931,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           }
           void stampShell(event);
           hostWork.onEvent(event);
-          breaks.onEvent(event);
           // First: the lead may launch the next worker as soon as it hears of the death.
           const wasLimit = observeChildLimit(root, event, sessionPort, spawnNotes);
           void wasLimit.then(() => nextModel.onFailed(event));
@@ -961,7 +950,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
               event.data.native !== undefined,
             );
           if (event.type === "session.shell.started") {
-            breaks.present(event.data.sessionID);
             void observeShellLine(event.data.sessionID);
             void stampSession(event.data.sessionID, false, "person");
           }
@@ -972,13 +960,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       if (!signal.aborted) await pause(wait);
     }
   })();
-  void breaks.resume();
   void nextModel.resume();
   void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
     asked.stop();
-    breaks.stop();
     nextModel.stop();
     stopRoleAgents();
   };

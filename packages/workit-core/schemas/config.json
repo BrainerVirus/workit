@@ -74,42 +74,6 @@
       "type": "string",
       "enum": ["auto", "off"]
     },
-    "breaks": {
-      "description": "What happens in a long OpenCode session at a good moment to compact it: auto (default) compacts it, ask shows one line, off does nothing. Set with `workit breaks --set`.",
-      "anyOf": [
-        {
-          "type": "string",
-          "enum": ["ask", "auto", "off"]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "default": {
-              "description": "The mode of every other workspace.",
-              "type": "string",
-              "enum": ["ask", "auto", "off"]
-            },
-            "workspaces": {
-              "type": "object",
-              "propertyNames": {
-                "type": "string"
-              },
-              "additionalProperties": {
-                "type": "string",
-                "enum": ["ask", "auto", "off"]
-              },
-              "description": "The mode of a workspace, by its name in workspaces.json."
-            }
-          },
-          "required": ["workspaces"],
-          "additionalProperties": false
-        }
-      ]
-    },
-    "breaksSetAt": {
-      "description": "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
-      "type": "string"
-    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",
@@ -164,6 +128,14 @@
     "requestsModels": {
       "deprecated": true,
       "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
+    },
+    "breaks": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `breaks` is gone since 5.1, and the host's own setting says when it compacts."
+    },
+    "breaksSetAt": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `breaks` is gone since 5.1, and the host's own setting says when it compacts."
     }
   },
   "additionalProperties": false

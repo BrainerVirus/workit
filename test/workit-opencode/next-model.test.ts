@@ -1,5 +1,5 @@
 // A session whose subscription is used up goes on with the next model of
-// `models.lead` (docs/specs/smart-breaks.md, "Before a usage limit"). The
+// `models.lead` (docs/specs/next-model.md). The
 // events, frames and errors are the ones opencode 2.6.7 gave an isolated server.
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import {
@@ -17,7 +17,7 @@ import {
   exhaustedProviders,
   markExhausted,
 } from "@/packages/workit-core/src/core/model-fallback";
-import { nextLines } from "@/packages/workit-core/src/breaks-limit";
+import { nextLines } from "@/packages/workit-core/src/next-model";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { fakeHost } from "./fake-host";
 
@@ -458,6 +458,53 @@ test("Given a session that reached its limit without a warning, Then it is tidie
   await step(host, GPT, 400_000);
   await step(host, GPT, 400_000);
   expect(host.state.compacted).toEqual([{ sessionID: LEAD, delivery: "steer" }]);
+});
+
+test("Given a compaction before the limit that fails, also with a file of 5.0.1 that has no time in it, Then none is begun again for that limit, over runs and a restart; the limit of another provider brings one, and not within ten minutes", async () => {
+  set("auto");
+  const { root } = standingRepo();
+  let host = await boot(root);
+  const calls = host.state.compacted;
+  await begin(host);
+  await step(host, OPUS, 400_000, claude(0.92));
+  await host.emit("session.compaction.failed", { sessionID: LEAD });
+  await end(host);
+  expect(calls).toHaveLength(1);
+  const hooks = path.join(root, ".git", "workit", "hooks");
+  const file = path.join(
+    hooks,
+    readdirSync(hooks).find((name) => name.endsWith(".next"))!,
+  );
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  const { at, ...old } = state.tidied;
+  expect(at).toBe(Date.now());
+  for (const tidied of [state.tidied, old]) {
+    writeFileSync(file, JSON.stringify({ ...state, tidied }));
+    void host.stop();
+    host = await boot(root);
+    host.state.compacted = calls;
+    await pass(20 * MINUTE);
+    await begin(host);
+    await step(host, OPUS, 400_000, claude(0.93));
+    await end(host);
+  }
+  expect(calls).toHaveLength(1);
+
+  // The person goes on with the other one, which is near its limit too.
+  const frame = {
+    type: "codex.rate_limits",
+    rate_limits: { primary: { used_percent: 95, window_minutes: 300, reset_at: inHours(3) } },
+  };
+  writeFileSync(file, JSON.stringify({ ...state, tidied: { ...old, at: Date.now() } }));
+  await pick(host, GPT);
+  await host.frame(frame);
+  await begin(host);
+  await pass(5 * MINUTE);
+  await step(host, GPT, 400_000);
+  expect(calls).toHaveLength(1);
+  await pass(5 * MINUTE);
+  await step(host, GPT, 400_000);
+  expect(calls).toHaveLength(2);
 });
 
 test("Given ChatGPT's own frame, Then it is read like Claude's numbers", async () => {

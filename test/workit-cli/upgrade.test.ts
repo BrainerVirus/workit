@@ -12,12 +12,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  applyUpgrade,
-  previewUpgrade,
-  runLaunchCommand,
-  runUpgradeCommand,
-} from "@/packages/workit-cli/src/upgrade";
+import { applyUpgrade, previewUpgrade, runUpgradeCommand } from "@/packages/workit-cli/src/upgrade";
 import { codexInventoryAnswer } from "./codex-fake";
 import { createProgress } from "@/packages/workit-cli/src/progress";
 
@@ -144,44 +139,6 @@ test("local and exact pins stay unchanged; stale previews and running hosts bloc
     expect(f.calls.some((call) => call[0] === "codex" && call[2] === "add")).toBe(false);
     writeFileSync(f.host, JSON.stringify({ plugins: ["@workit-dev/opencode"], model: "changed" }));
     expect((await applyUpgrade(plan, f.deps)).error).toContain("configuration changed");
-  } finally {
-    f.cleanup();
-  }
-});
-
-test("failed updates stop before launch; offline registry permits unchanged launch; success orders upgrade before launch", async () => {
-  const f = fixture();
-  try {
-    const offline = {
-      ...f.deps,
-      run: (command: string, args: string[]) =>
-        command === "npm" ? { status: 1, stdout: "" } : f.deps.run(command, args),
-      out: { write: () => {} },
-    };
-    expect(await runLaunchCommand(["codex", "--auto-upgrade", "--", "--version"], offline)).toBe(0);
-    expect(f.calls.at(-1)).toEqual(["codex", "--version"]);
-    f.calls.length = 0;
-    const failed = {
-      ...f.deps,
-      run: (command: string, args: string[]) =>
-        command === "codex" && args[1] === "add"
-          ? { status: 1, stdout: "" }
-          : f.deps.run(command, args),
-      out: { write: () => {} },
-    };
-    expect(await runLaunchCommand(["codex", "--auto-upgrade"], failed)).toBe(1);
-    expect(f.calls.some((call) => call.length === 1 && call[0] === "codex")).toBe(false);
-    f.calls.length = 0;
-    expect(
-      await runLaunchCommand(["codex", "--auto-upgrade", "--", "--version"], {
-        ...f.deps,
-        out: { write: () => {} },
-      }),
-    ).toBe(0);
-    expect(f.calls.at(-1)).toEqual(["codex", "--version"]);
-    expect(f.calls.findIndex((call) => call[0] === "codex" && call[2] === "add")).toBeLessThan(
-      f.calls.length - 1,
-    );
   } finally {
     f.cleanup();
   }
@@ -334,7 +291,7 @@ test("Codex current inventory skips updates and other marketplaces remain untouc
   }
 });
 
-test("env-only HOME isolates inherited roots and Codex inventory failure blocks launch", async () => {
+test("env-only HOME isolates inherited roots and a Codex inventory failure fails the plan", async () => {
   const f = fixture();
   const saved = process.env.XDG_CONFIG_HOME;
   try {
@@ -344,21 +301,15 @@ test("env-only HOME isolates inherited roots and Codex inventory failure blocks 
     const codexConfig = path.join(f.home, ".codex/config.toml");
     mkdirSync(path.dirname(codexConfig), { recursive: true });
     writeFileSync(codexConfig, "");
-    let launched = false;
     const deps = {
       ...f.deps,
       out: { write: () => {} },
       run: (command: string, args: string[]) => {
-        if (command === "codex") {
-          if (!args.length) launched = true;
-          return { status: 1, stdout: "" };
-        }
+        if (command === "codex") return { status: 1, stdout: "" };
         return f.deps.run(command, args);
       },
     };
     expect(previewUpgrade(["codex"], deps).ok).toBe(false);
-    expect(await runLaunchCommand(["codex", "--auto-upgrade"], deps)).toBe(1);
-    expect(launched).toBe(false);
   } finally {
     if (saved === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = saved;
@@ -425,19 +376,16 @@ test("OpenCode unsupported scoped update is visible and never falls back to upda
     expect(plan.skipped[0]?.fix).toBe("opencode plugin update @workit-dev/opencode");
     let output = "";
     expect(
-      await runLaunchCommand(["opencode", "--auto-upgrade", "--", "--version"], {
+      await runUpgradeCommand(["--hosts=opencode", "--yes"], {
         ...f.deps,
-        out: {
-          write: (text) => {
-            output += text;
-          },
-        },
+        out: { write: (text: string) => void (output += text) },
+        doctor: () => ({ checks: [] }),
       }),
     ).toBe(0);
     expect(output).toContain("opencode plugin update @workit-dev/opencode");
-    // Only probes and the launch itself; never a plugin update.
+    // Only probes; never a plugin update.
     const opencodeCalls = f.calls.filter((call) => call[0] === "opencode");
-    expect(opencodeCalls.at(-1)).toEqual(["opencode", "--version"]);
+    expect(opencodeCalls.length).toBeGreaterThan(0);
     expect(
       opencodeCalls.every((call) =>
         ["opencode --version", "opencode plugin --help"].includes(call.join(" ")),

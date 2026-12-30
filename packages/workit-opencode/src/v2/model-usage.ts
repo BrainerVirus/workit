@@ -1,8 +1,8 @@
 // How much of a subscription's window is used, where opencode 2.6.7 lets a
-// plugin see it (docs/specs/smart-breaks.md, "What a plugin can read"). All of
+// plugin see it (docs/specs/next-model.md, "What a plugin can read"). All of
 // it comes with answers that the session gets anyway: no login is read, and no
 // usage endpoint is called. An unknown shape reads as nothing.
-import type { Reading } from "@workit-dev/core/src/breaks-limit";
+import type { Reading } from "@workit-dev/core/src/next-model";
 
 const recordOf = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};

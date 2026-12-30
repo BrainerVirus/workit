@@ -1213,7 +1213,7 @@ const refusal = (command: string): string | null => {
   const entry = findVerb(verb);
   if (!entry || entry.planned) return `unknown verb ${verb}`;
   const word = firstWord(args);
-  if (entry.subcommands && !entry.optionalSubcommand && !entry.passthrough)
+  if (entry.subcommands && !entry.optionalSubcommand)
     if (word === undefined || !findSubcommand(entry, word)) return `unknown subcommand ${word}`;
   const checked = checkFlags(entry, args);
   return "error" in checked ? checked.error : null;
