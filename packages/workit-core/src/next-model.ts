@@ -1,7 +1,7 @@
 // When a subscription's window is nearly used up (docs/specs/next-model.md):
-// how near is near, which model of `models.lead` is
-// next, what a session keeps of it, and the words. A host adapter brings the
-// readings and moves the session. Nothing here waits, asks a model or a provider.
+// how near is near, which model of `models.lead` is next, what a session keeps
+// of it, and the words. A host adapter brings the readings and moves the
+// session. Nothing here waits, asks a model or a provider.
 import fs from "node:fs";
 import path from "node:path";
 import { clockOf } from "./catch-up-words";
@@ -291,7 +291,7 @@ const until = (at: number): string => {
 const percent = ({ used }: Reading): string => `${Math.round(used * 100)}%`;
 
 /** `provider/model`, and `provider` alone, as the host shows it; the id where it says nothing. */
-export type HostNames = ReadonlyMap<string, string>;
+type HostNames = ReadonlyMap<string, string>;
 
 /**
  * Lines for the person alone, each a message of its own: OpenCode Desktop draws
