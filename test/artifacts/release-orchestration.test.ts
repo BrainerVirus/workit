@@ -376,12 +376,28 @@ test("release.yml builds all six native targets and wk-wasm in a read-only job b
     }>;
   };
   const wf = Bun.YAML.parse(read(".github/workflows/release.yml")) as {
-    jobs: { native?: ReleaseJob; release: ReleaseJob };
+    jobs: { version?: ReleaseJob; native?: ReleaseJob; release: ReleaseJob };
   };
+  const versionJob = wf.jobs.version;
+  expect(versionJob).toBeDefined();
+  expect(versionJob?.permissions).toEqual({ contents: "read" });
+  expect(versionJob?.permissions?.["id-token"]).toBeUndefined();
+  expect(
+    (versionJob?.steps ?? []).some((s) =>
+      (s.run ?? "").includes("analyze-release-scope.ts --next-version"),
+    ),
+  ).toBe(true);
+
   const native = wf.jobs.native;
   expect(native).toBeDefined();
   expect(native?.permissions).toEqual({ contents: "read" });
   expect(native?.permissions?.["id-token"]).toBeUndefined();
+  const nativeNeeds = Array.isArray(native?.needs)
+    ? native.needs
+    : native?.needs
+      ? [native.needs]
+      : [];
+  expect(nativeNeeds).toContain("version");
 
   const include = native?.strategy?.matrix?.include ?? [];
   expect(include.map((m) => m.name)).toEqual([
@@ -398,6 +414,8 @@ test("release.yml builds all six native targets and wk-wasm in a read-only job b
   expect(native?.env?.CC_aarch64_unknown_linux_musl).toBe("musl-gcc");
 
   const nativeSteps = native?.steps ?? [];
+  const buildStep = nativeSteps.find((s) => s.name === "Build the release binary");
+  expect(buildStep?.env?.WORKIT_NATIVE_VERSION).toBe("${{ needs.version.outputs.version }}");
   expect(nativeSteps.some((s) => s.with?.name === "native-${{ matrix.name }}")).toBe(true);
   expect(nativeSteps.some((s) => s.with?.name === "native-wk-wasm")).toBe(true);
   expect(nativeSteps.some((s) => (s.run ?? "").includes("wasm32-unknown-unknown"))).toBe(true);

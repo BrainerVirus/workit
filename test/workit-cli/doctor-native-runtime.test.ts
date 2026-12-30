@@ -361,3 +361,137 @@ exit 2
     expect(wasmOptOut.detail).toContain("opted out: wasm");
   },
 );
+
+test.skipIf(process.platform === "win32")(
+  "Given OpenCode V2 timestamped npm cache containing assets/wk_wasm.wasm, When doctor runs without WORKIT_WASM_PATH, Then native_runtime reports wasm bundled and active instead of JS fallback",
+  () => {
+    const dir = path.join(scratch, "opencode-v2-wasm");
+    const home = path.join(dir, "home");
+    const configDir = path.join(dir, "config");
+    const stateDir = path.join(dir, "state");
+    const bin = path.join(dir, "workit-native");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "workit-native 5.0.1"
+  exit 0
+fi
+if [ "$1" = "store" ] && [ "$2" = "doctor" ]; then
+  echo '{"state":"healthy","path":"/tmp/workit.db","problems":[],"notes":[]}'
+  exit 0
+fi
+exit 2
+`,
+    );
+    chmodSync(bin, 0o755);
+
+    // Older timestamped cache entry (4 KB) and newer timestamped OpenCode V2 entry (12 KB).
+    const olderPkg = path.join(
+      home,
+      ".cache",
+      "opencode",
+      "npm",
+      "@workit-dev",
+      "opencode@latest",
+      "1767000000000",
+      "node_modules",
+      "@workit-dev",
+      "opencode",
+    );
+    const newerPkg = path.join(
+      home,
+      ".cache",
+      "opencode",
+      "npm",
+      "@workit-dev",
+      "opencode@latest",
+      "1767062400000",
+      "node_modules",
+      "@workit-dev",
+      "opencode",
+    );
+    mkdirSync(path.join(olderPkg, "assets"), { recursive: true });
+    mkdirSync(path.join(newerPkg, "assets"), { recursive: true });
+    writeFileSync(
+      path.join(olderPkg, "package.json"),
+      JSON.stringify({ name: "@workit-dev/opencode", version: "5.0.0" }),
+    );
+    writeFileSync(path.join(olderPkg, "assets", "wk_wasm.wasm"), Buffer.alloc(4096));
+    writeFileSync(
+      path.join(newerPkg, "package.json"),
+      JSON.stringify({ name: "@workit-dev/opencode", version: "5.0.0" }),
+    );
+    writeFileSync(path.join(newerPkg, "assets", "wk_wasm.wasm"), Buffer.alloc(12_288));
+
+    const row = runDoctor({
+      host: "cli",
+      home,
+      cwd: dir,
+      configDir,
+      stateDir,
+      dev: path.join(dir, "no-dev"),
+      env: {
+        HOME: home,
+        PATH: emptyBin,
+        [NATIVE_BIN_ENV]: bin,
+        [STORE_DIR_ENV]: path.join(dir, "store"),
+      },
+      scopeProbe: () => ({
+        effective: false,
+        supported: false,
+        reason: "test",
+        delegate: null,
+      }),
+    }).checks.find((c) => c.id === "native_runtime")!;
+
+    expect(row.status).toBe("pass");
+    expect(row.detail).toContain("workit-native 5.0.1 (env)");
+    expect(row.detail).toContain("wasm bundled (12 KB)");
+    expect(row.detail).toContain("active: hook+store+wasm (0 fallbacks)");
+    expect(row.detail).not.toContain("wasm: JS fallback");
+
+    // Version-pinned OpenCode V2 cache (`opencode@5.0.0/<timestamp>`) is also discovered.
+    const pinnedHome = path.join(dir, "home-pinned");
+    const pinnedPkg = path.join(
+      pinnedHome,
+      ".cache",
+      "opencode",
+      "npm",
+      "@workit-dev",
+      "opencode@5.0.0",
+      "1767062500000",
+      "node_modules",
+      "@workit-dev",
+      "opencode",
+    );
+    mkdirSync(path.join(pinnedPkg, "assets"), { recursive: true });
+    writeFileSync(path.join(pinnedPkg, "assets", "wk_wasm.wasm"), Buffer.alloc(8192));
+
+    const pinnedRow = runDoctor({
+      host: "cli",
+      home: pinnedHome,
+      cwd: dir,
+      configDir,
+      stateDir,
+      dev: path.join(dir, "no-dev"),
+      env: {
+        HOME: pinnedHome,
+        PATH: emptyBin,
+        [NATIVE_BIN_ENV]: path.join(dir, "absent-native"),
+      },
+      scopeProbe: () => ({
+        effective: false,
+        supported: false,
+        reason: "test",
+        delegate: null,
+      }),
+    }).checks.find((c) => c.id === "native_runtime")!;
+
+    expect(pinnedRow.status).toBe("pass");
+    expect(pinnedRow.detail).toContain("wasm bundled (8 KB)");
+    expect(pinnedRow.detail).toContain("active: wasm (0 fallbacks)");
+  },
+);

@@ -67,6 +67,23 @@ const USAGE: &str = "usage: workit-native --version
                                         poll GitHub PR or branch checks with deterministic backoff (0 pass, 1 fail, 3 blocked, 4 pending/runtime)
        workit-native store-probe <dir>  write a throwaway SQLite store in <dir>, print times as JSON";
 
+const fn resolve_version(
+    override_ver: Option<&'static str>,
+    pkg_ver: &'static str,
+) -> &'static str {
+    match override_ver {
+        Some(value) if !value.is_empty() => value,
+        _ => pkg_ver,
+    }
+}
+
+pub(crate) const fn version() -> &'static str {
+    resolve_version(
+        option_env!("WORKIT_NATIVE_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let words: Vec<&str> = args
@@ -75,7 +92,7 @@ fn main() -> ExitCode {
         .collect();
     let done = match (words.as_slice(), args.get(1)) {
         (["--version"], _) => {
-            println!("workit-native {}", env!("CARGO_PKG_VERSION"));
+            println!("workit-native {}", version());
             Ok(ExitCode::SUCCESS)
         }
         (["doctor"], _) => doctor::run().map(code),
@@ -126,5 +143,17 @@ fn code(healthy: bool) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_version;
+
+    #[test]
+    fn release_version_env_overrides_cargo_pkg_version() {
+        assert_eq!(resolve_version(Some("5.0.1"), "0.0.0"), "5.0.1");
+        assert_eq!(resolve_version(Some(""), "0.0.0"), "0.0.0");
+        assert_eq!(resolve_version(None, "0.0.0"), "0.0.0");
     }
 }

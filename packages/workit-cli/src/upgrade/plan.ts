@@ -22,7 +22,11 @@ import { withScratchSync } from "./scratch";
 import { sources } from "./sources";
 import { OPENCODE_NOT_READY } from "./opencode";
 import path from "node:path";
-import { antigravityWorkitPluginDir, t3AntigravityPluginDirs } from "../admin/antigravity-install";
+import {
+  antigravityWorkitPluginDir,
+  isSameAntigravityPath,
+  t3AntigravityPluginDirs,
+} from "../admin/antigravity-install";
 import { readSetupState } from "../admin/setup-state";
 import { type HostId } from "../admin/detect-hosts";
 import {
@@ -298,10 +302,10 @@ export function previewUpgrade(
         continue;
       }
       const target = antigravityWorkitPluginDir(home, env);
-      const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => [
-        "--link",
-        path.join(dir, "workit"),
-      ]);
+      const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => {
+        const linkPath = path.join(dir, "workit");
+        return isSameAntigravityPath(linkPath, target) ? [] : ["--link", linkPath];
+      });
       const explicitLocal = env.WORKIT_ANTIGRAVITY_DIR?.trim();
       const commands: Command[] = explicitLocal
         ? [

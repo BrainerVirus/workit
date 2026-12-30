@@ -509,6 +509,13 @@ test("G a missing or non-version binary, W probeNativeBinary runs, T it reports 
       chmodSync(badVer, 0o755);
       const probed = probeNativeBinary(badVer);
       expect(probed.ok).toBe(false);
+
+      for (const expectedVersion of ["workit-native 0.0.0", "workit-native 5.0.1"]) {
+        const goodVer = path.join(dir, `good-${expectedVersion.replaceAll(/\W+/g, "-")}`);
+        writeFileSync(goodVer, `#!/bin/sh\necho '${expectedVersion}'\n`);
+        chmodSync(goodVer, 0o755);
+        expect(probeNativeBinary(goodVer)).toEqual({ ok: true, version: expectedVersion });
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

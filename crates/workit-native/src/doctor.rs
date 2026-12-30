@@ -36,7 +36,7 @@ pub fn run() -> Result<bool, Failure> {
     } else {
         "not created yet"
     };
-    println!("version      {}", env!("CARGO_PKG_VERSION"));
+    println!("version      {}", crate::version());
     println!("os           {}", env::consts::OS);
     println!("arch         {} (of this binary)", env::consts::ARCH);
     println!("store        {} ({state})", store.display());

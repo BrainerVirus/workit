@@ -35,8 +35,51 @@ const PAYLOAD_ENTRIES = [
   "skills",
 ] as const;
 
-const antigravityHomeDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
-  env.GEMINI_HOME?.trim() || path.join(home, ".gemini");
+const t3UserdataDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
+  env.T3_USERDATA_DIR?.trim() || path.join(home, ".t3", "userdata");
+
+const normalizePathForCompare = (candidate: string): string => {
+  const resolved = path.resolve(candidate);
+  try {
+    return path.join(realpathSync(path.dirname(resolved)), path.basename(resolved));
+  } catch {
+    return resolved;
+  }
+};
+
+export const isSameAntigravityPath = (a: string, b: string): boolean =>
+  path.resolve(a) === path.resolve(b) || normalizePathForCompare(a) === normalizePathForCompare(b);
+
+const isInsideDir = (candidate: string, root: string): boolean => {
+  const check = (child: string, parent: string): boolean => {
+    const rel = path.relative(parent, child);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  };
+  if (check(path.resolve(candidate), path.resolve(root))) return true;
+  return check(normalizePathForCompare(candidate), normalizePathForCompare(root));
+};
+
+const isT3AntigravityProviderDir = (
+  candidate: string,
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean => {
+  const roots = [
+    path.join(t3UserdataDir(home, env), "providers", "antigravity"),
+    path.join(home, ".t3", "userdata", "providers", "antigravity"),
+  ];
+  return roots.some((root) => isInsideDir(candidate, root));
+};
+
+const antigravityHomeDir = (home: string, env: NodeJS.ProcessEnv = process.env): string => {
+  const explicit = env.GEMINI_HOME?.trim();
+  // Inside T3 Code, GEMINI_HOME points at an isolated provider directory under
+  // `<t3Userdata>/providers/antigravity/<hash>` whose `config/plugins/workit`
+  // symlinks to the canonical `~/.gemini/config/plugins/workit`. Installing
+  // into GEMINI_HOME there would self-symlink and wipe the bundle.
+  if (explicit && !isT3AntigravityProviderDir(explicit, home, env)) return explicit;
+  return path.join(home, ".gemini");
+};
 
 const antigravityPluginsDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
   path.join(antigravityHomeDir(home, env), "config", "plugins");
@@ -45,9 +88,6 @@ export const antigravityWorkitPluginDir = (
   home: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string => path.join(antigravityPluginsDir(home, env), PLUGIN_NAME);
-
-const t3UserdataDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
-  env.T3_USERDATA_DIR?.trim() || path.join(home, ".t3", "userdata");
 
 /** Every discovered T3 Code Antigravity provider `config/plugins` directory. */
 export const t3AntigravityPluginDirs = (
@@ -114,6 +154,7 @@ export const missingT3AntigravityLinks = (
   const missing: string[] = [];
   for (const pluginsDir of t3AntigravityPluginDirs(home, env)) {
     const linkPath = path.join(pluginsDir, PLUGIN_NAME);
+    if (isSameAntigravityPath(linkPath, canonical)) continue;
     if (!isWorkitAntigravityPluginDir(linkPath)) {
       missing.push(linkPath);
       continue;
@@ -193,8 +234,9 @@ export const installAntigravityPlugin = (
 
   const linked: string[] = [];
   for (const pluginsDir of t3AntigravityPluginDirs(home, env)) {
-    mkdirSync(pluginsDir, { recursive: true });
     const linkPath = path.join(pluginsDir, PLUGIN_NAME);
+    if (isSameAntigravityPath(linkPath, canonical)) continue;
+    mkdirSync(pluginsDir, { recursive: true });
     rmSync(linkPath, { recursive: true, force: true });
     if (process.platform === "win32") {
       cpSync(canonical, linkPath, { recursive: true });
@@ -223,6 +265,7 @@ export const installedAntigravityPaths = (
   if (existsSync(canonical) && isWorkitAntigravityPluginDir(canonical)) found.push(canonical);
   for (const pluginsDir of t3AntigravityPluginDirs(home, env)) {
     const linkPath = path.join(pluginsDir, PLUGIN_NAME);
+    if (isSameAntigravityPath(linkPath, canonical)) continue;
     try {
       const stat = lstatSync(linkPath);
       if (stat.isSymbolicLink()) {

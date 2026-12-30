@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   analyzeReleaseScope,
   latestTag,
+  nextReleaseVersion,
   RELEASE_PACKAGES,
 } from "@/packages/workit-core/scripts/analyze-release-scope";
 
@@ -375,6 +376,33 @@ describe("analyzeReleaseScope", () => {
         level: "patch",
         productPkgs: ["workit-cli", "workit-opencode"],
       });
+    } finally {
+      r.cleanup();
+    }
+  });
+});
+
+describe("nextReleaseVersion", () => {
+  test("computes 1.0.0 before the first tag, bumps patch/minor/major from workit-dev-v*, and returns null on tooling-only changes", () => {
+    const r = repo();
+    try {
+      r.commit("fix(cli): initial", { "packages/workit-cli/src/a.ts": "a\n" });
+      expect(nextReleaseVersion(r.root)).toBe("1.0.0");
+
+      r.tag("workit-dev-v5.0.0");
+      r.commit("docs: tooling only", { "README.md": "hi\n" });
+      expect(nextReleaseVersion(r.root)).toBeNull();
+
+      r.commit("fix(native): report release version", {
+        "crates/workit-native/src/main.rs": "fn main() {}\n",
+      });
+      expect(nextReleaseVersion(r.root)).toBe("5.0.1");
+
+      r.commit("feat(cli): new flag", { "packages/workit-cli/src/b.ts": "b\n" });
+      expect(nextReleaseVersion(r.root)).toBe("5.1.0");
+
+      r.commit("feat(cli)!: breaking flag", { "packages/workit-cli/src/c.ts": "c\n" });
+      expect(nextReleaseVersion(r.root)).toBe("6.0.0");
     } finally {
       r.cleanup();
     }
