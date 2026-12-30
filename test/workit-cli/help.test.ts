@@ -49,7 +49,6 @@ const PARSERS: Record<string, string[]> = {
   feedback: ["verbs/feedback.ts"],
   setup: ["verbs/setup.ts"],
   upgrade: ["upgrade.ts#upgradeOnce", "verbs/upgrade.ts#waitOption"],
-  launch: ["upgrade.ts#runLaunchCommand"],
   doctor: ["verbs/doctor.ts"],
   gc: ["verbs/gc.ts"],
   install: ["verbs/install.ts"],
@@ -85,7 +84,6 @@ const PARSERS: Record<string, string[]> = {
   changelog: ["verbs/changelog.ts", "verbs/changelog-check.ts", "verbs/changelog-roll.ts"],
   "catch-up": ["verbs/catch-up.ts"],
   away: ["verbs/away.ts"],
-  breaks: ["verbs/breaks.ts"],
   handoff: ["verbs/handoff.ts", "task.ts#parseHandoffArgs"],
 };
 PARSERS.task = [...PARSERS.task, "verbs/task.ts"];
@@ -203,14 +201,6 @@ test("given a flag that takes a value, then a dash-leading value is left to the 
         }
     }
   }
-});
-
-test("given launch, then everything after the host is the host's own arguments", () => {
-  const launch = VERBS.find((entry) => entry.name === "launch")!;
-  expect(checkFlags(launch, ["--auto-upgrade", "codex", "--model", "x", "--hostflag"])).toEqual({
-    args: ["--auto-upgrade", "codex", "--model", "x", "--hostflag"],
-  });
-  expect("error" in checkFlags(launch, ["--bogus", "codex"])).toBe(true);
 });
 
 test("given the router's flag check, then each case it once got wrong passes", () => {
@@ -626,7 +616,7 @@ test("given -- after any verb or subcommand, then it ends the options: no-positi
     expect.arrayContaining(["gc", "init", "decision record", "pr template", "git push", "handoff"]),
   );
   expect(labels(positional)).toEqual(
-    expect.arrayContaining(["task note", "git commit", "check", "launch", "grant"]),
+    expect.arrayContaining(["task note", "git commit", "check", "grant"]),
   );
 
   const before = snapshot(root);

@@ -1,6 +1,6 @@
 // What is at work for a session, as OpenCode itself says it: its helpers from the
 // session list, its background commands from the shell events and the idle hook.
-// No summary has to remember them (docs/specs/smart-breaks.md).
+// No summary has to remember them (docs/specs/after-compaction.md).
 import type { Context } from "@opencode/plugin/promise/plugin";
 import type { SessionIdleBackground } from "@opencode/plugin/promise/session";
 import type { HostWork } from "@workit-dev/core/hooks";

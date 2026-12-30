@@ -453,8 +453,6 @@ export const CONFIG_KEYS = [
   "commitPolicy",
   "updates",
   "catchUp",
-  "breaks",
-  "breaksSetAt",
   "idleServers",
   "delegation",
   "telemetry",

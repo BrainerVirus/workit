@@ -1,5 +1,5 @@
 // After any compaction the agent has what the host and the ledger say, whatever
-// the summary says (docs/specs/smart-breaks.md).
+// the summary says (docs/specs/after-compaction.md).
 import { afterEach, expect, spyOn, test } from "bun:test";
 import fs, { mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
