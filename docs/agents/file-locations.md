@@ -147,10 +147,10 @@ The store's `hooks/` holds small per-session hook markers. `skills-<session>.jso
 is empty: its mtime is when the prompt hook last wrote a `person.seen` ledger row
 (at most one a minute per session; the row has no text of the message). A stop or
 question hook that keeps an ask removes it, and one older than `<state>/away-ended.json` does
-not count, so the person's next message always gets its row. `skills-<session>.json.asks` exists once a session asked something: whether
+not count, so the person's next message always gets its row. `skills-<session>.json.asks` exists from the first message of a session on, `{}` while it never asked anything: whether
 the next message may need a note (`due`; else the prompt hook does not read the
-ledger), the ids of the open items and the host's message id at the last note, and
-the characters of all notes, never a text. `skills-<session>.json.compact` holds the time
+ledger), the ids of the open items, of what fell out of a list and was told, and the host's message id at the last note, and
+the characters of all notes, never a text. It is written in one step; a missing or broken one means that nothing was told yet. `skills-<session>.json.compact` holds the time
 at which the session's last summary was asked for and, until it came, the word of its heading; `.recap` beside it holds the
 recap an OpenCode session got after its last compaction (secrets masked) with the host's id of that checkpoint, since each request needs
 the same bytes, also after a restart; `.break` the time, size and piece of its last break and how many failed in a row, never a text. `.requests` beside it is empty and there while one of the

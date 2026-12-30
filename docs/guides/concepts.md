@@ -96,9 +96,11 @@ them, per session, in the ledger:
 
 **The newest list counts.** Each **Needs you** list of a session takes the place of its older one, so the agent
 writes one when something new or changed waits for you, with everything that is still open. An item that falls out
-without an answer is told to the agent once, with its text, at your next message: it lists it again or says that it is
-settled. An answer without a list, "nothing needs you" and the time that passes close nothing. A list that was cut off,
-or that was written while you are [away](#i-am-away), only adds.
+without an answer stays in one row of `workit catch-up`, "Left out of the newest list (1): Approve the release text?",
+in every session of the repository, until it is settled: the agent lists it again or calls it settled, or you close it with
+`--done <id>`. `--noted` has its id. It does not count as waiting for you. The agent is told of it once, with its text, at
+your next message, and so is the agent of a new session. An answer without a list, "nothing needs you" and the time that
+passes close nothing. A list that was cut off, or that was written while you are [away](#i-am-away), only adds.
 
 An agent keeps an item by its id, also in other words. Without the id only the same words are the same item: a question
 in new words is a new one, and the old wording falls out.

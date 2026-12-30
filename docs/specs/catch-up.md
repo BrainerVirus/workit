@@ -48,7 +48,7 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 
 ### Questions: in and out
 
-The rule, since 2026-12-30 (#1510), is in [say-once.md](say-once.md#the-rule): only a **Needs you** list or the host's question tool asks, the newest list of a session replaces its older one, and what falls out is told to the agent once. What follows is why, and the details of the reader.
+The rule, since 2026-12-30 (#1510), is in [say-once.md](say-once.md#the-rule): only a **Needs you** list or the host's question tool asks, the newest list of a session replaces its older one, and what falls out is told to the agent once and stays in sight of the person until it is settled. What follows is why, and the details of the reader.
 
 | Way in | On 41 real asks in 180 answers read by hand | Verdict |
 | --- | --- | --- |
@@ -64,9 +64,9 @@ A line that starts with an item's id is that item, in whatever words. Without th
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
 **The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 250 tokens, 4,000 tokens in a session), and once those that fell out of its newest list, four at a time.
-Only when the open set changed since the last note, or the agent lost it (a compaction, a resume, an undo). When the session's 4,000 tokens are used up, only what fell out is told, in one short line.
+Only when the open set changed since the last note, or the agent lost it (a compaction, a resume, an undo), and at the first message of a session, which also brings what other sessions left out (one line, three by name). When the session's 4,000 tokens are used up, only what fell out is told, in one short line.
 
-- Only a list under the agent's own heading counts: "Needs you", also in Spanish or Portuguese. One under "Decisions for you" or "Questions" is prose.
+- Only a list under the agent's own heading counts: "Needs you", in English as the contract asks; the Spanish and Portuguese forms are read too. In bold it stands alone on its line or ends with a colon. One under "Decisions for you" or "Questions" is prose.
 - An answer that was cut off (OpenCode: `finish: "length"`, an error, an abort) only adds; with the message that goes on it is one list, also with OpenCode's own message about the limit between them; any other one keeps them two. An item that was cut and is written anew counts once. One of which nobody can tell how it goes on (the rest starts with "Continuing:"; a line break there means that it had ended) is dropped, and that list only adds. Claude Code sends no `Stop` for a turn that an API error or the output limit ended (`StopFailure`, not read), and its `Stop` does not say whether an earlier message of the turn was cut. Codex's `Stop` has the last message and no word on how it ended: a cut list there counts as whole.
 - A list that only repeats writes no ledger row.
 
