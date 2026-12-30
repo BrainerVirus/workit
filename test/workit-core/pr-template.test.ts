@@ -191,6 +191,15 @@ test("Given ticked boxes and some checks that passed, When gated, Then a box kee
   expect(uncheckUnbacked(TICKED_BODY, CHECKS, all)).toEqual({ body: TICKED_BODY, unchecked: [] });
 });
 
+test("Given a check whose command is one word, When a ticked box uses that word in a sentence, Then it keeps its tick; `workit check <name>` still loses it", () => {
+  const checks = [named("test", "pytest")];
+  const body = "- [x] Added pytest fixtures\n- [x] `workit check test`\n";
+  expect(uncheckUnbacked(body, checks, new Set())).toEqual({
+    body: "- [x] Added pytest fixtures\n- [ ] `workit check test`\n",
+    unchecked: ["`workit check test`"],
+  });
+});
+
 test("Given a parent box over boxes of its own, a CRLF body and no final newline, Then each box answers for itself and only the ticks change", () => {
   const body = "- [x] all green\r\n  - [x] `bun run lint`\r\n  - [x] `bun run test`";
   expect(uncheckUnbacked(body, CHECKS, new Set(["lint"])).body).toBe(

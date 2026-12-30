@@ -217,7 +217,8 @@ export function configuredRuns(cwd: string, head: string): Map<string, boolean> 
  * `body` with a ticked box turned back to `[ ]` when its item names a
  * configured check, by its command or as `workit check <name>`, that is not in
  * `passed`. Neither the wording around the command nor a code fence matters. A
- * box that names no check keeps what the body says.
+ * command of one word may be a plain word of a sentence, so it names no check.
+ * A box that names no check keeps what the body says.
  */
 export function uncheckUnbacked(
   body: string,
@@ -226,7 +227,9 @@ export function uncheckUnbacked(
 ): { body: string; unchecked: string[] } {
   const unbacked = checks
     .flatMap(({ name, accepts }) =>
-      passed.has(name) ? [] : [["workit", "check", name], ...accepts],
+      passed.has(name)
+        ? []
+        : [["workit", "check", name], ...accepts.filter((argv) => argv.length > 1)],
     )
     .map((argv) => wordsOf(argv.join(" ")));
   const unchecked: string[] = [];
