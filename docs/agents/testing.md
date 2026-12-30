@@ -288,8 +288,9 @@ keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
 `bun install` took 70-75 s; the bun download cache restored slower than that).
 `bun install --frozen-lockfile` still runs after the restore.
 
-The Windows test steps set `TEMP` and `TMP` to the runner's temp dir on `D:`, the
-faster disk. The default one is on `C:` under a short 8.3 name (`RUNNER~1`), so
+The Windows test steps set `TEMP` and `TMP` to a folder on `D:`, the faster disk. It
+is called `RUNNER~1` because two tests of `verdict-store-guard.test.ts` pass only when
+the path has a `~`. The default temp dir is on `C:` under a real short 8.3 name, so
 `test/workit-core/short-temp-path.test.ts` makes its own there: it keeps a short
 path, and a temp dir on another drive than the checkout, covered.
 

@@ -699,13 +699,17 @@ jobs:
           Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "disk $($_.DriveLetter): $($_.FileSystemType)" }
           Write-Host "antivirus, real time: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 
+      # D: is the faster disk; the default is C:\Users\RUNNER~1\AppData\Local\Temp. The
+      # folder keeps the `~` in its name: verdict-store-guard.test.ts passes only with one.
+      # short-temp-path.test.ts covers a real short name on another drive.
+      - name: Make the temp dir of the tests on drive D
+        run: New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\RUNNER~1" | Out-Null
+
       - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/16)
         env:
           SHARD: ${{ matrix.shard }}
-          # On D:, the faster disk. The default is C:\Users\RUNNER~1\AppData\Local\Temp:
-          # test/workit-core/short-temp-path.test.ts keeps a short name on another drive tested.
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}\RUNNER~1
+          TMP: ${{ runner.temp }}\RUNNER~1
         run: bun scripts/test.ts ci windows "$env:SHARD/16"
 
       - name: Upload measured timings
@@ -764,12 +768,15 @@ jobs:
           Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "disk $($_.DriveLetter): $($_.FileSystemType)" }
           Write-Host "antivirus, real time: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 
+      # As in the shards.
+      - name: Make the temp dir of the tests on drive D
+        run: New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\RUNNER~1" | Out-Null
+
       - name: Test workit-core and artifacts (affected)
         env:
           AFFECTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
-          # On D:, as in the shards.
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}\RUNNER~1
+          TMP: ${{ runner.temp }}\RUNNER~1
         run: bun scripts/test.ts ci-affected windows
 
   windows:
