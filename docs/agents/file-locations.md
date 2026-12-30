@@ -54,7 +54,7 @@ imported once on the CLI's first open and deleted
 | `agent-stamps/` | written by hooks, read by the CLI | file | 2 minutes at the next stamp; `workit gc`: a session's dir after 7 days |
 | `stale-plugin/` | Claude Code hooks | file | `workit gc`: 7 days |
 | `hook-runs/` | written by hooks, read by `workit doctor` | file | none needed: one per host and event |
-| `said-once/` | hooks (`hooks/said-once.ts`: the session's rule for **Needs you**; empty, one file per host and session) | file | `workit gc`: 30 days after its last use (a hook that reads it refreshes it once a day) |
+| `said-once/` | hooks up to 5.0.1 (a session's rule for **Needs you**; no longer written or read) | file | `workit gc`: 30 days after its last use |
 | `breaks-told` | the OpenCode plugin (`core/src/breaks.ts`: a session was tidied up once, so the line that explains it does not come again; empty) | file | none needed: one per setup |
 | `last-failure/` | CLI only (`workit feedback`) | `workit.db` `last_failures` | rows older than a day go on each write |
 | `drafts-shown/` | CLI only (`youtrack`, `release` drafts) | file: each holds a draft's full text, and `workit.db` takes a new free-text column only through a privacy-reviewed `TEXT_COLUMNS` entry (`scripts/repo-rules/plugin.mts`) | `workit gc`: 30 days |

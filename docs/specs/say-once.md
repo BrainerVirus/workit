@@ -74,7 +74,7 @@ So 59 to 67% of the tokens go, 73 to 82% in the longest session.
 
 **Where the rules are.** `needs-rules.ts` takes ledger rows and says what is open. It reads no file and imports nothing, so a model runs it as it is: `test/models/open-question.tla.ts` tries every order of the steps, and finds the lost question when nobody is told.
 
-**Older rows.** What an older version hid ("probably answered") or guessed from the text (`via: "text"`) is shown nowhere, and the agent hears nothing of it. An item that it only stopped to show after 6 messages, without a row, is open until the next list.
+**Older rows.** What an older version hid ("probably answered") or guessed from the text (`via: "text"`) is shown nowhere, and the agent hears nothing of it. Some it hid by counting messages alone, without a row: 6 for an item said once, before that 4, or 2 when a list came. `needs-rules.ts` still counts these for such an item, but only messages that the older version recorded: a `person.seen` row of now has `keeps` and hides nothing. So nothing comes back after an update, and nothing that was open then goes by itself.
 
 **Notes.** One whose text the session's history still holds is not sent again. Only a `claude-agent` session of OpenCode has notes in its history; for another provider they are a part of the one request after the event, no history has them, and each event sends its own. It is for notes that state something (the model of a spawn, the offer of old tasks, the switch after a usage limit), never for events ("the user is back"): the same words can be news.
 
@@ -89,14 +89,7 @@ The limits: one session only, and lists only (no question tool, which has asked 
 
 **Each id has its own words**, in the note and where the person reads: with one wording for two ids an agent took the answer to one question for both. Where a text is cut and would lose what tells it from another open one, its start is shortened instead: "Cleanup: should the… 30 days?" beside "Cleanup: should the… 90 days?" (`cutApart`).
 
-**What the contract may say.** What is not repeated, never how long an answer has to be: a limit of length in a system prompt [cost quality](https://www.anthropic.com/research/april-23-postmortem) elsewhere, and its own tests had not shown it. The sentence against the older one:
-
-| Older | Now |
-| --- | --- |
-| When something waits for the user, | When something **new** waits for the user, |
-| end the answer with a list titled exactly **Needs you**, also when you write in another language: one numbered line each with `(I recommend: …)` | the same, word for word |
-| repeating all that is still open. | Once: Workit keeps it. All again only if they ask. |
-| Nothing waits: no list. | left out: "new" says it |
+**What the contract may say.** What a list has to hold, never how long an answer has to be: a limit of length in a system prompt [cost quality](https://www.anthropic.com/research/april-23-postmortem) elsewhere, and its own tests had not shown it. There is one text, in every session and folder (`core/methods.ts`): a list only when something new or changed waits, then with all that is open or unfinished; nothing that is answered or theirs to do; else no list. That it replaces the older one stands in the note. That keeps most of what "said once" saved, since a list with nothing new is still not written. A session that began with an older text gets the same rule in the note with its open items. This wording was not tried on a model yet; the rounds below are of the texts before it.
 
 ## Tried on weak models
 
