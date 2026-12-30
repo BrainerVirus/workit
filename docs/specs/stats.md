@@ -24,7 +24,7 @@ Without `--until` it ends now; without `--since` it starts 7 days before its
 end. A date that is not a real `YYYY-MM-DD`, an unknown flag, or `--since`
 after `--until` exits 2 (`invalid_input`) naming the format. `--json` is one
 envelope under 2 KB (1.4 KB on the step-0 baseline window): top-3 lists and
-name-to-count objects keep it short enough for an agent to read instead of
+name-to-count objects, and as many `firstReviews` rows as fit, keep it short enough for an agent to read instead of
 parsing transcripts.
 
 Every metric carries its n, so a reader sees the denominator:
@@ -36,6 +36,8 @@ Every metric carries its n, so a reader sees the denominator:
 | `refusalRate` | Per model, over sessions with Workit calls: `refusals`, `workitCalls`, `rate` = refusals / Workit calls, `n`. The three models with the most Workit calls. |
 | `tokens` | Over sessions whose cwd resolves to a clone with a ledger: `weightedPerPr` and `rawPerPr` = tokens / `prs`, where `prs` = distinct merged PRs (`pr.merged` rows in the window, one per PR number in a ledger and one per merge commit across ledgers) of those ledgers and of the [sibling repos](#sibling-repos), whose part is `siblingPrs`. `costMicroPerPr` = summed `cost_micro` / prs, over the `costSessions` that have one (OpenCode; no price table). `coverage`: repos with and without a ledger, sessions counted and left out (no clone or no ledger). `repos`: the three with the most weighted tokens, with their own per-PR figure. `byModel`: weighted tokens per model over every session in the window (ledger or not), most first, the three largest named and the rest as `(other)`, with `share` of their sum; `subagentShare` = subagent sessions' share of it (0 when no tokens). |
 | `checks` | `p50Ms`, `p95Ms` (nearest rank) of `durationMs` of ledger `check` rows in the window, from the same ledgers; `n`. `byName`: `runs` and `hours` per check name, most hours first, the three largest named and the rest as `(other)` (a run without a name is `(ad hoc)`); `hours` = the sum of those rounded entries. `repeatGreenShare` = the hours of runs whose `tree` and `argv` already had a passing run earlier in the same ledger and window, pass or fail, over all check hours (rows without a `tree` never repeat). With no check rows: 0, `[]`, 0. |
+| `verdicts` | Independent `verdict` rows in the window: `total`, `failed`, `blocked`, and the same per judge tier in `byTier` (`untagged` without one). |
+| `firstReviews` | The first independent, not voided verdict of each branch in a ledger, when it falls in the window. It counts twice: for the implementer whose `helper.started` row is the last one on that branch before it, and for the judge. `rows`: per role, model and effort, `passed` (any other result), `failed` and `blocked`; the text output gives `passed / (passed + failed)` and `blocked` beside it, since a blocked review judged nothing. A role, model or effort that no row names is `unknown`. At most ten groups, those with the most reviews; `--json` drops more, the smallest first, until the envelope is under 2 KB. `leftOut` = the groups not shown. A branch name used again after its merge is one branch. |
 | `sessions` | Lead and subagent sessions in the window, every host. |
 | `elapsedMs` | Run time, sync included. |
 
@@ -82,8 +84,10 @@ to less than `prs`.
 ## Reading a ledger
 
 Each ledger is streamed once per run in 4 MiB chunks, split on bytes; only
-lines holding `"type":"pr.merged"` or `"type":"check"` are parsed. An
-unreadable ledger reads as empty.
+lines holding `"type":"pr.merged"`, `"type":"check"`, `"type":"verdict"`,
+`"type":"verdict.voided"` or `"type":"helper.started"` are parsed. The last
+three are read from the whole ledger, since a branch may have begun before the
+window. An unreadable ledger reads as empty.
 
 ## Limits of the per-PR figure
 

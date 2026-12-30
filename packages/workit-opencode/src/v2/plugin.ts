@@ -715,7 +715,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       id: String(event.id),
       input: event.input,
     });
-    applySpawnModel(root, { sessionID: String(event.sessionID), input: event.input }, spawnNotes);
+    const listed = await Promise.resolve(ctx.model?.list()).catch(() => null);
+    const spawn = { sessionID: String(event.sessionID), input: event.input };
+    applySpawnModel(root, spawn, spawnNotes, listed?.data);
   });
   // Older V2 builds have no shell domain: their shells keep OPENCODE_SESSION_ID only.
   const shellDomain = (ctx as Partial<Context>).shell;

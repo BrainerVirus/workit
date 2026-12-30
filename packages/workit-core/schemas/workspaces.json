@@ -203,22 +203,6 @@
             "description": "Fanout settings.",
             "type": "object",
             "properties": {
-              "tierModels": {
-                "type": "object",
-                "properties": {
-                  "mundane": {
-                    "$ref": "#/definitions/tierModel"
-                  },
-                  "standard": {
-                    "$ref": "#/definitions/tierModel"
-                  },
-                  "hard": {
-                    "$ref": "#/definitions/tierModel"
-                  }
-                },
-                "additionalProperties": false,
-                "description": "The model per slice TIER (mundane, standard, hard), as one name or per host."
-              },
               "deps": {
                 "type": "string",
                 "enum": ["install", "link"],
@@ -228,12 +212,16 @@
                 "type": "string",
                 "pattern": "^\\s*(?:\\d+(?:\\.\\d+)?\\s*|(?:\\d+(?:\\.\\d+)?\\s*(?:ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\\s*)+)$",
                 "description": "How long the own install may run before its process tree is killed and the worktree is linked instead: a duration such as `90s` or `10m` (default `5m`). `--install-timeout` overrides it."
+              },
+              "tierModels": {
+                "deprecated": true,
+                "description": "No longer read, ignored: models.roles.implementer.<tier> names a tier's model."
               }
             },
             "additionalProperties": false
           },
           "models": {
-            "description": "Model and effort per role and host (roles), the lead's own advisory model (lead), how a role model applies (enforce: advise, the default, or strict) and, under strict, whether a model the lead names on a spawn wins (allowLeadOverride, default false); the same key at the top of workspaces.json is the global default.",
+            "description": "Model and effort per role and host (roles), the lead's own advisory model (lead) and what happens at a usage limit (whenUsedUp, limitWindow); the same key at the top of workspaces.json is the global default.",
             "type": "object",
             "properties": {
               "roles": {
@@ -322,14 +310,6 @@
                 "enum": ["ask", "auto", "off"],
                 "description": "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset. The whole conversation then goes to that model's provider, and a model that is paid per use costs money: name only those you want for both. off does nothing, and on every host Workit's notes, `workit models show` and `workit doctor` then advise no other model."
               },
-              "enforce": {
-                "enum": ["advise", "strict"],
-                "description": "advise (default): a role's model lives in each host's agent definition, a model named on a spawn wins and no spawn is denied over its model; strict: a configured role model beats a named one (unless allowLeadOverride) and Claude Code's auto mode denies a spawn that lacks it."
-              },
-              "allowLeadOverride": {
-                "type": "boolean",
-                "description": "Under enforce strict, true lets a model the lead names on a spawn win over the configured role model (default false)."
-              },
               "limitWindow": {
                 "anyOf": [
                   {
@@ -342,6 +322,14 @@
                   }
                 ],
                 "description": "How long a provider stays exhausted after a usage limit that names no reset time: a duration (5h, 1d 12h) or hours (default 5h)."
+              },
+              "enforce": {
+                "deprecated": true,
+                "description": "No longer read, ignored: a model named on a spawn always wins."
+              },
+              "allowLeadOverride": {
+                "deprecated": true,
+                "description": "No longer read, ignored: a model named on a spawn always wins."
               }
             },
             "additionalProperties": false
@@ -921,7 +909,7 @@
       }
     },
     "models": {
-      "description": "The global default model and effort per role and host (roles), the lead's own advisory model (lead), how a role model applies (enforce: advise, the default, or strict) and, under strict, whether a model the lead names on a spawn wins (allowLeadOverride, default false).",
+      "description": "The global default model and effort per role and host (roles), the lead's own advisory model (lead) and what happens at a usage limit (whenUsedUp, limitWindow).",
       "type": "object",
       "properties": {
         "roles": {
@@ -1010,14 +998,6 @@
           "enum": ["ask", "auto", "off"],
           "description": "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset. The whole conversation then goes to that model's provider, and a model that is paid per use costs money: name only those you want for both. off does nothing, and on every host Workit's notes, `workit models show` and `workit doctor` then advise no other model."
         },
-        "enforce": {
-          "enum": ["advise", "strict"],
-          "description": "advise (default): a role's model lives in each host's agent definition, a model named on a spawn wins and no spawn is denied over its model; strict: a configured role model beats a named one (unless allowLeadOverride) and Claude Code's auto mode denies a spawn that lacks it."
-        },
-        "allowLeadOverride": {
-          "type": "boolean",
-          "description": "Under enforce strict, true lets a model the lead names on a spawn win over the configured role model (default false)."
-        },
         "limitWindow": {
           "anyOf": [
             {
@@ -1030,6 +1010,14 @@
             }
           ],
           "description": "How long a provider stays exhausted after a usage limit that names no reset time: a duration (5h, 1d 12h) or hours (default 5h)."
+        },
+        "enforce": {
+          "deprecated": true,
+          "description": "No longer read, ignored: a model named on a spawn always wins."
+        },
+        "allowLeadOverride": {
+          "deprecated": true,
+          "description": "No longer read, ignored: a model named on a spawn always wins."
         }
       },
       "additionalProperties": false
@@ -1239,68 +1227,6 @@
         }
       ]
     },
-    "tierModel": {
-      "anyOf": [
-        {
-          "type": "string",
-          "pattern": "\\S"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "claude_code": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "opencode": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "codex": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "codex_cli": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "codex_desktop": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "antigravity": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "antigravity_cli": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "antigravity_t3": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "t3code": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "cursor": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "pi": {
-              "type": "string",
-              "pattern": "\\S"
-            },
-            "default": {
-              "type": "string",
-              "pattern": "\\S"
-            }
-          },
-          "additionalProperties": false
-        }
-      ]
-    },
     "modelLeaf": {
       "anyOf": [
         {
@@ -1317,7 +1243,7 @@
             },
             "effort": {
               "type": "string",
-              "description": "The reasoning effort."
+              "description": "The reasoning effort; on OpenCode the model's variant."
             }
           },
           "required": ["model"],

@@ -114,7 +114,7 @@ export type EvalCase = {
       verification?: "proportional" | "self" | "independent";
       /** The changelog step `workit pr create` enforces. */
       changelog?: "off" | "update" | "create";
-      /** The entry's `models` (role models, enforce mode), as workspaces.json takes them. */
+      /** The entry's `models` (role models), as workspaces.json takes them. */
       models?: Record<string, unknown>;
     };
     /** Git hooks written into the repo's `.git/hooks/<name>` (made executable). */

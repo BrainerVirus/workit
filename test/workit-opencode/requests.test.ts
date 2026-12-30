@@ -64,7 +64,10 @@ const MODELS = [
   { id: "claude-haiku-5-5", providerID: "anthropic", cost: [{ input: 0.1, output: 0.5 }] },
   { id: "free", providerID: "mixed", cost: [{ input: 0, output: 0 }] },
   { id: "paid", providerID: "mixed", cost: [{ input: 1, output: 1 }] },
-  { id: "claude-haiku-5-5", providerID: "mixed", cost: [] },
+  { id: "haiku", providerID: "mixed", cost: [] },
+  { id: "haiku", providerID: "claude-agent", cost: [{ input: 0.1, output: 0.5 }] },
+  { id: "opus", providerID: "claude-agent", cost: [{ input: 4, output: 20 }] },
+  { id: "free", providerID: "claude-agent", cost: [{ input: 0, output: 0 }] },
 ];
 
 type Generate = (prompt: string) => Promise<string>;
@@ -219,18 +222,16 @@ test("Given a session no screen has shown, Then its message waits until somebody
   expect(calls).toHaveLength(3);
 });
 
-test("Given a free session, Then a paid model never reads for it, also when it is named", () => {
-  configure({ requests: "silent", requestsModels: { mixed: "paid" } });
-  expect(smallModelFor({ id: "free", providerID: "mixed" }, MODELS)).toEqual({
-    why: "paid costs, and the session's model is free",
+test("Given a free session, Then a paid model never reads for it; a provider without a known small model has none, also with an old requestsModels", () => {
+  const on = (id: string, providerID: string) => smallModelFor({ id, providerID }, MODELS);
+  expect(on("free", "claude-agent")).toEqual({
+    why: "haiku costs, and the session's model is free",
+  });
+  expect(on("opus", "claude-agent")).toEqual({
+    model: { id: "haiku", providerID: "claude-agent" },
   });
   configure({ requests: "silent", requestsModels: { mixed: "free" } });
-  expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toEqual({
-    model: { id: "free", providerID: "mixed" },
-  });
-  // Another provider's model of that name is no answer.
-  configure({ requests: "silent", requestsModels: { mixed: "claude-opus-5-6" } });
-  expect(smallModelFor({ id: "paid", providerID: "mixed" }, MODELS)).toHaveProperty("why");
+  expect(on("paid", "mixed")).toEqual({ why: "no small model is known for mixed" });
 });
 
 test("Given a session that cannot be read, Then the reason is kept until one can", async () => {

@@ -2,6 +2,7 @@
 // catch-up shows as running (docs/specs/catch-up.md): one ledger row each, read
 // by catch-up-helpers.ts. A stop is no failure: that is helper-failed.ts.
 import { HELPER_STARTED, HELPER_STOPPED } from "../catch-up-helpers";
+import type { RanOn } from "../core/ran-on";
 import { firstSighting } from "../core/model-fallback";
 import { appendHookObserved } from "../ledger";
 import { placeOf } from "./helper-failed";
@@ -18,12 +19,14 @@ type HelperRun = {
   once?: string | number;
   /** When the run began (epoch ms), where the host says it. */
   began?: number;
+  /** Its role, tier, model and effort, as far as the host says them. */
+  ran?: RanOn;
 };
 
 const record = (
   type: string,
   cwd: string,
-  { host, lead, helper, branch, once, began }: HelperRun,
+  { host, lead, helper, branch, once, began, ran }: HelperRun,
 ): boolean => {
   try {
     const place = placeOf(cwd);
@@ -31,7 +34,7 @@ const record = (
     if (once !== undefined && !firstSighting(`${type}:${host}:${helper}:${once}`)) return false;
     const actor = { host, session: lead, agentId: helper };
     const store = { root: place.store, shared: true };
-    return appendHookObserved(cwd, { type, helper, branch, actor, began }, { store }).ok;
+    return appendHookObserved(cwd, { type, helper, branch, actor, began, ...ran }, { store }).ok;
   } catch {
     // Fail open: what is not recorded shows for half an hour after its last step.
     return false;

@@ -177,11 +177,9 @@ export const workspaceConfigSchema = z
     feedback: z.optional(z.unknown()),
     liveSessionGuard: z.optional(z.boolean()),
     shared: z.optional(z.boolean()),
-    // tierModels is read leniently (workspaceTierModel), deps and installTimeout
-    // too (workspaceFanoutDeps).
+    // deps and installTimeout are read leniently (workspaceFanoutDeps).
     fanout: z.optional(
       z.looseObject({
-        tierModels: z.optional(z.unknown()),
         deps: z.optional(z.unknown()),
         installTimeout: z.optional(z.unknown()),
       }),
@@ -2108,7 +2106,7 @@ export const releaseNotesLowered = (
 };
 
 /**
- * Where `models.roles` and `fanout.tierModels` can come from for cwd, nearest
+ * Where `models` can come from for cwd, nearest
  * first: the selected workspace, each enclosing one (most specific first),
  * then the global default at the top of workspaces.json. Read leniently: an
  * unreadable file reads as no sources.
@@ -2120,13 +2118,11 @@ export const modelSources = (
   name: string;
   global: boolean;
   models: unknown;
-  tierModels: unknown;
 }> => {
   const out: Array<{
     name: string;
     global: boolean;
     models: unknown;
-    tierModels: unknown;
   }> = [];
   try {
     const matched = matchRuntimeWorkspace(cwd, dir);
@@ -2139,7 +2135,6 @@ export const modelSources = (
           name: entry.name,
           global: false,
           models: entry.models,
-          tierModels: (entry.fanout as { tierModels?: unknown } | undefined)?.tierModels,
         });
     }
   } catch {
@@ -2154,7 +2149,6 @@ export const modelSources = (
         name: "global",
         global: true,
         models: (document as Record<string, unknown>).models,
-        tierModels: undefined,
       });
   } catch {
     // No global default.
@@ -2164,10 +2158,8 @@ export const modelSources = (
 
 export const hostFamily = (host: string): string => host.replace(/_(?:cli|desktop|t3)$/u, "");
 
-const TIER_KEYS = new Set(["mundane", "standard", "hard"]);
 /**
- * The host keys a per-host model value takes (`fanout.tierModels`,
- * `models.roles`). cursor and pi are retired hosts, accepted so an older
+ * The host keys a per-host model value takes (`models.roles`). cursor and pi are retired hosts, accepted so an older
  * config still parses.
  */
 export const MODEL_HOST_KEYS = [
@@ -2184,48 +2176,6 @@ export const MODEL_HOST_KEYS = [
   "pi",
   "default",
 ] as const;
-const TIER_HOSTS = new Set<string>(MODEL_HOST_KEYS);
-
-/**
- * What `fanout.tierModels` in cwd's workspaces holds that Workit ignores: an
- * unknown tier or host key, or a value that is not a model name. Read
- * leniently (each one is skipped, never an error); `workit grant show`
- * reports them.
- */
-export const workspaceTierModelIssues = (cwd: string, dir?: string): string[] => {
-  let matched: ReturnType<typeof matchRuntimeWorkspace>;
-  try {
-    matched = matchRuntimeWorkspace(cwd, dir);
-  } catch (error) {
-    unlessStopped(error);
-    return [];
-  }
-  const issues: string[] = [];
-  for (const entry of matched?.matches ?? []) {
-    const models = (entry.fanout as { tierModels?: unknown } | undefined)?.tierModels;
-    if (models === undefined) continue;
-    const where = `workspace ${entry.name} fanout.tierModels`;
-    if (!models || typeof models !== "object" || Array.isArray(models)) {
-      issues.push(`${where} is not an object; ignored`);
-      continue;
-    }
-    for (const [tier, value] of Object.entries(models)) {
-      if (!TIER_KEYS.has(tier)) issues.push(`${where}.${tier}: unknown tier; ignored`);
-      else if (typeof value === "string") {
-        if (!value.trim()) issues.push(`${where}.${tier}: empty model name; ignored`);
-      } else if (!value || typeof value !== "object" || Array.isArray(value))
-        issues.push(`${where}.${tier}: not a model name or a per-host object; ignored`);
-      else
-        for (const [host, model] of Object.entries(value)) {
-          if (!TIER_HOSTS.has(host)) issues.push(`${where}.${tier}.${host}: unknown host; ignored`);
-          else if (typeof model !== "string" || !model.trim())
-            issues.push(`${where}.${tier}.${host}: not a model name; ignored`);
-        }
-    }
-  }
-  return issues;
-};
-
 const resolveRuntimeWorkspaceCandidate = (
   cwd: string,
   kind: RuntimeWorkspacePolicy,

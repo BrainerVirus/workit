@@ -54,23 +54,23 @@ provider without a named small model. None of them has a row.
 agent had said before it, until a screen has shown the session (`time.viewed`, set when its first run ends) or a second message comes. Limits: a restart before that loses it ([limits](#limits)), and a script
 that writes twice into one session is read.
 
-`workit requests` and `workit doctor` (row `requests`) say why nothing is read: off, no small model for the last session's provider and what to set, a limit and until
+`workit requests` and `workit doctor` (row `requests`) say why nothing is read: off, no small model for the last session's provider, a limit and until
 when, a bound, why the last reading or the last three failed, that the host did not answer, that the ledger cannot be read or written, or that a message waits for more than a minute: whether it is being read, waits behind one that is, or its reading never ended
 (its reader left its claim for more than a minute). Only a reason that still holds is named: a failed reading only while its message waits, or for a day once it was tried three times; a used-up limit only until it ends.
 
 ## Model
 
-| Provider | Small model without a setting |
+| Provider | Small model |
 | --- | --- |
 | `anthropic` (Claude Code, OpenCode) | `claude-haiku-5-5` |
 | `claude-agent` (OpenCode) | `haiku` |
-| any other | none: off, until `requestsModels` names one |
+| any other | none: off |
 
 On OpenCode the host must list the model for that provider. A session on the default model names none: there the model of its last answer counts, and before one the host's default.
 A model that Workit has marked as out of its usage limit (`core/model-fallback.ts`) is not asked before its reset (`hooks/requests-ask.ts`); the messages wait, a day at most. On Claude Code a session on a model that is not Anthropic's (a gateway) is not read.
 
 ```json
-{ "requests": "silent", "requestsModels": { "openai": "<a small model of that provider>" } }
+{ "requests": "silent" }
 ```
 
 ## What is sent and what is kept

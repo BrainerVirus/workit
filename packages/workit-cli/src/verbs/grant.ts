@@ -88,7 +88,6 @@ import {
   readWorkspacesResult,
   workspaceChangelog,
   workspacePrTemplate,
-  workspaceTierModelIssues,
   type ChangelogMode,
   type DocsMode,
 } from "@workit-dev/core/src/core/workspaces";
@@ -455,7 +454,7 @@ function showInCall(argv: string[], io: Io): number {
   // decides where push/pr/merge land, so the grant view shows it too.
   const tracks = releaseTracksReport(io.cwd);
   const packages = releasePackagesReport(io.cwd);
-  const tierModelIssues = [...workspaceTierModelIssues(io.cwd), ...roleModelIssues(io.cwd)];
+  const tierModelIssues = roleModelIssues(io.cwd);
   // Remote URLs another workspace claims (warning), or none claimed here (note, #549).
   const remotes = autonomy.note?.includes("grants are read only from")
     ? { warnings: [], notes: [] }

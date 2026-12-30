@@ -8,7 +8,6 @@ import {
   claudeSpawnTable,
   roleEnforcement,
   roleForAgentType,
-  roleModelIssues,
 } from "@/packages/workit-core/src/core/role-models";
 import {
   antigravityAdapter,
@@ -19,9 +18,7 @@ import { applySpawnModel } from "@/packages/workit-opencode/src/v2/spawn-model";
 import { fixture } from "./hooks/hook-fixtures";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
-// D1: a model the spawn names wins unless models.enforce is strict. Under
-// strict, the note on a replaced spawn names the exact model and effort to
-// pass next time, so the lead's next spawn needs no rewrite.
+// D1: a model the spawn names wins.
 
 let configHome: ConfigHome;
 let cwd: string;
@@ -45,7 +42,7 @@ const withConfig = (models: unknown, run: () => void): void => {
 
 const accept = (model: string): string | null => model;
 
-test("G explore set to haiku and no enforce mode, W a spawn passes sonnet, T sonnet stays and nothing is noted", () => {
+test("G explore set to haiku, W a spawn passes sonnet, T sonnet stays and nothing is noted", () => {
   withConfig({ roles: { explore: { claude_code: "haiku" } } }, () => {
     const choice = chooseSpawnModel(
       cwd,
@@ -56,40 +53,6 @@ test("G explore set to haiku and no enforce mode, W a spawn passes sonnet, T son
     );
     expect(choice).toEqual({ model: null, effort: null, note: null, basis: null });
   });
-});
-
-test("G explore set to haiku under enforce strict and a spawn passing sonnet, W the hook rewrites it, T the note names pass model: haiku", () => {
-  withConfig({ enforce: "strict", roles: { explore: { claude_code: "haiku" } } }, () => {
-    const choice = chooseSpawnModel(
-      cwd,
-      { role: "explore" },
-      "claude_code",
-      { model: "sonnet" },
-      accept,
-    );
-    expect(choice.model).toBe("haiku");
-    expect(choice.note).toContain("replaced model sonnet with haiku");
-    expect(choice.note).toContain("pass model: haiku on the spawn");
-    expect(choice.note).not.toContain("effort:");
-  });
-});
-
-test("G explore set to haiku with effort low under enforce strict and a spawn passing sonnet, W the hook rewrites it, T the note names model and effort to pass", () => {
-  withConfig(
-    { enforce: "strict", roles: { explore: { claude_code: { model: "haiku", effort: "low" } } } },
-    () => {
-      const choice = chooseSpawnModel(
-        cwd,
-        { role: "explore" },
-        "claude_code",
-        { model: "sonnet" },
-        accept,
-      );
-      expect(choice.model).toBe("haiku");
-      expect(choice.effort).toBe("low");
-      expect(choice.note).toContain("pass model: haiku, effort: low on the spawn");
-    },
-  );
 });
 
 test("G explore set to haiku and a spawn already passing haiku, W the hook runs, T nothing is rewritten and no note is made", () => {
@@ -153,20 +116,12 @@ test("G each host, W roleEnforcement reads a role, T it names agent file, spawn 
   withConfig({ roles: { verifier: "opus", explore: "haiku" } }, () => {
     expect(of("verifier", "claude_code")).toBe("spawn fill");
     expect(of("explore", "claude_code")).toBe("spawn fill");
-    expect(of("verifier", "antigravity_t3")).toBe("spawn fill");
+    expect(of("verifier", "antigravity_t3")).toBe("advisory");
     // OpenCode's registered agent takes only provider/model: "opus" is the lead's to pass.
     expect(of("verifier", "opencode")).toBe("advisory");
   });
   withConfig({ roles: { verifier: { opencode: "opencode/deepseek-v4.1-flash" } } }, () => {
     expect(of("verifier", "opencode")).toBe("agent file");
-  });
-});
-
-test("G models.enforce set to an unknown mode, W roleModelIssues runs, T it is reported and read as advise", () => {
-  withConfig({ enforce: "always" }, () => {
-    expect(roleModelIssues(cwd)).toContain(
-      'global default models.enforce: not "advise" or "strict"; read as advise',
-    );
   });
 });
 
@@ -271,7 +226,7 @@ test("G TIER text that declares no tier, W roleForAgentType reads it, T prose an
     role: "implementer",
     tier: "mundane",
   });
-  // Quoted, main read `standard`: the word is kept so strict can still hold it to that model.
+  // Quoted, main read `standard`: the word is kept for the note.
   expect(tierOf("TIER: **hard**")).toEqual({ role: "implementer", tier: "hard", tierWord: "hard" });
   expect(tierOf("TIER: high\nTIER: banana")).toEqual({
     role: "implementer",
@@ -304,7 +259,7 @@ test("G an OpenCode implementer spawn, W its prompt says TIER: high, T it runs o
   });
 });
 
-test("G Antigravity/T3 strict models.roles config, W delegate_task or invoke_subagent runs, T wrong or missing model/effort is denied with exact retry args and SessionStart lists configured models", () => {
+test("G Antigravity/T3 with models.roles, W the session starts and a spawn names another model, T SessionStart lists the configured models and the spawn runs as written", () => {
   expect(antigravitySpawnTable(cwd, "antigravity_t3")).toBeNull();
   const roles = {
     reviewer: { antigravity_t3: { model: "gemini-4-neon", effort: "high" } },
@@ -323,7 +278,7 @@ test("G Antigravity/T3 strict models.roles config, W delegate_task or invoke_sub
       env,
     ).json;
 
-  withConfig({ enforce: "strict", roles }, () => {
+  withConfig({ roles }, () => {
     const start = dispatchHook(
       antigravityAdapter,
       { hookEventName: "SessionStart", conversationId: "conv-lead", cwd },
@@ -333,54 +288,6 @@ test("G Antigravity/T3 strict models.roles config, W delegate_task or invoke_sub
     expect(startText).toContain("reviewer gemini-4-neon/high");
     expect(startText).toContain("verifier gemini-helium/high");
 
-    const wrongModel = spawn({
-      role: "review",
-      task: "Review PR #1",
-      target: { model: "claude-opus-5-6", options: { effort: "medium" } },
-    });
-    expect(wrongModel).toMatchObject({ decision: "deny" });
-    expect(String(wrongModel.reason)).toContain("gemini-4-neon");
-    expect(String(wrongModel.reason)).toContain('thought_level: "high"');
-    expect(String(wrongModel.reason)).toContain("workit models show --role reviewer");
-
-    const missingEffort = spawn({
-      role: "review",
-      task: "Review PR #1",
-      target: { model: "gemini-4-neon" },
-    });
-    expect(missingEffort).toMatchObject({ decision: "deny" });
-    expect(String(missingEffort.reason)).toContain("effort high");
-
-    const wrongEffort = spawn({
-      role: "review",
-      task: "Review PR #1",
-      target: { model: "gemini-4-neon", options: { thought_level: "low" } },
-    });
-    expect(wrongEffort).toMatchObject({ decision: "deny" });
-    expect(String(wrongEffort.reason)).toContain('thought_level: "high"');
-
-    const matchingDelegate = spawn({
-      role: "review",
-      task: "Review PR #1",
-      target: { model: "gemini-4-neon", options: { thought_level: "high" } },
-    });
-    expect(matchingDelegate).toEqual({});
-
-    const wrongNative = spawn(
-      { Role: "workit-reviewer", TypeName: "self", Model: "flash", Prompt: "Review PR #1" },
-      "invoke_subagent",
-    );
-    expect(wrongNative).toMatchObject({ decision: "deny" });
-    expect(String(wrongNative.reason)).toContain('Model: "gemini-4-neon"');
-
-    const matchingNative = spawn(
-      { Role: "workit-reviewer", TypeName: "self", Model: "gemini-4-neon", Prompt: "Review PR #1" },
-      "invoke_subagent",
-    );
-    expect(matchingNative).toEqual({});
-  });
-
-  withConfig({ enforce: "advise", roles }, () => {
     const advised = spawn({
       role: "review",
       task: "Review PR #1",

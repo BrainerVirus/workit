@@ -529,13 +529,14 @@ test("Given the setting off, a command, a subagent, a program or a relayed messa
   expect(ledger(cwd)).toBe("");
 });
 
-test("Given a provider, Then only its own known or named model reads", () => {
+test("Given a provider, Then only its own known model reads", () => {
   expect(requestModel("anthropic")).toBe("claude-haiku-5-5");
   expect(requestModel("openai")).toBeNull();
   expect(requestModel(undefined)).toBeNull();
+  // An older file still names models here: nothing reads them.
   configure({ requests: "silent", requestsModels: { openai: "small", anthropic: "other" } });
-  expect(requestModel("openai")).toBe("small");
-  expect(requestModel("anthropic")).toBe("other");
+  expect(requestModel("openai")).toBeNull();
+  expect(requestModel("anthropic")).toBe("claude-haiku-5-5");
   expect(requestModel("toString")).toBeNull();
 });
 

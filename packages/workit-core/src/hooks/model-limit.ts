@@ -30,6 +30,7 @@ import {
   wasRedispatched,
   type Scope,
 } from "../core/model-fallback";
+import { ranOn, type RanOn } from "../core/ran-on";
 import {
   claudeAgentModel,
   nextSpawnModel,
@@ -530,6 +531,21 @@ export const observeClaudeAnswer = (transcript: string | null, now: Date = new D
       liftByTranscript(transcript, statSync(transcript).size, now);
   } catch {
     // The next spawn reads the transcripts again.
+  }
+};
+
+/** The model and effort of the last answer in a Claude Code transcript; null when its end has none. */
+export const transcriptModel = (file: string): RanOn | null => {
+  try {
+    const last = tail(file, statSync(file).size, TURNS_BYTES)
+      .split("\n")
+      .map(parse)
+      .findLast((entry) => entry?.type === "assistant" && !isApiError(entry));
+    return last
+      ? ranOn((last.message as { model?: unknown } | undefined)?.model, last.effort)
+      : null;
+  } catch {
+    return null;
   }
 };
 

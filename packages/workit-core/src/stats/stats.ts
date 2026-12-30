@@ -10,6 +10,7 @@ import {
   siblingClones,
   type CheckRun,
   type Clone,
+  type FirstReview,
   type VerdictStat,
 } from "./ledgers";
 
@@ -21,6 +22,8 @@ const DAY_MS = 86_400_000;
 const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 } as const;
 /** Models, repos and check names the JSON names; the rest count in the totals or `(other)`. */
 const TOP = 3;
+/** Role, model and effort groups of first reviews; `--json` may hold fewer (fitReviews). */
+const TOP_REVIEWED = 10;
 const HOUR_MS = 3_600_000;
 /** The hosts the hand-off counter covers (Codex keeps no hand-off counter). */
 const HANDOFF_LIMIT = "claude-code and opencode; codex not counted";
@@ -210,6 +213,61 @@ const verdictsByTier = (verdicts: readonly VerdictStat[]) => {
   return { total: independent.length, failed, blocked, byTier: entries };
 };
 
+type ReviewedBy = {
+  role: string;
+  model: string;
+  effort: string;
+  passed: number;
+  failed: number;
+  blocked: number;
+};
+/** The groups with the most reviews, and how many groups are not among them. */
+type ReviewTable = { rows: ReviewedBy[]; leftOut: number };
+
+const reviewed = (row: ReviewedBy): number => row.passed + row.failed + row.blocked;
+
+/** `table` without its group of the fewest reviews. */
+const withoutLeast = ({ rows, leftOut }: ReviewTable): ReviewTable => {
+  const least = rows.reduce((low, row) => (reviewed(row) <= reviewed(low) ? row : low));
+  return { rows: rows.filter((row) => row !== least), leftOut: leftOut + 1 };
+};
+
+/**
+ * First reviews by how they ended, per role, model and effort: those that built
+ * the work and those that judged it. What no host said is `unknown`.
+ */
+const reviewsByModel = (reviews: readonly FirstReview[]): ReviewTable => {
+  const rows = new Map<string, ReviewedBy>();
+  for (const { outcome, builder, judge } of reviews)
+    for (const ran of [builder, judge]) {
+      const [role, model, effort] = [ran.role, ran.model, ran.effort].map(
+        (one) => one ?? "unknown",
+      );
+      const key = JSON.stringify([role, model, effort]);
+      const row = rows.get(key) ?? { role, model, effort, passed: 0, failed: 0, blocked: 0 };
+      row[outcome] += 1;
+      rows.set(key, row);
+    }
+  const rank = ({ role }: ReviewedBy) => (role === "implementer" ? 0 : role === "unknown" ? 2 : 1);
+  let table: ReviewTable = {
+    rows: [...rows.values()].toSorted(
+      (a, b) => rank(a) - rank(b) || a.role.localeCompare(b.role) || reviewed(b) - reviewed(a),
+    ),
+    leftOut: 0,
+  };
+  while (table.rows.length > TOP_REVIEWED) table = withoutLeast(table);
+  return table;
+};
+
+/** `stats` with as many groups of first reviews as `fits` lets through. */
+export const fitReviews = <T extends { firstReviews: ReviewTable }>(
+  stats: T,
+  fits: (stats: T) => boolean,
+): T => {
+  if (!stats.firstReviews.rows.length || fits(stats)) return stats;
+  return fitReviews({ ...stats, firstReviews: withoutLeast(stats.firstReviews) }, fits);
+};
+
 type RepoTotals = { repo: string; sessions: number; weighted: number; raw: number; prs: number };
 
 /**
@@ -256,6 +314,7 @@ const perMergedPr = (
   }
   const runs: CheckRun[] = [];
   const verdicts: VerdictStat[] = [];
+  const reviews: FirstReview[] = [];
   let repeatMs = 0;
   // Two clones of one repo may both record a merge: its commit counts once.
   const mergeShas = new Set<string>();
@@ -274,6 +333,7 @@ const perMergedPr = (
     repeatMs += repeatedMs(found.checks);
     runs.push(...found.checks);
     verdicts.push(...found.verdicts);
+    reviews.push(...found.firstReviews);
   }
   let siblingPrs = 0;
   for (const clone of siblingClones(repos.keys(), resolve))
@@ -313,6 +373,7 @@ const perMergedPr = (
       ...checkHours(runs, repeatMs),
     },
     verdicts: verdictsByTier(verdicts),
+    firstReviews: reviewsByModel(reviews),
   };
 };
 
@@ -352,7 +413,7 @@ export const computeStats = (
   const opencodeLeads = Math.max(indexedOpencodeLeads, recorded?.opencodeSessions ?? 0);
   const handoffs = claudeHandoffs + opencodeHandoffs;
   const handoffSessions = claudeLeads.length + opencodeLeads;
-  const { tokens, checks, verdicts } = perMergedPr(inWindow, window, (session) =>
+  const { tokens, checks, verdicts, firstReviews } = perMergedPr(inWindow, window, (session) =>
     session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
   );
   return {
@@ -385,6 +446,7 @@ export const computeStats = (
     tokens: { ...tokens, ...tokenSplit(inWindow) },
     checks,
     verdicts,
+    firstReviews,
   };
 };
 

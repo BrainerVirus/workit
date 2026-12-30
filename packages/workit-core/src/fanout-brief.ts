@@ -86,7 +86,7 @@ export type BriefOutcome = {
   tier: string;
   /** Issues the slice's PR links (the brief's ISSUE line). */
   issues: string[];
-  /** The model `models.roles` (or `fanout.tierModels`) names for the tier on the lead's host, else null. */
+  /** The model `models.roles` names for the tier on the lead's host, else null. */
   model: string | null;
   /** Its effort, when one is configured. */
   effort: string | null;

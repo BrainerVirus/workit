@@ -4,7 +4,8 @@
 // so the plugin's execute.before only fills a spawn that names no model: an
 // implementer's tier, a general or explore spawn's role, and a role agent's
 // usage-limit fallback (core/role-models.ts chooseSpawnModel). A model the
-// spawn names wins unless `models.enforce` is `strict`. A TIER word that names
+// spawn names wins. An effort is the model's variant: one that the model does
+// not have is left out with a note. A TIER word that names
 // no tier refuses the spawn. A continuation (input
 // `sessionID`) keeps its child's model. The lead learns what changed on its
 // next turn, through the session context hook. A subagent whose result or
@@ -89,10 +90,33 @@ export const refuseUnknownTier = (root: string, input: unknown): void => {
   throw new Error(refusal);
 };
 
+/** A model as `ctx.model.list` gives it. */
+type Listed = { id: string; providerID: string; variants?: ReadonlyArray<{ id: string }> };
+
+/**
+ * `model` without a variant that the host does not list for it, and the line
+ * that says so; null when it has the variant, names none or is not listed.
+ */
+const withoutVariant = (
+  model: string,
+  listed: readonly Listed[],
+): { model: string; line: string } | null => {
+  const [plain, variant] = model.split("#");
+  const found = listed.find(({ id, providerID }) => `${providerID}/${id}` === plain);
+  if (!variant || !found?.variants || found.variants.some(({ id }) => id === variant)) return null;
+  const has = found.variants.map(({ id }) => id).join(", ");
+  return {
+    model: plain,
+    line: `Workit: ${plain} has no effort "${variant}" on this host (${has ? `it has ${has}` : "it has none"}), so this spawn runs without it. Fix it in models.roles.`,
+  };
+};
+
+/** `listed`: the models of the host; without them a variant is passed as configured. */
 export const applySpawnModel = (
   root: string,
   event: { sessionID: string; input: unknown },
   notes: SpawnNotes,
+  listed: readonly Listed[] = [],
 ): void => {
   const input = event.input;
   if (!input || typeof input !== "object" || Array.isArray(input)) return;
@@ -122,14 +146,13 @@ export const applySpawnModel = (
     selector.role !== "implementer"
       ? resolveRoleModels(root, { role: selector.role }, "opencode")[0]?.model
       : undefined;
-  if (choice.model && choice.model === agentModel) return;
+  const plain = choice.model ? withoutVariant(choice.model, listed) : null;
+  if (choice.model && choice.model === agentModel && !plain) return;
   // In place: the host runs the tool with the object this hook received.
-  if (choice.model) fields.model = choice.model;
-  if (choice.note)
-    notes.set(event.sessionID, [
-      ...(notes.get(event.sessionID) ?? []),
-      { text: choice.note, once: true },
-    ]);
+  if (choice.model) fields.model = plain?.model ?? choice.model;
+  const note = plain?.line ?? choice.note;
+  if (note)
+    notes.set(event.sessionID, [...(notes.get(event.sessionID) ?? []), { text: note, once: true }]);
 };
 
 /** Deaths a lead was told of, by who reported them: its failed call or the child's own event. */

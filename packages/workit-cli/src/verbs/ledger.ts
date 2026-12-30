@@ -71,6 +71,7 @@ import { parseArgs } from "node:util";
 import { proofOf, withProof } from "@workit-dev/core/src/core/pr-proof";
 import { editPullRequest } from "@workit-dev/core/src/forge/pr-edit";
 import { failure, success } from "@workit-dev/core/src/forge/types";
+import { sessionRanOn } from "@workit-dev/core/src/core/ledger-model";
 import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
   VERDICT_KINDS,
@@ -258,7 +259,6 @@ const OPTIONS = {
   evidence: { type: "string", multiple: true },
   capture: { type: "string", multiple: true },
   tier: { type: "string" },
-  model: { type: "string" },
   escalate: { type: "boolean" },
   self: { type: "boolean" },
   set: { type: "string" },
@@ -1269,7 +1269,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         evidenceRefs: await evidenceRows(io, values.evidence),
         ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(verdictTier !== undefined ? { tier: verdictTier } : {}),
-        ...(values.model !== undefined ? { model: values.model } : {}),
+        ...sessionRanOn(io.env, actor, io.agentFrom),
         ...(values.escalate === true ? { escalate: true } : {}),
         ...(ci ? { headCi: ci.state } : {}),
         ...(covered.length

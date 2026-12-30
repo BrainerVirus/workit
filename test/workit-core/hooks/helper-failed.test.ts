@@ -2,7 +2,7 @@
 // for it, as 2.1.358 sent them, until the catch-up, and what takes it up.
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { forgetGitDirs } from "@/packages/workit-core/src/git/facts";
@@ -477,4 +477,29 @@ test("Given an error of a provider, Then the reason is its code or name and firs
   expect(rows).toContain("API Error: 401 Invalid key");
   expect(rows).not.toContain(key);
   expect(rows).not.toContain(said);
+});
+
+test("Given a subagent in a worktree, When it goes on, Then its row holds the role, tier, model and effort that the host's files name", () => {
+  const tree = worktree("fix/sail");
+  const id = agent("a1", "Fix the sail", `TIER: standard\nWORKTREE: ${tree}\nGo.`);
+  const dir = path.join(root, "session", "subagents");
+  writeFileSync(
+    path.join(dir, `agent-${id}.meta.json`),
+    JSON.stringify({ agentType: "workit:implementer", description: "Fix the sail" }),
+  );
+  appendFileSync(
+    path.join(dir, `agent-${id}.jsonl`),
+    `${JSON.stringify({ type: "assistant", effort: "medium", message: { model: "claude-sonnet-5-6", content: [] } })}\n`,
+  );
+  send(payload("subagent-start", { agent_id: id }));
+  const ledger = readLedger(root);
+  if (!ledger.ok) throw new Error(ledger.error);
+  expect(ledger.value.rows.find(({ type }) => type === "helper.started")).toMatchObject({
+    helper: "a1",
+    branch: "fix/sail",
+    role: "implementer",
+    tier: "standard",
+    model: "claude-sonnet-5-6",
+    effort: "medium",
+  });
 });
