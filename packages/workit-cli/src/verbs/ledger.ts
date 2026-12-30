@@ -1293,7 +1293,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
-  if (verdict.ok) refreshProof(io, verdict.value, judged?.value.pr ?? pr);
+  if (verdict.ok) refreshProof(io, verdict.value, pr);
   if (verdict.ok && commit?.ok && commit.note) io.stderr(`workit: ${commit.note}\n`);
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =

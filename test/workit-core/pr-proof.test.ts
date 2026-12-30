@@ -285,6 +285,17 @@ test("Given an open PR and a forge that fails, When a verdict is recorded, Then 
   expect(block(forge.body)).toContain(`Head ${head}: no check recorded · Review: failed (review)`);
 });
 
+test("Given a PR opened on another machine, When the verdict names it with --pr, Then its block is refreshed", async () => {
+  const { commit, cwd, forge, git, verdict } = setup();
+  const head = commit(CHECKS);
+  git("push", "-q", path.join(cwd, "..", "remote.git"), "HEAD:refs/pull/12/head");
+  forge.body = body();
+  await verdict("failed", "reviewer-1", "--pr", "12");
+  expect(block(forge.body)).toBe(
+    `Head ${head}: no check recorded · Review: failed (review), not by the author`,
+  );
+});
+
 test("Given no PR the ledger knows, or a PR at another head, When a verdict is recorded, Then the forge is not called, or not written", async () => {
   const none = setup();
   none.commit(CHECKS);
