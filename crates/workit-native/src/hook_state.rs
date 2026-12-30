@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use wk_core::hook::prefilter::{STATE_STORES, is_js_whitespace, is_store_name};
+use wk_core::hook::shell_read::climbs;
 use wk_core::sha256;
 use wk_core::store_dir::{self, Platform};
 use wk_store::account_home::account_home;
@@ -403,10 +404,17 @@ pub fn stale_unannounced(
 /// last two path segments), matching `mentionsGuarded` in `workit-hook.mjs` and
 /// `namesGuarded` in `hooks/prefilter.ts`.
 pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
-    let needles: Vec<String> = [dirs.state.as_path(), dirs.state_canon.as_path()]
+    mentions_config_dirs(text, dirs) || mentions_dirs(text, [&dirs.state, &dirs.state_canon])
+}
+
+/// Whether `text` names a config directory, where grants are kept.
+pub fn mentions_config_dirs(text: &str, dirs: &HookDirs) -> bool {
+    mentions_dirs(text, dirs.configs.iter().chain(&dirs.configs_canon))
+}
+
+fn mentions_dirs<'a>(text: &str, dirs: impl IntoIterator<Item = &'a PathBuf>) -> bool {
+    let needles: Vec<String> = dirs
         .into_iter()
-        .chain(dirs.configs.iter().map(PathBuf::as_path))
-        .chain(dirs.configs_canon.iter().map(PathBuf::as_path))
         .flat_map(|dir| {
             let raw = dir.to_string_lossy();
             let stripped = raw
@@ -429,15 +437,6 @@ pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
     wk_core::hook::prefilter::guarded_forms(text)
         .iter()
         .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
-}
-
-/// A `..` after a named step: from a symlink it climbs to another place than the text says.
-fn climbs(file: &str) -> bool {
-    let mut rest = file;
-    while let Some(after) = rest.strip_prefix("../").or_else(|| rest.strip_prefix("./")) {
-        rest = after.trim_start_matches('/');
-    }
-    rest.contains("/../") || rest.ends_with("/..")
 }
 
 /// Whether editing `file` relative to `cwd` reaches a guarded path (`write-reach.ts` `fileReaches`).
@@ -585,7 +584,7 @@ fn in_state_store(rel: &Path) -> bool {
     })
 }
 
-fn within(parent: &Path, child: &Path) -> bool {
+pub(crate) fn within(parent: &Path, child: &Path) -> bool {
     child == parent || child.starts_with(parent)
 }
 
@@ -650,7 +649,7 @@ pub fn has_youtrack_config(dirs: &HookDirs) -> bool {
     false
 }
 
-fn resolve_lexical(path: &Path) -> PathBuf {
+pub(crate) fn resolve_lexical(path: &Path) -> PathBuf {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut out = PathBuf::new();
     for comp in abs.components() {
@@ -749,7 +748,7 @@ fn sanitize_name(value: &str, allow_dot: bool) -> String {
     }
 }
 
-fn read_json(file: &Path) -> Option<Value> {
+pub(crate) fn read_json(file: &Path) -> Option<Value> {
     let text = fs::read_to_string(file).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -1052,7 +1051,7 @@ pub fn subagent_session_id(session: &str, agent_id: &str) -> String {
     session_safe(&combined).chars().take(128).collect()
 }
 
-fn session_safe(value: &str) -> String {
+pub(crate) fn session_safe(value: &str) -> String {
     value
         .chars()
         .map(|c| {

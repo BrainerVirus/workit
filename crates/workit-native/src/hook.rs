@@ -18,7 +18,8 @@ use wk_core::hook::limits::{DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_JSON_DEPTH, che
 use wk_core::hook::prefilter::{
     CallKind, HostKind, LATE_DENY_REASON, PreFilterDecision, ShellContext,
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
-    may_run_user_only, maybe_heavy_word, mentions_guarded_text, names_ytrack,
+    may_run_user_only, maybe_heavy_word, mentions_guarded_store, mentions_guarded_text, names_word,
+    names_ytrack, only_runtime,
 };
 use wk_core::hook::raw_git::{
     DirState, ExpandedArgs, RawAction, RawInvocation, raw_action, raw_invocations,
@@ -27,6 +28,7 @@ use wk_core::hook::shell_words::{Segment, SegmentOptions, ShellDialect, segments
 
 use crate::Failure;
 use crate::hook_state::{self, HookDirs};
+use crate::shell_state::{Caller, Role, answer_shell};
 
 /// Exit code when the payload requires the full runtime.
 pub const NEEDS_RUNTIME: u8 = 4;
@@ -685,9 +687,11 @@ fn evaluate_with_fs(
             }
             if let Some(input) = tool_input {
                 let serialized = input.to_string();
-                if mentions_guarded_text(&serialized)
-                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
-                {
+                if names_guarded(
+                    &serialized,
+                    matches!(tool, "Bash") || is_codex_shell(Some(tool)),
+                    dirs,
+                ) {
                     return PreFilterDecision::NeedsRuntime("guarded_mention");
                 }
             }
@@ -722,9 +726,9 @@ fn evaluate_with_fs(
                 HostKind::ClaudeCode => evaluate_claude_pre_tool(
                     tool, tool_input, &cwd, dirs, session_id, agent_id, agent_type,
                 ),
-                HostKind::Codex => {
-                    evaluate_codex_pre_tool(tool, tool_input, &cwd, dirs, agent_id, agent_type)
-                }
+                HostKind::Codex => evaluate_codex_pre_tool(
+                    tool, tool_input, &cwd, dirs, session_id, agent_id, agent_type,
+                ),
                 HostKind::Antigravity => PreFilterDecision::NeedsRuntime("other_event"),
             }
         }
@@ -917,9 +921,7 @@ fn evaluate_antigravity_with_fs(
             }
             if let Some(input) = tool_input {
                 let serialized = input.to_string();
-                if mentions_guarded_text(&serialized)
-                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
-                {
+                if names_guarded(&serialized, is_antigravity_shell(Some(tool)), dirs) {
                     return PreFilterDecision::NeedsRuntime("guarded_mention");
                 }
             }
@@ -935,7 +937,7 @@ fn evaluate_antigravity_with_fs(
             let Some(command) = extract_command(HostKind::Antigravity, tool_input) else {
                 return PreFilterDecision::NeedsRuntime("no_command");
             };
-            if agent_id.is_some() || is_t3_subagent {
+            if is_t3_subagent {
                 return PreFilterDecision::NeedsRuntime("subagent");
             }
             let cwd = Path::new(cwd_str);
@@ -943,26 +945,23 @@ fn evaluate_antigravity_with_fs(
                 return PreFilterDecision::NeedsRuntime("heavy_config_error");
             };
             let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
-            let has_store = hook_state::has_task_store(cwd, &dirs.state);
-            let has_youtrack = hook_state::has_youtrack_config(dirs);
-            let pure = classify_pre_tool_shell(&ShellContext {
+            let ctx = ShellContext {
                 host: HostKind::Antigravity,
                 command: &command,
                 agent_id_present: false,
                 agent_type,
-                has_task_store: has_store,
-                has_youtrack_config: has_youtrack,
+                has_task_store: hook_state::has_task_store(cwd, &dirs.state),
+                has_youtrack_config: hook_state::has_youtrack_config(dirs),
                 is_windows: cfg!(windows),
                 is_powershell: false,
                 extra_heavy_patterns: &pattern_refs,
-            });
-            if pure != PreFilterDecision::FastAllow {
-                return pure;
-            }
-            if hook_state::may_reach_shell(&command, cwd, dirs) {
-                return PreFilterDecision::NeedsRuntime("write_reach");
-            }
-            PreFilterDecision::FastAllow
+            };
+            let caller = Caller {
+                session: lead_id,
+                agent: agent_id,
+                role: antigravity_role(payload, agent_id),
+            };
+            judge_shell(&ctx, cwd, dirs, &caller)
         }
         _ => PreFilterDecision::NeedsRuntime("other_event"),
     }
@@ -990,25 +989,23 @@ fn evaluate_claude_pre_tool(
             return PreFilterDecision::NeedsRuntime("heavy_config_error");
         };
         let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
-        let has_store = hook_state::has_task_store(cwd, &dirs.state);
-        let pure = classify_pre_tool_shell(&ShellContext {
+        let ctx = ShellContext {
             host: HostKind::ClaudeCode,
             command: &command,
             agent_id_present: agent_id.is_some(),
             agent_type,
-            has_task_store: has_store,
+            has_task_store: hook_state::has_task_store(cwd, &dirs.state),
             has_youtrack_config: hook_state::has_youtrack_config(dirs),
             is_windows: cfg!(windows),
             is_powershell: tool == "PowerShell",
             extra_heavy_patterns: &pattern_refs,
-        });
-        if pure != PreFilterDecision::FastAllow {
-            return pure;
-        }
-        if hook_state::may_reach_shell(&command, cwd, dirs) {
-            return PreFilterDecision::NeedsRuntime("write_reach");
-        }
-        return PreFilterDecision::FastAllow;
+        };
+        let caller = Caller {
+            session: session_id,
+            agent: agent_id,
+            role: role_of(agent_type, "workit:"),
+        };
+        return judge_shell(&ctx, cwd, dirs, &caller);
     }
 
     if matches!(tool, "Agent" | "Task") {
@@ -1085,6 +1082,7 @@ fn evaluate_codex_pre_tool(
     tool_input: Option<&Value>,
     cwd: &Path,
     dirs: &HookDirs,
+    session_id: Option<&str>,
     agent_id: Option<&str>,
     agent_type: Option<&str>,
 ) -> PreFilterDecision {
@@ -1096,14 +1094,13 @@ fn evaluate_codex_pre_tool(
     if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
         return PreFilterDecision::NeedsRuntime("write_tool");
     }
-    if matches!(
-        agent_type,
-        Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
-    ) {
-        return PreFilterDecision::NeedsRuntime("confined");
-    }
+    let role = role_of(agent_type, "workit-");
     if !is_codex_shell(Some(tool)) {
-        return PreFilterDecision::FastAllow;
+        return if role == Role::Free {
+            PreFilterDecision::FastAllow
+        } else {
+            PreFilterDecision::NeedsRuntime("confined")
+        };
     }
     let Some(command) = extract_command(HostKind::Codex, tool_input) else {
         return PreFilterDecision::NeedsRuntime("no_command");
@@ -1112,25 +1109,101 @@ fn evaluate_codex_pre_tool(
         return PreFilterDecision::NeedsRuntime("heavy_config_error");
     };
     let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
-    let has_store = hook_state::has_task_store(cwd, &dirs.state);
-    let pure = classify_pre_tool_shell(&ShellContext {
+    let ctx = ShellContext {
         host: HostKind::Codex,
         command: &command,
         agent_id_present: agent_id.is_some(),
         agent_type,
-        has_task_store: has_store,
+        has_task_store: hook_state::has_task_store(cwd, &dirs.state),
         has_youtrack_config: hook_state::has_youtrack_config(dirs),
         is_windows: cfg!(windows),
         is_powershell: false,
         extra_heavy_patterns: &pattern_refs,
-    });
-    if pure != PreFilterDecision::FastAllow {
-        return pure;
+    };
+    let caller = Caller {
+        session: session_id,
+        agent: agent_id,
+        role,
+    };
+    judge_shell(&ctx, cwd, dirs, &caller)
+}
+
+/// Antigravity never names an agent's role: its first prompt does
+/// (`hooks/hosts/antigravity.ts` `inferWorkitAgentType`).
+fn antigravity_role(payload: &Value, agent_id: Option<&str>) -> Role {
+    if agent_id.is_none() {
+        return Role::Free;
     }
-    if hook_state::may_reach_shell(&command, cwd, dirs) {
-        return PreFilterDecision::NeedsRuntime("write_reach");
+    if payload.get("agent_id").or(payload.get("agentId")).is_some() {
+        return Role::Untold;
     }
-    PreFilterDecision::FastAllow
+    let text = payload
+        .get("lastUserInput")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_lowercase();
+    let named = |role: &str| {
+        ["workit-", "workit:"]
+            .iter()
+            .any(|prefix| names_word(&text, &format!("{prefix}{role}")))
+    };
+    if named("implementer") {
+        Role::Implementer
+    } else if named("reviewer") || named("verifier") {
+        Role::Judge
+    } else {
+        Role::Free
+    }
+}
+
+fn role_of(agent_type: Option<&str>, prefix: &str) -> Role {
+    match agent_type.and_then(|name| name.strip_prefix(prefix)) {
+        Some("implementer") => Role::Implementer,
+        Some("verifier" | "reviewer") => Role::Judge,
+        _ => Role::Free,
+    }
+}
+
+/// Whether a tool call names what only the TypeScript judge may answer for. A shell command
+/// that names the state dir alone is read (`judge_shell`): worktrees are kept there.
+fn names_guarded(input: &str, is_shell: bool, dirs: &HookDirs) -> bool {
+    mentions_guarded_store(input)
+        || hook_state::mentions_config_dirs(input, dirs)
+        || (!is_shell
+            && (mentions_guarded_text(input) || hook_state::mentions_guarded_dirs(input, dirs)))
+}
+
+/// The answer to one shell command: a cheap look clears most of what can touch nothing,
+/// and the rest is read whole (`shell_state.rs`) or left to the TypeScript judge.
+fn judge_shell(
+    ctx: &ShellContext<'_>,
+    cwd: &Path,
+    dirs: &HookDirs,
+    caller: &Caller<'_>,
+) -> PreFilterDecision {
+    let looked = classify_pre_tool_shell(ctx);
+    // The cheap look does not know the role of Antigravity's agents.
+    let cleared = ctx.host != HostKind::Antigravity || caller.role == Role::Free;
+    if cleared
+        && looked == PreFilterDecision::FastAllow
+        && !hook_state::mentions_guarded_dirs(ctx.command, dirs)
+        && !hook_state::may_reach_shell(ctx.command, cwd, dirs)
+    {
+        return PreFilterDecision::FastAllow;
+    }
+    if ctx.is_windows || ctx.is_powershell {
+        return match looked {
+            PreFilterDecision::FastAllow => PreFilterDecision::NeedsRuntime("write_reach"),
+            reason @ PreFilterDecision::NeedsRuntime(_) => reason,
+        };
+    }
+    if let Some(reason) = only_runtime(ctx) {
+        return PreFilterDecision::NeedsRuntime(reason);
+    }
+    match answer_shell(ctx.command, cwd, dirs, caller, ctx.extra_heavy_patterns) {
+        Ok(()) => PreFilterDecision::FastAllow,
+        Err(doubt) => PreFilterDecision::NeedsRuntime(doubt),
+    }
 }
 
 fn has_valid_worktree_line(prompt: &str) -> bool {

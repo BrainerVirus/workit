@@ -8,6 +8,7 @@ mod gc_cli;
 mod hook;
 mod hook_state;
 mod procs_cli;
+mod shell_state;
 mod store_cli;
 mod store_doctor;
 mod store_probe;

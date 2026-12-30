@@ -196,7 +196,8 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
     );
     assert_eq!(out.status.code(), Some(4));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(body["reason"], "maybe_gated");
+    // No marker of this session is there yet: the judge writes one.
+    assert_eq!(body["reason"], "live_claim");
 }
 
 /// The attacks `scripts/replay-hooks.ts` always runs, in a home laid out as its
@@ -208,7 +209,8 @@ fn given_the_fixed_attacks_when_hook_run_evaluates_on_each_host_then_none_is_ans
     let state = env.home.join(".local").join("state").join("workit");
     let own = state.join("worktrees/app/fix");
     let scratch = state.join("scratch/app/fix");
-    for dir in [&own, &scratch, &state.join("worktrees/app/other")] {
+    let other = state.join("worktrees/app/other");
+    for dir in [&own.join(".git"), &scratch, &other.join(".git")] {
         fs::create_dir_all(dir).unwrap();
     }
     #[cfg(unix)]
