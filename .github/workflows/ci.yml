@@ -687,9 +687,33 @@ jobs:
       - name: Build packages
         run: bun run build
 
+      # What decides the speed of the Windows tests: which git.exe they start (Git's
+      # launcher or the real one), real-time antivirus, and the temp dir's disk.
+      - name: Show git, antivirus and disks
+        if: matrix.shard == 1
+        continue-on-error: true
+        run: |
+          Write-Host "git: $((Get-Command git -All).Source -join ', ')"
+          Write-Host "git --exec-path: $(git --exec-path)"
+          Write-Host "RUNNER_TEMP: $env:RUNNER_TEMP, TEMP: $env:TEMP"
+          Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "disk $($_.DriveLetter): $($_.FileSystemType)" }
+          Write-Host "antivirus, real time: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+
+      # D: is the faster disk; the default is C:\Users\RUNNER~1\AppData\Local\Temp. The
+      # folder has the same short 8.3 name, which D: makes only when told to.
+      # short-temp-path.test.ts covers a real short name on another drive.
+      - name: Make the temp dir of the tests on drive D
+        run: |
+          fsutil 8dot3name set D: 0
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\runneradmin" | Out-Null
+          fsutil 8dot3name set D: 1
+          if (-not (Test-Path "$env:RUNNER_TEMP\RUNNER~1")) { throw "runneradmin got no short name RUNNER~1" }
+
       - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/16)
         env:
           SHARD: ${{ matrix.shard }}
+          TEMP: ${{ runner.temp }}\RUNNER~1
+          TMP: ${{ runner.temp }}\RUNNER~1
         run: bun scripts/test.ts ci windows "$env:SHARD/16"
 
       - name: Upload measured timings
@@ -738,9 +762,29 @@ jobs:
       - name: Build packages
         run: bun run build
 
+      # As in the shards.
+      - name: Show git, antivirus and disks
+        continue-on-error: true
+        run: |
+          Write-Host "git: $((Get-Command git -All).Source -join ', ')"
+          Write-Host "git --exec-path: $(git --exec-path)"
+          Write-Host "RUNNER_TEMP: $env:RUNNER_TEMP, TEMP: $env:TEMP"
+          Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "disk $($_.DriveLetter): $($_.FileSystemType)" }
+          Write-Host "antivirus, real time: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+
+      # As in the shards.
+      - name: Make the temp dir of the tests on drive D
+        run: |
+          fsutil 8dot3name set D: 0
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\runneradmin" | Out-Null
+          fsutil 8dot3name set D: 1
+          if (-not (Test-Path "$env:RUNNER_TEMP\RUNNER~1")) { throw "runneradmin got no short name RUNNER~1" }
+
       - name: Test workit-core and artifacts (affected)
         env:
           AFFECTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
+          TEMP: ${{ runner.temp }}\RUNNER~1
+          TMP: ${{ runner.temp }}\RUNNER~1
         run: bun scripts/test.ts ci-affected windows
 
   windows:
