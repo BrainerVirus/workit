@@ -75,7 +75,7 @@ workit check test --wait 45m         # waits its turn (default 30 min, then once
 ```
 
 The shell hook catches the raw form, after every other Workit gate (branch
-policy, raw git, the before-write and live-session gates) passed on it. Those
+policy, raw git, the before-write gate) passed on it. Those
 gates also judge what `workit check … -- <cmd>` runs, so wrapping a command
 never gets it past them.
 
@@ -100,10 +100,10 @@ next poll.
   refuses a call a hook changed, so there the hook denies it and names that
   exact command (`Retry as: workit check --heavy -- <cmd>`).
 - **A chain with heavy parts** (`git status && make test && touch x`, `cd web
-  && npm test`, a pipe into anything but one trailing filter) is denied on
-  every host. The reason names
-  each heavy part's lease command (`workit check --heavy -- make test`); run
-  the other parts as their own commands. The hook never wraps a chain in `bash
+  && npm test`, a pipe into anything but one trailing filter) runs as typed,
+  outside the lease, on every host. A note names
+  each heavy part's lease command (`workit check --heavy -- make test`) for
+  next time. A chain with a dev server is denied: it never returns. The hook never wraps a chain in `bash
   -c`.
 - **A host rule decides first.** If a host deny or ask rule names the heavy
   command, or the only allow that would cover the wrapper is one for `workit`,

@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { releaseBranch, resolveBranchPolicyFor, validateBranchNameFor } from "../core/branch";
+import { releaseBranch, resolveBranchPolicyFor } from "../core/branch";
 import { grantsMatter, rawGrantDenial, type GrantKind } from "../autonomy";
 import { releaseTagPrefixOf } from "../core/branch-policy";
 import {
@@ -42,10 +42,15 @@ import {
   workspaceReleaseTagPrefix,
 } from "../core/workspaces";
 import { appendHookObserved } from "../ledger";
+import { stateDir, userHome } from "../core/workit-paths.mjs";
+import { insideTempDir } from "../store/folder-store";
 import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths";
+import { deniedUnjudged } from "./deadline-class";
+import { mayRunUserOnly } from "./delivery-verbs";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
+import { unquoted } from "./ytrack-word";
 import {
   MAX_SCRIPT_DEPTH,
   ScriptDepthError,
@@ -55,7 +60,7 @@ import {
   type Wrapper,
 } from "./shell-wrappers";
 import { commitRow } from "../ledger-queries";
-import { askGit, callGit, unlessStopped } from "../git/run";
+import { askGit, unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
@@ -129,12 +134,13 @@ const isAbsolute = (value: string) =>
 const HERE =
   /^(?:\$PWD|\$\{PWD\}|\$\(\s*pwd\s*\)|`pwd`|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\))(?=$|[\\/])/;
 
+// Joined, not collapsed: a `..` after a link leads elsewhere for git (thrownAway).
 const joinDir = (base: Dir, raw: string): Dir => {
   const next = raw.replace(HERE, ".");
   if (base === undefined || /[$`*?]/.test(next) || next === "-") return undefined;
   const expanded =
-    next === "~" || next.startsWith("~/") ? path.join(os.homedir(), next.slice(1)) : next;
-  return base === null || isAbsolute(expanded) ? expanded : path.join(base, expanded);
+    next === "~" || next.startsWith("~/") ? `${userHome(process.env)}${next.slice(1)}` : next;
+  return base === null || isAbsolute(expanded) ? expanded : `${base}/${expanded}`;
 };
 
 /** The directory operand of `cd`/`Set-Location` (`-Path x`, `-LiteralPath x`). */
@@ -1698,6 +1704,41 @@ const isWorkitWorkspace = (repo: Repo): boolean => {
   }
 };
 
+/** Names another repository or configuration than the one git stands in, or sets a variable by a name it hides. */
+const ELSEWHERE =
+  /\bGIT_(?!AUTHOR_|COMMITTER_|EDITOR\b)|--(?:git-dir|work-tree)\b|\bcore\.worktree\b|\b(?:export|declare|typeset|env)\b[^=;&|\n]*(?:[$`]|\{\w+,)/i;
+
+/**
+ * Whether git acts on a repository that is thrown away (#1514): it is under the temp
+ * dir or Workit's state dir, its git dir too (a worktree of a real one keeps its commits
+ * there). Only where the command is plainly about it: nothing in it points git elsewhere,
+ * and the path leads there as spelled and past its links. A temp dir that holds the home itself does not count.
+ */
+const thrownAway = (cwd: string, command: string, { dir }: RawInvocation): boolean => {
+  if (ELSEWHERE.test(unquoted(command))) return false;
+  const home = userHome(process.env);
+  const bases = [os.tmpdir(), "/tmp", "/var/tmp", stateDir(process.env)].filter(
+    (base) => base !== home && !insideTempDir(home, base),
+  );
+  const named = dir && isAbsolute(dir) ? dir : `${cwd}/${dir ?? "."}`;
+  try {
+    // Up from a link's folder is up from where the link leads.
+    const led = named
+      .split(/[\\/]/)
+      .reduce((at, part) =>
+        part === ".." ? path.dirname(fs.realpathSync.native(at)) : `${at}/${part}`,
+      );
+    return [path.resolve(named), fs.realpathSync.native(led)].every((place) => {
+      const repo = repoAt(place);
+      if (!repo) return false;
+      const own = [path.dirname(repo.location.dir), repo.location.top ?? place];
+      return bases.some((base) => own.every((part) => insideTempDir(part, base)));
+    });
+  } catch {
+    return false;
+  }
+};
+
 /** Protected by the branch policy, or the workspace's default target. */
 export const guardedBranch = (dir: string, branch: string): boolean => {
   try {
@@ -2068,20 +2109,15 @@ const flagWord = (flag: string, value: string, advice: Advice): string[] => {
 };
 
 /**
- * How a raw PR/MR write's flags map onto the workit verb: a boolean flag to
- * its workit words, a value flag to its workit flag (`split`: a gh/glab
- * comma list, one workit flag per item). A flag missing here has no workit
- * equivalent, so the raw call has no faithful retry.
+ * How a raw merge's flags map onto `workit pr merge`: a boolean flag to its
+ * workit words, a value flag to its workit flag. A flag missing here has no
+ * workit equivalent, so the raw call has no faithful retry.
  */
-type PrFlags = {
-  verb: "ready" | "merge" | "edit";
-  booleans: Record<string, string[]>;
-  values: Record<string, { flag: string; split?: true }>;
-};
-const PR_FLAGS: Record<string, PrFlags> = {
-  "gh ready": { verb: "ready", booleans: { "--undo": ["--undo"] }, values: {} },
-  "gh merge": {
-    verb: "merge",
+const MERGE_FLAGS: Record<
+  "gh" | "glab",
+  { booleans: Record<string, string[]>; values: Record<string, string> }
+> = {
+  gh: {
     booleans: {
       "--squash": ["--squash"],
       "-s": ["--squash"],
@@ -2093,31 +2129,15 @@ const PR_FLAGS: Record<string, PrFlags> = {
       "-d": ["--delete-branch"],
     },
     values: {
-      "--subject": { flag: "--subject" },
-      "-t": { flag: "--subject" },
-      "--body": { flag: "--body" },
-      "-b": { flag: "--body" },
-      "--body-file": { flag: "--body-file" },
-      "-F": { flag: "--body-file" },
+      "--subject": "--subject",
+      "-t": "--subject",
+      "--body": "--body",
+      "-b": "--body",
+      "--body-file": "--body-file",
+      "-F": "--body-file",
     },
   },
-  "gh edit": {
-    verb: "edit",
-    booleans: {},
-    values: {
-      "--title": { flag: "--title" },
-      "-t": { flag: "--title" },
-      "--body-file": { flag: "--body-file" },
-      "-F": { flag: "--body-file" },
-      "--add-label": { flag: "--add-label", split: true },
-      "--remove-label": { flag: "--remove-label", split: true },
-      "--add-reviewer": { flag: "--add-reviewer", split: true },
-      "--base": { flag: "--base" },
-      "-B": { flag: "--base" },
-    },
-  },
-  "glab merge": {
-    verb: "merge",
+  glab: {
     booleans: {
       "--squash": ["--squash"],
       "-s": ["--squash"],
@@ -2130,44 +2150,28 @@ const PR_FLAGS: Record<string, PrFlags> = {
     },
     values: {},
   },
-  "glab update": {
-    verb: "edit",
-    booleans: { "--ready": [], "-r": [], "--draft": ["--undo"], "--yes": [], "-y": [] },
-    values: {
-      "--title": { flag: "--title" },
-      "-t": { flag: "--title" },
-      "--label": { flag: "--add-label", split: true },
-      "-l": { flag: "--add-label", split: true },
-      "--unlabel": { flag: "--remove-label", split: true },
-      "-u": { flag: "--remove-label", split: true },
-      "--target-branch": { flag: "--base" },
-    },
-  },
 };
 
-type PrWrite = { raw: string; call: string };
-
 /**
- * The `workit pr ready|merge|edit` call that does what a raw `gh pr
- * ready|merge|edit` or `glab mr merge|update` does (#1014), or null when
- * none does it faithfully: a flag workit lacks, a PR named by another
- * branch, or another repository than the checkout's (`-R`, GH_REPO, a PR
- * URL), which `workit pr` cannot reach from here.
+ * The `workit pr merge` call that does what a raw `gh pr merge` or `glab mr
+ * merge` does (#1014), or null when none does it faithfully: a flag workit
+ * lacks, a PR named by another branch, or another repository than the
+ * checkout's (`-R`, GH_REPO, a PR URL), which `workit pr` cannot reach from here.
  */
-const prRetry = (
+const mergeRetry = (
   cwd: string,
   repo: Repo,
   invocation: RawInvocation,
   cache: ConfigCache,
   advice: Advice,
-): PrWrite | null => {
+): string | null => {
   const forge = invocation.tool;
   if (forge === "git") return null;
   const values = VALUE_OPTIONS[forge];
   const args = invocation.args;
   let verb: string | undefined;
   let at = 1;
-  // The verb stands after any options (`gh pr -R o/r ready 1`), as rawAction reads it.
+  // The verb stands after any options (`gh pr -R o/r merge 1`), as rawAction reads it.
   for (; at < args.length; at++) {
     if (!args[at].startsWith("-")) {
       verb = args[at];
@@ -2175,12 +2179,11 @@ const prRetry = (
     }
     if (values.has(args[at])) at++;
   }
-  const table = PR_FLAGS[`${forge} ${verb}`];
-  if (!table) return null;
+  if (verb !== "merge") return null;
+  const table = MERGE_FLAGS[forge];
   const words: string[] = [];
   const repos: string[] = [];
   let selector: string | undefined;
-  let ready = false;
   const rest = [...args.slice(1, at), ...args.slice(at + 1)];
   for (let index = 0; index < rest.length; index++) {
     const arg = rest[index];
@@ -2192,27 +2195,14 @@ const prRetry = (
       if (named === undefined) return null;
       repos.push(named);
     } else if (/^-R./.test(arg)) repos.push(arg.slice(2).replace(/^=/, ""));
-    else if (eq < 0 && Object.hasOwn(table.booleans, arg)) {
-      if (forge === "glab" && (arg === "--ready" || arg === "-r" || arg === "--draft")) {
-        // Both `--ready` and `--draft`: which wins is glab's call, not one workit call.
-        if (ready && words.includes("--undo") !== (arg === "--draft")) return null;
-        ready = true;
-      }
-      words.push(...table.booleans[arg]);
-    } else if (Object.hasOwn(table.values, name)) {
+    else if (eq < 0 && Object.hasOwn(table.booleans, arg)) words.push(...table.booleans[arg]);
+    else if (Object.hasOwn(table.values, name)) {
       const given = value();
       if (given === undefined) return null;
-      const { flag, split } = table.values[name];
-      // A list the shell expands (`"$L"`) splits only after it runs.
-      if (split && given.includes(",") && /[$`]/.test(given)) return null;
-      for (const item of split ? given.split(",").filter(Boolean) : [given])
-        words.push(...flagWord(flag, item, advice));
+      words.push(...flagWord(table.values[name], given, advice));
     } else if (arg.startsWith("-") || selector !== undefined) return null;
     else selector = arg;
   }
-  // glab `mr update --ready|--draft` is `workit pr ready`, and only alone.
-  const workitVerb = ready ? "ready" : table.verb;
-  if (ready && words.some((word) => word !== "--undo")) return null;
   const pr: string[] = [];
   if (selector !== undefined) {
     const url =
@@ -2240,27 +2230,12 @@ const prRetry = (
       return null;
   }
   const dir = path.resolve(cwd, invocation.dir ?? ".");
-  const call = [
-    `workit pr ${workitVerb}`,
+  return [
+    "workit pr merge",
     ...(dir === path.resolve(cwd) ? [] : ["--cwd", shellWord(dir)]),
     ...pr,
     ...words,
   ].join(" ");
-  return { raw: `${forge} ${forge === "gh" ? "pr" : "mr"} ${verb}`, call };
-};
-
-/**
- * Raw PR/MR writes with a faithful workit call: denied, each call named. A
- * command that is that one call (`retry`) gets it as `Retry as:`; a chain or
- * loop does more than the call, so it has none.
- */
-const prWriteRefusal = (writes: PrWrite[], retry: boolean): string => {
-  const raws = [...new Set(writes.map((write) => quote(write.raw)))].join(", ");
-  const calls = writes.map((write) => quote(write.call)).join(", ");
-  const why = `workit: raw ${raws} changes the PR past workit's checks (the pr grant, and that the PR is this session's own).`;
-  if (retry && writes.length === 1 && !PLACEHOLDER.test(calls))
-    return `${why} Run ${calls} instead.\nRetry as: ${writes[0].call}`;
-  return `${why} Run ${writes.length > 1 ? `each as its own call: ${calls}` : `${calls} as its own call`}, in place of the raw ${writes.length > 1 ? "ones" : "one"}; the rest of this command is yours to run apart.`;
 };
 
 /** A raw `gh api`/`glab api` ref write (#1027): denied like a raw push of that ref. */
@@ -2476,51 +2451,6 @@ const tagRefusal = (action: PushAction, facts: RefFacts, dir: string): string | 
   return `workit: raw ${quote(`git push${action.allTags ? " --tags" : ""}`)} of ${tags.length ? `tag ${tags.join(", ")}` : "tags"} bypasses the release grant. Push a release tag with ${quote(`workit git push --release ${named}`)} (${shapes.join(", ")} tags whose commit the production branch already has; a tag never moves), under the ${quote("release")} grant (if refused, its unblock is the command to ask the user to run).${create}${action.allTags ? ` ${EVERY_TAG}.` : ""}`;
 };
 
-/** The remote's branches (`ls-remote --heads`, bounded); null when it cannot be read. */
-const remoteHeads = (repo: Repo, remote: string): Set<string> | null => {
-  const listed = callGit(repo.dir, ["ls-remote", "--heads", remote], {
-    timeoutMs: 3_000,
-    mayStop: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-  });
-  // A server that does not answer is no sign of a git that hangs: the name is then not judged.
-  if (listed.stopped || !listed.ok) return null;
-  return new Set(
-    listed.stdout
-      .split("\n")
-      .map((line) => line.split("\t")[1] ?? "")
-      .filter((ref) => ref.startsWith("refs/heads/"))
-      .map((ref) => ref.slice(11)),
-  );
-};
-
-/**
- * A branch name that would be new on the remote and that the workspace policy
- * does not allow, with the closest allowed name. An existing remote branch
- * (`dependabot/…`, a legacy name) is never judged: pushing it is not a new
- * name. `--all`/`--branches` expand to every local branch.
- */
-const offPolicyPush = (action: PushAction, repo: Repo, facts: RefFacts, remote: string) => {
-  const names = action.allBranches
-    ? [...facts.heads]
-    : action.targets.map((target) => target ?? repo.branch);
-  // Asked only when a tracking ref is missing, and listed once per push.
-  // Unreachable answers yes: fail open.
-  let listed: Set<string> | null | undefined;
-  const remoteHas = (branch: string) =>
-    (listed === undefined ? (listed = remoteHeads(repo, remote)) : listed)?.has(branch) ?? true;
-  for (const branch of names) {
-    // A name the shell computes is not judged (like `git switch -c $B`).
-    if (!branch || /[$`]/.test(branch)) continue;
-    if (action.deleted?.includes(branch) || isTag(facts, branch)) continue;
-    if (facts.remoteHeads.has(branch)) continue;
-    const check = validateBranchNameFor(repo.dir, branch);
-    if (check.ok || check.rule !== "allowed_pattern" || remoteHas(branch)) continue;
-    return `workit: raw ${quote("git push")} onto ${branch}: ${check.error}`;
-  }
-  return null;
-};
-
 const nudgeFor = (action: RawAction): string | null => {
   switch (action.kind) {
     case "commit": {
@@ -2534,9 +2464,12 @@ const nudgeFor = (action: RawAction): string | null => {
         : `workit: prefer ${quote("workit git push")}: it refuses protected branches and verifies the remote tip.`;
     case "pr-create":
       return `workit: prefer ${quote("workit pr create --fill")} (or --title/--body): it records the PR the merge gate checks.`;
+    case "forge":
+      return action.grant === "pr"
+        ? `workit: prefer ${quote("workit pr edit")} or ${quote("workit pr ready")} (${quote("--undo")} for a draft): they check that the PR is this session's own and that its text holds no secret.`
+        : null;
     // Read-only: raw is fine (the contract says so once).
     case "pr-read":
-    case "forge":
     case "merge":
     case "history":
     case "ref-write":
@@ -2546,8 +2479,8 @@ const nudgeFor = (action: RawAction): string | null => {
 
 /**
  * Why a raw push to workit's push remote is refused, or null: `--mirror`,
- * a protected branch or the default target, a tag, `--follow-tags`, or a new
- * off-policy name. `plain` is the same push without `--follow-tags`.
+ * a protected branch or the default target, a tag, or `--follow-tags`. `plain`
+ * is the same push without `--follow-tags`.
  */
 const pushRefusal = (
   action: PushAction,
@@ -2562,10 +2495,6 @@ const pushRefusal = (
   const facts = refFacts(repo, remote);
   const targets = pushedBranches(action, repo, config, facts, remote);
   const pushed = { ...action, targets };
-  // `--all` names the new off-policy branch before the protected one it also pushes.
-  const offPolicy =
-    action.allBranches && !action.followTags ? offPolicyPush(pushed, repo, facts, remote) : null;
-  if (offPolicy) return offPolicy;
   for (const target of targets) {
     const guarded = guardedTarget(repo.dir, target ?? repo.branch ?? "");
     if (!guarded) continue;
@@ -2578,8 +2507,7 @@ const pushRefusal = (
   }
   return (
     tagRefusal(pushed, facts, repo.dir) ??
-    (action.followTags ? followTagsRefusal(repo.dir, plain()) : null) ??
-    (action.deletes ? null : offPolicyPush(pushed, repo, facts, remote))
+    (action.followTags ? followTagsRefusal(repo.dir, plain()) : null)
   );
 };
 
@@ -2696,6 +2624,14 @@ const unseenNudges = (input: HookInput, nudges: Map<string, string>, store: stri
       raw: [...now.raw, ...fresh.map((kind) => agent + kind)],
     }));
   return fresh.map((kind) => nudges.get(kind) as string);
+};
+
+/** `text` the first time a session (or subagent) hears it, else null; each time where Workit keeps no store. */
+export const firstTime = (input: HookInput, text: string): string | null => {
+  const store = repoAt(input.cwd)?.location.dir;
+  if (!store || !fs.existsSync(store)) return text;
+  const kind = createHash("sha256").update(text).digest("hex");
+  return unseenNudges(input, new Map([[kind, text]]), store)[0] ?? null;
 };
 
 /** The user's config.json names protected branches: they hold in every repository (#792). */
@@ -2823,7 +2759,7 @@ const historyRefusal = (verb: string, args: readonly string[], branch: string): 
  * Why a raw commit is refused, or null: onto a protected branch (workit
  * never commits there, as `workit git commit` reads it), by `git commit` or a
  * verb that commits (#1176), or a `cd <worktree> && … git commit` chain. Judged in a Workit workspace, and wherever the
- * user's config names protected branches. A command that switches branch or
+ * user's config names protected branches, never in a throwaway repository (#1514). A command that switches branch or
  * runs workit first commits elsewhere: its branch is not judged.
  */
 const commitRefusal = (
@@ -2833,7 +2769,7 @@ const commitRefusal = (
   { action, repo, invocation, workit }: Located,
 ): string | null => {
   if (action.kind !== "commit" && action.kind !== "history") return null;
-  if (!(workit || policyDeclared())) return null;
+  if (!(workit || policyDeclared()) || thrownAway(input.cwd, command, invocation)) return null;
   const switches =
     workitInvocations(command, dialect).length > 0 ||
     rawInvocations(command, dialect).some((raw) =>
@@ -2873,6 +2809,11 @@ const HOOKED = new Set([
   "pull",
   "rebase",
 ]);
+/**
+ * Of those, the ones that end in the repository they run in: a push reaches a remote, and a
+ * hooks path set by `git config` lasts into every later push.
+ */
+const LOCAL_ONLY = new Set(["commit", "merge", "cherry-pick", "revert", "am", "pull", "rebase"]);
 /** `--no-verify` skips a hook on these (`pull` hands it to its merge, `rebase` to pre-rebase). */
 const VERIFY_SKIPPERS = new Set(["commit", "push", "merge", "am", "pull", "rebase"]);
 /** `git config` options and verbs that read or remove: they never set `core.hooksPath`. */
@@ -2972,8 +2913,10 @@ const hooksBypass = (invocation: RawInvocation): string | null => {
  * The first git commit, merge, push, cherry-pick, revert, am, pull or rebase
  * in a Workit workspace that skips the repository's hooks (`-c
  * core.hooksPath=…` however spelled, `--no-verify`), or `git config` that
- * sets `core.hooksPath`, resolving aliases there; null otherwise. A cheap
- * refusal of a mistake, not a lock: git can always be reached another way.
+ * sets `core.hooksPath`, resolving aliases there; null otherwise. A throwaway
+ * repository excuses only what ends in it (`LOCAL_ONLY`): a push and a write of
+ * the hooks path are judged there too. A cheap refusal of a mistake, not a lock:
+ * git can always be reached another way.
  */
 const hooksBypassIn = (
   cwd: string,
@@ -2981,21 +2924,17 @@ const hooksBypassIn = (
   dialect: ShellDialect,
   cache: ConfigCache,
 ): string | null => {
-  const workspace = new Map<string, boolean>();
-  const inWorkspace = (dir: string) => {
-    if (!workspace.has(dir)) workspace.set(dir, inWorkitWorkspace(dir));
-    return workspace.get(dir) as boolean;
-  };
   for (const raw of rawInvocations(command, dialect)) {
     if (raw.tool !== "git" || raw.dir === undefined) continue;
-    const known = GIT_COMMANDS.has(raw.args[0] ?? "");
-    const found = known ? hooksBypass(raw) : null;
-    if (known && !found) continue;
-    if (!inWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
-    if (found) return found;
+    if (GIT_COMMANDS.has(raw.args[0] ?? "") && !hooksBypass(raw)) continue;
+    if (!inWorkitWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
     for (const invocation of expandGitAliases(cwd, raw, cache)) {
       const refused = invocation.dir === undefined ? null : hooksBypass(invocation);
-      if (refused) return refused;
+      if (
+        refused &&
+        !(LOCAL_ONLY.has(invocation.args[0] ?? "") && thrownAway(cwd, command, invocation))
+      )
+        return refused;
     }
   }
   return null;
@@ -3006,18 +2945,18 @@ const hooksBypassIn = (
  * Workit workspace, else a nudge (as context) for routine raw delivery
  * commands, else nothing. Each nudge kind is shown once per session, and a
  * command that runs a workit verb itself gets none (denies still apply).
- * `nudge: false` asks for the deny alone and spends no nudge. Throws only
+ * `nudge: false` asks for the deny alone and spends no nudge; `"advice"` leaves
+ * out what an agent's start text said (commit, push, PR create). Throws only
  * GitStopped, when git did not answer in time.
  */
 export function rawGitPre(
   input: HookInput,
   command: string,
-  options: { nudge?: boolean } = {},
+  options: { nudge?: boolean | "advice" } = {},
 ): HookDecision {
   try {
     const dialect = dialectOf(input);
     const nudges = new Map<string, string>();
-    const prWrites: PrWrite[] = [];
     const advice = adviceFor(command, dialect);
     let store: string | null = null;
     const cache: ConfigCache = new Map();
@@ -3037,19 +2976,15 @@ export function rawGitPre(
       if (!workit) continue;
       store ??= repo.location.dir;
       if (action.kind === "merge") {
-        const retry = prRetry(input.cwd, repo, invocation, cache, advice);
+        const retry = mergeRetry(input.cwd, repo, invocation, cache, advice);
         const named = !retry
           ? ""
-          : oneCall(command, dialect) && !PLACEHOLDER.test(retry.call)
-            ? `\nRetry as: ${retry.call}`
-            : ` Run ${quote(retry.call)} as its own call, in place of the raw one; the rest of this command is yours to run apart.`;
+          : oneCall(command, dialect) && !PLACEHOLDER.test(retry)
+            ? `\nRetry as: ${retry}`
+            : ` Run ${quote(retry)} as its own call, in place of the raw one; the rest of this command is yours to run apart.`;
         return deny(`${refusal(action, null)}${named}`);
       }
       if (action.kind === "ref-write") return deny(refWriteRefusal(action));
-      if (action.kind === "forge" && action.grant === "pr") {
-        const retry = prRetry(input.cwd, repo, invocation, cache, advice);
-        if (retry) prWrites.push(retry);
-      }
       if (action.kind === "push") {
         const refused = pushRefusal(action, repo, gitConfig(repo.dir, invocation, cache), () =>
           withoutFollowTags(invocation, repo, advice),
@@ -3059,17 +2994,20 @@ export function rawGitPre(
       const nudge = nudgeFor(action);
       if (nudge && !nudges.has(nudgeKind(action))) nudges.set(nudgeKind(action), nudge);
     }
-    if (prWrites.length) return deny(prWriteRefusal(prWrites, oneCall(command, dialect)));
-    // Enforce the shell-nesting cap across every host even when no git/forge word appears.
+    // Past the shell-nesting cap nothing above was found: `unreadable` answers.
     commandLines(command, dialect);
     if (options.nudge === false || !store || nudges.size === 0) return NONE;
     if (workitInvocations(command, dialect).length > 0) return NONE;
+    if (options.nudge === "advice")
+      for (const kind of nudges.keys()) if (kind !== "forge") nudges.delete(kind);
     const shown = unseenNudges(input, nudges, store);
     return shown.length ? { kind: "context", text: shown.join("\n") } : NONE;
   } catch (error) {
     // Nothing was found because nobody could look: git-stopped.ts decides.
     unlessStopped(error);
-    return error instanceof ShellAnalysisError ? analysisDenial(error) : NONE;
+    return error instanceof ShellAnalysisError
+      ? unreadable(error, command, input.session.agentType)
+      : NONE;
   }
 }
 
@@ -3296,10 +3234,6 @@ const deny = (reason: string): HookDecision => ({
   unblock: null,
 });
 
-/**
- * A command the shell hook could not analyze is refused, not waved through:
- * an agent-written command that defeats the parser could hide anything.
- */
 const SPLIT_IT =
   "Split it into simpler commands (no deeply nested substitutions or huge brace lists) and run them one at a time.";
 
@@ -3309,6 +3243,26 @@ export const analysisDenial = (error: ShellAnalysisError): HookDecision => ({
   reason: `workit: the shell hook could not analyze this command (${error.message}), so it does not run. ${SPLIT_IT}`,
   unblock: SPLIT_IT,
 });
+
+/** A commit, a merge, a push, a release or a skipped hook, by its words: where they stand is not known. */
+const DELIVERS =
+  /\b(?:commit|cherry-pick|revert|am|merge|push|send-pack|release|hookspath)\b|--no-veri/i;
+
+/**
+ * The answer to a command the shell hook could not analyze: refused only when its
+ * words name what no other gate holds (deadline-class.ts), as past the hard limit,
+ * what the git guards refuse, or a call only the user runs.
+ */
+export const unreadable = (
+  error: ShellAnalysisError,
+  command: string,
+  agentType: string | null,
+): HookDecision =>
+  deniedUnjudged("shell", command, agentType) ||
+  mayRunUserOnly(command) ||
+  (mentionsRawTool(unquoted(command)) && DELIVERS.test(unquoted(command)))
+    ? analysisDenial(error)
+    : NONE;
 
 // ---------------------------------------------------------------------------
 // recording raw commits (B2)

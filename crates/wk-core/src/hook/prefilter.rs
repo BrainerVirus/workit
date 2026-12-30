@@ -282,7 +282,7 @@ pub struct ShellContext<'a> {
 
 #[must_use]
 pub fn names_ytrack(text: &str) -> bool {
-    let bare = strip_quotes_and_backslashes(text);
+    let bare = unquoted(text);
     has_ytrack_word(&bare) || has_ytrack_word(&bare.replace('`', ""))
 }
 
@@ -427,8 +427,20 @@ pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecis
     PreFilterDecision::FastAllow
 }
 
+/// A command word counts as written and as the shell reads it, unquoted.
 #[must_use]
 pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
+    let bare = unquoted(ctx.command);
+    match classify_as_written(ctx) {
+        PreFilterDecision::FastAllow if bare != ctx.command => classify_as_written(&ShellContext {
+            command: &bare,
+            ..*ctx
+        }),
+        decision => decision,
+    }
+}
+
+fn classify_as_written(ctx: &ShellContext<'_>) -> PreFilterDecision {
     let cmd = ctx.command;
     if cmd.trim().is_empty() {
         return PreFilterDecision::NeedsRuntime("empty_command");
@@ -504,6 +516,9 @@ pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
     if maybe_gated(cmd) && (ctx.is_windows || ctx.is_powershell || ctx.has_task_store) {
         return PreFilterDecision::NeedsRuntime("maybe_gated");
     }
+    if moves_and_writes(cmd) {
+        return PreFilterDecision::NeedsRuntime("moves_and_writes");
+    }
     PreFilterDecision::FastAllow
 }
 
@@ -536,6 +551,11 @@ fn strip_quotes_and_backslashes(text: &str) -> String {
     text.chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect()
+}
+
+/// `hooks/ytrack-word.ts` `unquoted`: a command word as the shell reads it.
+fn unquoted(text: &str) -> String {
+    strip_quotes_and_backslashes(&strip_backslash_newlines(text))
 }
 
 fn is_ascii_word_byte(byte: Option<&u8>) -> bool {
@@ -949,24 +969,53 @@ fn mentions_registry(text: &str) -> bool {
             return true;
         }
     }
-    for token in ["issued", "approvals", "verdicts", "agent-stamps"] {
-        for (i, _) in lower.match_indices(token) {
-            let left_ok = i == 0 || is_registry_left(lower.get(..i));
-            if !left_ok {
-                continue;
-            }
-            if token == "issued" || is_registry_end(lower.get(i + token.len()..)) {
-                return true;
-            }
-        }
-    }
-    false
+    let ends = |c: char| is_js_whitespace(c) || r#"\/"'=<>;&|()"#.contains(c);
+    lower
+        .split(ends)
+        .any(|name| STATE_STORES.iter().any(|store| is_store_name(store, name)))
 }
 
-fn is_registry_left(before: Option<&str>) -> bool {
-    before
-        .and_then(|s| s.chars().next_back())
-        .is_some_and(|c| is_js_whitespace(c) || matches!(c, '/' | '\\' | '"' | '\'' | '='))
+/// What only Workit writes in its state dir: a copy of `STATE_STORES` in
+/// `hooks/write-reach.ts` (`hook-prefilter-fixture.test.ts` compares them).
+pub const STATE_STORES: &[&str] = &[
+    "issued*",
+    "approvals",
+    "verdicts",
+    "agent-stamps",
+    "agent-handoffs",
+    "hook-denials",
+    "hook-denials.spool",
+    "hook-denials.spool.#",
+    "hook-denials.spool.#.#",
+    "workit.db",
+    "workit.db-wal",
+    "workit.db-shm",
+    "threads.db",
+    "threads.db-wal",
+    "threads.db-shm",
+    "index.db",
+    "index.db-wal",
+    "index.db-shm",
+    "folders/*/ledger",
+    "folders/*/store.db",
+    "folders/*/store.db-wal",
+    "folders/*/store.db-shm",
+    "folders/*/store.db-journal",
+];
+
+/// One step of a `STATE_STORES` path: `*` ends a name with anything, `#` is a number.
+#[must_use]
+pub fn is_store_name(want: &str, name: &str) -> bool {
+    if let Some(start) = want.strip_suffix('*') {
+        return name.starts_with(start);
+    }
+    let mut parts = name.split('.');
+    want.split('.').all(|want| {
+        parts.next().is_some_and(|part| {
+            part == want
+                || (want == "#" && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        })
+    }) && parts.next().is_none()
 }
 
 fn is_registry_end(after: Option<&str>) -> bool {
@@ -1105,6 +1154,14 @@ fn has_python_token(lower: &str) -> bool {
     false
 }
 
+/// A write after a move to another directory: its relative path may be a
+/// guarded one (`hooks/prefilter.ts` `movesAndWrites`).
+fn moves_and_writes(command: &str) -> bool {
+    let bare = unquoted(command);
+    let moves = ["cd", "chdir", "pushd", "--cwd"];
+    moves.iter().any(|word| has_ascii_word(&bare, word, false)) && maybe_gated(&bare)
+}
+
 fn maybe_gated(command: &str) -> bool {
     maybe_gated_raw(&strip_fd_only_redirects(command))
 }
@@ -1135,7 +1192,9 @@ fn is_implementer_gated(command: &str) -> bool {
 
 #[must_use]
 pub fn is_workit_call(command: &str) -> bool {
-    find_workit_calls(command).next().is_some()
+    [command, &unquoted(command)]
+        .into_iter()
+        .any(|form| find_workit_calls(form).next().is_some())
 }
 
 fn match_word_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
@@ -1485,6 +1544,14 @@ mod tests {
         assert_eq!(
             run("workit approve; echo ok"),
             PreFilterDecision::NeedsRuntime("workit_approve")
+        );
+        assert_eq!(
+            run("work''it pr merge 4 --unverified"),
+            PreFilterDecision::NeedsRuntime("workit_delivery")
+        );
+        assert_eq!(
+            run("wor\\\nkit --cwd /tmp/repo check lint"),
+            PreFilterDecision::NeedsRuntime("workit_reorder")
         );
         assert_eq!(
             classify_post_tool_shell(HostKind::ClaudeCode, "workit approve; echo ok"),

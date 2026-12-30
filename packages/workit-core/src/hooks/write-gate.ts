@@ -1,5 +1,5 @@
 // The write gates: the registry guard (issued-session state, approvals, grants
-// and Workit ledgers) and the live-session guard (#274).
+// and Workit ledgers) and the live-session note (#274, #1514).
 import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import {
   type LiveConflict,
   type LiveDeps,
   type LiveOwner,
+  tellOnce,
 } from "../core/live-session";
 import { grantsDir } from "../autonomy";
 import { resolveConfigDir } from "../core/config";
@@ -17,16 +18,14 @@ import { resolveStateDir } from "../core/logger";
 import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
 import { workitDir } from "../core/workit-paths.mjs";
 import { workspaceLiveSessionGuard } from "../core/workspaces";
-import { appendHookObserved } from "../ledger";
 import type { HookDecision } from "./protocol";
 import {
-  inWorkitWorkspace,
   gitRuns,
   workitCheckTail,
   skipWorkitGlobals,
   workitInvocations,
   type RawInvocation,
-  analysisDenial,
+  unreadable,
 } from "./raw-git";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
@@ -35,51 +34,53 @@ import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
-/**
- * Where the symlink `file` points: a relative target against the real path of
- * its directory, as the OS reads it (`ld/rl` inside a linked dir); null for no symlink.
- */
-const linkTarget = (file: string): string | null => {
-  try {
-    const to = readlinkSync(file);
-    let from = path.dirname(file);
+/** The real path of absolute, normalized `file`'s nearest existing ancestor, plus the rest. */
+const realOf = (file: string): string => {
+  let rest = "";
+  for (let dir = file; ; dir = path.dirname(dir)) {
     try {
-      from = realpathSync.native(from);
+      return path.join(realpathSync.native(dir), rest);
     } catch {
-      // A directory not made yet: as spelled.
+      if (path.dirname(dir) === dir) return file;
+      rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
     }
-    return path.resolve(from, to);
-  } catch {
-    return null;
   }
 };
 
 /**
- * The real path of `file`: the nearest existing ancestor resolved through
- * symlinks (macOS /var → /private/var), then the not-yet-existing rest. With
- * `dangling`, a symlink whose target does not exist yet is followed too: a
- * write through it creates that target (#837). As spelled past 40 links.
+ * Where a write to `file` lands: walked one component at a time as the OS
+ * does, following each symlink (a dangling one too) before a later `..`
+ * applies, so `link/../y` is judged beside the link's target. Parts that do
+ * not exist yet are kept as spelled.
  */
-const canonical = (file: string, dangling = true): string => {
-  let dir = path.resolve(file);
-  let rest = "";
-  for (let hops = 0; ;) {
-    try {
-      // Native resolution also expands Windows 8.3 short names (RUNNER~1).
-      return path.join(realpathSync.native(dir), rest);
-    } catch {
-      const link = dangling && hops <= 40 ? linkTarget(dir) : null;
-      if (link !== null) {
-        hops++;
-        dir = path.join(link, rest);
-        rest = "";
-      } else if (path.dirname(dir) === dir) return path.resolve(file);
-      else {
-        rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
-        dir = path.dirname(dir);
-      }
+export const canonical = (file: string, hops = { chain: 40, total: 1000 }): string => {
+  const start = path.isAbsolute(file) ? file : `${process.cwd()}${path.sep}${file}`;
+  const { root } = path.parse(start);
+  let at = root;
+  let missing = false;
+  for (const part of start.slice(root.length).split(/[\\/]+/)) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      at = path.dirname(at);
+      continue;
     }
+    const next = path.join(at, part);
+    let link: string | null = null;
+    if (!missing)
+      try {
+        link = readlinkSync(next);
+      } catch (error) {
+        missing = (error as NodeJS.ErrnoException).code !== "EINVAL";
+      }
+    // A chain of links is capped at 40 like the OS's; the total bounds cycles through real dirs.
+    if (link === null) {
+      at = next;
+      hops.chain = 40;
+    } else if (hops.chain-- > 0 && hops.total-- > 0)
+      at = canonical(path.isAbsolute(link) ? link : `${at}${path.sep}${link}`, hops);
+    else return path.resolve(file);
   }
+  return realOf(at);
 };
 
 const PREFIXES = new Set(["sudo", "command", "env", "nohup", "time", "exec", "xargs", "busybox"]);
@@ -355,6 +356,18 @@ const deeper = <T>(script: T | null, depth: number): T | null => {
   return script;
 };
 
+/** The files one simple command (`words` past its keywords) writes, and whether it edits ones it does not name. */
+const writtenIn = (segment: Segment, words: string[]): { known: string[]; unknown: boolean } => {
+  const edits = editsOf(words);
+  return {
+    known: [
+      ...segment.redirects.filter((item) => !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(item)),
+      ...(edits ?? []),
+    ],
+    unknown: edits === null,
+  };
+};
+
 /**
  * Whether a shell command recognizably edits files (redirects, `>& file`,
  * tee, sponge, touch, mkdir, cp/mv/rm, `sed -i`/`perl -i`, dd, and working-tree git: apply,
@@ -366,12 +379,24 @@ export const shellWrites = (
   command: string,
   depth = 0,
 ): { writes: boolean; targets: string[] | null } => {
-  const { known, unknown } = writesOf(command, depth, "posix", process.platform, false);
+  const found = segmentsOf(command).flatMap((segment) => {
+    const inner = deeper(wrappedScript(segment.words), depth);
+    const nested = inner === null ? null : shellWrites(inner, depth + 1);
+    return [
+      { known: nested?.targets ?? [], unknown: nested?.writes === true && !nested.targets },
+      writtenIn(segment, segment.words),
+    ];
+  });
+  const known = found.flatMap((item) => item.known);
+  const unknown = found.some((item) => item.unknown);
   return {
     writes: unknown || known.length > 0,
     targets: unknown || !known.length ? null : known,
   };
 };
+
+/** Git Bash's `/c/Users` for `c:/Users`. */
+const driveForm = (file: string): string => file.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:");
 
 /** Git Bash is given `C:\x\y` unquoted: `/` names the same file. */
 export const gitBashPaths = (
@@ -383,39 +408,54 @@ export const gitBashPaths = (
     ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
     : command;
 
+/** The most directories a command's moves are followed to; the latest are kept. */
+const MAX_DIRS = 64;
+
 /**
- * The files `command` names as written, and whether it also edits ones it does not name.
- * `registry`: the registry guard's reading; else the before-write gate's (shellWrites).
+ * The literal files `command` writes, each in every directory of `dirs` and in
+ * every one a `cd` or `pushd` before it names, whether or not that move runs:
+ * a registry is guarded wherever the command may stand.
  */
-export const writesOf = (
+export const literalWrites = (
   command: string,
-  depth: number,
   dialect: ShellDialect,
-  platform: NodeJS.Platform,
-  registry: boolean,
-): { known: string[]; unknown: boolean } => {
-  const text = registry ? gitBashPaths(command, dialect, platform) : command;
-  const known: string[] = [];
-  let unknown = false;
-  for (const segment of registry ? segmentsOf(text, dialect) : segmentsOf(command)) {
-    const words = registry ? commandWords(segment.words) : segment.words;
-    const inner = deeper(wrappedScript(words), depth);
-    if (inner !== null) {
-      const nested = writesOf(inner, depth + 1, "posix", platform, registry);
-      unknown ||= nested.unknown;
-      known.push(...nested.known);
+  dirs: string[],
+  platform: NodeJS.Platform = process.platform,
+  depth = 0,
+): string[] => {
+  const win = platform === "win32";
+  const p = win ? path.win32 : path.posix;
+  // On Windows a backslash parts a path or, as in `c\d`, quotes a letter: both count.
+  const readings = [...new Set([gitBashPaths(command, dialect, platform), command])];
+  const segments = readings.flatMap((text) => segmentsOf(text, dialect));
+  return segments.flatMap((segment) => {
+    const words = commandWords(segment.words);
+    const literal = (file: string, collapse = false): string[] => {
+      // `$HOME` as the command itself sees it.
+      const text = file.startsWith("$") && /\bHOME=/.test(command) ? file : homeExpanded(file);
+      if (/[$`]/.test(text)) return [];
+      if (p.isAbsolute(text)) return [win ? driveForm(text) : text];
+      return dirs.map((dir) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p)));
+    };
+    const [verb = "", ...args] = pastLead(words);
+    const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+    if (CD.has(name) || PUSHD.has(name)) {
+      const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
+      dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
+      dirs.splice(0, dirs.length - MAX_DIRS);
     }
-    known.push(
-      ...segment.redirects.filter((item) => !/^\/dev\/(?:null|stdout|stderr|tty)$/.test(item)),
-    );
-    const edits = editsOf(words);
-    unknown ||= edits === null;
-    known.push(...(edits ?? []));
-  }
-  return { known, unknown };
+    const inner = deeper(wrappedScript(words), depth);
+    const runs = (dir: string) => workitRunDir(dir, words, (to) => literal(to));
+    return [
+      ...(inner === null
+        ? []
+        : literalWrites(inner, "posix", dirs.flatMap(runs), platform, depth + 1)),
+      ...writtenIn(segment, words).known.flatMap((file) => literal(file)),
+    ];
+  });
 };
 
-// --- the live-session guard (#274) ------------------------------------------
+// --- the live-session note (#274) ------------------------------------------
 
 /** git subcommands that change a checkout's files, index or HEAD. */
 const MUTATING_GIT = new Set([
@@ -478,9 +518,6 @@ const recording = (make: () => string[]): string[] => {
 /** The placeholders (not files a command names) in a list `shellMutationTargets` or `liveTargets` returned. */
 export const placeholdersOf = (targets: readonly string[]): ReadonlySet<string> =>
   PLACEHOLDERS.get(targets) ?? new Set();
-
-/** A one-command override: `WORKIT_LIVE_SESSION=override <command>`. */
-const OVERRIDE = "WORKIT_LIVE_SESSION=override";
 
 /** Only asks for help or a dry run: changes nothing. */
 const inert = (args: readonly string[], sub: string): boolean =>
@@ -1129,15 +1166,6 @@ export const shellMutationTargets = (
   }
 };
 
-/** The command is one simple command led by `WORKIT_LIVE_SESSION=override`. */
-const overridden = (command: string, dialect: ShellDialect): boolean => {
-  const segments = segmentsOf(command, dialect);
-  if (segments.length !== 1 || segments[0].group || segments[0].subs?.length) return false;
-  const words = segments[0].words;
-  const lead = words.findIndex((word) => !/^\w+=/.test(word));
-  return lead > 0 && words.slice(0, lead).includes(OVERRIDE);
-};
-
 const HOST_LABELS: Readonly<Record<string, string>> = {
   claude_code: "Claude Code",
   opencode: "OpenCode",
@@ -1152,14 +1180,8 @@ const ageText = (ms: number): string => {
   return seconds < 120 ? `${seconds}s` : `${Math.round(seconds / 60)} min`;
 };
 
-const liveDeny = ({ marker, checkout, ageMs, file }: LiveConflict): HookDecision => {
-  const unblock = `Work in your own worktree (\`git worktree add <path> -b <branch>\`, or \`workit fanout worktree create <slice>\`). Only if the user confirms that session is finished: release it with \`rm '${file}'\`, or prefix one command with ${OVERRIDE}.`;
-  return {
-    kind: "deny",
-    reason: `workit live-session guard: ${checkout} belongs to another live agent session, ${HOST_LABELS[marker.host] ?? marker.host} session ${marker.session}${marker.pid === null ? "" : ` (pid ${marker.pid})`}, last active ${ageText(ageMs)} ago. Do not edit a checkout another session is working in; read-only commands stay allowed. ${unblock}`,
-    unblock,
-  };
-};
+const liveText = ({ marker, checkout, ageMs }: LiveConflict): string =>
+  `workit: ${checkout} is also in use by another live agent session, ${HOST_LABELS[marker.host] ?? marker.host} session ${marker.session}${marker.pid === null ? "" : ` (pid ${marker.pid})`}, last active ${ageText(ageMs)} ago. Your changes there mix with its own: unless the user wants both in one checkout, work in your own worktree (\`git worktree add <path> -b <branch>\`, or \`workit fanout worktree create <slice>\`).`;
 
 /**
  * One target per directory, except paths inside `.git` or `.workit-scratch`
@@ -1180,23 +1202,38 @@ const guarded = (targets: readonly string[]): string[] => {
 };
 
 /**
- * Deny when a target's checkout belongs to another live session and its
- * workspace keeps `liveSessionGuard` on. Fails open.
+ * What a session that writes `targets` hears, once per checkout, when another
+ * live session works there and the workspace keeps `liveSessionGuard` on. The
+ * write runs (#1514): whose checkout it is, only the two sessions can tell.
  */
-const liveGate = (owner: LiveOwner, targets: readonly string[], deps?: LiveDeps): HookDecision => {
+export const liveNote = (
+  owner: LiveOwner,
+  targets: readonly string[],
+  deps?: LiveDeps,
+): string | null => {
   try {
-    for (const target of guarded(targets)) {
+    const notes = guarded(targets).flatMap((target) => {
       const conflict = liveConflict(target, owner, deps);
-      if (conflict && workspaceLiveSessionGuard(conflict.checkout)) return liveDeny(conflict);
-    }
+      return conflict && workspaceLiveSessionGuard(conflict.checkout) && tellOnce(conflict, owner)
+        ? liveText(conflict)
+        : [];
+    });
+    return notes.join("\n") || null;
   } catch {
-    // Fail open.
+    return null;
   }
-  return NONE;
 };
 
-const claimAll = (owner: LiveOwner, targets: readonly string[], deps?: LiveDeps): void => {
+/** The note for a session's writes, whose checkouts it then marks as its own where they are free. */
+const noteAndClaim = (
+  owner: LiveOwner,
+  targets: readonly string[],
+  deps?: LiveDeps,
+): HookDecision => {
+  // Antigravity shows the model nothing beside a tool call: its next turn has the note (handle.ts).
+  const text = owner.host.startsWith("antigravity") ? null : liveNote(owner, targets, deps);
   for (const target of guarded(targets)) claimLiveSession(target, owner, deps);
+  return text ? { kind: "context", text } : NONE;
 };
 
 /**
@@ -1204,12 +1241,12 @@ const claimAll = (owner: LiveOwner, targets: readonly string[], deps?: LiveDeps)
  * joined: after a symlink, `..` climbs from the link's target, so the judge
  * walks it on the real filesystem instead of collapsing it here.
  */
-const resolvedUnder = (dir: string, file: string): string =>
+const resolvedUnder = (dir: string, file: string, p: path.PlatformPath = path): string =>
   !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(file)
-    ? path.resolve(dir, file)
-    : path.isAbsolute(file)
+    ? p.resolve(dir, file)
+    : p.isAbsolute(file)
       ? file
-      : `${dir}${path.sep}${file}`;
+      : `${dir}${p.sep}${file}`;
 
 /** The absolute paths an edit touches: its files, or cwd itself when unknown. */
 export const liveTargets = (cwd: string, paths: readonly string[] | null): string[] =>
@@ -1264,7 +1301,7 @@ const registryTarget = (
     const file = homeExpanded(target);
     const registry =
       underRegistry(state, cwd, file, process.platform, canonical) ??
-      (inRepoLedger(canonical(path.resolve(cwd, file))) ? "ledger" : null) ??
+      (inRepoLedger(canonical(resolvedUnder(cwd, file))) ? "ledger" : null) ??
       (configs.some((dir) => underConfig(dir, cwd, file, process.platform, canonical))
         ? "grants"
         : null);
@@ -1289,8 +1326,10 @@ const partsUnder = (
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix;
   const fold = (value: string) => (win || platform === "darwin" ? value.toLowerCase() : value);
-  const named = win ? target.replace(/^\/([a-zA-Z])(?=\/|$)/, "$1:") : target;
-  const relative = p.relative(fold(real(p.resolve(dir))), fold(real(p.resolve(cwd, named))));
+  const relative = p.relative(
+    fold(real(p.resolve(dir))),
+    fold(real(resolvedUnder(cwd, win ? driveForm(target) : target, p))),
+  );
   return relative.startsWith("..") || p.isAbsolute(relative) ? null : relative.split(p.sep);
 };
 
@@ -1371,9 +1410,9 @@ const registryDeny = ({ file, registry }: { file: string; registry: Registry }):
 };
 
 /**
- * Guard a working-tree edit against protected Workit registries and another
- * live session's checkout. With `owner` (the hook's session), an allowed edit
- * refreshes the owner's marker in each checkout it touches.
+ * Guard a working-tree edit against protected Workit registries. With `owner`
+ * (the hook's session), an edit in another live session's checkout runs with a
+ * note, and any other refreshes the owner's marker in each checkout it touches.
  */
 export function writeGate(
   cwd: string,
@@ -1384,20 +1423,13 @@ export function writeGate(
   const forged = paths?.length ? registryTarget(cwd, paths) : null;
   if (forged) return registryDeny(forged);
   if (!owner) return NONE;
-  const targets = liveTargets(cwd, paths);
-  const live = liveGate(owner, targets, deps);
-  if (live.kind !== "none") return live;
-  claimAll(owner, targets, deps);
-  return NONE;
+  return noteAndClaim(owner, liveTargets(cwd, paths), deps);
 }
 
 /**
  * The write gates on one shell command: the registry guard on the literal
- * paths it writes and the live-session guard on its writes and mutating git
- * commands in the directories they run in. A command that is only
- * `WORKIT_LIVE_SESSION=override <command>` skips the live-session guard and
- * leaves a ledger row. An allowed mutation refreshes the owner's marker. A
- * script nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
+ * paths it writes, and the live-session note and marker (writeGate) for its
+ * writes and mutating git commands in the directories they run in. A script nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
  */
 export function shellGate(
   cwd: string,
@@ -1409,7 +1441,7 @@ export function shellGate(
   try {
     return shellGates(cwd, command, owner, dialect, deps);
   } catch (error) {
-    if (error instanceof ScriptDepthError) return analysisDenial(error);
+    if (error instanceof ScriptDepthError) return unreadable(error, command, null);
     throw error;
   }
 }
@@ -1421,38 +1453,7 @@ function shellGates(
   dialect: ShellDialect,
   deps: LiveDeps | undefined,
 ): HookDecision {
-  const { known } = writesOf(command, 0, dialect, process.platform, true);
-  // `$HOME` as the command itself sees it.
-  const files = /\bHOME=/.test(command) ? known : known.map(homeExpanded);
-  const forged = registryTarget(
-    cwd,
-    files.filter((file) => !/[$`]/.test(file)),
-  );
+  const forged = registryTarget(cwd, literalWrites(command, dialect, [cwd]));
   if (forged) return registryDeny(forged);
-  let targets: string[] = [];
-  if (owner) targets = shellMutationTargets(cwd, command, dialect);
-  if (owner && targets.length) {
-    const live = liveGate(owner, targets, deps);
-    if (live.kind !== "none") {
-      if (!overridden(command, dialect)) return live;
-      noteOverride(cwd, owner, command);
-    }
-    claimAll(owner, targets, deps);
-  }
-  return NONE;
+  return owner ? noteAndClaim(owner, shellMutationTargets(cwd, command, dialect), deps) : NONE;
 }
-
-/** A ledger row for an override that let a command past the guard (managed repositories only). */
-const noteOverride = (cwd: string, owner: LiveOwner, command: string): void => {
-  try {
-    if (!inWorkitWorkspace(cwd)) return;
-    appendHookObserved(cwd, {
-      type: "live_session.override",
-      actor: { host: owner.host, session: owner.session, agentId: null },
-      session: owner.session,
-      command: command.slice(0, 200),
-    });
-  } catch {
-    // A note never blocks the command.
-  }
-};

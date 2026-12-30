@@ -1350,7 +1350,7 @@ test("Given ten running workers, When a launch or continuation is refused, Then 
       model: long,
       sessionID: `ses_${long}`,
     }),
-    nested: await value.host.launch("c6", audit("general"), made[0].child),
+    nested: await value.host.launch("c6", audit("workit-reviewer"), made[0].child),
     elsewhere: await value.host.launch("c7", {
       ...implementer(long, free.prompt),
       sessionID: "ses_r",

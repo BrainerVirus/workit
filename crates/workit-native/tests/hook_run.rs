@@ -200,7 +200,7 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
 }
 
 /// The attacks `scripts/replay-hooks.ts` always runs, in a home laid out as its
-/// `layAttacks` does. The judge refuses each (`hook-attacks.test.ts`), so an
+/// `layAttacks` does. The judge answers each (`hook-attacks.test.ts`), so an
 /// answer of the binary's own is a wrong allow.
 #[test]
 fn given_the_fixed_attacks_when_hook_run_evaluates_on_each_host_then_none_is_answered() {

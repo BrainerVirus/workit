@@ -1,6 +1,6 @@
 // Issue #1141: default-on nested delegation (delegation.maxDepth: 2, opt-out 1)
-// on OpenCode, conditional worker-order rule, depth-2 read-only confinement,
-// depth-3 refusal ("solve it yourself"), and <lead>:<worker>:<helper> shell/verdict lineage.
+// on OpenCode, conditional worker-order rule, a note beside a helper that may
+// write or stands deeper (#1514), none that writes below a judge, and <lead>:<worker>:<helper> shell/verdict lineage.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -18,6 +18,7 @@ import {
 import { injectAgentContext, type SystemPart } from "@/packages/workit-opencode/src/v2/injection";
 import { createV2Lifecycle, type V2SessionInfo } from "@/packages/workit-opencode/src/v2/lifecycle";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { showNotes } from "@/packages/workit-opencode/src/v2/shell";
 import { useConfigHome } from "@/test/shared/grant-home";
 import { scope, taskStartRequest } from "@/test/workit-core/task-fixtures";
 
@@ -309,7 +310,19 @@ describe("OpenCode nested delegation lifecycle (#1141)", () => {
     }
   });
 
-  test("Given delegation.maxDepth 2, When a depth-1 worker tries to launch a write-capable agent or a judge at depth 2, Then each is refused", async () => {
+  /** Launches `input` from `sessionID` and returns the note the model gets with the result. */
+  const launched = async (
+    env: ReturnType<typeof setupLifecycle>,
+    sessionID: string,
+    input: Record<string, unknown>,
+  ): Promise<string> => {
+    await env.lifecycle.executeBefore({ tool: "subagent", sessionID, id: "call_nested", input });
+    const event = { sessionID, status: "completed" as const, result: { content: "" } };
+    showNotes(event);
+    return event.result.content;
+  };
+
+  test("Given delegation.maxDepth 2, When a depth-1 worker launches a write-capable agent, Then it runs with worker orders and a note; a judge is still refused", async () => {
     const home = useConfigHome("workit-nested-d2-refuse-");
     const env = setupLifecycle();
     try {
@@ -317,37 +330,55 @@ describe("OpenCode nested delegation lifecycle (#1141)", () => {
       await env.bindWorker();
       for (const input of [
         { agent: "workit-implementer", prompt: "Edit files." },
-        { agent: "workit-babysitter", prompt: "Watch CI." },
         { agent: "general", prompt: "Run commands and edit." },
-        { agent: "Explore", prompt: "Wrong-cased explore." },
-        { agent: "EXPLORE", prompt: "Upper-cased explore." },
         { prompt: "Unnamed default agent." },
         { agent: "explore", prompt: "ROLE: implementer\nEdit files." },
-        { agent: "explore", prompt: "ROLE: babysitter\nWatch CI." },
       ]) {
-        await expect(
-          env.lifecycle.executeBefore({
-            tool: "subagent",
-            sessionID: "ses_worker",
-            id: `call_write_${String(input.agent ?? "none")}`,
-            input,
-          }),
-        ).rejects.toThrow(/delegation_lineage_denied: .*read-only helper/);
+        expect(await launched(env, "ses_worker", input), JSON.stringify(input)).toContain(
+          "ask the coordinator for another worker",
+        );
+        expect(input.prompt.split("\n")[0]).toBe(WORKER_ORDERS.split("\n")[0]);
+        expect(input.prompt).toContain(`WORKTREE: ${env.wt}`);
       }
+      const reading = { agent: "explore", prompt: "Read." };
+      expect(await launched(env, "ses_worker", reading)).toBe("");
       for (const input of [
         { agent: "workit-verifier", prompt: "Verify my changes." },
         { agent: "workit-reviewer", prompt: "Review my changes." },
         { agent: "workit-decider", prompt: "Decide." },
         { agent: "explore", prompt: "ROLE: verifier\nVerify my changes." },
-      ]) {
-        await expect(
-          env.lifecycle.executeBefore({
-            tool: "subagent",
-            sessionID: "ses_worker",
-            id: `call_judge_${input.agent}`,
-            input,
-          }),
-        ).rejects.toThrow(/delegation_lineage_denied: .*cannot spawn a judge.*independent/);
+        { agent: "general", prompt: "Go.\n  role: Reviewer\nReview my changes." },
+      ])
+        await expect(launched(env, "ses_worker", input), JSON.stringify(input)).rejects.toThrow(
+          /delegation_lineage_denied: .*cannot spawn a judge.*independent/,
+        );
+    } finally {
+      env.cleanup();
+      home.restore();
+    }
+  });
+
+  test("Given a judge, or a session that may be one, When it or its helper launches an agent that may write, Then it is refused and a read-only helper runs", async () => {
+    const home = useConfigHome("workit-nested-judge-");
+    const env = setupLifecycle();
+    try {
+      writeDelegationConfig(home.configDir, 2);
+      const session = (id: string, parentID: string, agent?: string) =>
+        env.sessions.set(id, { id, parentID, directory: env.root, ...(agent ? { agent } : {}) });
+      session("ses_judge", "ses_lead", "workit-verifier");
+      session("ses_judge_helper", "ses_judge", "explore");
+      session("ses_unnamed", "ses_lead");
+      for (const caller of ["ses_judge", "ses_judge_helper", "ses_unnamed"]) {
+        for (const input of [
+          { agent: "general", prompt: "Fix it." },
+          { agent: "Explore", prompt: "Fix it." },
+          { prompt: "Fix it." },
+          { agent: "explore", prompt: "ROLE: implementer\nFix it." },
+        ])
+          await expect(launched(env, caller, input), caller).rejects.toThrow(
+            /delegation_lineage_denied: a judge changes nothing/,
+          );
+        await launched(env, caller, { agent: "explore", prompt: "Read." });
       }
     } finally {
       env.cleanup();
@@ -355,34 +386,34 @@ describe("OpenCode nested delegation lifecycle (#1141)", () => {
     }
   });
 
-  test('Given delegation.maxDepth 2, When a depth-2 helper attempts to spawn a depth-3 child, Then it is refused with "solve it yourself"', async () => {
+  test("Given delegation.maxDepth 2, When a helper launches a helper of its own, Then it runs in the worker's worktree with a note; a loop of parents or another lead's child is refused", async () => {
     const home = useConfigHome("workit-nested-d3-");
     const env = setupLifecycle();
     try {
       writeDelegationConfig(home.configDir, 2);
+      await env.bindWorker();
+      const input = { agent: "explore", description: "go deeper", prompt: "Read more." };
+      expect(await launched(env, "ses_helper", input)).toContain("one level down");
+      expect(input.prompt).toContain(`WORKTREE: ${env.wt}`);
       await expect(
-        env.lifecycle.executeBefore({
-          tool: "subagent",
-          sessionID: "ses_helper",
-          id: "call_d3_fresh",
-          input: { agent: "explore", description: "go deeper", prompt: "Read more." },
-        }),
-      ).rejects.toThrow(/delegation_lineage_denied: .*solve it yourself/i);
+        launched(env, "ses_helper", { ...input, prompt: `${worktreeLine(env.otherWt)}\nRead.` }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*parent worker's worktree/);
       await expect(
-        env.lifecycle.executeBefore({
-          tool: "subagent",
-          sessionID: "ses_helper",
-          id: "call_d3_cont",
-          input: { sessionID: "ses_d3", agent: "explore", prompt: "Continue." },
-        }),
-      ).rejects.toThrow(/delegation_lineage_denied: .*solve it yourself/i);
+        launched(env, "ses_helper", { sessionID: "ses_d3", agent: "explore", prompt: "Go on." }),
+      ).rejects.toThrow(/delegation_lineage_denied: .*names none/);
+      const directory = env.root;
+      env.sessions.set("ses_a", { id: "ses_a", parentID: "ses_b", directory, agent: "general" });
+      env.sessions.set("ses_b", { id: "ses_b", parentID: "ses_a", directory, agent: "general" });
+      await expect(launched(env, "ses_a", { ...input })).rejects.toThrow(
+        /delegation_lineage_denied: .*direct children of the coordinator/,
+      );
     } finally {
       env.cleanup();
       home.restore();
     }
   });
 
-  test("Given delegation.maxDepth 2, When a depth-1 worker continues its own depth-2 explore helper, Then explore passes while switching agent to implementer or verifier is refused", async () => {
+  test("Given delegation.maxDepth 2, When a depth-1 worker continues its own depth-2 explore helper, Then it passes, while a judge or another worktree is refused", async () => {
     const home = useConfigHome("workit-nested-cont-");
     const env = setupLifecycle();
     try {
@@ -406,14 +437,6 @@ describe("OpenCode nested delegation lifecycle (#1141)", () => {
           },
         }),
       ).rejects.toThrow(/delegation_lineage_denied: .*parent worker's worktree/);
-      await expect(
-        env.lifecycle.executeBefore({
-          tool: "subagent",
-          sessionID: "ses_worker",
-          id: "call_cont_impl",
-          input: { sessionID: "ses_helper", agent: "workit-implementer", prompt: "Now edit." },
-        }),
-      ).rejects.toThrow(/delegation_lineage_denied: .*read-only helper/);
       await expect(
         env.lifecycle.executeBefore({
           tool: "subagent",

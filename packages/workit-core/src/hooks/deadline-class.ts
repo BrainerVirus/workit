@@ -12,6 +12,9 @@
 // The Claude Code launcher keeps a copy between the markers, types removed
 // (test/workit-core/hooks/deadline-class.test.ts holds them equal).
 
+// With its extension: the Rust parity test runs this file under plain Node.
+import { STATE_STORES } from "./write-reach.ts";
+
 /** What a call is: a shell command, a file write or edit, or another tool. */
 export type DeadlineCallKind = "shell" | "write" | "tool";
 
@@ -29,11 +32,18 @@ const FORGE_API = /\b(?:gh|glab)\b[^\n;&|]*\bapi\b[^\n;&|]*/gi;
 const API_WRITE =
   /\s(?:-X\s*|--method[\s=]+)(?!GET\b)\w|\s-[a-zA-Z]*[fF](?=\s|$|=)|\s--(?:field|raw-field|input)\b/i;
 const YTRACK = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
-// The registries write-reach.ts guards, by name: a repo ledger or store, the
-// state dir's issued, approvals, verdicts and agent stamps, the config dir. Not
-// the state dir itself: Workit worktrees live under it.
-const REGISTRY =
-  /[\\/]workit[\\/](?:ledger|store\.db|folders[\\/])|(?:^|[\\/\s"'=])(?:issued[^\\/\s"']*|approvals|verdicts|agent-stamps)(?:[\\/\s"']|$)|workspaces\.json|\.config[\\/]workit(?:[\\/\s"']|$)/i;
+// What write-reach.ts guards, by name: a repo ledger or store, the config dir and
+// each of the state dir's STATE_STORES. Not the state dir itself: Workit
+// worktrees live under it.
+const STORE_NAMES = STATE_STORES.filter((store) => !store.includes("/"))
+  .join("|")
+  .replaceAll(".", "\\.")
+  .replaceAll("*", "[^\\s\\\\/\"'=<>;&|()]*")
+  .replaceAll("#", "\\d+");
+const REGISTRY = new RegExp(
+  `[\\\\/]workit[\\\\/](?:ledger|store\\.db|folders[\\\\/])|(?:^|[\\s\\\\/"'=<>;&|()])(?:${STORE_NAMES})(?:[\\s\\\\/"'=<>;&|()]|$)|workspaces\\.json|\\.config[\\\\/]workit(?:[\\\\/\\s"']|$)`,
+  "i",
+);
 // A shell command that may write or run a script (launcher MAYBE_GATED and IMPLEMENTER_GATED).
 const FD_ONLY_REDIRECT =
   /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;

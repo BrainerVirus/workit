@@ -10,7 +10,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
-import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import {
+  antigravityAdapter,
+  claudeCodeAdapter,
+  codexAdapter,
+  dispatchHook,
+} from "@/packages/workit-core/src/hooks/index";
+import { guardOf, payloadOf } from "@/scripts/replay-hooks";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -151,3 +157,43 @@ test("Given a pwsh or cmd script that only reads, When a judge or an implementer
     reads.map((command) => `cd ${lead} && ${command}`),
   );
 });
+
+test.each([
+  ["claude-code", claudeCodeAdapter],
+  ["codex", codexAdapter],
+  ["antigravity", antigravityAdapter],
+] as const)(
+  "Given Git Bash on Windows, When a backslash quotes a letter of a command instead of parting a path, Then %s keeps an implementer and a judge in their folders, and a path with backslashes stays a path",
+  (host, adapter) => {
+    let calls = 0;
+    const refusedBy = (role: string, cwd: string, command: string) => {
+      const session = `letters-${host}-${++calls}`;
+      const call = { command, cwd, session, agent: `workit:${role}` };
+      // Antigravity names a subagent by its conversation and its task.
+      const payload = { ...payloadOf(host, call, calls), lastUserInput: `workit-${role}` };
+      const env = { ANTIGRAVITY_ROOT_CONVERSATION_ID: "lead" };
+      return guardOf(dispatchHook(adapter, payload, env).json);
+    };
+    const there = lead.replaceAll("\\", "/");
+    const own = path.relative(lead, wt).replaceAll("/", "\\");
+    const platform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      for (const [role, command] of [
+        ["implementer", `r\\m ${there}/package.json`],
+        ["implementer", `c\\d ${there} && rm package.json`],
+        ["implementer", `g\\it -C ${there} reset --hard`],
+        ["verifier", "r\\m package.json"],
+      ])
+        expect(refusedBy(role, wt, command), command).toMatch(/confinement/);
+      for (const [role, cwd, command] of [
+        ["implementer", wt, "rm src\\a.ts"],
+        ["implementer", lead, `rm ${own}\\a.ts`],
+        ["verifier", wt, "rm .workit-scratch\\a"],
+      ])
+        expect(refusedBy(role, cwd, command), command).toBeNull();
+    } finally {
+      Object.defineProperty(process, "platform", { value: platform });
+    }
+  },
+);

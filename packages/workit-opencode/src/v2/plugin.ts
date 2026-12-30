@@ -53,7 +53,7 @@ import { dropBeside, dropStamp, stampActivity } from "@workit-dev/core/src/core/
 import { besideOf } from "@workit-dev/core/src/core/procs-stamp";
 import { childSessionId } from "@workit-dev/core/src/host-session";
 import { childDenial, childMayInspect, childMayRecord, childTaskMissing } from "./child-identity";
-import { observeShellBefore, observeShellResult, type ShellWorkdirs } from "./shell";
+import { observeShellBefore, observeShellResult, showNotes, type ShellWorkdirs } from "./shell";
 import {
   applyShellSession,
   noteShellCall,
@@ -723,6 +723,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     });
   else useOwnedCliInOpencode();
   const observeAfter = async (event: ToolHooks["execute.after"]) => {
+    showNotes(event as never);
     if (event.tool === "shell") {
       settleShellCall(pendingShells, { sessionID: String(event.sessionID), input: event.input });
       settleShellApproval(approvalAsks, {

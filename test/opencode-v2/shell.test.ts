@@ -464,10 +464,8 @@ test("permission evaluate validates only literal noncompliant branch targets", a
       message: undefined as string | undefined,
     };
     await evaluate(invalid);
-    expect(invalid.effect).toBe("deny");
-    expect(invalid.message).toContain("protected_ref");
-    expect(invalid.message).toContain("main");
-    expect(invalid.message).toContain("choose a non-protected branch");
+    // A name off the policy runs with a note (#1514).
+    expect(invalid.effect).toBe("allow");
 
     const pr = {
       action: "shell",
@@ -512,7 +510,7 @@ test("permission evaluate validates only literal noncompliant branch targets", a
     await evaluate(activeTaskValid);
     expect(activeTaskValid.effect).toBe("allow");
 
-    // Quoted names and compound commands are tokenized like raw-git: denied too.
+    // Neither does a quoted name or a chain: the host's own ask stands.
     const quoted = {
       action: "shell",
       resources: ['git checkout -b "main"'],
@@ -520,7 +518,7 @@ test("permission evaluate validates only literal noncompliant branch targets", a
       message: undefined as string | undefined,
     };
     await evaluate(quoted);
-    expect(quoted.effect).toBe("deny");
+    expect(quoted.effect).toBe("ask");
 
     const compound = {
       action: "shell",
@@ -529,7 +527,7 @@ test("permission evaluate validates only literal noncompliant branch targets", a
       message: undefined as string | undefined,
     };
     await evaluate(compound);
-    expect(compound.effect).toBe("deny");
+    expect(compound.effect).toBe("allow");
 
     // Non-shell actions are never touched.
     const edit = { action: "edit", resources: ["file.txt"], effect: "allow" };

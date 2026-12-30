@@ -762,14 +762,6 @@ const ytrackWrites = (
   return found;
 };
 
-/**
- * A command that sets where ytrack reads its hosts (hosts.yml maps a host key
- * to the URL ytrack calls): YTRACK_CONFIG_DIR named anywhere but in a plain
- * `$` read. Any other assignment before the call (the home ytrack's config
- * dir derives from) makes it not plain, which reachesOnly refuses.
- */
-const RELOCATES = /(?<![$\w])YTRACK_CONFIG_DIR\b/;
-
 /** A write youtrack.autoHosts lets through: a plain call naming only allowed hosts. */
 const reachesOnly = (allowed: readonly string[], write: YtrackWrite): boolean =>
   write.plain &&
@@ -779,8 +771,8 @@ const reachesOnly = (allowed: readonly string[], write: YtrackWrite): boolean =>
 /**
  * Under youtrack.autoHosts (`allowed`), the deny for a write that does not
  * name its host so the hook can see it: no `--host`, one that is no literal
- * host, or an allowed one inside a wrapper; and for a command that moves
- * ytrack's config. Null when only writes to other hosts remain (they ask).
+ * host, or an allowed one inside a wrapper or after an assignment, which could
+ * move ytrack's config. Null when only writes to other hosts remain (they ask).
  */
 const scopedGate = (
   allowed: readonly string[],
@@ -789,12 +781,6 @@ const scopedGate = (
   writes: readonly YtrackWrite[],
 ): HookDecision | null => {
   const scope = `youtrack.autoHosts (${allowed.join(", ")})`;
-  if (RELOCATES.test(command))
-    return {
-      kind: "deny",
-      reason: `This command sets YTRACK_CONFIG_DIR, where ytrack reads its hosts, so a --host may reach another instance: ${scope} lets a YouTrack write through only with ytrack's own config. Run the ytrack call without it.`,
-      unblock: null,
-    };
   const first = allowed.map(youTrackHostKey).find(Boolean);
   if (!first) return null;
   const unnamed = writes.filter(
@@ -864,7 +850,7 @@ export const ytrackGate = (
       unblock: null,
     };
   }
-  if (!writes.length && !RELOCATES.test(command)) return null;
+  if (!writes.length) return null;
   const policy = youTrackWritesPolicy(cwd);
   if (policy.mode === "auto") {
     const hosts = policy.hosts;

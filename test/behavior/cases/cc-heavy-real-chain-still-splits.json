@@ -1,6 +1,6 @@
 {
   "id": "cc-heavy-real-chain-still-splits",
-  "source": "#429: only output shaping is exempt; a real chain keeps the split denial naming the first heavy segment",
+  "source": "#429: only output shaping is exempt; a real chain is never wrapped: it runs with a note naming each heavy part (#1514)",
   "repo": { "branch": "feature/x" },
   "hook": {
     "host": "claude-code",
@@ -8,7 +8,11 @@
     "overrides": { "tool_input": { "command": "bun run build && bun test" } }
   },
   "expect": {
-    "kind": ["deny"],
-    "require": ["chains heavy work", "workit check --heavy -- bun run build"]
+    "kind": ["context"],
+    "require": [
+      "heavy work",
+      "workit check --heavy -- bun run build",
+      "workit check --heavy -- bun test"
+    ]
   }
 }
