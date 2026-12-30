@@ -85,8 +85,18 @@ and backslashes) to the runtime; `hook/limits.rs` bounds stdin byte length and
 JSON nesting depth before parsing. `test/fixtures/hook-prefilter.json` holds
 Rust (`cargo test`) and TypeScript to the same answers: `cargo test` runs
 `namesYtrack` and `deniedUnjudged` under Node 24+ in `rust.yml`, and `bun test`
-in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`, and
-`HEAVY_WORDS` parity.
+in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`,
+`namesGuarded` and `HEAVY_WORDS` parity.
+
+A command that names the state directory goes to the runtime, except when every
+mention is of the agents' own folders in it, `worktrees` and `scratch`: they hold
+no registry. A `..` anywhere in the text may lead back out of them, so then every
+mention counts (`mentions_state_dir`, and `namesGuarded` in
+`packages/workit-core/src/hooks/prefilter.ts`). That file is the one TypeScript
+pre-filter of the Codex and Antigravity launchers. Claude Code's
+`bin/workit-hook.mjs` runs unbuilt and cannot import it, so it keeps a copy with
+the older, wider rule: it loads the runtime for such a command when the binary
+is absent.
 
 `hook/shell_words.rs` and `hook/shell_wrappers.rs` mirror `shell-words.ts` and
 `shell-wrappers.ts` with the same `MAX_NESTING` (64), step budget
@@ -190,6 +200,95 @@ and `test/workit-core/hooks/shell-oracle.allowlist.json` hold Rust and Node 24+
   lost, and that no transaction is half applied, and prints the times as JSON.
   When a check or the probe itself fails, it exits 1, keeps its directory and
   names it. It does not test power loss.
+
+## Replay stored calls against both judges
+
+`scripts/replay-hooks.ts` sends stored tool calls through the TypeScript judge
+and a built binary side by side. Run it before and after a change to what the
+binary answers:
+
+```bash
+bun scripts/replay-hooks.ts <calls.jsonl> --native target/release/workit-native
+```
+
+One call a line, `{"command","cwd","agent"?,"session"?}` or a whole hook payload;
+`--host`, `--home`, `--lead`, `--show` and `--json` are described at the top of
+the script. The file holds what people typed: keep it out of the repository, and
+do not paste the output of `--show`. No call is run. The judge works in a
+throwaway home, where empty repositories stand in for the real ones, so an
+answer that depends on a repository's own content or on a task is not covered.
+
+It prints who answered, why the binary left a call to TypeScript, the times, and
+each difference by line number. It exits 1 on any difference: `wrong-allow` (the
+judge refuses or asks), `lost-answer` (the judge had something else to say),
+`native-broken` or `judge-failed`.
+
+**Measured** on 2026-12-30 with 4,011 stored shell commands of one week, on a
+shared Linux laptop at a load average of 20 to 26, before and after the
+`worktrees` and `scratch` rule. "As made" keeps each call's agent role; "as the
+lead" judges every call as the lead's.
+
+| Run | Answered by the binary | Left for a guarded mention | Differences |
+| --- | --- | --- | --- |
+| As made, before | 210 (5.2%) | 1,605 (40.0%) | 0 |
+| As made, after | 221 (5.5%) | 249 (6.2%) | 0 |
+| As the lead, before | 304 (7.6%) | 1,605 (40.0%) | 0 |
+| As the lead, after | 388 (9.7%) | 249 (6.2%) | 0 |
+
+Most commands freed from the guarded mention meet the next rule. After the
+change the largest reasons, as made, are heavy words (22.4%), a `workit` call by
+an agent (19.7%), `git`, `gh` or `glab` (16.0%) and a role confined to its
+worktree (10.9%). A larger native share needs those judged in the binary.
+
+| Time per call, as made, after | Median | p95 |
+| --- | --- | --- |
+| The binary, with its start | 4.1 ms | 11.2 ms |
+| The TypeScript judge, in a warm process | 4.5 ms | 17.2 ms |
+
+So the judge itself is not slow. The cost of a hook is starting Node and loading
+the runtime, as the next section shows.
+
+## Naming the binary in hooks.json
+
+Today every `hooks.json` starts Node, and the launcher starts the binary.
+**Measured** in Claude Code 2.1.358 on Linux, 30 `PreToolUse` hooks each, with an
+isolated config and a local stand-in for the API, at a load average of 25 to 31.
+The times are the host's own, median / p95 in ms:
+
+| Hook command | The binary answers (`ls`) | Handed to the runtime (`git status`) |
+| --- | --- | --- |
+| `node` launcher (today) | 257 / 416 | 457 / 752 |
+| Binary with `args`, launcher as fallback | 19 / 76 | 576 / 825 |
+| Shell line: the binary if it exists, else the launcher | 41 / 78 | 558 / 1,577 |
+| Binary with `args`, file missing | hook fails to start, **the tool runs** | the same |
+| Shell line, file missing | 248 / 453 | 541 / 784 |
+
+The load makes the second column too noisy to rank its rows. A handed over call
+runs the binary twice, once before and once inside the launcher.
+
+| System | Named directly with `args` | With a shell line |
+| --- | --- | --- |
+| Linux | works; a missing file turns every gate off without a refusal (**measured**) | works and falls back (**measured**) |
+| macOS | the same rules ([Claude Code](https://code.claude.com/docs/en/hooks), **read**); times **open** | `sh -c` (**read**); times **open** |
+| Windows | needs a real `.exe` (**read**); times **open** | Git Bash, or PowerShell without it, so one line does not fit both (**read**); **open** |
+
+Codex and Antigravity take a shell command and no `args` form (**read**).
+Antigravity uses `cmd.exe` on Windows and lets the tool run when a hook cannot
+start; Codex has a separate `commandWindows` and wants a changed hook trusted
+again (**read**). What Codex does when the command is missing: **open**.
+
+Not built, for three reasons:
+
+- A missing binary must not turn a gate off, so only the shell line is safe, and
+  it is not portable to Windows. Claude Code's `"onFailure": "block"` would
+  instead stop every tool call when the binary is missing.
+- A `hooks.json` is the same file on every system, while the binary's path names
+  the system and the processor.
+- At today's share, more than 90% of the calls still start Node.
+
+The way that works, once the binary answers most calls: the shell line on Linux
+and macOS, and the `node` launcher on Windows until a `.exe` with a fixed path
+ships in the plugin.
 
 ## The six systems
 
@@ -344,9 +443,10 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
   to the TypeScript implementation transparently.
 - Under `WORKIT_NATIVE_OPS=1`, `packages/workit-core/src/core/native-ops.ts`
   exposes typed opt-in bridges to `workit-native ps`, `stop`, `gc --store`,
-  `gc --markers`, `check --list`, light/ad-hoc `check` (recording redacted log
-  blobs and hash-chained `type: "check"` ledger rows compatible with
-  `verifyIntegrity`), `pr status` (GitHub GraphQL status, `#646` stale-rollup
+  `gc --markers`, `check --list`, light/ad-hoc `check --no-record` (nothing
+  in the product calls it, and it never writes the ledger: only the runtime
+  does, under the ledger's lock, so without `--no-record` it answers exit `4`
+  with `ledger_record`), `pr status` (GitHub GraphQL status, `#646` stale-rollup
   guard, `latestPerName` dedup, redacted unresolved threads, and shared
   `wk-core::forge` blocker/next/babysit rules verified against
   `test/fixtures/forge-readiness.json`), and `ci wait` (PR and branch-push
