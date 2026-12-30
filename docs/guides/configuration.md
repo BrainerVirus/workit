@@ -794,10 +794,9 @@ configuration. `workit stats` counts from these rows how many first reviews
 passed by role, model and effort. `workit doctor` says once, as a fact, when the
 implementer and its judges all run on the lead's model.
 
-**Settings that are gone.** `models.enforce`, `models.allowLeadOverride`,
-`fanout.tierModels` (use `models.roles.implementer.<tier>`) and `requestsModels`
-in `config.json` are no longer read. A file that still has one loads as before,
-and `workit doctor` names it in one line.
+**An older file.** A file with a model setting that Workit no longer reads loads
+as before: the setting is ignored, and `workit doctor` names it in one line with
+what to use instead. A tier's model goes in `models.roles.implementer.<tier>`.
 
 `workit fanout brief` adds the `model:` line under `TIER:` (and `effort:`),
 plus the `SPAWN:` lines for a Claude Code lead. Its VERIFY section also gets a
