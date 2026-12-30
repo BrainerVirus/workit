@@ -330,11 +330,16 @@ removal only when all of these hold:
   cherry-pick or revert is in progress in it (the output says which).
 - No decision keeps it or its branch, and it runs no registered process this
   session may not stop.
-- It holds finished work: its branch has commits of its own or its remote
-  branch is gone, or it is a Workit worktree detached on a trunk commit (what
-  is left once its branch merged). A worktree with none of these (a detached
-  scratch checkout elsewhere, or a slice a worker has just created) is kept
-  until it has gone unused for 24 hours.
+- It holds finished work: a commit was made on its branch, or the branch's own
+  remote branch is gone, or it is a Workit worktree detached on a trunk commit
+  (what is left once its branch merged). A branch without a commit of its own is
+  new, not merged, also after it took in the trunk by a merge or a fast-forward.
+  Its worktree is kept until it has gone unused for 24 hours, and so is a
+  detached scratch checkout elsewhere.
+- It is not where an open slice of a fan-out plan works. A slice is open until
+  its work landed or `workit fanout worktree release <slice> --name <plan>` ends
+  it; until then its worktree, branch and scratch dir stay, however old. The
+  output names that command.
 - It is not the main checkout or the checkout the command runs in.
 
 Registrations whose directory no longer exists are listed as `stale`, and
@@ -373,10 +378,16 @@ use, however merged it is. It is kept, with the reason, when:
   marker, written on edits and commands that change files, has a heartbeat that
   recent. A session whose recorded process has ended does not count. A process
   that still runs proves nothing by itself, because all OpenCode sessions share
-  one server process.
+  one server process;
+- a helper is at work on its branch: its host recorded the start in the ledger,
+  says that the helper is busy, and still runs. This holds for a helper that has
+  only read so far, and ends with its run, 12 hours after its last sign at the
+  latest.
 
 The session running the command never holds a worktree against itself, and
-neither does its family: its lead, and the lead's subagents and workers.
+neither does its family: its lead, and the lead's subagents and workers. Two
+exceptions: a helper at work holds its worktree against its lead too, and for
+`workit gc --auto`, which nobody asked for, the family counts like anyone else.
 
 ## Sweeping branches: `workit gc --branches`
 
@@ -416,8 +427,8 @@ A branch is kept, with the reason, when:
 - its PR was merged into another work branch (a stack parent), not into the
   trunk or a long-lived branch;
 - it has a commit that is not on the trunk by patch id;
-- it has no commits of its own and was created or moved in the last 24 hours
-  (a worker's fresh branch).
+- it has no commits of its own (a merge of the trunk is none) and was created or
+  moved in the last 24 hours, or is the branch of an open slice.
 
 With `--apply`, each branch is deleted only if its tip has not moved since it
 was checked, and one `cleanup.removed` ledger row lists every deleted branch
@@ -465,7 +476,9 @@ When nothing was cleaned up and nothing needs your attention, `--auto` is
 completely silent and writes no notice. When it cleaned something up or found
 items needing review (such as large unknown-owner scratch folders), it writes a
 single summary line to `<state>/gc/pending-notice.json` that the next hook
-surfaces once and clears.
+surfaces once and clears. For each worktree it moved to the trash, up to three,
+the line has the `workit gc --restore <name>` that brings back its files, branch
+and scratch dir.
 
 ## Sweeping scratch folders: `workit gc --scratch`
 
@@ -488,7 +501,7 @@ and whether a running process uses it.
   automatically.
 - Folders owned by an active session (including the caller's session family),
   holding a `KEEP` file, or backed by a worktree that still exists on disk are
-  always kept.
+  always kept. So is the folder of an open slice whose worktree is gone.
 - On Linux, Workit probes `/proc/<pid>/cwd` to see whether any process has its
   working directory inside a scratch folder. On macOS and Windows `/proc` is
   not available, so Workit can only see its own working directory and relies on
