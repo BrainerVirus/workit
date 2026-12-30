@@ -24,7 +24,7 @@ const SESSIONS = JSON.stringify({
 const PANE = {
   plugin: "workit",
   component: "Pane",
-  requestId: "workit-sessions",
+  requestId: "wk-sessions",
   props: {
     title: "Workit sessions",
     isFocused: false,
@@ -35,9 +35,9 @@ const PANE = {
   },
 } as const;
 
-test("/workit-sessions lists what workit sessions list --json printed", async ($, on) => {
+test("/wk-sessions lists what workit sessions list --json printed", async ($, on) => {
   const ran: string[][] = [];
-  on("command.register", () => ({ value: { command: "workit-sessions" } }));
+  on("command.register", () => ({ value: { command: "wk-sessions" } }));
   on("ui.open", () => ({ value: { isPlaced: true } }));
   on("session.start", (_, e) => ({ cwd: e.cwd }));
   on("process.hookEnv", () => ({ value: { CLAUDE_PLUGIN_ROOT: "/plugin" } }));
@@ -55,7 +55,7 @@ test("/workit-sessions lists what workit sessions list --json printed", async ($
   });
 
   await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
-  await $.command.run({ command: "workit-sessions" });
+  await $.command.run({ command: "wk-sessions" });
   expect(ran).toEqual([["/plugin/bin/workit", "sessions", "list", "--json"]]);
 
   for (const surface of ["terminal", "desktop"] as const) {
@@ -67,7 +67,7 @@ test("/workit-sessions lists what workit sessions list --json printed", async ($
 });
 
 test("a failed CLI run shows its error in the pane", async ($, on) => {
-  on("command.register", () => ({ value: { command: "workit-sessions" } }));
+  on("command.register", () => ({ value: { command: "wk-sessions" } }));
   on("ui.open", () => ({ value: { isPlaced: true } }));
   on("session.start", (_, e) => ({ cwd: e.cwd }));
   on("process.hookEnv", () => ({ value: { CLAUDE_PLUGIN_ROOT: "/plugin" } }));
@@ -82,8 +82,42 @@ test("a failed CLI run shows its error in the pane", async ($, on) => {
   }));
 
   await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
-  await $.command.run({ command: "workit-sessions" });
+  await $.command.run({ command: "wk-sessions" });
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect((await ui.find({ type: "Text", text: /unreadable/ }))?.text).toBe("state dir unreadable");
   await ui.unmount();
 });
+
+for (const refuses of [false, true])
+  test(`the names up to 5.0.1 ${refuses ? "are refused, and the new ones stand" : "work, and no menu lists them"}`, async ($, on) => {
+    const listed: string[] = [];
+    const hidden: string[] = [];
+    const opened: string[] = [];
+    on("command.register", (_, e) => {
+      if (e.isHidden && refuses) throw new Error("unknown key isHidden");
+      (e.isHidden ? hidden : listed).push(e.name);
+      return { value: { command: e.name } };
+    });
+    on("ui.open", (_, e) => {
+      opened.push(e.id);
+      return { value: { isPlaced: true } };
+    });
+    on("session.start", (_, e) => ({ cwd: e.cwd }));
+    on("process.hookEnv", () => ({ value: { CLAUDE_PLUGIN_ROOT: "/plugin" } }));
+    on("process.run", () => ({
+      value: {
+        exitCode: 0,
+        stdout: SESSIONS,
+        stderr: "",
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }));
+
+    await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+    expect(listed).toEqual(["wk-sessions", "wk-catch-up"]);
+    expect(hidden).toEqual(refuses ? [] : ["workit-sessions", "workit-catch-up"]);
+    if (refuses) return;
+    await $.command.run({ command: "workit-sessions" });
+    expect(opened).toEqual(["wk-sessions"]);
+  });

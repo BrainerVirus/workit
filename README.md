@@ -47,7 +47,7 @@ Run `workit setup` in your own terminal: it shows the change and asks once.
 | Host | What it gets | When you are back |
 | --- | --- | --- |
 | [Claude Code](docs/guides/claude-code.md) | a plugin: hooks, skills, and agents that build, verify and review | a band [above the prompt](docs/guides/claude-code.md#the-catch-up-above-the-prompt) (2.1.326+; older: text in the conversation) |
-| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | text in the conversation, and `/workit-catch-up` any time |
+| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | text in the conversation, and `/wk-catch-up` any time |
 | [Codex](docs/guides/hosts.md#codex-cli--desktop) CLI and desktop | a plugin: hooks, skills and agents, plus the CLI | text in the conversation |
 | [No host](docs/guides/install.md) | the `workit` CLI alone; every verb works without one | `workit catch-up` |
 

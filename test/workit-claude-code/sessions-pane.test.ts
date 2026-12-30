@@ -79,7 +79,7 @@ test.skipIf(!hasClaude)(
       );
       const run = spawnSync("claude", ["plugin", "test", dir], SPAWN);
       expect(run.status, run.stdout + run.stderr).toBe(0);
-      expect(run.stdout).toContain("2 pass");
+      expect(run.stdout).toContain("4 pass");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

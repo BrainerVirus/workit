@@ -1,4 +1,4 @@
-// `/workit-catch-up` in OpenCode: the person's text on the screen, without a model turn.
+// `/wk-catch-up` in OpenCode: the person's text on the screen, without a model turn.
 import { catchUpNow, noteAsked, settleAsked } from "@workit-dev/core/src/hooks/catch-up-show";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { hookInput } from "./skills";

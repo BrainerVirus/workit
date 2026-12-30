@@ -396,7 +396,7 @@ test("Given the person asks for it, Then they get what `workit catch-up` says un
   expect(text).toStartWith("Needs you (2)  1. Pick a color\n               2. Second\nDone ");
   expect(text).toContain("\nRunning        nothing\n");
   expect(text).toEndWith("\nAway           5 h");
-  expect(note).toContain("the user ran /workit-catch-up");
+  expect(note).toContain("the user ran /wk-catch-up");
   expect(note).not.toContain("Pick a color");
   for (const session of ["s-a", "s-b"]) expect(types(cwd, session).screen).toBeUndefined();
   // Nothing is new, and nobody was away: it still answers.

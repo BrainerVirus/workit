@@ -274,7 +274,7 @@ test("Given `ask`, which is the default, Then one notice with the choice, before
     "Workit does it by itself with: workit workspace set --global models.whenUsedUp=auto",
   ];
   expect(lines(early)).toEqual([
-    "Claude Opus is at 93% until 14:00. Go on with GPT-6 then: /workit-next-model",
+    "Claude Opus is at 93% until 14:00. Go on with GPT-6 then: /wk-next-model",
     ...given,
   ]);
   expect([early.state.switched, early.state.compacted]).toEqual([[], []]);
@@ -287,7 +287,7 @@ test("Given `ask`, which is the default, Then one notice with the choice, before
     await end(late, "failed", { error: claudeLimit() });
   }
   expect(lines(late)).toEqual([
-    "Claude Opus is used up until 14:00. To go on with GPT-6: /workit-next-model",
+    "Claude Opus is used up until 14:00. To go on with GPT-6: /wk-next-model",
     ...given,
   ]);
 
@@ -789,7 +789,7 @@ test.each([["auto"], ["ask"]])(
   },
 );
 
-test("Given `ask` and a run that failed at the limit, When the person types /workit-next-model, Then the session goes on with the next model at once, and comes back after the reset", async () => {
+test("Given `ask` and a run that failed at the limit, When the person types /wk-next-model, Then the session goes on with the next model at once, and comes back after the reset", async () => {
   set("ask");
   const { root } = standingRepo();
   const host = await boot(root, OPUS);
@@ -797,7 +797,7 @@ test("Given `ask` and a run that failed at the limit, When the person types /wor
   await host.refuse(OPUS, claudeLimit());
   await end(host, "failed", { error: claudeLimit() });
   expect(lines(host)).toHaveLength(3);
-  await host.command("workit-next-model");
+  await host.command("wk-next-model");
   expect(host.state.switched).toEqual([GPT]);
   // For the model: it starts the run that the limit ended.
   expect(host.state.sent.at(-1)).toMatchObject({ resume: true });
@@ -824,7 +824,7 @@ test("Given `ask` near the limit, When the person types the command, Then it is 
   await end(host);
   const tokens = { input: 10, output: 90, reasoning: 0, cache: { read: 399_900, write: 0 } };
   host.state.stored.push({ type: "assistant", model: OPUS, tokens });
-  await host.command("workit-next-model", "and now the tests");
+  await host.command("wk-next-model", "and now the tests");
   expect([host.state.switched, host.state.compacted.length]).toEqual([[], 1]);
   expect(host.state.prompts).toMatchObject([{ text: "and now the tests" }]);
   await begin(host);
@@ -840,7 +840,7 @@ test("Given `off` and no second model, When the person types the command at the 
   await host.refuse(OPUS, claudeLimit());
   await end(host, "failed", { error: claudeLimit() });
   expect(lines(host)).toEqual([]);
-  await host.command("workit-next-model");
+  await host.command("wk-next-model");
   expect(lines(host)).toEqual([
     "Claude Opus: limit until 14:00. Going on with another model is switched off here.",
   ]);
@@ -854,7 +854,7 @@ test("Given no limit is near, When the person types the command, Then nothing ch
   await begin(host);
   await step(host, OPUS, 400_000, claude(0.3));
   await end(host);
-  await host.command("workit-next-model");
+  await host.command("wk-next-model");
   await settle();
   expect([host.state.switched, host.state.compacted, host.state.prompts]).toEqual([[], [], []]);
   expect(lines(host)).toHaveLength(1);
@@ -887,7 +887,7 @@ test.each([["ended"], ["failed"]])(
     await end(host);
     const tokens = { input: 10, output: 90, reasoning: 0, cache: { read: 399_900, write: 0 } };
     host.state.stored.push({ type: "assistant", model: OPUS, tokens });
-    await host.command("workit-next-model");
+    await host.command("wk-next-model");
     await settle();
     expect([host.state.compacted.length, lines(host).length]).toEqual([1, 3]);
     await begin(host);
@@ -920,7 +920,7 @@ test("Given a plan's limit that the host takes for a short rate limit, Then `aut
   await begin(asks);
   await end(asks, "failed", { error: plan });
   expect(lines(asks)).toHaveLength(3);
-  expect(lines(asks)[0]).toContain("/workit-next-model");
+  expect(lines(asks)[0]).toContain("/wk-next-model");
 });
 
 test("Given every line about a limit, in each language and with the long names of models, Then each fits one row of a window of 700 points (105 letters, measured)", () => {

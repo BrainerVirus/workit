@@ -175,7 +175,7 @@ const usageReport = (cwd: string, env: NodeJS.ProcessEnv, days: number) => {
 };
 
 const AT_LIMIT: Readonly<Record<WhenUsedUp, string>> = {
-  ask: "one line names the next model and /workit-next-model",
+  ask: "one line names the next model and /wk-next-model",
   auto: "the session goes on with the next model, whose provider gets the whole conversation, and comes back after the reset",
   off: "nothing",
 };

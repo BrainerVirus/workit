@@ -174,12 +174,12 @@ and cheaper answers. When it compacts is your host's own setting; Workit sets no
 
 Whoever starts the compaction, the host or you with `/compact`, Workit asks the summary for what must not get lost, and gives the agent back what runs, what is open and what you decided: [after a compaction](../specs/after-compaction.md).
 
-When your subscription is nearly used up, an OpenCode session can compact and go on with the next model that you named, by itself or with `/workit-next-model`. The whole conversation then goes to that model's provider: [`models.whenUsedUp`](configuration.md#usage-limit-fallback).
+When your subscription is nearly used up, an OpenCode session can compact and go on with the next model that you named, by itself or with `/wk-next-model`. The whole conversation then goes to that model's provider: [`models.whenUsedUp`](configuration.md#usage-limit-fallback).
 
 ## Catch up
 
 The catch-up says in plain words what you have to know when you are back. `workit catch-up`
-prints it any time, and in OpenCode `/workit-catch-up` shows the same in the conversation,
+prints it any time, and in OpenCode `/wk-catch-up` shows the same in the conversation,
 in the Desktop app and the terminal, without a model turn. While the agent works, it comes after
 its next tool call or at the end of its run.
 
@@ -187,7 +187,7 @@ By itself it shows once, in at most eight lines, at your first message after fou
 you typed in no session on this machine, or on a new day after half an hour without you. It shows
 only when there is something to tell: the agent worked 20 minutes or more, a PR merged, a release came
 out, it asked you something or a newer list left a question out. Without news, a session that still
-asks you something shows only its questions. What you saw with `/workit-catch-up` does not come by
+asks you something shows only its questions. What you saw with `/wk-catch-up` does not come by
 itself again. That command and a `!` line answer no question. It looks like this:
 
 ```text
@@ -202,7 +202,7 @@ Away           5 h 2 min, 4 things are new
 ```
 
 The number in brackets is all that waits. A long question wraps, so that no word is lost. When there is too much
-for eight lines, Next goes first, then Running. `/workit-catch-up` starts the same way and has the rest in full.
+for eight lines, Next goes first, then Running. `/wk-catch-up` starts the same way and has the rest in full.
 The whole one of `workit catch-up` looks like this:
 
 ```text

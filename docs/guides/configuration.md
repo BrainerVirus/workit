@@ -855,7 +855,7 @@ its limit:
 
 - `ask`, the default, because going on moves the whole conversation to another
   account, which may cost money: one line names the next model of `models.lead`. Type
-  `/workit-next-model` (also in the command palette) and Workit does for this
+  `/wk-next-model` (also in the command palette) and Workit does for this
   limit what `auto` does always.
 - `auto`: a large session is compacted while the model still answers. At the
   limit it goes on with the next model of `models.lead` that has room, without a
@@ -866,7 +866,7 @@ its limit:
   which limit is reached, until when, and `workit models clear`, and leave out
   the sentence of the host, which may advise one. A lead gets no notice to
   switch. A second model that you named for a role is still used.
-  `/workit-next-model` still works when you type it.
+  `/wk-next-model` still works when you type it.
 
 ```bash
 workit workspace set --global models.whenUsedUp=auto

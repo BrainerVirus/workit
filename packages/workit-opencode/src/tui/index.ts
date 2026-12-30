@@ -1,5 +1,5 @@
 // The Workit OpenCode TUI plugin (dist/tui.js, the package's `./tui` export).
-// Loading it only registers a command; `/workit-sessions` loads the picker and
+// Loading it only registers a command; `/wk-sessions` loads the picker and
 // runs the workit CLI when it fires. The keymap layer lives inside an `app`
 // slot render, as OpenCode's own `/btw` does: a layer made outside a component
 // is disposed at once. Types are a local slice of @opencode/plugin/tui, whose
@@ -14,7 +14,7 @@ interface KeymapLayer {
     readonly description: string;
     readonly group: string;
     readonly palette: true;
-    readonly slash?: { readonly name: string };
+    readonly slash?: { readonly name: string; readonly aliases?: string[] };
     readonly run: () => Promise<void>;
   }[];
 }
@@ -52,7 +52,8 @@ export default {
               description: "List Claude Code, Codex and OpenCode sessions from Workit's index",
               group: "Workit",
               palette: true,
-              slash: { name: "workit-sessions" },
+              // The name up to 5.0.1; a row shows it only to someone who types it.
+              slash: { name: "wk-sessions", aliases: ["workit-sessions"] },
               run: async () => (await import("./sessions")).showSessions(context.ui),
             },
             {
@@ -68,7 +69,7 @@ export default {
                 if (sessionID)
                   await context.client.session.command({
                     sessionID,
-                    name: "workit-next-model",
+                    name: "wk-next-model",
                     text: "",
                   });
               },

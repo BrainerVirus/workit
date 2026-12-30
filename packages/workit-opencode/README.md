@@ -9,7 +9,7 @@ what it really did.
 
 - **When you are back** after four hours or on a new day, a few lines in the
   conversation say what needs you, what is done and what is next. All of it any
-  time: `/workit-catch-up`, without a model turn.
+  time: `/wk-catch-up`, without a model turn.
 - **Checks and reviews on record.** The `workit` CLI runs them and writes down
   what it saw; a session that did not write the code reviews it.
 - **Your limits.** Each workspace says how far an agent may go without asking.

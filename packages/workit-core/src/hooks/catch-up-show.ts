@@ -34,7 +34,7 @@ import type { HookInput } from "./protocol";
 const LIMIT_MS = 1_000;
 
 /** The command of a host that shows the catch-up when the person asks for it. */
-export const CATCH_UP_COMMAND = "workit-catch-up";
+export const CATCH_UP_COMMAND = "wk-catch-up";
 
 export type Overview = {
   /** The person's text. */

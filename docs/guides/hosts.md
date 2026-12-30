@@ -416,8 +416,8 @@ The package also exports a TUI plugin (`@workit-dev/opencode/tui`, built to
 `opencode.json` that registers Workit; no `cli.json` entry is needed (checked
 live on 2026-12-15).
 
-It adds "Workit: go on with the next model" (`/workit-next-model`) to the command palette, and `/workit-sessions` to slash completion and the palette
-(OpenCode's own `/sessions` switches OpenCode sessions). The command runs
+It adds "Workit: go on with the next model" (`/wk-next-model`) to the command palette, and `/wk-sessions` to slash completion and the palette
+(OpenCode's own `/sessions` switches OpenCode sessions; the old name `/workit-sessions` still finds it). The command runs
 `workit sessions list --json` when you invoke it, never at load, and opens a
 picker of the newest 50 sessions grouped by host. Each row reads repo, branch,
 age and the id's start (`shop-api  fix/login  2h  ses_d818`), fits the narrow
@@ -433,12 +433,13 @@ moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
 ### The catch-up in OpenCode
 
-`/workit-catch-up`, in the Desktop app and in the terminal, shows the [catch-up](concepts.md#catch-up) in the
+`/wk-catch-up`, in the Desktop app and in the terminal, shows the [catch-up](concepts.md#catch-up) in the
 conversation: what `workit catch-up` says, with the first question on top, without a model turn. While the agent works, it comes after its next
 tool call or at the end of its run. When you are back after four hours or on a new day, a short one of at most eight
 lines comes by itself.
 
-The terminal shows all lines. Desktop 2.6.7 shows the first one, which is the first question, and the others when you click it and then point at it.
+The terminal shows all lines. Desktop 2.6.7 shows one line, cut at its width, which starts with the first question. A click on it does nothing; pointing at it shows all lines in small text.
+Where several notices follow a reply, Desktop folds them into one line such as "2 Notices": a click opens and closes that list, and each of them stays one line.
 There is nothing to enable: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
 
 ## Codex CLI / desktop

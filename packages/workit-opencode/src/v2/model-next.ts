@@ -474,7 +474,7 @@ export const createNextModel = (
     return { model, tokens: last?.tokens ? sizeOf(last.tokens) : 0 };
   };
   /**
-   * `/workit-next-model`: what `auto` would do now, for this session and until
+   * `/wk-next-model`: what `auto` would do now, for this session and until
    * this limit is over. With words behind it they are the next message.
    */
   const command = async (id: string, prompt: Prompt, delivery: unknown): Promise<void> => {

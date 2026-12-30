@@ -1,4 +1,4 @@
-// `/workit-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
+// `/wk-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
 // `workit catch-up` on the screen, starts no model turn, and what it told does not come by itself.
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import {
@@ -25,7 +25,7 @@ import { fakeHost, user } from "./fake-host";
 
 setDefaultTimeout(spawnHeavyTimeout());
 
-const COMMAND = "workit-catch-up";
+const COMMAND = "wk-catch-up";
 const MODEL = { providerID: "openai", id: "gpt-6" };
 const RUNNING = { created: 1, updated: 40, busy: 30, idle: 20 };
 const saved = { ...process.env };
@@ -105,7 +105,7 @@ const printed = async (cwd: string): Promise<string> => {
   return out.trimEnd();
 };
 
-test("Given a person who is back, When they run /workit-catch-up, Then the screen has the text of `workit catch-up`, no turn starts, and it does not come by itself after", async () => {
+test("Given a person who is back, When they run /wk-catch-up, Then the screen has the text of `workit catch-up`, no turn starts, and it does not come by itself after", async () => {
   const { root, host } = await setup();
   const text = await printed(root);
   expect(text).toContain("1. Pick a color   I recommend: blue");
@@ -132,7 +132,7 @@ test("Given the command, Then the model reads one line on what is on the screen 
   const shown = { ...user(text), metadata };
   const beside = await host.request([shown, user("go on")]);
   const first = beside.messages[0].content[0].text;
-  expect(first).toContain("the user ran /workit-catch-up. The catch-up is on their");
+  expect(first).toContain("the user ran /wk-catch-up. The catch-up is on their");
   expect(first).not.toContain("Pick a color");
   const alone = await host.request([shown]);
   expect(alone.messages.at(-1)!.content[0].text).toContain("There is nothing to do");
@@ -347,7 +347,7 @@ test("Given a command that waits for a run, When the person types in another win
 
 test("Given a server that refuses it three times, Then the agent is asked to say so, once, and the person's later messages try no more", async () => {
   const ASKS =
-    "their catch-up could not be shown on their screen. Tell them in one line: /workit-catch-up shows it.";
+    "their catch-up could not be shown on their screen. Tell them in one line: /wk-catch-up shows it.";
   const { host } = await setup();
   host.state.refuses = 3;
   const asked: boolean[] = [];
@@ -380,7 +380,7 @@ test("Given a catch-up that waits too long behind a run three times, Then one li
   expect(heads(host)).toEqual([]);
   expect(
     host.state.sent.filter(({ description }) =>
-      description.includes("The catch-up could not be shown: /workit-catch-up shows it."),
+      description.includes("The catch-up could not be shown: /wk-catch-up shows it."),
     ),
   ).toHaveLength(1);
 });
