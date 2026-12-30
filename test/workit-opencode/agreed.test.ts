@@ -152,8 +152,6 @@ test("Given a card that the panel had to cut, When the question changed where th
     text,
     recommend: "yes",
     via: "list",
-    personWrote: false,
-    expiring: false,
     ...more,
   });
   const old = ask(`${start}, then keep the backup?`);
@@ -190,7 +188,10 @@ test("Given a text that copies a card, a Reply, a card the person changed or one
 test("Given a card that waited while the question changed, When it is sent, Then the changed question stays; in each language the unchanged one closes", async () => {
   const { input, open, cardOf, send } = await setup();
   const old = cardOf(COLOR);
-  recordAnswerAsks(input, `**Needs you**\n1. ${COLOR} (I recommend: green)`);
+  recordAnswerAsks(
+    input,
+    `**Needs you**\n1. ${LICENSE} (I recommend: MIT)\n2. ${COLOR} (I recommend: green)`,
+  );
   await send("msg_2", "go on", [old]);
   expect(open()).toEqual([LICENSE, COLOR].toSorted());
   await send("msg_3", "sigue", [cardOf(COLOR, "es"), cardOf(LICENSE, "pt")]);

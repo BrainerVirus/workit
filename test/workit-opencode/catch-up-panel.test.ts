@@ -330,7 +330,7 @@ test("Given commit ids, markup and control characters in what an agent wrote, Th
   expect(item.text).toBe("Merge the ‹b›fix‹/b› now");
 });
 
-test("Given one question in two wordings, or two of one title, Then a row has the newest words and recommendation, and Agree and a quote name each with its id", () => {
+test("Given two questions of one title, Then each has a row, an Agree and a quote of its own, whatever was recommended", () => {
   const ask = (item: string, text: string, at: number, recommend?: string) => ({
     ...FULL.needsYou[0],
     item,
@@ -344,30 +344,15 @@ test("Given one question in two wordings, or two of one title, Then a row has th
       needsYou: [ask("a1b2c3d4e5f6", old[0], 9, old[1]), ask("b1b2c3d4e5f6", now[0], 5, now[1])],
     }).tabs[0].items;
   const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
-  for (const advice of ["MIT", undefined]) {
-    const [row, ...more] = rows([cli, advice], [server, "MIT"]);
-    expect(more).toEqual([]);
-    expect(row.note).toBe(`MIT · also asked: “${cli}”`);
-    expect(row.acts![0].say).toBe(`Agreed with the recommendation: MIT [b1b2c3]\n${cli} [a1b2c3]`);
-    expect(row.quote).toBe(`${server}\nI recommend: MIT\n${cli}\n[b1b2c3] [a1b2c3]`);
+  for (const advice of ["MIT", "Apache"]) {
+    const two = rows([cli, advice], [server, "MIT"]);
+    expect(two.map(({ acts }) => acts![0].say)).toEqual([
+      `Agreed with the recommendation: ${advice} [a1b2c3]`,
+      "Agreed with the recommendation: MIT [b1b2c3]",
+    ]);
+    expect(two.map(({ note }) => note)).toEqual([advice, "MIT"]);
+    expect(two[1].quote).toBe(`${server}\nI recommend: MIT`);
   }
-  // Two different choices are two rows, each with its own Agree.
-  const two = rows([cli, "Apache"], [server, "MIT"]);
-  expect(two.map(({ acts }) => acts![0].say)).toEqual([
-    "Agreed with the recommendation: Apache [a1b2c3]",
-    "Agreed with the recommendation: MIT [b1b2c3]",
-  ]);
-  // Told again it is one, whatever was recommended before.
-  const [again, ...none] = rows(
-    ["Boat name: what name do you want?", "Heron"],
-    ["Boat name: what should it be called?", "Kestrel"],
-  );
-  expect(none).toEqual([]);
-  expect(again.note).toBe("Kestrel · also asked: “Boat name: what name do you want?”");
-  // The newest words have no recommendation: the older one is only shown.
-  const [open] = rows([cli, "MIT"], [server]);
-  expect(open.acts).toBeUndefined();
-  expect(open.note).toBe(`Also asked: “${cli}” (I recommend: MIT)`);
 });
 
 test("Given hidden questions, one that blocks a branch, and what can be undone or dropped, Then nothing that the person reads has an id, a command or a path", () => {
@@ -4317,12 +4302,12 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     const hidden = () => ask(true).tabs[0].items.find(({ id }) => id === "hidden")?.inside ?? [];
     expect(hidden().map(({ text, does }) => [text, does!.map(({ label }) => label)])).toEqual([
       ["Which name?", ["Still open", "Done"]],
-      // A later list left it out.
-      ["Pick a color", ["Still open", "Done"]],
     ]);
+    // An older version hid it after three messages and a list: it is out, and offered nowhere.
+    expect(needs(true)).not.toContain("Pick a color");
     expect(mark("c1b2c3d4e5f6", "open")).toBe(true);
     expect(needs(true)).toContain("Which name?");
-    expect(hidden().map(({ text }) => text)).toEqual(["Pick a color"]);
+    expect(hidden()).toEqual([]);
     rows = readFileSync(file, "utf8");
     row("needs.settled", -1, { item: "c1b2c3d4e5f6", how: "said" });
     expect(mark("c1b2c3d4e5f6", "undo")).toBe(false);
@@ -4336,7 +4321,7 @@ test("Given a repository, When the window part asks, Then it gets what is open n
     rows = readFileSync(file, "utf8");
     row("needs.settled", -2, { item: "c1b2c3d4e5f6", how: "said" });
     expect(mark("c1b2c3d4e5f6", "done")).toBe(true);
-    expect([needs(true).includes("Which name?"), hidden().length]).toEqual([false, 1]);
+    expect([needs(true).includes("Which name?"), hidden().length]).toEqual([false, 0]);
     for (const of of [true, false]) {
       expect(needs(of)).toContain("Which license?");
       expect(needs(of)).not.toContain("Which name?");

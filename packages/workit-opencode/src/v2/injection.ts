@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { childSessionId, judgeBranch, verdictCommand } from "@workit-dev/core/src/host-session";
 import type { HookInput } from "@workit-dev/core/hooks";
-import { saidOnce } from "@workit-dev/core/src/hooks/said-once";
 import { standingSinceStart } from "@workit-dev/core/src/hooks/standing";
 import {
   NESTED_DELEGATION_ORDER,
@@ -55,9 +54,7 @@ export const injectAgentContext = (
 ): void => {
   if (!session || !sameWorkspace(root, session.directory)) return;
   const bootstrap =
-    session.parentID === undefined
-      ? getWorkitBootstrap(session.directory ?? root, saidOnce(inputOf(root, session)))
-      : null;
+    session.parentID === undefined ? getWorkitBootstrap(session.directory ?? root) : null;
   const taskContext = compactContextFor(root, session.id);
   const workerContext = session.parentID
     ? workerContextFor(root, session.id, session.parentID, directChildren)
@@ -137,7 +134,7 @@ export const injectModelSwitch = (
   if (!session || !sameWorkspace(root, session.directory)) return;
   const contract = session.parentID
     ? workerContextFor(root, session.id, session.parentID, directChildren)
-    : getWorkitBootstrap(session.directory ?? root, saidOnce(inputOf(root, session)));
+    : getWorkitBootstrap(session.directory ?? root);
   const taskContext = compactContextFor(root, session.id);
   const parts = [
     contract,

@@ -219,7 +219,6 @@
     "test/workit-core/hooks/raw-git.test.ts": 5986,
     "test/workit-core/hooks/requests-proof.test.ts": 523,
     "test/workit-core/hooks/requests.test.ts": 2490,
-    "test/workit-core/hooks/said-once.test.ts": 5598,
     "test/workit-core/hooks/server-gate.test.ts": 872,
     "test/workit-core/hooks/session-marker.test.ts": 340,
     "test/workit-core/hooks/shell-oracle.test.ts": 4997,

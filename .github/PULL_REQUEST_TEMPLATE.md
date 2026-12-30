@@ -1,35 +1,11 @@
-<!-- PR title = squash commit subject: a Conventional Commit, e.g. `feat(cli): add stack land --max`. Add `!` for breaking changes. -->
+<!-- What was wrong, then what happens now: 1-3 sentences in the user's words, no heading. -->
 
-## What and why
+## Proof
 
-<!-- What changes, and the problem it solves. Link the issue, spec or plan (docs/…) if there is one. -->
+<!-- What you did on the real thing and what you saw. Something a person sees: a Before | After table with pictures, or a short video for movement. Logic, a crash, speed: the log lines that matter, folded in <details>, or a table of numbers. Docs, tests, a rename: one line. -->
 
-## Scenarios covered
+## Not tried
 
-<!-- Given / When / Then for the behavior this PR adds or changes, and where each is tested. -->
+<!-- What you left out or could not check; else "Nothing left out." -->
 
-- Given …, when …, then … (`test/…`)
-
-## Verification
-
-<!-- Evidence, not claims. Paste `workit check` results or command output. -->
-
-- [ ] `bun run lint`, `bun run format:check`, `bun run typecheck`
-- [ ] `bun run test` (and `bun run test:packaging` if packaging, install or doctor code changed)
-- [ ] Exercised on the affected host(s) or CLI:
-
-```text
-workit check …
-```
-
-## Breaking changes
-
-<!-- None, or what breaks and how users migrate (also add `!` / a BREAKING CHANGE footer). -->
-
-None.
-
-## Checklist
-
-- [ ] README / `docs/guides/` updated for user-facing changes
-- [ ] Host differences are explicit (a host that cannot observe something says so)
-- [ ] Existing user config, pins and grants are preserved
+<!-- Only when it is hard to undo or can break others: a "## Risk" heading with who breaks and how to undo it. Else delete this comment. -->

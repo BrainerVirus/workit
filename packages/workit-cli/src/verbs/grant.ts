@@ -326,7 +326,7 @@ const describeSteps = (
 const PR_TEMPLATE_TEXT: Record<string, string> = {
   auto: "the repo's GitHub/GitLab PR template, checked by workit pr create; without one, Workit's as a suggestion",
   repo: "the repo's GitHub/GitLab PR template; workit pr create refuses without one",
-  workit: "Workit's Summary, Evidence, Merge danger",
+  workit: "Workit's Proof, Not tried",
 };
 
 const RELEASE_NOTES_TEXT: Record<ReleaseNotesMode, string> = {

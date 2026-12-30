@@ -2,12 +2,12 @@
 // they are back, or with `--agent` the recap for an agent, both from one state.
 // Inside a host it is about the session, in a terminal about the repository.
 // `--done <id>` closes the question with that id, or drops what a compaction
-// noted; `--noted` lists all of that. A position is no id: another
-// answer may have moved it, so a refused one names the ids. What was probably
-// answered and guesses that expired are counted, and listed with `--expired`, which also
-// has what an agent's `Settled:` line closed; `--reopen <id>` opens one again. `--user-does <id>`:
-// the person does it themselves, so it no longer waits; `--due` brings it back once. `--set auto|off`:
-// whether it shows by itself when the person is back (hooks/catch-up-show.ts).
+// noted; `--noted` lists all of that, what an agent's `Settled:` line or a click
+// closed and what the person does themselves. A position is no id: another
+// answer may have moved it, so a refused one names the ids.
+// `--reopen <id>` opens one again. `--user-does <id>`: the person does it themselves,
+// so it no longer waits; `--due` brings it back once. `--set auto|off`: whether it
+// shows by itself when the person is back (hooks/catch-up-show.ts).
 import { parseArgs } from "node:util";
 import { readCatchUp, type CatchUp } from "@workit-dev/core/src/catch-up";
 import { recapLines } from "@workit-dev/core/src/catch-up-agent";
@@ -18,11 +18,11 @@ import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import { configuredLocale, wordsFor } from "@workit-dev/core/src/catch-up-words";
 import { isCatchUpMode, writeCatchUpMode } from "@workit-dev/core/src/core/config";
 import { parseDuration } from "@workit-dev/core/src/duration";
-import { twinsOf } from "@workit-dev/core/src/hooks/needs-likeness";
 import { forgetNote, leaveToPerson } from "@workit-dev/core/src/hooks/needs-you";
 import type { HookInput } from "@workit-dev/core/src/hooks/protocol";
 import { actorFromEnv, type LedgerActor } from "@workit-dev/core/src/ledger";
 import {
+  leftToSee,
   quoted,
   readable,
   readAsks,
@@ -33,17 +33,13 @@ import {
 } from "@workit-dev/core/src/needs-you";
 import { emit, fail, ok, type Io } from "../output";
 import { createStyle } from "../style";
-import { byPerson } from "./grant";
 
 const USAGE =
-  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--set auto|off] [--json]";
+  "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--noted] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--set auto|off] [--json]";
 
 const withId = (ask: OpenAsk) => ({ id: shortId(ask), ...ask });
 const lineOf = (ask: OpenAsk): string =>
-  `  ${shortId(ask)}  ${ask.via === "text" ? "? " : ""}${readable(ask.text)}${ask.recommend ? `  (recommended: ${readable(ask.recommend)})` : ""}`;
-
-const beforeOf = ({ before = [] }: OpenAsk): string[] =>
-  before.map((words) => `          before: ${readable(words)}`);
+  `  ${shortId(ask)}  ${readable(ask.text)}${ask.recommend ? `  (recommended: ${readable(ask.recommend)})` : ""}`;
 
 /** Every note a compaction made, a `?` before one that only the person may confirm. */
 const notedList = ({ noted, orders }: CatchUp): string[] => [
@@ -64,23 +60,17 @@ const notedList = ({ noted, orders }: CatchUp): string[] => [
     : []),
 ];
 
-/** What goes with `ask`: the row that the person reads, when it is their own act; an agent closes what it names. */
-const rowOf = (io: Io, actor: LedgerActor, open: OpenAsk[], ask: OpenAsk): OpenAsk[] => {
-  const row = byPerson(io, actor) ? twinsOf(open).find((each) => each.includes(ask)) : undefined;
-  return [ask, ...(row ?? []).filter((each) => each !== ask)];
-};
-
 const iso = (at: number): string => new Date(at).toISOString();
 
 const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: string): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
-  const { open, expired, settled, theirs } = read.value;
+  const { open, left, settled, theirs } = read.value;
   // Six characters as shown; more of them when two items share those.
   const named =
     done.length < 6
       ? []
-      : [...open, ...expired, ...settled, ...theirs].filter((ask) => ask.item.startsWith(done));
+      : [...open, ...left, ...settled, ...theirs].filter((ask) => ask.item.startsWith(done));
   const kept = readNotes(io.cwd, session);
   if (!kept.ok) return emit(io, fail(kept.code, kept.error));
   const notes = done.length < 6 ? [] : kept.value.filter(({ item }) => item.startsWith(done));
@@ -100,23 +90,9 @@ const closeAsk = (io: Io, actor: LedgerActor, session: string | null, done: stri
       }),
     );
   const [ask] = named;
-  const closing = rowOf(io, actor, open, ask);
-  for (const each of closing) {
-    const written = settleAsk(io.cwd, actor, each);
-    if (!written.ok) return emit(io, fail(written.code, written.error));
-  }
-  return emit(
-    io,
-    ok({ closed: ask, ...(closing.length > 1 ? { row: closing.map(withId) } : {}) }),
-    () =>
-      closing.length > 1
-        ? [
-            ...closing.map((each) => `closed: [${shortId(each)}] ${readable(each.text)}`),
-            "Does one still wait? Open it again:",
-            ...closing.map((each) => `  workit catch-up --reopen ${shortId(each)}`),
-          ]
-        : [`closed: ${readable(ask.text)}`],
-  );
+  const written = settleAsk(io.cwd, actor, ask);
+  if (!written.ok) return emit(io, fail(written.code, written.error));
+  return emit(io, ok({ closed: ask }), () => `closed: ${readable(ask.text)}`);
 };
 
 /** The person does it themselves: out of Needs you, until `due` is near. */
@@ -129,58 +105,47 @@ const leave = (
 ): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
-  const { open, expired, settled, theirs } = read.value;
+  const { open, left, settled, theirs } = read.value;
   const named =
     id.length < 6
       ? []
-      : [...open, ...expired, ...settled, ...theirs].filter(({ item }) => item.startsWith(id));
+      : [...open, ...left, ...settled, ...theirs].filter(({ item }) => item.startsWith(id));
   if (named.length !== 1)
     return emit(
       io,
       fail("not_found", `--user-does takes the id of one item, not "${id}"`, {
         unblock: open.length
           ? `workit catch-up --user-does <id>: ${open.map((ask) => `${shortId(ask)} (${ask.text})`).join(", ")}`
-          : "workit catch-up --expired",
+          : "workit catch-up --noted",
       }),
     );
   const [ask] = named;
-  const leaving = rowOf(io, actor, open, ask);
-  for (const each of leaving) {
-    const written = leaveToPerson(io.cwd, actor, each, due);
-    if (!written.ok) return emit(io, fail(written.code, written.error));
-  }
+  const written = leaveToPerson(io.cwd, actor, ask, due);
+  if (!written.ok) return emit(io, fail(written.code, written.error));
   const back = due === null ? "no reminder" : `it comes back once, before ${dueDay(iso(due))} ends`;
-  return emit(
-    io,
-    ok({
-      userDoes: ask,
-      due: due === null ? null : iso(due),
-      ...(leaving.length > 1 ? { row: leaving.map(withId) } : {}),
-    }),
-    () => [
-      ...leaving.map((each) => `the user does it: [${shortId(each)}] ${readable(each.text)}`),
-      `${back}; listed in workit catch-up --expired, --reopen <id> if it waits again, --done <id> when it is done`,
-    ],
-  );
+  return emit(io, ok({ userDoes: ask, due: due === null ? null : iso(due) }), () => [
+    `the user does it: [${shortId(ask)}] ${readable(ask.text)}`,
+    `${back}; listed in workit catch-up --noted, --reopen <id> if it waits again, --done <id> when it is done`,
+  ]);
 };
 
-/** What an agent closed, or what was hidden, waits again. */
+/** What an agent closed, or what fell out of its list, waits again. */
 const openAgain = (io: Io, actor: LedgerActor, session: string | null, id: string): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
-  const { expired, settled, done, theirs } = read.value;
+  const { left, settled, done, theirs } = read.value;
   const named =
     id.length < 6
       ? []
-      : [...expired, ...settled, ...done, ...theirs].filter(({ item }) => item.startsWith(id));
+      : [...left, ...settled, ...done, ...theirs].filter(({ item }) => item.startsWith(id));
   if (named.length !== 1)
     return emit(
       io,
       fail(
         "not_found",
-        `--reopen takes the id of one item of --expired or one closed with --done, not "${id}"`,
+        `--reopen takes the id of one item of --noted or one closed with --done, not "${id}"`,
         {
-          unblock: "workit catch-up --expired",
+          unblock: "workit catch-up --noted",
         },
       ),
     );
@@ -281,6 +246,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   if (values.repo && values.session !== undefined) return invalid("--repo or --session, not both");
   if (values.set !== undefined) return setMode(io, values.set);
+  // A removed name answers for the rest of 5.x (#1516).
+  if (values.expired)
+    return emit(
+      io,
+      ok({ removed: "--expired", use: "--noted" }),
+      () =>
+        "--expired is gone, nothing is hidden any more; what was settled or is yours: workit catch-up --noted",
+    );
   const session = values.repo ? null : values.session?.trim() || actor.session;
   if (values.done !== undefined) return closeAsk(io, actor, session, values.done);
   if (values.reopen !== undefined) return openAgain(io, actor, session, values.reopen);
@@ -304,46 +277,35 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (!read.ok) return emit(io, fail(read.code, read.error));
   const state = read.value;
   // Every one there is, also those from before the part of the ledger the view reads.
-  let hidden: OpenAsk[] | null = null;
+  const asks = values.noted ? readAsks(io.cwd, session) : null;
+  if (asks && !asks.ok) return emit(io, fail(asks.code, asks.error));
   /** What an agent says was settled: it may be wrong, and only here it can be seen. */
-  let settled: OpenAsk[] = [];
-  let theirs: OpenAsk[] = [];
+  const settled = asks?.value.settled ?? [];
+  const out = asks ? leftToSee(asks.value).toReversed() : [];
+  const theirs = asks?.value.theirs ?? [];
   /** What a click of the person in a panel closed. */
-  let clicked: OpenAsk[] = [];
-  if (values.expired) {
-    const asks = readAsks(io.cwd, session);
-    if (!asks.ok) return emit(io, fail(asks.code, asks.error));
-    settled = asks.value.settled;
-    theirs = asks.value.theirs;
-    clicked = asks.value.done.filter((ask) => ask.clicked);
-    const shown = new Set(state.needsYou.map(({ item }) => item));
-    hidden = [...asks.value.open.filter(({ item }) => !shown.has(item)), ...asks.value.expired];
-  }
-  const { expired, settled: closedByAgent, theirs: own, needsYou, ...rest } = state;
+  const clicked = (asks?.value.done ?? []).filter((ask) => ask.clicked);
+  const { expired: _none, settled: closedByAgent, theirs: own, needsYou, leftOut, ...rest } = state;
   const data = {
     ...rest,
     needsYou: needsYou.map(withId),
-    /** The ids of each row that the person reads. */
-    needsYouRows: twinsOf(needsYou).map((row) => row.map(shortId)),
-    expired: hidden?.length ?? expired.length,
+    leftOut: leftOut.map(withId),
     settled: closedByAgent.length,
     userDoes: own.map(withId),
-    ...(hidden
-      ? {
-          expiredGuesses: hidden.map(withId),
-          settledAsks: settled.map(withId),
-          clickedDone: clicked.map(withId),
-        }
-      : {}),
+    ...(asks ? { settledAsks: settled.map(withId), clickedDone: clicked.map(withId) } : {}),
   };
   return emit(io, ok(data), () => {
-    if (values.noted) return notedList(state);
-    const closed = settled.length
+    const closed = out.length
       ? [
-          "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",
-          ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
+          "Left out of the newest list: --done <id> if it is settled, --reopen <id> if it still waits",
+          ...out.map(lineOf),
         ]
       : [];
+    if (settled.length)
+      closed.push(
+        "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",
+        ...settled.map((ask) => `${lineOf(ask)}  (settled: ${readable(ask.settled ?? "")})`),
+      );
     if (clicked.length)
       closed.push(
         "Closed with a click in the panel: --reopen <id> if one still waits",
@@ -354,34 +316,15 @@ export async function run(argv: string[], io: Io): Promise<number> {
         "The user does these: --done <id> when it is done, --reopen <id> if it waits for them again",
         ...theirs.map((ask) => `${lineOf(ask)}${ask.due ? `  (due ${dueDay(ask.due)})` : ""}`),
       );
-    const listed = hidden?.length
-      ? [
-          "Hidden: a line in the agent's next list or --reopen <id> opens one again, --done <id> closes it",
-          ...hidden.flatMap((ask) => [
-            `${lineOf(ask)}  (${ask.answered ? "probably answered" : "expired guess"})`,
-            ...beforeOf(ask),
-          ]),
-        ]
-      : [];
-    const reworded = hidden ? needsYou.filter(({ before }) => before) : [];
-    if (reworded.length)
-      listed.push(
-        "Open, in new words:",
-        ...reworded.flatMap((ask) => [lineOf(ask), ...beforeOf(ask)]),
-      );
-    if (values.agent)
-      return [...recapLines(state, "full", readCheckout(io.cwd)), ...listed, ...closed];
+    if (values.noted) return [...notedList(state), ...closed];
+    if (values.agent) return recapLines(state, "full", readCheckout(io.cwd));
     const stdout = io.terminals?.stdout;
     const style = createStyle({ stream: stdout, env: io.env, json: io.json });
     const lines = personLines(
-      hidden ? { ...state, expired: [], settled: [] } : state,
+      state,
       wordsFor(configuredLocale()),
       stdout?.isTTY ? stdout.columns : undefined,
     );
-    return [
-      ...lines.map(({ label, text }) => (label ? style.bold(label) : "") + text),
-      ...listed,
-      ...closed,
-    ];
+    return lines.map(({ label, text }) => (label ? style.bold(label) : "") + text);
   });
 }

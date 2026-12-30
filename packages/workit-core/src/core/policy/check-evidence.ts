@@ -94,7 +94,7 @@ export const laneMergeBase = (cwd: string, lane: BranchLane): string | null =>
   lane.base && lane.head ? mergeBase(cwd, lane.base, lane.head) : null;
 
 /** The check names of the checks config committed at `rev`; null when it has none that reads. */
-function committedChecks(cwd: string, rev: string): Set<string> | null {
+export function committedChecks(cwd: string, rev: string): Set<string> | null {
   const text = fileAt(cwd, rev, CHECKS_FILE) ?? fileAt(cwd, rev, LEGACY_CHECKS_FILE);
   if (text === null) return null;
   try {

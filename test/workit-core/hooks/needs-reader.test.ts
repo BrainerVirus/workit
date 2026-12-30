@@ -1,7 +1,7 @@
-// What an answer says is waiting for the person: the **Needs you** list, else
-// the sentences that ask. The answers are made up in the shapes of real ones.
+// What an answer lists under **Needs you** for the person. The answers are made up
+// in the shapes of real ones.
 import { expect, test } from "bun:test";
-import { readList, readSentences } from "@/packages/workit-core/src/hooks/needs-reader";
+import { readList } from "@/packages/workit-core/src/hooks/needs-reader";
 
 test("Given a Needs you list, When it is read, Then each numbered line is one ask with its recommendation, in any language", () => {
   const answer = [
@@ -14,14 +14,12 @@ test("Given a Needs you list, When it is read, Then each numbered line is one as
     "   only you have it",
     "4. **Delete the old logs?** I recommend: yes, they are copies",
   ].join("\n");
-  expect(readList(answer)).toMatchObject({
-    asks: [
-      { text: "Release 2.4.0 once the installer fix is in?", recommend: "yes" },
-      { text: "¿Botón azul o verde?", recommend: "azul (el de la marca)" },
-      { text: "Change the lab password, only you have it" },
-      { text: "Delete the old logs?", recommend: "yes, they are copies" },
-    ],
-  });
+  expect(readList(answer)).toEqual([
+    { text: "Release 2.4.0 once the installer fix is in?", recommend: "yes" },
+    { text: "¿Botón azul o verde?", recommend: "azul (el de la marca)" },
+    { text: "Change the lab password, only you have it" },
+    { text: "Delete the old logs?", recommend: "yes, they are copies" },
+  ]);
 });
 
 test("Given the heading's other spellings, When the list is read, Then it is found; text after the next heading or paragraph is not part of it", () => {
@@ -39,25 +37,26 @@ test("Given the heading's other spellings, When the list is read, Then it is fou
     expect(
       readList(`${heading}\n\n- Pick a color\n- Approve the text\n\nI go on with the tests.`),
       heading,
-    ).toMatchObject({ asks: [{ text: "Pick a color" }, { text: "Approve the text" }] });
-  expect(readList("**Needs you**\n1. Pick a color\n\n**Next**\n1. The tests")?.asks).toEqual([
+    ).toEqual([{ text: "Pick a color" }, { text: "Approve the text" }]);
+  expect(readList("**Needs you**\n1. Pick a color\n\n**Next**\n1. The tests")).toEqual([
     { text: "Pick a color" },
   ]);
   for (const mark of ["**", "__"]) {
     expect(
-      readList(`${mark}Needs you${mark}\n1. Pick a color\n\n${mark}Next${mark}\n1. The tests`)
-        ?.asks,
+      readList(`${mark}Needs you${mark}\n1. Pick a color\n\n${mark}Next${mark}\n1. The tests`),
     ).toEqual([{ text: "Pick a color" }]);
-    expect(readList(`${mark}Needs you${mark}: approve the text`)?.asks).toEqual([
+    expect(readList(`${mark}Needs you${mark}: approve the text`)).toEqual([
       { text: "approve the text" },
     ]);
   }
 });
 
-test("Given a line that introduces the list, or another heading of its kind, When it is read, Then the line is no ask", () => {
-  expect(
-    readList("**Decisions for you**\nThese decide the direction:\n- Tabs or one page?"),
-  ).toEqual({ asks: [{ text: "Tabs or one page?" }] });
+test("Given a line that introduces the list, When it is read, Then the line is no ask; under another heading there is no list", () => {
+  expect(readList("**Needs you**\nThese decide the direction:\n- Tabs or one page?")).toEqual([
+    { text: "Tabs or one page?" },
+  ]);
+  for (const other of ["**Decisions for you**", "## Your call", "**Questions for you**"])
+    expect(readList(`${other}\n- Tabs or one page?`), other).toBeNull();
 });
 
 test("Given Te necesita or Precisa de você without marks, When no items follow at once or it is a question, Then it is prose; Needs you stays as it was", () => {
@@ -66,20 +65,20 @@ test("Given Te necesita or Precisa de você without marks, When no items follow 
   for (const line of ["¿Te necesita?", "Te necesita?", "Precisa de você?", "- Te necesita"])
     expect(readList(`${line}\n- Pick a color`), line).toBeNull();
   // Prose inside a list ends it for nobody.
-  expect(readList("**Needs you**\n1. Pick a color\n\n¿Te necesita?\n\n2. Tabs?")?.asks).toEqual([
+  expect(readList("**Needs you**\n1. Pick a color\n\n¿Te necesita?\n\n2. Tabs?")).toEqual([
     { text: "Pick a color" },
     { text: "Tabs?" },
   ]);
   for (const heading of ["Needs you:", "**Te necesita**", "## Te necesita"])
-    expect(readList(`${heading}\nPick a color`)?.asks, heading).toEqual([{ text: "Pick a color" }]);
+    expect(readList(`${heading}\nPick a color`), heading).toEqual([{ text: "Pick a color" }]);
 });
 
 test("Given a line that is only a name such as __init__, When it stands in a list, Then the list goes on after it", () => {
   for (const name of ["__init__", "__my_name2__"])
-    expect(
-      readList(`**Needs you**\n1. Rename this?\n\n${name}\n\n2. Pick a color`)?.asks,
-      name,
-    ).toEqual([{ text: "Rename this?" }, { text: "Pick a color" }]);
+    expect(readList(`**Needs you**\n1. Rename this?\n\n${name}\n\n2. Pick a color`), name).toEqual([
+      { text: "Rename this?" },
+      { text: "Pick a color" },
+    ]);
 });
 
 test("Given a list of nothing, a quoted or fenced list, or no list, When it is read, Then there is none", () => {
@@ -98,92 +97,68 @@ test("Given a list of nothing, a quoted or fenced list, or no list, When it is r
     expect(readList(answer), answer).toBeNull();
 });
 
-test("Given an answer without a list, When its sentences are read, Then an open question near the end or a wait for the person is an ask; a finished report is not", () => {
-  const asks = (answer: string) => readSentences(answer).map((ask) => ask.text);
-  expect(asks("The draft is ready.\n\nShould I post it?")).toEqual(["Should I post it?"]);
-  expect(asks("- The upload is waiting for your OK.\n- The tests pass.")).toEqual([
-    "The upload is waiting for your OK.",
-  ]);
-  expect(asks("Nothing needs you. The tests run and I report when they end.")).toEqual([]);
-  expect(asks("Why did it fail? The path was wrong.\n\nFixed.\n\nTests pass.\n\nDone.")).toEqual(
-    [],
-  );
-});
-
-const guessed = (answer: string) => readSentences(answer).map((ask) => ask.text);
-
-test("Given a status sentence that only sounds like an ask, When the answer is read, Then nothing is kept", () => {
-  for (const answer of [
-    "So everything you decided this week is in, except the menu.",
-    'If you say "Later", the app goes on, but the notice returns at each launch until you accept it.',
-    "I emptied it, because that page should only list what really needs you.",
-    'What you get after the update, and that the rest goes on even if you say "Later".',
-    'That a plugin cannot draw a false "Needs you" on the page.',
-    "I only need you if the server goes down.",
-    "The box sits above the input: what needs you, what is done.",
-    "The list shows each step that needs your OK.",
-    "Needs you shows only open steps now.",
-    "It doesn't need your decision, the default is fine.",
-    "The menu keeps the old order, as you decided.",
-    "The tool posts a comment only after you approve it.",
-    "Solo te necesito si se cae el servidor.",
-    "Só preciso de você se o servidor cair.",
+test("Given Needs you in bold with other words behind it, When numbered lines or a table stand right below, Then they are the list, and its own words are no item", () => {
+  const items = ["1. Pick a color", "2. Change the lab password"];
+  const table = ["| Ask |", "| --- |", "| Pick a color |", "| Change the lab password |"];
+  for (const line of [
+    "**Needs you** to decide:",
+    "**Needs you** — 2 items",
+    "**Needs you** before I go on",
+    "**Needs you** (drafts 1 and 2 are in my last message)",
+    "__Needs you__ for this:",
+    "**Te necesita** para decidir:",
   ])
-    expect(guessed(answer), answer).toEqual([]);
+    for (const below of [items, ["", ...items], ["", "", ...items], table])
+      expect(read("Done.", "", line, ...below), [line, ...below].join("\n")).toEqual(BOTH);
 });
 
-test("Given a direct question or an order in a paragraph, in three languages, When the answer is read, Then it is kept", () => {
-  for (const ask of [
-    "Should I delete the old logs?",
-    "If you agree, tell me which color to use.",
-    "I need your approval before I publish it.",
-    "The upload is ready and waiting for your answer.",
-    "The only thing that needs you is the lab password.",
-    "What I need from you: the lab password.",
-    "I publish it once you approve.",
-    "I can't move that branch, so you'll need to push the tag.",
-    "Once you approve the voice, the recording can start.",
-    'When you say "go", I\'ll publish it.',
-    "¿Borro los registros viejos?",
-    "Dime qué color prefieres.",
-    "Necesito tu aprobación para publicar.",
-    "Estoy esperando tu respuesta.",
-    "Posso apagar os registros antigos?",
-    "Me diga qual cor você prefere.",
-    "Preciso da sua aprovação para publicar.",
-    "Estou aguardando a sua resposta.",
+test("Given a sentence that begins with Needs you in bold, When a list stands right below by chance, Then it is read as one, the cost taken; without items right below it is prose", () => {
+  for (const line of [
+    "**Needs you** list format changed in the docs.",
+    "**Needs you** is now one list, see below",
+    "__Needs you__ and the panel are gone.",
+    "**Te necesita** el equipo para esto.",
+    "**Precisa de você** para isto.",
   ]) {
-    expect(guessed(`The menu is fixed.\n\n${ask}`), ask).toEqual([ask]);
-    expect(guessed(`Done so far:\n\n- The menu is fixed.\n- ${ask}`), ask).toEqual([ask]);
+    expect(read(line, "", "- Pick a color"), line).toEqual(["Pick a color"]);
+    for (const below of [
+      [],
+      ["", "The page is next."],
+      ["The page is next.", "", "- Pick a color"],
+      ["", "", "", "- Pick a color"],
+      ["```", "ls", "```", "- Pick a color"],
+      ["- [x] Done"],
+      ["- nothing"],
+    ])
+      expect(read(line, ...below), [line, ...below].join("\n")).toBeUndefined();
   }
 });
 
-test("Given an answer that says that nothing needs the person, When it is read, Then its statements are no guess, a direct question is", () => {
-  const waits = "The upload is waiting for your OK.";
-  for (const nothing of [
-    "Nothing needs you right now.",
-    "**Needs you**: nothing",
-    "**Needs you**\nNothing right now.",
-    "__Needs you__: nothing",
-    "Te necesita: nada",
-    "Precisa de você: nada",
-    "No necesito nada de ti.",
-    "Não preciso de nada de você.",
+test("Given Needs you alone on its line, with a count or with a colon, When it is read, Then it is a heading by its form", () => {
+  for (const line of [
+    "**Needs you**",
+    "**Needs you** (2)",
+    "**Needs you (2)**",
+    "**Needs you** 🔔",
+    "**Needs you:**",
+    "**Needs you**:",
+    "**Needs you before Friday:**",
+    "**Needs you now**",
+    "## Needs you now",
+    "## Needs you",
+    "## **Needs you**",
+    "**Still needs you**",
+    "**Te necesita**",
+    "**Precisa de você**:",
   ]) {
-    expect(guessed(`${waits}\n\n${nothing}`), nothing).toEqual([]);
-    expect(guessed(`${nothing}\n\n${waits} Should I delete the logs?`), nothing).toEqual([
-      "Should I delete the logs?",
-    ]);
+    expect(read(line, "", "- Pick a color"), line).toEqual(["Pick a color"]);
+    expect(read(line, "", "Pick a color"), line).toEqual(["Pick a color"]);
   }
-  // Something does.
-  for (const but of ["Nothing else needs you.", "Nothing needs you except the lab password."])
-    expect(guessed(`${waits}\n\n${but}`), but).toContain(waits);
+  for (const line of ["**Needs you**: approve the text", "**Needs you:** approve the text"])
+    expect(readList(line), line).toEqual([{ text: "approve the text" }]);
 });
 
-const read = (...lines: string[]) => {
-  const list = readList(lines.join("\n"));
-  return list && list.asks.map((ask) => ask.text);
-};
+const read = (...lines: string[]) => readList(lines.join("\n"))?.map((ask) => ask.text);
 const BOTH = ["Pick a color", "Change the lab password"];
 
 test("Given a paragraph, a code block, a ### heading, a rule or CRLF inside the list, When it is read, Then the list goes on to its end", () => {
@@ -225,11 +200,11 @@ test("Given the next heading of the same or a higher level, When the list is rea
       "Pick a color",
     ]);
   expect(
-    read("**Needs you**", "1. Pick a color", "", "**Your call**", "- Change the lab password"),
+    read("**Needs you**", "1. Pick a color", "", "**Needs you**", "- Change the lab password"),
   ).toEqual(BOTH);
 });
 
-test("Given a table, a code block that never ends or bare subheadings, When the list is read, Then each item is found; a paragraph that asks is unsure", () => {
+test("Given a table, a code block that never ends or bare subheadings, When the list is read, Then each item is found; a paragraph that asks is none", () => {
   const lists = {
     table: ["| # | what |", "|---|---|", "| 1 | Pick a color |", "| 2 | Change the lab password |"],
     "open fence before it": ["1. Pick a color", "```", "2. Change the lab password"],
@@ -237,12 +212,9 @@ test("Given a table, a code block that never ends or bare subheadings, When the 
   };
   for (const [name, lines] of Object.entries(lists))
     expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
-  expect(readList("**Needs you**\n1. Pick a color\n\nShould I delete the logs too?")).toMatchObject(
-    {
-      asks: [{ text: "Pick a color" }],
-      unsure: [{ text: "Should I delete the logs too?" }],
-    },
-  );
+  expect(read("**Needs you**", "1. Pick a color", "", "Should I delete the logs too?")).toEqual([
+    "Pick a color",
+  ]);
 });
 
 test("Given text in a list that is no item, When it is read, Then every item after it is kept", () => {
@@ -263,7 +235,7 @@ test("Given text in a list that is no item, When it is read, Then every item aft
     expect(read("**Needs you**", ...lines), name).toEqual(BOTH);
   // Two headings: the second list has no bullets either.
   expect(
-    read("**Needs you**", "Pick a color", "", "**Your call**", "Change the lab password"),
+    read("**Needs you**", "Pick a color", "", "**Needs you**", "Change the lab password"),
   ).toEqual(BOTH);
 });
 
@@ -271,7 +243,7 @@ test("Given an item that starts like nothing, When the list is read, Then only a
   expect(
     read("**Needs you**", "1. None of the logos fit, choose one", "2. None of these fit?"),
   ).toEqual(["None of the logos fit, choose one", "None of these fit?"]);
-  expect(read("**Needs you**: nothing, the tests run.")).toBeNull();
+  expect(read("**Needs you**: nothing, the tests run.")).toBeUndefined();
 });
 
 test("Given more than twenty items, When the list is read, Then all are kept; past a hundred the rest is counted, never dropped silently", () => {
@@ -285,25 +257,14 @@ test("Given more than twenty items, When the list is read, Then all are kept; pa
 
 test("Given words after the recommendation, When the item is read, Then both parts keep their own words", () => {
   expect(
-    readList("**Needs you**\n1. Pick a color (I recommend: blue (dark)) before Friday")?.asks,
+    readList("**Needs you**\n1. Pick a color (I recommend: blue (dark)) before Friday"),
   ).toEqual([{ text: "Pick a color before Friday", recommend: "blue (dark)" }]);
 });
 
 test("Given sixty thousand brackets, When the item is read, Then it is read before the test times out", () => {
   // Quadratic, it took over ten seconds.
   const answer = `**Needs you**\n1. x (I recommend: ${")".repeat(60_000)}x`;
-  expect(readList(answer)?.asks).toHaveLength(1);
-});
-
-test("Given a line of sixty thousand dashes, When the sentences are read, Then it is read before the test times out", () => {
-  // Quadratic, it took forty seconds.
-  expect(readSentences(`${"—".repeat(60_000)} done`)).toEqual([]);
-});
-
-test("Given an answer that only quotes that nothing needs the person, When it is read, Then its approval request is kept", () => {
-  const ask = "I need your approval to merge.";
-  for (const quote of ['"Nothing needs you"', "“Nothing needs you”", "`Needs you: nothing`"])
-    expect(guessed(`The panel no longer says ${quote} too early.\n\n${ask}`), quote).toEqual([ask]);
+  expect(readList(answer)).toHaveLength(1);
 });
 
 test("Given 100 KB of one mark, space or word, When the answer is read, Then no pattern is quadratic", () => {
@@ -325,49 +286,7 @@ test("Given 100 KB of one mark, space or word, When the answer is read, Then no 
   for (const start of ["", "**Needs you**\n1. ", "**Needs you**\n", "# ", "**"])
     for (const unit of [...marks, ...words]) {
       const answer = `${start}${unit.repeat(100_000 / unit.length)} x`;
-      readList(answer);
-      const said = readSentences(answer).map(({ text }) => text);
+      const said = readList(answer)?.map(({ text }) => text) ?? [];
       expect(said.join("").length, start + unit).toBeLessThanOrEqual(answer.length);
     }
 }, 120_000);
-
-test("Given an ask behind a clause without a comma, When the answer is read, Then it is kept; an ask inside the clause is not", () => {
-  for (const ask of [
-    "Once CI ends I need your approval to merge.",
-    "When the build is done tell me which one to publish.",
-    "After step 3 you'll need to restart the app.",
-    "Cuando termine la prueba necesito tu aprobación.",
-  ])
-    expect(guessed(ask), ask).toEqual([ask]);
-  for (const answer of [
-    "If I need your approval, the page shows it.",
-    "It stops when a step needs your answer.",
-  ])
-    expect(guessed(answer), answer).toEqual([]);
-});
-
-test("Given an order in Spanish or Portuguese with que, or a choice named by its question word, When the answer is read, Then it is kept", () => {
-  for (const ask of [
-    "Necesito que apruebes el texto.",
-    "Preciso que você aprove o texto.",
-    "How we ship is your call.",
-    "Which one goes first is up to you.",
-  ])
-    expect(guessed(ask), ask).toEqual([ask]);
-  expect(guessed("No necesito que apruebes nada.")).toEqual([]);
-});
-
-test("Given a sentence that nothing needs the person, When it is about a part, Then it silences nothing; about the whole, an order still stays", () => {
-  const waits = "The upload is waiting for your OK.";
-  for (const part of ["Nothing in the docs needs you.", "Nothing needs you in the docs."])
-    expect(guessed(`${part}\n\n${waits}`), part).toEqual([waits]);
-  for (const whole of [
-    "Nothing needs you.",
-    "The tests run, and nothing needs you right now.",
-    "Nothing needs you until the release is out.",
-  ]) {
-    expect(guessed(`${whole}\n\n${waits}`), whole).toEqual([]);
-    for (const order of ["I need your approval to merge.", "Tell me which color to use."])
-      expect(guessed(`${whole}\n\n${order}`), whole).toEqual([order]);
-  }
-});

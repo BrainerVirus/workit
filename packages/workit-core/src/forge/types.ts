@@ -209,6 +209,9 @@ export type PrMeta = {
   title: string;
   base: string;
   headBranch: string;
+  /** The head commit; null when the forge does not say. */
+  headSha: string | null;
+  body: string;
   /** The author's login; null when the forge does not say. */
   author: string | null;
   /** The head comes from another repository than the PR's; null when unknown. */

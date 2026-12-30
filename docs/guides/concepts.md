@@ -74,13 +74,8 @@ An agent that works for hours asks things that later answers bury. Workit keeps
 them, per session, in the ledger:
 
 - the **Needs you** list at the end of an answer (the session contract asks the
-  agent for it), each line with the agent's recommendation. An item is listed once, when it is
-  new or changes, and all of them only when you ask;
-- the questions of the host's question tool (Claude Code, OpenCode);
-- in an answer without a list, the sentences that ask you something: a direct
-  question, or an order or a wait such as "I need your approval". They are read
-  from the text, so they carry a `?`. An answer that says that nothing needs you
-  gives only its direct questions and plain orders.
+  agent for it), each line with the agent's recommendation. No other sentence of an answer makes a question;
+- the questions of the host's question tool (Claude Code, OpenCode).
 
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
@@ -88,46 +83,38 @@ them, per session, in the ledger:
 - you agreed to it with **Agree** in the panel of OpenCode Desktop and sent the message;
 - your answer in the chat settled it: the agent ends its next answer with a line such as
   `- Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
-  wrong: `workit catch-up` counts what was closed so while you were away, or today, `--expired` lists all of it with the agent's words, and
+  wrong: `workit catch-up` counts what was closed so while you were away, or today, `--noted` lists all of it with the agent's words, and
   `--reopen <id>` opens it again. On OpenCode, undoing your message opens it too;
 - you say that you will do it yourself: the agent ends its next answer with
   `- Yours: the login [a1b2c3]`, or someone runs `workit catch-up --user-does <id>`. It is yours then: not
   counted, and the agent is told once not to list it again. With `--due 2027-01-31` (or `3d`, `friday`) it comes back once,
-  a day before that day ends; without a day nothing reminds you. `--expired` lists these too, and what you closed with a click in the panel; `--done` and `--reopen` take their ids;
+  a day before that day ends; without a day nothing reminds you. `--noted` lists these too, and what you closed with a click in the panel; `--done` and `--reopen` take their ids;
 - the merge or release it asks for, and nothing else, is done in this repository;
 - someone closes it: `workit catch-up --done <id>` (a position is refused, since
-  another answer may have moved it).
+  another answer may have moved it);
+- the agent's next list lacks it, as below.
 
-An agent changes an item by its id, so that other words for it do not make a second one.
-When it leaves the id out, there may be two. Questions of a session that may be about one thing
-stand in one row: the newest words, and under them each other wording with its id, so that you can
-see whether they are. Two that differ in a number, a name in code marks, or a "not" never share one, nor do two
-of one title for which the agent recommends different things.
-`workit catch-up --done <id>` in your own terminal closes the whole row and lists what it closed;
-`--reopen <id>` opens one of it again. An agent closes only the id that it names.
+**The newest list counts.** Each **Needs you** list of a session takes the place of its older one, so the agent
+writes one when something new or changed waits for you, with everything that is still open. An item that falls out
+without an answer stays in one row of `workit catch-up`, "Left out of the newest list (1): Approve the release text?",
+in every session of the repository, until it is settled: the agent lists it again or calls it settled, or you close it with
+`--done <id>`. `--noted` has its id. It does not count as waiting for you. The agent is told of it once, with its text, at
+your next message, and so is the agent of a new session. An answer without a list, "nothing needs you" and the time that
+passes close nothing. A list that was cut off, or that was written while you are [away](#i-am-away), only adds.
+
+An agent keeps an item by its id, also in other words. Without the id only the same words are the same item: a question
+in new words is a new one, and the old wording falls out.
+`workit catch-up --done <id>` closes one; `--reopen <id>` opens it again.
 
 When a list names the same command or path in code marks as an item that you answered or do yourself, or brings such an item again in
 the same words, the agent hears it with your next message, and closes the repeat or leaves it open as new. Until then you see the item:
 nothing is hidden because of a match. A command counts from three words on, or with a path in it, a path with its folder; `main`, `yes`
 and `git push` do not.
 
-An answer that does not name an item says nothing about it: it stays open. One that nobody
-settled or repeated during six of your messages is **probably answered**. It is no longer
-shown as waiting, but nothing is lost: `workit catch-up` counts such items, `--expired` lists
-them, `--done` closes one, and the agent hears of each once, so that it can list it again. The
-panel calls them "earlier questions, not asked again", since some may still be open; a click there shows those
-that the agent had listed, and opens one again or ends it.
-
-When you write, the agent gets the items it was not told of yet, with their ids, and only the
-ids of the others: after a new item, when a `?` item is about to expire, or, then all of them,
+When you write, the agent gets what is open, with ids: only when there is an item that it was not told of yet, or
 after a compaction or a resume, and at most about 4,000 tokens in a session.
 
-A session that began with a Workit from before this rule keeps the older one to its end: its
-lists repeat all that is open, and what one leaves out after you wrote is probably answered. So does
-a session in a folder where Workit keeps nothing yet.
-
-A `?` item that no answer repeats during two of your messages expires at
-the next one, and is counted and listed with the others.
+What an older Workit hid as "probably answered", or guessed from a sentence, is shown nowhere any more.
 
 Workit keeps the agent's words, with secrets, e-mail addresses and codes in links
 masked. Your own are not kept for this: an answer in the question tool is stored only
@@ -264,8 +251,7 @@ are in `workit catch-up`. `workit catch-up --set off` turns it off
 
 It reads the ledger back to the day before you were last here, or a week when it finds no
 sign of you; when that is not far enough, Done says from when it counts. An older open
-question still shows, except a `?` one: `--expired` lists those, with what was
-probably answered.
+question still shows.
 
 ## I am away
 

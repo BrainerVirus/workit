@@ -133,7 +133,7 @@ test.each(["claude-code", "codex"] as const)(
     expect(session.writes()).not.toContain("the user does these themselves");
 
     // No model turn of its own.
-    expect(session.answers(list(LOGIN_AGAIN))).toBe("");
+    expect(session.answers(list(COLOR, LOGIN_AGAIN))).toBe("");
     expect(session.open()).toEqual([COLOR, LOGIN_AGAIN]);
     const again = session.idOf(LOGIN_AGAIN);
     const note = session.writes();
@@ -149,11 +149,11 @@ test.each(["claude-code", "codex"] as const)(
 
 test("Given a hint that was wrong, When the agent says that the item is new, or nothing, Then it stays open and the hint does not come again", () => {
   const session = leftToThem();
-  session.answers(list(LOGIN_AGAIN));
+  session.answers(list(COLOR, LOGIN_AGAIN));
   expect(session.writes()).toContain("Really new: leave it open");
   session.answers("It is new: the token expired.");
   expect(session.writes()).not.toContain("Only a repeat");
-  session.answers(list(`[${session.idOf(LOGIN_AGAIN)}] ${LOGIN_AGAIN}`));
+  session.answers(list(COLOR, `[${session.idOf(LOGIN_AGAIN)}] ${LOGIN_AGAIN}`));
   expect(session.writes()).not.toContain("Only a repeat");
   expect(session.open()).toEqual([COLOR, LOGIN_AGAIN]);
 });
@@ -171,14 +171,13 @@ test("Given five repeats in one answer, Then one line has them all, three by nam
   expect(note).toContain("· 2 more. Only a repeat");
 });
 
-test("Given an open or a forgotten item with the same command, Then there is no hint: nobody answered it", () => {
+test("Given an item with the same command that is open or fell out of the list, Then there is no hint: nobody answered it", () => {
   const session = sessionOf("claude-code");
   session.answers(list(LOGIN));
   session.writes();
   session.answers(list(LOGIN_AGAIN));
   expect(session.writes()).not.toContain("Only a repeat");
-  for (let turn = 0; turn < 7; turn++) session.writes();
-  expect(session.open()).toEqual([]);
+  expect(session.open()).toEqual([LOGIN_AGAIN]);
   session.answers(list("The build stops until `acme auth login` ran"));
   expect(session.writes()).not.toContain("Only a repeat");
 });
@@ -209,7 +208,7 @@ test("Given an item that is over, When it is listed again in the same words, The
   const session = leftToThem();
   for (let time = 0; time < 2; time++) {
     const id = session.idOf(LOGIN);
-    session.answers(list(time ? LOGIN : `[${id}] ${LOGIN}`));
+    session.answers(list(COLOR, time ? LOGIN : `[${id}] ${LOGIN}`));
     expect(session.open()).toContain(LOGIN);
     expect(session.writes()).toContain(`[${id}] (theirs; if so, \`- Yours: <what> [${id}]\`)`);
     session.answers(`- Yours: the login [${id}]`);
