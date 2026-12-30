@@ -1,9 +1,11 @@
 // The Workit ledgers `workit stats` reads (docs/specs/stats.md): a session's
 // cwd resolves to its clone's git common dir without spawning git, and a
-// ledger is streamed once per run, parsing only `pr.merged` and `check` rows.
+// ledger is streamed once per run, parsing only the rows a metric reads.
 // Read-only: nothing here writes a ledger.
 import fs from "node:fs";
 import path from "node:path";
+import { HELPER_STARTED } from "../catch-up-helpers";
+import { ranOf } from "../core/ran-on";
 
 /** `<common dir>` of the clone holding `.git` file `file` (a worktree's), or null. */
 const commonDirOfFile = (file: string): string | null => {
@@ -150,14 +152,20 @@ export type CheckRun = { name: string; ms: number; key: string | null; passed: b
 /** One recorded verdict row: its judge tier (or "untagged"), result and whether it was self (#1261). */
 export type VerdictStat = { tier: string; result: string; self: boolean };
 
+type Ran = ReturnType<typeof ranOf>;
+/** The first independent review of a branch: whether it passed, who judged and who built. */
+export type FirstReview = { passed: boolean; judge: Ran; builder: Ran };
+
 /**
  * What one ledger holds for the window: merged PR numbers, each with its merge
- * commit (null when the row has none), check runs in ledger order, and verdicts.
+ * commit (null when the row has none), check runs in ledger order, verdicts, and the branches
+ * whose first review fell in it.
  */
 export type LedgerWindow = {
   merged: Map<string, string | null>;
   checks: CheckRun[];
   verdicts: VerdictStat[];
+  firstReviews: FirstReview[];
 };
 
 const checkRun = (row: Record<string, unknown>, ms: number): CheckRun => ({
@@ -170,19 +178,52 @@ const checkRun = (row: Record<string, unknown>, ms: number): CheckRun => ({
 const MERGED = '"type":"pr.merged"';
 const CHECK = '"type":"check"';
 const VERDICT = '"type":"verdict"';
+const VOIDED = '"type":"verdict.voided"';
+const STARTED = `"type":"${HELPER_STARTED}"`;
+const NOT_PASSED: ReadonlySet<string> = new Set(["failed", "blocked"]);
+const UNKNOWN_BUILDER: Ran = { role: "implementer", model: null, effort: null };
+
+/** Takes the rows of a whole ledger in order, since a branch may have begun long before the window. */
+const firstReviews = () => {
+  const builders = new Map<string, Ran>();
+  const reviews = new Map<string, Array<FirstReview & { id: unknown; at: number }>>();
+  const voided = new Set<unknown>();
+  return {
+    take: (row: Record<string, unknown>, at: number): void => {
+      if (row.type === "verdict.voided") voided.add(row.target);
+      const { branch } = row;
+      if (typeof branch !== "string") return;
+      const ran = ranOf(row);
+      if (row.type === HELPER_STARTED && ran.role === "implementer") builders.set(branch, ran);
+      if (row.type !== "verdict" || row.self === true || typeof row.result !== "string") return;
+      const builder = builders.get(branch) ?? UNKNOWN_BUILDER;
+      const review = { id: row.id, at, passed: !NOT_PASSED.has(row.result), judge: ran, builder };
+      reviews.set(branch, [...(reviews.get(branch) ?? []), review]);
+    },
+    within: (sinceMs: number, untilMs: number): FirstReview[] =>
+      [...reviews.values()].flatMap((all) => {
+        const first = all.find(({ id }) => !voided.has(id));
+        if (!first || first.at < sinceMs || first.at >= untilMs) return [];
+        const { passed, judge, builder } = first;
+        return [{ passed, judge, builder }];
+      }),
+  };
+};
 
 /**
  * The `pr.merged` rows (one per PR number), timed `check` rows and `verdict`
  * rows whose `at` falls in [sinceMs, untilMs). Other rows are skipped by a
- * substring test before any parse. An unreadable ledger reads as empty.
+ * substring test before any parse (a first review needs the rows before it too). An unreadable ledger reads as empty.
  */
 export const scanLedger = (file: string, sinceMs: number, untilMs: number): LedgerWindow => {
-  const found: LedgerWindow = { merged: new Map(), checks: [], verdicts: [] };
+  const found: LedgerWindow = { merged: new Map(), checks: [], verdicts: [], firstReviews: [] };
+  const reviews = firstReviews();
   const onLine = (line: string): void => {
     const merged = line.includes(MERGED);
     const check = !merged && line.includes(CHECK);
     const verdict = !merged && !check && line.includes(VERDICT);
-    if (!merged && !check && !verdict) return;
+    const review = verdict || line.includes(STARTED) || line.includes(VOIDED);
+    if (!merged && !check && !review) return;
     let row: Record<string, unknown>;
     try {
       row = JSON.parse(line) as Record<string, unknown>;
@@ -190,6 +231,7 @@ export const scanLedger = (file: string, sinceMs: number, untilMs: number): Ledg
       return;
     }
     const at = typeof row.at === "string" ? Date.parse(row.at) : Number.NaN;
+    if (review) reviews.take(row, at);
     if (!(at >= sinceMs && at < untilMs)) return;
     if (row.type === "pr.merged") {
       const pr = String(row.pr ?? row.id);
@@ -207,7 +249,7 @@ export const scanLedger = (file: string, sinceMs: number, untilMs: number): Ledg
   try {
     eachLine(file, onLine);
   } catch {
-    return { merged: new Map(), checks: [], verdicts: [] };
+    return { merged: new Map(), checks: [], verdicts: [], firstReviews: [] };
   }
-  return found;
+  return { ...found, firstReviews: reviews.within(sinceMs, untilMs) };
 };

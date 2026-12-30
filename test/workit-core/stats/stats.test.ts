@@ -442,3 +442,44 @@ test("Given recorded OpenCode hand-offs from a cutoff date, When stats are compu
     limit: "claude-code and opencode; codex not counted",
   });
 });
+
+test("Given builders and judges with and without a model on their rows, When stats are computed, Then each role, model and effort has the first reviews that passed; later, self and voided ones do not count, and an old row reads as unknown", () => {
+  const { repo, ledger } = clone(tempRoot());
+  const at = (day: number, n: number) => new Date(Date.UTC(2026, 10, day, 0, n)).toISOString();
+  let n = 0;
+  const row = (type: string, branch: string, more: object, day = 4) =>
+    JSON.stringify({ v: 1, id: `r${++n}`, at: at(day, n), type, branch, ...more });
+  const built = (branch: string, model: string, effort: string) =>
+    row("helper.started", branch, { role: "implementer", tier: "standard", model, effort }, 1);
+  const judged = (branch: string, result: string, more = {}, day = 4) =>
+    row("verdict", branch, { result, self: false, ...more }, day);
+  const judge = { role: "reviewer", model: "a/big", effort: "medium" };
+  const lines = [
+    built("one", "a/small", "low"),
+    built("two", "a/small", "low"),
+    built("three", "a/big", "high"),
+    judged("one", "verified", { self: true }),
+    judged("one", "failed", judge),
+    judged("one", "verified", judge),
+    judged("two", "verified", judge),
+    judged("three", "failed", judge),
+    JSON.stringify({ at: at(4, 50), type: "verdict.voided", target: `r${n}` }),
+    judged("three", "tests-verified", judge),
+    // From before the rows said a model.
+    judged("old", "blocked"),
+    // Its first review was before the window.
+    judged("past", "failed", judge, 1),
+    judged("past", "verified", judge),
+  ];
+  writeFileSync(ledger, `${lines.join("\n")}\n`);
+  const stats = computeStats([session({ cwd: repo })], { sinceMs: SINCE, untilMs: UNTIL });
+  expect(
+    stats.firstReviews.map((one) => [one.role, one.model, one.effort, one.passed, one.total]),
+  ).toEqual([
+    ["implementer", "a/small", "low", 1, 2],
+    ["implementer", "a/big", "high", 1, 1],
+    ["implementer", "unknown", "unknown", 0, 1],
+    ["reviewer", "a/big", "medium", 2, 3],
+    ["unknown", "unknown", "unknown", 0, 1],
+  ]);
+});

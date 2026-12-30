@@ -376,6 +376,27 @@ const eventLines = (events: EventStats | null): string[] => {
   ];
 };
 
+/** One row per role, model and effort; none without a first review in the window. */
+const reviewLines = (reviews: Stats["firstReviews"]): string[] => {
+  if (!reviews.length) return ["first reviews passed: none in the window"];
+  const cells = [
+    ["role", "model", "effort", "passed"],
+    ...reviews.map((row) => [
+      row.role,
+      row.model,
+      row.effort,
+      `${row.passed}/${row.total}${row.passRate === null ? "" : ` (${percent(row.passRate)})`}`,
+    ]),
+  ];
+  const widths = cells[0].map((_, at) => Math.max(...cells.map((row) => row[at].length)));
+  return [
+    "first reviews passed, by who built and by who judged:",
+    ...cells.map((row) =>
+      `  ${row.map((cell, at) => cell.padEnd(widths[at])).join("  ")}`.trimEnd(),
+    ),
+  ];
+};
+
 const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): string[] => {
   const { handoffs, hookDenials, tokens, checks, verdicts } = data;
   const { coverage } = tokens;
@@ -411,6 +432,7 @@ const human = (data: Stats & { workit: EventStats | null; elapsedMs: number }): 
     `check duration: p50 ${seconds(checks.p50Ms)}, p95 ${seconds(checks.p95Ms)} (n ${checks.n})`,
     `check time: ${count(checks.hours)} h (${checks.byName.map((check) => `${check.name} ${count(check.hours)} h`).join(", ") || "none"}); ${percent(checks.repeatGreenShare)} re-ran a tree+argv that had passed`,
     `verdict failures by tier: ${verdictTiers.join(", ") || "none"} (n ${verdicts.total})`,
+    ...reviewLines(data.firstReviews),
     ...eventLines(data.workit),
     `took ${data.elapsedMs} ms`,
   ];

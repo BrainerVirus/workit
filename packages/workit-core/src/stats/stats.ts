@@ -10,6 +10,7 @@ import {
   siblingClones,
   type CheckRun,
   type Clone,
+  type FirstReview,
   type VerdictStat,
 } from "./ledgers";
 
@@ -210,6 +211,38 @@ const verdictsByTier = (verdicts: readonly VerdictStat[]) => {
   return { total: independent.length, failed, blocked, byTier: entries };
 };
 
+type ReviewedBy = {
+  role: string;
+  model: string;
+  effort: string;
+  passed: number;
+  total: number;
+  passRate: number | null;
+};
+
+/**
+ * First reviews that passed, by the role, model and effort that built the work
+ * and by those that judged it. What no host said is `unknown`.
+ */
+const reviewsByModel = (reviews: readonly FirstReview[]): ReviewedBy[] => {
+  const rows = new Map<string, ReviewedBy>();
+  for (const { passed, builder, judge } of reviews)
+    for (const ran of [builder, judge]) {
+      const [role, model, effort] = [ran.role, ran.model, ran.effort].map(
+        (one) => one ?? "unknown",
+      );
+      const key = JSON.stringify([role, model, effort]);
+      const row = rows.get(key) ?? { role, model, effort, passed: 0, total: 0, passRate: null };
+      row.total += 1;
+      if (passed) row.passed += 1;
+      rows.set(key, row);
+    }
+  const rank = ({ role }: ReviewedBy) => (role === "implementer" ? 0 : role === "unknown" ? 2 : 1);
+  return [...rows.values()]
+    .map((row) => ({ ...row, passRate: ratio(row.passed, row.total, 1, 3) }))
+    .toSorted((a, b) => rank(a) - rank(b) || a.role.localeCompare(b.role) || b.total - a.total);
+};
+
 type RepoTotals = { repo: string; sessions: number; weighted: number; raw: number; prs: number };
 
 /**
@@ -256,6 +289,7 @@ const perMergedPr = (
   }
   const runs: CheckRun[] = [];
   const verdicts: VerdictStat[] = [];
+  const reviews: FirstReview[] = [];
   let repeatMs = 0;
   // Two clones of one repo may both record a merge: its commit counts once.
   const mergeShas = new Set<string>();
@@ -274,6 +308,7 @@ const perMergedPr = (
     repeatMs += repeatedMs(found.checks);
     runs.push(...found.checks);
     verdicts.push(...found.verdicts);
+    reviews.push(...found.firstReviews);
   }
   let siblingPrs = 0;
   for (const clone of siblingClones(repos.keys(), resolve))
@@ -313,6 +348,7 @@ const perMergedPr = (
       ...checkHours(runs, repeatMs),
     },
     verdicts: verdictsByTier(verdicts),
+    firstReviews: reviewsByModel(reviews),
   };
 };
 
@@ -352,7 +388,7 @@ export const computeStats = (
   const opencodeLeads = Math.max(indexedOpencodeLeads, recorded?.opencodeSessions ?? 0);
   const handoffs = claudeHandoffs + opencodeHandoffs;
   const handoffSessions = claudeLeads.length + opencodeLeads;
-  const { tokens, checks, verdicts } = perMergedPr(inWindow, window, (session) =>
+  const { tokens, checks, verdicts, firstReviews } = perMergedPr(inWindow, window, (session) =>
     session.lead === null ? null : (cwds.get(`${session.host}:${session.lead}`) ?? null),
   );
   return {
@@ -385,6 +421,7 @@ export const computeStats = (
     tokens: { ...tokens, ...tokenSplit(inWindow) },
     checks,
     verdicts,
+    firstReviews,
   };
 };
 
